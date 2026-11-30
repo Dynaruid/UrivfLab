@@ -2,17 +2,25 @@
 
 **English** | [한국어](README.ko.md)
 
-Run `npm run deploy` from the repository root to choose a platform and one of Demo, Testbed, Testbed3, or Cupertino2. The helper supplies the SDK and reuses valid app dependencies. It runs `npm install` when the app needs an installation or update. Use `npm.cmd` for npm commands in Windows PowerShell. [Repository setup](../../README.md#run-testbed-or-demo)
+Run `npm run deploy` from the repository root to choose a platform and one of Demo, Testbed, Testbed3, or Cupertino2. The helper supplies the SDK and reuses valid app dependencies. It runs `npm install` when the app needs an installation or update. [Repository setup](../../README.md#run-testbed-or-demo)
+
+To install on an iPhone, connect it to a Mac with Xcode and run the following command from the repository root. Run `npm ci` first if you still need to install the repository dependencies.
 
 ```sh
-npm run deploy
-npm run deploy -- --list
-npm run deploy -- --platform web --app Demo
-npm run deploy -- --platform windows --app Testbed --no-launch
-npm run deploy -- --platform web --app Testbed3
-npm run deploy -- --platform android --target emulator --list
 npm run deploy -- --platform ios --app Testbed3 --target device
-npm run deploy -- --platform ios --app Demo --target simulator
+```
+
+Use `--target simulator` to run in the iOS Simulator.
+
+Use `npm.cmd` for npm commands in Windows PowerShell.
+
+```powershell
+npm.cmd run deploy
+npm.cmd run deploy -- --list
+npm.cmd run deploy -- --platform web --app Demo
+npm.cmd run deploy -- --platform windows --app Testbed --no-launch
+npm.cmd run deploy -- --platform web --app Testbed3
+npm.cmd run deploy -- --platform android --target emulator --list
 ```
 
 From another directory, run `node <path-to-UrivfLab>/helpers/deploy-helper/deploy.mjs` with the same options. Use `--platform` and `--app` to skip their menus. A single available mobile destination is selected automatically. For several destinations, use the menu or pass the ID from `--list` to `--device`. Use `q` or Ctrl+C to cancel, and `--dry-run` to print the commands and output location. Mobile dry runs read the destination list before printing the plan.
@@ -27,7 +35,7 @@ From another directory, run `node <path-to-UrivfLab>/helpers/deploy-helper/deplo
 - **Web.** The server chooses a free port by default. Pass `--port 4173` for a stable URL and `--base /demo/` for a subpath. Ctrl+C stops the preview.
 - **Windows.** Install Visual Studio C++ x64 build tools, a Windows SDK, the Rust MSVC target, and WebView2. [Tauri platform setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
 - **Android.** Set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` for packaging. `--list` uses `ANDROID_HOME` or `ANDROID_SDK_ROOT`, with `adb` on `PATH` as a fallback. The helper reads the device ABI to choose `arm64` or `x64`. Use `--target device` or `--target emulator` to filter the list. Use `build:tauri -- --platform android` to publish an APK and AAB for distribution. [Android setup](../../sample/urivf-demo-app/README.md#run-on-android)
-- **iOS.** Install Xcode and the matching Rust target. Set up an iOS simulator runtime or configure development signing for the physical device. Use `--target simulator` or `--target device` to filter the list. The helper picks `arm64` for a device and `arm64-sim` or `x64-sim` for a simulator according to the Mac CPU. [Tauri platform setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
+- **iOS.** Install Xcode and the matching Rust target. Set up an iOS runtime for the simulator. For a physical iPhone, run `rustup target add aarch64-apple-ios` and enable Developer Mode on the device. Use `--target simulator` or `--target device` to filter the list. The helper picks `arm64` for a device and `arm64-sim` or `x64-sim` for a simulator according to the Mac CPU. [Tauri platform setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri) · [Apple Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
 
 ## Signing for physical iOS devices
 

@@ -34,7 +34,7 @@ npm.cmd run run:tauri -- --platform windows
 
 ### 샘플 배포 헬퍼
 
-`npm.cmd run deploy`에서 Demo, Testbed, Testbed3, Cupertino2 중 하나를 골라 Web, Windows, Android, iOS에 배포할 수 있습니다. macOS와 Linux에서는 `npm run deploy`를 사용합니다. [배포 옵션과 준비 절차](helpers/deploy-helper/README.ko.md)
+`npm run deploy`에서 Demo, Testbed, Testbed3, Cupertino2 중 하나를 골라 Web, Windows, Android, iOS에 배포할 수 있습니다. 아이폰 설치는 Xcode가 설치된 Mac에서 실행합니다. Windows PowerShell에서는 `npm.cmd run deploy`를 사용합니다. [배포 옵션과 준비 절차](helpers/deploy-helper/README.ko.md)
 
 ### Android에서 Demo 실행
 

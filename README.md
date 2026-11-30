@@ -34,7 +34,7 @@ Compatible `build()` edits in app-owned TypeScript widgets reload in the current
 
 ### Sample deployment helper
 
-Run `npm.cmd run deploy` to choose Demo, Testbed, Testbed3, or Cupertino2 and deploy to Web, Windows, Android, or iOS. Use `npm run deploy` on macOS and Linux. [Deployment options and prerequisites](helpers/deploy-helper/README.md)
+Run `npm run deploy` to choose Demo, Testbed, Testbed3, or Cupertino2 and deploy to Web, Windows, Android, or iOS. Use a Mac with Xcode to install on an iPhone. In Windows PowerShell, run `npm.cmd run deploy`. [Deployment options and prerequisites](helpers/deploy-helper/README.md)
 
 ### Run Demo on Android
 
