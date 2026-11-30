@@ -285,7 +285,10 @@ try {
     return
   }
   if ($Action -eq 'windowState') {
-    @{ enabled = [TestbedControls]::IsWindowEnabled($parent) } | ConvertTo-Json -Compress
+    @{
+      enabled = [TestbedControls]::IsWindowEnabled($parent)
+      hasMenu = [TestbedControls]::GetMenu($parent) -ne [IntPtr]::Zero
+    } | ConvertTo-Json -Compress
     return
   }
   if ($Action -eq 'textAccessibility') {

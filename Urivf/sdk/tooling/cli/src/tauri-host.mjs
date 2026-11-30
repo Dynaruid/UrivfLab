@@ -104,6 +104,7 @@ function windowFeatures(value, base, platform) {
         owner,
         modal = false,
         menu = [],
+        windowsMenu = true,
         clipboard,
         haptics,
         androidBack,
@@ -124,6 +125,7 @@ function windowFeatures(value, base, platform) {
         ...window
       }) => {
         const acrylic = platform === 'windows' && windowsAcrylic;
+        const nativeMenu = desktop && (platform !== 'windows' || windowsMenu) ? menu : [];
         return {
           window: {
             ...base.app.windows[0],
@@ -141,10 +143,12 @@ function windowFeatures(value, base, platform) {
           },
           desktopWindow:
             desktop &&
-            (owner || menu.length || declarations.some((entry) => entry.owner === window.label)),
+            (owner ||
+              nativeMenu.length ||
+              declarations.some((entry) => entry.owner === window.label)),
           owner,
           modal,
-          menu: desktop ? menu : [],
+          menu: nativeMenu,
           clipboard,
           haptics,
           androidBack,

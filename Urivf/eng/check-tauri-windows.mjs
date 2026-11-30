@@ -81,6 +81,7 @@ const release = JSON.parse(
 );
 const config = JSON.parse(fs.readFileSync(path.join(app, 'package.json'), 'utf8'));
 const windows = config.urivf.targets.tauri.windows ?? [{ label: 'main' }];
+const hasWindowsMenu = (window) => window.windowsMenu !== false && !!window.menu?.length;
 const startupWindows = windows.filter((window) => !window.owner);
 const pkg = path.join(app, '.urivf/tauri/windows-x64');
 const packaged = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8'));
@@ -271,7 +272,7 @@ try {
     page,
     [
       ...(primary.deviceServices ?? []),
-      ...(primary.menu || windows.some((window) => window.owner === primary.label)
+      ...(hasWindowsMenu(primary) || windows.some((window) => window.owner === primary.label)
         ? ['desktopWindows']
         : []),
     ],
@@ -929,6 +930,13 @@ async function verifyWorkServices(page, context, pid, stage, checkpointProbe) {
     );
   };
   await openHostServices(page);
+  await button(page, 'Open tools').waitFor();
+  const mainHasMenu = hasWindowsMenu(windows[0]);
+  assert.equal(
+    native('windowState').hasMenu,
+    mainHasMenu,
+    'Unexpected Win32 menu on the main window',
+  );
   await tap(page, 'Open native WebView');
   await status(page, 'native-webview-status', 'loaded help/index.html');
   const editorSlot = page.locator('[data-semantics-identifier="native-overlap-editor"]').first();
@@ -1140,8 +1148,15 @@ async function verifyWorkServices(page, context, pid, stage, checkpointProbe) {
     if (message.type() === 'error') console.error(message.text());
   });
   await toolsPage.getByRole('textbox', { name: 'Window draft', exact: true }).waitFor();
-  const secondaryTitle =
-    checkIme || explorerDrop ? await nameTestWindow(toolsPage, 'tools') : undefined;
+  await button(toolsPage, 'Close this window').waitFor();
+  const secondaryTitle = await nameTestWindow(toolsPage, 'tools');
+  const toolsWindow = windows.find(({ label }) => label === 'tools');
+  assert(toolsWindow);
+  assert.equal(
+    native('windowState', { windowTitle: secondaryTitle }).hasMenu,
+    hasWindowsMenu(toolsWindow),
+    'Unexpected Win32 menu on the tools window',
+  );
   if (checkIme) {
     await typeKorean(toolsPage, 'SKAN', '나무', secondaryTitle);
     assert.equal(await readDraft(page), '한글');
@@ -1247,7 +1262,7 @@ async function verifyWorkServices(page, context, pid, stage, checkpointProbe) {
   await dialogClosed;
   await status(page, 'testbed-host-result', 'Closed dialog');
   assert.equal(native('windowState').enabled, true);
-  if (args.includes('--menu-shortcut')) {
+  if (mainHasMenu && args.includes('--menu-shortcut')) {
     assert.equal(native('menuClick').clicked, true);
     const openedFromMenu = await child('tools');
     await openedFromMenu.getByRole('textbox', { name: 'Window draft', exact: true }).waitFor();

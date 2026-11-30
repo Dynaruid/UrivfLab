@@ -80,6 +80,8 @@ Omit `clipboard` to use the WebView clipboard. Each explicit `false` disables th
 
 Set `windowsRetainedViewport: true` on a Windows window whose Urivf canvas fills the document. The host keeps a WebView2 surface large enough for the monitor work area and updates the document root to the current client size. Use the app container's dimensions for responsive layout. `window.innerWidth`, `window.innerHeight`, and CSS viewport units use the retained WebView2 size. Re-run `prepare --target tauri --platform windows --update-lock` when changing this option.
 
+Set `windowsMenu: false` on a window to omit its declared native menu and accelerators on Windows. Linux and macOS use the window's `menu` declaration.
+
 When the left border moves, the visible client can shift horizontally inside the retained surface. Use `getBoundingClientRect()` for the app container's position within the WebView. To position a top-layer dialog relative to the client, include the horizontal offset `var(--urivf-viewport-left, 0px)`.
 
 Use `deviceServices` on each `targets.tauri.windows[]` entry to enable services, for example `["location", "files", "store"]`. The host adds the required plugins and permissions for those WebViews. For iOS add app-authored `targets.tauri.deviceUsage` descriptions for the selected `location`, `camera` or `barcode`, `nfc` and `biometrics` services. Use the `camera` description for barcode. For incoming links, enable `deepLinks` on the window and set `targets.tauri.deepLinks.schemes`. Optional `domains` entries have `host` and `pathPrefix` fields. Associated HTTPS domains need the platform association files and signing configuration. [Tauri Deep Linking](https://v2.tauri.app/plugin/deep-linking/)

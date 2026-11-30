@@ -56,6 +56,8 @@ export interface TauriWindowConfig {
   readonly owner?: string;
   readonly modal?: boolean;
   readonly menu?: readonly TauriMenuGroup[];
+  /** Set to false to omit the declared native menu and its accelerators on Windows. */
+  readonly windowsMenu?: boolean;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -496,6 +498,7 @@ function defineTauri(tauri: TauriTargetConfig): TauriTargetConfig {
             'owner',
             'modal',
             'menu',
+            'windowsMenu',
             'title',
             'width',
             'height',
@@ -532,6 +535,7 @@ function defineTauri(tauri: TauriTargetConfig): TauriTargetConfig {
         window.useHttpsScheme,
         window.safeArea,
         window.windowTitle,
+        window.windowsMenu,
         window.windowsAcrylic,
         window.windowsRetainedViewport,
         window.haptics,

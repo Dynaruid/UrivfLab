@@ -177,7 +177,9 @@ class HostServicesState extends RestorationMixin<HostServicesScreen> {
                   ...this.info.children.map((label) =>
                     button('Open ' + label, () => this.run(() => desktop.open(label))),
                   ),
-                  new Text('Menu activations: ' + this.menuActivations),
+                  ...(this.menuActivations > 0
+                    ? [new Text('Menu activations: ' + this.menuActivations)]
+                    : []),
                   button(this.protect ? 'Allow window close' : 'Protect this window', () =>
                     this.setState(() => {
                       this.protect = !this.protect;
