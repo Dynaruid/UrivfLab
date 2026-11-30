@@ -178,6 +178,33 @@ for (const quality of ['full', 'adaptive', 'fastAdaptive', 'quarter', 'dualKawas
   const decoded = decodeWebFrame(encode(frame), owner, resolve);
   assert.deepEqual(decoded.commands[0].paint.imageFilter, imageFilter);
 }
+const webGL2 = {
+  vertex: '#version 300 es\nvoid main() { gl_Position = vec4(0.0); }',
+  fragment:
+    '#version 300 es\nprecision highp float; out vec4 color; void main() { color = vec4(1.0); }',
+  bindings: {
+    schema: 1,
+    profile: 'webgl2-fragment',
+    samplers: [],
+    uniforms: [{ name: 'Test', binding: { group: 1, binding: 0 }, slot: 1, layout: { size: 16 } }],
+  },
+};
+assert.throws(() => ImageFilter.webGL2Backdrop(webGL2, { bounds: area }), /std140 block size/);
+const parameters = new Uint8Array(16).fill(41);
+const extension = ImageFilter.webGL2Backdrop(webGL2, { bounds: area, parameters }).snapshot();
+parameters.fill(12);
+const effectFrame = freezeFrame(token, [
+  { op: 'saveBackdropFilter', paint: { ...base, imageFilter: extension } },
+  { op: 'restore' },
+]);
+const decodedEffect = decodeWebFrame(encode(effectFrame), owner, resolve);
+assert.deepEqual(decodedEffect.commands[0].paint.imageFilter, extension);
+assert.deepEqual(
+  JSON.parse(extension.webGL2).parameterBytes,
+  Array.from({ length: 16 }, () => 41),
+);
+disposeFrame(decodedEffect);
+disposeFrame(effectFrame);
 for (const at of [4, 8, 12, 104]) {
   const corrupt = bytes.slice();
   new DataView(corrupt.buffer).setUint32(at, 0xffffffff, true);

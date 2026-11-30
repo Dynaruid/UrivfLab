@@ -499,7 +499,6 @@ scope.onmessage = ({ data }) => {
         if (
           composition &&
           (composition.background.start !== 0 ||
-            composition.layers.length < 1 ||
             composition.layers.length > maxPlatformViewForegrounds ||
             new Set(composition.layers.map(({ id }) => id)).size !== composition.layers.length ||
             composition.layers.some(({ id }) => !layers.has(id)))

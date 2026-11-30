@@ -126,11 +126,13 @@ function effects(header: Row, read: Read, resolve: Resolve): Partial<PaintSnapsh
           inner: imageFilter(read, depth + 1),
         };
       case 25:
+      case 27:
         return {
           kind: 'runtimeFilter',
           samplingRadius: row.values[0]!,
           bounds: rect(read(30).values),
           ...runtimeProgram(row, read),
+          ...(row.color === 27 ? { webGL2: programSource(read, row.flags) } : {}),
         };
       case 26:
         return {
@@ -145,9 +147,9 @@ function effects(header: Row, read: Read, resolve: Resolve): Partial<PaintSnapsh
         return colorFilter(read, row);
     }
   }
-  function runtimeProgram(row: ReturnType<Read>, read: Read) {
-    const length = boundedCount(row.id, 16384),
-      packed = matrix(read, Math.ceil(length / 3));
+  function programSource(read: Read, sourceLength: number) {
+    const length = boundedCount(sourceLength, 16384);
+    const packed = matrix(read, Math.ceil(length / 3));
     let source = '';
     for (const word of packed) {
       check(
@@ -156,8 +158,11 @@ function effects(header: Row, read: Read, resolve: Resolve): Partial<PaintSnapsh
       );
       source += String.fromCharCode(word & 255, (word >>> 8) & 255, word >>> 16);
     }
+    return source.slice(0, length);
+  }
+  function runtimeProgram(row: ReturnType<Read>, read: Read) {
     return {
-      source: source.slice(0, length),
+      source: programSource(read, row.id),
       uniforms: matrix(read, boundedCount(row.generation, 256)),
     };
   }

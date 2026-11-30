@@ -7,9 +7,7 @@ import { tickerScheduler } from '@urivf/core/internal/framework/widgets/ticker-s
 import { Offset } from '@urivf/core/ui/offset';
 import { Theme } from '@urivf/material/theme';
 
-export type HostPage = 'platform' | 'webview' | 'texture';
 export interface HostPlacement {
-  readonly page: HostPage;
   readonly visible: boolean;
   readonly left: number;
   readonly top: number;
@@ -26,7 +24,6 @@ export interface HostPlacement {
 
 export class HostSlot extends StatefulWidget {
   constructor(
-    readonly page: HostPage,
     readonly publish: (placement: HostPlacement | null) => void,
     readonly visible: boolean,
   ) {
@@ -54,7 +51,6 @@ class HostSlotState extends State<HostSlot> {
           const { x, y } = box.localToGlobal(Offset.zero);
           const { width, height } = box.size;
           const next: HostPlacement = {
-            page: this.widget.page,
             visible: this.widget.visible,
             left: x,
             top: y,

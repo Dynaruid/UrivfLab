@@ -4,6 +4,8 @@ import { copyResourceId } from './resource-retention.ts';
 import { blendModeValues as blendModes } from './blend-mode-data.ts';
 import type { BlendMode } from './paint.ts';
 import type { ResourceId, Rect } from './types.ts';
+import { validWebGL2EffectText } from './webgl2-effect.ts';
+export type { WebGL2EffectInvocation, WebGL2EffectProgram } from './webgl2-effect.ts';
 export type TileMode = 'clamp' | 'repeated' | 'mirror' | 'decal';
 export type FilterQuality = 'none' | 'low' | 'medium' | 'high';
 export type BlurStyle = 'normal' | 'solid' | 'outer' | 'inner';
@@ -68,6 +70,7 @@ export interface RuntimeFilterSnapshot {
   readonly kind: 'runtimeFilter';
   readonly source: string;
   readonly uniforms: readonly number[];
+  readonly webGL2?: string;
   readonly bounds: Rect;
   readonly samplingRadius: number;
 }
@@ -281,9 +284,15 @@ export function freezeImageFilter(value: ImageFilterSnapshot): ImageFilterSnapsh
             'invalid-paint-effect',
             'Runtime sampling radius exceeds 256 px',
           );
+          invariant(
+            item.webGL2 === undefined || validWebGL2EffectText(item.webGL2),
+            'invalid-paint-effect',
+            'Invalid WebGL2 effect payload',
+          );
           return Object.freeze({
             kind: item.kind,
             ...freezeRuntimeValues(item, 1),
+            ...(item.webGL2 === undefined ? {} : { webGL2: item.webGL2 }),
             bounds: Object.freeze({
               x: effectScalar(x),
               y: effectScalar(y),

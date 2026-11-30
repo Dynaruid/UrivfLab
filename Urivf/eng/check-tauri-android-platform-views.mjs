@@ -8,7 +8,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { capture, execute } from '../sdk/tooling/cli/src/commands.mjs';
 import { androidDeviceArchitecture } from '../sdk/tooling/cli/src/tauri-platforms.mjs';
-import { clickCanvasControl, openHostServices } from './fixtures/testbed-platform-views.mjs';
+import {
+  checkGalleryWebView,
+  clickCanvasControl,
+  openHostServices,
+  openPlatformGallery,
+} from './fixtures/testbed-platform-views.mjs';
 
 if (!process.argv.includes('--child')) {
   await execute(process.execPath, [import.meta.filename, ...process.argv.slice(2), '--child']);
@@ -34,7 +39,7 @@ assert.equal(release.rustTarget, rustTarget);
 assert(supply.targets[rustTarget], `Missing Skia supply for ${rustTarget}`);
 const app = artifact.packageName;
 const adb = (args, timeout = 12_000) => capture('adb', ['-s', device, ...args], { timeout }).trim();
-await execute('adb', ['-s', device, 'install', '-r', path.join(built, artifact.file)]);
+await execute('adb', ['-s', device, 'install', '-r', path.resolve(built, artifact.file)]);
 const activity = adb(['shell', 'cmd', 'package', 'resolve-activity', '--brief', app])
   .split(/\r?\n/)
   .at(-1);
@@ -54,7 +59,7 @@ let browser;
 let restartedPort;
 let keyboardOpen = false;
 
-function editor() {
+function editor(text) {
   adb(['shell', 'uiautomator', 'dump', dumpPath]);
   const xml = adb(['shell', 'cat', dumpPath]);
   return [...xml.matchAll(/<node\s[^>]*>/g)]
@@ -63,7 +68,12 @@ function editor() {
         [...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, value]),
       ),
     )
-    .find((node) => node.package === app && node.class === 'android.widget.EditText');
+    .find(
+      (node) =>
+        node.package === app &&
+        node.class === 'android.widget.EditText' &&
+        (text === undefined || node.text.includes(text)),
+    );
 }
 
 async function expectResumed(expected) {
@@ -129,6 +139,20 @@ try {
   const page = context.pages()[0] ?? (await context.waitForEvent('page', { timeout: 20_000 }));
   page.setDefaultTimeout(20_000);
   await page.locator('canvas[data-urivf-frame-ready]').first().waitFor();
+  await openPlatformGallery(page);
+  await page.locator('[aria-label*="Interleaved layers"]').first().waitFor();
+  const galleryText = 'Edit text in the host control';
+  let galleryEditor;
+  for (let attempt = 0; attempt < 4 && !galleryEditor; attempt++)
+    galleryEditor = editor(galleryText);
+  assert.match(galleryEditor?.text ?? '', /Edit text in the host control/);
+  await clickCanvasControl(
+    page,
+    page.getByRole('button', { name: 'Dispose controls', exact: true }),
+  );
+  await page.getByRole('button', { name: 'Create controls', exact: true }).waitFor();
+  assert.equal(editor(galleryText), undefined);
+  await checkGalleryWebView(page);
   await page.addInitScript(() => {
     window.urivfTestbedMetricsProbe = (read) => {
       window.readUrivfTestbedMetrics = read;
@@ -177,6 +201,12 @@ try {
   const x = right - Math.round(105 * scale);
   const y = top + Math.round(81 * scale);
   const tint = await colorAt(page, x, y);
+  await clickCanvasControl(page, page.getByRole('button', { name: 'Enable backdrop' }));
+  const disableBackdrop = page.getByRole('button', { name: 'Disable backdrop' });
+  await disableBackdrop.waitFor();
+  assert.deepEqual(await colorAt(page, x, y), tint);
+  assert.equal(await page.locator('[data-urivf-platform-effect]').count(), 0);
+  await clickCanvasControl(page, disableBackdrop);
   const tap = (x, y) => adb(['shell', 'input', 'tap', String(x), String(y)]);
   tap(right - Math.round(46 * scale), top + Math.round(46 * scale));
   await page.locator('[aria-label*="Urivf clicks: 1"]').first().waitFor();
@@ -245,7 +275,7 @@ try {
   url.searchParams.delete('androidPlatformView');
   await page.goto(url.href);
   await page.locator('canvas[data-urivf-frame-ready]').first().waitFor();
-  assert.equal(editor(), undefined);
+  assert.equal(editor('Android EditText control'), undefined);
   await page.evaluate(async () => {
     const owner = { id: 'testbed-retiring-owner', generation: 1 };
     const command = (request) =>
@@ -273,7 +303,7 @@ try {
       },
     );
   });
-  assert.equal(editor(), undefined);
+  assert.equal(editor('retired'), undefined);
   if (restoration) {
     const draftText = 'Restored Android draft ' + randomUUID().slice(0, 8);
     const read = () =>

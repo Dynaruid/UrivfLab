@@ -64,6 +64,8 @@ export function partitionPlatformViewScene(
   let painted = false;
   let start = 0;
   let prefix: readonly number[] = [];
+  let hasView = false;
+  let hasEffect = false;
 
   const finishDrawing = (end: number) => {
     if (!painted) return;
@@ -77,6 +79,25 @@ export function partitionPlatformViewScene(
       const marker = markers[nextMarker++]!;
       if ('barrier' in marker) {
         parts.push({ barrier: intersect(project(marker.barrier, state), state.clip) });
+        continue;
+      }
+      if ('effect' in marker) {
+        const bounds = intersect(project(marker.effect.bounds, state), state.clip);
+        // The pair is also kept in the original frame for unsplit raster replay.
+        if (
+          hasView &&
+          !state.reason &&
+          bounds.width > 0 &&
+          bounds.height > 0 &&
+          commands[index]?.op === 'saveBackdropFilter' &&
+          commands[index + 1]?.op === 'restore'
+        ) {
+          finishDrawing(index);
+          parts.push({ effect: { ...marker.effect, bounds } });
+          start = index + 2;
+          prefix = stack.flatMap(({ indices }) => indices);
+          hasEffect = true;
+        }
         continue;
       }
       const bounds = project(marker.rect, state);
@@ -93,10 +114,12 @@ export function partitionPlatformViewScene(
         finishDrawing(index);
         start = index;
         prefix = stack.flatMap(({ indices }) => indices);
+        hasView = true;
       }
       parts.push({ view: placement });
     }
     if (index === commands.length) break;
+    if (index < start) continue;
     const command = commands[index]!;
     switch (command.op) {
       case 'save':
@@ -138,11 +161,12 @@ export function partitionPlatformViewScene(
     }
   }
   finishDrawing(commands.length);
+  if (hasEffect) return parts;
   const placed: Rect[] = [];
   let split = false;
   let budget = 16_384;
   for (const part of parts) {
-    if ('barrier' in part) continue;
+    if (!('view' in part || 'draw' in part)) continue;
     if ('view' in part) {
       if (part.view.visible) placed.push(part.view.clip);
       continue;
@@ -390,20 +414,48 @@ export function encodePlatformViewForegrounds(
 ): Uint8Array {
   const values: PaintCommand[] = [];
   const save = { op: 'save' } as const;
-  const append = (commands: readonly PaintCommand[], depth: number): void => {
+  type ClipState = { x: number; y: number; clip?: Rect };
+  const append = (commands: readonly PaintCommand[], depth: number, initial: ClipState): void => {
     if (depth > paintFrameLimits.layers) throw new Error('Platform view picture nesting exceeded');
+    const stack = [{ ...initial }];
     for (const command of commands) {
       if (values.length >= paintFrameLimits.commands)
         throw new Error('Platform view drawing exceeds the command budget');
+      const state = stack.at(-1)!;
+      const clipped = state.clip !== undefined && (state.clip.width <= 0 || state.clip.height <= 0);
+      if (
+        command.op === 'save' ||
+        command.op === 'saveLayer' ||
+        command.op === 'saveBackdropFilter'
+      ) {
+        stack.push({ ...state });
+        values.push(clipped ? save : command);
+        continue;
+      }
+      if (command.op === 'restore') {
+        stack.pop();
+        values.push(restore);
+        continue;
+      }
+      if (clipped) continue;
+      if (
+        command.op === 'clip' ||
+        (command.op === 'clipRect' && command.clipOp === 'intersect' && !command.doAntiAlias)
+      ) {
+        const rect = { ...command.rect, x: command.rect.x + state.x, y: command.rect.y + state.y };
+        state.clip = state.clip ? intersect(state.clip, rect) : rect;
+      }
       if (command.op === 'drawPicture') {
         const recording = picture(command.resource);
         if (!recording) throw new Error('Platform view picture recording has retired');
         values.push(save);
-        append(recording, depth + 1);
+        append(recording, depth + 1, state);
         values.push(restore);
       } else if (command.op === 'transform') {
         const offset = translation(command.matrix);
         if (!offset) throw new Error(nonTranslation);
+        state.x += offset[0];
+        state.y += offset[1];
         values.push({ op: 'transform', matrix: [1, 0, 0, 1, ...offset] });
       } else values.push(command);
     }
@@ -413,11 +465,13 @@ export function encodePlatformViewForegrounds(
     if (range.start === 0)
       throw new Error('A native foreground requires a transparent drawing range');
     const commands = platformViewDrawCommands(frame.commands, range).slice(1);
-    if (!clips) append(commands, 0);
+    if (!clips) append(commands, 0, { x: 0, y: 0 });
     else
       for (const clip of clips) {
         values.push(save, { op: 'clip', rect: clip });
-        append(commands, 0);
+        // UI outside this native plane may use fonts, images and filters that
+        // cannot be encoded into its shape-only foreground.
+        append(commands, 0, { x: 0, y: 0, clip });
         values.push(restore);
       }
   }

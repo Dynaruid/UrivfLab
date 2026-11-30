@@ -34,4 +34,8 @@ fragment 함수는 기본 perspective/center 보간의 `@location(0) vec2<f32>`�
 
 블록의 `layout.size`는 GLSL `std140`의 크기다. 각 멤버의 `offset`과 `wgslOffset`은 각각 WebGL2와 WGSL에서 상위 구조체 시작점으로부터의 바이트 위치다. 배열은 원소 간격을, 행렬은 열 간격을 `stride`와 `wgslStride`에 기록한다. `wgslSize`는 WGSL 블록의 바이트 크기다. [WebGL2 명세](https://registry.khronos.org/webgl/specs/latest/2.0/)
 
-WGSL 효과를 CanvasKit 장면에 연결하는 후속 작업은 [GPU 효과의 장면 합성](../../work.md#04--gpu-효과의-장면-합성)에서 다룬다.
+## CanvasKit 장면에서 사용
+
+`ImageFilter.webGL2Backdrop({ vertex, fragment, bindings }, { bounds, parameters })`에 컴파일 결과 세 개를 전달하고 `BackdropFilter`에 지정한다. `parameters`는 `webgl2-bindings.json`의 사용자 블록 크기와 오프셋으로 채운 `Uint8Array`다. 프레임 블록에는 캡처 크기, 논리 원점, 배율과 옵션의 `time`을 넣는다. 출력 색상은 premultiplied RGBA다. [Testbed 3 예제](../../sample/urivf-testbed-app-3/src/scene-effects.ts)
+
+디스플레이 표면에서는 기존 프레임버퍼의 지정 영역을 GPU 텍스처로 복사하고 같은 WebGL2 컨텍스트에서 효과를 실행한다. 효과가 성공하면 CanvasKit이 출력 텍스처의 수명을 관리한다. `ImageFiltered`의 자식이나 격리된 레이어 표면에서는 옵션의 `fallback` SkSL을 사용한다. 기본 대체 동작은 입력 색상을 유지한다. [CanvasKit 합성 경로](../../Urivf/skia/packages/web/src/scene-effects.ts)

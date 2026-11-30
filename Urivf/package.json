@@ -248,6 +248,10 @@
       "types": "./dist/framework/widgets/platform-view.d.ts",
       "default": "./dist/framework/widgets/platform-view.js"
     },
+    "./framework/widgets/platform-effect": {
+      "types": "./dist/framework/widgets/platform-effect.d.ts",
+      "default": "./dist/framework/widgets/platform-effect.js"
+    },
     "./framework/widgets/basic": {
       "types": "./dist/framework/widgets/basic.d.ts",
       "default": "./dist/framework/widgets/basic.js"

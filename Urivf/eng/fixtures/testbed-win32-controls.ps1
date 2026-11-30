@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 param(
   [Parameter(Mandatory=$true)][int]$TestbedProcess,
-  [Parameter(Mandatory=$true)][ValidateSet('showProbe', 'alternateMonitor', 'resizeCorner', 'textAccessibility', 'inspect', 'plus', 'edit', 'tab', 'scrollEditor', 'clickSaved', 'inspectSaved', 'clickClient', 'sampleClient', 'accessibility', 'dragExplorer', 'dragOut', 'menuClick', 'menuShortcut', 'windowState', 'clickNativeButton', 'typeKorean', 'narrator')][string]$Action,
+  [Parameter(Mandatory=$true)][ValidateSet('showProbe', 'alternateMonitor', 'resizeCorner', 'textAccessibility', 'inspect', 'plus', 'edit', 'tab', 'scrollEditor', 'clickSaved', 'inspectSaved', 'clickClient', 'sampleClient', 'accessibility', 'dragExplorer', 'dragOut', 'menuClick', 'menuShortcut', 'windowState', 'clickNativeButton', 'nativeWebView', 'typeKorean', 'narrator')][string]$Action,
   [int]$ClickX, [int]$ClickY, [string]$DropFile, [switch]$CancelDrop,
   [string]$WindowTitle, [ValidateSet('GKSRMF', 'SKAN')][string]$ImeKeys, [switch]$RetryIme,
   [string]$NarratorNext, [switch]$MoveDropAcrossMonitors
@@ -316,6 +316,11 @@ try {
     $point.Y = [int](($rect.Top + $rect.Bottom) / 2)
     $hit = Invoke-TestbedClick $parent $point
     @{ clicked = $hit -eq $button; handle = $button.ToInt64() } | ConvertTo-Json -Compress
+    return
+  }
+  if ($Action -eq 'nativeWebView') {
+    $document = [TestbedControls]::FindChild($parent, 'STATIC')
+    @{ visible = $document -ne [IntPtr]::Zero -and [TestbedControls]::IsWindowVisible($document) } | ConvertTo-Json -Compress
     return
   }
   if ($Action -eq 'menuClick') {

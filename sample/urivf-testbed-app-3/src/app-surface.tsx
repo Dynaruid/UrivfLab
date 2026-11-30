@@ -19,6 +19,7 @@ import {
   PlatformViewsScreen,
 } from './platform-views.ts';
 import { MaterialApp } from '@urivf/material/widgets';
+import { webViewFactory, webViewType } from './webview-platform.ts';
 
 declare global {
   interface Window {
@@ -57,15 +58,23 @@ export function App({ options }: FrontendProps) {
       ...options,
       ...(webTarget ? { fallbackFont: koreanWebFallbackFont } : {}),
       preserveDrawingBuffer: false,
-      platformViews: platformViewFactories,
+      platformViews: { ...platformViewFactories, [webViewType]: webViewFactory },
       ...(nativeEditor === 'windows'
         ? { windowsPlatformViews: [nativeEditorDemos.windows.type, 'urivf.win32.button'] as const }
         : nativeHost === 'windows' && !managedWindow
-          ? { windowsPlatformViews: ['urivf.win32.webview', 'urivf.win32.edit'] as const }
+          ? {
+              windowsPlatformViews: [
+                'urivf.win32.webview',
+                'urivf.win32.edit',
+                'urivf.win32.button',
+              ] as const,
+            }
           : {}),
-      ...(nativeEditor === 'android' ? { androidPlatformViews: true } : {}),
-      ...(nativeEditor === 'linux' ? { linuxPlatformViews: true } : {}),
-      ...(nativeEditor === 'iOS' || nativeEditor === 'macOS' ? { applePlatformViews: true } : {}),
+      ...(!managedWindow && nativeHost === 'android' ? { androidPlatformViews: true } : {}),
+      ...(!managedWindow && nativeHost === 'linux' ? { linuxPlatformViews: true } : {}),
+      ...(!managedWindow && (nativeHost === 'iOS' || nativeHost === 'macOS')
+        ? { applePlatformViews: true }
+        : {}),
     }),
     [options, webTarget, nativeEditor, nativeHost, managedWindow],
   );
@@ -101,9 +110,9 @@ export function App({ options }: FrontendProps) {
                   restorationScopeId: 'testbed',
                   home: new HostServicesScreen(),
                 })
-              : new Testbed(setPlacement, acrylic, setTransparent),
+              : new Testbed(setPlacement, acrylic, setTransparent, nativeHost, webTarget),
       }),
-    [acrylic, host?.target, managedWindow, nativeEditor],
+    [acrylic, host?.target, managedWindow, nativeEditor, nativeHost, webTarget],
   );
 
   return (
@@ -120,7 +129,7 @@ export function App({ options }: FrontendProps) {
           setError(message);
         }}
       />
-      {placement && <HostPanel key={placement.page} placement={placement} />}
+      {placement && <HostPanel placement={placement} />}
     </main>
   );
 }

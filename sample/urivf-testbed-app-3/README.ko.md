@@ -4,19 +4,21 @@
 
 `DorotiLab/samples/DorotiTestbedApp`의 기본 Material 3 샘플을 Urivf 위젯으로 옮겼습니다. 처음 실행하면 **Components**에서 시작하고 Doroti와 같은 7개 탭을 사용합니다. 너비가 1000 논리 픽셀을 넘으면 탐색 레일과 따로 스크롤할 수 있는 두 열의 갤러리가 나타납니다. 1500을 넘으면 레일이 확장됩니다. 9개 시드 색상이나 앱에 포함된 6개 이미지로 테마를 바꿀 수 있습니다.
 
-WebView는 로컬 HTML을 iframe으로 실행하며, Web 타깃에서는 사이트가 허용하는 외부 URL도 열 수 있습니다. Texture는 Canvas에 실시간 프레임을 표시합니다. 카메라와 WebCodecs는 호스트에서 지원하고 필요한 권한을 허용할 때 사용할 수 있습니다. 지원되는 Windows 11 Tauri 창에서는 Acrylic을 전환할 수 있습니다.
+Texture는 Canvas에 실시간 프레임을 표시합니다. 카메라와 WebCodecs는 호스트에서 지원하고 필요한 권한을 허용할 때 사용할 수 있습니다. 지원되는 Windows 11 Tauri 창에서는 Acrylic을 전환할 수 있습니다.
 
 ## Platform views
 
-탐색 막대의 **Platform views**를 엽니다. 접힌 탐색 레일에서는 웹 창 아이콘을 누릅니다. 편집기와 iframe 위에 보이는 **+**는 Urivf 카운터를 올립니다. 반투명 카드에서 **+** 바깥을 누르면 아래 HTML 컨트롤로 입력이 전달됩니다. **Hide overlay**, **Reverse views**, 스크롤로 편집 값과 iframe 상태가 유지되는지 확인할 수 있습니다. **Open composited views modal**을 열면 아래 컨트롤의 클릭과 Tab 진입이 차단됩니다.
+**Platform views**에서 호스트 버튼과 편집기 위에 Urivf 레이어를 겹쳐 볼 수 있습니다. **Next overlap case**로 전체 가림, 레이어 교차 배치, 포인터 통과, 순서 반전, 편집기 이동 등 10개 사례를 전환합니다. **Dispose controls**와 **Create controls**로 컨트롤을 제거하고 다시 생성합니다. **Open modal**과 **Urivf IME / native focus return** 입력란에서 포커스와 키보드 동작을 확인할 수 있습니다. 좁은 창에서는 장면을 가로로 스크롤할 수 있습니다.
 
-**Open HTML overlap demo**에서는 기존 HTML 겹침 사례를 전환하고 컨트롤을 다시 생성할 수 있습니다. **Open Host services**에서는 창, 파일, 복원, 장면 렌더링과 네이티브 WebView 예제를 실행할 수 있습니다.
+Web은 DOM 컨트롤을, Windows Tauri는 Win32 버튼과 편집기를 사용합니다. Android, Linux, iOS, macOS Tauri는 네이티브 편집기와 Material 버튼을 사용합니다. 겹침 영역의 `PlatformEffect`는 DOM 뷰에 블러와 색조를, 별도 합성되는 네이티브 컨트롤에 색조를 적용합니다. [장면 코드](src/platform-views-gallery.ts)
 
-Web과 Tauri WebView에서 동일한 `PlatformView` 위젯과 DOM 팩터리를 사용합니다. Web에서는 `platformFrame` 쿼리 매개변수로 준비 메시지를 보내는 별도 출처 HTTP(S) 문서를 지정할 수 있습니다. 준비 메시지의 출처와 발신 창을 확인한 뒤 로드 상태를 표시합니다. Tauri는 앱 안에 포함된 HTML 문서를 사용합니다. [위젯과 팩터리](src/platform-views.ts) · [수락 기준](../../history/26/11/27/work9-summary.md#수락-기준)
+**Open editor and iframe demo**에서 기존 `+` 오버레이, 블러 전환, 순서 변경, 모달을 시험할 수 있습니다. Web의 `platformFrame` 쿼리 매개변수는 검증 가능한 준비 메시지를 보내는 HTTP(S) 문서를 받습니다. Tauri는 앱에 포함된 iframe 문서를 사용합니다. 네이티브 호스트에서는 이 화면에서 전용 OS 편집기 데모도 열 수 있습니다. **Open Host services**에서 창, 파일, 복원, 장면 예제를 실행합니다. [편집기와 iframe 코드](src/platform-views.ts)
 
-Windows에서는 **Open Win32 editor demo**, Android에서는 **Open Android editor demo**, Linux에서는 **Open GTK editor demo**를 눌러 OS 편집기 위에서 같은 **+** 버튼을 시험할 수 있습니다. Windows는 계층형 Win32 `EDIT`를 WebView2와 같은 부모 창에 두고 DirectComposition에 카드를 그립니다. Android는 `EditText`와 투명 `TextureView`를 사용하며 소프트 키보드가 열리면 OS 인셋을 스크롤 영역에 반영합니다. Linux에서는 `GtkTextView`와 투명 Skia 전경을 `GtkOverlay`에 배치합니다. 창 높이를 줄이고 스크롤하면 편집기가 뷰포트 경계에서 잘리는 모습을 확인할 수 있습니다. [플랫폼별 확인 결과](../../history/26/11/27/work9-summary.md#플랫폼별-검증)
+## WebView
 
-iOS의 **Open UIKit editor demo**는 `UITextView` 위에 카드를 표시하고 소프트 키보드가 가리는 높이를 스크롤 영역에 반영합니다. macOS의 **Open AppKit editor demo**는 `NSTextView` 위에 카드를 표시합니다. 두 호스트 모두 WKWebView와 같은 부모에 편집기와 투명 `CAMetalLayer`를 배치합니다. 패키지의 실제 합성·키보드·VoiceOver 확인에는 Xcode 호스트가 필요합니다. [Apple 실행 명령](../../history/26/11/27/work9-summary.md#apple-실행-명령)
+문서 위에 탐색 도구 모음을 배치했습니다. 처음부터 표시되는 플로팅 패널은 제목 표시줄을 끌어 옮길 수 있습니다. **Blur settings**에서 블러 강도, 색조 투명도, 색상을 조절합니다. **Follow theme**는 밝은 테마와 어두운 테마에 맞춰 색상을 선택합니다. 패널을 움직이거나 설정을 바꿔도 열린 문서의 상태가 유지됩니다.
+
+HTML WebView에서는 앱에 포함된 대화형 페이지, 탐색 기록, **Read title with JS**를 사용할 수 있습니다. Web 타깃에서는 주소 입력란에 임베딩을 허용하는 HTTP(S) 페이지를 열 수 있습니다. Windows Tauri에서는 앱에 포함된 도움말을 네이티브 WebView2로 엽니다. **Use HTML WebView**로 전환하면 실제 문서에 블러를 적용할 수 있습니다. 네이티브 WebView2 위에는 색조가 적용됩니다. [WebView 코드](src/webview-gallery.ts)
 
 ## 실행
 

@@ -148,7 +148,7 @@ export class RenderWorkerFrames {
   }
 
   private attachLayers(prepared: DomViewFrame | undefined): WorkerDisplayComposition | undefined {
-    if (!prepared?.layers.length) return;
+    if (!prepared?.split) return;
     const layers = prepared.layers.map(({ canvas, range }) => {
       let id = this.layers.get(canvas);
       if (id === undefined) {

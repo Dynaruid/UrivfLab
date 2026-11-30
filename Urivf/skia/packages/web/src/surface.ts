@@ -3,11 +3,14 @@ import type {
   Canvas,
   CanvasKit,
   GrDirectContext,
+  Image,
   Surface,
   WebGLContextHandle,
 } from 'canvaskit-wasm';
 import type { FrameDiagnostics } from '@urivf/core/ui/frame';
 import type { PaintFrame, ViewMetrics } from '@urivf/core/ui/types';
+import { WebGL2Backdrop } from './webgl2-backdrop.ts';
+import type { BackdropPixels } from './webgl2-backdrop.ts';
 
 export type WebSkiaCanvas = HTMLCanvasElement | OffscreenCanvas;
 export interface WebSurfaceMetrics extends ViewMetrics {
@@ -51,6 +54,7 @@ export class WebSkiaSurface {
   private surface: Surface | undefined;
   private handle: WebGLContextHandle | undefined;
   private gl: WebGL2RenderingContext | undefined;
+  private backdrops: WebGL2Backdrop | undefined;
   private parked = false;
   private backingScale: number | undefined;
   private backingLimit: { width: number; height: number } | undefined;
@@ -201,6 +205,11 @@ export class WebSkiaSurface {
     return this.gl?.isContextLost() ?? false;
   }
 
+  readonly renderBackdrop = (surface: Surface, data: string, box: BackdropPixels): Image | null => {
+    if (surface !== this.surface || !this.gl) return null;
+    return (this.backdrops ??= new WebGL2Backdrop(this.gl)).draw(surface, data, box);
+  };
+
   poll(fence: WebGLSync, started: number): 'signaled' | 'waiting' | 'lost' | 'failed' | 'timeout' {
     const gl = this.gl!,
       status = gl.clientWaitSync(fence, 0, 0);
@@ -232,6 +241,8 @@ export class WebSkiaSurface {
 
   reset(abandon: boolean, close = false): void {
     const gl = this.gl;
+    this.backdrops?.dispose();
+    this.backdrops = undefined;
     this.surface?.delete();
     this.surface = undefined;
     if (this.context) {

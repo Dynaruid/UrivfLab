@@ -34,6 +34,12 @@ Import APIs from explicit subpaths. Core has no aggregate root API.
 
 Public subpaths are listed in [package.json](package.json). Core does not depend on React Native or OS APIs.
 
+## Inline backdrop effects
+
+`PlatformEffect` from `@urivf/core/framework/widgets/platform-effect` blurs and tints the scene behind its box before painting its child. Set `style.strength` from 0 to 1, `style.saturation` from 0 to 2, and `style.tint` to an ARGB color. Give childless effects an explicit size with `SizedBox` or `Positioned`.
+
+CanvasKit reads pixels on the same surface. The browser compositor can also sample live DOM controls and iframes in rectangular slots. When a host cannot sample a separate OS surface, the effect paints the configured tint. [Testbed 3 Platform views](../sample/urivf-testbed-app-3/src/platform-views.ts)
+
 ## Widget applications
 
 ```ts

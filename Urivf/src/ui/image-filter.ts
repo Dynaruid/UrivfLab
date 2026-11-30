@@ -9,7 +9,12 @@ import type {
   VariableBlurQuality,
 } from './paint-effects-data.ts';
 import type { Rect } from './types.ts';
+import { encodeWebGL2Effect } from './webgl2-effect.ts';
+import type { WebGL2EffectAssets } from './webgl2-effect.ts';
 export type { VariableBlurQuality } from './paint-effects-data.ts';
+export type { WebGL2EffectAssets } from './webgl2-effect.ts';
+const passthrough =
+  'uniform shader inputImage; half4 main(float2 p) { return inputImage.eval(p); }';
 const variableBlurSource = `
 uniform shader inputImage;
 uniform float4 region;
@@ -110,6 +115,32 @@ export abstract class ImageFilter {
       uniforms: program.uniforms,
       bounds: options.bounds,
       samplingRadius: options.samplingRadius ?? 0,
+    });
+  }
+  /** Run a compiled WGSL fragment over a display backdrop. Provide SkSL for isolated layers. */
+  static webGL2Backdrop(
+    assets: WebGL2EffectAssets,
+    {
+      bounds,
+      samplingRadius = 0,
+      parameters = new Uint8Array(),
+      time = 0,
+      fallback = { source: passthrough, uniforms: [] },
+    }: {
+      readonly bounds: Rect;
+      readonly samplingRadius?: number;
+      readonly parameters?: Uint8Array;
+      readonly time?: number;
+      readonly fallback?: { readonly source: string; readonly uniforms: readonly number[] };
+    },
+  ): ImageFilter {
+    return new ValueImageFilter({
+      kind: 'runtimeFilter',
+      webGL2: encodeWebGL2Effect(assets, parameters, time),
+      source: fallback.source,
+      uniforms: fallback.uniforms,
+      bounds,
+      samplingRadius,
     });
   }
   /** An axis-aligned sigma ramp. Omit quality to use the original 25-tap kernel. */

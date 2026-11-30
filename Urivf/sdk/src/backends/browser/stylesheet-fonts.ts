@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import type { ResourceId } from '@urivf/core/ui/types';
 import type { WebSkiaLibrary } from '@urivf/skia-web/library';
+import { abortWhenAny } from '../../runtime/abort.ts';
 
 const fontSizeLimit = 16 * 1024 * 1024;
 const stylesheetSizeLimit = 2 * 1024 * 1024;
 
 function fontUrl(value: string, base: string): URL | null {
-  if (!URL.canParse(value, base)) return null;
-  const url = new URL(value, base);
+  let url: URL;
+  try {
+    url = new URL(value, base);
+  } catch {
+    return null;
+  }
   if (url.username || url.password) return null;
   if (url.protocol === 'tauri:' && url.hostname === 'localhost' && !url.port) return url;
   return url.protocol === 'https:' || url.protocol === 'http:' ? url : null;
@@ -61,7 +66,7 @@ export async function loadStylesheetFonts(
   if (!owner || !links.length) return;
   const view = owner;
   const timeout = AbortSignal.timeout(8_000);
-  const signal = openingSignal ? AbortSignal.any([openingSignal, timeout]) : timeout;
+  const signal = openingSignal ? abortWhenAny(openingSignal, timeout) : timeout;
   const visited = new Set<string>();
   const loaded = new Set<string>();
   let bytesRemaining = 64 * 1024 * 1024;

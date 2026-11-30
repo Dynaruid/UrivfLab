@@ -20,6 +20,7 @@ import { installAppPlugins } from '../../platform-plugin.ts';
 import { webDialogWindows } from './dialog-windows.ts';
 import { browserDeviceServices } from '../../backends/browser/devices.ts';
 import { DeviceScope } from '../../runtime/device-scope.ts';
+import { abortWhenAny } from '../../runtime/abort.ts';
 import { browserRestorationStore } from '../../runtime/restoration-store.ts';
 import { BrowserRenderer } from '../../backends/browser/renderer.ts';
 import type { WebRenderMode } from '../../backends/browser/render-protocol.ts';
@@ -514,7 +515,7 @@ async function openWebApplication(
   const fallback = options.fallbackFont;
   if (fallback && job.fontLoad) {
     const signal = options.signal
-      ? AbortSignal.any([options.signal, job.fontLoad.signal])
+      ? abortWhenAny(options.signal, job.fontLoad.signal)
       : job.fontLoad.signal;
     let retryAfter = 0;
     library.onMissingGlyphs = (codePoints) => {

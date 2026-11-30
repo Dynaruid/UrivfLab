@@ -8,8 +8,8 @@ import type { Image } from './image.ts';
 import { PictureRecorder } from './picture-recorder.ts';
 import type { BlendMode } from './paint.ts';
 import { Paint } from './paint.ts';
-import type { ColorFilter } from './color-filter.ts';
-import type { ImageFilter } from './image-filter.ts';
+import { ColorFilter } from './color-filter.ts';
+import { ImageFilter } from './image-filter.ts';
 import type { Rect, PaintCommand } from './types.ts';
 import type { Offset } from './geometry.ts';
 import type { Clip } from './clip.ts';
@@ -791,9 +791,19 @@ export class SceneBuilder {
   }
   addPlatformView(marker: PlatformViewMarker): void {
     const current = this.current();
+    const canvas = new Canvas();
+    if ('effect' in marker) {
+      const { sigma, saturation } = marker.effect;
+      const blur =
+        sigma > 0 ? ImageFilter.blur({ sigmaX: sigma, sigmaY: sigma, tileMode: 'clamp' }) : null;
+      const color = saturation === 1 ? null : ColorFilter.saturation(saturation);
+      const filter =
+        blur && color ? ImageFilter.compose({ inner: blur, outer: color }) : (blur ?? color);
+      canvas.saveBackdropFilter(new Paint({ imageFilter: filter, blendMode: 'src' }));
+    }
     current.insertions.push({
       mark: current.canvas.commands.length,
-      recording: new LayerRecording(new Canvas(), [], null, undefined, marker),
+      recording: new LayerRecording(canvas, [], null, undefined, marker),
     });
   }
   pop(): void {

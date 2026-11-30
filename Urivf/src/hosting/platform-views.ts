@@ -278,7 +278,16 @@ interface PlatformViewSlotMarker {
   readonly visible: boolean;
 }
 
-export type PlatformViewMarker = PlatformViewSlotMarker | { readonly barrier: Rect };
+export interface PlatformBackdrop {
+  readonly bounds: Rect;
+  readonly sigma: number;
+  readonly saturation: number;
+}
+
+export type PlatformViewMarker =
+  | PlatformViewSlotMarker
+  | { readonly barrier: Rect }
+  | { readonly effect: PlatformBackdrop };
 export type RecordedPlatformView = PlatformViewMarker & {
   readonly index: number;
 };
@@ -303,7 +312,8 @@ export interface PlatformViewDrawRange {
 export type PlatformViewScenePart =
   | { readonly draw: PlatformViewDrawRange }
   | { readonly view: PlatformViewPlacement }
-  | { readonly barrier: Rect };
+  | { readonly barrier: Rect }
+  | { readonly effect: PlatformBackdrop };
 
 export interface PlatformViewHitRegion {
   readonly instanceId: number;

@@ -5,13 +5,72 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
+import { PlatformViewRegistry } from '@urivf/core/hosting/platform-views';
 import { execute } from '../sdk/tooling/cli/src/commands.mjs';
 import { removeDirectory } from '../sdk/tooling/cli/src/publication.mjs';
+import { NativePlatformViews } from '../sdk/dist/backends/browser/native-platform-views.js';
 
 if (!process.argv.includes('--child')) {
   await execute(process.execPath, [import.meta.filename, '--child'], { timeout: 1_200_000 });
   process.exit(0);
 }
+
+async function checkWindowsOcclusion() {
+  const owner = { id: 'occlusion', generation: 1 };
+  const registry = new PlatformViewRegistry(owner);
+  const ready = Promise.withResolvers();
+  let created = 0;
+  const native = new NativePlatformViews(
+    { getBoundingClientRect: () => ({ x: 0, y: 0 }) },
+    registry,
+    async () => ({
+      async create() {
+        created++;
+      },
+      async remove() {},
+      async close() {},
+    }),
+    ['urivf.win32.edit'],
+    () => {},
+    true,
+  );
+  const reservation = registry.reserve('urivf.win32.edit', '', ready.resolve, () => {});
+  try {
+    reservation.start();
+    assert.equal((await ready.promise).kind, 'ready');
+    const bounds = { x: 0, y: 0, width: 50, height: 50 };
+    const slot = {
+      instanceId: reservation.identity.instanceId,
+      bounds,
+      clip: bounds,
+      visible: true,
+    };
+    const html = { ...slot, instanceId: 100 };
+    const prepare = (...views) =>
+      native.prepare({
+        token: {
+          owner,
+          sequence: 1,
+          metrics: { scale: 1, physicalWidth: 100, physicalHeight: 100 },
+        },
+        commands: [],
+        platformViews: { parts: views.map((view) => ({ view })), input: [] },
+      });
+    assert.deepEqual(prepare(html, slot).placements, [slot]);
+    assert.deepEqual(prepare(slot, html).placements, []);
+    assert.equal(reservation.status.kind, 'unavailable');
+    assert.deepEqual(prepare(html, { ...slot, visible: false }).placements, []);
+    assert.equal(reservation.status.kind, 'ready');
+    assert.deepEqual(prepare(html, slot).placements, [slot]);
+    assert.equal(created, 1);
+  } finally {
+    registry.dispose();
+    await native.dispose();
+  }
+  console.log('Windows slot placement recovered after an occluding DOM view moved behind it');
+}
+
+await checkWindowsOcclusion();
 
 // Exercise a real OffscreenCanvas loss and delay replies on only the test worker.
 const controlWorker = `

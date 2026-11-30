@@ -312,6 +312,31 @@ disjoint.addPlatformView(marker);
 disjoint._appendCanvasCommands([{ ...rect, rect: { ...rect.rect, x: 100 } }]);
 assert.equal(capture(disjoint).drawing.length, 1);
 
+const effectBounds = { x: 20, y: 18, width: 32, height: 22 };
+const effect = { effect: { bounds: effectBounds, sigma: 6, saturation: 0.7 } };
+const effectScene = new SceneBuilder();
+effectScene.addPlatformView(marker);
+const effectClip = effectScene.pushClipRect(effectBounds);
+effectScene.addPlatformView(effect);
+effectScene._appendCanvasCommands([rect]);
+effectScene.pop();
+const hosted = capture(effectScene);
+assert.deepEqual(hosted.parts[2], effect);
+assert.equal(
+  hosted.drawing.flat().some(({ op }) => op === 'saveBackdropFilter'),
+  false,
+);
+assert.equal(hosted.drawing[1].at(-2).op, 'rect');
+const raster = new SceneBuilder();
+const rasterClip = raster.pushClipRect(effectBounds);
+raster.addPlatformView(effect);
+raster._appendCanvasCommands([rect]);
+raster.pop();
+assert.equal(
+  capture(raster).drawing[0].some(({ op }) => op === 'saveBackdropFilter'),
+  true,
+);
+
 const modal = new SceneBuilder();
 modal.addPlatformView(marker);
 modal.addPlatformView({ barrier: viewport });
@@ -354,9 +379,44 @@ assert.deepEqual(decoded.commands, [
   { op: 'restore' },
 ]);
 assert.throws(() => encodePlatformViewForeground(source, foreground, () => [nested]), /nesting/);
+const clippedRecording = () => [
+  { op: 'save' },
+  { op: 'transform', matrix: [1, 0, 0, 1, 100, 0] },
+  { op: 'clip', rect: { x: 0, y: 0, width: 20, height: 20 } },
+  { op: 'paragraph', resource: { id: 'outside-native-slot', generation: 1 }, x: 0, y: 0 },
+  { op: 'restore' },
+  rect,
+];
+assert.throws(
+  () => encodePlatformViewForeground(source, foreground, clippedRecording),
+  /external drawing resources/,
+);
+const clippedPacket = encodePlatformViewForeground(source, foreground, clippedRecording, {
+  x: 0,
+  y: 0,
+  width: 60,
+  height: 60,
+});
+const clippedForeground = decodeWebFrame(clippedPacket, token.owner, () => {
+  assert.fail('The clipped native packet retained a resource reference');
+});
+assert.deepEqual(
+  clippedForeground.commands.filter(({ op }) => op === 'rect'),
+  [rect],
+);
 disposeFrame(source);
 disposeFrame(decoded);
-for (const disposable of [opacity, outer, retained, firstClip, secondClip, layer])
+disposeFrame(clippedForeground);
+for (const disposable of [
+  opacity,
+  outer,
+  retained,
+  firstClip,
+  secondClip,
+  layer,
+  effectClip,
+  rasterClip,
+])
   disposable.dispose();
 console.log(
   'Platform view reservations, stale events, retained scopes, fallback and pixel-only snapshots passed.',

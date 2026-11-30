@@ -487,7 +487,7 @@ export class BrowserRenderer implements Renderer {
       });
     let result: SubmitResult;
     if (this.direct) {
-      if (prepared?.layers.length) {
+      if (prepared?.split) {
         try {
           result = this.library.submit(frame, lease, diagnostics, prepared);
         } catch {

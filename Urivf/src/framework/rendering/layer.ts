@@ -464,7 +464,7 @@ export class PlatformViewLayer extends Layer {
   }
 
   override supportsRasterization(): boolean {
-    return 'barrier' in this.marker;
+    return 'barrier' in this.marker || 'effect' in this.marker;
   }
 
   override addToScene(builder: SceneBuilder): void {

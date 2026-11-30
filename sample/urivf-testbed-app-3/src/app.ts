@@ -22,6 +22,7 @@ import { GlobalKey } from '@urivf/core/framework/widgets/global-key';
 import { Icon } from '@urivf/core/framework/widgets/icon';
 import { Image } from '@urivf/core/framework/widgets/image';
 import { LayoutBuilder } from '@urivf/core/framework/widgets/layout-builder';
+import { PreferredSize } from '@urivf/core/framework/widgets/preferred-size';
 import { ScrollController } from '@urivf/core/framework/widgets/scroll-controller';
 import { defaultScrollNotificationPredicate } from '@urivf/core/framework/widgets/scroll-notification';
 import { ClampingScrollPhysics } from '@urivf/core/framework/widgets/scroll-physics';
@@ -33,12 +34,14 @@ import * as M from '@urivf/material/widgets';
 import type { WindowAcrylic } from '@urivf/sdk/frontend/dom/environment';
 import { ComponentsScreen, type ComponentsState } from './components.ts';
 import { GalleryDrawer } from './gallery-drawer.ts';
-import { HostSlot, type HostPage, type HostPlacement } from './host-slot.ts';
+import { HostSlot, type HostPlacement } from './host-slot.ts';
 import { imageScheme, themeImages, themeImageAsset } from './image-palette.ts';
 import { ColorScreen, ElevationScreen, TypographyScreen } from './theme-screens.ts';
-import { PlatformViewsScreen } from './platform-views.ts';
+import { PlatformViewsGallery } from './platform-views-gallery.ts';
+import { PlatformViewsScreen, type nativeEditorDemos } from './platform-views.ts';
 import { HostServicesScreen } from './host-services.ts';
 import { RestorableInt, RestorationMixin } from '@urivf/core/framework/widgets/restoration';
+import { WebViewGallery } from './webview-gallery.ts';
 
 const seeds = [
   ['M3 Baseline', 0xff6750a4],
@@ -85,7 +88,7 @@ const railDestinations = destinations.map(
 const navigationItemWidth = 96;
 type NavigationLayout = 'scrollingBar' | 'bar' | 'rail' | 'extendedRail';
 const platformDestination = 4;
-const htmlOverlapExample = 7;
+const editorAndIframeExample = 7;
 // Stored checkpoints use 8 for the Host services screen and its draft.
 const hostServicesExample = 8;
 const popupShape = new RoundedRectangleBorder({ borderRadius: BorderRadius.circular(10) });
@@ -103,6 +106,8 @@ export class Testbed extends StatefulWidget {
     readonly showHost: (placement: HostPlacement | null) => void,
     readonly acrylic: WindowAcrylic | undefined,
     readonly setTransparent: (enabled: boolean) => void,
+    readonly nativeHost: keyof typeof nativeEditorDemos | undefined,
+    readonly webTarget: boolean,
   ) {
     super();
   }
@@ -190,6 +195,8 @@ class TestbedState extends State<Testbed> {
       themeMode: this.mode,
       home: new Home({
         showHost: this.widget.showHost,
+        nativeHost: this.widget.nativeHost,
+        webTarget: this.widget.webTarget,
         seed: this.seed,
         image: this.image,
         pendingImage: this.pendingImage,
@@ -217,6 +224,8 @@ class TestbedState extends State<Testbed> {
 
 interface HomeOptions {
   readonly showHost: Testbed['showHost'];
+  readonly nativeHost: Testbed['nativeHost'];
+  readonly webTarget: boolean;
   readonly seed: number;
   readonly image: number | null;
   readonly pendingImage: number | null;
@@ -254,7 +263,7 @@ class HomeState extends RestorationMixin<Home> {
     const value = this.selection.value;
     if ((value >= 0 && value < destinations.length) || value === hostServicesExample)
       this.selected = value;
-    else if (value === htmlOverlapExample) this.selected = platformDestination;
+    else if (value === editorAndIframeExample) this.selected = platformDestination;
   }
   override dispose(): void {
     this.bottomScroll.dispose();
@@ -266,7 +275,7 @@ class HomeState extends RestorationMixin<Home> {
     if (this.selected === selected) return;
     this.setState(() => {
       this.selected = selected;
-      this.selection.value = selected === htmlOverlapExample ? platformDestination : selected;
+      this.selection.value = selected === editorAndIframeExample ? platformDestination : selected;
     });
     if (this.narrow) this.revealDestination();
   };
@@ -488,18 +497,21 @@ class HomeState extends RestorationMixin<Home> {
       case 3:
         return new ElevationScreen();
       case 5:
-        return this.hostSlot('webview');
+        return new WebViewGallery(
+          this.widget.options.nativeHost === 'windows',
+          this.widget.options.webTarget,
+        );
       case 6:
-        return this.hostSlot('texture');
-      case htmlOverlapExample:
-        return this.platformSubpage(this.hostSlot('platform'));
+        return new HostSlot(this.widget.options.showHost, !this.popupOpen);
+      case editorAndIframeExample:
+        return this.platformSubpage(new PlatformViewsScreen());
       case hostServicesExample:
         return this.platformSubpage(new HostServicesScreen());
       default:
-        return new PlatformViewsScreen(undefined, [
+        return new PlatformViewsGallery(this.widget.options.nativeHost, [
           new M.TextButton({
-            child: new Text('Open HTML overlap demo'),
-            onPressed: () => this.select(htmlOverlapExample),
+            child: new Text('Open editor and iframe demo'),
+            onPressed: () => this.select(editorAndIframeExample),
           }),
           new M.TextButton({
             child: new Text('Open Host services'),
@@ -507,10 +519,6 @@ class HomeState extends RestorationMixin<Home> {
           }),
         ]);
     }
-  }
-
-  private hostSlot(page: HostPage): Widget {
-    return new HostSlot(page, this.widget.options.showHost, !this.popupOpen);
   }
 
   private platformSubpage(child: Widget): Widget {
@@ -563,18 +571,20 @@ class HomeState extends RestorationMixin<Home> {
     return new SizedBox(
       undefined,
       80,
-      new M.Scrollbar({
-        controller: this.bottomScroll,
-        thumbVisibility: true,
-        thickness: 4,
-        child: new SingleBoxScrollView({
-          scrollDirection: Axis.horizontal,
+      new ClipRect(
+        new M.Scrollbar({
           controller: this.bottomScroll,
-          primary: false,
-          physics: new ClampingScrollPhysics(),
-          child: new SizedBox(destinations.length * navigationItemWidth, 80, bar),
+          thumbVisibility: true,
+          thickness: 4,
+          child: new SingleBoxScrollView({
+            scrollDirection: Axis.horizontal,
+            controller: this.bottomScroll,
+            primary: false,
+            physics: new ClampingScrollPhysics(),
+            child: new SizedBox(destinations.length * navigationItemWidth, 80, bar),
+          }),
         }),
-      }),
+      ),
     );
   }
 
@@ -622,24 +632,33 @@ class HomeState extends RestorationMixin<Home> {
     const background = acrylic
       ? new Color(M.Theme.of(context).colorScheme.surface).withAlpha(96)
       : null;
+    const appBar = new M.AppBar({
+      title: new Text('Urivf Material 3', { maxLines: 1, overflow: 'ellipsis' }),
+      actions: wide ? [] : this.actions(context),
+      automaticallyImplyActions: false,
+      notificationPredicate: (notification) =>
+        defaultScrollNotificationPredicate(notification) &&
+        (this.selected !== 0 ||
+          this.components.currentState?.ownsScrollNotification(notification) === true),
+      ...(acrylic
+        ? {
+            backgroundColor: new Color(0),
+            surfaceTintColor: new Color(0),
+            scrolledUnderElevation: 0,
+          }
+        : {}),
+    });
+    const nativeGallery =
+      this.widget.options.nativeHost !== undefined &&
+      (this.selected === platformDestination || this.selected === 5);
     return new M.Scaffold({
       backgroundColor: background,
-      appBar: new M.AppBar({
-        title: new Text('Urivf Material 3', { maxLines: 1, overflow: 'ellipsis' }),
-        actions: wide ? [] : this.actions(context),
-        automaticallyImplyActions: false,
-        notificationPredicate: (notification) =>
-          defaultScrollNotificationPredicate(notification) &&
-          (this.selected !== 0 ||
-            this.components.currentState?.ownsScrollNotification(notification) === true),
-        ...(acrylic
-          ? {
-              backgroundColor: new Color(0),
-              surfaceTintColor: new Color(0),
-              scrolledUnderElevation: 0,
-            }
-          : {}),
-      }),
+      appBar: nativeGallery
+        ? new PreferredSize({
+            preferredSize: appBar.preferredSize,
+            child: new ClipRect(appBar),
+          })
+        : appBar,
       endDrawer: this.selected === 0 ? new GalleryDrawer() : null,
       body: new Column(
         [

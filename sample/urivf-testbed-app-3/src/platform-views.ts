@@ -22,6 +22,7 @@ import { FocusNode } from '@urivf/core/framework/widgets/focus';
 import { Focus } from '@urivf/core/framework/widgets/focus-scope';
 import { GestureDetector } from '@urivf/core/framework/widgets/gesture-detector';
 import { Navigator } from '@urivf/core/framework/widgets/navigation';
+import { PlatformEffect } from '@urivf/core/framework/widgets/platform-effect';
 import { PlatformView } from '@urivf/core/framework/widgets/platform-view';
 import { IgnorePointer } from '@urivf/core/framework/widgets/pointer-blocking';
 import { RepaintBoundary } from '@urivf/core/framework/widgets/repaint-boundary';
@@ -39,6 +40,7 @@ import { getFrontendHost } from '@urivf/sdk/frontend/dom/environment';
 import readyScript from './platform-frame-document.js?url&no-inline';
 
 export const editorType = 'testbed.composited-editor';
+export const buttonType = 'testbed.composited-button';
 const frameType = 'testbed.composited-frame';
 const initialText =
   'This is the native HTML editor.\nDrag to select text across the tinted card.\n한글을 입력하거나 선택할 수 있습니다.';
@@ -89,6 +91,17 @@ export function nativeEditorHost(
 }
 
 export const platformViewFactories: DomPlatformViewFactories = {
+  [buttonType]: {
+    create({ document, signal, emit }) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Host button';
+      button.style.cssText =
+        'font:500 16px system-ui;border:1px solid #817e88;background:#e7ddff;color:#251542';
+      button.addEventListener('click', () => emit({ kind: 'click' }), { signal });
+      return { element: button };
+    },
+  },
   [editorType]: {
     create({ document, creationParams, signal, emit }) {
       const editor = document.createElement('textarea');
@@ -171,10 +184,7 @@ const action = (label: string, onPressed: () => void) =>
   new M.OutlinedButton({ child: new Text(label), onPressed });
 
 export class PlatformViewsScreen extends StatefulWidget {
-  constructor(
-    readonly nativeEditor?: keyof typeof nativeEditorDemos,
-    readonly galleryActions: readonly Widget[] = [],
-  ) {
+  constructor(readonly nativeEditor?: keyof typeof nativeEditorDemos) {
     super();
   }
 
@@ -190,6 +200,7 @@ class PlatformViewsState extends State<PlatformViewsScreen> {
   private readonly frameButtonFocus = new FocusNode();
   private readonly nativeButtonFocus = new FocusNode();
   private overlay = true;
+  private effectEnabled = false;
   private reversed = false;
   private clicks = 0;
   private nativeClicks = 0;
@@ -237,12 +248,18 @@ class PlatformViewsState extends State<PlatformViewsScreen> {
           : this.editorButtonFocus;
     const overlay = this.overlay
       ? [
-          new Positioned(new IgnorePointer(new ColoredBox({ color: 0x517c64c4 })), {
-            top: 12,
-            right: 12,
-            width: 166,
-            height: 88,
-          }),
+          new Positioned(
+            new IgnorePointer(
+              new PlatformEffect({
+                style: {
+                  strength: this.effectEnabled ? 0.75 : 0,
+                  saturation: this.effectEnabled ? 0.7 : 1,
+                  tint: 0x517c64c4,
+                },
+              }),
+            ),
+            { top: 12, right: 12, width: 166, height: 88 },
+          ),
           new Positioned(
             new Semantics({
               container: true,
@@ -330,6 +347,12 @@ class PlatformViewsState extends State<PlatformViewsScreen> {
         this.overlay = !this.overlay;
       }),
     );
+    const effectToggle = action(this.effectEnabled ? 'Disable backdrop' : 'Enable backdrop', () =>
+      this.setState(() => {
+        this.effectEnabled = !this.effectEnabled;
+      }),
+    );
+    const overlayActions = new Wrap([toggle, effectToggle], { spacing: 8 });
     if (demo) {
       const theme = M.Theme.of(context);
       const content = new DefaultTextStyle(
@@ -341,7 +364,7 @@ class PlatformViewsState extends State<PlatformViewsScreen> {
               new Text(demo.title, { style: theme.textTheme.titleLarge ?? undefined }),
               new Text('Urivf clicks: ' + this.clicks),
               action('Return to Testbed 3', () => changeHost()),
-              toggle,
+              overlayActions,
               action('Open composited views modal', openModal),
               ...(native === 'windows'
                 ? [
@@ -415,15 +438,14 @@ class PlatformViewsState extends State<PlatformViewsScreen> {
         EdgeInsets.all(24),
         new Column(
           [
-            new Text('Platform views', {
+            new Text('Editor and iframe', {
               style: M.Theme.of(context).textTheme.titleLarge ?? undefined,
             }),
-            new Text('Select text through the tinted card or press the + buttons.'),
-            toggle,
+            new Text('Select text through the overlay or press the + buttons.'),
+            overlayActions,
             ...(nativeHost
               ? [action(nativeEditorDemos[nativeHost].link, () => changeHost(nativeHost))]
               : []),
-            new Wrap(this.widget.galleryActions, { spacing: 8 }),
             ...(this.reversed ? [frame, editor] : [editor, frame]),
             new ClipRect(new Text('Urivf clicks: ' + this.clicks)),
             new ClipRect(

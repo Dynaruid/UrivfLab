@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { capture } from '../../sdk/tooling/cli/src/commands.mjs';
-import { clickCanvasControl } from './testbed-platform-views.mjs';
+import { clickCanvasControl, openPlatformGallery } from './testbed-platform-views.mjs';
 
 export async function checkWin32PlatformViews(page, pid) {
   const manifest = JSON.parse(
@@ -45,6 +45,53 @@ export async function checkWin32PlatformViews(page, pid) {
   );
   assert(probe.types.includes('urivf.win32.edit'));
   const initial = new URL(page.url());
+  assert.equal(native('showProbe').visible, true);
+  await openPlatformGallery(page);
+  await page.locator('[aria-label*="Interleaved layers"]').first().waitFor();
+  const galleryAction = (name) =>
+    clickCanvasControl(page, page.getByRole('button', { name, exact: true }));
+  for (const stage of ['Translucent cover', 'Pointer pass-through', 'Reverse order']) {
+    await galleryAction('Next overlap case');
+    await page
+      .locator('[aria-label*=' + JSON.stringify(stage) + ']')
+      .first()
+      .waitFor();
+  }
+  let galleryButton;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    galleryButton = native('clickNativeButton');
+    if (galleryButton.clicked) break;
+    await delay(175);
+  }
+  assert.equal(
+    galleryButton.clicked,
+    true,
+    JSON.stringify({
+      galleryButton,
+      editor: native(),
+      dashboard: galleryButton.clicked
+        ? undefined
+        : (await page.locator('main').ariaSnapshot())
+            .split('\n')
+            .filter((line) =>
+              /crosses|clip|native|reason|editor|foreground|unsupported|platform/i.test(line),
+            ),
+    }),
+  );
+  await page.locator('[aria-label*="Host clicks: 1"]').first().waitFor();
+  const galleryEditor = native();
+  assert(galleryEditor.visible && galleryEditor.className.toUpperCase() === 'EDIT');
+  await galleryAction('Dispose controls');
+  await page.getByRole('button', { name: 'Create controls', exact: true }).waitFor();
+  assert.equal(native().handle, 0);
+  await galleryAction('Create controls');
+  await page.getByRole('button', { name: 'Dispose controls', exact: true }).waitFor();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (native().visible) break;
+    await delay(160);
+  }
+  assert(native().visible);
+  assert.notEqual(native().handle, galleryEditor.handle);
   const demo = new URL(initial);
   demo.searchParams.set('win32PlatformView', '1');
   await page.goto(demo.href);
@@ -84,6 +131,14 @@ export async function checkWin32PlatformViews(page, pid) {
   assert.deepEqual(original.editorBackground, original.windowColor);
   assert(original.sampleUnobstructed && hasTint(original), JSON.stringify(original));
   assert.equal(await page.locator('canvas[data-urivf-platform-foreground]').count(), 0);
+  await clickCanvasControl(page, page.getByRole('button', { name: 'Enable backdrop' }));
+  const disableBackdrop = page.getByRole('button', { name: 'Disable backdrop' });
+  await disableBackdrop.waitFor();
+  const fallback = await waitVisible(true);
+  assert.equal(fallback.handle, original.handle);
+  assert(hasTint(fallback), JSON.stringify(fallback));
+  assert.equal(await page.locator('[data-urivf-platform-effect]').count(), 0);
+  await clickCanvasControl(page, disableBackdrop);
   const plus = native('plus');
   assert.notEqual(plus.hitClass.toUpperCase(), 'EDIT');
   await page.locator('[aria-label*="Urivf clicks: 1"]').first().waitFor();
@@ -152,7 +207,9 @@ export async function checkWin32PlatformViews(page, pid) {
   await page.getByRole('button', { name: 'Show second native view' }).waitFor();
   assert.equal((await waitVisible(true)).handle, original.handle);
   await page.goto(initial.href);
-  await page.locator('canvas[data-urivf-frame-ready]').first().waitFor();
+  await openPlatformGallery(page);
+  assert.notEqual((await waitVisible(true)).handle, original.handle);
+  await clickCanvasControl(page, page.getByRole('tablist').first().getByRole('tab').first());
   const removed = await waitVisible(false);
   assert.equal(removed.handle, 0);
   assert.equal(removed.foregroundHandle, 0);

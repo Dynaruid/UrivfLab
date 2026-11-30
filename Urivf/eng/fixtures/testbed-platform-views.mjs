@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 const editorType = '[data-urivf-platform-view="testbed.composited-editor"]';
 const frameType = '[data-urivf-platform-view="testbed.composited-frame"]';
 const foreground = 'canvas[data-urivf-platform-foreground]';
+const backdrop = '[data-urivf-platform-effect]';
 const labelContaining = (page, text) =>
   page.locator('[aria-label*=' + JSON.stringify(text) + ']').first();
 
@@ -112,13 +113,61 @@ export async function pixel(page, x, y) {
   );
 }
 
-export async function openPlatformViews(page) {
+async function checkLiveBackdrop(page, iframe, frame, addFrame) {
+  const frameBox = await iframe.boundingBox();
+  const buttonBox = await addFrame.boundingBox();
+  assert(frameBox && buttonBox);
+  const setBackground = (background) =>
+    frame.locator('html').evaluate(async (element, value) => {
+      element.style.background = value;
+      element.ownerDocument.body.style.background = value ? 'transparent' : '';
+      await new Promise((ready) => requestAnimationFrame(() => requestAnimationFrame(ready)));
+    }, background);
+  await setBackground('repeating-linear-gradient(90deg, black 0 8px, white 8px 16px)');
+  const x = frameBox.x + frameBox.width - 108;
+  const y = frameBox.y + 85;
+  const contrast = async () =>
+    Math.abs((await pixel(page, x, y))[0] - (await pixel(page, x + 8, y))[0]);
+  const sharp = () => pixel(page, buttonBox.x + 7, buttonBox.y + 7);
+  const before = await contrast();
+  const child = await sharp();
+  assert(before > 90, 'Missing stripe contrast in the embedded document');
+  await clickCanvasControl(page, page.getByRole('button', { name: 'Enable backdrop' }));
+  const effect = page.locator(backdrop).filter({ visible: true });
+  await effect.last().waitFor({ state: 'visible' });
+  await page.waitForFunction(
+    ({ selector, x, y }) =>
+      [...document.querySelectorAll(selector)].some((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.left < x && rect.right > x && rect.top < y && rect.bottom > y;
+      }),
+    { selector: backdrop, x, y },
+  );
+  assert((await contrast()) < before / 3, 'Backdrop blur did not sample the iframe');
+  assert.deepEqual(await sharp(), child, 'The foreground button changed under the blur');
+  await setBackground('red');
+  const red = await pixel(page, x, y);
+  await setBackground('lime');
+  const green = await pixel(page, x, y);
+  assert(red[0] > red[1] + 55 && green[1] > green[0] + 55, 'Live iframe pixels did not update');
+  await setBackground('');
+  await clickCanvasControl(page, page.getByRole('button', { name: 'Disable backdrop' }));
+  await page.locator(backdrop).first().waitFor({ state: 'detached' });
+}
+
+export async function openPlatformGallery(page) {
   await page.locator('canvas[data-urivf-frame-ready="true"]').first().waitFor({ state: 'visible' });
+  await clickCanvasControl(page, await navigationTab(page, /^Platform views\b/, 4));
+  await page.getByRole('button', { name: 'Next overlap case', exact: true }).waitFor();
+}
+
+async function openEditorAndIframeDemo(page) {
   if (await page.locator(foreground).count()) {
     await clickCanvasControl(page, page.getByRole('tablist').first().getByRole('tab').first());
     await page.locator(foreground).first().waitFor({ state: 'detached' });
   }
-  await clickCanvasControl(page, await navigationTab(page, /^Platform views\b/, 4));
+  await openPlatformGallery(page);
+  await clickCanvasControl(page, page.getByRole('button', { name: 'Open editor and iframe demo' }));
 }
 
 export async function openHostServices(page) {
@@ -167,7 +216,7 @@ async function checkPlatformViewRevisits(page) {
   try {
     for (let visit = 0; visit < 3; visit++) {
       await leave();
-      await openPlatformViews(page);
+      await openEditorAndIframeDemo(page);
       await editor.waitFor({ state: 'visible' });
       for (const canvas of canvases)
         await page.waitForFunction(
@@ -189,7 +238,7 @@ async function checkPlatformViewRevisits(page) {
       extension.loseContext();
       await event;
     });
-    await openPlatformViews(page);
+    await openEditorAndIframeDemo(page);
     await editor.waitFor({ state: 'visible' });
     await clickCanvasControl(page, add);
     await labelContaining(page, 'Urivf clicks: 1').waitFor();
@@ -199,11 +248,164 @@ async function checkPlatformViewRevisits(page) {
   }
 }
 
+async function checkGalleryOverlap(page) {
+  await openPlatformGallery(page);
+  const button = page.locator('[data-urivf-platform-view="testbed.composited-button"] button');
+  const editor = page.locator(editorType + ' textarea');
+  const action = (name) =>
+    clickCanvasControl(page, page.getByRole('button', { name, exact: true }));
+  const next = () => action('Next overlap case');
+  await labelContaining(page, 'Interleaved layers').waitFor();
+  await editor.waitFor();
+  const id = await page.locator(editorType).getAttribute('id');
+  const original = await editor.boundingBox();
+  assert(original);
+  await button.waitFor();
+  const buttonBounds = await button.boundingBox();
+  assert(buttonBounds);
+  await page.mouse.click(buttonBounds.x + 24, buttonBounds.y + 24);
+  await labelContaining(page, 'Host clicks: 1').waitFor();
+  await page.mouse.click(original.x + 66, original.y + 41);
+  await labelContaining(page, 'Foreground taps: 1').waitFor();
+  await next();
+  await labelContaining(page, 'Translucent cover').waitFor();
+  await next();
+  await labelContaining(page, 'Pointer pass-through').waitFor();
+  await page.mouse.click(original.x + 66, original.y + 41);
+  assert(await editor.evaluate((element) => element === document.activeElement));
+  await page.keyboard.insertText('갤러리');
+  const draft = await editor.inputValue();
+  assert.match(draft, /갤러리/);
+  await next();
+  await labelContaining(page, 'Reverse order').waitFor();
+  await next();
+  await labelContaining(page, 'Move editor').waitFor();
+  await page.waitForFunction(
+    ({ selector, x }) => document.querySelector(selector)?.getBoundingClientRect().x > x + 20,
+    { selector: editorType, x: original.x },
+  );
+  assert.equal(await page.locator(editorType).getAttribute('id'), id);
+  assert.equal(await editor.inputValue(), draft);
+  await action('Open modal');
+  await page.waitForFunction((selector) => document.querySelector(selector)?.inert, editorType);
+  await action('Close modal');
+  await page.waitForFunction(
+    (selector) => document.querySelector(selector)?.inert === false,
+    editorType,
+  );
+  await action('Dispose controls');
+  await editor.waitFor({ state: 'detached' });
+  await action('Create controls');
+  await editor.waitFor();
+  assert.notEqual(await page.locator(editorType).getAttribute('id'), id);
+  assert.doesNotMatch(await editor.inputValue(), /갤러리/);
+  await clickCanvasControl(page, await navigationTab(page, /^Components\b/, 0));
+  await editor.waitFor({ state: 'detached' });
+}
+
+export async function checkGalleryWebView(page, { nativeVisible, external } = {}) {
+  await clickCanvasControl(page, await navigationTab(page, /^WebView\b/, 5));
+  const action = (name) =>
+    clickCanvasControl(page, page.getByRole('button', { name, exact: true }));
+  const status = page.locator('[data-semantics-identifier="gallery-webview-status"]');
+  if (nativeVisible) {
+    await status.and(page.locator('[aria-label="loaded help/index.html"]')).waitFor();
+    let visible = false;
+    for (let attempt = 0; attempt < 4 && !visible; attempt++) {
+      visible = nativeVisible();
+      if (!visible) await page.waitForTimeout(125);
+    }
+    assert(
+      visible,
+      'The native WebView2 control is not visible\n' +
+        (await page.locator('main').ariaSnapshot())
+          .split('\n')
+          .filter((line) =>
+            /resource|foreground|opening|unavailable|error|Clip|Platform|WebView/i.test(line),
+          )
+          .slice(0, 20)
+          .join('\n'),
+    );
+    await action('Open bundled details');
+    await status.and(page.locator('[aria-label="loaded help/details.html"]')).waitFor();
+    await action('Back');
+    await status.and(page.locator('[aria-label="loaded help/index.html"]')).waitFor();
+    await action('Use HTML WebView');
+  }
+
+  const selector = 'iframe[title="Local WebView sample"]';
+  const iframe = page.locator(selector);
+  const frame = page.frameLocator(selector);
+  const counter = frame.getByRole('button', { name: /Count:/ });
+  const drag = page.locator('[data-semantics-identifier="webview-panel-drag-handle"]');
+  await frame.getByRole('heading', { name: 'Interactive local HTML' }).waitFor();
+  await drag.waitFor();
+  const start = await drag.boundingBox();
+  const documentBounds = await iframe.boundingBox();
+  assert(start && documentBounds);
+  const x = start.x + start.width / 2;
+  const y = start.y + start.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(
+    Math.min(x + 385, documentBounds.x + documentBounds.width - 4),
+    documentBounds.y + documentBounds.height - 4,
+    { steps: 14 },
+  );
+  await page.mouse.up();
+  await page.waitForFunction(
+    (original) =>
+      document
+        .querySelector('[data-semantics-identifier="webview-panel-drag-handle"]')
+        ?.getBoundingClientRect().y >
+      original + 50,
+    start.y,
+  );
+  await page.locator(backdrop).first().waitFor({ state: 'visible' });
+  await counter.click();
+  assert.equal(await counter.innerText(), 'Count: 1');
+  await action('Blur settings');
+  await clickCanvasControl(page, page.getByRole('button', { name: /^Tint color:/ }));
+  await labelContaining(page, 'Follow theme: OFF').waitFor();
+  await action('Close blur settings');
+  await action('Hide panel');
+  await drag.waitFor({ state: 'detached' });
+  assert.equal(await counter.innerText(), 'Count: 1');
+  await action('Show panel');
+  await drag.waitFor();
+  await action('Read title with JS');
+  await labelContaining(page, 'JavaScript result: Urivf WebView sample').waitFor();
+
+  if (external) {
+    await clickCanvasControl(page, page.getByRole('textbox', { name: 'Address' }));
+    await page.keyboard.insertText(external);
+    await action('Go');
+    const externalFrame = page.locator('iframe[title="External WebView page"]');
+    await externalFrame.waitFor();
+    assert.equal(await externalFrame.getAttribute('src'), external);
+    await action('Back');
+    await iframe.waitFor();
+    await action('Forward');
+    await externalFrame.waitFor();
+    await action('Local sample');
+    await counter.waitFor();
+  }
+  if (nativeVisible) await clickCanvasControl(page, await navigationTab(page, /^Components\b/, 0));
+}
+
 export async function checkTestbedPlatformViews(
   page,
-  { denied = false, extended = true, contextRecovery = false, legacyViews = false } = {},
+  {
+    denied = false,
+    extended = true,
+    contextRecovery = false,
+    galleryViews = false,
+    webViewAddress,
+    liveBackdrop = extended,
+  } = {},
 ) {
-  await openPlatformViews(page);
+  if (galleryViews) await checkGalleryOverlap(page);
+  await openEditorAndIframeDemo(page);
   const editor = page.locator(editorType + ' textarea');
   const iframe = page.locator(frameType + ' iframe');
   const frame = page.frameLocator(frameType + ' iframe');
@@ -251,6 +453,7 @@ export async function checkTestbedPlatformViews(
   await labelContaining(page, 'Urivf clicks: 2').waitFor();
   assert.equal(await frameButton.innerText(), 'Frame clicks: 1');
 
+  if (liveBackdrop) await checkLiveBackdrop(page, iframe, frame, addFrame);
   if (!extended) return;
   const text = frame.locator('p').first();
   const line = await text.boundingBox();
@@ -366,12 +569,8 @@ export async function checkTestbedPlatformViews(
   await page.locator(editorType).waitFor({ state: 'detached' });
   await page.locator(foreground).first().waitFor({ state: 'detached' });
   assert.equal(await page.locator('[data-urivf-platform-input]').count(), 0);
-  if (legacyViews) {
-    await clickCanvasControl(page, await navigationTab(page, /^WebView\b/, 5));
-    await page
-      .frameLocator('iframe[title="Local WebView sample"]')
-      .getByRole('heading', { name: 'Interactive local HTML' })
-      .waitFor();
+  if (galleryViews) {
+    await checkGalleryWebView(page, { external: webViewAddress });
     await clickCanvasControl(page, await navigationTab(page, /^Texture\b/, 6));
     await page.getByLabel('Texture preview').waitFor();
     assert.equal(await page.locator('iframe[title="Local WebView sample"]').count(), 0);

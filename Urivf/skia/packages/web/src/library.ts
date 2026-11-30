@@ -1596,7 +1596,8 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
       for (const { surface, commands } of displays) {
         const fence = surface.submit(
           frame,
-          (canvas, scale, target) => this.replay.draw(canvas, frame, scale, commands, target),
+          (canvas, scale, target) =>
+            this.replay.draw(canvas, frame, scale, commands, target, 0, surface.renderBackdrop),
           surface === this.display ? diagnostics : undefined,
           this.metrics,
         );

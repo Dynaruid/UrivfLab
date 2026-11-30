@@ -6,7 +6,8 @@ import type { BlendMode, PaintSnapshot } from '@urivf/core/ui/paint';
 import { applyPaintEffects } from './paint-effects.ts';
 import type { createRuntimeShaderCache } from './paint-effects.ts';
 import { createEnginePath } from './path.ts';
-import { drawSceneEffect, isSceneEffect } from './scene-effects.ts';
+import { drawSceneEffect, drawSceneLayer, isSceneEffect } from './scene-effects.ts';
+import type { RenderWebGL2Backdrop } from './scene-effects.ts';
 
 export interface WebParagraphDrawing {
   readonly paragraph: Paragraph;
@@ -18,6 +19,46 @@ interface ReplayResources {
   paragraph(key: string): WebParagraphDrawing | undefined;
   picture(key: string): SkPicture;
   scenePicture?(key: string): PaintFrame | undefined;
+}
+
+type Command = PaintFrame['commands'][number];
+interface LayerSpan {
+  readonly end: number;
+  readonly readsBackdrop: boolean;
+}
+
+function sceneLayers(
+  commands: readonly Command[],
+  pictures: ReadonlyMap<Command, PaintFrame> | undefined,
+): ReadonlyMap<number, LayerSpan> {
+  const layers = new Map<number, LayerSpan>();
+  const scopes: { start: number; readsBackdrop: boolean }[] = [];
+  for (let index = 0; index < commands.length; index++) {
+    const command = commands[index]!;
+    const parent = scopes.at(-1);
+    if (
+      parent &&
+      ((command.op === 'saveBackdropFilter' && isSceneEffect(command.paint.imageFilter)) ||
+        pictures?.has(command))
+    )
+      parent.readsBackdrop = true;
+    switch (command.op) {
+      case 'save':
+      case 'saveLayer':
+      case 'saveBackdropFilter':
+        scopes.push({ start: index, readsBackdrop: false });
+        break;
+      case 'restore': {
+        const scope = scopes.pop();
+        if (!scope) break;
+        if (commands[scope.start]!.op !== 'save')
+          layers.set(scope.start, { end: index, readsBackdrop: scope.readsBackdrop });
+        if (scope.readsBackdrop && scopes.length) scopes.at(-1)!.readsBackdrop = true;
+        break;
+      }
+    }
+  }
+  return layers;
 }
 
 export class WebSkiaReplay {
@@ -80,11 +121,11 @@ export class WebSkiaReplay {
     commands = frame.commands,
     surface?: Surface,
     layerDepth = 0,
+    webGL2Backdrop?: RenderWebGL2Backdrop,
   ): void {
     const saveCount = canvas.getSaveCount(),
       errors: unknown[] = [],
       paths: { delete(): void }[] = [];
-    type Command = PaintFrame['commands'][number];
     let paint: import('canvaskit-wasm').Paint | undefined,
       imageRefs: Map<Command, Image> | undefined,
       paragraphRefs: Map<Command, WebParagraphDrawing> | undefined,
@@ -92,6 +133,7 @@ export class WebSkiaReplay {
       scenePictures: Map<Command, PaintFrame> | undefined,
       styles: Map<Command, import('canvaskit-wasm').Paint> | undefined,
       backdrops: Map<Command, import('canvaskit-wasm').ImageFilter | null> | undefined;
+    let readsBackdrop = false;
     const own = <T extends { delete(): void }>(value: T): T => {
       paths.push(value);
       return value;
@@ -108,6 +150,7 @@ export class WebSkiaReplay {
           const value = own(new this.ck.Paint());
           const filter = this.configurePaint(value, command.paint, own);
           if (command.op === 'saveBackdropFilter') {
+            readsBackdrop ||= isSceneEffect(command.paint.imageFilter);
             (backdrops ??= new Map()).set(command, filter);
             value.setImageFilter(null);
           }
@@ -134,13 +177,15 @@ export class WebSkiaReplay {
       canvas.save();
       if (scale !== 1) canvas.scale(scale, scale);
       const saves: boolean[] = [];
+      let layers: ReadonlyMap<number, LayerSpan> | undefined;
       for (let index = 0; index < commands.length; index++) {
         const command = commands[index]!;
         const styled = ('paint' in command ? styles!.get(command) : undefined)!;
         switch (command.op) {
           case 'drawPicture': {
             const scene = scenePictures?.get(command);
-            if (scene) this.draw(canvas, scene, 1, scene.commands, surface, layerDepth);
+            if (scene)
+              this.draw(canvas, scene, 1, scene.commands, surface, layerDepth, webGL2Backdrop);
             else canvas.drawPicture(pictureRefs!.get(command)!);
             break;
           }
@@ -263,6 +308,8 @@ export class WebSkiaReplay {
                 styled,
                 canvas,
                 surface,
+                undefined,
+                webGL2Backdrop,
               );
               canvas.save();
               saves.push(false);
@@ -273,28 +320,29 @@ export class WebSkiaReplay {
             layerDepth++;
             break;
           case 'saveLayer': {
-            if (surface && isSceneEffect(command.paint.imageFilter)) {
-              let depth = 1;
-              let end = index + 1;
-              while (end < commands.length && depth !== 0) {
-                const op = commands[end++]!.op;
-                if (op === 'save' || op === 'saveLayer' || op === 'saveBackdropFilter') depth++;
-                else if (op === 'restore') depth--;
-              }
-              if (depth !== 0) throw new Error('Runtime effect layer has no matching restore');
-              const clipped = drawSceneEffect(
-                this.ck,
-                this.runtimePrograms,
-                command.paint.imageFilter!,
-                styled,
-                canvas,
-                surface,
-                (child, target) =>
-                  this.draw(child, frame, 1, commands.slice(index + 1, end - 1), target),
-              );
-              if (clipped) {
-                index = end - 1;
-                break;
+            const filter = command.paint.imageFilter;
+            const effect = isSceneEffect(filter);
+            if (surface && (effect || readsBackdrop || scenePictures)) {
+              const span = (layers ??= sceneLayers(commands, scenePictures)).get(index);
+              if (!span && effect) throw new Error('Runtime effect layer has no matching restore');
+              if (span && (effect || (span.readsBackdrop && layerDepth === 0))) {
+                const drawChild = (child: import('canvaskit-wasm').Canvas, target: Surface) =>
+                  this.draw(child, frame, 1, commands.slice(index + 1, span.end), target);
+                const drawn = effect
+                  ? drawSceneEffect(
+                      this.ck,
+                      this.runtimePrograms,
+                      filter!,
+                      styled,
+                      canvas,
+                      surface,
+                      drawChild,
+                    )
+                  : drawSceneLayer(this.ck, styled, canvas, surface, drawChild);
+                if (drawn) {
+                  index = span.end;
+                  break;
+                }
               }
             }
             canvas.saveLayer(styled, command.bounds ? this.rect(command.bounds) : null);

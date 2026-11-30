@@ -4,19 +4,21 @@
 
 This sample ports the default Material 3 gallery from `DorotiLab/samples/DorotiTestbedApp` to Urivf widgets. It opens on **Components** on first launch and uses the same seven destinations. The component gallery is split into two independently scrolling columns above 1000 logical pixels, and the navigation rail expands above 1500. Change the theme with one of nine seed colors or six bundled images.
 
-WebView runs local HTML inside an iframe and can open external URLs on the Web target when the destination site permits embedding. Texture displays live frames on a canvas. Camera and WebCodecs depend on host support and permissions. Supported Windows 11 Tauri windows can toggle Acrylic.
+Texture displays live frames on a canvas. Camera and WebCodecs depend on host support and permissions. Supported Windows 11 Tauri windows can toggle Acrylic.
 
 ## Platform views
 
-Select **Platform views** in the navigation bar or the web asset icon in the compact rail. The **+** buttons increment the Urivf counter. The editor and iframe receive input through the tinted cards outside those buttons. Use **Hide overlay**, **Reverse views**, and scrolling to check that the controls preserve their state. **Open composited views modal** blocks pointer and Tab access to the controls beneath it.
+Open **Platform views** to try a host button and editor in the same scene as Urivf layers. **Next overlap case** cycles through ten arrangements, including full cover, interleaving, pointer pass-through, reversed order, and moving the editor. **Dispose controls** and **Create controls** exercise the host view lifecycle. Use **Open modal** and the **Urivf IME / native focus return** field to test focus and keyboard behavior. The stage scrolls horizontally in narrow windows.
 
-Choose **Open HTML overlap demo** to cycle through the original HTML overlap cases and recreate the controls. **Open Host services** opens the window, file, restoration, scene, and native WebView examples.
+The Web app uses DOM controls. Windows Tauri uses a Win32 button and editor. Android, Linux, iOS, and macOS Tauri pair the native editor with a Material button. The foreground uses `PlatformEffect` for blur and tint over DOM views and tint over separately composited native controls. [Scene code](src/platform-views-gallery.ts)
 
-The Web and Tauri WebView targets share the same `PlatformView` widgets and DOM factories. On the Web target, the `platformFrame` query parameter accepts an HTTP(S) fixture on a different origin that posts a ready message. The sample verifies the message origin and source before reporting readiness. Tauri loads the bundled HTML document. [Widgets and factories](src/platform-views.ts) · [Acceptance criteria](../../history/26/11/27/work9-summary.md#수락-기준)
+**Open editor and iframe demo** opens the separate `+` overlay, backdrop toggle, view reordering, and modal checks. The Web app accepts a `platformFrame` query parameter for an HTTP(S) fixture that sends a verified ready message. Tauri uses the bundled iframe document. This page also links to the dedicated system editor demo on native hosts. **Open Host services** opens the window, file, restoration, and scene examples. [Editor and iframe code](src/platform-views.ts)
 
-Select **Open Win32 editor demo**, **Open Android editor demo**, or **Open GTK editor demo** to run the same `+` overlay over a system editor. Windows displays the layered Win32 `EDIT` beside WebView2 and draws the card in DirectComposition. Android uses `EditText` and a transparent `TextureView`. Its scrollable demo uses the native keyboard inset while the soft keyboard is open. Linux uses `GtkTextView` and a transparent Skia foreground in `GtkOverlay`. Scroll the GTK demo in a short window to clip the editor at the viewport edge. [Platform verification](../../history/26/11/27/work9-summary.md#플랫폼별-검증)
+## WebView
 
-On iOS, select **Open UIKit editor demo** to exercise the overlay over a `UITextView`. The demo scroll region accounts for the native keyboard inset. On macOS, select **Open AppKit editor demo** to exercise it over an `NSTextView`. The Apple host puts the editor and a transparent `CAMetalLayer` beside WKWebView. Packaged rendering, keyboard behavior, and VoiceOver still require verification on an Xcode host. [Apple run commands](../../history/26/11/27/work9-summary.md#apple-실행-명령)
+The navigation toolbar sits above the document. The floating panel starts visible and moves by its title bar. **Blur settings** controls blur, tint opacity, and tint color. **Follow theme** selects the light or dark tint. Moving the panel or changing its settings preserves the loaded document.
+
+The HTML WebView supports the bundled interactive page, browser history, and **Read title with JS**. On the Web target, the address field opens HTTP(S) pages that permit embedding. On Windows Tauri, the tab starts on native WebView2 with bundled help documents. Use **Use HTML WebView** to try live document blur. The panel uses tint over native WebView2. [WebView code](src/webview-gallery.ts)
 
 ## Run
 

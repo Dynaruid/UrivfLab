@@ -10,6 +10,7 @@ import type {
   PlatformViewPlacement,
   PlatformViewScene,
 } from '@urivf/core/hosting/platform-views';
+import { intersect } from '@urivf/core/ui/geometry';
 import type { FrameBuildToken, PaintFrame, Rect, ViewOwner } from '@urivf/core/ui/types';
 import { NativePlatformViews } from './native-platform-views.ts';
 import type {
@@ -47,6 +48,7 @@ export interface DomViewFrame {
   readonly scene: PlatformViewScene;
   readonly background: PlatformViewDrawRange;
   readonly layers: readonly DomDrawingLayer[];
+  readonly split: boolean;
   readonly native?: NativeViewFrame;
 }
 
@@ -88,6 +90,8 @@ export class DomPlatformViews {
   private readonly document: Document;
   private readonly slots = new Map<number, Slot>();
   private readonly foregrounds: Foreground[] = [];
+  private readonly effects: HTMLDivElement[] = [];
+  private readonly backdropProperty: string | undefined;
   private readonly hitTargets = new WeakSet<EventTarget>();
   private readonly sensors: HTMLDivElement[] = [];
   private semantics: readonly SemanticsTarget[] = [];
@@ -114,6 +118,10 @@ export class DomPlatformViews {
     windowsComposition = false,
   ) {
     this.document = viewport.ownerDocument;
+    const css = this.document.defaultView?.CSS;
+    this.backdropProperty = ['backdrop-filter', '-webkit-backdrop-filter'].find((property) =>
+      css?.supports(property, 'blur(1px)'),
+    );
     this.registry = new PlatformViewRegistry(owner, reportError);
     if (nativeTypes?.length)
       this.native = new NativePlatformViews(
@@ -220,6 +228,7 @@ export class DomPlatformViews {
           scene: { parts: domViews, input: [] },
           background: { start: 0, end: frame.commands.length, prefix: [], restoreCount: 0 },
           layers: [],
+          split: false,
           native,
         };
     }
@@ -247,7 +256,13 @@ export class DomPlatformViews {
       foreground.lastUsed = frame.token.sequence;
       return { canvas: foreground.canvas, range };
     });
-    return { scene, background: background!, layers, ...(native ? { native } : {}) };
+    return {
+      scene,
+      background: background!,
+      layers,
+      split: layers.length > 0 || background!.end !== frame.commands.length,
+      ...(native ? { native } : {}),
+    };
   }
 
   commit(token: FrameBuildToken, prepared: DomViewFrame | undefined): void {
@@ -259,10 +274,14 @@ export class DomPlatformViews {
     if (
       !prepared &&
       !this.shown.size &&
+      !this.effects.length &&
       !this.foregrounds.some(({ canvas }) => canvas.parentNode === this.viewport)
     )
       return;
     const shown = new Set<number>();
+    const native = new Set(prepared?.native?.placements.map(({ instanceId }) => instanceId));
+    const nativeBehind: Rect[] = [];
+    let effectCount = 0;
     let drawing = 0;
     let zIndex = 0;
     let lostPointerTarget = false;
@@ -273,9 +292,29 @@ export class DomPlatformViews {
           layer.canvas.style.zIndex = String(++zIndex);
           layer.canvas.style.visibility = 'visible';
         }
+      } else if ('effect' in part) {
+        const { bounds, sigma, saturation } = part.effect;
+        if (
+          this.backdropProperty &&
+          !nativeBehind.some((clip) => {
+            const overlap = intersect(clip, bounds);
+            return overlap.width > 0 && overlap.height > 0;
+          })
+        ) {
+          const element = this.effectElement(effectCount++);
+          position(element, bounds);
+          element.style.zIndex = String(++zIndex);
+          element.style.setProperty(
+            this.backdropProperty,
+            `blur(${sigma}px) saturate(${saturation})`,
+          );
+        }
       } else if ('view' in part) {
         const { view } = part;
-        if (this.native?.owns(view.instanceId)) continue;
+        if (this.native?.owns(view.instanceId)) {
+          if (native.has(view.instanceId)) nativeBehind.push(view.clip);
+          continue;
+        }
         this.registry.placementSupport(view.instanceId, view.unsupportedReason);
         const slot = this.slots.get(view.instanceId);
         if (slot && view.visible) {
@@ -287,6 +326,7 @@ export class DomPlatformViews {
         }
       }
     }
+    this.trimEffects(effectCount);
     for (const id of this.shown)
       if (!shown.has(id)) {
         this.hide(this.slots.get(id));
@@ -324,6 +364,7 @@ export class DomPlatformViews {
   invalidate(replaceCanvases: boolean): void {
     if (this.closed) return;
     this.native?.invalidate(replaceCanvases);
+    this.trimEffects(0);
     for (const id of this.shown) this.hide(this.slots.get(id));
     this.shown.clear();
     this.presentedInput = [];
@@ -334,6 +375,22 @@ export class DomPlatformViews {
       this.failure = undefined;
       for (const foreground of this.foregrounds.splice(0)) this.removeCanvas(foreground.canvas);
     } else for (const { canvas } of this.foregrounds) canvas.style.visibility = 'hidden';
+  }
+
+  private effectElement(index: number): HTMLDivElement {
+    const previous = this.effects[index];
+    if (previous) return previous;
+    const element = this.document.createElement('div');
+    element.dataset.urivfPlatformEffect = '';
+    element.style.cssText = 'position:absolute;pointer-events:none';
+    element.setAttribute('aria-hidden', 'true');
+    this.viewport.appendChild(element);
+    this.effects.push(element);
+    return element;
+  }
+
+  private trimEffects(count: number): void {
+    while (this.effects.length > count) this.effects.pop()!.remove();
   }
 
   private show(

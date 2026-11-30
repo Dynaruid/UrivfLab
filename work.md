@@ -1,6 +1,6 @@
 # Doroti 대비 Urivf 후속 작업
 
-작성 2026-11-28 KST · 갱신 2026-11-29 KST · 상태 **부분 완료**
+작성 2026-11-28 KST · 갱신 2026-11-30 KST · 상태 **부분 완료**
 
 구현과 공급본별 검증 결과는 11월 28일자 이력에서 확인한다. 작업 번호와 우선순위는 기존 계획을 따른다. [구현·검증 이력](history/26/11/28/work-summary.md)
 
@@ -34,9 +34,11 @@
 
 ### 04 · GPU 효과의 장면 합성
 
-- CanvasKit의 중첩 레이어에서 자식·배경을 캡처하는 순서와 영역을 정리한다. 중첩 클립·변환·알파가 효과 경계와 스크롤에 반영되는지 검증한다. 네이티브 컨트롤 픽셀에 걸친 배경 효과는 05에서 소스 표면을 확보한 호스트의 합성 장면과 함께 다룬다. [CanvasKit 장면 재생](Urivf/skia/packages/web/src/replay.ts) · [효과 구현](Urivf/skia/packages/web/src/scene-effects.ts)
-- WGSL 컴파일러가 생성한 GLSL ES 3.00과 바인딩을 WebGL2 효과 패스에 연결한다. 현재 CanvasKit 공급으로 캡처한 입력과 출력 FBO 텍스처를 같은 컨텍스트에서 전달할 수 있는지 확인하고, 위젯 장면의 기하·클립에 맞춰 합성한다. GL 상태 복원, GPU 동기화, 텍스처와 프로그램의 소유권 및 컨텍스트 복구를 검증한다. [WGSL 컴파일러](tools/Urivf.Wgsl/README.md)
-- Chrome·Windows WebView2의 `direct`·`worker-transfer`·`worker-shared`에서 실제 선택 경로와 중첩 효과 픽셀을 비교한다. uniform 변경 시 레이아웃과 히트테스트를 유지하고 잘못된 자산·uniform의 진단, 반복 전환·닫기·복구 뒤 자원 정리를 확인한다. 캡처 면적, GPU 메모리, CPU 제출 비용을 기록한다. [Testbed 검사](Urivf/eng/check-work-web.mjs)
+- 중첩 불투명도 레이어의 배경 효과는 해당 레이어의 표면에서 앞서 그린 픽셀을 읽고 원래 클립을 통해 합성한다. 효과의 child와 backdrop 캡처는 CanvasKit 컨텍스트를 공유한다. [CanvasKit 장면 재생](Urivf/skia/packages/web/src/replay.ts) · [효과 구현](Urivf/skia/packages/web/src/scene-effects.ts)
+- `ImageFilter.webGL2Backdrop`에 WGSL 컴파일러의 GLSL ES 3.00과 바인딩을 전달한다. 디스플레이 프레임버퍼에서 필요한 영역을 GPU로 복사하고 같은 WebGL2 컨텍스트에서 FBO로 렌더링한다. 출력 텍스처는 CanvasKit에 전달하고 이전 GL 상태를 복원한다. 격리된 표면과 자식 필터에는 제공한 SkSL 대체 효과를 적용한다. [WGSL 컴파일러](tools/Urivf.Wgsl/README.md)
+- Web Testbed 3 `beb07ec550b5`를 Chrome의 `direct`·`worker-transfer`·`worker-shared`로 실행했다. 중첩 알파와 WGSL 샘플의 상하 픽셀, uniform 변경과 WebGL 컨텍스트 복구를 확인했다. direct 검사 한 실행에서 WGSL 출력 이미지 생성과 해제가 각각 129회였으며 복구 뒤 각각 161회였다. 정지 상태의 WGSL 샘플은 280×112 픽셀이다. [Testbed 검사](Urivf/eng/check-work-web.mjs)
+- Windows x64 Testbed 3 `414ba9d8f338`의 WebView2에서 세 렌더 모드의 중첩 알파, WGSL uniform 변경, 컨텍스트 복구 뒤 픽셀을 확인했다. 실행한 앱의 프런트엔드 빌드 ID와 내장 자산을 패키지와 대조했다. [Windows 검사](Urivf/eng/check-tauri-windows.mjs)
+- 추가 수락에는 비사각형 클립·복합 변환의 픽셀 경계, 격리된 캡처 표면의 GLSL 공유, 캡처 면적·GPU 메모리·CPU 제출 비용 측정이 남아 있다. [Testbed 검사](Urivf/eng/check-work-web.mjs)
 
 ### 05 · PlatformView의 이동 중 정렬과 교차 합성
 
@@ -45,7 +47,11 @@
 - Apple Silicon에서 Xcode 27.2로 Testbed 3의 macOS `.app`·`.dmg`, iOS Simulator `.app`, 실기기용 개발 서명 `.ipa`를 빌드했다. 초기 Apple 검증의 공통 프런트엔드 빌드 ID는 `7e5a4eb20cac`로 시작하며 Rust 타깃은 각각 `aarch64-apple-darwin`, `aarch64-apple-ios-sim`, `aarch64-apple-ios`다. 후속 macOS 패키지 빌드 `35fe79f449ea`의 DMG 체크섬을 검증했다. 실기기용 IPA를 일반 CLI로 iPhone 12에 설치·실행했다. Simulator는 패키지 빌드까지 확인했고 iOS 런타임 검증은 실기기에서 진행했다. [Apple 실행 명령](history/26/11/27/work9-summary.md#apple-실행-명령)
 - AppKit 배치를 창의 콘텐츠 영역에 맞췄다. Retina 2×에서 판독한 편집기 상단과 프런트엔드 위치가 일치했고 실제 `+` 클릭에 카운터가 한 번 증가했다. 한글 IME, Tab·Shift+Tab, 인앱 모달 복귀 후 편집값 유지를 확인했다. VoiceOver 자막에서 편집기 이름, 텍스트 편집 역할, 캐럿 위치와 값을 확인했다. 디스플레이 간 이동과 배율 변경은 남아 있다. [AppKit 배치](Urivf/sdk/tooling/cli/templates/tauri/src/apple_platform_views_macos.rs)
 - iPhone 12에서 UIKit 편집기와 Skia 전경을 표시했고 `+` 터치 한 번에 카운터가 한 번 증가했다. 소프트웨어 키보드가 열려도 편집 영역이 보였고 한글 `나무`를 확정한 뒤 인앱 모달을 닫아도 값이 유지됐다. 키보드 프레임 변화에 따른 인셋 값은 추가 확인한다. iOS VoiceOver 발화는 이번 검증에서 제외했다.
-- DOM 뷰와 네이티브 뷰의 클립이 겹치는 장면과 라이브 네이티브 배경 샘플링은 호스트별 지원 범위와 대체 장면을 정한다. 지원 경로에서 그림·두 뷰·그림의 그리기 순서와 가림·클립·포인터·Tab을 확인한다. 모달·컨텍스트 복구·늦은 뷰 생성과 창 닫기의 경합에서도 편집 상태와 자원 수명을 확인한다. 배경 효과는 04와, 배포형 팩터리를 공급하는 경우 등록은 09와 연결한다. [네이티브 배치](Urivf/sdk/src/backends/browser/native-platform-views.ts) · [PlatformView 수명 검사](Urivf/eng/check-platform-view-lifecycle.mjs)
+- `PlatformEffect`는 사각형 DOM 뷰와 iframe 위에서 배경과 앱 그림을 함께 흐리고 자식을 선명하게 그린다. 별도 OS 표면 위에는 틴트를 표시한다. Windows에서는 네이티브 표면 뒤로 들어가는 DOM 슬롯의 겹침을 허용한다. DOM 슬롯이 네이티브 표면보다 앞에 있어야 하는 장면은 뷰 대체 경로를 사용한다. [위젯](Urivf/src/framework/widgets/platform-effect.ts) · [네이티브 배치](Urivf/sdk/src/backends/browser/native-platform-views.ts)
+- Chrome의 세 렌더 모드에서 교차 출처 iframe의 줄무늬 대비가 줄고 내부 색 변화가 효과에 반영되는 것을 확인했다. 전경 버튼 픽셀·DOM 입력·초점 순서·뷰 이동과 폐기도 확인했다. Windows 배치 계획 검사에서는 가림으로 대체 장면을 표시한 뒤 DOM을 뒤로 옮겼을 때 기존 네이티브 뷰가 복귀했다. [DOM 검사](Urivf/eng/check-platform-views-dom.mjs) · [수명 검사](Urivf/eng/check-platform-view-lifecycle.mjs)
+- Windows 패키지 `414ba9d8f338`의 세 렌더 모드에서 로컬 iframe의 라이브 블러를 확인했다. direct에서는 틴트 전환, Win32 EDIT 핸들 유지, UI Automation·MSAA, Tab 복귀, 스크롤바, 모달 복귀와 두 네이티브 컨트롤을 확인했다. [Windows 검사](Urivf/eng/check-tauri-windows.mjs)
+- WebView 109에서 시작할 수 있도록 스타일시트 글꼴 로더의 취소 신호와 URL 파싱을 보완했다. Android x64 에뮬레이터에 Debug APK `414ba9d8f338`를 설치해 APK 해시를 대조하고, 틴트 전환, EditText 터치·입력, 키보드 인셋, 모달·회전·백그라운드 복귀와 기존 입력값 유지를 확인했다. [Android 검사](Urivf/eng/check-tauri-android-platform-views.mjs)
+- 내장 WebView2 등 별도 OS 표면의 라이브 효과에는 호스트별 배경 소스가 필요하다. 해당 경로와 DOM·OS 전경이 교차하는 나머지 순서를 설계하고, 모달·컨텍스트 복구·늦은 생성·창 닫기 중 편집 상태와 자원 수명을 확인한다. 배포형 팩터리 등록은 09와 연결한다. [PlatformView 수명 검사](Urivf/eng/check-platform-view-lifecycle.mjs)
 
 ### 06 · 외부 텍스처의 종단 손실과 Stop 후 자원 회수
 

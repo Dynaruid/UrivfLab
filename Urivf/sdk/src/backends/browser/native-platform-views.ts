@@ -195,34 +195,25 @@ export class NativePlatformViews {
     const native = placements.filter((view) => this.instances.has(view.instanceId));
     if (!native.length) return;
     const blank = { token: frame.token, input: [], placements: [] };
-    const shown = native.filter((view) => view.visible);
+    // Unavailable views still record their slot geometry. Reconsider scene
+    // constraints when a caller moves or removes the conflicting view.
+    const candidates = native.filter(
+      (view) =>
+        !view.unsupportedReason &&
+        !this.placementFailures.has(view.instanceId) &&
+        view.clip.width > 0 &&
+        view.clip.height > 0,
+    );
+    const topologyReason = this.placementReason(placements, candidates);
     for (const view of native)
       this.registry.placementSupport(
         view.instanceId,
-        view.unsupportedReason ?? this.placementFailures.get(view.instanceId),
+        view.unsupportedReason ??
+          this.placementFailures.get(view.instanceId) ??
+          (candidates.includes(view) ? topologyReason : undefined),
       );
-    if (!shown.length) return blank;
-    if (shown.length > (this.windowsComposition ? maximumWindowsViews : 1)) {
-      this.reject(shown, 'The native foreground exceeds its visible control limit');
-      return blank;
-    }
-    const dom = placements.filter((view) => view.visible && !this.owns(view.instanceId));
-    if (dom.length && !this.windowsComposition) {
-      this.reject(shown, 'This host cannot combine native controls with DOM views');
-      return blank;
-    }
-    // The native plane is owned by Win32 and cannot be interleaved with WebView2 elements.
-    if (
-      dom.some(({ clip }) =>
-        shown.some((view) => {
-          const overlap = intersect(clip, view.clip);
-          return overlap.width > 0 && overlap.height > 0;
-        }),
-      )
-    ) {
-      this.reject(shown, 'The native controls and DOM views have overlapping clips');
-      return blank;
-    }
+    const shown = candidates.filter((view) => view.visible);
+    if (topologyReason || !shown.length) return blank;
     const afterSlot = scene.parts.slice(
       scene.parts.findIndex((part) => 'view' in part && part.view === shown[0]) + 1,
     );
@@ -275,6 +266,30 @@ export class NativePlatformViews {
       this.reject(shown, String(error));
       return blank;
     }
+  }
+
+  private placementReason(
+    placements: readonly PlatformViewPlacement[],
+    candidates: readonly PlatformViewPlacement[],
+  ): string | undefined {
+    if (!candidates.length) return;
+    if (candidates.length > (this.windowsComposition ? maximumWindowsViews : 1))
+      return 'The native foreground exceeds its visible control limit';
+    if (!this.windowsComposition)
+      return placements.some((view) => view.visible && !this.owns(view.instanceId))
+        ? 'This host cannot combine native controls with DOM views'
+        : undefined;
+    // The Win32 plane is above WebView2. A DOM slot may overlap it from behind.
+    if (
+      candidates.some((view) =>
+        placements.slice(placements.indexOf(view) + 1).some((front) => {
+          if (!front.visible || this.owns(front.instanceId)) return false;
+          const overlap = intersect(front.clip, view.clip);
+          return overlap.width > 0 && overlap.height > 0;
+        }),
+      )
+    )
+      return 'A DOM view overlaps the native plane from above';
   }
 
   commit(token: FrameBuildToken, frame: NativeViewFrame | undefined): void {

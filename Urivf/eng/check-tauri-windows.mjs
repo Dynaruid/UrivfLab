@@ -11,6 +11,7 @@ import { chromium } from 'playwright';
 import { capture, execute, startOwnedCommand } from '../sdk/tooling/cli/src/commands.mjs';
 import { publishDirectory, removeDirectory } from '../sdk/tooling/cli/src/publication.mjs';
 import {
+  checkGalleryWebView,
   checkTestbedPlatformViews,
   clickCanvasControl,
   openHostServices,
@@ -408,7 +409,11 @@ try {
   if (args.includes('--platform-views')) {
     assert.equal(config.name, '@urivf/testbed-3');
     page.setDefaultTimeout(20_000);
-    await checkTestbedPlatformViews(page, { extended: false });
+    await checkTestbedPlatformViews(page, { extended: false, liveBackdrop: true });
+    if (renderMode === 'direct')
+      await checkGalleryWebView(page, {
+        nativeVisible: () => runWin32Control(child.pid, 'nativeWebView').visible,
+      });
     console.log('Packaged Testbed 3 DOM PlatformView verified in WebView2', renderMode);
   }
   if (args.includes('--win32-platform-views')) {
@@ -603,11 +608,11 @@ async function verifySceneEffects(
 ) {
   const button = (name) => page.getByRole('button', { name, exact: true }).first();
   const sample = async (name, dx, dy, expected) => {
-    const node = page.locator(`[data-semantics-identifier="testbed-${name}-filter"]`);
+    const node = page.locator(`[data-semantics-identifier="testbed-${name}"]`);
     await node.waitFor();
-    const bounds = await node.boundingBox();
     let actual;
     for (let attempt = 0; attempt < 20; attempt++) {
+      const bounds = await node.boundingBox();
       actual = await pixel(page, bounds.x + dx, bounds.y + dy);
       if (expected.every((value, index) => Math.abs(actual[index] - value) <= 2)) return actual;
       await delay(75);
@@ -616,17 +621,22 @@ async function verifySceneEffects(
   };
   await openHostServices(page);
   await clickCanvasControl(page, button('Open scene effects'));
-  const child = await sample('child', 2, 18, [71, 197, 62]);
-  const backdrop = await sample('backdrop', 227, 32, [211, 132, 109]);
+  const child = await sample('child-filter', 2, 18, [71, 197, 62]);
+  const backdrop = await sample('backdrop-filter', 227, 32, [211, 132, 109]);
+  const nested = await sample('nested-backdrop-filter', 227, 32, [127, 76, 64]);
+  const wgsl = await sample('webgl2-backdrop', 16, 20, [48, 175, 0]);
   await clickCanvasControl(page, button('Disable effects'));
-  await sample('child', 2, 18, [197, 62, 71]);
-  await sample('backdrop', 227, 32, [197, 62, 71]);
+  await sample('child-filter', 2, 18, [197, 62, 71]);
+  await sample('backdrop-filter', 227, 32, [197, 62, 71]);
+  await sample('webgl2-backdrop', 16, 20, [175, 48, 0]);
   if (recover) {
     await clickCanvasControl(page, button('Enable effects'));
-    await sample('child', 2, 18, child);
+    await sample('child-filter', 2, 18, child);
     await recover(page);
-    await sample('child', 2, 18, child);
-    await sample('backdrop', 227, 32, backdrop);
+    await sample('child-filter', 2, 18, child);
+    await sample('backdrop-filter', 227, 32, backdrop);
+    await sample('nested-backdrop-filter', 227, 32, nested);
+    await sample('webgl2-backdrop', 16, 20, wgsl);
     console.log('Windows WebView2 restored child and backdrop pixels');
   }
   console.log('Windows WebView2 child and backdrop pixels', renderMode, child, backdrop);

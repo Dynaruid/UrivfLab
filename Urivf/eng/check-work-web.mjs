@@ -151,6 +151,10 @@ function observeEffectResources() {
               if (child) childSurfaces.add(child);
               return child;
             };
+            const fromTexture = surface.makeImageFromTexture;
+            surface.makeImageFromTexture = function (...args) {
+              return own(fromTexture.apply(this, args), 'wgslOutput', true);
+            };
             const snapshot = surface.makeImageSnapshot;
             surface.makeImageSnapshot = function (bounds) {
               const image = snapshot.call(this, bounds);
@@ -305,10 +309,33 @@ try {
           });
         await tap(page, editor);
         await page.keyboard.insertText('Persistent draft 한글');
-        await page.waitForFunction(async () => {
+        await page.waitForFunction(async (draft) => {
           const databases = await indexedDB.databases();
-          return databases.some((database) => database.name === 'urivf.restoration');
-        });
+          if (!databases.some((database) => database.name === 'urivf.restoration')) return false;
+          return new Promise((resolve, reject) => {
+            const open = indexedDB.open('urivf.restoration', 1);
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const db = open.result;
+              const transaction = db.transaction('checkpoints');
+              const rows = transaction.objectStore('checkpoints').getAll();
+              transaction.oncomplete = () => {
+                db.close();
+                resolve(
+                  rows.result.some(({ data }) =>
+                    new TextDecoder()
+                      .decode(Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0)))
+                      .includes(draft),
+                  ),
+                );
+              };
+              transaction.onabort = () => {
+                db.close();
+                reject(transaction.error);
+              };
+            };
+          });
+        }, 'Persistent draft 한글');
         await page.reload();
         editor = page.getByRole('textbox', { name: 'Window draft' });
         await editor.waitFor();
@@ -324,6 +351,8 @@ try {
       await change.waitFor();
       const child = semantics(page, 'testbed-child-filter');
       const backdrop = semantics(page, 'testbed-backdrop-filter');
+      const nestedBackdrop = semantics(page, 'testbed-nested-backdrop-filter');
+      const webglBackdrop = semantics(page, 'testbed-webgl2-backdrop');
       await child.waitFor();
       const colored = await sampleUntil(page, child, 1, 18, (value) =>
         near(value, [71, 197, 62, 255]),
@@ -331,11 +360,20 @@ try {
       // Wait for the settled route. Its transition can temporarily blend the blur preview.
       const isBlurred = (pixels) => near(pixels, [211, 132, 109, 255]);
       const blurred = await sampleUntil(page, backdrop, 227, 32, isBlurred);
+      // The gaps between stripes sample transparency inside the opacity layer.
+      const isNestedBlurred = (value) => near(value, [127, 76, 64, 255]);
+      await sampleUntil(page, nestedBackdrop, 227, 32, isNestedBlurred);
+      const webglTop = (value) => near(value, [48, 175, 0, 255]);
+      const webglBottom = (value) => near(value, [160, 32, 0, 255]);
+      await sampleUntil(page, webglBackdrop, 16, 20, webglTop);
+      await sampleUntil(page, webglBackdrop, 16, 78, webglBottom);
       await tap(page, change);
       await button(page, 'Enable effects').waitFor();
       const isStripe = (value) => near(value, [197, 62, 71, 255]);
       const baseline = await sampleUntil(page, child, 1, 18, isStripe);
       const stripes = await sampleUntil(page, backdrop, 227, 32, isStripe);
+      await sampleUntil(page, nestedBackdrop, 227, 32, (value) => near(value, [156, 58, 69, 255]));
+      await sampleUntil(page, webglBackdrop, 16, 20, (value) => near(value, [175, 48, 0, 255]));
       assert.notDeepEqual(colored, baseline, mode + ' child effect did not affect pixels');
       assert.notDeepEqual(blurred, stripes, mode + ' backdrop blur did not affect pixels');
       const recover = () =>
@@ -353,10 +391,12 @@ try {
       await recover();
       await sampleUntil(page, child, 1, 18, (pixels) => near(pixels, [71, 197, 62, 255]));
       await sampleUntil(page, backdrop, 227, 32, isBlurred);
+      await sampleUntil(page, nestedBackdrop, 227, 32, isNestedBlurred);
+      await sampleUntil(page, webglBackdrop, 16, 20, webglTop);
       if (beforeRecovery) {
         const recovered = await readResources();
         assert(beforeRecovery.cacheBytes.some((bytes) => Number.isFinite(bytes) && bytes > 0));
-        for (const type of ['childSurface', 'childImage', 'backdropImage']) {
+        for (const type of ['childSurface', 'childImage', 'backdropImage', 'wgslOutput']) {
           const { created, deleted } = beforeRecovery.counts[type];
           assert.ok(created >= 12 && created === deleted, JSON.stringify(beforeRecovery));
           assert.equal(recovered.counts[type].created, recovered.counts[type].deleted);

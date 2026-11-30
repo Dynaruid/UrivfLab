@@ -45,7 +45,12 @@ function imageCount(value: ImageFilterSnapshot): number {
     case 'blur':
       return value.bounds ? 2 : 1;
     case 'runtimeFilter':
-      return 2 + Math.ceil(value.source.length / 18) + Math.ceil(value.uniforms.length / 6);
+      return (
+        2 +
+        Math.ceil(value.source.length / 18) +
+        Math.ceil(value.uniforms.length / 6) +
+        Math.ceil((value.webGL2?.length ?? 0) / 18)
+      );
     case 'variableBlur':
       return 1;
     case 'dilate':
@@ -120,7 +125,14 @@ export function encodePaintEffects(
   const image = (filter: ImageFilterSnapshot): void => {
     switch (filter.kind) {
       case 'runtimeFilter':
-        record(28, 25, [filter.samplingRadius], 0, filter.source.length, filter.uniforms.length);
+        record(
+          28,
+          filter.webGL2 ? 27 : 25,
+          [filter.samplingRadius],
+          filter.webGL2?.length ?? 0,
+          filter.source.length,
+          filter.uniforms.length,
+        );
         record(30, 0, [
           filter.bounds.x,
           filter.bounds.y,
@@ -128,6 +140,7 @@ export function encodePaintEffects(
           filter.bounds.height,
         ]);
         program(filter.source, filter.uniforms);
+        if (filter.webGL2) program(filter.webGL2, []);
         break;
       case 'variableBlur':
         record(

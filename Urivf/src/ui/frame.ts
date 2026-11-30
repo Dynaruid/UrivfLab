@@ -647,13 +647,20 @@ function captureFrame(
                         }
                       : 'barrier' in part
                         ? { barrier: Object.freeze({ ...part.barrier }) }
-                        : {
-                            view: Object.freeze({
-                              ...part.view,
-                              bounds: Object.freeze({ ...part.view.bounds }),
-                              clip: Object.freeze({ ...part.view.clip }),
-                            }),
-                          },
+                        : 'effect' in part
+                          ? {
+                              effect: Object.freeze({
+                                ...part.effect,
+                                bounds: Object.freeze({ ...part.effect.bounds }),
+                              }),
+                            }
+                          : {
+                              view: Object.freeze({
+                                ...part.view,
+                                bounds: Object.freeze({ ...part.view.bounds }),
+                                clip: Object.freeze({ ...part.view.clip }),
+                              }),
+                            },
                   ),
                 ),
               ),
