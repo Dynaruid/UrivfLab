@@ -1,0 +1,26 @@
+# Urivf Cupertino App 2
+
+**English** | [한국어](README.ko.md)
+
+A Urivf sample based on `DorotiLab/samples/DorotiCupertinoApp2`. The six tabs share a Cupertino widget tree across Web and Tauri.
+
+- **Components** demonstrates buttons, a switch, a slider, an activity indicator, and an alert.
+- **Profile** keeps the name and greeting when switching tabs. **Settings** follows the system appearance or uses a light or dark theme for the current session.
+- **Variable Blur** overlays a fixed 180-pixel region on a 60-row list. Change the strength or choose full-resolution Gaussian, adaptive, fast adaptive, fixed quarter-resolution, or Dual Kawase while scrolling.
+- **Fonts** compares SUITE Variable, Roboto, and Galmuri11 with a continuous `wght` control and a multiline editor. Urivf loads SUITE Variable from the jsDelivr stylesheet in `index.html`. Roboto is the bundled default when the CDN is unavailable. Galmuri11 uses bundled TrueType files decompressed from the reference WOFF2 files.
+- **Upload** previews up to eight selected or dropped files. Images are limited to 10 MiB each and UTF-8 or BOM-marked UTF-16 text to 1 MiB each. Desktop hosts with file-drop support also accept drops on the Upload tab. The preview list stays in the current app session.
+
+## Run
+
+Use the repository root after installing the [SDK prerequisites](../../README.md#run-testbed-or-demo).
+
+```powershell
+npm.cmd run deploy -- --platform web --app Cupertino2
+npm.cmd run deploy -- --platform windows --app Cupertino2
+```
+
+After supplying and installing the app, run `npm.cmd run dev:web` from this folder for development. Use `npm.cmd run dev:tauri -- --platform windows` for a Windows development window. [Platform commands](../../Urivf/sdk/tooling/cli/README.md)
+
+## Licenses
+
+The reference sample uses the [Doroti BSD license](LICENSE.doroti). The font licenses cover bundled [Roboto](assets/fonts/LICENSE.roboto.txt) and [Galmuri](assets/fonts/LICENSE.Galmuri), and CDN-hosted [SUITE](assets/fonts/LICENSE.SUITE). The Cupertino package supplies the icon font and its notice.

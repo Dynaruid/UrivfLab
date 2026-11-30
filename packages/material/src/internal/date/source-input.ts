@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: BSD-3-Clause
+import { TextEditingController } from '@urivf/core/framework/widgets/editable-text';
+import { TextEditingValue } from '@urivf/core/services/text-input';
+import { TextSelection } from '@urivf/core/services/text-editing';
+import { TextRange } from '@urivf/core/ui/text-range';
+import type { FocusNode } from '@urivf/core/framework/widgets/focus';
+import { TextFormField } from '../../text-form-field.ts';
+import type { TextFormFieldOptions } from '../../text-form-field.ts';
+import type { EditingKeyboardType } from '@urivf/core/hosting/interaction';
+/** The date picker retains its locale-specific text parser. */
+export const TextInputType = Object.freeze({ datetime: 'datetime' } as const);
+export type TextInputType = EditingKeyboardType;
+export class SourceDateEditingController {
+  readonly core: TextEditingController;
+  constructor({ text = '' }: { text?: string | null } = {}) {
+    this.core = new TextEditingController(text ?? '');
+  }
+  get value(): TextEditingValue {
+    const selection = this.core.selection;
+    return new TextEditingValue({
+      text: this.core.text,
+      selection: new TextSelection({ baseOffset: selection.anchor, extentOffset: selection.focus }),
+      composing: TextRange.empty,
+    });
+  }
+  set value(value: TextEditingValue) {
+    if (!value.composing.isCollapsed)
+      throw Error('Programmatic date input cannot create an OS composition');
+    this.core.replace(value.text, {
+      anchor: Math.max(0, value.selection.baseOffset),
+      focus: Math.max(0, value.selection.extentOffset),
+    });
+  }
+  dispose(): void {
+    this.core.dispose();
+  }
+}
+let nextDateField = 0;
+const ids = new WeakMap<SourceDateEditingController, string>();
+export function dateTextFormField({
+  controller,
+  keyboardType,
+  onFieldSubmitted,
+  focusNode,
+  ...options
+}: Omit<TextFormFieldOptions, 'id' | 'controller' | 'keyboardType' | 'focusNode'> & {
+  controller: SourceDateEditingController;
+  keyboardType: TextInputType;
+  onFieldSubmitted: (text: string) => void;
+  focusNode: FocusNode | null;
+}): TextFormField {
+  let id = ids.get(controller);
+  if (!id) {
+    id = 'urivf-source-date-' + ++nextDateField;
+    ids.set(controller, id);
+  }
+  return new TextFormField({
+    ...options,
+    id,
+    controller: controller.core,
+    keyboardType,
+    onSubmitted: onFieldSubmitted,
+    ...(focusNode ? { focusNode } : {}),
+  });
+}

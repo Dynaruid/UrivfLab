@@ -1,0 +1,222 @@
+{
+  "name": "@urivf/demo",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "doctor:web": "urivf doctor --app . --target web",
+    "prepare:web": "urivf prepare --app . --target web",
+    "dev:web": "urivf dev --app . --target web",
+    "build:web": "urivf build --app . --target web",
+    "run:web": "urivf run --app . --target web",
+    "doctor:tauri": "urivf doctor --app . --target tauri",
+    "prepare:tauri": "urivf prepare --app . --target tauri",
+    "dev:tauri": "urivf dev --app . --target tauri",
+    "build:tauri": "urivf build --app . --target tauri",
+    "pack:tauri": "urivf pack --app . --target tauri",
+    "run:tauri": "urivf run --app . --target tauri",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-f85ed504a2783f35b535292ba72ab841ee9b0f8c8d1d078e3af8f69e102cd66a.tgz",
+    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-b2605ab0596186aea0d4352f4ddd88e3ab1d95d97c838dddb01a74f0cb184366.tgz",
+    "@urivf/material": "file:.urivf/supply/urivf-material-0.2.0-464689c29c996caf9efe6c4e50f1c1eff8f4b621b57f59d4b3e102ae7fa24934.tgz",
+    "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0-f0a3384f88059118708e8d015255da5e143d96bae628af3c94400694b66e1edf.tgz",
+    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-0a4c88774a2ab64d7e6bea0275520e7382fd6a3418261e7a3b80ab19b8abba57.tgz",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "@urivf/backend-rust": "file:.urivf/supply/urivf-backend-rust-0.1.0-e7678877d24e1383163f137fba98093a304eaa98d187a426eaee317652480366.tgz",
+    "@urivf/backend-wasm": "file:.urivf/supply/urivf-backend-wasm-0.1.0-e1e157857cae9fbbb5e1f1b59ceddf24b22352f8e41d9b580c355dd8d8e322fd.tgz",
+    "@urivf/backend-tauri": "file:.urivf/supply/urivf-backend-tauri-0.1.0-5cfdaf50b3b64da92e1f32a232a9fb6e5dcafb0b66cf8612740a5e075ae52484.tgz",
+    "@tauri-apps/api": "2.12.5"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.6",
+    "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0-86a999f120c082af85516b1e0c562992ea0065f06fb869753e0e779ab2ab7b8d.tgz",
+    "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0-462c6359a587cf94ab462a6875d30f161623e62fbafffe73bbea03366909d0cc.tgz",
+    "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0-d2975627bd74bb73ea1175b39514b5a34ec1b1a34ad735fa1a8e8e03266537cd.tgz",
+    "vite": "8.3.8",
+    "typescript": "7.0.2",
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2"
+  },
+  "type": "module",
+  "urivf": {
+    "schema": "urivf.app/v4",
+    "name": "UrivfDemoApp",
+    "appEntry": "./src/index.ts",
+    "localizations": {
+      "directory": "./l10n",
+      "template": "app_en.arb",
+      "output": "./src/localizations.generated.ts"
+    },
+    "crossOriginIsolated": true,
+    "assets": [
+      {
+        "id": "sample-font",
+        "kind": "font",
+        "path": "./assets/NotoSansKR.ttf",
+        "fontFamily": "UrivfSample",
+        "notice": {
+          "path": "./assets/NotoSansKR-OFL.txt"
+        }
+      },
+      {
+        "id": "sample-emoji",
+        "kind": "font",
+        "path": "./assets/NotoColorEmoji.ttf",
+        "fontFamily": "UrivfEmoji",
+        "notice": {
+          "path": "./assets/NotoColorEmoji.ttf.LICENSE.txt"
+        }
+      },
+      {
+        "id": "sample-rtl-hebrew",
+        "kind": "font",
+        "path": "./assets/NotoSansHebrew.ttf",
+        "fontFamily": "UrivfHebrew",
+        "notice": {
+          "path": "./assets/NotoSansHebrew-OFL.txt"
+        }
+      },
+      {
+        "id": "sample-rtl-arabic",
+        "kind": "font",
+        "path": "./assets/NotoNaskhArabic-Regular.ttf",
+        "fontFamily": "UrivfArabic",
+        "notice": {
+          "path": "./assets/NotoNaskhArabic-Regular.ttf.LICENSE.txt"
+        }
+      },
+      {
+        "id": "sample-thai",
+        "kind": "font",
+        "path": "./assets/NotoSansThai.ttf",
+        "fontFamily": "UrivfThai",
+        "sha256": "5a1c559bb539583c8a1fd99d1c5b9491e5e14478c9cd2bd0970d5c3096cc9ef8",
+        "notice": {
+          "path": "./assets/NotoSansThai-OFL.txt"
+        }
+      },
+      {
+        "id": "sample-khmer",
+        "kind": "font",
+        "path": "./assets/NotoSansKhmer.ttf",
+        "fontFamily": "UrivfKhmer",
+        "sha256": "f37a8431a0c5d5ed2f81a767417546aca576a81fb7eff9c924d46aecf828f2ca",
+        "notice": {
+          "path": "./assets/NotoSansKhmer-OFL.txt"
+        }
+      },
+      {
+        "id": "urivf-material-icons",
+        "kind": "font",
+        "path": "./assets/urivf/MaterialIcons.otf",
+        "fontFamily": "MaterialIcons",
+        "notice": {
+          "path": "./assets/urivf/MaterialIcons-LICENSE.txt"
+        },
+        "packageSource": {
+          "package": "@urivf/material",
+          "path": "./assets/MaterialIcons.otf",
+          "noticePath": "./licenses/MaterialIcons-LICENSE.txt"
+        }
+      },
+      {
+        "id": "urivf-cupertino-icons",
+        "kind": "font",
+        "path": "./assets/urivf/CupertinoIcons.ttf",
+        "fontFamily": "packages/cupertino_icons/CupertinoIcons",
+        "notice": {
+          "path": "./assets/urivf/CupertinoIcons-LICENSE.txt"
+        },
+        "packageSource": {
+          "package": "@urivf/cupertino",
+          "path": "./assets/CupertinoIcons.ttf",
+          "noticePath": "./licenses/CupertinoIcons-LICENSE.txt"
+        }
+      },
+      {
+        "id": "component-image",
+        "kind": "image",
+        "path": "./assets/component-image.webp"
+      }
+    ],
+    "displayName": "Urivf Demo",
+    "backend": {
+      "manifest": "./backend/Cargo.toml"
+    },
+    "targets": {
+      "web": {
+        "pwa": {
+          "id": "/apps/urivf-demo",
+          "shortName": "Urivf Demo",
+          "themeColor": "#101827",
+          "icons": [
+            {
+              "src": "./assets/pwa/icon-192.png",
+              "sizes": "192x192",
+              "type": "image/png"
+            },
+            {
+              "src": "./assets/pwa/icon-512.png",
+              "sizes": "512x512",
+              "type": "image/png"
+            }
+          ]
+        }
+      },
+      "tauri": {
+        "identifier": "dev.urivf.demo.tauri",
+        "productName": "Urivf Demo Tauri",
+        "deepLinks": {
+          "schemes": [
+            "urivf-demo"
+          ]
+        },
+        "deviceUsage": {
+          "location": "Show your current position while you use the device services demo.",
+          "camera": "Preview the camera and scan barcodes when you choose a camera action.",
+          "nfc": "Read or write a text record when you choose an NFC action.",
+          "biometrics": "Verify your identity when you choose the authentication demo."
+        },
+        "windows": [
+          {
+            "label": "main",
+            "title": "Urivf Demo · Tauri",
+            "useHttpsScheme": true,
+            "width": 1200,
+            "height": 800,
+            "safeArea": true,
+            "haptics": true,
+            "androidBack": true,
+            "systemChrome": true,
+            "windowsAcrylic": true,
+            "windowsRetainedViewport": true,
+            "deviceServices": [
+              "location",
+              "notifications",
+              "files",
+              "openUrl",
+              "deepLinks",
+              "store",
+              "camera",
+              "barcode",
+              "nfc",
+              "biometrics",
+              "credentials",
+              "battery",
+              "sensors",
+              "bluetooth",
+              "share"
+            ],
+            "clipboard": {
+              "read": true,
+              "write": true
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "assetId": "Tint",
+  "entryPoint": "shade",
+  "requiredBackends": ["webgl2-fragment"]
+}

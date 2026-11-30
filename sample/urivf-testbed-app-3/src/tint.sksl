@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: BSD-3-Clause
+uniform shader source;
+uniform float amount;
+half4 main(float2 point) {
+  half4 pixel = source.eval(point);
+  half3 tint = half3(pixel.b, pixel.r, pixel.g);
+  return half4(mix(pixel.rgb, tint, half(amount)), pixel.a);
+}

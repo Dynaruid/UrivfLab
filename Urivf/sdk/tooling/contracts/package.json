@@ -1,0 +1,32 @@
+{
+  "name": "@urivf/tooling-contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "license": "BSD-3-Clause",
+  "files": [
+    "src",
+    "dist",
+    "README.md",
+    "LICENSE.md"
+  ],
+  "exports": {
+    "./provider": {
+      "types": "./dist/provider.d.ts",
+      "default": "./dist/provider.js"
+    },
+    "./typescript-compiler": {
+      "types": "./src/typescript-compiler.d.cts",
+      "default": "./src/typescript-compiler.cjs"
+    },
+    "./app-assets": "./src/app-assets.cjs",
+    "./installed-supply": "./src/installed-supply.cjs",
+    "./web-runtime": "./src/web-runtime.mjs",
+    "./node-files": "./src/node-files.mjs",
+    "./backend-supply": "./src/backend-supply.mjs"
+  },
+  "scripts": {
+    "build": "node ../../../eng/build-packages.mjs tooling-contracts"
+  }
+}

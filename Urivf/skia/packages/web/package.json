@@ -1,0 +1,30 @@
+{
+  "name": "@urivf/skia-web",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "license": "BSD-3-Clause AND MIT",
+  "dependencies": {
+    "@urivf/core": "0.17.0",
+    "canvaskit-wasm": "0.42.0"
+  },
+  "files": [
+    "src",
+    "dist",
+    "native-manifest.json",
+    "README.md",
+    "LICENSE.md",
+    "licenses"
+  ],
+  "exports": {
+    "./library": {
+      "types": "./dist/library.d.ts",
+      "default": "./dist/library.js"
+    },
+    "./native-manifest.json": "./native-manifest.json"
+  },
+  "scripts": {
+    "build": "node ../../../eng/build-packages.mjs skia-web"
+  }
+}

@@ -1,0 +1,299 @@
+{
+  "status": "PASS-scoped",
+  "candidate": {
+    "file": ".tmp/work8/w11-chips-candidate/result.json",
+    "sha256": "47da28b9125ca362479d80412ef565b00c99ccefa8868c86d8129e93a3abf243"
+  },
+  "ir": {
+    "file": "C:\\Users\\parti\\Labo\\NelyxLab\\.tmp\\work8\\w11-chips-candidate\\ir.json",
+    "sha256": "d5e5739aae1e6763239b8a0215c00484475562e6f37fb6d16203e72cf90abaa6"
+  },
+  "outputs": [
+    {
+      "file": "packages/material/src/raw-chip.ts",
+      "sha256": "46f3a1f663c0f5d97631517892ad699f10cb99c12e3906e3598d308aec145729",
+      "symbol": "RawChip",
+      "numericFields": [
+        {
+          "name": "pressElevation",
+          "numeric": {
+            "type": "double?",
+            "inferred": false,
+            "bounds": [],
+            "resolvedType": {
+              "kind": "interface",
+              "nullable": true,
+              "reference": {
+                "id": "dart:core::double:CLASS",
+                "name": "double",
+                "owner": null,
+                "local": false,
+                "static": false
+              },
+              "arguments": []
+            }
+          }
+        },
+        {
+          "name": "elevation",
+          "numeric": {
+            "type": "double?",
+            "inferred": false,
+            "bounds": [],
+            "resolvedType": {
+              "kind": "interface",
+              "nullable": true,
+              "reference": {
+                "id": "dart:core::double:CLASS",
+                "name": "double",
+                "owner": null,
+                "local": false,
+                "static": false
+              },
+              "arguments": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "file": "packages/material/src/generated/chip/chip-wrapper.generated.ts",
+      "sha256": "426824b69b19aa69a6236b6477fda1ffeeef33f0907cecbcc1164abba090df4b",
+      "symbol": "Chip",
+      "numericFields": [
+        {
+          "name": "elevation",
+          "numeric": {
+            "type": "double?",
+            "inferred": false,
+            "bounds": [],
+            "resolvedType": {
+              "kind": "interface",
+              "nullable": true,
+              "reference": {
+                "id": "dart:core::double:CLASS",
+                "name": "double",
+                "owner": null,
+                "local": false,
+                "static": false
+              },
+              "arguments": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "file": "packages/material/src/action-chip.ts",
+      "sha256": "61df59f8536121eb13c75ed2887c394a88bd1094de22629b1e4aa275cf19ea8c",
+      "symbol": "ActionChip",
+      "numericFields": [
+        {
+          "name": "pressElevation",
+          "numeric": {
+            "type": "double?",
+            "inferred": false,
+            "bounds": [],
+            "resolvedType": {
+              "kind": "interface",
+              "nullable": true,
+              "reference": {
+                "id": "dart:core::double:CLASS",
+                "name": "double",
+                "owner": null,
+                "local": false,
+                "static": false
+              },
+              "arguments": []
+            }
+          }
+        },
+        {
+          "name": "elevation",
+          "numeric": {
+            "type": "double?",
+            "inferred": false,
+            "bounds": [],
+            "resolvedType": {
+              "kind": "interface",
+              "nullable": true,
+              "reference": {
+                "id": "dart:core::double:CLASS",
+                "name": "double",
+                "owner": null,
+                "local": false,
+                "static": false
+              },
+              "arguments": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "file": "packages/material/src/choice-chip.ts",
+      "sha256": "cb621c099c361d632dfda47e7cb09ff3c88bc21381fe1ddc4e6ab1af7dd4d302",
+      "symbol": "ChoiceChip",
+      "numericFields": [
+        {
+          "name": "pressElevation",
+          "numeric": {
+            "type": "double?",
+            "inferred": false,
+            "bounds": [],
+            "resolvedType": {
+              "kind": "interface",
+              "nullable": true,
+              "reference": {
+                "id": "dart:core::double:CLASS",
+                "name": "double",
+                "owner": null,
+                "local": false,
+                "static": false
+              },
+              "arguments": []
+            }
+          }
+        },
+        {
+          "name": "elevation",
+          "numeric": {
+            "type": "double?",
+            "inferred": false,
+            "bounds": [],
+            "resolvedType": {
+              "kind": "interface",
+              "nullable": true,
+              "reference": {
+                "id": "dart:core::double:CLASS",
+                "name": "double",
+                "owner": null,
+                "local": false,
+                "static": false
+              },
+              "arguments": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "file": "packages/material/src/filter-chip.ts",
+      "sha256": "3a3f7d7a216a9cc759c106e0806d97e5cb72f5c74de4dfde701524635a4f59b2",
+      "symbol": "FilterChip",
+      "numericFields": [
+        {
+          "name": "pressElevation",
+          "numeric": {
+            "type": "double?",
+            "inferred": false,
+            "bounds": [],
+            "resolvedType": {
+              "kind": "interface",
+              "nullable": true,
+              "reference": {
+                "id": "dart:core::double:CLASS",
+                "name": "double",
+                "owner": null,
+                "local": false,
+                "static": false
+              },
+              "arguments": []
+            }
+          }
+        },
+        {
+          "name": "elevation",
+          "numeric": {
+            "type": "double?",
+            "inferred": false,
+            "bounds": [],
+            "resolvedType": {
+              "kind": "interface",
+              "nullable": true,
+              "reference": {
+                "id": "dart:core::double:CLASS",
+                "name": "double",
+                "owner": null,
+                "local": false,
+                "static": false
+              },
+              "arguments": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "file": "packages/material/src/input-chip.ts",
+      "sha256": "26eb9cc4ee8d4ef86053f5a02f8a31f8c32e94d8ede308749e0600977b27cfc1",
+      "symbol": "InputChip",
+      "numericFields": [
+        {
+          "name": "pressElevation",
+          "numeric": {
+            "type": "double?",
+            "inferred": false,
+            "bounds": [],
+            "resolvedType": {
+              "kind": "interface",
+              "nullable": true,
+              "reference": {
+                "id": "dart:core::double:CLASS",
+                "name": "double",
+                "owner": null,
+                "local": false,
+                "static": false
+              },
+              "arguments": []
+            }
+          }
+        },
+        {
+          "name": "elevation",
+          "numeric": {
+            "type": "double?",
+            "inferred": false,
+            "bounds": [],
+            "resolvedType": {
+              "kind": "interface",
+              "nullable": true,
+              "reference": {
+                "id": "dart:core::double:CLASS",
+                "name": "double",
+                "owner": null,
+                "local": false,
+                "static": false
+              },
+              "arguments": []
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "scope": "Finite exact resolved public field/constructor/default projection and wrapper delegation onto explicit full functional State/render/default owners. Numeric source annotations retained; no arbitrary type fallback, full body emission, source native hierarchy or compiler/batch promotion claim.",
+  "w12ModuleRelocation": {
+    "recordedAt": "2026-10-18T12:00:19.938Z",
+    "previous": {
+      "file": ".tmp/work12/structure2-baseline-1792324818694/tools/Nelyx.FrameworkToTypeScript/data/work8/w11-chip-api-ownership.json",
+      "sha256": "788a746d6d1278a713892feaab60b4ee7583e28b6b99a7cbcc0330dcbf874356"
+    },
+    "layout": {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w12-product-module-layout.json",
+      "sha256": "0c368e3c90a47baa92a6b754fe0d259bbc16115881739b19e2ffbc0ed033ac30"
+    },
+    "validation": "Current generator --check PASS-scoped; exact projection/output scope only"
+  },
+  "w12DefinitionSeparation": {
+    "previous": {
+      "file": ".tmp/work12/structure3-baseline-1792325834574/tools/Nelyx.FrameworkToTypeScript/data/work8/w11-chip-api-ownership.json",
+      "sha256": "531c733595cddc134e2914c91fbb1d4d551f0453187ec95561e6c6fca9405a76"
+    },
+    "generator": {
+      "file": "tools/Nelyx.FrameworkToTypeScript/generate-chip-api.mjs",
+      "sha256": "6fce6198ecefd01ac9c9fab86a1d4efec8a038708ef6914766bba9081abaf50b"
+    },
+    "scope": "RawChip one defining owner and direct generated wrapper dependency; complete API/body projection unchanged"
+  }
+}

@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright 2014 The Flutter Authors. All rights reserved.
+// Doroti Widget/default/paint responsibility split; shared typed registry and input belong to Core.
+import type { BuildContext, Widget } from '@urivf/core/framework/widgets/framework';
+import { RawRadio, RadioGroup } from '@urivf/core/framework/widgets/radio-group';
+import type { RadioGroupRegistry } from '@urivf/core/framework/widgets/radio-group';
+import { CustomPaint } from '@urivf/core/framework/widgets/custom-paint';
+import { WidgetState } from '@urivf/core/framework/widgets/widget-state';
+import type { DartSet } from '@urivf/core/foundation/dart-collections';
+import { invariant } from '@urivf/core/foundation/errors';
+import { WidgetStateMouseCursor } from '@urivf/core/framework/widgets/widget-state-mouse-cursor';
+import type { FocusNode } from '@urivf/core/framework/widgets/focus';
+import { CupertinoTheme } from '../../theme.ts';
+import { CupertinoDynamicColor, CupertinoColors } from '../../colors.ts';
+import type { CupertinoRadio } from '../../radio.ts';
+import {
+  _size,
+  _kDisabledOuterColor,
+  _kDisabledInnerColor,
+  _kDisabledBorderColor,
+  _kDefaultBorderColor,
+  _kDefaultInnerColor,
+  _kDefaultOuterColor,
+} from '../../generated/radio/radio-defaults.generated.ts';
+import { cupertinoFocusOutlineColor } from '../toggle/control-values.ts';
+import { CupertinoRadioPainter } from './radio-painter.ts';
+import type { CupertinoRadioPaintValues } from './radio-painter.ts';
+
+export function resolveCupertinoRadio<T>(
+  w: CupertinoRadio<T>,
+  context: BuildContext,
+  states: DartSet<WidgetState>,
+): CupertinoRadioPaintValues {
+  const disabled = states.contains(WidgetState.disabled),
+    selected = states.contains(WidgetState.selected),
+    resolve = (color: Parameters<typeof CupertinoDynamicColor.resolve>[0]) =>
+      CupertinoDynamicColor.resolve(color, context);
+  const activeColor = disabled
+    ? _kDisabledOuterColor
+    : w.activeColor === null
+      ? resolve(_kDefaultOuterColor)
+      : resolve(w.activeColor);
+  const inactiveColor = disabled
+    ? _kDisabledOuterColor
+    : w.inactiveColor === null
+      ? CupertinoColors.white
+      : resolve(w.inactiveColor);
+  const fillColor = selected
+    ? w.fillColor === null
+      ? resolve(disabled ? _kDisabledInnerColor : _kDefaultInnerColor)
+      : resolve(w.fillColor)
+    : CupertinoColors.white;
+  const borderColor =
+    (selected || states.contains(WidgetState.focused)) && !disabled
+      ? CupertinoColors.transparent
+      : resolve(disabled ? _kDisabledBorderColor : _kDefaultBorderColor);
+  return {
+    activeColor,
+    inactiveColor,
+    fillColor,
+    borderColor,
+    focusColor:
+      w.focusColor === null ? cupertinoFocusOutlineColor(activeColor) : resolve(w.focusColor),
+    brightness: CupertinoTheme.of(context).specifiedBrightness,
+    isActive: !disabled,
+  };
+}
+export function buildCupertinoRadio<T>(
+  w: CupertinoRadio<T>,
+  context: BuildContext,
+  focusNode: FocusNode,
+  legacyRegistry: RadioGroupRegistry<T>,
+): Widget {
+  const options = w.options,
+    registry =
+      options.groupRegistry ??
+      (options.groupToken === undefined
+        ? null
+        : RadioGroup.maybeOf<T>(context, options.groupToken));
+  const hasSelectionOwner = registry !== null || w.onChanged !== null;
+  const enabled = w.enabled ?? hasSelectionOwner;
+  invariant(
+    !enabled || hasSelectionOwner,
+    'missing-radio-registry',
+    'Enabled CupertinoRadio requires a RadioGroup, registry, or selection callback',
+  );
+  const {
+    key: _,
+    semanticLabel,
+    id,
+    activeColor,
+    inactiveColor,
+    fillColor,
+    focusColor,
+    useCheckmarkStyle,
+    mouseCursor,
+    groupValue,
+    onChanged,
+    enabled: __,
+    ...interaction
+  } = options;
+  return new RawRadio({
+    ...interaction,
+    groupRegistry: registry ?? legacyRegistry,
+    enabled,
+    focusNode,
+    motion: 'source',
+    mouseCursorResolver: (states) =>
+      w.mouseCursor instanceof WidgetStateMouseCursor
+        ? w.mouseCursor.resolve(states)
+        : (w.mouseCursor ?? WidgetStateMouseCursor.adaptiveClickable.resolve(states)),
+    semantics: { label: semanticLabel ?? null, identifier: id ?? null, transportId: id ?? null },
+    builder: (context, state, selected, _position, motion) =>
+      new CustomPaint(undefined, {
+        size: _size,
+        painter: new CupertinoRadioPainter({
+          ...resolveCupertinoRadio(w, context, state.states),
+          selected,
+          checkmarkStyle: w.useCheckmarkStyle,
+          downPosition: motion.downPosition,
+          isFocused: state.focusNode.hasFocus,
+        }),
+      }),
+  });
+}

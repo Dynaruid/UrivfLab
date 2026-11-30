@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: BSD-3-Clause
+fn main() {
+    tauri_plugin::Builder::new(&[
+        "describe",
+        "preferred_locales",
+        "invoke",
+        "clipboard_policy",
+        "watch_safe_area",
+        "unwatch_safe_area",
+        "dispatch_default_back",
+        "system_chrome",
+        "scroll_edge_effects",
+        "set_window_acrylic",
+        "read_windows_fallback_font",
+        "read_system_fallback_font",
+        "device_store",
+        "device_file_name",
+        "read_picked_file_range",
+        "watch_file_drops",
+        "unwatch_file_drops",
+        "read_dropped_file",
+        "release_dropped_file",
+        "start_os_drag",
+        "watch_desktop_window",
+        "unwatch_desktop_window",
+        "desktop_window",
+        "restoration_checkpoint",
+    ])
+    .android_path("android")
+    .build();
+}

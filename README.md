@@ -1,0 +1,57 @@
+# UrivfLab
+
+**URIVF** · Unified Rendering & Interactive View Framework
+
+**English** | [한국어](README.ko.md)
+
+Urivf brings Flutter's widget and rendering model to TypeScript. React DOM hosts the shared widget tree and CanvasKit/Ganesh renders it. An app uses `src/index.ts` for its UI and `backend/src/lib.rs` for shared Rust commands. The Web target calls Rust through Wasm. The Tauri target links it into the generated native host.
+
+## Run Testbed or Demo
+
+Use Node.js 24.3 or later in the 24.x range and npm 11. `npm install` installs the pinned CanvasKit runtime. To build the SDK, install the Rust Wasm target and wasm-bindgen-cli 0.2.128. [CanvasKit runtime](Urivf/skia/README.md)
+
+From the repository root in PowerShell, build and supply either sample. The root build commands supply the SDK and reuse the app's installed dependencies when they match. They run `npm install` in the app directory when an update is needed.
+
+```powershell
+npm.cmd install
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.128 --locked
+npm.cmd run build:web -- --app sample/urivf-demo-app
+npm.cmd run build:tauri -- --app sample/urivf-demo-app --platform windows
+```
+
+The app root owns the development commands. Run the one for the target you want to open.
+
+```powershell
+Set-Location sample/urivf-demo-app
+npm.cmd run dev:web
+npm.cmd run dev:tauri -- --platform windows
+npm.cmd run run:web -- --base /demo/
+npm.cmd run run:tauri -- --platform windows
+```
+
+Compatible `build()` edits in app-owned TypeScript widgets reload in the current Web or Tauri view. The CLI reports the reason for a document or host restart and records which build stages ran or reused verified output. [Urivf CLI development guide](Urivf/sdk/tooling/cli/README.md#develop-the-app)
+
+### Sample deployment helper
+
+Run `npm.cmd run deploy` to choose Demo, Testbed, Testbed3, or Cupertino2 and deploy to Web, Windows, Android, or iOS. Use `npm run deploy` on macOS and Linux. [Deployment options and prerequisites](helpers/deploy-helper/README.md)
+
+### Run Demo on Android
+
+Install the Android prerequisites. Use `--architecture x64` for an x86_64 emulator and `arm64` for an ARM64 phone. Pass the ADB serial to `run:tauri`. [Demo Android setup](sample/urivf-demo-app/README.md#run-on-android)
+
+## Project layout
+
+| Path                                                                                                                                                                                                     | Purpose                                        |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| [Urivf](Urivf/README.md)                                                                                                                                                                                 | Core TypeScript framework                      |
+| [Urivf/sdk](Urivf/sdk/README.md)                                                                                                                                                                         | DOM frontend, host services and assets         |
+| [Urivf/backend](Urivf/backend/)                                                                                                                                                                          | Common Rust API, Wasm adapter and Tauri plugin |
+| [Urivf/skia](Urivf/skia/README.md)                                                                                                                                                                       | Pinned CanvasKit supply and rendering          |
+| [CLI](Urivf/sdk/tooling/cli/README.md)                                                                                                                                                                   | Starter, supply and platform commands          |
+| [Material](packages/material/README.md) and [Cupertino](packages/cupertino/README.md)                                                                                                                    | Design packages                                |
+| [Demo](sample/urivf-demo-app/README.md), [Testbed 2](sample/urivf-testbed-app-2/README.md), [Testbed 3](sample/urivf-testbed-app-3/README.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.md) | Sample applications                            |
+| [Web and Tauri build migration](history/26/11/23/work-summary.md)                                                                                                                                        | Build changes and platform results             |
+| [Development history](history/README.md)                                                                                                                                                                 | Previous changes                               |
+
+Urivf code uses BSD 3-Clause. Imported code retains its notices. [License](Urivf/LICENSE.md) · [Skia notices](Urivf/skia/THIRD_PARTY_NOTICES.md)

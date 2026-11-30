@@ -1,0 +1,26 @@
+# Urivf Cupertino App 2
+
+[English](README.md) | **한국어**
+
+`DorotiLab/samples/DorotiCupertinoApp2`를 바탕으로 만든 Urivf 샘플입니다. Web과 Tauri에서 같은 Cupertino 위젯으로 여섯 탭을 구성합니다.
+
+- **Components**에서 카운터 버튼, 스위치, 슬라이더, 활동 표시기와 다이얼로그를 사용합니다.
+- **Profile**은 탭을 옮겼다가 돌아와도 이름과 인사말을 유지합니다. **Settings**에서 시스템·라이트·다크 테마를 선택합니다.
+- **Variable Blur**는 60행 목록 위에 높이 180의 가변 블러를 적용합니다. 스크롤하면서 강도를 조절하고 Full quality, Adaptive, Fast adaptive, Fixed 1/4, Dual Kawase를 비교할 수 있습니다.
+- **Fonts**는 SUITE Variable, Roboto, Galmuri11을 비교하고 연속 굵기 조절과 여러 줄 입력을 지원합니다. Urivf는 `index.html`의 jsDelivr 스타일시트에서 SUITE Variable을 불러옵니다. CDN에 연결할 수 없으면 번들된 Roboto를 기본 글꼴로 사용합니다. Galmuri11은 레퍼런스 WOFF2의 압축을 푼 TrueType 파일을 포함합니다.
+- **Upload**는 선택하거나 놓은 파일을 최대 8개까지 미리 봅니다. 이미지 한 개당 10 MiB, UTF-8 또는 BOM이 있는 UTF-16 텍스트 한 개당 1 MiB를 허용합니다. 파일 드롭을 지원하는 데스크톱에서는 Upload 탭에 파일을 놓을 수 있습니다. 목록은 앱 세션 동안 유지됩니다.
+
+## 실행
+
+[SDK 준비 절차](../../README.ko.md#testbed와-demo-실행)를 마친 뒤 저장소 루트에서 실행합니다.
+
+```powershell
+npm.cmd run deploy -- --platform web --app Cupertino2
+npm.cmd run deploy -- --platform windows --app Cupertino2
+```
+
+SDK 공급과 설치가 끝나면 이 폴더에서 `npm.cmd run dev:web`로 개발 서버를 실행할 수 있습니다. Windows 개발 창은 `npm.cmd run dev:tauri -- --platform windows`로 실행합니다. [플랫폼별 명령](../../Urivf/sdk/tooling/cli/README.ko.md)
+
+## 라이선스
+
+레퍼런스는 [Doroti BSD 라이선스](LICENSE.doroti)를 사용합니다. 번들된 [Roboto](assets/fonts/LICENSE.roboto.txt), [Galmuri](assets/fonts/LICENSE.Galmuri)와 CDN에서 불러오는 [SUITE](assets/fonts/LICENSE.SUITE)의 라이선스를 제공합니다. Cupertino 패키지가 아이콘 폰트와 고지를 공급합니다.

@@ -1,0 +1,19 @@
+{
+  "name": "urivf-framework-to-typescript",
+  "version": "0.1.0",
+  "private": true,
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "scripts": {
+    "designs:scan": "node design-inventory.mjs",
+    "designs:resolve": "node design-resolve.mjs",
+    "designs:probe": "node design-body-probe.mjs",
+    "generate:date-picker": "bun generate-date-picker.ts --write",
+    "port": "bun src/main.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.3",
+    "@typescript/native": "npm:typescript@7.0.2",
+    "typescript": "npm:@typescript/typescript6@6.0.2"
+  }
+}

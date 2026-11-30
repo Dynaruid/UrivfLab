@@ -1,0 +1,678 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Adapted from DorotiTestbedApp and the Flutter Material 3 sample. See LICENSE.flutter.
+import { AssetImage } from '@urivf/core/framework/painting/image-provider';
+import { Axis } from '@urivf/core/framework/painting/basic-types';
+import { BorderRadius } from '@urivf/core/framework/painting/border-radius';
+import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
+import { RoundedRectangleBorder } from '@urivf/core/framework/painting/rounded-rectangle-border';
+import {
+  Builder,
+  ClipRect,
+  Column,
+  Expanded,
+  Padding,
+  Row,
+  SizedBox,
+  Text,
+} from '@urivf/core/framework/widgets/basic';
+import { ClipRRect } from '@urivf/core/framework/widgets/clip';
+import { State, StatefulWidget } from '@urivf/core/framework/widgets/framework';
+import type { BuildContext, Widget } from '@urivf/core/framework/widgets/framework';
+import { GlobalKey } from '@urivf/core/framework/widgets/global-key';
+import { Icon } from '@urivf/core/framework/widgets/icon';
+import { Image } from '@urivf/core/framework/widgets/image';
+import { LayoutBuilder } from '@urivf/core/framework/widgets/layout-builder';
+import { ScrollController } from '@urivf/core/framework/widgets/scroll-controller';
+import { defaultScrollNotificationPredicate } from '@urivf/core/framework/widgets/scroll-notification';
+import { ClampingScrollPhysics } from '@urivf/core/framework/widgets/scroll-physics';
+import { GridView, SingleBoxScrollView } from '@urivf/core/framework/widgets/scroll-view';
+import { Semantics } from '@urivf/core/framework/widgets/semantics';
+import { tickerScheduler } from '@urivf/core/internal/framework/widgets/ticker-scheduler';
+import { Color } from '@urivf/core/ui/color';
+import * as M from '@urivf/material/widgets';
+import type { WindowAcrylic } from '@urivf/sdk/frontend/dom/environment';
+import { ComponentsScreen, type ComponentsState } from './components.ts';
+import { GalleryDrawer } from './gallery-drawer.ts';
+import { HostSlot, type HostPage, type HostPlacement } from './host-slot.ts';
+import { imageScheme, themeImages, themeImageAsset } from './image-palette.ts';
+import { ColorScreen, ElevationScreen, TypographyScreen } from './theme-screens.ts';
+import { PlatformViewsScreen } from './platform-views.ts';
+import { HostServicesScreen } from './host-services.ts';
+import { RestorableInt, RestorationMixin } from '@urivf/core/framework/widgets/restoration';
+
+const seeds = [
+  ['M3 Baseline', 0xff6750a4],
+  ['Indigo', 0xff3f51b5],
+  ['Blue', 0xff2196f3],
+  ['Teal', 0xff009688],
+  ['Green', 0xff4caf50],
+  ['Yellow', 0xffffeb3b],
+  ['Orange', 0xffff9800],
+  ['Deep Orange', 0xffff5722],
+  ['Pink', 0xffe91e63],
+] as const;
+const { Icons } = M;
+const destinations = [
+  { label: 'Components', icon: Icons.widgets_outlined, selected: Icons.widgets },
+  { label: 'Color', icon: Icons.format_paint_outlined, selected: Icons.format_paint },
+  { label: 'Typography', icon: Icons.text_snippet_outlined, selected: Icons.text_snippet },
+  { label: 'Elevation', icon: Icons.invert_colors_on_outlined, selected: Icons.opacity },
+  {
+    label: 'Platform views',
+    icon: Icons.web_asset_outlined,
+    selected: Icons.web_asset,
+  },
+  { label: 'WebView', icon: Icons.language, selected: Icons.language },
+  { label: 'Texture', icon: Icons.image, selected: Icons.image },
+] as const;
+const barDestinations = destinations.map(
+  ({ label, icon, selected }) =>
+    new M.NavigationDestination({
+      label,
+      icon: new Icon(icon),
+      selectedIcon: new Icon(selected),
+      tooltip: '',
+    }),
+);
+const railDestinations = destinations.map(
+  ({ label, icon, selected }) =>
+    new M.NavigationRailDestination({
+      label: new Text(label),
+      icon: new Icon(icon),
+      selectedIcon: new Icon(selected),
+    }),
+);
+const navigationItemWidth = 96;
+type NavigationLayout = 'scrollingBar' | 'bar' | 'rail' | 'extendedRail';
+const platformDestination = 4;
+const htmlOverlapExample = 7;
+// Stored checkpoints use 8 for the Host services screen and its draft.
+const hostServicesExample = 8;
+const popupShape = new RoundedRectangleBorder({ borderRadius: BorderRadius.circular(10) });
+
+function themes(seed: number, light = M.ColorScheme.fromSeed({ seedColor: seed })) {
+  const dark = M.ColorScheme.fromSeed({ seedColor: seed, brightness: 'dark' });
+  return {
+    light: new M.ThemeData({ colorScheme: light, fontFamily: 'Roboto' }),
+    dark: new M.ThemeData({ colorScheme: dark, fontFamily: 'Roboto' }),
+  };
+}
+
+export class Testbed extends StatefulWidget {
+  constructor(
+    readonly showHost: (placement: HostPlacement | null) => void,
+    readonly acrylic: WindowAcrylic | undefined,
+    readonly setTransparent: (enabled: boolean) => void,
+  ) {
+    super();
+  }
+  override createState() {
+    return new TestbedState();
+  }
+}
+
+class TestbedState extends State<Testbed> {
+  private mode: M.ThemeMode = M.ThemeMode.system;
+  private seed = 0;
+  private image: number | null = null;
+  private pendingImage: number | null = null;
+  private failedImage: number | null = null;
+  private palette = themes(seeds[0][1]);
+  private revision = 0;
+  private acrylicPending = false;
+
+  private async toggleAcrylic(context: BuildContext) {
+    const acrylic = this.widget.acrylic;
+    if (!acrylic || this.acrylicPending) return;
+    this.setState(() => {
+      this.acrylicPending = true;
+    });
+    try {
+      await acrylic.setEnabled(!acrylic.enabled);
+      if (this.mounted) this.widget.setTransparent(acrylic.enabled);
+    } catch {
+      if (context.mounted)
+        M.ScaffoldMessenger.of(context).showSnackBar(
+          new M.SnackBar({
+            content: new Text('Could not change the window backdrop'),
+          }),
+        );
+    } finally {
+      if (this.mounted)
+        this.setState(() => {
+          this.acrylicPending = false;
+        });
+    }
+  }
+
+  private selectSeed(index: number) {
+    this.revision++;
+    this.setState(() => {
+      this.seed = index;
+      this.image = this.pendingImage = this.failedImage = null;
+      this.palette = themes(seeds[index]![1]);
+    });
+  }
+
+  private async selectImage(context: BuildContext, index: number) {
+    const revision = ++this.revision;
+    this.setState(() => {
+      this.pendingImage = index;
+      this.failedImage = null;
+    });
+    const provider = new AssetImage(themeImageAsset(index));
+    try {
+      const light = await imageScheme(context, provider);
+      if (!this.mounted || this.revision !== revision) return;
+      this.setState(() => {
+        this.image = index;
+        this.pendingImage = null;
+        this.palette = themes(light.primary, light);
+      });
+    } catch {
+      if (!this.mounted || this.revision !== revision) return;
+      this.setState(() => {
+        this.pendingImage = null;
+        this.failedImage = index;
+      });
+    }
+  }
+
+  override build(): Widget {
+    return new M.MaterialApp({
+      title: 'Urivf Testbed 3',
+      debugShowCheckedModeBanner: false,
+      restorationScopeId: 'testbed',
+      locale: 'en-US',
+      supportedLocales: ['en-US'],
+      theme: this.palette.light,
+      darkTheme: this.palette.dark,
+      themeMode: this.mode,
+      home: new Home({
+        showHost: this.widget.showHost,
+        seed: this.seed,
+        image: this.image,
+        pendingImage: this.pendingImage,
+        failedImage: this.failedImage,
+        acrylic: this.widget.acrylic?.enabled ?? false,
+        showAcrylic: this.widget.acrylic !== undefined,
+        toggleAcrylic:
+          !this.widget.acrylic || this.acrylicPending
+            ? null
+            : (context) => {
+                void this.toggleAcrylic(context);
+              },
+        toggleBrightness: (dark) =>
+          this.setState(() => {
+            this.mode = dark ? M.ThemeMode.light : M.ThemeMode.dark;
+          }),
+        selectSeed: (index) => this.selectSeed(index),
+        selectImage: (context, index) => {
+          void this.selectImage(context, index);
+        },
+      }),
+    });
+  }
+}
+
+interface HomeOptions {
+  readonly showHost: Testbed['showHost'];
+  readonly seed: number;
+  readonly image: number | null;
+  readonly pendingImage: number | null;
+  readonly failedImage: number | null;
+  readonly acrylic: boolean;
+  readonly showAcrylic: boolean;
+  readonly toggleAcrylic: ((context: BuildContext) => void) | null;
+  readonly toggleBrightness: (dark: boolean) => void;
+  readonly selectSeed: (index: number) => void;
+  readonly selectImage: (context: BuildContext, index: number) => void;
+}
+
+class Home extends StatefulWidget {
+  constructor(readonly options: HomeOptions) {
+    super();
+  }
+  override createState() {
+    return new HomeState();
+  }
+}
+
+class HomeState extends RestorationMixin<Home> {
+  private selected = 0;
+  private readonly selection = new RestorableInt(0);
+  private readonly components = new GlobalKey<ComponentsState>();
+  private popupOpen = false;
+  private readonly bottomScroll = new ScrollController({ debugLabel: 'Testbed 3 destinations' });
+  private narrow: boolean | undefined;
+
+  override get restorationId(): string {
+    return 'home';
+  }
+  override restoreState(): void {
+    this.registerForRestoration(this.selection, 'destination');
+    const value = this.selection.value;
+    if ((value >= 0 && value < destinations.length) || value === hostServicesExample)
+      this.selected = value;
+    else if (value === htmlOverlapExample) this.selected = platformDestination;
+  }
+  override dispose(): void {
+    this.bottomScroll.dispose();
+    super.dispose();
+    this.selection.dispose();
+  }
+
+  private readonly select = (selected: number) => {
+    if (this.selected === selected) return;
+    this.setState(() => {
+      this.selected = selected;
+      this.selection.value = selected === htmlOverlapExample ? platformDestination : selected;
+    });
+    if (this.narrow) this.revealDestination();
+  };
+
+  private get activeDestination(): number {
+    return this.selected < destinations.length ? this.selected : platformDestination;
+  }
+
+  private revealDestination() {
+    tickerScheduler(this.context).addPostFrameCallback(() => {
+      if (!this.mounted || !this.bottomScroll.hasClients) return;
+      const position = this.bottomScroll.position;
+      if (!position.hasContentDimensions) return;
+      const { minScrollExtent, maxScrollExtent, viewportDimension } = position;
+      const offset = (this.activeDestination + 0.5) * navigationItemWidth - viewportDimension / 2;
+      const target = Math.max(minScrollExtent, Math.min(maxScrollExtent, offset));
+      if (target !== this.bottomScroll.offset) this.bottomScroll.jumpTo(target);
+    });
+  }
+
+  private themeImage(index: number, width: number): Widget {
+    return Image.asset(themeImageAsset(index), {
+      width,
+      fit: 'cover',
+      excludeFromSemantics: true,
+      errorBuilder: () => new Icon(Icons.broken_image),
+    });
+  }
+
+  private setPopup(open: boolean) {
+    if (this.mounted && this.popupOpen !== open)
+      this.setState(() => {
+        this.popupOpen = open;
+      });
+  }
+
+  private actions(context: BuildContext): Widget[] {
+    const {
+      seed,
+      image,
+      acrylic,
+      showAcrylic,
+      toggleAcrylic,
+      toggleBrightness,
+      selectSeed,
+      selectImage,
+    } = this.widget.options;
+    const isDark = M.Theme.of(context).brightness === 'dark';
+    const acrylicLabel = showAcrylic
+      ? `${acrylic ? 'Turn off' : 'Turn on'} Acrylic window`
+      : 'Window effects are unavailable on this platform';
+    return [
+      new M.IconButton({
+        tooltip: 'Toggle brightness',
+        icon: new Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined, {
+          semanticLabel: 'Toggle brightness',
+        }),
+        onPressed: () => toggleBrightness(isDark),
+      }),
+      new M.IconButton({
+        tooltip: acrylicLabel,
+        icon: new Icon(Icons.blur_off, { semanticLabel: acrylicLabel }),
+        selectedIcon: new Icon(Icons.blur_on, { semanticLabel: acrylicLabel }),
+        isSelected: acrylic,
+        onPressed: toggleAcrylic ? () => toggleAcrylic(context) : null,
+      }),
+      new M.PopupMenuButton<number>({
+        tooltip: 'Select a seed color',
+        icon: new Icon(Icons.palette_outlined, { semanticLabel: 'Select a seed color' }),
+        shape: popupShape,
+        onOpened: () => this.setPopup(true),
+        onCanceled: () => this.setPopup(false),
+        onSelected: (index) => {
+          this.setPopup(false);
+          selectSeed(index);
+        },
+        itemBuilder: () =>
+          seeds.map(
+            ([label, color], index) =>
+              new M.PopupMenuItem({
+                value: index,
+                enabled: image !== null || seed !== index,
+                child: new Row(
+                  [
+                    new Icon(
+                      image === null && seed === index
+                        ? Icons.color_lens
+                        : Icons.color_lens_outlined,
+                      { color: new Color(color) },
+                    ),
+                    new Text(label),
+                  ],
+                  { mainSize: 'min', spacing: 20 },
+                ),
+              }),
+          ),
+      }),
+      new M.PopupMenuButton<number>({
+        tooltip: 'Select a color extraction image',
+        icon: new Icon(Icons.image_outlined, { semanticLabel: 'Select a color extraction image' }),
+        shape: popupShape,
+        onOpened: () => this.setPopup(true),
+        onCanceled: () => this.setPopup(false),
+        onSelected: (index) => {
+          this.setPopup(false);
+          selectImage(context, index);
+        },
+        itemBuilder: () =>
+          themeImages.map(
+            (label, index) =>
+              new M.PopupMenuItem({
+                value: index,
+                enabled: image !== index,
+                child: new Row(
+                  [new ClipRRect(this.themeImage(index, 40), { borderRadius: 8 }), new Text(label)],
+                  { mainSize: 'min', spacing: 20 },
+                ),
+              }),
+          ),
+      }),
+    ];
+  }
+
+  private settings(context: BuildContext): Widget {
+    const { seed, image, acrylic, toggleAcrylic, toggleBrightness, selectSeed, selectImage } =
+      this.widget.options;
+    const isDark = M.Theme.of(context).brightness === 'dark';
+    return new SizedBox(
+      250,
+      undefined,
+      new Padding(
+        EdgeInsets.symmetric({ horizontal: 30 }),
+        new Column(
+          [
+            new Row([
+              new Expanded(new Text('Brightness')),
+              new M.Switch({ value: !isDark, onChanged: () => toggleBrightness(isDark) }),
+            ]),
+            new Row([
+              new Expanded(new Text('Acrylic window')),
+              new M.Switch({
+                value: acrylic,
+                onChanged: toggleAcrylic ? () => toggleAcrylic(context) : null,
+              }),
+            ]),
+            new M.Divider(),
+            new SizedBox(
+              undefined,
+              190,
+              GridView.count({
+                crossAxisCount: 3,
+                primary: false,
+                children: seeds.map(
+                  ([label, color], index) =>
+                    new M.IconButton({
+                      tooltip: label,
+                      color: new Color(color),
+                      icon: new Icon(Icons.radio_button_unchecked, { semanticLabel: label }),
+                      selectedIcon: new Icon(Icons.circle, { semanticLabel: label }),
+                      isSelected: image === null && seed === index,
+                      onPressed: () => selectSeed(index),
+                    }),
+                ),
+              }),
+            ),
+            new M.Divider(),
+            new SizedBox(
+              undefined,
+              143,
+              GridView.count({
+                padding: EdgeInsets.symmetric({ vertical: 8 }),
+                crossAxisCount: 3,
+                primary: false,
+                children: themeImages.map(
+                  (label, index) =>
+                    new Semantics({
+                      label,
+                      selected: image === index,
+                      child: new M.Tooltip({
+                        message: label,
+                        excludeFromSemantics: true,
+                        child: new Padding(
+                          EdgeInsets.all(8),
+                          new M.Material({
+                            borderRadius: BorderRadius.circular(4),
+                            elevation: image === index ? 0 : 3,
+                            child: new M.InkWell({
+                              borderRadius: BorderRadius.circular(4),
+                              onTap: image === index ? null : () => selectImage(context, index),
+                              child: new Padding(
+                                EdgeInsets.all(4),
+                                new ClipRRect(this.themeImage(index, 40), {
+                                  borderRadius: 4,
+                                }),
+                              ),
+                            }),
+                          }),
+                        ),
+                      }),
+                    }),
+                ),
+              }),
+            ),
+          ],
+          { mainSize: 'min', crossAlign: 'stretch' },
+        ),
+      ),
+    );
+  }
+
+  private body(wide: boolean): Widget {
+    switch (this.selected) {
+      case 0:
+        return new ComponentsScreen(wide, this.components);
+      case 1:
+        return new ColorScreen();
+      case 2:
+        return new TypographyScreen();
+      case 3:
+        return new ElevationScreen();
+      case 5:
+        return this.hostSlot('webview');
+      case 6:
+        return this.hostSlot('texture');
+      case htmlOverlapExample:
+        return this.platformSubpage(this.hostSlot('platform'));
+      case hostServicesExample:
+        return this.platformSubpage(new HostServicesScreen());
+      default:
+        return new PlatformViewsScreen(undefined, [
+          new M.TextButton({
+            child: new Text('Open HTML overlap demo'),
+            onPressed: () => this.select(htmlOverlapExample),
+          }),
+          new M.TextButton({
+            child: new Text('Open Host services'),
+            onPressed: () => this.select(hostServicesExample),
+          }),
+        ]);
+    }
+  }
+
+  private hostSlot(page: HostPage): Widget {
+    return new HostSlot(page, this.widget.options.showHost, !this.popupOpen);
+  }
+
+  private platformSubpage(child: Widget): Widget {
+    return new Column(
+      [
+        new Row([
+          M.TextButton.icon({
+            icon: new Icon(Icons.arrow_back),
+            label: new Text('Back to Platform views'),
+            onPressed: () => this.select(platformDestination),
+          }),
+        ]),
+        new Expanded(child),
+      ],
+      { crossAlign: 'stretch' },
+    );
+  }
+
+  private imageStatus(context: BuildContext): Widget {
+    const { pendingImage, failedImage, selectImage } = this.widget.options;
+    if (pendingImage !== null)
+      return new Column(
+        [
+          new M.LinearProgressIndicator({ semanticsLabel: 'Loading image colors' }),
+          new Text(`Loading ${themeImages[pendingImage]}…`),
+        ],
+        { mainSize: 'min' },
+      );
+    if (failedImage !== null)
+      return new M.ListTile({
+        title: new Text(`Could not load ${themeImages[failedImage]}.`),
+        trailing: new M.TextButton({
+          child: new Text('Retry image'),
+          onPressed: () => selectImage(context, failedImage),
+        }),
+      });
+    return SizedBox.shrink();
+  }
+
+  private bottomNavigation(scrollable: boolean): Widget {
+    const bar = new M.NavigationBar({
+      destinations: barDestinations,
+      selectedIndex: this.activeDestination,
+      onDestinationSelected: this.select,
+      ...(this.widget.options.acrylic
+        ? { backgroundColor: new Color(0), surfaceTintColor: new Color(0) }
+        : {}),
+    });
+    if (!scrollable) return new ClipRect(bar);
+    return new SizedBox(
+      undefined,
+      80,
+      new M.Scrollbar({
+        controller: this.bottomScroll,
+        thumbVisibility: true,
+        thickness: 4,
+        child: new SingleBoxScrollView({
+          scrollDirection: Axis.horizontal,
+          controller: this.bottomScroll,
+          primary: false,
+          physics: new ClampingScrollPhysics(),
+          child: new SizedBox(destinations.length * navigationItemWidth, 80, bar),
+        }),
+      }),
+    );
+  }
+
+  override build(): Widget {
+    let previous:
+      | { layout: NavigationLayout; trailingAtBottom: boolean; child: Widget }
+      | undefined;
+    return new LayoutBuilder((_, { maxWidth, maxHeight }) => {
+      const narrow = maxWidth < destinations.length * navigationItemWidth;
+      if (this.narrow !== narrow) {
+        this.narrow = narrow;
+        if (narrow) this.revealDestination();
+      }
+      const layout =
+        maxWidth > 1500
+          ? 'extendedRail'
+          : maxWidth > 1000
+            ? 'rail'
+            : narrow
+              ? 'scrollingBar'
+              : 'bar';
+      const trailingAtBottom =
+        (layout === 'rail' && maxHeight > 675) || (layout === 'extendedRail' && maxHeight > 955);
+      if (
+        !previous ||
+        previous.layout !== layout ||
+        previous.trailingAtBottom !== trailingAtBottom
+      ) {
+        // The render objects still receive every new extent. The Builder owns theme dependencies.
+        const child = new Builder((context) => this.scaffold(context, layout, trailingAtBottom));
+        previous = { layout, trailingAtBottom, child };
+      }
+      return previous.child;
+    });
+  }
+
+  private scaffold(
+    context: BuildContext,
+    layout: NavigationLayout,
+    trailingAtBottom: boolean,
+  ): Widget {
+    const extended = layout === 'extendedRail';
+    const wide = layout === 'rail' || extended;
+    const { acrylic } = this.widget.options;
+    const background = acrylic
+      ? new Color(M.Theme.of(context).colorScheme.surface).withAlpha(96)
+      : null;
+    return new M.Scaffold({
+      backgroundColor: background,
+      appBar: new M.AppBar({
+        title: new Text('Urivf Material 3', { maxLines: 1, overflow: 'ellipsis' }),
+        actions: wide ? [] : this.actions(context),
+        automaticallyImplyActions: false,
+        notificationPredicate: (notification) =>
+          defaultScrollNotificationPredicate(notification) &&
+          (this.selected !== 0 ||
+            this.components.currentState?.ownsScrollNotification(notification) === true),
+        ...(acrylic
+          ? {
+              backgroundColor: new Color(0),
+              surfaceTintColor: new Color(0),
+              scrolledUnderElevation: 0,
+            }
+          : {}),
+      }),
+      endDrawer: this.selected === 0 ? new GalleryDrawer() : null,
+      body: new Column(
+        [
+          this.imageStatus(context),
+          new Expanded(
+            new Row(
+              [
+                wide
+                  ? new M.NavigationRail({
+                      destinations: railDestinations,
+                      selectedIndex: this.activeDestination,
+                      onDestinationSelected: this.select,
+                      extended,
+                      scrollable: true,
+                      backgroundColor: acrylic ? new Color(0) : null,
+                      trailingAtBottom,
+                      trailing: new Padding(
+                        EdgeInsets.only({ bottom: 20 }),
+                        extended
+                          ? this.settings(context)
+                          : new Column(this.actions(context), { mainSize: 'min' }),
+                      ),
+                    })
+                  : SizedBox.shrink(),
+                new Expanded(this.body(wide)),
+              ],
+              { crossAlign: 'stretch' },
+            ),
+          ),
+        ],
+        { crossAlign: 'stretch' },
+      ),
+      bottomNavigationBar: wide ? null : this.bottomNavigation(layout === 'scrollingBar'),
+    });
+  }
+}

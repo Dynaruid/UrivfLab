@@ -1,0 +1,257 @@
+{
+  "name": "@urivf/testbed-3",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "doctor:web": "urivf doctor --app . --target web",
+    "prepare:web": "urivf prepare --app . --target web",
+    "dev:web": "urivf dev --app . --target web",
+    "build:web": "urivf build --app . --target web",
+    "run:web": "urivf run --app . --target web",
+    "doctor:tauri": "urivf doctor --app . --target tauri",
+    "prepare:tauri": "urivf prepare --app . --target tauri",
+    "dev:tauri": "urivf dev --app . --target tauri",
+    "build:tauri": "urivf build --app . --target tauri",
+    "pack:tauri": "urivf pack --app . --target tauri",
+    "run:tauri": "urivf run --app . --target tauri",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-f85ed504a2783f35b535292ba72ab841ee9b0f8c8d1d078e3af8f69e102cd66a.tgz",
+    "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0-f0a3384f88059118708e8d015255da5e143d96bae628af3c94400694b66e1edf.tgz",
+    "@urivf/material": "file:.urivf/supply/urivf-material-0.2.0-464689c29c996caf9efe6c4e50f1c1eff8f4b621b57f59d4b3e102ae7fa24934.tgz",
+    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-b2605ab0596186aea0d4352f4ddd88e3ab1d95d97c838dddb01a74f0cb184366.tgz",
+    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-0a4c88774a2ab64d7e6bea0275520e7382fd6a3418261e7a3b80ab19b8abba57.tgz",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "@urivf/backend-rust": "file:.urivf/supply/urivf-backend-rust-0.1.0-e7678877d24e1383163f137fba98093a304eaa98d187a426eaee317652480366.tgz",
+    "@urivf/backend-wasm": "file:.urivf/supply/urivf-backend-wasm-0.1.0-e1e157857cae9fbbb5e1f1b59ceddf24b22352f8e41d9b580c355dd8d8e322fd.tgz",
+    "@urivf/backend-tauri": "file:.urivf/supply/urivf-backend-tauri-0.1.0-5cfdaf50b3b64da92e1f32a232a9fb6e5dcafb0b66cf8612740a5e075ae52484.tgz",
+    "@tauri-apps/api": "2.12.5"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.6",
+    "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0-86a999f120c082af85516b1e0c562992ea0065f06fb869753e0e779ab2ab7b8d.tgz",
+    "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0-462c6359a587cf94ab462a6875d30f161623e62fbafffe73bbea03366909d0cc.tgz",
+    "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0-d2975627bd74bb73ea1175b39514b5a34ec1b1a34ad735fa1a8e8e03266537cd.tgz",
+    "vite": "8.3.8",
+    "typescript": "7.0.2",
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2"
+  },
+  "type": "module",
+  "urivf": {
+    "schema": "urivf.app/v4",
+    "name": "UrivfTestbed3",
+    "appEntry": "./src/index.ts",
+    "assets": [
+      {
+        "id": "roboto-regular",
+        "kind": "font",
+        "path": "./assets/fonts/Roboto-regular.ttf",
+        "fontFamily": "Roboto",
+        "notice": {
+          "path": "./assets/fonts/LICENSE.roboto.txt"
+        }
+      },
+      {
+        "id": "roboto-medium",
+        "kind": "font",
+        "path": "./assets/fonts/Roboto-medium.ttf",
+        "fontFamily": "Roboto",
+        "notice": {
+          "path": "./assets/fonts/LICENSE.roboto.txt"
+        }
+      },
+      {
+        "id": "roboto-bold",
+        "kind": "font",
+        "path": "./assets/fonts/Roboto-bold.ttf",
+        "fontFamily": "Roboto",
+        "notice": {
+          "path": "./assets/fonts/LICENSE.roboto.txt"
+        }
+      },
+      {
+        "id": "urivf-material-icons",
+        "kind": "font",
+        "path": "./assets/urivf/MaterialIcons.otf",
+        "fontFamily": "MaterialIcons",
+        "notice": {
+          "path": "./assets/urivf/MaterialIcons-LICENSE.txt"
+        },
+        "packageSource": {
+          "package": "@urivf/material",
+          "path": "./assets/MaterialIcons.otf",
+          "noticePath": "./licenses/MaterialIcons-LICENSE.txt"
+        }
+      },
+      {
+        "id": "component-image",
+        "kind": "image",
+        "path": "./assets/component-image.webp"
+      },
+      {
+        "id": "theme-image-1",
+        "kind": "image",
+        "path": "./assets/theme/scheme-1.png",
+        "notice": {
+          "path": "./assets/theme/LICENSE.txt"
+        }
+      },
+      {
+        "id": "theme-image-2",
+        "kind": "image",
+        "path": "./assets/theme/scheme-2.png",
+        "notice": {
+          "path": "./assets/theme/LICENSE.txt"
+        }
+      },
+      {
+        "id": "theme-image-3",
+        "kind": "image",
+        "path": "./assets/theme/scheme-3.png",
+        "notice": {
+          "path": "./assets/theme/LICENSE.txt"
+        }
+      },
+      {
+        "id": "theme-image-4",
+        "kind": "image",
+        "path": "./assets/theme/scheme-4.png",
+        "notice": {
+          "path": "./assets/theme/LICENSE.txt"
+        }
+      },
+      {
+        "id": "theme-image-5",
+        "kind": "image",
+        "path": "./assets/theme/scheme-5.png",
+        "notice": {
+          "path": "./assets/theme/LICENSE.txt"
+        }
+      },
+      {
+        "id": "theme-image-6",
+        "kind": "image",
+        "path": "./assets/theme/scheme-6.png",
+        "notice": {
+          "path": "./assets/theme/LICENSE.txt"
+        }
+      }
+    ],
+    "displayName": "Urivf Testbed 3",
+    "targets": {
+      "web": {
+        "pwa": {
+          "id": "/apps/urivf-testbed-3",
+          "shortName": "Testbed 3",
+          "themeColor": "#fffbfe",
+          "icons": [
+            {
+              "src": "./assets/pwa/icon-192.png",
+              "sizes": "192x192",
+              "type": "image/png"
+            },
+            {
+              "src": "./assets/pwa/icon-512.png",
+              "sizes": "512x512",
+              "type": "image/png"
+            }
+          ]
+        }
+      },
+      "tauri": {
+        "identifier": "dev.urivf.urivftestbed3.tauri",
+        "productName": "Urivf Testbed 3",
+        "windows": [
+          {
+            "label": "main",
+            "title": "Urivf Testbed 3",
+            "useHttpsScheme": true,
+            "width": 1280,
+            "height": 900,
+            "clipboard": {
+              "read": true,
+              "write": true
+            },
+            "deviceServices": [
+              "files",
+              "fileDrops",
+              "osDrag"
+            ],
+            "menu": [
+              {
+                "title": "Window",
+                "items": [
+                  {
+                    "id": "open-tools",
+                    "title": "Open tools",
+                    "accelerator": "Ctrl+Shift+F9"
+                  },
+                  {
+                    "id": "open-dialog",
+                    "title": "Open owned dialog",
+                    "accelerator": "Ctrl+Shift+K"
+                  }
+                ]
+              }
+            ],
+            "windowsAcrylic": true,
+            "windowsFallbackFont": "Malgun Gothic",
+            "systemFontFallback": "ko",
+            "windowsRetainedViewport": true,
+            "androidPlatformViews": true,
+            "linuxPlatformViews": true,
+            "applePlatformViews": true,
+            "windowsPlatformViews": [
+              "urivf.win32.edit",
+              "urivf.win32.button",
+              "urivf.win32.webview"
+            ]
+          },
+          {
+            "label": "tools",
+            "owner": "main",
+            "title": "Testbed tools",
+            "useHttpsScheme": true,
+            "width": 680,
+            "height": 580,
+            "windowsFallbackFont": "Malgun Gothic",
+            "systemFontFallback": "ko",
+            "commands": [],
+            "deviceServices": [
+              "files",
+              "fileDrops"
+            ],
+            "menu": [
+              {
+                "title": "Window",
+                "items": [
+                  {
+                    "id": "mark",
+                    "title": "Record activation",
+                    "accelerator": "Ctrl+Shift+F9"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "label": "dialog",
+            "owner": "main",
+            "modal": true,
+            "title": "Testbed owned dialog",
+            "useHttpsScheme": true,
+            "width": 550,
+            "height": 520,
+            "windowsFallbackFont": "Malgun Gothic",
+            "systemFontFallback": "ko",
+            "commands": []
+          }
+        ]
+      }
+    }
+  }
+}

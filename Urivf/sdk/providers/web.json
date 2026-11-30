@@ -1,0 +1,204 @@
+{
+  "schema": "urivf.provider/v4",
+  "id": "urivf.web",
+  "version": "0.21.0",
+  "coreRange": ">=0.17.0 <0.18.0",
+  "protocolVersion": 1,
+  "target": "web",
+  "runtime": "browser",
+  "host": "react-dom",
+  "renderer": "skia-ganesh",
+  "entry": "@urivf/sdk/frontend/dom/application",
+  "defaultProfile": "ganesh-webgl2",
+  "cohorts": [
+    {
+      "id": "web-react-dom-19.2.0",
+      "react": "19.2.0",
+      "framework": "react-dom",
+      "frameworkVersion": "19.2.0",
+      "engine": "browser",
+      "reactNative": null,
+      "nativeReactNative": null,
+      "frameworkRevision": null,
+      "engineVersion": null,
+      "engineRevision": null,
+      "bytecodeVersion": null
+    }
+  ],
+  "defaultCohort": "web-react-dom-19.2.0",
+  "hostOperatingSystems": {
+    "doctor": [
+      "windows",
+      "darwin",
+      "linux"
+    ],
+    "build": [
+      "windows",
+      "darwin",
+      "linux"
+    ],
+    "run": [
+      "windows",
+      "darwin",
+      "linux"
+    ],
+    "dev": [
+      "windows",
+      "darwin",
+      "linux"
+    ],
+    "pack": [
+      "windows",
+      "darwin",
+      "linux"
+    ]
+  },
+  "operations": [
+    "doctor",
+    "build",
+    "run",
+    "dev",
+    "pack"
+  ],
+  "architectures": [
+    "wasm32"
+  ],
+  "tooling": [
+    {
+      "id": "node",
+      "kind": "executable",
+      "versionRange": ">=24.3.0 <25.0.0",
+      "operations": [
+        "doctor",
+        "build",
+        "run",
+        "dev",
+        "pack"
+      ],
+      "hostOperatingSystems": [
+        "windows",
+        "darwin",
+        "linux"
+      ]
+    },
+    {
+      "id": "npm",
+      "kind": "executable",
+      "versionRange": ">=11.0.0 <12.0.0",
+      "operations": [
+        "doctor",
+        "build",
+        "dev",
+        "pack"
+      ],
+      "hostOperatingSystems": [
+        "windows",
+        "darwin",
+        "linux"
+      ]
+    }
+  ],
+  "artifactManifest": {
+    "entry": "@urivf/skia-web/native-manifest.json",
+    "kind": "binary",
+    "required": [
+      "canvaskit.js",
+      "canvaskit.wasm"
+    ]
+  },
+  "nativeAbi": {
+    "host": null,
+    "skia": 1
+  },
+  "wireAbi": 10,
+  "capabilities": {
+    "rendering": {
+      "admission": "bounded",
+      "completion": "gpu-retired",
+      "present": "unobserved",
+      "notifications": "submitted-and-retired",
+      "nativeIdentity": true,
+      "textRanges": true
+    },
+    "editing": {
+      "indexUnit": "utf16",
+      "composing": "observed",
+      "selectionDirection": "observed",
+      "nativeRevision": "observed"
+    },
+    "semantics": "dom"
+  },
+  "qualification": {
+    "status": "notVerified",
+    "scope": "Browser Ganesh/WebGL2 implementation",
+    "architectures": [],
+    "evidence": [],
+    "limitations": [
+      "Browser context loss, physical input/accessibility and complete memory accounting require further qualification"
+    ]
+  },
+  "profiles": [
+    {
+      "id": "ganesh-webgl2",
+      "cohorts": [
+        "web-react-dom-19.2.0"
+      ],
+      "identity": {
+        "target": "web",
+        "runtime": "browser",
+        "host": "react-dom",
+        "renderer": "skia-ganesh",
+        "gpuBackend": "webgl2",
+        "gpuImplementation": "browser-webgl2",
+        "profile": "ganesh-webgl2"
+      },
+      "status": "implemented",
+      "reason": "React DOM and CanvasKit WebGL2 implementation",
+      "executionOperatingSystems": [
+        "browser"
+      ],
+      "architectures": [
+        "wasm32"
+      ],
+      "artifactManifest": {
+        "entry": "@urivf/skia-web/native-manifest.json",
+        "kind": "binary",
+        "required": [
+          "canvaskit.js",
+          "canvaskit.wasm"
+        ]
+      },
+      "nativeAbi": {
+        "host": null,
+        "skia": 1
+      },
+      "wireAbi": 10,
+      "capabilities": {
+        "rendering": {
+          "admission": "bounded",
+          "completion": "gpu-retired",
+          "present": "unobserved",
+          "notifications": "submitted-and-retired",
+          "nativeIdentity": true,
+          "textRanges": true
+        },
+        "editing": {
+          "indexUnit": "utf16",
+          "composing": "observed",
+          "selectionDirection": "observed",
+          "nativeRevision": "observed"
+        },
+        "semantics": "dom"
+      },
+      "qualification": {
+        "status": "notVerified",
+        "scope": "Browser Ganesh/WebGL2 implementation",
+        "architectures": [],
+        "evidence": [],
+        "limitations": [
+          "Browser context loss, physical input/accessibility and complete memory accounting require further qualification"
+        ]
+      }
+    }
+  ]
+}

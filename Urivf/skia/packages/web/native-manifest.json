@@ -1,0 +1,20 @@
+{
+  "schema": "urivf.canvaskit/v2",
+  "adapterAbi": 1,
+  "version": "0.42.0",
+  "source": "npm",
+  "initialMemoryBytes": 134217728,
+  "maximumMemoryBytes": 2147483648,
+  "files": [
+    {
+      "id": "canvaskit.js",
+      "path": "canvaskit.js",
+      "sha256": "443777592179808354031cf411d8d43cac9f6b98d1227123c5c22d401b0fbf7f"
+    },
+    {
+      "id": "canvaskit.wasm",
+      "path": "canvaskit.wasm",
+      "sha256": "25ebed8e60158c5854f8dc807b936daca21354f8bfb6a2231266b0a93812f301"
+    }
+  ]
+}

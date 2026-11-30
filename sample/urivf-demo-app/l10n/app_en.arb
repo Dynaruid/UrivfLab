@@ -1,0 +1,16 @@
+{
+  "@@locale": "en",
+  "localeTitle": "Language and dates",
+  "chooseDate": "Choose a date",
+  "chooseRange": "Choose a date range",
+  "englishDialog": "English date dialog",
+  "portugueseDialog": "Portuguese date dialog",
+  "arabicDialog": "Arabic range dialog",
+  "bookingSummary": "{count, plural, =0{No dates selected} one{One date selected} other{# dates selected}} · {date}",
+  "@bookingSummary": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "date": { "type": "DateTime", "format": "yMMMd" }
+    }
+  }
+}

@@ -1,0 +1,37 @@
+# Urivf WGSL 컴파일러
+
+WGSL fragment 효과를 WebGL2용 GLSL ES 3.00으로 변환하는 빌드 도구다. Node.js 24.3 이상에서 TypeScript 소스를 직접 실행하고, 루트 npm lock에 고정한 `naga-wasi-cli`의 WASM 바이너리로 변환한다. [Node.js TypeScript 지원](https://nodejs.org/docs/latest-v24.x/api/typescript.html#type-stripping) · [naga-wasi-cli](https://www.npmjs.com/package/naga-wasi-cli)
+
+## 실행
+
+저장소 루트에서 실행한다. 의존성을 처음 설치할 때 `npm.cmd ci`를 사용한다.
+
+```powershell
+npm.cmd run wgsl -- validate tools/Urivf.Wgsl/examples/tint.wgsl tools/Urivf.Wgsl/examples/tint.effect.json
+npm.cmd run wgsl -- compile tools/Urivf.Wgsl/examples/tint.wgsl tools/Urivf.Wgsl/examples/tint.effect.json .tmp/tint-webgl2
+npm.cmd run typecheck --workspace @urivf/wgsl-tool
+node tools/Urivf.Wgsl/check-webgl2.ts
+```
+
+`validate`는 WGSL 검증, GLSL 변환과 바인딩 생성을 실행한다. `compile`은 `vertex.glsl`, `fragment.glsl`, `webgl2-bindings.json`, `manifest.json`을 쓴다. 같은 경로에서 재컴파일하면 도구가 만든 디렉터리를 갱신한다. 매니페스트에는 원본, 정의와 결과물의 SHA-256이 들어간다. 검사 스크립트는 설치된 Chrome에서 결과를 링크하고, 텍스처와 두 uniform 블록으로 2×2 픽셀을 그려 비교한다.
+
+## 효과 계약
+
+정의 파일에서 `schema: 1`, `assetId`, `entryPoint`, `requiredBackends`를 지정한다. `requiredBackends`에 `webgl2-fragment`가 들어간 Doroti 정의도 사용할 수 있다. Urivf는 WebGL2 결과를 생성한다.
+
+fragment 함수는 기본 perspective/center 보간의 `@location(0) vec2<f32>`를 받아 `@location(0) vec4<f32>`를 반환한다. 생성한 vertex shader는 정점 속성 없이 삼각형 하나를 그린다. 이 패스의 UV 원점은 GL 뷰포트의 왼쪽 아래다.
+
+| WGSL 그룹/바인딩 | 용도                                                                                                                             |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `0/0`            | 입력 이미지 한 개 `texture_2d<f32>`                                                                                              |
+| `0/1`            | 입력 이미지를 샘플링할 `sampler`                                                                                                 |
+| `0/2`            | 32바이트 프레임 uniform. 순서대로 입력 크기 `vec2<u32>`, 출력 크기 `vec2<u32>`, 원점 `vec2<f32>`, 배율 `f32`, 시간 `f32`를 둔다. |
+| `1/0`            | 사용자 uniform 구조체                                                                                                            |
+
+각 바인딩은 선택 사항이다. 사용자 uniform은 `f32`·`i32`·`u32`, 해당 벡터, `f32` 행렬, 구조체와 GLSL ES 3.00으로 변환 가능한 고정 길이 배열을 사용할 수 있다. [WGSL 메모리 배치](https://www.w3.org/TR/WGSL/#memory-layout)
+
+`webgl2-bindings.json`은 선택한 진입점에서 Naga가 출력한 결합 sampler와 uniform 블록을 나열한다. sampler의 `name`과 `textureUnit`은 `gl.uniform1i`에, 블록의 `name`과 `slot`은 `gl.getUniformBlockIndex`와 `gl.uniformBlockBinding`에 사용한다. sampler 없이 텍셀을 읽는 경우 `sampler` 참조는 `null`이다.
+
+블록의 `layout.size`는 GLSL `std140`의 크기다. 각 멤버의 `offset`과 `wgslOffset`은 각각 WebGL2와 WGSL에서 상위 구조체 시작점으로부터의 바이트 위치다. 배열은 원소 간격을, 행렬은 열 간격을 `stride`와 `wgslStride`에 기록한다. `wgslSize`는 WGSL 블록의 바이트 크기다. [WebGL2 명세](https://registry.khronos.org/webgl/specs/latest/2.0/)
+
+WGSL 효과를 CanvasKit 장면에 연결하는 후속 작업은 [GPU 효과의 장면 합성](../../work.md#04--gpu-효과의-장면-합성)에서 다룬다.

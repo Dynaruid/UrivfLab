@@ -1,0 +1,74 @@
+{
+  "schema": "urivf.migration-packages/v1",
+  "packages": [
+    {
+      "name": "@urivf/core",
+      "directory": "Urivf",
+      "sourceRoot": "src",
+      "config": "tsconfig.build.json"
+    },
+    {
+      "name": "@urivf/sdk",
+      "directory": "Urivf/sdk",
+      "sourceRoot": "src",
+      "config": "tsconfig.build.json"
+    },
+    {
+      "name": "@urivf/skia-rn",
+      "directory": "Urivf/skia/packages/rn",
+      "sourceRoot": "src",
+      "config": "tsconfig.build.json"
+    },
+    {
+      "name": "@urivf/skia-web",
+      "directory": "Urivf/skia/packages/web",
+      "sourceRoot": "src",
+      "config": "tsconfig.build.json"
+    },
+    {
+      "name": "@urivf/material",
+      "directory": "packages/material",
+      "sourceRoot": "src",
+      "config": "tsconfig.build.json"
+    },
+    {
+      "name": "@urivf/cupertino",
+      "directory": "packages/cupertino",
+      "sourceRoot": "src",
+      "config": "tsconfig.build.json"
+    },
+    {
+      "name": "@urivf/tooling-contracts",
+      "directory": "Urivf/sdk/tooling/contracts",
+      "sourceRoot": "src",
+      "config": "tsconfig.build.json"
+    }
+  ],
+  "rules": {
+    "core": [
+      "common-framework",
+      "host-contracts"
+    ],
+    "material": [
+      "core",
+      "cupertino-when-required"
+    ],
+    "cupertino": [
+      "core"
+    ],
+    "localizations": [
+      "core",
+      "design-localization-contracts"
+    ],
+    "host": [
+      "core",
+      "sdk",
+      "skia",
+      "own-os-binding"
+    ],
+    "tool": [
+      "tooling-contracts",
+      "own-build-tool"
+    ]
+  }
+}

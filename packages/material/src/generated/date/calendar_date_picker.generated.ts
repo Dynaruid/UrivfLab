@@ -1,0 +1,2805 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright 2014 The Flutter Authors. All rights reserved.
+// Generated from packages/flutter/lib/src/material/calendar_date_picker.dart; SHA256 f318c0cab6f4f61d45e79dea0edbe6f149f31ee659fe4dbd5a2010103d42ad79
+import { protect } from '@urivf/core/internal/ui/value-math';
+import { checkedInteger } from '@urivf/core/internal/ui/value-math';
+import { invariant } from '@urivf/core/foundation/errors';
+import { FoundationBuildMode } from '@urivf/core/foundation/constants';
+import { dartMethodTearOff } from '@urivf/core/internal/foundation/dart-method-tear-off';
+import { dartLateRead } from '@urivf/core/internal/foundation/dart-late';
+import { dartLateWrite } from '@urivf/core/internal/foundation/dart-late';
+import { Color } from '@urivf/core/ui/color';
+import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
+import { EdgeInsetsDirectional } from '@urivf/core/framework/painting/edge-insets';
+import { OutlinedBorder } from '@urivf/core/framework/painting/borders';
+import { GlobalKey } from '@urivf/core/framework/widgets/global-key';
+import { State } from '@urivf/core/framework/widgets/framework';
+import { StatefulWidget } from '@urivf/core/framework/widgets/framework';
+import { Widget } from '@urivf/core/framework/widgets/framework';
+import { Key } from '@urivf/core/foundation/key';
+import { AnimationController } from '@urivf/core/framework/animation/animation-controller';
+import { Curves } from '@urivf/core/framework/animation/curves';
+import { DartSet } from '@urivf/core/internal/foundation/dart-collections';
+import { DartMap } from '@urivf/core/internal/foundation/dart-collections';
+import { FlutterError } from '@urivf/core/foundation/flutter-error';
+import { ErrorDescription } from '@urivf/core/foundation/diagnostics';
+import { castSourceDartDouble } from '@urivf/core/internal/foundation/dart-numeric';
+import { ScrollController } from '@urivf/core/framework/widgets/scroll-controller';
+import { DragStartBehavior } from '@urivf/core/framework/gestures/recognizer';
+import { ScrollbarStatefulHost } from '@urivf/core/internal/framework/widgets/scrollbar-raw-source-adapter';
+import { Directionality } from '@urivf/core/framework/widgets/app-data';
+import { axisDirectionIsReversed } from '@urivf/core/framework/painting/basic-types';
+import { scrollbarGlobalKey } from '@urivf/core/internal/framework/widgets/scrollbar-raw-source-adapter';
+import { emptyWidgetStateSet } from '@urivf/core/framework/widgets/widget-state';
+import { isDartType } from '@urivf/core/internal/foundation/dart-type-witness';
+import { nullableDartType } from '@urivf/core/internal/foundation/dart-type-witness';
+import { scrollbarRawObjectEquals } from '@urivf/core/internal/framework/widgets/scrollbar-raw-source-adapter';
+import { boxSourceDartInt } from '@urivf/core/internal/foundation/dart-numeric';
+import { boxSourceDartDouble } from '@urivf/core/internal/foundation/dart-numeric';
+import { castSourceDartInt } from '@urivf/core/internal/foundation/dart-numeric';
+import { sourceColorType } from '@urivf/core/internal/ui/color-source-adapter';
+import { MaterialLocalizations } from '../../material-localizations.ts';
+import { FocusNode } from '@urivf/core/framework/widgets/focus';
+import { modulo } from '@urivf/core/internal/ui/value-math';
+import { truncateDivide } from '@urivf/core/internal/ui/value-math';
+import { dartValueString } from '@urivf/core/internal/foundation/dart-value';
+import { Icon } from '@urivf/core/framework/widgets/icon';
+import { constGregorianCalendarDelegate } from '../../internal/date/source-host.ts';
+import { debugCheckHasMaterial } from '../../internal/date/source-host.ts';
+import { debugCheckHasMaterialLocalizations } from '../../internal/date/source-host.ts';
+import { debugCheckHasDirectionality } from '../../internal/date/source-host.ts';
+import { SingleTickerProviderStateMixin } from '@urivf/core/framework/widgets/ticker-provider';
+import { CalendarDelegate } from './date.generated.ts';
+import { DateTime } from '../../internal/date/date-time.ts';
+import { DatePickerMode } from './date.generated.ts';
+import { MediaQuery } from '@urivf/core/framework/widgets/app-data';
+import { SemanticsService } from '@urivf/core/framework/semantics/semantics-service';
+import { View } from '../../internal/date/source-host.ts';
+import { HapticFeedback } from '@urivf/core/services/haptic-feedback';
+import { SizedBox } from '@urivf/core/framework/widgets/basic';
+import { AccessibilityFocusBlockType } from '@urivf/core/framework/semantics/semantics';
+import { Semantics } from '@urivf/core/framework/widgets/semantics';
+import { DatePickerThemeData } from '../../date-picker-theme-data.ts';
+import { DatePickerTheme } from '../../date-picker-theme.ts';
+import { TextStyle } from '@urivf/core/framework/painting/text-style';
+import { TextOverflow } from '@urivf/core/framework/painting/text-painter';
+import { Icons } from '../icons/icons.ts';
+import { RotationTransition } from '@urivf/core/framework/widgets/transitions';
+import { InkWell } from '../../ink-well.ts';
+import { PageController } from '@urivf/core/framework/widgets/page-view';
+import { Intent } from '@urivf/core/framework/widgets/actions';
+import { Action } from '@urivf/core/framework/widgets/actions';
+import { LogicalKeyboardKey } from '@urivf/core/services/keyboard-key';
+import { SingleActivator } from '@urivf/core/framework/widgets/shortcuts';
+import { DirectionalFocusIntent } from '@urivf/core/framework/widgets/focus-traversal';
+import { NextFocusIntent } from '@urivf/core/framework/widgets/focus-traversal';
+import { PreviousFocusIntent } from '@urivf/core/framework/widgets/focus-traversal';
+import { Spacer } from './spacer.generated.ts';
+import { IconButton } from '../../icon-button.ts';
+import { MaterialType } from '../material/material-values.generated.ts';
+import { Material } from '../../material.ts';
+import { ExcludeSemantics } from '@urivf/core/framework/widgets/semantics';
+import { ClampingScrollPhysics } from '@urivf/core/framework/widgets/scroll-physics';
+import { SliverGridDelegate } from '@urivf/core/framework/rendering/sliver-grid';
+import { SliverChildListDelegate } from '@urivf/core/framework/widgets/scroll-delegate';
+import { GridView } from '@urivf/core/framework/widgets/scroll-view';
+import { BorderSide } from '@urivf/core/framework/painting/borders';
+import { Ink } from '../../ink-decoration.ts';
+import { InkResponse } from '../../ink-well.ts';
+import { SliverGridLayout } from '@urivf/core/framework/rendering/sliver-grid';
+import { SliverConstraints } from '@urivf/core/framework/rendering/sliver';
+import { SliverGridRegularTileLayout } from '@urivf/core/framework/rendering/sliver-grid';
+import { Alignment } from '@urivf/core/framework/painting/alignment';
+import { Container } from '@urivf/core/framework/widgets/container';
+import { Divider } from '../../divider.ts';
+import { FlutterErrorDetails } from '@urivf/core/foundation/assertions';
+import { dateListAdd } from '../../internal/date/source-values.ts';
+import { dateCatchError } from '../../internal/date/source-values.ts';
+import { dateTimeType } from '../../internal/date/date-time.ts';
+import { sourceOutlinedBorderType } from '@urivf/core/internal/framework/painting/source-value-types';
+import { constdateTraversalDirectionintMap } from '../../internal/date/source-host.ts';
+import { constdateShortcutActivatorIntentMap } from '../../internal/date/source-host.ts';
+import { dateTypeActionMap } from '../../internal/date/source-host.ts';
+import { datePadding } from '../../internal/date/source-host.ts';
+import { dateCenter } from '../../internal/date/source-host.ts';
+import { dateSizedBox } from '../../internal/date/source-host.ts';
+import { dateColumn } from '../../internal/date/source-host.ts';
+import { dateRow } from '../../internal/date/source-host.ts';
+import { dateExpanded } from '../../internal/date/source-host.ts';
+import { dateFlexible } from '../../internal/date/source-host.ts';
+import { dateStack } from '../../internal/date/source-host.ts';
+import { ColorShapeDecoration } from '@urivf/core/framework/painting/color-shape-decoration';
+import { dateShapeDecoration } from '../../internal/date/source-host.ts';
+import { dateClampedTextScaling } from '../../internal/date/source-host.ts';
+import { dateValueKey } from '../../internal/date/source-host.ts';
+import { dateYearKey } from '../../internal/date/source-host.ts';
+import { TraversalDirection } from '@urivf/core/framework/widgets/focus-traversal-policy';
+import { WidgetStatesController } from '@urivf/core/framework/widgets/widget-state';
+import { WidgetState } from '@urivf/core/framework/widgets/widget-state';
+import { WidgetStateProperty } from '@urivf/core/framework/widgets/widget-state';
+import { minSourceDartNum } from '@urivf/core/internal/foundation/dart-numeric-math';
+import { maxSourceDartNum } from '@urivf/core/internal/foundation/dart-numeric-math';
+import { SourceInheritedHost } from '../../internal/date/source-host.ts';
+import { dateMapGet } from '../../internal/date/source-host.ts';
+import { dateIntString } from '../../internal/date/source-values.ts';
+import { dateListAt } from '../../internal/date/source-values.ts';
+import { dateFocusableActionDetector } from '../../internal/date/source-host.ts';
+import { datePageViewBuilder } from '../../internal/date/source-host.ts';
+import { dateDependOnFocusedDate } from '../../internal/date/source-host.ts';
+import { dateNextFocusIntentAction } from '../../internal/date/source-host.ts';
+import { datePreviousFocusIntentAction } from '../../internal/date/source-host.ts';
+import { dateDirectionalFocusIntentAction } from '../../internal/date/source-host.ts';
+import { dateGenerateFocusNodes } from '../../internal/date/source-host.ts';
+import { constDateEdgeInsetsOnly } from '../../internal/date/source-host.ts';
+import { constDateEdgeInsetsDirectionalOnly } from '../../internal/date/source-host.ts';
+import { constDateEdgeInsetsSymmetric } from '../../internal/date/source-host.ts';
+import { constDateSizedBox } from '../../internal/date/source-host.ts';
+import { constDateSingleActivator } from '../../internal/date/source-host.ts';
+import { constDateDirectionalFocusIntent } from '../../internal/date/source-host.ts';
+import { constDateSpacer } from '../../internal/date/source-host.ts';
+import { constDateSizedBoxShrink } from '../../internal/date/source-host.ts';
+import { constDateClampingScrollPhysics } from '../../internal/date/source-host.ts';
+import { constDateEdgeInsetsAll } from '../../internal/date/source-host.ts';
+import { constDateDivider } from '../../internal/date/source-host.ts';
+import { SourceDateTheme } from '../../internal/date/source-theme.ts';
+import { dateOrientationOf } from '../../internal/date/source-host.ts';
+import { dateMaybeSupportsAnnounceOf } from '../../internal/date/source-host.ts';
+import { dateTextStyleColor } from '../../internal/date/source-paint.ts';
+import { dateBorderSideColor } from '../../internal/date/source-paint.ts';
+import { dateTextStyleApply } from '../../internal/date/source-paint.ts';
+import { dateBorderSideCopyWith } from '../../internal/date/source-paint.ts';
+import { dateOutlinedBorderCopyWith } from '../../internal/date/source-paint.ts';
+import { dateText } from '../../internal/date/source-paint.ts';
+import { dateNextPage } from '../../internal/date/source-host.ts';
+import { datePreviousPage } from '../../internal/date/source-host.ts';
+import { finalFieldProtector } from '@urivf/core/internal/ui/value-math';
+import type { ScrollbarTextDirection } from '@urivf/core/internal/framework/widgets/scrollbar-painter-source-adapter';
+import type { ScrollbarSourceList } from '@urivf/core/internal/framework/widgets/scrollbar-painter-source-adapter';
+import type { BuildContext } from '@urivf/core/framework/widgets/framework';
+import type { DartInt } from '@urivf/core/internal/foundation/dart-numeric';
+import type { Orientation } from '@urivf/core/framework/widgets/orientation-builder';
+import type { ShortcutActivator } from '@urivf/core/framework/widgets/shortcuts';
+import type { SourceStackTrace } from '../../internal/date/source-values.ts';
+import type { IntentType } from '@urivf/core/framework/widgets/actions';
+export const _monthScrollDuration: number = 0 + 200 * 1;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _dayPickerRowHeightM2: number = 42;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _dayPickerRowHeightM3: number = 48;
+/**
+ * @dartType int
+ * @dartTypeOrigin explicit
+ */
+export const _maxDayPickerRowCount: number = 6;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _maxDayPickerHeightM2: number =
+  _dayPickerRowHeightM2 * checkedInteger(checkedInteger(_maxDayPickerRowCount) + 1);
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _maxDayPickerHeightM3: number =
+  _dayPickerRowHeightM3 * checkedInteger(checkedInteger(_maxDayPickerRowCount) + 1);
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _monthPickerHorizontalPaddingPortraitM3: number = 12;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _monthPickerHorizontalPaddingOther: number = 8;
+/**
+ * @dartType int
+ * @dartTypeOrigin explicit
+ */
+export const _yearPickerColumnCount: number = 3;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _yearPickerPadding: number = 16;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _yearPickerRowHeight: number = 52;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _yearPickerRowSpacing: number = 8;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _subHeaderHeight: number = 52;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _monthNavButtonsWidth: number = 108;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _kMaxTextScaleFactor: number = 3;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _kModeToggleButtonMaxScaleFactor: number = 2;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _kDayPickerGridPortraitMaxScaleFactor: number = 2;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _kDayPickerGridLandscapeMaxScaleFactor: number = 1.5;
+/**
+ * @dartType double
+ * @dartTypeOrigin explicit
+ */
+export const _fontSizeToScale: number = 14;
+const _dartTemporary0 = finalFieldProtector([
+  'initialDate',
+  'firstDate',
+  'lastDate',
+  'currentDate',
+  'onDateChanged',
+  'onDisplayedMonthChanged',
+  'initialCalendarMode',
+  'selectableDayPredicate',
+  'calendarDelegate',
+]);
+export class CalendarDatePicker extends ScrollbarStatefulHost {
+  readonly initialDate: DateTime | null;
+  readonly firstDate: DateTime;
+  readonly lastDate: DateTime;
+  readonly currentDate: DateTime;
+  readonly onDateChanged: (_argument0: DateTime) => void;
+  readonly onDisplayedMonthChanged: ((_argument0: DateTime) => void) | null;
+  readonly initialCalendarMode: DatePickerMode;
+  readonly selectableDayPredicate: ((_argument0: DateTime) => boolean) | null;
+  readonly calendarDelegate: CalendarDelegate<DateTime>;
+  constructor({
+    key = null,
+    initialDate,
+    firstDate,
+    lastDate,
+    currentDate = null,
+    onDateChanged,
+    onDisplayedMonthChanged = null,
+    initialCalendarMode = DatePickerMode.day,
+    selectableDayPredicate = null,
+    calendarDelegate = constGregorianCalendarDelegate(),
+  }: {
+    readonly key?: Key | null;
+    readonly initialDate: DateTime | null;
+    readonly firstDate: DateTime;
+    readonly lastDate: DateTime;
+    readonly currentDate?: DateTime | null;
+    readonly onDateChanged: (_argument0: DateTime) => void;
+    readonly onDisplayedMonthChanged?: ((_argument0: DateTime) => void) | null;
+    readonly initialCalendarMode?: DatePickerMode;
+    readonly selectableDayPredicate?: ((_argument0: DateTime) => boolean) | null;
+    readonly calendarDelegate?: CalendarDelegate<DateTime>;
+  }) {
+    const _initialField0 = onDateChanged;
+    const _initialField1 = onDisplayedMonthChanged;
+    const _initialField2 = initialCalendarMode;
+    const _initialField3 = selectableDayPredicate;
+    const _initialField4 = calendarDelegate;
+    const _initialField5 =
+      initialDate === null ? null : calendarDelegate.dateOnly(initialDate as DateTime);
+    const _initialField6 = calendarDelegate.dateOnly(firstDate);
+    const _initialField7 = calendarDelegate.dateOnly(lastDate);
+    const _initialField8 = calendarDelegate.dateOnly(currentDate ?? calendarDelegate.now());
+    super({ key: key });
+    this.initialDate = _initialField5;
+    this.firstDate = _initialField6;
+    this.lastDate = _initialField7;
+    this.currentDate = _initialField8;
+    this.onDateChanged = _initialField0;
+    this.onDisplayedMonthChanged = _initialField1;
+    this.initialCalendarMode = _initialField2;
+    this.selectableDayPredicate = _initialField3;
+    this.calendarDelegate = _initialField4;
+    _dartTemporary0(this);
+    if (FoundationBuildMode.debug)
+      invariant(
+        !this.lastDate.isBefore(this.firstDate),
+        'generated-source-assert',
+        `lastDate ${dartValueString(this.lastDate)} must be on or after firstDate ${dartValueString(this.firstDate)}.`,
+      );
+    if (FoundationBuildMode.debug)
+      invariant(
+        this.initialDate === null ||
+          !(() => {
+            const _dartTemporary1 = this.initialDate;
+            if (_dartTemporary1 === null)
+              throw new TypeError('Null check operator used on a null value');
+            return _dartTemporary1!;
+          })().isBefore(this.firstDate),
+        'generated-source-assert',
+        `initialDate ${(() => {
+          const _dartTemporary2 = this.initialDate;
+          return _dartTemporary2 === null ? 'null' : dartValueString(_dartTemporary2);
+        })()} must be on or after firstDate ${dartValueString(this.firstDate)}.`,
+      );
+    if (FoundationBuildMode.debug)
+      invariant(
+        this.initialDate === null ||
+          !(() => {
+            const _dartTemporary3 = this.initialDate;
+            if (_dartTemporary3 === null)
+              throw new TypeError('Null check operator used on a null value');
+            return _dartTemporary3!;
+          })().isAfter(this.lastDate),
+        'generated-source-assert',
+        `initialDate ${(() => {
+          const _dartTemporary4 = this.initialDate;
+          return _dartTemporary4 === null ? 'null' : dartValueString(_dartTemporary4);
+        })()} must be on or before lastDate ${dartValueString(this.lastDate)}.`,
+      );
+    if (FoundationBuildMode.debug)
+      invariant(
+        this.selectableDayPredicate === null ||
+          this.initialDate === null ||
+          (() => {
+            const _dartTemporary5 = this.selectableDayPredicate;
+            if (_dartTemporary5 === null)
+              throw new TypeError('Null check operator used on a null value');
+            return _dartTemporary5!;
+          })()(
+            (() => {
+              const _dartTemporary6 = this.initialDate;
+              if (_dartTemporary6 === null)
+                throw new TypeError('Null check operator used on a null value');
+              return _dartTemporary6!;
+            })(),
+          ),
+        'generated-source-assert',
+        `Provided initialDate ${(() => {
+          const _dartTemporary7 = this.initialDate;
+          return _dartTemporary7 === null ? 'null' : dartValueString(_dartTemporary7);
+        })()} must satisfy provided selectableDayPredicate.`,
+      );
+  }
+  override createState(): State<CalendarDatePicker> {
+    return new _CalendarDatePickerState();
+  }
+}
+const _dartTemporary8 = finalFieldProtector([
+  '_dart_e3418b5381fd4ff8_monthPickerKey',
+  '_dart_e3418b5381fd4ff8_yearPickerKey',
+]);
+export class _CalendarDatePickerState extends State<CalendarDatePicker> {
+  _dart_e3418b5381fd4ff8_announcedInitialDate: boolean;
+  _dart_e3418b5381fd4ff8_announcementText: string;
+  get _dart_e3418b5381fd4ff8_mode(): DatePickerMode {
+    return dartLateRead<DatePickerMode>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_CalendarDatePickerState._mode:FIELD',
+      '_mode',
+    );
+  }
+  set _dart_e3418b5381fd4ff8_mode(value: DatePickerMode) {
+    dartLateWrite<DatePickerMode>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_CalendarDatePickerState._mode:FIELD',
+      '_mode',
+      value,
+      false,
+    );
+  }
+  get _dart_e3418b5381fd4ff8_currentDisplayedMonthDate(): DateTime {
+    return dartLateRead<DateTime>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_CalendarDatePickerState._currentDisplayedMonthDate:FIELD',
+      '_currentDisplayedMonthDate',
+    );
+  }
+  set _dart_e3418b5381fd4ff8_currentDisplayedMonthDate(value: DateTime) {
+    dartLateWrite<DateTime>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_CalendarDatePickerState._currentDisplayedMonthDate:FIELD',
+      '_currentDisplayedMonthDate',
+      value,
+      false,
+    );
+  }
+  _dart_e3418b5381fd4ff8_selectedDate: DateTime | null;
+  readonly _dart_e3418b5381fd4ff8_monthPickerKey: GlobalKey<State<StatefulWidget>>;
+  readonly _dart_e3418b5381fd4ff8_yearPickerKey: GlobalKey<State<StatefulWidget>>;
+  get _dart_e3418b5381fd4ff8_localizations(): MaterialLocalizations {
+    return dartLateRead<MaterialLocalizations>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_CalendarDatePickerState._localizations:FIELD',
+      '_localizations',
+    );
+  }
+  set _dart_e3418b5381fd4ff8_localizations(value: MaterialLocalizations) {
+    dartLateWrite<MaterialLocalizations>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_CalendarDatePickerState._localizations:FIELD',
+      '_localizations',
+      value,
+      false,
+    );
+  }
+  get _dart_e3418b5381fd4ff8_textDirection(): ScrollbarTextDirection {
+    return dartLateRead<ScrollbarTextDirection>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_CalendarDatePickerState._textDirection:FIELD',
+      '_textDirection',
+    );
+  }
+  set _dart_e3418b5381fd4ff8_textDirection(value: ScrollbarTextDirection) {
+    dartLateWrite<ScrollbarTextDirection>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_CalendarDatePickerState._textDirection:FIELD',
+      '_textDirection',
+      value,
+      false,
+    );
+  }
+  constructor() {
+    const _initialField0 = false;
+    const _initialField1 = '';
+    const _initialField2 = scrollbarGlobalKey();
+    const _initialField3 = scrollbarGlobalKey();
+    super();
+    this._dart_e3418b5381fd4ff8_announcedInitialDate = _initialField0;
+    this._dart_e3418b5381fd4ff8_announcementText = _initialField1;
+    this._dart_e3418b5381fd4ff8_selectedDate = null;
+    this._dart_e3418b5381fd4ff8_monthPickerKey = _initialField2;
+    this._dart_e3418b5381fd4ff8_yearPickerKey = _initialField3;
+    _dartTemporary8(this);
+  }
+  override initState(): void {
+    void super.initState();
+    void (this._dart_e3418b5381fd4ff8_mode = this.widget.initialCalendarMode);
+    const currentDisplayedDate: DateTime = this.widget.initialDate ?? this.widget.currentDate;
+    void (this._dart_e3418b5381fd4ff8_currentDisplayedMonthDate =
+      this.widget.calendarDelegate.getMonth(
+        checkedInteger(currentDisplayedDate.year),
+        checkedInteger(currentDisplayedDate.month),
+      ));
+    if (this.widget.initialDate !== null) {
+      void (this._dart_e3418b5381fd4ff8_selectedDate = this.widget.initialDate);
+    }
+  }
+  override didChangeDependencies(): void {
+    void super.didChangeDependencies();
+    if (FoundationBuildMode.debug)
+      invariant(
+        debugCheckHasMaterial(this.context),
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    if (FoundationBuildMode.debug)
+      invariant(
+        debugCheckHasMaterialLocalizations(this.context),
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    if (FoundationBuildMode.debug)
+      invariant(
+        debugCheckHasDirectionality(this.context),
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    void (this._dart_e3418b5381fd4ff8_localizations = MaterialLocalizations.of(this.context));
+    void (this._dart_e3418b5381fd4ff8_textDirection = Directionality.of(this.context));
+    if (!this._dart_e3418b5381fd4ff8_announcedInitialDate && this.widget.initialDate !== null) {
+      if (FoundationBuildMode.debug)
+        invariant(
+          this._dart_e3418b5381fd4ff8_selectedDate !== null,
+          'generated-source-assert',
+          'Pinned Dart assertion failed',
+        );
+      void (this._dart_e3418b5381fd4ff8_announcedInitialDate = true);
+      const isToday: boolean = this.widget.calendarDelegate.isSameDay(
+        this.widget.currentDate,
+        this._dart_e3418b5381fd4ff8_selectedDate,
+      );
+      const semanticLabelSuffix: string = isToday
+        ? `, ${this._dart_e3418b5381fd4ff8_localizations.currentDateLabel}`
+        : '';
+      void this._dart_e3418b5381fd4ff8_announce(
+        `${this.widget.calendarDelegate.formatFullDate(
+          (() => {
+            const _dartTemporary9 = this._dart_e3418b5381fd4ff8_selectedDate;
+            if (_dartTemporary9 === null)
+              throw new TypeError('Null check operator used on a null value');
+            return _dartTemporary9!;
+          })(),
+          this._dart_e3418b5381fd4ff8_localizations,
+        )}${semanticLabelSuffix}`,
+      );
+    }
+  }
+  _dart_e3418b5381fd4ff8_announce(message: string): void {
+    if (dateMaybeSupportsAnnounceOf(this.context) ?? false) {
+      void dateCatchError(
+        SemanticsService.sendAnnouncement(
+          View.of(this.context),
+          message,
+          Directionality.of(this.context),
+        ),
+        _reportAnnouncementError,
+      );
+    } else {
+      void (this._dart_e3418b5381fd4ff8_announcementText = message);
+    }
+  }
+  _dart_e3418b5381fd4ff8_vibrate(): void {
+    switch (SourceDateTheme.of(this.context).platform) {
+      case 'android':
+      case 'fuchsia':
+      case 'linux':
+      case 'windows': {
+        void HapticFeedback.vibrate();
+        break;
+      }
+      case 'iOS':
+      case 'macOS': {
+        break;
+      }
+      default:
+        throw new TypeError('Invalid value outside exhaustive Dart switch');
+    }
+  }
+  _dart_e3418b5381fd4ff8_handleModeChanged(mode: DatePickerMode): void {
+    void this._dart_e3418b5381fd4ff8_vibrate();
+    void this.setState((): void => {
+      void (this._dart_e3418b5381fd4ff8_mode = mode);
+      {
+        const _dartTemporary11 = this._dart_e3418b5381fd4ff8_selectedDate;
+        const _dartTemporary12 = (() => {
+          if (!isDartType<DateTime>(_dartTemporary11, dateTimeType)) return null;
+          const selected: DateTime = _dartTemporary11 as DateTime;
+          return { ['selected']: selected };
+        })();
+        if (_dartTemporary12 !== null) {
+          const selected: DateTime = _dartTemporary12['selected'];
+          {
+            const message: string = (() => {
+              const _dartTemporary10 = mode;
+              switch (_dartTemporary10) {
+                case DatePickerMode.day:
+                  return this.widget.calendarDelegate.formatMonthYear(
+                    selected,
+                    this._dart_e3418b5381fd4ff8_localizations,
+                  );
+                case DatePickerMode.year:
+                  return this.widget.calendarDelegate.formatYear(
+                    checkedInteger(selected.year),
+                    this._dart_e3418b5381fd4ff8_localizations,
+                  );
+                default:
+                  throw new TypeError('Non-exhaustive Dart switch expression');
+              }
+            })();
+            void this._dart_e3418b5381fd4ff8_announce(message);
+          }
+        }
+      }
+    });
+  }
+  _dart_e3418b5381fd4ff8_handleMonthChanged(date: DateTime): void {
+    void this.setState((): void => {
+      if (
+        checkedInteger(this._dart_e3418b5381fd4ff8_currentDisplayedMonthDate.year) !==
+          checkedInteger(date.year) ||
+        checkedInteger(this._dart_e3418b5381fd4ff8_currentDisplayedMonthDate.month) !==
+          checkedInteger(date.month)
+      ) {
+        void (this._dart_e3418b5381fd4ff8_currentDisplayedMonthDate =
+          this.widget.calendarDelegate.getMonth(
+            checkedInteger(date.year),
+            checkedInteger(date.month),
+          ));
+        void (() => {
+          const _dartTemporary13 = this.widget.onDisplayedMonthChanged;
+          if (_dartTemporary13 === null) return null;
+          return _dartTemporary13!(this._dart_e3418b5381fd4ff8_currentDisplayedMonthDate);
+        })();
+      }
+    });
+  }
+  _dart_e3418b5381fd4ff8_handleYearChanged(value: DateTime): void {
+    void this._dart_e3418b5381fd4ff8_vibrate();
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const daysInMonth: number = checkedInteger(
+      this.widget.calendarDelegate.getDaysInMonth(
+        checkedInteger(value.year),
+        checkedInteger(value.month),
+      ),
+    );
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const preferredDay: number = checkedInteger(
+      castSourceDartInt(
+        minSourceDartNum(
+          boxSourceDartInt(
+            checkedInteger(
+              (() => {
+                const _dartTemporary14 = this._dart_e3418b5381fd4ff8_selectedDate;
+                return _dartTemporary14 === null ? null : _dartTemporary14.day;
+              })() ?? 1,
+            ),
+          ),
+          boxSourceDartInt(checkedInteger(daysInMonth)),
+        ),
+      ),
+    );
+    void (value = this.widget.calendarDelegate.getDay(
+      checkedInteger(value.year),
+      checkedInteger(value.month),
+      checkedInteger(preferredDay),
+    ));
+    if (value.isBefore(this.widget.firstDate)) {
+      void (value = this.widget.firstDate);
+    } else if (value.isAfter(this.widget.lastDate)) {
+      void (value = this.widget.lastDate);
+    }
+    void this.setState((): void => {
+      void (this._dart_e3418b5381fd4ff8_mode = DatePickerMode.day);
+      void this._dart_e3418b5381fd4ff8_handleMonthChanged(value);
+      if (this._dart_e3418b5381fd4ff8_isSelectable(value)) {
+        void (this._dart_e3418b5381fd4ff8_selectedDate = value);
+        void this.widget.onDateChanged(
+          (() => {
+            const _dartTemporary15 = this._dart_e3418b5381fd4ff8_selectedDate;
+            if (_dartTemporary15 === null)
+              throw new TypeError('Null check operator used on a null value');
+            return _dartTemporary15!;
+          })(),
+        );
+      }
+    });
+  }
+  _dart_e3418b5381fd4ff8_handleDayChanged(value: DateTime): void {
+    void this._dart_e3418b5381fd4ff8_vibrate();
+    void this.setState((): void => {
+      void (this._dart_e3418b5381fd4ff8_selectedDate = value);
+      void this.widget.onDateChanged(
+        (() => {
+          const _dartTemporary16 = this._dart_e3418b5381fd4ff8_selectedDate;
+          if (_dartTemporary16 === null)
+            throw new TypeError('Null check operator used on a null value');
+          return _dartTemporary16!;
+        })(),
+      );
+      switch (SourceDateTheme.of(this.context).platform) {
+        case 'linux':
+        case 'macOS':
+        case 'windows': {
+          const isToday: boolean = this.widget.calendarDelegate.isSameDay(
+            this.widget.currentDate,
+            this._dart_e3418b5381fd4ff8_selectedDate,
+          );
+          const semanticLabelSuffix: string = isToday
+            ? `, ${this._dart_e3418b5381fd4ff8_localizations.currentDateLabel}`
+            : '';
+          void dateCatchError(
+            SemanticsService.sendAnnouncement(
+              View.of(this.context),
+              `${this._dart_e3418b5381fd4ff8_localizations.selectedDateLabel} ${this.widget.calendarDelegate.formatFullDate(
+                (() => {
+                  const _dartTemporary17 = this._dart_e3418b5381fd4ff8_selectedDate;
+                  if (_dartTemporary17 === null)
+                    throw new TypeError('Null check operator used on a null value');
+                  return _dartTemporary17!;
+                })(),
+                this._dart_e3418b5381fd4ff8_localizations,
+              )}${semanticLabelSuffix}`,
+              this._dart_e3418b5381fd4ff8_textDirection,
+            ),
+            _reportAnnouncementError,
+          );
+          break;
+        }
+        case 'android':
+        case 'iOS':
+        case 'fuchsia': {
+          break;
+        }
+        default:
+          throw new TypeError('Invalid value outside exhaustive Dart switch');
+      }
+    });
+  }
+  _dart_e3418b5381fd4ff8_isSelectable(date: DateTime): boolean {
+    return (
+      (() => {
+        const _dartTemporary18 = this.widget.selectableDayPredicate;
+        if (_dartTemporary18 === null) return null;
+        return _dartTemporary18!(date);
+      })() ?? true
+    );
+  }
+  _dart_e3418b5381fd4ff8_buildPicker(): Widget {
+    switch (this._dart_e3418b5381fd4ff8_mode) {
+      case DatePickerMode.day: {
+        return new _MonthPicker({
+          key: this._dart_e3418b5381fd4ff8_monthPickerKey,
+          calendarDelegate: this.widget.calendarDelegate,
+          initialMonth: this._dart_e3418b5381fd4ff8_currentDisplayedMonthDate,
+          currentDate: this.widget.currentDate,
+          firstDate: this.widget.firstDate,
+          lastDate: this.widget.lastDate,
+          selectedDate: this._dart_e3418b5381fd4ff8_selectedDate,
+          onChanged: dartMethodTearOff(this, this._dart_e3418b5381fd4ff8_handleDayChanged),
+          onDisplayedMonthChanged: dartMethodTearOff(
+            this,
+            this._dart_e3418b5381fd4ff8_handleMonthChanged,
+          ),
+          selectableDayPredicate: this.widget.selectableDayPredicate,
+        });
+      }
+      case DatePickerMode.year: {
+        return datePadding({
+          padding: constDateEdgeInsetsOnly(EdgeInsets, { top: _subHeaderHeight }),
+          child: new YearPicker({
+            key: this._dart_e3418b5381fd4ff8_yearPickerKey,
+            calendarDelegate: this.widget.calendarDelegate,
+            currentDate: this.widget.currentDate,
+            firstDate: this.widget.firstDate,
+            lastDate: this.widget.lastDate,
+            selectedDate: this._dart_e3418b5381fd4ff8_currentDisplayedMonthDate,
+            onChanged: dartMethodTearOff(this, this._dart_e3418b5381fd4ff8_handleYearChanged),
+          }),
+        });
+      }
+      default:
+        throw new TypeError('Invalid value outside exhaustive Dart switch');
+    }
+  }
+  override build(context: BuildContext): Widget {
+    if (FoundationBuildMode.debug)
+      invariant(
+        debugCheckHasMaterial(context),
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    if (FoundationBuildMode.debug)
+      invariant(
+        debugCheckHasMaterialLocalizations(context),
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    if (FoundationBuildMode.debug)
+      invariant(
+        debugCheckHasDirectionality(context),
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const textScaleFactor: number =
+      MediaQuery.textScalerOf(context)
+        .clamp({ maxScaleFactor: _kMaxTextScaleFactor })
+        .scale(_fontSizeToScale) / _fontSizeToScale;
+    const orientation: Orientation = dateOrientationOf(context);
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const maxDayPickerHeight: number =
+      SourceDateTheme.of(context).useMaterial3 && scrollbarRawObjectEquals(orientation, 'portrait')
+        ? _maxDayPickerHeightM3
+        : _maxDayPickerHeightM2;
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const scaledMaxDayPickerHeight: number =
+      textScaleFactor > 1.3
+        ? maxDayPickerHeight +
+          checkedInteger(checkedInteger(_maxDayPickerRowCount) + 1) * ((textScaleFactor - 1) * 8)
+        : maxDayPickerHeight;
+    const picker: SizedBox = dateSizedBox({
+      height: _subHeaderHeight + scaledMaxDayPickerHeight,
+      child: this._dart_e3418b5381fd4ff8_buildPicker(),
+    });
+    return dateStack({
+      children: (() => {
+        const _dartTemporary19: Widget[] = [];
+        if (dateMaybeSupportsAnnounceOf(context) ?? false) _dartTemporary19.push(picker);
+        else
+          _dartTemporary19.push(
+            new Semantics({
+              container: true,
+              liveRegion: true,
+              accessibilityFocusBlockType: AccessibilityFocusBlockType.blockNode,
+              label: this._dart_e3418b5381fd4ff8_announcementText,
+              child: picker,
+            }),
+          );
+        _dartTemporary19.push(
+          dateClampedTextScaling({
+            maxScaleFactor: _kModeToggleButtonMaxScaleFactor,
+            child: new _DatePickerModeToggleButton({
+              mode: this._dart_e3418b5381fd4ff8_mode,
+              title: this.widget.calendarDelegate.formatMonthYear(
+                this._dart_e3418b5381fd4ff8_currentDisplayedMonthDate,
+                this._dart_e3418b5381fd4ff8_localizations,
+              ),
+              onTitlePressed: (): void => {
+                void this._dart_e3418b5381fd4ff8_handleModeChanged(
+                  (() => {
+                    const _dartTemporary20 = this._dart_e3418b5381fd4ff8_mode;
+                    switch (_dartTemporary20) {
+                      case DatePickerMode.day:
+                        return DatePickerMode.year;
+                      case DatePickerMode.year:
+                        return DatePickerMode.day;
+                      default:
+                        throw new TypeError('Non-exhaustive Dart switch expression');
+                    }
+                  })(),
+                );
+              },
+            }),
+          }),
+        );
+        return _dartTemporary19;
+      })(),
+    });
+  }
+}
+const _dartTemporary21 = finalFieldProtector(['mode', 'title', 'onTitlePressed']);
+export class _DatePickerModeToggleButton extends ScrollbarStatefulHost {
+  readonly mode: DatePickerMode;
+  readonly title: string;
+  readonly onTitlePressed: () => void;
+  constructor({
+    mode,
+    title,
+    onTitlePressed,
+  }: {
+    readonly mode: DatePickerMode;
+    readonly title: string;
+    readonly onTitlePressed: () => void;
+  }) {
+    const _initialField0 = mode;
+    const _initialField1 = title;
+    const _initialField2 = onTitlePressed;
+    super();
+    this.mode = _initialField0;
+    this.title = _initialField1;
+    this.onTitlePressed = _initialField2;
+    _dartTemporary21(this);
+  }
+  override createState(): _DatePickerModeToggleButtonState {
+    return new _DatePickerModeToggleButtonState();
+  }
+}
+export class _DatePickerModeToggleButtonState extends SingleTickerProviderStateMixin<_DatePickerModeToggleButton> {
+  get _dart_e3418b5381fd4ff8_controller(): AnimationController {
+    return dartLateRead<AnimationController>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_DatePickerModeToggleButtonState._controller:FIELD',
+      '_controller',
+    );
+  }
+  set _dart_e3418b5381fd4ff8_controller(value: AnimationController) {
+    dartLateWrite<AnimationController>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_DatePickerModeToggleButtonState._controller:FIELD',
+      '_controller',
+      value,
+      false,
+    );
+  }
+  constructor() {
+    super();
+  }
+  override initState(): void {
+    void super.initState();
+    void (this._dart_e3418b5381fd4ff8_controller = new AnimationController({
+      value: scrollbarRawObjectEquals(this.widget.mode, DatePickerMode.year) ? 0.5 : 0,
+      upperBound: 0.5,
+      duration: 0 + 200 * 1,
+      vsync: this,
+    }));
+  }
+  override didUpdateWidget(oldWidget: _DatePickerModeToggleButton): void {
+    if (!(oldWidget instanceof _DatePickerModeToggleButton))
+      throw new TypeError('Invalid covariant argument: oldWidget');
+    void super.didUpdateWidget(oldWidget);
+    if (scrollbarRawObjectEquals(oldWidget.mode, this.widget.mode)) {
+      return;
+    }
+    if (scrollbarRawObjectEquals(this.widget.mode, DatePickerMode.year)) {
+      void this._dart_e3418b5381fd4ff8_controller.forward();
+    } else {
+      void this._dart_e3418b5381fd4ff8_controller.reverse();
+    }
+  }
+  override build(context: BuildContext): Widget {
+    const datePickerTheme: DatePickerThemeData = DatePickerTheme.of(context);
+    const defaults: DatePickerThemeData = DatePickerTheme.defaults(context);
+    const buttonTextStyle: TextStyle | null =
+      datePickerTheme.toggleButtonTextStyle ?? defaults.toggleButtonTextStyle;
+    const subHeaderForegroundColor: Color | null =
+      datePickerTheme.subHeaderForegroundColor ?? defaults.subHeaderForegroundColor;
+    const buttonTextColor: Color | null =
+      (() => {
+        const _dartTemporary22 = datePickerTheme.toggleButtonTextStyle;
+        return _dartTemporary22 === null ? null : dateTextStyleColor(_dartTemporary22);
+      })() ??
+      datePickerTheme.subHeaderForegroundColor ??
+      (() => {
+        const _dartTemporary23 = defaults.toggleButtonTextStyle;
+        return _dartTemporary23 === null ? null : dateTextStyleColor(_dartTemporary23);
+      })();
+    return dateSizedBox({
+      height: _subHeaderHeight,
+      child: datePadding({
+        padding: constDateEdgeInsetsDirectionalOnly(EdgeInsetsDirectional, { start: 16, end: 4 }),
+        child: dateRow({
+          children: (() => {
+            const _dartTemporary24: Widget[] = [];
+            _dartTemporary24.push(
+              dateFlexible({
+                child: new Semantics({
+                  label: MaterialLocalizations.of(context).selectYearSemanticsLabel,
+                  button: true,
+                  container: true,
+                  child: dateSizedBox({
+                    height: _subHeaderHeight,
+                    child: new InkWell({
+                      onTap: this.widget.onTitlePressed,
+                      child: datePadding({
+                        padding: constDateEdgeInsetsSymmetric(EdgeInsets, { horizontal: 8 }),
+                        child: dateRow({
+                          children: [
+                            dateFlexible({
+                              child: dateText(this.widget.title, {
+                                overflow: TextOverflow.ellipsis,
+                                style: (() => {
+                                  const _dartTemporary25 = buttonTextStyle;
+                                  return _dartTemporary25 === null
+                                    ? null
+                                    : dateTextStyleApply(_dartTemporary25, {
+                                        color: buttonTextColor,
+                                      });
+                                })(),
+                              }),
+                            }),
+                            new RotationTransition({
+                              turns: this._dart_e3418b5381fd4ff8_controller,
+                              child: new Icon(Icons.arrow_drop_down, {
+                                color: subHeaderForegroundColor,
+                              }),
+                            }),
+                          ],
+                        }),
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            );
+            if (scrollbarRawObjectEquals(this.widget.mode, DatePickerMode.day))
+              _dartTemporary24.push(constDateSizedBox(SizedBox, { width: _monthNavButtonsWidth }));
+            return _dartTemporary24;
+          })(),
+        }),
+      }),
+    });
+  }
+  override dispose(): void {
+    void this._dart_e3418b5381fd4ff8_controller.dispose();
+    void super.dispose();
+  }
+}
+const _dartTemporary26 = finalFieldProtector([
+  'initialMonth',
+  'currentDate',
+  'firstDate',
+  'lastDate',
+  'selectedDate',
+  'onChanged',
+  'onDisplayedMonthChanged',
+  'selectableDayPredicate',
+  'calendarDelegate',
+]);
+export class _MonthPicker extends ScrollbarStatefulHost {
+  readonly initialMonth: DateTime;
+  readonly currentDate: DateTime;
+  readonly firstDate: DateTime;
+  readonly lastDate: DateTime;
+  readonly selectedDate: DateTime | null;
+  readonly onChanged: (_argument0: DateTime) => void;
+  readonly onDisplayedMonthChanged: (_argument0: DateTime) => void;
+  readonly selectableDayPredicate: ((_argument0: DateTime) => boolean) | null;
+  readonly calendarDelegate: CalendarDelegate<DateTime>;
+  constructor({
+    key = null,
+    initialMonth,
+    currentDate,
+    firstDate,
+    lastDate,
+    selectedDate,
+    onChanged,
+    onDisplayedMonthChanged,
+    calendarDelegate,
+    selectableDayPredicate = null,
+  }: {
+    readonly key?: Key | null;
+    readonly initialMonth: DateTime;
+    readonly currentDate: DateTime;
+    readonly firstDate: DateTime;
+    readonly lastDate: DateTime;
+    readonly selectedDate: DateTime | null;
+    readonly onChanged: (_argument0: DateTime) => void;
+    readonly onDisplayedMonthChanged: (_argument0: DateTime) => void;
+    readonly calendarDelegate: CalendarDelegate<DateTime>;
+    readonly selectableDayPredicate?: ((_argument0: DateTime) => boolean) | null;
+  }) {
+    const _initialField0 = initialMonth;
+    const _initialField1 = currentDate;
+    const _initialField2 = firstDate;
+    const _initialField3 = lastDate;
+    const _initialField4 = selectedDate;
+    const _initialField5 = onChanged;
+    const _initialField6 = onDisplayedMonthChanged;
+    const _initialField7 = calendarDelegate;
+    const _initialField8 = selectableDayPredicate;
+    if (FoundationBuildMode.debug)
+      invariant(
+        !firstDate.isAfter(lastDate),
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    if (FoundationBuildMode.debug)
+      invariant(
+        selectedDate === null || !(selectedDate as DateTime).isBefore(firstDate),
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    if (FoundationBuildMode.debug)
+      invariant(
+        selectedDate === null || !(selectedDate as DateTime).isAfter(lastDate),
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    super({ key: key });
+    this.initialMonth = _initialField0;
+    this.currentDate = _initialField1;
+    this.firstDate = _initialField2;
+    this.lastDate = _initialField3;
+    this.selectedDate = _initialField4;
+    this.onChanged = _initialField5;
+    this.onDisplayedMonthChanged = _initialField6;
+    this.selectableDayPredicate = _initialField8;
+    this.calendarDelegate = _initialField7;
+    _dartTemporary26(this);
+  }
+  override createState(): _MonthPickerState {
+    return new _MonthPickerState();
+  }
+}
+const _dartTemporary27 = finalFieldProtector(['_dart_e3418b5381fd4ff8_pageViewKey']);
+export class _MonthPickerState extends State<_MonthPicker> {
+  readonly _dart_e3418b5381fd4ff8_pageViewKey: GlobalKey<State<StatefulWidget>>;
+  _dart_e3418b5381fd4ff8_announcementText: string;
+  get _dart_e3418b5381fd4ff8_currentMonth(): DateTime {
+    return dartLateRead<DateTime>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_MonthPickerState._currentMonth:FIELD',
+      '_currentMonth',
+    );
+  }
+  set _dart_e3418b5381fd4ff8_currentMonth(value: DateTime) {
+    dartLateWrite<DateTime>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_MonthPickerState._currentMonth:FIELD',
+      '_currentMonth',
+      value,
+      false,
+    );
+  }
+  get _dart_e3418b5381fd4ff8_pageController(): PageController {
+    return dartLateRead<PageController>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_MonthPickerState._pageController:FIELD',
+      '_pageController',
+    );
+  }
+  set _dart_e3418b5381fd4ff8_pageController(value: PageController) {
+    dartLateWrite<PageController>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_MonthPickerState._pageController:FIELD',
+      '_pageController',
+      value,
+      false,
+    );
+  }
+  get _dart_e3418b5381fd4ff8_localizations(): MaterialLocalizations {
+    return dartLateRead<MaterialLocalizations>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_MonthPickerState._localizations:FIELD',
+      '_localizations',
+    );
+  }
+  set _dart_e3418b5381fd4ff8_localizations(value: MaterialLocalizations) {
+    dartLateWrite<MaterialLocalizations>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_MonthPickerState._localizations:FIELD',
+      '_localizations',
+      value,
+      false,
+    );
+  }
+  _dart_e3418b5381fd4ff8_shortcutMap: DartMap<ShortcutActivator, Intent> | null;
+  _dart_e3418b5381fd4ff8_actionMap: DartMap<IntentType, Action<Intent>> | null;
+  get _dart_e3418b5381fd4ff8_dayGridFocus(): FocusNode {
+    return dartLateRead<FocusNode>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_MonthPickerState._dayGridFocus:FIELD',
+      '_dayGridFocus',
+    );
+  }
+  set _dart_e3418b5381fd4ff8_dayGridFocus(value: FocusNode) {
+    dartLateWrite<FocusNode>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_MonthPickerState._dayGridFocus:FIELD',
+      '_dayGridFocus',
+      value,
+      false,
+    );
+  }
+  _dart_e3418b5381fd4ff8_focusedDay: DateTime | null;
+  /**
+   * @dartType Map<TraversalDirection, int>
+   * @dartTypeOrigin explicit
+   */
+  static readonly _dart_e3418b5381fd4ff8_directionOffset: DartMap<TraversalDirection, DartInt> =
+    constdateTraversalDirectionintMap([
+      [
+        TraversalDirection.up,
+        boxSourceDartInt(checkedInteger(-checkedInteger(DateTime.daysPerWeek))),
+      ],
+      [TraversalDirection.right, boxSourceDartInt(1)],
+      [TraversalDirection.down, boxSourceDartInt(checkedInteger(DateTime.daysPerWeek))],
+      [TraversalDirection.left, boxSourceDartInt(checkedInteger(-1))],
+    ]);
+  constructor() {
+    const _initialField0 = scrollbarGlobalKey();
+    const _initialField1 = '';
+    super();
+    this._dart_e3418b5381fd4ff8_pageViewKey = _initialField0;
+    this._dart_e3418b5381fd4ff8_announcementText = _initialField1;
+    this._dart_e3418b5381fd4ff8_shortcutMap = null;
+    this._dart_e3418b5381fd4ff8_actionMap = null;
+    this._dart_e3418b5381fd4ff8_focusedDay = null;
+    _dartTemporary27(this);
+  }
+  override initState(): void {
+    void super.initState();
+    void (this._dart_e3418b5381fd4ff8_currentMonth = this.widget.initialMonth);
+    void (this._dart_e3418b5381fd4ff8_pageController = new PageController({
+      initialPage: checkedInteger(
+        this.widget.calendarDelegate.monthDelta(
+          this.widget.firstDate,
+          this._dart_e3418b5381fd4ff8_currentMonth,
+        ),
+      ),
+    }));
+    void (this._dart_e3418b5381fd4ff8_shortcutMap = constdateShortcutActivatorIntentMap([
+      [
+        constDateSingleActivator(SingleActivator, LogicalKeyboardKey.arrowLeft),
+        constDateDirectionalFocusIntent(DirectionalFocusIntent, TraversalDirection.left),
+      ],
+      [
+        constDateSingleActivator(SingleActivator, LogicalKeyboardKey.arrowRight),
+        constDateDirectionalFocusIntent(DirectionalFocusIntent, TraversalDirection.right),
+      ],
+      [
+        constDateSingleActivator(SingleActivator, LogicalKeyboardKey.arrowDown),
+        constDateDirectionalFocusIntent(DirectionalFocusIntent, TraversalDirection.down),
+      ],
+      [
+        constDateSingleActivator(SingleActivator, LogicalKeyboardKey.arrowUp),
+        constDateDirectionalFocusIntent(DirectionalFocusIntent, TraversalDirection.up),
+      ],
+    ]));
+    void (this._dart_e3418b5381fd4ff8_actionMap = (() => {
+      const _dartTemporary29 = NextFocusIntent;
+      const _dartTemporary30 = dateNextFocusIntentAction({
+        onInvoke: dartMethodTearOff(this, this._dart_e3418b5381fd4ff8_handleGridNextFocus),
+      });
+      const _dartTemporary31 = PreviousFocusIntent;
+      const _dartTemporary32 = datePreviousFocusIntentAction({
+        onInvoke: dartMethodTearOff(this, this._dart_e3418b5381fd4ff8_handleGridPreviousFocus),
+      });
+      const _dartTemporary33 = DirectionalFocusIntent;
+      const _dartTemporary34 = dateDirectionalFocusIntentAction({
+        onInvoke: dartMethodTearOff(this, this._dart_e3418b5381fd4ff8_handleDirectionFocus),
+      });
+      const _dartTemporary28 = dateTypeActionMap();
+      _dartTemporary28.set(_dartTemporary29, _dartTemporary30);
+      _dartTemporary28.set(_dartTemporary31, _dartTemporary32);
+      _dartTemporary28.set(_dartTemporary33, _dartTemporary34);
+      return _dartTemporary28;
+    })());
+    void (this._dart_e3418b5381fd4ff8_dayGridFocus = new FocusNode({ debugLabel: 'Day Grid' }));
+  }
+  override didChangeDependencies(): void {
+    void super.didChangeDependencies();
+    void (this._dart_e3418b5381fd4ff8_localizations = MaterialLocalizations.of(this.context));
+  }
+  override dispose(): void {
+    void this._dart_e3418b5381fd4ff8_pageController.dispose();
+    void this._dart_e3418b5381fd4ff8_dayGridFocus.dispose();
+    void super.dispose();
+  }
+  _dart_e3418b5381fd4ff8_handleDateSelected(selectedDate: DateTime): void {
+    void (this._dart_e3418b5381fd4ff8_focusedDay = selectedDate);
+    void this.widget.onChanged(selectedDate);
+  }
+  _dart_e3418b5381fd4ff8_announce(message: string): void {
+    if (dateMaybeSupportsAnnounceOf(this.context) ?? false) {
+      void dateCatchError(
+        SemanticsService.sendAnnouncement(
+          View.of(this.context),
+          message,
+          Directionality.of(this.context),
+        ),
+        _reportAnnouncementError,
+      );
+    } else {
+      void (this._dart_e3418b5381fd4ff8_announcementText = message);
+    }
+  }
+  /**
+   * @dartParam monthPage int
+   * @dartParamOrigin monthPage explicit
+   */
+  _dart_e3418b5381fd4ff8_handleMonthPageChanged(monthPage: number): void {
+    checkedInteger(monthPage);
+    void this.setState((): void => {
+      const monthDate: DateTime = this.widget.calendarDelegate.addMonthsToMonthDate(
+        this.widget.firstDate,
+        checkedInteger(monthPage),
+      );
+      if (
+        !this.widget.calendarDelegate.isSameMonth(
+          this._dart_e3418b5381fd4ff8_currentMonth,
+          monthDate,
+        )
+      ) {
+        void (this._dart_e3418b5381fd4ff8_currentMonth = this.widget.calendarDelegate.getMonth(
+          checkedInteger(monthDate.year),
+          checkedInteger(monthDate.month),
+        ));
+        void this.widget.onDisplayedMonthChanged(this._dart_e3418b5381fd4ff8_currentMonth);
+        if (
+          this._dart_e3418b5381fd4ff8_focusedDay !== null &&
+          !this.widget.calendarDelegate.isSameMonth(
+            this._dart_e3418b5381fd4ff8_focusedDay,
+            this._dart_e3418b5381fd4ff8_currentMonth,
+          )
+        ) {
+          void (this._dart_e3418b5381fd4ff8_focusedDay =
+            this._dart_e3418b5381fd4ff8_focusableDayForMonth(
+              this._dart_e3418b5381fd4ff8_currentMonth,
+              checkedInteger(
+                (() => {
+                  const _dartTemporary35 = this._dart_e3418b5381fd4ff8_focusedDay;
+                  if (_dartTemporary35 === null)
+                    throw new TypeError('Null check operator used on a null value');
+                  return _dartTemporary35!;
+                })().day,
+              ),
+            ));
+        }
+        void this._dart_e3418b5381fd4ff8_announce(
+          this.widget.calendarDelegate.formatMonthYear(
+            this._dart_e3418b5381fd4ff8_currentMonth,
+            this._dart_e3418b5381fd4ff8_localizations,
+          ),
+        );
+      }
+    });
+  }
+  /**
+   * @dartParam preferredDay int
+   * @dartParamOrigin preferredDay explicit
+   */
+  _dart_e3418b5381fd4ff8_focusableDayForMonth(
+    month: DateTime,
+    preferredDay: number,
+  ): DateTime | null {
+    checkedInteger(preferredDay);
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const daysInMonth: number = checkedInteger(
+      this.widget.calendarDelegate.getDaysInMonth(
+        checkedInteger(month.year),
+        checkedInteger(month.month),
+      ),
+    );
+    if (checkedInteger(preferredDay) <= checkedInteger(daysInMonth)) {
+      const newFocus: DateTime = this.widget.calendarDelegate.getDay(
+        checkedInteger(month.year),
+        checkedInteger(month.month),
+        checkedInteger(preferredDay),
+      );
+      if (this._dart_e3418b5381fd4ff8_isSelectable(newFocus)) {
+        return newFocus;
+      }
+    }
+    for (
+      let /**
+         * @dartType int
+         * @dartTypeOrigin inferred
+         */ day: number = 1;
+      checkedInteger(day) <= checkedInteger(daysInMonth);
+      checkedInteger(
+        (() => {
+          const _dartTemporary36 = checkedInteger(day);
+          const _dartTemporary37 = checkedInteger(_dartTemporary36 + 1);
+          day = _dartTemporary37;
+          return _dartTemporary36;
+        })(),
+      )
+    ) {
+      const newFocus: DateTime = this.widget.calendarDelegate.getDay(
+        checkedInteger(month.year),
+        checkedInteger(month.month),
+        checkedInteger(day),
+      );
+      if (this._dart_e3418b5381fd4ff8_isSelectable(newFocus)) {
+        return newFocus;
+      }
+    }
+    return null;
+  }
+  _dart_e3418b5381fd4ff8_handleNextMonth(): void {
+    if (!this._dart_e3418b5381fd4ff8_isDisplayingLastMonth) {
+      void dateNextPage(this._dart_e3418b5381fd4ff8_pageController, {
+        duration: _monthScrollDuration,
+        curve: Curves.ease,
+      });
+    }
+  }
+  _dart_e3418b5381fd4ff8_handlePreviousMonth(): void {
+    if (!this._dart_e3418b5381fd4ff8_isDisplayingFirstMonth) {
+      void datePreviousPage(this._dart_e3418b5381fd4ff8_pageController, {
+        duration: _monthScrollDuration,
+        curve: Curves.ease,
+      });
+    }
+  }
+  _dart_e3418b5381fd4ff8_showMonth(
+    month: DateTime,
+    {
+      jump = false,
+    }: {
+      readonly jump?: boolean;
+    } = {},
+  ): void {
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const monthPage: number = checkedInteger(
+      this.widget.calendarDelegate.monthDelta(this.widget.firstDate, month),
+    );
+    if (jump) {
+      void this._dart_e3418b5381fd4ff8_pageController.jumpToPage(checkedInteger(monthPage));
+    } else {
+      void this._dart_e3418b5381fd4ff8_pageController.animateToPage(checkedInteger(monthPage), {
+        duration: _monthScrollDuration,
+        curve: Curves.ease,
+      });
+    }
+  }
+  get _dart_e3418b5381fd4ff8_isDisplayingFirstMonth(): boolean {
+    return !this._dart_e3418b5381fd4ff8_currentMonth.isAfter(
+      this.widget.calendarDelegate.getMonth(
+        checkedInteger(this.widget.firstDate.year),
+        checkedInteger(this.widget.firstDate.month),
+      ),
+    );
+  }
+  get _dart_e3418b5381fd4ff8_isDisplayingLastMonth(): boolean {
+    return !this._dart_e3418b5381fd4ff8_currentMonth.isBefore(
+      this.widget.calendarDelegate.getMonth(
+        checkedInteger(this.widget.lastDate.year),
+        checkedInteger(this.widget.lastDate.month),
+      ),
+    );
+  }
+  _dart_e3418b5381fd4ff8_handleGridFocusChange(focused: boolean): void {
+    void this.setState((): void => {
+      if (focused && this._dart_e3418b5381fd4ff8_focusedDay === null) {
+        if (
+          this.widget.calendarDelegate.isSameMonth(
+            this.widget.selectedDate,
+            this._dart_e3418b5381fd4ff8_currentMonth,
+          )
+        ) {
+          void (this._dart_e3418b5381fd4ff8_focusedDay = this.widget.selectedDate);
+        } else if (
+          this.widget.calendarDelegate.isSameMonth(
+            this.widget.currentDate,
+            this._dart_e3418b5381fd4ff8_currentMonth,
+          )
+        ) {
+          void (this._dart_e3418b5381fd4ff8_focusedDay =
+            this._dart_e3418b5381fd4ff8_focusableDayForMonth(
+              this._dart_e3418b5381fd4ff8_currentMonth,
+              checkedInteger(this.widget.currentDate.day),
+            ));
+        } else {
+          void (this._dart_e3418b5381fd4ff8_focusedDay =
+            this._dart_e3418b5381fd4ff8_focusableDayForMonth(
+              this._dart_e3418b5381fd4ff8_currentMonth,
+              1,
+            ));
+        }
+      }
+    });
+  }
+  _dart_e3418b5381fd4ff8_handleGridNextFocus(_intent: NextFocusIntent): void {
+    void this._dart_e3418b5381fd4ff8_dayGridFocus.requestFocus();
+    void this._dart_e3418b5381fd4ff8_dayGridFocus.nextFocus();
+  }
+  _dart_e3418b5381fd4ff8_handleGridPreviousFocus(_intent: PreviousFocusIntent): void {
+    void this._dart_e3418b5381fd4ff8_dayGridFocus.requestFocus();
+    void this._dart_e3418b5381fd4ff8_dayGridFocus.previousFocus();
+  }
+  _dart_e3418b5381fd4ff8_handleDirectionFocus(intent: DirectionalFocusIntent): void {
+    if (FoundationBuildMode.debug)
+      invariant(
+        this._dart_e3418b5381fd4ff8_focusedDay !== null,
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    void this.setState((): void => {
+      const nextDate: DateTime | null = this._dart_e3418b5381fd4ff8_nextDateInDirection(
+        (() => {
+          const _dartTemporary38 = this._dart_e3418b5381fd4ff8_focusedDay;
+          if (_dartTemporary38 === null)
+            throw new TypeError('Null check operator used on a null value');
+          return _dartTemporary38!;
+        })(),
+        intent.direction,
+      );
+      if (nextDate !== null) {
+        void (this._dart_e3418b5381fd4ff8_focusedDay = nextDate as DateTime);
+        if (
+          !this.widget.calendarDelegate.isSameMonth(
+            this._dart_e3418b5381fd4ff8_focusedDay,
+            this._dart_e3418b5381fd4ff8_currentMonth,
+          )
+        ) {
+          void this._dart_e3418b5381fd4ff8_showMonth(
+            (() => {
+              const _dartTemporary39 = this._dart_e3418b5381fd4ff8_focusedDay;
+              if (_dartTemporary39 === null)
+                throw new TypeError('Null check operator used on a null value');
+              return _dartTemporary39!;
+            })(),
+          );
+        }
+      }
+    });
+  }
+  /**
+   * @dartReturn int
+   * @dartReturnOrigin explicit
+   */
+  _dart_e3418b5381fd4ff8_dayDirectionOffset(
+    traversalDirection: TraversalDirection,
+    textDirection: ScrollbarTextDirection,
+  ): number {
+    if (scrollbarRawObjectEquals(textDirection, 'rtl')) {
+      if (scrollbarRawObjectEquals(traversalDirection, TraversalDirection.left)) {
+        void (traversalDirection = TraversalDirection.right);
+      } else if (scrollbarRawObjectEquals(traversalDirection, TraversalDirection.right)) {
+        void (traversalDirection = TraversalDirection.left);
+      }
+    }
+    return checkedInteger(
+      (() => {
+        const _dartTemporary41 = (() => {
+          const _dartTemporary40 = dateMapGet(
+            _MonthPickerState._dart_e3418b5381fd4ff8_directionOffset,
+            traversalDirection,
+          );
+          return _dartTemporary40 === null ? null : castSourceDartInt(_dartTemporary40);
+        })();
+        if (_dartTemporary41 === null)
+          throw new TypeError('Null check operator used on a null value');
+        return _dartTemporary41!;
+      })(),
+    );
+  }
+  _dart_e3418b5381fd4ff8_nextDateInDirection(
+    date: DateTime,
+    direction: TraversalDirection,
+  ): DateTime | null {
+    const textDirection: ScrollbarTextDirection = Directionality.of(this.context);
+    let nextDate: DateTime = this.widget.calendarDelegate.addDaysToDate(
+      date,
+      checkedInteger(this._dart_e3418b5381fd4ff8_dayDirectionOffset(direction, textDirection)),
+    );
+    while (!nextDate.isBefore(this.widget.firstDate) && !nextDate.isAfter(this.widget.lastDate)) {
+      if (this._dart_e3418b5381fd4ff8_isSelectable(nextDate)) {
+        return nextDate;
+      }
+      void (nextDate = this.widget.calendarDelegate.addDaysToDate(
+        nextDate,
+        checkedInteger(this._dart_e3418b5381fd4ff8_dayDirectionOffset(direction, textDirection)),
+      ));
+    }
+    return null;
+  }
+  _dart_e3418b5381fd4ff8_isSelectable(date: DateTime): boolean {
+    return (
+      (() => {
+        const _dartTemporary42 = this.widget.selectableDayPredicate;
+        if (_dartTemporary42 === null) return null;
+        return _dartTemporary42!(date);
+      })() ?? true
+    );
+  }
+  /**
+   * @dartParam index int
+   * @dartParamOrigin index explicit
+   */
+  _dart_e3418b5381fd4ff8_buildItems(_context: BuildContext, index: number): Widget {
+    checkedInteger(index);
+    const month: DateTime = this.widget.calendarDelegate.addMonthsToMonthDate(
+      this.widget.firstDate,
+      checkedInteger(index),
+    );
+    return new _DayPicker({
+      key: dateValueKey(month),
+      calendarDelegate: this.widget.calendarDelegate,
+      selectedDate: this.widget.selectedDate,
+      currentDate: this.widget.currentDate,
+      onChanged: dartMethodTearOff(this, this._dart_e3418b5381fd4ff8_handleDateSelected),
+      firstDate: this.widget.firstDate,
+      lastDate: this.widget.lastDate,
+      displayedMonth: month,
+      selectableDayPredicate: this.widget.selectableDayPredicate,
+    });
+  }
+  override build(context: BuildContext): Widget {
+    const subHeaderForegroundColor: Color | null =
+      DatePickerTheme.of(context).subHeaderForegroundColor ??
+      DatePickerTheme.defaults(context).subHeaderForegroundColor;
+    const supportsAnnounce: boolean = dateMaybeSupportsAnnounceOf(context) ?? false;
+    return new Semantics({
+      container: true,
+      explicitChildNodes: true,
+      liveRegion: !supportsAnnounce,
+      accessibilityFocusBlockType: !supportsAnnounce
+        ? AccessibilityFocusBlockType.blockNode
+        : AccessibilityFocusBlockType.none,
+      label: !supportsAnnounce ? this._dart_e3418b5381fd4ff8_announcementText : null,
+      child: dateColumn({
+        children: [
+          dateSizedBox({
+            height: _subHeaderHeight,
+            child: datePadding({
+              padding: constDateEdgeInsetsDirectionalOnly(EdgeInsetsDirectional, {
+                start: 16,
+                end: 4,
+              }),
+              child: dateRow({
+                children: [
+                  constDateSpacer(Spacer),
+                  new IconButton({
+                    icon: new Icon(Icons.chevron_left, {
+                      semanticLabel: this._dart_e3418b5381fd4ff8_isDisplayingFirstMonth
+                        ? this._dart_e3418b5381fd4ff8_localizations.previousMonthTooltip
+                        : null,
+                    }),
+                    color: subHeaderForegroundColor,
+                    tooltip: this._dart_e3418b5381fd4ff8_isDisplayingFirstMonth
+                      ? null
+                      : this._dart_e3418b5381fd4ff8_localizations.previousMonthTooltip,
+                    onPressed: this._dart_e3418b5381fd4ff8_isDisplayingFirstMonth
+                      ? null
+                      : dartMethodTearOff(this, this._dart_e3418b5381fd4ff8_handlePreviousMonth),
+                  }),
+                  new IconButton({
+                    icon: new Icon(Icons.chevron_right, {
+                      semanticLabel: this._dart_e3418b5381fd4ff8_isDisplayingLastMonth
+                        ? this._dart_e3418b5381fd4ff8_localizations.nextMonthTooltip
+                        : null,
+                    }),
+                    color: subHeaderForegroundColor,
+                    tooltip: this._dart_e3418b5381fd4ff8_isDisplayingLastMonth
+                      ? null
+                      : this._dart_e3418b5381fd4ff8_localizations.nextMonthTooltip,
+                    onPressed: this._dart_e3418b5381fd4ff8_isDisplayingLastMonth
+                      ? null
+                      : dartMethodTearOff(this, this._dart_e3418b5381fd4ff8_handleNextMonth),
+                  }),
+                ],
+              }),
+            }),
+          }),
+          dateExpanded({
+            child: dateFocusableActionDetector({
+              shortcuts: this._dart_e3418b5381fd4ff8_shortcutMap,
+              actions: this._dart_e3418b5381fd4ff8_actionMap,
+              focusNode: this._dart_e3418b5381fd4ff8_dayGridFocus,
+              onFocusChange: dartMethodTearOff(
+                this,
+                this._dart_e3418b5381fd4ff8_handleGridFocusChange,
+              ),
+              child: new _FocusedDate({
+                calendarDelegate: this.widget.calendarDelegate,
+                date: this._dart_e3418b5381fd4ff8_dayGridFocus.hasFocus
+                  ? this._dart_e3418b5381fd4ff8_focusedDay
+                  : null,
+                child: new Material({
+                  type: MaterialType.transparency,
+                  child: datePageViewBuilder({
+                    key: this._dart_e3418b5381fd4ff8_pageViewKey,
+                    controller: this._dart_e3418b5381fd4ff8_pageController,
+                    itemBuilder: dartMethodTearOff(this, this._dart_e3418b5381fd4ff8_buildItems),
+                    itemCount: checkedInteger(
+                      checkedInteger(
+                        this.widget.calendarDelegate.monthDelta(
+                          this.widget.firstDate,
+                          this.widget.lastDate,
+                        ),
+                      ) + 1,
+                    ),
+                    onPageChanged: dartMethodTearOff(
+                      this,
+                      this._dart_e3418b5381fd4ff8_handleMonthPageChanged,
+                    ),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        ],
+      }),
+    });
+  }
+}
+protect(_MonthPickerState, ['_dart_e3418b5381fd4ff8_directionOffset']);
+const _dartTemporary43 = finalFieldProtector(['calendarDelegate', 'date']);
+export class _FocusedDate extends SourceInheritedHost {
+  readonly calendarDelegate: CalendarDelegate<DateTime>;
+  readonly date: DateTime | null;
+  constructor({
+    child,
+    calendarDelegate,
+    date = null,
+  }: {
+    readonly child: Widget;
+    readonly calendarDelegate: CalendarDelegate<DateTime>;
+    readonly date?: DateTime | null;
+  }) {
+    const _initialField0 = calendarDelegate;
+    const _initialField1 = date;
+    super({ child: child });
+    this.calendarDelegate = _initialField0;
+    this.date = _initialField1;
+    _dartTemporary43(this);
+  }
+  override updateShouldNotify(oldWidget: _FocusedDate): boolean {
+    if (!(oldWidget instanceof _FocusedDate))
+      throw new TypeError('Invalid covariant argument: oldWidget');
+    return !this.calendarDelegate.isSameDay(this.date, oldWidget.date);
+  }
+  static maybeOf(context: BuildContext): DateTime | null {
+    const focusedDate: _FocusedDate | null = dateDependOnFocusedDate(context);
+    return focusedDate === null ? null : focusedDate.date;
+  }
+}
+const _dartTemporary45 = finalFieldProtector([
+  'selectedDate',
+  'currentDate',
+  'onChanged',
+  'firstDate',
+  'lastDate',
+  'displayedMonth',
+  'selectableDayPredicate',
+  'calendarDelegate',
+]);
+export class _DayPicker extends ScrollbarStatefulHost {
+  readonly selectedDate: DateTime | null;
+  readonly currentDate: DateTime;
+  readonly onChanged: (_argument0: DateTime) => void;
+  readonly firstDate: DateTime;
+  readonly lastDate: DateTime;
+  readonly displayedMonth: DateTime;
+  readonly selectableDayPredicate: ((_argument0: DateTime) => boolean) | null;
+  readonly calendarDelegate: CalendarDelegate<DateTime>;
+  constructor({
+    key = null,
+    currentDate,
+    displayedMonth,
+    firstDate,
+    lastDate,
+    selectedDate,
+    onChanged,
+    calendarDelegate,
+    selectableDayPredicate = null,
+  }: {
+    readonly key?: Key | null;
+    readonly currentDate: DateTime;
+    readonly displayedMonth: DateTime;
+    readonly firstDate: DateTime;
+    readonly lastDate: DateTime;
+    readonly selectedDate: DateTime | null;
+    readonly onChanged: (_argument0: DateTime) => void;
+    readonly calendarDelegate: CalendarDelegate<DateTime>;
+    readonly selectableDayPredicate?: ((_argument0: DateTime) => boolean) | null;
+  }) {
+    const _initialField0 = currentDate;
+    const _initialField1 = displayedMonth;
+    const _initialField2 = firstDate;
+    const _initialField3 = lastDate;
+    const _initialField4 = selectedDate;
+    const _initialField5 = onChanged;
+    const _initialField6 = calendarDelegate;
+    const _initialField7 = selectableDayPredicate;
+    if (FoundationBuildMode.debug)
+      invariant(
+        !firstDate.isAfter(lastDate),
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    if (FoundationBuildMode.debug)
+      invariant(
+        selectedDate === null || !(selectedDate as DateTime).isBefore(firstDate),
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    if (FoundationBuildMode.debug)
+      invariant(
+        selectedDate === null || !(selectedDate as DateTime).isAfter(lastDate),
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    super({ key: key });
+    this.selectedDate = _initialField4;
+    this.currentDate = _initialField0;
+    this.onChanged = _initialField5;
+    this.firstDate = _initialField2;
+    this.lastDate = _initialField3;
+    this.displayedMonth = _initialField1;
+    this.selectableDayPredicate = _initialField7;
+    this.calendarDelegate = _initialField6;
+    _dartTemporary45(this);
+  }
+  override createState(): _DayPickerState {
+    return new _DayPickerState();
+  }
+}
+export class _DayPickerState extends State<_DayPicker> {
+  get _dart_e3418b5381fd4ff8_dayFocusNodes(): ScrollbarSourceList<FocusNode> {
+    return dartLateRead<ScrollbarSourceList<FocusNode>>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_DayPickerState._dayFocusNodes:FIELD',
+      '_dayFocusNodes',
+    );
+  }
+  set _dart_e3418b5381fd4ff8_dayFocusNodes(value: ScrollbarSourceList<FocusNode>) {
+    dartLateWrite<ScrollbarSourceList<FocusNode>>(
+      this,
+      'package:flutter/src/material/calendar_date_picker.dart::_DayPickerState._dayFocusNodes:FIELD',
+      '_dayFocusNodes',
+      value,
+      false,
+    );
+  }
+  constructor() {
+    super();
+  }
+  override initState(): void {
+    void super.initState();
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const daysInMonth: number = checkedInteger(
+      this.widget.calendarDelegate.getDaysInMonth(
+        checkedInteger(this.widget.displayedMonth.year),
+        checkedInteger(this.widget.displayedMonth.month),
+      ),
+    );
+    void (this._dart_e3418b5381fd4ff8_dayFocusNodes = dateGenerateFocusNodes(
+      checkedInteger(daysInMonth),
+      (index: number): FocusNode => {
+        checkedInteger(index);
+        return new FocusNode({
+          skipTraversal: true,
+          debugLabel: `Day ${dateIntString(checkedInteger(checkedInteger(index) + 1))}`,
+        });
+      },
+    ));
+  }
+  override didChangeDependencies(): void {
+    void super.didChangeDependencies();
+    const focusedDate: DateTime | null = _FocusedDate.maybeOf(this.context);
+    if (
+      focusedDate !== null &&
+      this.widget.calendarDelegate.isSameMonth(this.widget.displayedMonth, focusedDate as DateTime)
+    ) {
+      void dateListAt(
+        this._dart_e3418b5381fd4ff8_dayFocusNodes,
+        checkedInteger(checkedInteger((focusedDate as DateTime).day) - 1),
+      ).requestFocus();
+    }
+  }
+  override dispose(): void {
+    for (const _dartTemporary46 of this._dart_e3418b5381fd4ff8_dayFocusNodes) {
+      const node: FocusNode = _dartTemporary46;
+      {
+        void node.dispose();
+      }
+    }
+    void super.dispose();
+  }
+  _dart_e3418b5381fd4ff8_dayHeaders(
+    headerStyle: TextStyle | null,
+    localizations: MaterialLocalizations,
+  ): ScrollbarSourceList<Widget> {
+    const result: ScrollbarSourceList<Widget> = [];
+    for (
+      let /**
+         * @dartType int
+         * @dartTypeOrigin explicit
+         */ i: number = checkedInteger(localizations.firstDayOfWeekIndex);
+      checkedInteger(result.length) < checkedInteger(DateTime.daysPerWeek);
+      checkedInteger(
+        (i = checkedInteger(
+          modulo(checkedInteger(checkedInteger(i) + 1), checkedInteger(DateTime.daysPerWeek)),
+        )),
+      )
+    ) {
+      const weekday: string = dateListAt(localizations.narrowWeekdays, checkedInteger(i));
+      void dateListAdd(
+        result,
+        new ExcludeSemantics({
+          child: dateCenter({ child: dateText(weekday, { style: headerStyle }) }),
+        }),
+      );
+    }
+    return result;
+  }
+  override build(context: BuildContext): Widget {
+    const localizations: MaterialLocalizations = MaterialLocalizations.of(context);
+    const datePickerTheme: DatePickerThemeData = DatePickerTheme.of(context);
+    const defaults: DatePickerThemeData = DatePickerTheme.defaults(context);
+    const weekdayStyle: TextStyle | null = datePickerTheme.weekdayStyle ?? defaults.weekdayStyle;
+    const orientation: Orientation = dateOrientationOf(context);
+    const isLandscapeOrientation: boolean = scrollbarRawObjectEquals(orientation, 'landscape');
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const year: number = checkedInteger(this.widget.displayedMonth.year);
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const month: number = checkedInteger(this.widget.displayedMonth.month);
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const daysInMonth: number = checkedInteger(
+      this.widget.calendarDelegate.getDaysInMonth(checkedInteger(year), checkedInteger(month)),
+    );
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const dayOffset: number = checkedInteger(
+      this.widget.calendarDelegate.firstDayOffset(
+        checkedInteger(year),
+        checkedInteger(month),
+        localizations,
+      ),
+    );
+    const dayItems: ScrollbarSourceList<Widget> = this._dart_e3418b5381fd4ff8_dayHeaders(
+      weekdayStyle,
+      localizations,
+    );
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    let day: number = checkedInteger(-checkedInteger(dayOffset));
+    while (checkedInteger(day) < checkedInteger(daysInMonth)) {
+      void checkedInteger(
+        (() => {
+          const _dartTemporary47 = checkedInteger(day);
+          const _dartTemporary48 = checkedInteger(_dartTemporary47 + 1);
+          day = _dartTemporary48;
+          return _dartTemporary47;
+        })(),
+      );
+      if (checkedInteger(day) < 1) {
+        void dateListAdd(dayItems, constDateSizedBoxShrink(SizedBox));
+      } else {
+        const dayToBuild: DateTime = this.widget.calendarDelegate.getDay(
+          checkedInteger(year),
+          checkedInteger(month),
+          checkedInteger(day),
+        );
+        const isDisabled: boolean =
+          dayToBuild.isAfter(this.widget.lastDate) ||
+          dayToBuild.isBefore(this.widget.firstDate) ||
+          (this.widget.selectableDayPredicate !== null &&
+            !(() => {
+              const _dartTemporary49 = this.widget.selectableDayPredicate;
+              if (_dartTemporary49 === null)
+                throw new TypeError('Null check operator used on a null value');
+              return _dartTemporary49!;
+            })()(dayToBuild));
+        const isSelectedDay: boolean = this.widget.calendarDelegate.isSameDay(
+          this.widget.selectedDate,
+          dayToBuild,
+        );
+        const isToday: boolean = this.widget.calendarDelegate.isSameDay(
+          this.widget.currentDate,
+          dayToBuild,
+        );
+        void dateListAdd(
+          dayItems,
+          new _Day(dayToBuild, {
+            key: dateValueKey(dayToBuild),
+            isDisabled: isDisabled,
+            isSelectedDay: isSelectedDay,
+            isToday: isToday,
+            onChanged: this.widget.onChanged,
+            focusNode: dateListAt(
+              this._dart_e3418b5381fd4ff8_dayFocusNodes,
+              checkedInteger(checkedInteger(day) - 1),
+            ),
+            calendarDelegate: this.widget.calendarDelegate,
+          }),
+        );
+      }
+    }
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const monthPickerHorizontalPadding: number =
+      SourceDateTheme.of(context).useMaterial3 && !isLandscapeOrientation
+        ? _monthPickerHorizontalPaddingPortraitM3
+        : _monthPickerHorizontalPaddingOther;
+    return datePadding({
+      padding: EdgeInsets.symmetric({ horizontal: monthPickerHorizontalPadding }),
+      child: dateClampedTextScaling({
+        maxScaleFactor: isLandscapeOrientation
+          ? _kDayPickerGridLandscapeMaxScaleFactor
+          : _kDayPickerGridPortraitMaxScaleFactor,
+        child: GridView.custom({
+          physics: constDateClampingScrollPhysics(ClampingScrollPhysics),
+          gridDelegate: new _DayPickerGridDelegate(context),
+          childrenDelegate: new SliverChildListDelegate(dayItems, { addRepaintBoundaries: false }),
+        }),
+      }),
+    });
+  }
+}
+const _dartTemporary50 = finalFieldProtector([
+  'day',
+  'isDisabled',
+  'isSelectedDay',
+  'isToday',
+  'onChanged',
+  'focusNode',
+  'calendarDelegate',
+]);
+export class _Day extends ScrollbarStatefulHost {
+  readonly day: DateTime;
+  readonly isDisabled: boolean;
+  readonly isSelectedDay: boolean;
+  readonly isToday: boolean;
+  readonly onChanged: (_argument0: DateTime) => void;
+  readonly focusNode: FocusNode;
+  readonly calendarDelegate: CalendarDelegate<DateTime>;
+  constructor(
+    day: DateTime,
+    {
+      key = null,
+      isDisabled,
+      isSelectedDay,
+      isToday,
+      onChanged,
+      focusNode,
+      calendarDelegate,
+    }: {
+      readonly key?: Key | null;
+      readonly isDisabled: boolean;
+      readonly isSelectedDay: boolean;
+      readonly isToday: boolean;
+      readonly onChanged: (_argument0: DateTime) => void;
+      readonly focusNode: FocusNode;
+      readonly calendarDelegate: CalendarDelegate<DateTime>;
+    },
+  ) {
+    const _initialField0 = day;
+    const _initialField1 = isDisabled;
+    const _initialField2 = isSelectedDay;
+    const _initialField3 = isToday;
+    const _initialField4 = onChanged;
+    const _initialField5 = focusNode;
+    const _initialField6 = calendarDelegate;
+    super({ key: key });
+    this.day = _initialField0;
+    this.isDisabled = _initialField1;
+    this.isSelectedDay = _initialField2;
+    this.isToday = _initialField3;
+    this.onChanged = _initialField4;
+    this.focusNode = _initialField5;
+    this.calendarDelegate = _initialField6;
+    _dartTemporary50(this);
+  }
+  override createState(): State<_Day> {
+    return new _DayState();
+  }
+}
+const _dartTemporary51 = finalFieldProtector(['_dart_e3418b5381fd4ff8_statesController']);
+export class _DayState extends State<_Day> {
+  readonly _dart_e3418b5381fd4ff8_statesController: WidgetStatesController;
+  constructor() {
+    const _initialField0 = new WidgetStatesController();
+    super();
+    this._dart_e3418b5381fd4ff8_statesController = _initialField0;
+    _dartTemporary51(this);
+  }
+  override build(context: BuildContext): Widget {
+    const defaults: DatePickerThemeData = DatePickerTheme.defaults(context);
+    const datePickerTheme: DatePickerThemeData = DatePickerTheme.of(context);
+    const dayStyle: TextStyle | null = datePickerTheme.dayStyle ?? defaults.dayStyle;
+    const localizations: MaterialLocalizations = MaterialLocalizations.of(context);
+    const semanticLabelSuffix: string = this.widget.isToday
+      ? `, ${localizations.currentDateLabel}`
+      : '';
+    const states: DartSet<WidgetState> = (() => {
+      const _dartTemporary56 = emptyWidgetStateSet();
+      if (this.widget.isDisabled) _dartTemporary56.add(WidgetState.disabled);
+      if (this.widget.isSelectedDay) _dartTemporary56.add(WidgetState.selected);
+      return _dartTemporary56;
+    })();
+    void (this._dart_e3418b5381fd4ff8_statesController.value = states);
+    const dayForegroundColor: Color | null =
+      (void nullableDartType<Color>(sourceColorType),
+      (this.widget.isToday
+        ? datePickerTheme === null
+          ? null
+          : datePickerTheme.todayForegroundColor
+        : datePickerTheme === null
+          ? null
+          : datePickerTheme.dayForegroundColor
+      )?.resolve(states) ??
+        (this.widget.isToday
+          ? defaults === null
+            ? null
+            : defaults.todayForegroundColor
+          : defaults === null
+            ? null
+            : defaults.dayForegroundColor
+        )?.resolve(states) ??
+        null);
+    const dayBackgroundColor: Color | null =
+      (void nullableDartType<Color>(sourceColorType),
+      (this.widget.isToday
+        ? datePickerTheme === null
+          ? null
+          : datePickerTheme.todayBackgroundColor
+        : datePickerTheme === null
+          ? null
+          : datePickerTheme.dayBackgroundColor
+      )?.resolve(states) ??
+        (this.widget.isToday
+          ? defaults === null
+            ? null
+            : defaults.todayBackgroundColor
+          : defaults === null
+            ? null
+            : defaults.dayBackgroundColor
+        )?.resolve(states) ??
+        null);
+    const dayOverlayColor: WidgetStateProperty<Color | null> =
+      WidgetStateProperty.resolveWith<Color | null>(
+        nullableDartType<Color>(sourceColorType),
+        (states: DartSet<WidgetState>): Color | null => {
+          return (
+            void sourceColorType,
+            (datePickerTheme === null ? null : datePickerTheme.dayOverlayColor)?.resolve(states) ??
+              (defaults === null ? null : defaults.dayOverlayColor)?.resolve(states) ??
+              null
+          );
+        },
+      );
+    const dayShape: OutlinedBorder = (() => {
+      const _dartTemporary63 =
+        (void nullableDartType<OutlinedBorder>(sourceOutlinedBorderType),
+        (datePickerTheme === null ? null : datePickerTheme.dayShape)?.resolve(states) ??
+          (defaults === null ? null : defaults.dayShape)?.resolve(states) ??
+          null);
+      if (_dartTemporary63 === null)
+        throw new TypeError('Null check operator used on a null value');
+      return _dartTemporary63!;
+    })();
+    const hasCustomBorderColor: boolean =
+      datePickerTheme.todayBorder !== null &&
+      dateBorderSideColor(
+        (() => {
+          const _dartTemporary64 = datePickerTheme.todayBorder;
+          if (_dartTemporary64 === null)
+            throw new TypeError('Null check operator used on a null value');
+          return _dartTemporary64!;
+        })(),
+      ).opacity !== 0;
+    const todayBorderSide: BorderSide = hasCustomBorderColor
+      ? (() => {
+          const _dartTemporary65 = datePickerTheme.todayBorder;
+          if (_dartTemporary65 === null)
+            throw new TypeError('Null check operator used on a null value');
+          return _dartTemporary65!;
+        })()
+      : dateBorderSideCopyWith(
+          datePickerTheme.todayBorder ??
+            (() => {
+              const _dartTemporary66 = defaults.todayBorder;
+              if (_dartTemporary66 === null)
+                throw new TypeError('Null check operator used on a null value');
+              return _dartTemporary66!;
+            })(),
+          { color: dayForegroundColor },
+        );
+    const decoration: ColorShapeDecoration = this.widget.isToday
+      ? dateShapeDecoration({
+          color: dayBackgroundColor,
+          shape: dateOutlinedBorderCopyWith(dayShape, { side: todayBorderSide }),
+        })
+      : dateShapeDecoration({ color: dayBackgroundColor, shape: dayShape });
+    let dayWidget: Widget = new Ink({
+      decoration: decoration,
+      child: dateCenter({
+        child: dateText(localizations.formatDecimal(checkedInteger(this.widget.day.day)), {
+          style: (() => {
+            const _dartTemporary67 = dayStyle;
+            return _dartTemporary67 === null
+              ? null
+              : dateTextStyleApply(_dartTemporary67, { color: dayForegroundColor });
+          })(),
+        }),
+      }),
+    });
+    const orientation: Orientation = dateOrientationOf(context);
+    if (
+      SourceDateTheme.of(context).useMaterial3 &&
+      scrollbarRawObjectEquals(orientation, 'portrait')
+    ) {
+      void (dayWidget = datePadding({
+        padding: constDateEdgeInsetsAll(EdgeInsets, 4),
+        child: dayWidget,
+      }));
+    }
+    void (dayWidget = new Semantics({
+      label: `${localizations.formatDecimal(checkedInteger(this.widget.day.day))}, ${this.widget.calendarDelegate.formatFullDate(this.widget.day, localizations)}${semanticLabelSuffix}`,
+      button: true,
+      selected: this.widget.isSelectedDay,
+      enabled: !this.widget.isDisabled,
+      excludeSemantics: true,
+      child: dayWidget,
+    }));
+    if (!this.widget.isDisabled) {
+      void (dayWidget = new InkResponse({
+        focusNode: this.widget.focusNode,
+        onTap: (): void => {
+          void this.widget.onChanged(this.widget.day);
+        },
+        statesController: this._dart_e3418b5381fd4ff8_statesController,
+        overlayColor: dayOverlayColor,
+        customBorder: dayShape,
+        containedInkWell: true,
+        child: dayWidget,
+      }));
+    }
+    return dayWidget;
+  }
+  override dispose(): void {
+    void this._dart_e3418b5381fd4ff8_statesController.dispose();
+    void super.dispose();
+  }
+}
+const _dartTemporary68 = finalFieldProtector(['context']);
+export class _DayPickerGridDelegate extends SliverGridDelegate {
+  readonly context: BuildContext;
+  constructor(context: BuildContext) {
+    const _initialField0 = context;
+    super();
+    this.context = _initialField0;
+    _dartTemporary68(this);
+  }
+  override getLayout(constraints: SliverConstraints): SliverGridLayout {
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const textScaleFactor: number =
+      MediaQuery.textScalerOf(this.context).clamp({ maxScaleFactor: 3 }).scale(_fontSizeToScale) /
+      _fontSizeToScale;
+    const orientation: Orientation = dateOrientationOf(this.context);
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const dayPickerRowHeight: number =
+      SourceDateTheme.of(this.context).useMaterial3 &&
+      scrollbarRawObjectEquals(orientation, 'portrait')
+        ? _dayPickerRowHeightM3
+        : _dayPickerRowHeightM2;
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const scaledRowHeight: number =
+      textScaleFactor > 1.3 ? (textScaleFactor - 1) * 30 + dayPickerRowHeight : dayPickerRowHeight;
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const columnCount: number = checkedInteger(DateTime.daysPerWeek);
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const tileWidth: number = constraints.crossAxisExtent / checkedInteger(columnCount);
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const tileHeight: number = castSourceDartDouble(
+      minSourceDartNum(
+        boxSourceDartDouble(scaledRowHeight),
+        boxSourceDartDouble(
+          constraints.viewportMainAxisExtent /
+            checkedInteger(checkedInteger(_maxDayPickerRowCount) + 1),
+        ),
+      ),
+    );
+    return new SliverGridRegularTileLayout({
+      childCrossAxisExtent: tileWidth,
+      childMainAxisExtent: tileHeight,
+      crossAxisCount: checkedInteger(columnCount),
+      crossAxisStride: tileWidth,
+      mainAxisStride: tileHeight,
+      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
+    });
+  }
+  override shouldRelayout(oldDelegate: _DayPickerGridDelegate): boolean {
+    if (!(oldDelegate instanceof _DayPickerGridDelegate))
+      throw new TypeError('Invalid covariant argument: oldDelegate');
+    return false;
+  }
+}
+const _dartTemporary69 = finalFieldProtector([
+  'currentDate',
+  'firstDate',
+  'lastDate',
+  'selectedDate',
+  'onChanged',
+  'dragStartBehavior',
+  'calendarDelegate',
+]);
+export class YearPicker extends ScrollbarStatefulHost {
+  readonly currentDate: DateTime;
+  readonly firstDate: DateTime;
+  readonly lastDate: DateTime;
+  readonly selectedDate: DateTime | null;
+  readonly onChanged: (_argument0: DateTime) => void;
+  readonly dragStartBehavior: DragStartBehavior;
+  readonly calendarDelegate: CalendarDelegate<DateTime>;
+  constructor({
+    key = null,
+    currentDate = null,
+    firstDate,
+    lastDate,
+    initialDate: _initialDate = null,
+    selectedDate,
+    onChanged,
+    dragStartBehavior = DragStartBehavior.start,
+    calendarDelegate = constGregorianCalendarDelegate(),
+  }: {
+    readonly key?: Key | null;
+    readonly currentDate?: DateTime | null;
+    readonly firstDate: DateTime;
+    readonly lastDate: DateTime;
+    readonly initialDate?: DateTime | null;
+    readonly selectedDate: DateTime | null;
+    readonly onChanged: (_argument0: DateTime) => void;
+    readonly dragStartBehavior?: DragStartBehavior;
+    readonly calendarDelegate?: CalendarDelegate<DateTime>;
+  }) {
+    const _initialField0 = firstDate;
+    const _initialField1 = lastDate;
+    const _initialField2 = selectedDate;
+    const _initialField3 = onChanged;
+    const _initialField4 = dragStartBehavior;
+    const _initialField5 = calendarDelegate;
+    if (FoundationBuildMode.debug)
+      invariant(
+        !firstDate.isAfter(lastDate),
+        'generated-source-assert',
+        'Pinned Dart assertion failed',
+      );
+    const _initialField6 = calendarDelegate.dateOnly(currentDate ?? DateTime.now());
+    super({ key: key });
+    this.currentDate = _initialField6;
+    this.firstDate = _initialField0;
+    this.lastDate = _initialField1;
+    this.selectedDate = _initialField2;
+    this.onChanged = _initialField3;
+    this.dragStartBehavior = _initialField4;
+    this.calendarDelegate = _initialField5;
+    _dartTemporary69(this);
+  }
+  override createState(): State<YearPicker> {
+    return new _YearPickerState();
+  }
+}
+const _dartTemporary70 = finalFieldProtector(['_dart_e3418b5381fd4ff8_statesController']);
+export class _YearPickerState extends State<YearPicker> {
+  _dart_e3418b5381fd4ff8_scrollController: ScrollController | null;
+  readonly _dart_e3418b5381fd4ff8_statesController: WidgetStatesController;
+  /**
+   * @dartType int
+   * @dartTypeOrigin explicit
+   */
+  static readonly minYears: number = 18;
+  constructor() {
+    const _initialField0 = new WidgetStatesController();
+    super();
+    this._dart_e3418b5381fd4ff8_scrollController = null;
+    this._dart_e3418b5381fd4ff8_statesController = _initialField0;
+    _dartTemporary70(this);
+  }
+  override initState(): void {
+    void super.initState();
+    void (this._dart_e3418b5381fd4ff8_scrollController = new ScrollController({
+      initialScrollOffset: this._dart_e3418b5381fd4ff8_scrollOffsetForYear(
+        this.widget.selectedDate ?? this.widget.firstDate,
+      ),
+    }));
+  }
+  override dispose(): void {
+    void (this._dart_e3418b5381fd4ff8_scrollController?.dispose() ?? null);
+    void this._dart_e3418b5381fd4ff8_statesController.dispose();
+    void super.dispose();
+  }
+  override didUpdateWidget(oldWidget: YearPicker): void {
+    if (!(oldWidget instanceof YearPicker))
+      throw new TypeError('Invalid covariant argument: oldWidget');
+    void super.didUpdateWidget(oldWidget);
+    if (
+      !(() => {
+        const _dartTemporary71 = this.widget.selectedDate;
+        const _dartTemporary72 = oldWidget.selectedDate;
+        return _dartTemporary71 === null || _dartTemporary72 === null
+          ? _dartTemporary71 === _dartTemporary72
+          : _dartTemporary71.equals(_dartTemporary72);
+      })() &&
+      this.widget.selectedDate !== null
+    ) {
+      void (() => {
+        const _dartTemporary74 = this._dart_e3418b5381fd4ff8_scrollController;
+        if (_dartTemporary74 === null)
+          throw new TypeError('Null check operator used on a null value');
+        return _dartTemporary74!;
+      })().jumpTo(
+        this._dart_e3418b5381fd4ff8_scrollOffsetForYear(
+          (() => {
+            const _dartTemporary73 = this.widget.selectedDate;
+            if (_dartTemporary73 === null)
+              throw new TypeError('Null check operator used on a null value');
+            return _dartTemporary73!;
+          })(),
+        ),
+      );
+    }
+  }
+  /**
+   * @dartReturn double
+   * @dartReturnOrigin explicit
+   */
+  _dart_e3418b5381fd4ff8_scrollOffsetForYear(date: DateTime): number {
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const initialYearIndex: number = checkedInteger(
+      checkedInteger(date.year) - checkedInteger(this.widget.firstDate.year),
+    );
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const initialYearRow: number = checkedInteger(
+      truncateDivide(checkedInteger(initialYearIndex), checkedInteger(_yearPickerColumnCount)),
+    );
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const centeredYearRow: number = checkedInteger(checkedInteger(initialYearRow) - 2);
+    return checkedInteger(this._dart_e3418b5381fd4ff8_itemCount) <
+      checkedInteger(_YearPickerState.minYears)
+      ? 0
+      : checkedInteger(centeredYearRow) * _yearPickerRowHeight;
+  }
+  /**
+   * @dartParam index int
+   * @dartParamOrigin index explicit
+   */
+  _dart_e3418b5381fd4ff8_buildYearItem(context: BuildContext, index: number): Widget {
+    checkedInteger(index);
+    const datePickerTheme: DatePickerThemeData = DatePickerTheme.of(context);
+    const defaults: DatePickerThemeData = DatePickerTheme.defaults(context);
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const textScaleFactor: number =
+      MediaQuery.textScalerOf(context).clamp({ maxScaleFactor: 3 }).scale(_fontSizeToScale) /
+      _fontSizeToScale;
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const offset: number = checkedInteger(
+      checkedInteger(this._dart_e3418b5381fd4ff8_itemCount) <
+        checkedInteger(_YearPickerState.minYears)
+        ? checkedInteger(
+            truncateDivide(
+              checkedInteger(
+                checkedInteger(_YearPickerState.minYears) -
+                  checkedInteger(this._dart_e3418b5381fd4ff8_itemCount),
+              ),
+              2,
+            ),
+          )
+        : 0,
+    );
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const year: number = checkedInteger(
+      checkedInteger(checkedInteger(this.widget.firstDate.year) + checkedInteger(index)) -
+        checkedInteger(offset),
+    );
+    const isSelected: boolean =
+      checkedInteger(year) ===
+      (() => {
+        const _dartTemporary79 = this.widget.selectedDate;
+        return _dartTemporary79 === null ? null : _dartTemporary79.year;
+      })();
+    const isCurrentYear: boolean =
+      checkedInteger(year) === checkedInteger(this.widget.currentDate.year);
+    const isDisabled: boolean =
+      checkedInteger(year) < checkedInteger(this.widget.firstDate.year) ||
+      checkedInteger(year) > checkedInteger(this.widget.lastDate.year);
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const decorationHeight: number = 36 * textScaleFactor;
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const decorationWidth: number = 72 * textScaleFactor;
+    const states: DartSet<WidgetState> = (() => {
+      const _dartTemporary80 = emptyWidgetStateSet();
+      if (isDisabled) _dartTemporary80.add(WidgetState.disabled);
+      if (isSelected) _dartTemporary80.add(WidgetState.selected);
+      return _dartTemporary80;
+    })();
+    const textColor: Color | null =
+      (void nullableDartType<Color>(sourceColorType),
+      (isCurrentYear
+        ? datePickerTheme === null
+          ? null
+          : datePickerTheme.todayForegroundColor
+        : datePickerTheme === null
+          ? null
+          : datePickerTheme.yearForegroundColor
+      )?.resolve(states) ??
+        (isCurrentYear
+          ? defaults === null
+            ? null
+            : defaults.todayForegroundColor
+          : defaults === null
+            ? null
+            : defaults.yearForegroundColor
+        )?.resolve(states) ??
+        null);
+    const background: Color | null =
+      (void nullableDartType<Color>(sourceColorType),
+      (isCurrentYear
+        ? datePickerTheme === null
+          ? null
+          : datePickerTheme.todayBackgroundColor
+        : datePickerTheme === null
+          ? null
+          : datePickerTheme.yearBackgroundColor
+      )?.resolve(states) ??
+        (isCurrentYear
+          ? defaults === null
+            ? null
+            : defaults.todayBackgroundColor
+          : defaults === null
+            ? null
+            : defaults.yearBackgroundColor
+        )?.resolve(states) ??
+        null);
+    const overlayColor: WidgetStateProperty<Color | null> =
+      WidgetStateProperty.resolveWith<Color | null>(
+        nullableDartType<Color>(sourceColorType),
+        (states: DartSet<WidgetState>): Color | null => {
+          return (
+            void sourceColorType,
+            (datePickerTheme === null ? null : datePickerTheme.yearOverlayColor)?.resolve(states) ??
+              (defaults === null ? null : defaults.yearOverlayColor)?.resolve(states) ??
+              null
+          );
+        },
+      );
+    const yearShape: OutlinedBorder = (() => {
+      const _dartTemporary87 =
+        (void nullableDartType<OutlinedBorder>(sourceOutlinedBorderType),
+        (datePickerTheme === null ? null : datePickerTheme.yearShape)?.resolve(states) ??
+          (defaults === null ? null : defaults.yearShape)?.resolve(states) ??
+          null);
+      if (_dartTemporary87 === null)
+        throw new TypeError('Null check operator used on a null value');
+      return _dartTemporary87!;
+    })();
+    let borderSide: BorderSide | null = null;
+    if (isCurrentYear) {
+      void (borderSide = datePickerTheme.todayBorder ?? defaults.todayBorder);
+      if (borderSide !== null) {
+        void (borderSide = dateBorderSideCopyWith(borderSide as BorderSide, { color: textColor }));
+      }
+    }
+    const decoration: ColorShapeDecoration = dateShapeDecoration({
+      color: background,
+      shape: dateOutlinedBorderCopyWith(yearShape, { side: borderSide }),
+    });
+    const itemStyle: TextStyle | null = (() => {
+      const _dartTemporary88 = datePickerTheme.yearStyle ?? defaults.yearStyle;
+      return _dartTemporary88 === null
+        ? null
+        : dateTextStyleApply(_dartTemporary88, { color: textColor });
+    })();
+    const localizations: MaterialLocalizations = MaterialLocalizations.of(context);
+    let yearItem: Widget = dateCenter({
+      child: new Container({
+        decoration: decoration,
+        height: decorationHeight,
+        width: decorationWidth,
+        alignment: Alignment.center,
+        child: new Semantics({
+          selected: isSelected,
+          enabled: !isDisabled,
+          button: true,
+          child: dateText(
+            this.widget.calendarDelegate.formatYear(checkedInteger(year), localizations),
+            { style: itemStyle },
+          ),
+        }),
+      }),
+    });
+    if (!isDisabled) {
+      let date: DateTime = this.widget.calendarDelegate.getMonth(
+        checkedInteger(year),
+        checkedInteger(
+          (() => {
+            const _dartTemporary89 = this.widget.selectedDate;
+            return _dartTemporary89 === null ? null : _dartTemporary89.month;
+          })() ?? checkedInteger(DateTime.january),
+        ),
+      );
+      if (
+        date.isBefore(
+          this.widget.calendarDelegate.getMonth(
+            checkedInteger(this.widget.firstDate.year),
+            checkedInteger(this.widget.firstDate.month),
+          ),
+        )
+      ) {
+        if (FoundationBuildMode.debug)
+          invariant(
+            checkedInteger(date.year) === checkedInteger(this.widget.firstDate.year),
+            'generated-source-assert',
+            'Pinned Dart assertion failed',
+          );
+        void (date = this.widget.calendarDelegate.getMonth(
+          checkedInteger(year),
+          checkedInteger(this.widget.firstDate.month),
+        ));
+      } else if (date.isAfter(this.widget.lastDate)) {
+        if (FoundationBuildMode.debug)
+          invariant(
+            checkedInteger(date.year) === checkedInteger(this.widget.lastDate.year),
+            'generated-source-assert',
+            'Pinned Dart assertion failed',
+          );
+        void (date = this.widget.calendarDelegate.getMonth(
+          checkedInteger(year),
+          checkedInteger(this.widget.lastDate.month),
+        ));
+      }
+      void (this._dart_e3418b5381fd4ff8_statesController.value = states);
+      void (yearItem = new InkWell({
+        key: dateYearKey(boxSourceDartInt(checkedInteger(year))),
+        onTap: (): void => {
+          void this.widget.onChanged(date);
+        },
+        statesController: this._dart_e3418b5381fd4ff8_statesController,
+        overlayColor: overlayColor,
+        child: yearItem,
+      }));
+    }
+    return yearItem;
+  }
+  /**
+   * @dartReturn int
+   * @dartReturnOrigin explicit
+   */
+  get _dart_e3418b5381fd4ff8_itemCount(): number {
+    return checkedInteger(
+      checkedInteger(
+        checkedInteger(this.widget.lastDate.year) - checkedInteger(this.widget.firstDate.year),
+      ) + 1,
+    );
+  }
+  override build(context: BuildContext): Widget {
+    return dateColumn({
+      children: [
+        constDateDivider(Divider),
+        dateExpanded({
+          child: new Material({
+            type: MaterialType.transparency,
+            child: GridView.builder({
+              controller: this._dart_e3418b5381fd4ff8_scrollController,
+              dragStartBehavior: this.widget.dragStartBehavior,
+              gridDelegate: new _YearPickerGridDelegate(context),
+              itemBuilder: dartMethodTearOff(this, this._dart_e3418b5381fd4ff8_buildYearItem),
+              itemCount: checkedInteger(
+                castSourceDartInt(
+                  maxSourceDartNum(
+                    boxSourceDartInt(checkedInteger(this._dart_e3418b5381fd4ff8_itemCount)),
+                    boxSourceDartInt(checkedInteger(_YearPickerState.minYears)),
+                  ),
+                ),
+              ),
+              padding: constDateEdgeInsetsSymmetric(EdgeInsets, { horizontal: _yearPickerPadding }),
+            }),
+          }),
+        }),
+        constDateDivider(Divider),
+      ],
+    });
+  }
+}
+protect(_YearPickerState, ['minYears']);
+const _dartTemporary90 = finalFieldProtector(['context']);
+export class _YearPickerGridDelegate extends SliverGridDelegate {
+  readonly context: BuildContext;
+  constructor(context: BuildContext) {
+    const _initialField0 = context;
+    super();
+    this.context = _initialField0;
+    _dartTemporary90(this);
+  }
+  override getLayout(constraints: SliverConstraints): SliverGridLayout {
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const textScaleFactor: number =
+      MediaQuery.textScalerOf(this.context).clamp({ maxScaleFactor: 3 }).scale(_fontSizeToScale) /
+      _fontSizeToScale;
+    /**
+     * @dartType int
+     * @dartTypeOrigin explicit
+     */
+    const scaledYearPickerColumnCount: number = checkedInteger(
+      textScaleFactor > 1.65
+        ? checkedInteger(checkedInteger(_yearPickerColumnCount) - 1)
+        : checkedInteger(_yearPickerColumnCount),
+    );
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const tileWidth: number = castSourceDartDouble(
+      maxSourceDartNum(
+        boxSourceDartDouble(
+          (constraints.crossAxisExtent -
+            checkedInteger(checkedInteger(scaledYearPickerColumnCount) - 1) *
+              _yearPickerRowSpacing) /
+            checkedInteger(scaledYearPickerColumnCount),
+        ),
+        boxSourceDartDouble(0),
+      ),
+    );
+    /**
+     * @dartType double
+     * @dartTypeOrigin explicit
+     */
+    const scaledYearPickerRowHeight: number =
+      textScaleFactor > 1 ? _yearPickerRowHeight + (textScaleFactor - 1) * 9 : _yearPickerRowHeight;
+    return new SliverGridRegularTileLayout({
+      childCrossAxisExtent: tileWidth,
+      childMainAxisExtent: scaledYearPickerRowHeight,
+      crossAxisCount: checkedInteger(scaledYearPickerColumnCount),
+      crossAxisStride: tileWidth + _yearPickerRowSpacing,
+      mainAxisStride: scaledYearPickerRowHeight,
+      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
+    });
+  }
+  override shouldRelayout(oldDelegate: _YearPickerGridDelegate): boolean {
+    if (!(oldDelegate instanceof _YearPickerGridDelegate))
+      throw new TypeError('Invalid covariant argument: oldDelegate');
+    return false;
+  }
+}
+export function _reportAnnouncementError(exception: {}, stack: SourceStackTrace): void {
+  void FlutterError.reportError(
+    new FlutterErrorDetails({
+      exception: exception,
+      stack: stack,
+      library: 'material library',
+      context: new ErrorDescription('while sending semantics announcement'),
+    }),
+  );
+}
+
+// Exact generated owner for Source inherited lookup.
+import { registerDateFocusedType } from '../../internal/date/source-host.ts';
+registerDateFocusedType(_FocusedDate);

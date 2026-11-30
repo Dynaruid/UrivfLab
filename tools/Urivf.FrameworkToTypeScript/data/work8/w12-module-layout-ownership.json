@@ -1,0 +1,1542 @@
+{
+  "schema": "nelyx.work12-module-layout-ownership/v1",
+  "recordedAt": "2026-10-24T22:17:59.036Z",
+  "status": "PASS-scoped",
+  "layout": {
+    "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w12-product-module-layout.json",
+    "sha256": "845d3e73bf050a83219d4cf8ce609a573be6740b0580bcad8b00c7f28ad536d2"
+  },
+  "adoptions": [
+    {
+      "batchId": "w10-cupertino-scrollbar",
+      "previous": {
+        "destination": "packages/cupertino/src/dynamic-color.generated.ts",
+        "mode": "generated",
+        "baseHash": "a4917056845d12208a0da7799ec34eeab60b0d867520f8d06137f357d0eb9b34",
+        "productHash": "a4917056845d12208a0da7799ec34eeab60b0d867520f8d06137f357d0eb9b34",
+        "fingerprint": "ee1010c78def7423d342d6b6da1a75c0e3953b2c1e93d6abd9fa2adec65fb2df",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-cupertino-scrollbar.json"
+      },
+      "adopted": {
+        "destination": "packages/cupertino/src/generated/colors/dynamic-color.generated.ts",
+        "mode": "adopted",
+        "baseHash": "a4917056845d12208a0da7799ec34eeab60b0d867520f8d06137f357d0eb9b34",
+        "productHash": "fa544eeae1c9cb790a3a9ee5ec59c4b4ed495d4427b8dbb3efb146319019de52",
+        "fingerprint": "ee1010c78def7423d342d6b6da1a75c0e3953b2c1e93d6abd9fa2adec65fb2df",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-cupertino-scrollbar.json"
+      },
+      "reason": "Retain exact generated body and historical base/fingerprint; structural import/destination relocation protected as adopted until current explicit recipe validation is connected."
+    },
+    {
+      "batchId": "w10-cupertino-scrollbar",
+      "previous": {
+        "destination": "packages/cupertino/src/interface-level.generated.ts",
+        "mode": "generated",
+        "baseHash": "13a6d73b7db1410a201a318c779e341be4d06238c9179730896ea096b7d7756e",
+        "productHash": "13a6d73b7db1410a201a318c779e341be4d06238c9179730896ea096b7d7756e",
+        "fingerprint": "ee1010c78def7423d342d6b6da1a75c0e3953b2c1e93d6abd9fa2adec65fb2df",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-cupertino-scrollbar.json"
+      },
+      "adopted": {
+        "destination": "packages/cupertino/src/generated/theme/interface-level.generated.ts",
+        "mode": "adopted",
+        "baseHash": "13a6d73b7db1410a201a318c779e341be4d06238c9179730896ea096b7d7756e",
+        "productHash": "a29ff499e5dcaca47c3ffcd80e3e3b499cf1f38cc9cfb58b0d14459cfda8196b",
+        "fingerprint": "ee1010c78def7423d342d6b6da1a75c0e3953b2c1e93d6abd9fa2adec65fb2df",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-cupertino-scrollbar.json"
+      },
+      "reason": "Retain exact generated body and historical base/fingerprint; structural import/destination relocation protected as adopted until current explicit recipe validation is connected."
+    },
+    {
+      "batchId": "w10-cupertino-scrollbar",
+      "previous": {
+        "destination": "packages/cupertino/src/scrollbar.generated.ts",
+        "mode": "generated",
+        "baseHash": "7c1f0daa3c08d94e91a41c2328baa50b8baaa7c5eab0a72e6a9621ecd343896a",
+        "productHash": "7c1f0daa3c08d94e91a41c2328baa50b8baaa7c5eab0a72e6a9621ecd343896a",
+        "fingerprint": "ee1010c78def7423d342d6b6da1a75c0e3953b2c1e93d6abd9fa2adec65fb2df",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-cupertino-scrollbar.json"
+      },
+      "adopted": {
+        "destination": "packages/cupertino/src/generated/scrollbar/scrollbar.generated.ts",
+        "mode": "adopted",
+        "baseHash": "7c1f0daa3c08d94e91a41c2328baa50b8baaa7c5eab0a72e6a9621ecd343896a",
+        "productHash": "7d175517a45f07d05f9efa7742e3f0b4c101453f1cdd3c5b84a25c1401eb5bb4",
+        "fingerprint": "ee1010c78def7423d342d6b6da1a75c0e3953b2c1e93d6abd9fa2adec65fb2df",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-cupertino-scrollbar.json"
+      },
+      "reason": "Retain exact generated body and historical base/fingerprint; structural import/destination relocation protected as adopted until current explicit recipe validation is connected."
+    },
+    {
+      "batchId": "w10-material-scrollbar",
+      "previous": {
+        "destination": "packages/material/src/scrollbar.generated.ts",
+        "mode": "adopted",
+        "baseHash": "4fd06c0b11625281643722c6657f455dbd17c010dc60e97eeef696454501169e",
+        "productHash": "dff29e5ce8018c476439fa492fd1791156d4eb1f9ec482b789a102480762fd1e",
+        "fingerprint": "399ce35e3a750059475acdf84db3974bd1ac4f96b3683f44e8273c5502f928a7",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-material-scrollbar.json"
+      },
+      "adopted": {
+        "destination": "packages/material/src/generated/scrollbar/scrollbar.generated.ts",
+        "mode": "adopted",
+        "baseHash": "4fd06c0b11625281643722c6657f455dbd17c010dc60e97eeef696454501169e",
+        "productHash": "b41f11a67066304cf9f6e58a1238b589406b8d55783d9c6b6f2b2e630540d235",
+        "fingerprint": "399ce35e3a750059475acdf84db3974bd1ac4f96b3683f44e8273c5502f928a7",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-material-scrollbar.json"
+      },
+      "reason": "Retain exact generated body and historical base/fingerprint; structural import/destination relocation protected as adopted until current explicit recipe validation is connected."
+    },
+    {
+      "batchId": "w10-material-scrollbar",
+      "previous": {
+        "destination": "packages/material/src/scrollbar-theme.generated.ts",
+        "mode": "generated",
+        "baseHash": "f7c3bc1adbc5cee0e58b5599c9aff9c63a13e7d310bfae2161c3d0c2882b1494",
+        "productHash": "f7c3bc1adbc5cee0e58b5599c9aff9c63a13e7d310bfae2161c3d0c2882b1494",
+        "fingerprint": "399ce35e3a750059475acdf84db3974bd1ac4f96b3683f44e8273c5502f928a7",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-material-scrollbar.json"
+      },
+      "adopted": {
+        "destination": "packages/material/src/generated/scrollbar/scrollbar-theme.generated.ts",
+        "mode": "adopted",
+        "baseHash": "f7c3bc1adbc5cee0e58b5599c9aff9c63a13e7d310bfae2161c3d0c2882b1494",
+        "productHash": "3d974fa01cd052d406e10814bc6aab7471a8a3e5ab68fc1878c34ff6435621e9",
+        "fingerprint": "399ce35e3a750059475acdf84db3974bd1ac4f96b3683f44e8273c5502f928a7",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-material-scrollbar.json"
+      },
+      "reason": "Retain exact generated body and historical base/fingerprint; structural import/destination relocation protected as adopted until current explicit recipe validation is connected."
+    },
+    {
+      "batchId": "w10-cupertino-scroll-behavior",
+      "previous": {
+        "destination": "packages/cupertino/src/scroll-behavior.generated.ts",
+        "mode": "generated",
+        "baseHash": "fd6d997fab9f35474ee0fd040fb39aac5d7eb2a041a7461603ebf48daebd3220",
+        "productHash": "fd6d997fab9f35474ee0fd040fb39aac5d7eb2a041a7461603ebf48daebd3220",
+        "fingerprint": "d691bd2b7709f6a65146d9dedc6d2ba95c0d196cd901d4c5e9de67c658fb594b",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-cupertino-scroll-behavior.json"
+      },
+      "adopted": {
+        "destination": "packages/cupertino/src/generated/scroll/scroll-behavior.generated.ts",
+        "mode": "adopted",
+        "baseHash": "fd6d997fab9f35474ee0fd040fb39aac5d7eb2a041a7461603ebf48daebd3220",
+        "productHash": "ae12e0657fdd90c4be3f369315a0d970e4d82041e6e098c9313af781f1589505",
+        "fingerprint": "d691bd2b7709f6a65146d9dedc6d2ba95c0d196cd901d4c5e9de67c658fb594b",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-cupertino-scroll-behavior.json"
+      },
+      "reason": "Retain exact generated body and historical base/fingerprint; structural import/destination relocation protected as adopted until current explicit recipe validation is connected."
+    },
+    {
+      "batchId": "w10-material-scroll-behavior",
+      "previous": {
+        "destination": "packages/material/src/scroll-behavior.generated.ts",
+        "mode": "adopted",
+        "baseHash": "3defb4f4c1b4b63cfc1eec6d568d9e5ad992b971f340e05b3a06773c1ed0529e",
+        "productHash": "9834e91c9e20e0958f027f027b3850d02a1eb296a4f4a19a9ea7b507e9255510",
+        "fingerprint": "9d7192abeda613add4d5fd7bdd1e6a0819bf9e8373d23b17b046a0381d4c0141",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-material-scroll-behavior.json"
+      },
+      "adopted": {
+        "destination": "packages/material/src/generated/scroll/scroll-behavior.generated.ts",
+        "mode": "adopted",
+        "baseHash": "3defb4f4c1b4b63cfc1eec6d568d9e5ad992b971f340e05b3a06773c1ed0529e",
+        "productHash": "78fae099f4271929b34028c01d0a1784f873b13a816b26b3195528c0a9d26a0f",
+        "fingerprint": "9d7192abeda613add4d5fd7bdd1e6a0819bf9e8373d23b17b046a0381d4c0141",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w10-material-scroll-behavior.json"
+      },
+      "reason": "Retain exact generated body and historical base/fingerprint; structural import/destination relocation protected as adopted until current explicit recipe validation is connected."
+    },
+    {
+      "batchId": "w11-cupertino-palette",
+      "previous": {
+        "destination": "packages/cupertino/src/palette.generated.ts",
+        "mode": "generated",
+        "baseHash": "a72ac9aebeb7d1258742057e2c718f6b36ea7df93dccaf78dff708dfd9a3916f",
+        "productHash": "a72ac9aebeb7d1258742057e2c718f6b36ea7df93dccaf78dff708dfd9a3916f",
+        "fingerprint": "e5bf35325e47b3d82db9f39a30e47bc0004880b4451906bbc91664721e755c99",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w11-cupertino-palette.json"
+      },
+      "adopted": {
+        "destination": "packages/cupertino/src/generated/colors/palette.generated.ts",
+        "mode": "adopted",
+        "baseHash": "a72ac9aebeb7d1258742057e2c718f6b36ea7df93dccaf78dff708dfd9a3916f",
+        "productHash": "b0215bf7ae8832788e6f497f4c9c96ea20e49a8fc72cdc3980dc6f8722192c5d",
+        "fingerprint": "e5bf35325e47b3d82db9f39a30e47bc0004880b4451906bbc91664721e755c99",
+        "recipe": "tools/Nelyx.FrameworkToTypeScript/data/work8/recipes/w11-cupertino-palette.json"
+      },
+      "reason": "Retain exact generated body and historical base/fingerprint; structural import/destination relocation protected as adopted until current explicit recipe validation is connected."
+    }
+  ],
+  "activeOwnershipRecords": [
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w11-design-data-ownership.json"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w11-icon-data-ownership.json"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w11-cupertino-checkbox-api-ownership.json"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w11-checkbox-api-ownership.json"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w11-cupertino-list-api-ownership.json"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w11-list-tile-api-ownership.json"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w11-chip-api-ownership.json"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w11-toggle-theme-api-ownership.json"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w12-slider-field-ownership.json"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w12-cupertino-radio-data-ownership.json",
+      "previous": null,
+      "scope": "New verified radio constants owner; no prior output replaced"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w12-refresh-localizations-ownership.json",
+      "previous": null,
+      "role": "refresh-localizations",
+      "mode": "generated"
+    }
+  ],
+  "moved": [
+    {
+      "from": "packages/cupertino/src/checkbox-build.ts",
+      "to": "packages/cupertino/src/internal/checkbox/checkbox-build.ts",
+      "role": "internal",
+      "family": "checkbox",
+      "previousSha256": "35c5945d83d6f606970b2801deab91d844dea892f683cb50b72dd95ebd323535",
+      "current": {
+        "file": "packages/cupertino/src/internal/checkbox/checkbox-build.ts",
+        "sha256": "f9eb84f010bf1d05ce6a81cb07e6d8ae03154056d2c8f43727a37c51a2b43bc6"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/cupertino/src/checkbox-painter.ts",
+      "to": "packages/cupertino/src/internal/checkbox/checkbox-painter.ts",
+      "role": "internal",
+      "family": "checkbox",
+      "previousSha256": "f41cbc6936123d6b5795a591f768ffb0e4ef8f4356ba350f4cf12709d04b08a6",
+      "current": {
+        "file": "packages/cupertino/src/internal/checkbox/checkbox-painter.ts",
+        "sha256": "454cbf50c9872019a6607bc90e279b9829c2cfe4b766f97a4f5c54c4c8cc9f2c"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/cupertino/src/icons.ts",
+      "to": "packages/cupertino/src/generated/icons/icons.ts",
+      "role": "generated",
+      "family": "icons",
+      "previousSha256": "4bbfba115b0e82dd727bed455baeb5376593044ac8a102f854761ace5c411828",
+      "current": {
+        "file": "packages/cupertino/src/generated/icons/icons.ts",
+        "sha256": "4976446e20c278f330178d52d5c2414eadb4b15c11458665398049013b5c2176"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/cupertino/src/icon-assets.ts",
+      "to": "packages/cupertino/src/generated/icons/icon-assets.ts",
+      "role": "generated",
+      "family": "icons",
+      "previousSha256": "5aa53f4361ce6c172310be0c7a42058be43ee498a5a139b0014f00cecebf6bd5",
+      "current": {
+        "file": "packages/cupertino/src/generated/icons/icon-assets.ts",
+        "sha256": "45836aef15ae9371c95b893ee7d62ba6b8b6318f21876c51b8a42cb3737efa96"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/cupertino/src/selection-localizations-data.ts",
+      "to": "packages/cupertino/src/generated/localizations/selection-localizations-data.ts",
+      "role": "generated",
+      "family": "localizations",
+      "previousSha256": "cb1965b20a683d5d73a110d397bf8068bf17c6bf527c0cccb3094e5469b855fb",
+      "current": {
+        "file": "packages/cupertino/src/generated/localizations/selection-localizations-data.ts",
+        "sha256": "eed6a894f450ec4da49ab2ceba3e41d191f0dea82c0ee2cf14fd583dc806bc8f"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/cupertino/src/scrollbar.generated.ts",
+      "to": "packages/cupertino/src/generated/scrollbar/scrollbar.generated.ts",
+      "role": "generated",
+      "family": "scrollbar",
+      "previousSha256": "7c1f0daa3c08d94e91a41c2328baa50b8baaa7c5eab0a72e6a9621ecd343896a",
+      "current": {
+        "file": "packages/cupertino/src/generated/scrollbar/scrollbar.generated.ts",
+        "sha256": "7d175517a45f07d05f9efa7742e3f0b4c101453f1cdd3c5b84a25c1401eb5bb4"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/cupertino/src/scroll-behavior.generated.ts",
+      "to": "packages/cupertino/src/generated/scroll/scroll-behavior.generated.ts",
+      "role": "generated",
+      "family": "scroll",
+      "previousSha256": "fd6d997fab9f35474ee0fd040fb39aac5d7eb2a041a7461603ebf48daebd3220",
+      "current": {
+        "file": "packages/cupertino/src/generated/scroll/scroll-behavior.generated.ts",
+        "sha256": "ae12e0657fdd90c4be3f369315a0d970e4d82041e6e098c9313af781f1589505"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/checkbox-build.ts",
+      "to": "packages/material/src/internal/checkbox/checkbox-build.ts",
+      "role": "internal",
+      "family": "checkbox",
+      "previousSha256": "d48158104ba383e81d3f53f9e0d416afe92c3c512b2f122591c61cd40268eb46",
+      "current": {
+        "file": "packages/material/src/internal/checkbox/checkbox-build.ts",
+        "sha256": "86879b292c199957dce25be2131512727c7cdf9ed0652c27e1512afbc0fe110a"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/checkbox-painter.ts",
+      "to": "packages/material/src/internal/checkbox/checkbox-painter.ts",
+      "role": "internal",
+      "family": "checkbox",
+      "previousSha256": "42431b997683ccf1f37bad1cc2b9a70b1a98fab8e8c8ff2beb926844dfec6bda",
+      "current": {
+        "file": "packages/material/src/internal/checkbox/checkbox-painter.ts",
+        "sha256": "9d2e1c106381f09d3a72afe6fd920cc048a1325a5959f6a3478164700116a7f5"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/icons.ts",
+      "to": "packages/material/src/generated/icons/icons.ts",
+      "role": "generated",
+      "family": "icons",
+      "previousSha256": "e63417c68e2ced847179f466f84d3426927f2a79e932533040bfade35c8ddea9",
+      "current": {
+        "file": "packages/material/src/generated/icons/icons.ts",
+        "sha256": "e6d97b256f9d6b6e84d4f84292a60ba5d36caea6ad7bbdc1885dc88a4595b25d"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/icon-assets.ts",
+      "to": "packages/material/src/generated/icons/icon-assets.ts",
+      "role": "generated",
+      "family": "icons",
+      "previousSha256": "09691863770dff5915e73ca639b2f65afcc9a4da03e3da35b0beea9f6ec35c18",
+      "current": {
+        "file": "packages/material/src/generated/icons/icon-assets.ts",
+        "sha256": "1c92f86e154123e1ac018f9fb8b139333c0531aea038d3f362db97adc6603661"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/selection-localizations-data.ts",
+      "to": "packages/material/src/generated/localizations/selection-localizations-data.ts",
+      "role": "generated",
+      "family": "localizations",
+      "previousSha256": "568b9a12ecfff434ba6120ccf2a1806c1d4828f89ac4b9797a75588a6e6f6be8",
+      "current": {
+        "file": "packages/material/src/generated/localizations/selection-localizations-data.ts",
+        "sha256": "3295a53bfa307198b39c69c96509b57bd8ae4f0cee20254bd290b82f383a021a"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/scrollbar.generated.ts",
+      "to": "packages/material/src/generated/scrollbar/scrollbar.generated.ts",
+      "role": "generated",
+      "family": "scrollbar",
+      "previousSha256": "dff29e5ce8018c476439fa492fd1791156d4eb1f9ec482b789a102480762fd1e",
+      "current": {
+        "file": "packages/material/src/generated/scrollbar/scrollbar.generated.ts",
+        "sha256": "b41f11a67066304cf9f6e58a1238b589406b8d55783d9c6b6f2b2e630540d235"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/scroll-behavior.generated.ts",
+      "to": "packages/material/src/generated/scroll/scroll-behavior.generated.ts",
+      "role": "generated",
+      "family": "scroll",
+      "previousSha256": "9834e91c9e20e0958f027f027b3850d02a1eb296a4f4a19a9ea7b507e9255510",
+      "current": {
+        "file": "packages/material/src/generated/scroll/scroll-behavior.generated.ts",
+        "sha256": "78fae099f4271929b34028c01d0a1784f873b13a816b26b3195528c0a9d26a0f"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/cupertino/src/list-build.ts",
+      "to": "packages/cupertino/src/internal/list/list-build.ts",
+      "role": "internal",
+      "family": "list",
+      "previousSha256": "95c708f75e9d5a069887bf819329391b4653a9d2d47417c11b1302c752d77cce",
+      "current": {
+        "file": "packages/cupertino/src/internal/list/list-build.ts",
+        "sha256": "1ae6084d0f54e373085769ac3430ac9aa205fd9448298c6c59d40707b830dca7"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/cupertino/src/scrollbar-style-source-adapter.ts",
+      "to": "packages/cupertino/src/internal/scrollbar/scrollbar-style-source-adapter.ts",
+      "role": "internal",
+      "family": "scrollbar",
+      "previousSha256": "56136b044ae6c4d822a3db233ba82f3b800eea7d719f01f3017a5177ae59337b",
+      "current": {
+        "file": "packages/cupertino/src/internal/scrollbar/scrollbar-style-source-adapter.ts",
+        "sha256": "671832cd9cda71890f32658ca0dab7584fcde1dbac6de989789c18804dc351c9"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/cupertino/src/scrollbar-style-level-lookup.ts",
+      "to": "packages/cupertino/src/internal/scrollbar/scrollbar-style-level-lookup.ts",
+      "role": "internal",
+      "family": "scrollbar",
+      "previousSha256": "999367c6ded37ac285f751337ba37999475501f996a6aa2efd85f6d85a193fa6",
+      "current": {
+        "file": "packages/cupertino/src/internal/scrollbar/scrollbar-style-level-lookup.ts",
+        "sha256": "63444d6b9adcbed0a14f5a329d08add4bf9baf698ee1cccf477c57d225b3d775"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/cupertino/src/color-values.ts",
+      "to": "packages/cupertino/src/internal/colors/color-values.ts",
+      "role": "internal",
+      "family": "colors",
+      "previousSha256": "7d468df46ceb91b6204bef82f8079e1fbd147a2e1100b72f74a01618e50cbc3f",
+      "current": {
+        "file": "packages/cupertino/src/internal/colors/color-values.ts",
+        "sha256": "79a797d6d7efaedc791d0094f3ef557fce98d7f0b0dfd4aa5b89ceb5f008d4cd"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/cupertino/src/theme-brightness.ts",
+      "to": "packages/cupertino/src/internal/theme/theme-brightness.ts",
+      "role": "internal",
+      "family": "theme",
+      "previousSha256": "f516c6a2d9fb11de9200ccc5b8ad43238af94846b897a23ddb097a87109589ed",
+      "current": {
+        "file": "packages/cupertino/src/internal/theme/theme-brightness.ts",
+        "sha256": "1f947af422ef0db76d1d46f35d814a11e7e714199ecf382e15ffaf1fcf1b8d3b"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/cupertino/src/checkbox-defaults.generated.ts",
+      "to": "packages/cupertino/src/generated/checkbox/checkbox-defaults.generated.ts",
+      "role": "generated",
+      "family": "checkbox",
+      "previousSha256": "f17aba70e4b4c947058c70f23b7c2aa7e8aacce4739c3a0a536cdad4868a5a50",
+      "current": {
+        "file": "packages/cupertino/src/generated/checkbox/checkbox-defaults.generated.ts",
+        "sha256": "31446050fa946ade6ddc3df0327006dafd202b12a96b476131c507a4d17858bd"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/cupertino/src/dynamic-color.generated.ts",
+      "to": "packages/cupertino/src/generated/colors/dynamic-color.generated.ts",
+      "role": "generated",
+      "family": "colors",
+      "previousSha256": "9cdeeda0bd36a7898d17257fc190fd8869b54b00f29c98a3ed09f93ddd84e994",
+      "current": {
+        "file": "packages/cupertino/src/generated/colors/dynamic-color.generated.ts",
+        "sha256": "fa544eeae1c9cb790a3a9ee5ec59c4b4ed495d4427b8dbb3efb146319019de52"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/cupertino/src/palette.generated.ts",
+      "to": "packages/cupertino/src/generated/colors/palette.generated.ts",
+      "role": "generated",
+      "family": "colors",
+      "previousSha256": "a72ac9aebeb7d1258742057e2c718f6b36ea7df93dccaf78dff708dfd9a3916f",
+      "current": {
+        "file": "packages/cupertino/src/generated/colors/palette.generated.ts",
+        "sha256": "b0215bf7ae8832788e6f497f4c9c96ea20e49a8fc72cdc3980dc6f8722192c5d"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/cupertino/src/interface-level.generated.ts",
+      "to": "packages/cupertino/src/generated/theme/interface-level.generated.ts",
+      "role": "generated",
+      "family": "theme",
+      "previousSha256": "13a6d73b7db1410a201a318c779e341be4d06238c9179730896ea096b7d7756e",
+      "current": {
+        "file": "packages/cupertino/src/generated/theme/interface-level.generated.ts",
+        "sha256": "a29ff499e5dcaca47c3ffcd80e3e3b499cf1f38cc9cfb58b0d14459cfda8196b"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/cupertino/src/list-section-types.ts",
+      "to": "packages/cupertino/src/generated/list/list-section-types.ts",
+      "role": "generated",
+      "family": "list",
+      "previousSha256": "47945fe056f3ae99b3ddc6ae58718c6a0c02b9f63983154857e9a1b4db3a3033",
+      "current": {
+        "file": "packages/cupertino/src/generated/list/list-section-types.ts",
+        "sha256": "6d8a1f4022c71bdd2d17d1802e6a9f3a3398e82a7425c66b9fbd0af25cb55416"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/chip-defaults.ts",
+      "to": "packages/material/src/internal/chip/chip-defaults.ts",
+      "role": "internal",
+      "family": "chip",
+      "previousSha256": "c3b98ad543dcce8f4d0a99e29580585c7ea05af44b2a068a3c22498519bc6b60",
+      "current": {
+        "file": "packages/material/src/internal/chip/chip-defaults.ts",
+        "sha256": "16efaee487d12e629f2d95c939c6fb68b2b11ac48bb1bf86f2de6499627a3a31"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/chip-render.ts",
+      "to": "packages/material/src/internal/chip/chip-render.ts",
+      "role": "internal",
+      "family": "chip",
+      "previousSha256": "a6dc40a5eba43edfaf354abbf4524ce28d3191029e169464012c9f6a55b9c993",
+      "current": {
+        "file": "packages/material/src/internal/chip/chip-render.ts",
+        "sha256": "26794631f093e4c877f208750a653ba256480cb50e9829e6823b9888b5e811f8"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/raw-chip-state.ts",
+      "to": "packages/material/src/internal/chip/raw-chip-state.ts",
+      "role": "internal",
+      "family": "chip",
+      "previousSha256": "d50895ed4664e2b0a8f5a2e86f2bedfe6ed4ae0a1f6c2c2f07e7add2598fb696",
+      "current": {
+        "file": "packages/material/src/internal/chip/raw-chip-state.ts",
+        "sha256": "ec3e32808a54a2d4fe1270c039ed348d410f10f360a5ff2db0224a414d13d13b"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/chip-background.ts",
+      "to": "packages/material/src/internal/chip/chip-background.ts",
+      "role": "internal",
+      "family": "chip",
+      "previousSha256": "75d2b28cb37023042636ae18238e7d5c17349c7c290639e4677a1e2912683fb1",
+      "current": {
+        "file": "packages/material/src/internal/chip/chip-background.ts",
+        "sha256": "b4b3b9fbfd2acff68cdc89c8c1d803588a35ad45b8e1c2a0fafea1134e342ba1"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/list-tile-build.ts",
+      "to": "packages/material/src/internal/list/list-tile-build.ts",
+      "role": "internal",
+      "family": "list",
+      "previousSha256": "bef3141728954624e532ade0a6f388f1872854b6e1b35fd0ac66664669652237",
+      "current": {
+        "file": "packages/material/src/internal/list/list-tile-build.ts",
+        "sha256": "5e68b60189ceff7648c863bfefd0c04fa04f7c43a3d0f56727f5c36ba0e43749"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Current owned adaptation isolates the raw MediaQuery projection in ListTileSafeArea without changing safeArea/viewPadding/textScale/keyboard values. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/list-tile-render.ts",
+      "to": "packages/material/src/internal/list/list-tile-render.ts",
+      "role": "internal",
+      "family": "list",
+      "previousSha256": "e8fc373913216d77c5bab507facb9c31db187df6e713acee2edfe2e42d025cd6",
+      "current": {
+        "file": "packages/material/src/internal/list/list-tile-render.ts",
+        "sha256": "27bb778cde312969d92bceed9d827ed9446ceffe5f19983729f5643c83bec6fa"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/scrollbar-source-adapter.ts",
+      "to": "packages/material/src/internal/scrollbar/scrollbar-source-adapter.ts",
+      "role": "internal",
+      "family": "scrollbar",
+      "previousSha256": "2694384616b181276deec4780541a56959ae92c977483bdd27cfe58b407f8fc4",
+      "current": {
+        "file": "packages/material/src/internal/scrollbar/scrollbar-source-adapter.ts",
+        "sha256": "77345d17f9649c0f313943ac365f708db5c3a2a5e76ec6f9343894d9806ed92c"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/scrollbar-theme-diagnostic-source-adapter.ts",
+      "to": "packages/material/src/internal/scrollbar/scrollbar-theme-diagnostic-source-adapter.ts",
+      "role": "internal",
+      "family": "scrollbar",
+      "previousSha256": "abd5b742ff9355c2f8c7beea9129aaf386ea35659b24045d5d381c77aa8304c5",
+      "current": {
+        "file": "packages/material/src/internal/scrollbar/scrollbar-theme-diagnostic-source-adapter.ts",
+        "sha256": "146d00786754ddff68f7c26453174817ca65c843a140a0aa7bd3445eee180a3b"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/scrollbar-theme-lookup.ts",
+      "to": "packages/material/src/internal/scrollbar/scrollbar-theme-lookup.ts",
+      "role": "internal",
+      "family": "scrollbar",
+      "previousSha256": "f56f7914ecde4a1716449331cff1b6627057003417d7ac8b15cf6080d71d6024",
+      "current": {
+        "file": "packages/material/src/internal/scrollbar/scrollbar-theme-lookup.ts",
+        "sha256": "373824875b18ff8a33f741cbdb89b9e196c97f508b5e37794e54374c567a26d9"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/slider-defaults.ts",
+      "to": "packages/material/src/internal/slider/slider-defaults.ts",
+      "role": "internal",
+      "family": "slider",
+      "previousSha256": "54b6d4846112de811434e264f6496c1baef1503e033f4e25b681b1d6cd5b7229",
+      "current": {
+        "file": "packages/material/src/internal/slider/slider-defaults.ts",
+        "sha256": "3575a6af29702c94adb889909ac7377be4c8208db30b484ba572ec44e5fddc3b"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/slider-shape-defaults.ts",
+      "to": "packages/material/src/internal/slider/slider-shape-defaults.ts",
+      "role": "internal",
+      "family": "slider",
+      "previousSha256": "56e601f35a666c967757f40d810fdb99043073c9a87f6d53e5587df82f8c7eb1",
+      "current": {
+        "file": "packages/material/src/internal/slider/slider-shape-defaults.ts",
+        "sha256": "34cdc8d5262870ed95bf779bee12dae3472d42a9914025eb3e7c299b1a726b96"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/slider-shapes-source-adapter.ts",
+      "to": "packages/material/src/internal/slider/slider-shapes-source-adapter.ts",
+      "role": "internal",
+      "family": "slider",
+      "previousSha256": "9120f85e3e3acffe1b2193075c3f73e828769d025c620bbf66f7144a39ac0f62",
+      "current": {
+        "file": "packages/material/src/internal/slider/slider-shapes-source-adapter.ts",
+        "sha256": "2bf578058b26df8f571825c81c5a1f2b39f40779254fccdc10624adda5923e14"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/slider-values-source-adapter.ts",
+      "to": "packages/material/src/internal/slider/slider-values-source-adapter.ts",
+      "role": "internal",
+      "family": "slider",
+      "previousSha256": "ada560bd4c839af5c06b964137b17888908f75bc10eb8e0958b91f583d2f00bc",
+      "current": {
+        "file": "packages/material/src/internal/slider/slider-values-source-adapter.ts",
+        "sha256": "27feb007206ff535f1ffd34fedeb5eea0db315988d1e6ec23bc4af1650a5882f"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/range-slider-defaults.ts",
+      "to": "packages/material/src/internal/slider/range-slider-defaults.ts",
+      "role": "internal",
+      "family": "slider",
+      "previousSha256": "b593eaa6874a33e9e410b2a511a9f9efb9b35cf757964ec83dcdd0366305afa3",
+      "current": {
+        "file": "packages/material/src/internal/slider/range-slider-defaults.ts",
+        "sha256": "f0f99dcef476f18ff9c5ee057c8d5fef9788f671a8330e7699dd0c5f5e18b286"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/toggle-defaults.ts",
+      "to": "packages/material/src/internal/toggle/toggle-defaults.ts",
+      "role": "internal",
+      "family": "toggle",
+      "previousSha256": "83852f483ee9b7b7771efd5a21564016bb9e567ced91a467c3e39874d73cc279",
+      "current": {
+        "file": "packages/material/src/internal/toggle/toggle-defaults.ts",
+        "sha256": "56c758e95552499364c44ffa899de4abb8ed33913dd42a5f38735265e1e6061c"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/toggle-theme-values.ts",
+      "to": "packages/material/src/internal/toggle/toggle-theme-values.ts",
+      "role": "internal",
+      "family": "toggle",
+      "previousSha256": "2623fbe1693ec44000d693f25a47c1e86b917471da95e151ce3b80e11bd02b7b",
+      "current": {
+        "file": "packages/material/src/internal/toggle/toggle-theme-values.ts",
+        "sha256": "af697c3220c1b6fd0023b32fe41c70985558a5eacd8fec213062d413b5490d3f"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/material-ink-owner.ts",
+      "to": "packages/material/src/internal/material/material-ink-owner.ts",
+      "role": "internal",
+      "family": "material",
+      "previousSha256": "26f0a55728b4514e5871da18dd207c50f3c9b3d1662a9d4137c96be046fdcee2",
+      "current": {
+        "file": "packages/material/src/internal/material/material-ink-owner.ts",
+        "sha256": "b6ea10e69ab81d23e2505c70b1aa7a1145249fb130acf35bf30d86c0be1fc722"
+      },
+      "bodyPolicy": "Relative module specifiers relocated and handwritten TS blocks formatted; numeric annotation multiset preserved. W17: canonical ink paint invalidation retains unchanged semantics, with conservative custom-hook fallback. Runtime/AST checks are separate."
+    },
+    {
+      "from": "packages/material/src/chip-wrapper.generated.ts",
+      "to": "packages/material/src/generated/chip/chip-wrapper.generated.ts",
+      "role": "generated",
+      "family": "chip",
+      "previousSha256": "d9d144aa91bd371eb1ef6dbe4c20800617cf7209383325fe0ad4a7f41faa6dbb",
+      "current": {
+        "file": "packages/material/src/generated/chip/chip-wrapper.generated.ts",
+        "sha256": "426824b69b19aa69a6236b6477fda1ffeeef33f0907cecbcc1164abba090df4b"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/colors.generated.ts",
+      "to": "packages/material/src/generated/colors/colors.generated.ts",
+      "role": "generated",
+      "family": "colors",
+      "previousSha256": "5eccc38ca032dfb8aaee60af7ff3fdcd6b4d94539df78dc2b5bc1eff8286fb4e",
+      "current": {
+        "file": "packages/material/src/generated/colors/colors.generated.ts",
+        "sha256": "c5a17e521d37d58cc46cc15d48685a1a670cf012a12e6249f4eac974dc936d41"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/typography-data.ts",
+      "to": "packages/material/src/generated/theme/typography-data.ts",
+      "role": "generated",
+      "family": "theme",
+      "previousSha256": "f02d3f9ba33d5e15774864efc7cfeb23ed583776eaa4d577cd76a0794aadd396",
+      "current": {
+        "file": "packages/material/src/generated/theme/typography-data.ts",
+        "sha256": "bfa3a385718888a2a6704cb8efcf7a00e45495895d2fc5aff155dccbd0bdd84f"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/color-scheme-data.ts",
+      "to": "packages/material/src/generated/theme/color-scheme-data.ts",
+      "role": "generated",
+      "family": "theme",
+      "previousSha256": "c6a43c5d8847aa46da2b83f73357e4851d12987cf72bc7523912396a8bd97c65",
+      "current": {
+        "file": "packages/material/src/generated/theme/color-scheme-data.ts",
+        "sha256": "70cbb71cb4fe32b01d4a895e67bb986df054d1b7cb4bb4839ab79fce791722fb"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/toggle-theme-data.generated.ts",
+      "to": "packages/material/src/generated/theme/toggle-theme-data.generated.ts",
+      "role": "generated",
+      "family": "theme",
+      "previousSha256": "0d734b97b65b760c9f84948823678f304eaa21d0b3d047cf86dd9b571e06f58e",
+      "current": {
+        "file": "packages/material/src/generated/theme/toggle-theme-data.generated.ts",
+        "sha256": "de582973c02ca7ca63c50f2c8566bfaa8cf6acf2a1bc598bef955eeba462b859"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/material-values.generated.ts",
+      "to": "packages/material/src/generated/material/material-values.generated.ts",
+      "role": "generated",
+      "family": "material",
+      "previousSha256": "6f3e64ed07d2e01af8b2bca7620beee13b62bce8e2dd4fb178d2b3b7c0d598ed",
+      "current": {
+        "file": "packages/material/src/generated/material/material-values.generated.ts",
+        "sha256": "7b4b4d4b615fdcfd25944877d9f560da33a43df24159d0264a09d554956cd608"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/list-tile-types.ts",
+      "to": "packages/material/src/generated/list/list-tile-types.ts",
+      "role": "generated",
+      "family": "list",
+      "previousSha256": "3d6af26ab346c78b1441ac016547ab0ef3a163105b68ea92a97351228ae7a27e",
+      "current": {
+        "file": "packages/material/src/generated/list/list-tile-types.ts",
+        "sha256": "f17360b58415c712b548a2689984d064561daf9db53916117cebc33fcb7c83ac"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/scrollbar-theme.generated.ts",
+      "to": "packages/material/src/generated/scrollbar/scrollbar-theme.generated.ts",
+      "role": "generated",
+      "family": "scrollbar",
+      "previousSha256": "f7c3bc1adbc5cee0e58b5599c9aff9c63a13e7d310bfae2161c3d0c2882b1494",
+      "current": {
+        "file": "packages/material/src/generated/scrollbar/scrollbar-theme.generated.ts",
+        "sha256": "3d974fa01cd052d406e10814bc6aab7471a8a3e5ab68fc1878c34ff6435621e9"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/slider-theme-fields.generated.ts",
+      "to": "packages/material/src/generated/slider/slider-theme-fields.generated.ts",
+      "role": "generated",
+      "family": "slider",
+      "previousSha256": "b711937fcd852d0c178fbf753e8d9c5142666f8904ad12c832b3e87db0d9884d",
+      "current": {
+        "file": "packages/material/src/generated/slider/slider-theme-fields.generated.ts",
+        "sha256": "5ffaa60322b5aee955b343b8d8de19367da19856f677155588394511ce52f2e4"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/slider-theme-values.generated.ts",
+      "to": "packages/material/src/generated/slider/slider-theme-values.generated.ts",
+      "role": "generated",
+      "family": "slider",
+      "previousSha256": "6750f1bcdd871b998d8cd0f7ed8701ded41ea9bc5ad10ec0dd5bccca637d482e",
+      "current": {
+        "file": "packages/material/src/generated/slider/slider-theme-values.generated.ts",
+        "sha256": "419a24f55d79c0c11e58d5ab5bebc44d4de9457cc4922408253f586f3c469d0b"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/slider-values.generated.ts",
+      "to": "packages/material/src/generated/slider/slider-values.generated.ts",
+      "role": "generated",
+      "family": "slider",
+      "previousSha256": "758afec1b84ea68cdac086d26819c0d7f32cde1799cd034d7a6b4c49f8251bd2",
+      "current": {
+        "file": "packages/material/src/generated/slider/slider-values.generated.ts",
+        "sha256": "a9e86c0877e6530555719d269b3d706fd1d7a37d76ec72a10598ee7e9ff68341"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/slider-parts.generated.ts",
+      "to": "packages/material/src/generated/slider/slider-parts.generated.ts",
+      "role": "generated",
+      "family": "slider",
+      "previousSha256": "02021c03e097c2efb37ef78cb4ea0cf925cc6115767438b0523f449ad301d743",
+      "current": {
+        "file": "packages/material/src/generated/slider/slider-parts.generated.ts",
+        "sha256": "27ee8523c443a272eb57a6b73c315aea6538b82a1b80460088fe17e1578dfb25"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/slider-value-indicator-shape.generated.ts",
+      "to": "packages/material/src/generated/slider/slider-value-indicator-shape.generated.ts",
+      "role": "generated",
+      "family": "slider",
+      "previousSha256": "7f89f6ba081c785542477a86612a3f5b6cfbfe17fa0b8507047a1e4dadb77ad1",
+      "current": {
+        "file": "packages/material/src/generated/slider/slider-value-indicator-shape.generated.ts",
+        "sha256": "544acc5dbacdbd0be45c890dbc15e48f7ca62f1f7db4124596a63febb2b220ee"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/range-slider-parts.generated.ts",
+      "to": "packages/material/src/generated/slider/range-slider-parts.generated.ts",
+      "role": "generated",
+      "family": "slider",
+      "previousSha256": "a702a216761c1cfc3423dfbe6c369ae85b4aa3764e6ed491aab87b7dc11449e7",
+      "current": {
+        "file": "packages/material/src/generated/slider/range-slider-parts.generated.ts",
+        "sha256": "2e79184588b441cbc0d85e9107d217000d9a3fd3ae1afd94d413ffeb1fdbe6b9"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    },
+    {
+      "from": "packages/material/src/range-slider-parts-values.generated.ts",
+      "to": "packages/material/src/generated/slider/range-slider-parts-values.generated.ts",
+      "role": "generated",
+      "family": "slider",
+      "previousSha256": "08959dda30d35d838cdabb1b78ed642034f394fcdde2950f23d416a1557ee432",
+      "current": {
+        "file": "packages/material/src/generated/slider/range-slider-parts-values.generated.ts",
+        "sha256": "2efad7a394d3b17708eb6957e05fb355b0e418be2ea75d49dba0f6b1ade9d26b"
+      },
+      "bodyPolicy": "Only relative import/export/type-import/dynamic-literal module specifiers change; all other source bytes and numeric annotations retained"
+    }
+  ],
+  "sourceNotices": [
+    {
+      "file": "packages/cupertino/licenses/design-foundation-sources.json",
+      "sha256": "f20e5d1e6dda702059c79e144741596340516fb08f393e218301e50d8d7b782f"
+    },
+    {
+      "file": "packages/material/licenses/design-foundation-sources.json",
+      "sha256": "53b5c1290034a2f09bd282500420a15d5502b852bb440d8a5867ff1de5e65856"
+    },
+    {
+      "file": "packages/material/licenses/radio-sources.json",
+      "sha256": "0cab2333da3d54e3bcd3cc47e001ac6a3c965d845ca26a0a3384c7c31386ed75"
+    },
+    {
+      "file": "packages/cupertino/licenses/radio-sources.json",
+      "sha256": "5c48a30cacc67c63a7157913100003a06f65a100ac63cad8bd9f91a8684663ca"
+    },
+    {
+      "file": "Nelyx/licenses/radio-localizations-sources.json",
+      "sha256": "38672551a60ec9d33c88b562a9be63f44b895abd9c9b1cfe9149f75f73e315a6"
+    },
+    {
+      "file": "packages/cupertino/licenses/cupertino-switch-sources.json",
+      "sha256": "27594507743fcd80751865ccd06e62eaad2343de99533729e54f39a909c64799"
+    },
+    {
+      "file": "packages/material/licenses/theme-values-sources.json",
+      "sha256": "ae15f7188821e04cf899c67de5f03153eb34b6e5b73fa01a24f465b5dba2260d"
+    },
+    {
+      "file": "packages/material/licenses/input-theme-sources.json",
+      "sha256": "eaa2b410b3989a40946e29697801ad6f90ae8c9e98217648c138f9ff7c0cf8fe"
+    },
+    {
+      "file": "packages/material/licenses/component-themes-sources.json",
+      "sha256": "5be77a0ea62251833b727e82b38d2d09750dab9c399017617395777de2e3ffd0"
+    },
+    {
+      "file": "Nelyx/licenses/route-primitives-sources.json",
+      "sha256": "ba5ff09966b890d3a4755ca9d70ef0e26a71e881e413473ce257a0f335ddde76"
+    },
+    {
+      "file": "packages/material/licenses/fade-forwards-sources.json",
+      "sha256": "cda5d3a171a741a0ad76d1d81a6c30a3a639d15153fc7bf3283b4835856652fd"
+    },
+    {
+      "file": "packages/cupertino/licenses/route-transitions-sources.json",
+      "sha256": "81ea6b5ba9dd6070b3c1934f0a6536862b3de2c41020bc7749bdfa998f1caefb"
+    },
+    {
+      "file": "packages/cupertino/licenses/cupertino-routes-sources.json",
+      "sha256": "0482512e15010cfab9290da09d23d185aa8c35e3dcbfdd2ad88f434f7d30e4b0"
+    },
+    {
+      "file": "packages/material/licenses/zoom-transitions-sources.json",
+      "sha256": "a6cc54485ad49e20371d5647d5a77e6f265bdef2b60d93f4f34f619bb7312bc0"
+    },
+    {
+      "file": "packages/material/licenses/predictive-back-sources.json",
+      "sha256": "d3a264ec04553c6bbaaa120230422b4f5af40d838ae9f3e54862bbbabedb45c1"
+    },
+    {
+      "file": "packages/material/licenses/full-theme-sources.json",
+      "sha256": "fbde681735928543508864f9f09a443b71abc6e501bf81ae840be9ee02c1e488"
+    },
+    {
+      "file": "Nelyx/sdk/licenses/system-color-sources.json",
+      "sha256": "4ce229296365a1ae465271024cf610486d7e65a0c2e6f6291517173c51223242"
+    },
+    {
+      "file": "packages/material/licenses/theme-factory-sources.json",
+      "sha256": "b97589d629720598662a3b70ce1cba69a694ed366e28cf1267ff3dd01b5cd331"
+    },
+    {
+      "file": "packages/material/licenses/theme-widget-sources.json",
+      "sha256": "b2f8ded630effbca87a591c492119463645ef015db8150415d18bd2c9fbc6d60"
+    },
+    {
+      "file": "packages/cupertino/licenses/theme-widget-sources.json",
+      "sha256": "b2f8ded630effbca87a591c492119463645ef015db8150415d18bd2c9fbc6d60"
+    },
+    {
+      "file": "packages/material/licenses/refresh-indicator-sources.json",
+      "sha256": "69c7e82185a6775c3a8ba54872c166a42ba13e20d5180ae00e4dffd5efcadefa"
+    },
+    {
+      "file": "Nelyx/licenses/safe-area-sources.json",
+      "sha256": "0eee39b307d802e102ad51e8aae81641abd46da46dd30d00951042efbe9688a2"
+    },
+    {
+      "file": "packages/material/licenses/card-sources.json",
+      "sha256": "99633023364345bb0ce3739847be8c05ce89721c4fd2b76bb90eb615c3e90915"
+    },
+    {
+      "file": "packages/material/licenses/badge-avatar-sources.json",
+      "sha256": "17110761049d9492912e0d573d0189ed777bb533b43f83e50e4cca33c1ab25e7"
+    },
+    {
+      "file": "Nelyx/licenses/overflow-bar-sources.json",
+      "sha256": "b65e86ff7d99124e6e95b44c94b2f1e8f61d1968a961b6e5510fef119fc9ec73"
+    },
+    {
+      "file": "packages/cupertino/licenses/form-widget-sources.json",
+      "sha256": "e09d732fa79f9b3c3d03def3e5025a572504f75a45ddf7e3cb564b145c0e4526"
+    },
+    {
+      "file": "packages/cupertino/licenses/text-input-sources.json",
+      "sha256": "35aec574e5f97e7ef8f41e169aab78668c4466514a8d9b46f386c0cd66880272"
+    },
+    {
+      "file": "packages/material/licenses/input-widget-sources.json",
+      "sha256": "c2b0d31d2553a9e471c12f0c30544ae5ea2a5ce050ad917a028130106ea88f01"
+    },
+    {
+      "file": "Nelyx/licenses/support-origins.json",
+      "sha256": "b02ce20ef573a4dd3de983f3e20f7315fc70d0ad72db63e242a5eb1a8961fe40"
+    }
+  ],
+  "canonicalFacades": [
+    "packages/material/src/colors.ts",
+    "packages/material/src/icons.ts",
+    "packages/material/src/icon-assets.ts",
+    "packages/cupertino/src/icons.ts",
+    "packages/cupertino/src/icon-assets.ts"
+  ],
+  "retiredPaths": [
+    "packages/cupertino/src/checkbox-build.ts",
+    "packages/cupertino/src/checkbox-painter.ts",
+    "packages/cupertino/src/selection-localizations-data.ts",
+    "packages/cupertino/src/scrollbar.generated.ts",
+    "packages/cupertino/src/scroll-behavior.generated.ts",
+    "packages/material/src/checkbox-build.ts",
+    "packages/material/src/checkbox-painter.ts",
+    "packages/material/src/selection-localizations-data.ts",
+    "packages/material/src/scrollbar.generated.ts",
+    "packages/material/src/scroll-behavior.generated.ts",
+    "packages/cupertino/src/list-build.ts",
+    "packages/cupertino/src/scrollbar-style-source-adapter.ts",
+    "packages/cupertino/src/scrollbar-style-level-lookup.ts",
+    "packages/cupertino/src/color-values.ts",
+    "packages/cupertino/src/theme-brightness.ts",
+    "packages/cupertino/src/checkbox-defaults.generated.ts",
+    "packages/cupertino/src/dynamic-color.generated.ts",
+    "packages/cupertino/src/palette.generated.ts",
+    "packages/cupertino/src/interface-level.generated.ts",
+    "packages/cupertino/src/list-section-types.ts",
+    "packages/material/src/chip-defaults.ts",
+    "packages/material/src/chip-render.ts",
+    "packages/material/src/raw-chip-state.ts",
+    "packages/material/src/chip-background.ts",
+    "packages/material/src/list-tile-build.ts",
+    "packages/material/src/list-tile-render.ts",
+    "packages/material/src/scrollbar-source-adapter.ts",
+    "packages/material/src/scrollbar-theme-diagnostic-source-adapter.ts",
+    "packages/material/src/scrollbar-theme-lookup.ts",
+    "packages/material/src/slider-defaults.ts",
+    "packages/material/src/slider-shape-defaults.ts",
+    "packages/material/src/slider-shapes-source-adapter.ts",
+    "packages/material/src/slider-values-source-adapter.ts",
+    "packages/material/src/range-slider-defaults.ts",
+    "packages/material/src/toggle-defaults.ts",
+    "packages/material/src/toggle-theme-values.ts",
+    "packages/material/src/material-ink-owner.ts",
+    "packages/material/src/chip-wrapper.generated.ts",
+    "packages/material/src/colors.generated.ts",
+    "packages/material/src/typography-data.ts",
+    "packages/material/src/color-scheme-data.ts",
+    "packages/material/src/toggle-theme-data.generated.ts",
+    "packages/material/src/material-values.generated.ts",
+    "packages/material/src/list-tile-types.ts",
+    "packages/material/src/scrollbar-theme.generated.ts",
+    "packages/material/src/slider-theme-fields.generated.ts",
+    "packages/material/src/slider-theme-values.generated.ts",
+    "packages/material/src/slider-values.generated.ts",
+    "packages/material/src/slider-parts.generated.ts",
+    "packages/material/src/slider-value-indicator-shape.generated.ts",
+    "packages/material/src/range-slider-parts.generated.ts",
+    "packages/material/src/range-slider-parts-values.generated.ts"
+  ],
+  "productValidation": "Current two-package build, workspace/sample type checks, Root/RN Babel/import-order/layout tests and independent archives; native and complete source parity not inferred",
+  "nativeOrPhysicalTestsRerun": false,
+  "generatorSources": [
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/generate-cupertino-checkbox-api.mjs",
+      "sha256": "ef4253994b9f9955c13fcfef0018a28ca3549b63a23fae448b4d3113b3738ba7"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/generate-cupertino-list-api.mjs",
+      "sha256": "b55b7a8ac10ffeb61f2d0617758c77d3a4e9d5205801c4a019496c7298573783"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/generate-list-tile-api.mjs",
+      "sha256": "6dff36658c61d5275be8435076167b4cf751625beb9617cafdf9e834f5ab2663"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/generate-checkbox-api.mjs",
+      "sha256": "3dd119169b2f7c3c8e0158f9f4aed49e826fb3f3674602627b25798fd7ce1b78"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/generate-toggle-theme-api.mjs",
+      "sha256": "c8b193328dd470784c7e8028f6791e0b2acfe92c6b2204e24ff925a18fc15c63"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/generate-chip-api.mjs",
+      "sha256": "dcda7d8174ac884682d691358d13bd72340dab08101070062fc7b14ef88bb03f"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/generate-design-data.mjs",
+      "sha256": "029f18b3be8c11300b726fcfb587cdda84e32693e0fb1a874a15399e46cb9116"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/generate-icon-data.mjs",
+      "sha256": "2d866b5cabd4928a74be393509d3a63ba7282eaf043137597345424eaae5fa56"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/generate-slider-theme-fields.mjs",
+      "sha256": "abed8ef6502aafbca22e6e9352d8c3fb4de1b9098138447433ad6a0705f66808"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/generate-cupertino-radio-data.mjs",
+      "sha256": "741ec44db94fbb4710e4b65e2b0f0e7063c614b9e874d48ee1f91b94ead813bd"
+    },
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/generate-refresh-localizations.mjs",
+      "sha256": "715d333d8a5015f6c8a68d4f0957079970ee3b02c0576916caac7d53b8567657"
+    }
+  ],
+  "formattedInternal": [
+    "packages/cupertino/src/internal/checkbox/checkbox-build.ts",
+    "packages/cupertino/src/internal/checkbox/checkbox-painter.ts",
+    "packages/material/src/internal/checkbox/checkbox-build.ts",
+    "packages/material/src/internal/checkbox/checkbox-painter.ts",
+    "packages/cupertino/src/internal/list/list-build.ts",
+    "packages/cupertino/src/internal/scrollbar/scrollbar-style-source-adapter.ts",
+    "packages/cupertino/src/internal/scrollbar/scrollbar-style-level-lookup.ts",
+    "packages/cupertino/src/internal/colors/color-values.ts",
+    "packages/cupertino/src/internal/theme/theme-brightness.ts",
+    "packages/material/src/internal/chip/chip-defaults.ts",
+    "packages/material/src/internal/chip/chip-render.ts",
+    "packages/material/src/internal/chip/raw-chip-state.ts",
+    "packages/material/src/internal/chip/chip-background.ts",
+    "packages/material/src/internal/list/list-tile-build.ts",
+    "packages/material/src/internal/list/list-tile-render.ts",
+    "packages/material/src/internal/scrollbar/scrollbar-source-adapter.ts",
+    "packages/material/src/internal/scrollbar/scrollbar-theme-diagnostic-source-adapter.ts",
+    "packages/material/src/internal/scrollbar/scrollbar-theme-lookup.ts",
+    "packages/material/src/internal/slider/slider-defaults.ts",
+    "packages/material/src/internal/slider/slider-shape-defaults.ts",
+    "packages/material/src/internal/slider/slider-shapes-source-adapter.ts",
+    "packages/material/src/internal/slider/slider-values-source-adapter.ts",
+    "packages/material/src/internal/slider/range-slider-defaults.ts",
+    "packages/material/src/internal/toggle/toggle-defaults.ts",
+    "packages/material/src/internal/toggle/toggle-theme-values.ts",
+    "packages/material/src/internal/material/material-ink-owner.ts"
+  ],
+  "adoptedBridgeCorrections": [
+    {
+      "file": "packages/cupertino/src/generated/theme/interface-level.generated.ts",
+      "sha256": "89a88548d0d6f73a0bb1baa0c1a07d5a823e63bc601b45180023a28b826d73db",
+      "difference": "Pass the same canonical inherited class token into the Core-typed lookup helper, removing the reverse class dependency; actual nearest/update/missing behavior verified on Root"
+    },
+    {
+      "file": "packages/material/src/generated/scrollbar/scrollbar-theme.generated.ts",
+      "sha256": "dd6d310eb676e328339920eeea342793e4391d6c7561a822c19b7c8f62db4de4",
+      "difference": "Pass the same canonical inherited class token into the Core-typed lookup helper, removing the reverse class dependency; actual nearest/update/missing behavior verified on Root"
+    }
+  ],
+  "formattedHandwritten": {
+    "changed": [
+      "packages/material/src/divider.ts",
+      "packages/material/src/elevation-overlay.ts",
+      "packages/material/src/feedback.ts",
+      "packages/material/src/icon-assets.ts",
+      "packages/material/src/icon-button-theme.ts",
+      "packages/material/src/icons.ts",
+      "packages/material/src/ink-decoration.ts",
+      "packages/material/src/ink-effects.ts",
+      "packages/material/src/ink-feature.ts",
+      "packages/material/src/ink-highlight.ts",
+      "packages/material/src/ink-ripple.ts",
+      "packages/material/src/ink-sparkle.ts",
+      "packages/material/src/ink-splash.ts",
+      "packages/material/src/ink-well.ts",
+      "packages/material/src/list-tile-theme.ts",
+      "packages/material/src/magnifier.ts",
+      "packages/material/src/material-color.ts",
+      "packages/material/src/material-localizations.ts",
+      "packages/material/src/material.ts",
+      "packages/material/src/no-splash.ts",
+      "packages/material/src/progress-indicator-theme.ts",
+      "packages/material/src/progress-indicator.ts",
+      "packages/material/src/range-slider-values.ts",
+      "packages/material/src/range-slider.ts",
+      "packages/material/src/scroll-behavior.ts",
+      "packages/material/src/scrollbar-theme.ts",
+      "packages/material/src/scrollbar.ts",
+      "packages/material/src/selection-area.ts",
+      "packages/material/src/slider-shapes.ts",
+      "packages/material/src/slider-theme.ts",
+      "packages/material/src/slider.ts",
+      "packages/material/src/text-selection-theme.ts",
+      "packages/material/src/text-selection-toolbar-text-button.ts",
+      "packages/material/src/text-selection-toolbar.ts",
+      "packages/material/src/text-selection.ts",
+      "packages/material/src/text-theme.ts",
+      "packages/material/src/tooltip-theme.ts",
+      "packages/material/src/tooltip-visibility.ts",
+      "packages/material/src/tooltip.ts",
+      "packages/cupertino/src/activity-indicator.ts",
+      "packages/cupertino/src/adaptive-text-selection-toolbar.ts",
+      "packages/cupertino/src/app.ts",
+      "packages/cupertino/src/button.ts",
+      "packages/cupertino/src/colors.ts",
+      "packages/cupertino/src/cupertino-localizations.ts",
+      "packages/cupertino/src/desktop-text-selection-toolbar.ts",
+      "packages/cupertino/src/icon-assets.ts",
+      "packages/cupertino/src/icon-theme-data.ts",
+      "packages/cupertino/src/icons.ts",
+      "packages/cupertino/src/interface-level.ts",
+      "packages/cupertino/src/magnifier.ts",
+      "packages/cupertino/src/scroll-behavior.ts",
+      "packages/cupertino/src/scrollbar.ts",
+      "packages/cupertino/src/slider.ts",
+      "packages/cupertino/src/text-selection-toolbar-button.ts",
+      "packages/cupertino/src/text-selection-toolbar.ts",
+      "packages/cupertino/src/text-selection.ts",
+      "packages/cupertino/src/text-theme.ts",
+      "packages/cupertino/src/theme-data.ts",
+      "packages/cupertino/src/theme.ts",
+      "packages/cupertino/src/thumb-painter.ts"
+    ],
+    "whitespaceOnly": [
+      "packages/material/src/divider.ts",
+      "packages/material/src/material.ts"
+    ],
+    "managedOutputsExcluded": 26,
+    "scope": "Two design packages only; generated/managed output bytes excluded; exact numeric annotation multiset retained; whitespace-only fallback where the compiler printer drops inline comments"
+  },
+  "generatorInfrastructure": [
+    {
+      "file": "tools/Nelyx.FrameworkToTypeScript/product-module-layout.mjs",
+      "sha256": "571e8784b69320c5316f7130953301b402379a742301077d1c6be8fc8243ebb0"
+    }
+  ],
+  "adoptedSplits": [
+    {
+      "parentBatch": "w10-material-scrollbar",
+      "originalBaseHash": "f7c3bc1adbc5cee0e58b5599c9aff9c63a13e7d310bfae2161c3d0c2882b1494",
+      "originalFingerprint": "399ce35e3a750059475acdf84db3974bd1ac4f96b3683f44e8273c5502f928a7",
+      "outputs": [
+        {
+          "file": "packages/material/src/generated/scrollbar/scrollbar-theme.generated.ts",
+          "sha256": "3d974fa01cd052d406e10814bc6aab7471a8a3e5ab68fc1878c34ff6435621e9"
+        },
+        {
+          "file": "packages/material/src/generated/scrollbar/scrollbar-theme-data.generated.ts",
+          "sha256": "822fbc0d5408624ff1d5285f7cd956cc5534902e907fbeb9d0684c965e3319ee"
+        }
+      ],
+      "scope": "One original value/ambient source library split into separate adopted owners; value body and all numeric annotations retained"
+    },
+    {
+      "scope": "Source-provenance selected Material factory policy values and wrapper witnesses; existing Core const runtime retained.",
+      "outputs": [
+        {
+          "file": "packages/material/src/internal/theme/factory-defaults.ts",
+          "sha256": "53f65e2b72d9863869cfceafe8c5ee524f9abeeffe85c6b847056fd16592cca8"
+        },
+        {
+          "file": "packages/material/src/internal/theme/default-color-schemes.ts",
+          "sha256": "8664d4f7986c95c4e85bb85e16de11870b404f492dada96efaad0ef29696bb2f"
+        },
+        {
+          "file": "packages/material/src/internal/theme/theme-value-wrappers.ts",
+          "sha256": "1f755dbb62fea555c03e782dcba8e487bd42bd7d8df2ca4aae1800a227aaa356"
+        },
+        {
+          "file": "packages/material/src/constants.ts",
+          "sha256": "db88c5f34998ee343e9e348a97b8318dafa8936c38711e9a230434e43e0e5e87"
+        }
+      ]
+    }
+  ],
+  "definitionSeparation": {
+    "bodyProof": [
+      {
+        "symbol": "ChipThemeData",
+        "from": "packages/material/src/chip-theme.ts",
+        "to": "packages/material/src/chip-theme-data.ts",
+        "exactDeclarationBody": true
+      },
+      {
+        "symbol": "ChipThemeDataOptions",
+        "from": "packages/material/src/chip-theme.ts",
+        "to": "packages/material/src/chip-theme-data.ts",
+        "exactDeclarationBody": true
+      },
+      {
+        "symbol": "DividerThemeData",
+        "from": "packages/material/src/divider-theme.ts",
+        "to": "packages/material/src/divider-theme-data.ts",
+        "exactDeclarationBody": true
+      },
+      {
+        "symbol": "DividerThemeDataOptions",
+        "from": "packages/material/src/divider-theme.ts",
+        "to": "packages/material/src/divider-theme-data.ts",
+        "exactDeclarationBody": true
+      },
+      {
+        "symbol": "IconButtonThemeData",
+        "from": "packages/material/src/icon-button-theme.ts",
+        "to": "packages/material/src/icon-button-theme-data.ts",
+        "exactDeclarationBody": true
+      },
+      {
+        "symbol": "TextSelectionThemeData",
+        "from": "packages/material/src/text-selection-theme.ts",
+        "to": "packages/material/src/text-selection-theme-data.ts",
+        "exactDeclarationBody": true
+      },
+      {
+        "symbol": "TextSelectionThemeDataOptions",
+        "from": "packages/material/src/text-selection-theme.ts",
+        "to": "packages/material/src/text-selection-theme-data.ts",
+        "exactDeclarationBody": true
+      },
+      {
+        "symbol": "TooltipThemeData",
+        "from": "packages/material/src/tooltip-theme.ts",
+        "to": "packages/material/src/tooltip-theme-data.ts",
+        "exactDeclarationBody": true
+      },
+      {
+        "symbol": "TooltipThemeDataOptions",
+        "from": "packages/material/src/tooltip-theme.ts",
+        "to": "packages/material/src/tooltip-theme-data.ts",
+        "exactDeclarationBody": true
+      },
+      {
+        "symbol": "SourceScrollbarThemeData",
+        "from": "packages/material/src/generated/scrollbar/scrollbar-theme.generated.ts",
+        "to": "packages/material/src/generated/scrollbar/scrollbar-theme-data.generated.ts",
+        "exactDeclarationBody": true
+      },
+      {
+        "symbol": "constScrollbarThemeData",
+        "from": "packages/material/src/generated/scrollbar/scrollbar-theme.generated.ts",
+        "to": "packages/material/src/generated/scrollbar/scrollbar-theme-data.generated.ts",
+        "exactDeclarationBody": true
+      },
+      {
+        "symbol": "_lerpBool",
+        "from": "packages/material/src/generated/scrollbar/scrollbar-theme.generated.ts",
+        "to": "packages/material/src/generated/scrollbar/scrollbar-theme-data.generated.ts",
+        "exactDeclarationBody": true
+      },
+      {
+        "symbol": "RawChip",
+        "from": "packages/material/src/chip.ts",
+        "to": "packages/material/src/raw-chip.ts",
+        "exactDeclarationBody": true
+      },
+      {
+        "symbol": "RawChipOptions",
+        "from": "packages/material/src/chip.ts",
+        "to": "packages/material/src/raw-chip.ts",
+        "exactDeclarationBody": true
+      }
+    ],
+    "newScope": {
+      "file": "packages/material/src/internal/theme/theme-scope.ts",
+      "sha256": "a7ecd7de5df5cbf4a750e5e0330df953b73b1e82807d16c2618b1d6465628d02"
+    },
+    "defaultFactory": {
+      "file": "packages/material/src/internal/theme/text-theme-defaults.ts",
+      "sha256": "3a6fa1d98d7434900b75bfbce2f9368ef9dc2d27adc709d17b8145545e12ef91"
+    },
+    "runtimePolicy": "Data owns no ambient Theme value dependency; factory receives canonical TextTheme construction; no realm-global registration or duplicate framework identity"
+  },
+  "radioSupplement": {
+    "newDataOwner": {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w12-cupertino-radio-data-ownership.json",
+      "sha256": "2f13c86e81bcdca7f870e4f48df9256b1f8974c35c55c682304205fa7ca44272"
+    },
+    "scope": "Source constants generation protected; functional Radio widgets/painters separately maintained and tested"
+  },
+  "typographySupplement": {
+    "owner": {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w11-design-data-ownership.json",
+      "sha256": "146cdaba7a7f7829169ad094284cac46a1b996ac025c18c59c243b7218d450dc"
+    },
+    "scope": "Extended existing immutable data generator; same canonical Core TextStyle/Colors. Previous generated colors/M3 scheme bytes retained; full platform font/color specifications and source ARB script categories added."
+  },
+  "cupertinoSwitchSupplement": {
+    "status": "PASS-scoped",
+    "sourceOwner": "Nelyx/src/framework/widgets/switch-painter.ts",
+    "noticeChange": "Exactly one new source owner appended; previous notice bytes restored identically by removing it. Generator/output/base/fingerprint records unchanged."
+  },
+  "themeValuesSupplement": {
+    "newSourceEnum": "Nelyx/src/services/text-capitalization.ts",
+    "sourceNotice": {
+      "file": "packages/material/licenses/theme-values-sources.json",
+      "sha256": "ae15f7188821e04cf899c67de5f03153eb34b6e5b73fa01a24f465b5dba2260d"
+    },
+    "generatorSourcesUnchanged": true
+  },
+  "inputThemeSupplement": {
+    "sourceNotice": {
+      "file": "packages/material/licenses/input-theme-sources.json",
+      "sha256": "eaa2b410b3989a40946e29697801ad6f90ae8c9e98217648c138f9ff7c0cf8fe"
+    },
+    "generatorSourcesUnchanged": true,
+    "coreOriginsUnchanged": true
+  },
+  "fullThemeSupplement": {
+    "sourceNotice": {
+      "file": "packages/material/licenses/full-theme-sources.json",
+      "sha256": "fbde681735928543508864f9f09a443b71abc6e501bf81ae840be9ee02c1e488"
+    },
+    "sdkNotice": {
+      "file": "Nelyx/sdk/licenses/system-color-sources.json",
+      "sha256": "4ce229296365a1ae465271024cf610486d7e65a0c2e6f6291517173c51223242"
+    },
+    "generatorSourcesUnchanged": true,
+    "completeSourceFactoryAndPhysicalQualification": false
+  },
+  "themeFactorySupplement": {
+    "sourceNotice": {
+      "file": "packages/material/licenses/theme-factory-sources.json",
+      "sha256": "b97589d629720598662a3b70ce1cba69a694ed366e28cf1267ff3dd01b5cd331"
+    },
+    "outputs": [
+      {
+        "file": "packages/material/src/internal/theme/factory-defaults.ts",
+        "sha256": "07d6d86b7b9993b855e798570962ea60bcd4b9e75dde5151e3723da333c3d13d"
+      },
+      {
+        "file": "packages/material/src/internal/theme/default-color-schemes.ts",
+        "sha256": "d7cc992bf5663947bc5d544e44c1dbac999b8e122c56f1c8ba1f2df51502c519"
+      },
+      {
+        "file": "packages/material/src/internal/theme/theme-value-wrappers.ts",
+        "sha256": "997df7a4c3ef15181b4ce0af54b268ba5f6646634baeae228de13a39207f0b94"
+      },
+      {
+        "file": "packages/material/src/constants.ts",
+        "sha256": "34fe6943018d8525b3834b011f354bc582282e7d8d086c8a9225d3945fe2021d"
+      }
+    ],
+    "generatorSourcesUnchanged": true,
+    "coreOriginBytesUnchanged": true
+  },
+  "themeWidgetSupplement": {
+    "sourceNotices": [
+      {
+        "file": "packages/material/licenses/theme-widget-sources.json",
+        "sha256": "b2f8ded630effbca87a591c492119463645ef015db8150415d18bd2c9fbc6d60"
+      },
+      {
+        "file": "packages/cupertino/licenses/theme-widget-sources.json",
+        "sha256": "b2f8ded630effbca87a591c492119463645ef015db8150415d18bd2c9fbc6d60"
+      }
+    ],
+    "product": [
+      {
+        "file": "packages/material/src/theme.ts",
+        "sha256": "b71b4bb7a4142fd5ea63eb17623c2c78a570f1720880780184b580ccb61718d6"
+      },
+      {
+        "file": "packages/material/src/internal/theme/theme-scope.ts",
+        "sha256": "580242651eabfdc219ea1816a6ed1d6c3a6fc2773e270e6cf315fd138cf58afd"
+      },
+      {
+        "file": "packages/cupertino/src/theme.ts",
+        "sha256": "b9b5499d834593d7883f0e5ac34fe104d683f6df6fadda8086467aa5227c4cab"
+      },
+      {
+        "file": "packages/cupertino/src/theme-data.ts",
+        "sha256": "03345c4d79e46caf3608f5db93866d30288468a481f49efae11703fc4420b007"
+      },
+      {
+        "file": "packages/cupertino/src/internal/colors/color-values.ts",
+        "sha256": "91a61a2441de3f7dedbe1f23eae5154f1cca6f5f77a8307d79f29c6cb56504a2"
+      },
+      {
+        "file": "packages/material/src/internal/theme/transition-theme-context.ts",
+        "sha256": "2422b8ddb3b0ea3383b745aa8c871550f136e19956026e99c5b56bf2cfab7598"
+      },
+      {
+        "file": "packages/material/src/app.ts",
+        "sha256": "840f884ff7caf113e5814e1cbb734c8b2688cc83e4ee36764d83e9692a90061a"
+      },
+      {
+        "file": "packages/cupertino/src/app.ts",
+        "sha256": "2ce47929bb35380c2bdbaadab876eb3177427853309814fc439c8dd63c033072"
+      }
+    ],
+    "generatorSourcesUnchanged": true,
+    "coreOriginsUnchanged": true,
+    "finalDependencyPolicy": "Both Theme.of and internal localized Theme projections keep the source Cupertino dependency. Brightness projections depend only on the raw Material scope and optional MediaQuery."
+  },
+  "refreshIndicatorSupplement": {
+    "sourceNotice": {
+      "file": "packages/material/licenses/refresh-indicator-sources.json",
+      "sha256": "ad1322caaa0fc1403b74fd578129474124c2b60cae16060a552742b4eb32feab"
+    },
+    "newOwner": {
+      "file": "tools/Nelyx.FrameworkToTypeScript/data/work8/w12-refresh-localizations-ownership.json",
+      "sha256": "0c7872935b2a0bf062aa601a222037d9bc61ffe9c210cc9a7adec32cdb38d3db"
+    },
+    "newNumericClaims": 13,
+    "coreOriginsUnchanged": true,
+    "previousGeneratorsPreserved": true,
+    "factoryOptionsFollowup": {
+      "scope": "Named constructors retain inherited/prototype option getter fields once; other qualified source refresh flow remains unchanged."
+    }
+  },
+  "safeAreaSupplement": {
+    "sourceNotice": {
+      "file": "Nelyx/licenses/safe-area-sources.json",
+      "sha256": "0eee39b307d802e102ad51e8aae81641abd46da46dd30d00951042efbe9688a2"
+    },
+    "newCoreOrigins": 2,
+    "updatedCoreOrigins": 1,
+    "managedGeneratorsUnchanged": 11,
+    "noNewNumericClaims": true
+  },
+  "cardSupplement": {
+    "sourceNotice": {
+      "file": "packages/material/licenses/card-sources.json",
+      "sha256": "f79a157b69e4df2696e796479a591a07030412266bd0d66c2875c236c78b8df4"
+    },
+    "generatorSourcesUnchanged": true,
+    "coreOriginBytesUnchanged": true,
+    "newNumericClaims": 5
+  },
+  "badgeAvatarSupplement": {
+    "sourceNotice": {
+      "file": "packages/material/licenses/badge-avatar-sources.json",
+      "sha256": "be7d0475dabe697aba1b92cc59b60ac7d52c71edd83cf60fd31b990c65a4794d"
+    },
+    "generatorSourcesUnchanged": true,
+    "updatedCoreOrigins": 1,
+    "newNumericClaims": 21
+  },
+  "overflowBarSupplement": {
+    "sourceNotice": {
+      "file": "Nelyx/licenses/overflow-bar-sources.json",
+      "sha256": "e0cf6cce6dd16f4a169a83a226fd81f778e15010c16aafc0a206b2bfa885fd36"
+    },
+    "generatorSourcesUnchanged": true,
+    "newCoreOrigins": 1,
+    "updatedCoreOrigins": 1,
+    "newNumericClaims": 10
+  },
+  "inputScope": "Current repository layout and notice bytes, reviewed against the imported HEAD. Historical destination snapshots and generator base/fingerprint records remain separate; no native or physical requalification."
+}

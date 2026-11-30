@@ -1,0 +1,14 @@
+{
+  "name": "@urivf/wgsl-tool",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "BSD-3-Clause",
+  "scripts": {
+    "typecheck": "tsc --project tsconfig.json"
+  },
+  "dependencies": {
+    "naga-wasi-cli": "0.1.0",
+    "wgsl_reflect": "1.6.0"
+  }
+}
