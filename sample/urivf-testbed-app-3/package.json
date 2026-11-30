@@ -17,15 +17,15 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-f85ed504a2783f35b535292ba72ab841ee9b0f8c8d1d078e3af8f69e102cd66a.tgz",
+    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-46b0231c4160a9c2ffa3ecbe722caade0a87422e944fc56a3a21b35881ca3e5e.tgz",
     "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0-f0a3384f88059118708e8d015255da5e143d96bae628af3c94400694b66e1edf.tgz",
     "@urivf/material": "file:.urivf/supply/urivf-material-0.2.0-464689c29c996caf9efe6c4e50f1c1eff8f4b621b57f59d4b3e102ae7fa24934.tgz",
-    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-b2605ab0596186aea0d4352f4ddd88e3ab1d95d97c838dddb01a74f0cb184366.tgz",
-    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-0a4c88774a2ab64d7e6bea0275520e7382fd6a3418261e7a3b80ab19b8abba57.tgz",
+    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-898d2d17a598878b1833c958a2d24d6063e28ec0afa0bccfef95a62c0753b079.tgz",
+    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-ca36115759ada668798b17c24ad6bb6080a8faf6c9770dd479ac0194febfadaf.tgz",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "@urivf/backend-rust": "file:.urivf/supply/urivf-backend-rust-0.1.0-e7678877d24e1383163f137fba98093a304eaa98d187a426eaee317652480366.tgz",
-    "@urivf/backend-wasm": "file:.urivf/supply/urivf-backend-wasm-0.1.0-e1e157857cae9fbbb5e1f1b59ceddf24b22352f8e41d9b580c355dd8d8e322fd.tgz",
+    "@urivf/backend-wasm": "file:.urivf/supply/urivf-backend-wasm-0.1.0-e771f63954ca8c19273dcee13161290cf85d285b48dbbd1857ab856b81cb0729.tgz",
     "@urivf/backend-tauri": "file:.urivf/supply/urivf-backend-tauri-0.1.0-5cfdaf50b3b64da92e1f32a232a9fb6e5dcafb0b66cf8612740a5e075ae52484.tgz",
     "@tauri-apps/api": "2.12.5"
   },

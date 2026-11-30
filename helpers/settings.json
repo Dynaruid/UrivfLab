@@ -1,0 +1,24 @@
+{
+  "java.server.launchMode": "LightWeight",
+  "java.import.gradle.enabled": false,
+  "gradle.autoDetect": "off",
+  "intellij.buildTool": "",
+  "files.watcherExclude": {
+    "**/reference/flutter-master/**": true
+  },
+  "search.exclude": {
+    "**/reference/flutter-master/**": true
+  },
+  "java.import.exclusions": [
+    "**/node_modules/**",
+    "**/.metadata/**",
+    "**/archetype-resources/**",
+    "**/META-INF/maven/**",
+    "**/reference/flutter-master/**"
+  ],
+  "java.project.resourceFilters": [
+    "node_modules",
+    "\\.git",
+    "^flutter-master$"
+  ]
+}

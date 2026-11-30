@@ -42,6 +42,11 @@ import { GestureDetector } from '@urivf/core/framework/widgets/gesture-detector'
 import type { GlobalKey } from '@urivf/core/framework/widgets/global-key';
 import { Icon } from '@urivf/core/framework/widgets/icon';
 import { Navigator } from '@urivf/core/framework/widgets/navigation';
+import {
+  PageStorage,
+  PageStorageBucket,
+  PageStorageKey,
+} from '@urivf/core/framework/widgets/page-storage';
 import { RadioGroup } from '@urivf/core/framework/widgets/radio-group';
 import { RepaintBoundary } from '@urivf/core/framework/widgets/repaint-boundary';
 import { ScrollController } from '@urivf/core/framework/widgets/scroll-controller';
@@ -295,6 +300,7 @@ export class ComponentsScreen extends StatefulWidget {
 export class ComponentsState extends State<ComponentsScreen> {
   private readonly firstColumn = new ScrollController({ debugLabel: 'Components' });
   private readonly secondColumn = new ScrollController({ debugLabel: 'More components' });
+  private readonly demoScrollPositions = new PageStorageBucket();
   private readonly fields = [false, true].map(() => ({
     normal: new TextEditingController(),
     error: new TextEditingController(),
@@ -353,7 +359,7 @@ export class ComponentsState extends State<ComponentsScreen> {
       [
         ['Bottom sheet', (context, update) => this.bottomSheet(context, update), true],
         ['Cards', (context) => this.cards(context)],
-        ['Carousel', (context) => this.carousel(context), true],
+        ['Carousel', (context) => this.carousel(context)],
         ['Dialog', (context) => this.dialogs(context)],
         ['Dividers', () => new M.Divider()],
       ],
@@ -395,6 +401,7 @@ export class ComponentsState extends State<ComponentsScreen> {
               80,
               420,
               new M.NavigationRail({
+                key: new PageStorageKey('navigation-rail'),
                 scrollable: true,
                 elevation: 4,
                 groupAlignment: 0,
@@ -413,11 +420,10 @@ export class ComponentsState extends State<ComponentsScreen> {
                   }),
               }),
             ),
-          true,
         ],
         ['Tabs', () => this.tabs(), true],
         ['Search', (_context, update) => this.search(update), true],
-        ['Top app bars', (context) => this.topAppBars(context), true],
+        ['Top app bars', (context) => this.topAppBars(context)],
       ],
     ],
     [
@@ -498,13 +504,17 @@ export class ComponentsState extends State<ComponentsScreen> {
 
   override build(): Widget {
     const wide = this.widget.wide;
-    return new Row(
-      [
-        new Expanded(this.list(wide ? this.openingSections : this.allSections, this.firstColumn)),
-        ...(wide ? [new Expanded(this.list(this.remainingSections, this.secondColumn))] : []),
-      ],
-      { crossAlign: 'stretch' },
-    );
+    // Preserve nested scroll positions while letting offscreen demos retire their render trees.
+    return new PageStorage({
+      bucket: this.demoScrollPositions,
+      child: new Row(
+        [
+          new Expanded(this.list(wide ? this.openingSections : this.allSections, this.firstColumn)),
+          ...(wide ? [new Expanded(this.list(this.remainingSections, this.secondColumn))] : []),
+        ],
+        { crossAlign: 'stretch' },
+      ),
+    });
   }
 
   private commonButtons(context: BuildContext): Widget {
@@ -823,6 +833,7 @@ export class ComponentsState extends State<ComponentsScreen> {
         undefined,
         150,
         new M.CarouselView({
+          key: new PageStorageKey(itemSnapping ? 'snapping-carousel' : 'carousel'),
           itemExtent: 180,
           shrinkExtent: 100,
           itemSnapping,
@@ -1040,6 +1051,7 @@ export class ComponentsState extends State<ComponentsScreen> {
         undefined,
         100,
         new CustomScrollView({
+          key: new PageStorageKey('medium-app-bar'),
           primary: false,
           slivers: [
             M.SliverAppBar.medium({ leading, actions, title: new Text('Medium'), primary: false }),
@@ -1050,6 +1062,7 @@ export class ComponentsState extends State<ComponentsScreen> {
         undefined,
         130,
         new CustomScrollView({
+          key: new PageStorageKey('large-app-bar'),
           primary: false,
           slivers: [
             M.SliverAppBar.large({ leading, actions, title: new Text('Large'), primary: false }),

@@ -393,6 +393,7 @@ export function createWebServices(
         (target) => display.releasePlatformViewCanvas(target),
         lost,
         restored,
+        (target) => display.parkPlatformViewCanvas(target),
       );
       display.bindPlatformViews(platformViews);
     }

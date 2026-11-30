@@ -25,6 +25,7 @@ interface CachedLayout {
 export class TextLayoutCache<T extends ParagraphFont = ParagraphFont> {
   private readonly layouts = new Map<string, TextLayout>();
   private readonly cached = new Map<string, CachedLayout>();
+  private retentionLimit: number = textLayoutCacheLimits.resident;
   private units = 0;
   private bytes = 0;
   private revision = 0;
@@ -134,7 +135,8 @@ export class TextLayoutCache<T extends ParagraphFont = ParagraphFont> {
       this.forget(oldest[0], oldest[1]);
     }
     const bytes = cost.bytes + key.length * 2,
-      input = layout.input;
+      input = layout.input,
+      capacity = this.retentionLimit;
     const plain =
       keep &&
       !input.style?.foreground &&
@@ -143,13 +145,13 @@ export class TextLayoutCache<T extends ParagraphFont = ParagraphFont> {
         (run) => run.style.foreground !== undefined || run.style.background !== undefined,
       );
     const cacheable =
-      keep &&
+      capacity > 0 &&
       plain &&
       cost.units <= textLayoutCacheLimits.units &&
       bytes <= textLayoutCacheLimits.bytes;
     if (cacheable)
       while (
-        this.cached.size >= textLayoutCacheLimits.resident ||
+        this.cached.size >= capacity ||
         this.units + cost.units > textLayoutCacheLimits.units ||
         this.bytes + bytes > textLayoutCacheLimits.bytes
       )
@@ -158,12 +160,30 @@ export class TextLayoutCache<T extends ParagraphFont = ParagraphFont> {
     // paragraph stays valid, but must not enter a newer catalog's index.
     if (!this.current(key)) return;
     this.layouts.set(key, layout);
-    if (cacheable) {
+    if (cacheable && this.cached.size < this.retentionLimit) {
       const lease = this.registry.retainProducer(layout.resource);
       this.cached.set(key, { layout, units: cost.units, bytes, lease });
       this.units += cost.units;
       this.bytes += bytes;
     }
+  }
+  /** Drop optional owners as live demand rises. A proposed reuse keeps its lease
+   * until admission completes. Frames and current layouts hold their own leases. */
+  limitRetention(capacity: number, except?: TextLayout): void {
+    this.retentionLimit = Math.min(capacity, textLayoutCacheLimits.resident);
+    if (this.cached.size <= this.retentionLimit) return;
+    const errors: unknown[] = [],
+      snapshot = [...this.cached];
+    for (const [key, value] of snapshot) {
+      if (this.cached.size <= this.retentionLimit) break;
+      if (value.layout === except || this.cached.get(key) !== value) continue;
+      try {
+        this.releaseCached(key);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    this.throwFailures(errors);
   }
   /** Idle owners can leave; recorded frames continue charging residency. */
   trimIdle(except?: TextLayout): void {

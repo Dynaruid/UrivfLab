@@ -3,6 +3,7 @@ import { disposeFrame } from '@urivf/core/ui/frame';
 import type { NativeFrameResource } from '@urivf/core/ui/frame-wire';
 import { decodeWebFrame } from '@urivf/core/ui/web-frame-wire';
 import type { ResourceRegistry } from '@urivf/core/hosting/resources';
+import type { Disposable } from '@urivf/core/foundation/disposable';
 import { RasterizationPendingError } from '@urivf/core/hosting/rasterization';
 import { imageLimits } from '@urivf/core/hosting/images';
 import { Picture } from '@urivf/core/ui/picture';
@@ -22,6 +23,7 @@ interface Entry {
   readonly resource: ResourceId;
   readonly kind: ResourceDescriptor['kind'];
   readonly cost: number;
+  readonly paragraphLease?: Disposable;
 }
 
 export class RenderResourceReceiver {
@@ -91,6 +93,7 @@ export class RenderResourceReceiver {
     let nativeBytes: number | undefined;
     const descriptor = { ...wireResourceId(data), kind: data.kind };
     let resource: ResourceId = descriptor;
+    let paragraphLease: Disposable | undefined;
     if (data.kind === 'paragraph') {
       if (!Array.isArray(data.fonts) || data.fonts.length < 1 || data.fonts.length > 64)
         throw new Error('Invalid Web render paragraph font catalog');
@@ -101,6 +104,13 @@ export class RenderResourceReceiver {
       });
       const fonts = data.fonts.map(({ id, generation }) => this.resolve(id, generation, 'font'));
       resource = this.library.layout(input, { transient: true }, fonts).resource;
+      // Worker registrations retain shaped paragraphs for replay. Only the
+      // synchronous layout call uses a producer slot.
+      try {
+        paragraphLease = this.registry.retainProducer(resource);
+      } finally {
+        this.registry.releaseProducer(resource);
+      }
     } else {
       let retire: () => void;
       switch (data.kind) {
@@ -141,7 +151,13 @@ export class RenderResourceReceiver {
       this.registry.bindResource(descriptor);
     }
     this.sequence = data.id;
-    this.entries.set(data.id, { resource, kind: data.kind, generation: data.generation, cost });
+    this.entries.set(data.id, {
+      resource,
+      kind: data.kind,
+      generation: data.generation,
+      cost,
+      ...(paragraphLease ? { paragraphLease } : {}),
+    });
     this.bytes += cost;
     return {
       id: data.id,
@@ -154,7 +170,8 @@ export class RenderResourceReceiver {
     const entry = this.entries.get(id);
     if (!entry || generation !== entry.generation)
       throw new Error('Stale Web render resource release');
-    this.registry.releaseProducer(entry.resource);
+    if (entry.paragraphLease) entry.paragraphLease.dispose();
+    else this.registry.releaseProducer(entry.resource);
     this.entries.delete(id);
     this.bytes -= entry.cost;
   }

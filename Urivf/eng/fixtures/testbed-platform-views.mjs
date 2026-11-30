@@ -149,6 +149,56 @@ async function navigationTab(page, name, index) {
   return labelled;
 }
 
+async function checkPlatformViewRevisits(page) {
+  const canvases = await page.locator(foreground).elementHandles();
+  assert(canvases.length > 0);
+  const editor = page.locator(editorType + ' textarea');
+  const add = page.getByRole('button', { name: 'Add above editor' });
+  const leave = async () => {
+    await clickCanvasControl(page, await navigationTab(page, /^Components\b/, 0));
+    await editor.waitFor({ state: 'detached' });
+    for (const canvas of canvases)
+      await page.waitForFunction(
+        (element) => !element.isConnected && element.width === 1 && element.height === 1,
+        canvas,
+      );
+  };
+
+  try {
+    for (let visit = 0; visit < 3; visit++) {
+      await leave();
+      await openPlatformViews(page);
+      await editor.waitFor({ state: 'visible' });
+      for (const canvas of canvases)
+        await page.waitForFunction(
+          (element) => element.isConnected && element.width > 1 && element.height > 1,
+          canvas,
+        );
+      assert.equal(await page.locator(foreground).count(), canvases.length);
+      await clickCanvasControl(page, add);
+      await labelContaining(page, 'Urivf clicks: 1').waitFor();
+    }
+    await leave();
+    const lost = canvases[0];
+    await lost.evaluate(async (canvas) => {
+      const extension = canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context');
+      if (!extension) throw new Error('Parked WebGL context loss extension is unavailable');
+      const event = new Promise((resolve) =>
+        canvas.addEventListener('webglcontextlost', resolve, { once: true }),
+      );
+      extension.loseContext();
+      await event;
+    });
+    await openPlatformViews(page);
+    await editor.waitFor({ state: 'visible' });
+    await clickCanvasControl(page, add);
+    await labelContaining(page, 'Urivf clicks: 1').waitFor();
+    assert.equal(await lost.evaluate((canvas) => canvas.isConnected), false);
+  } finally {
+    for (const canvas of canvases) await canvas.dispose();
+  }
+}
+
 export async function checkTestbedPlatformViews(
   page,
   { denied = false, extended = true, contextRecovery = false, legacyViews = false } = {},
@@ -309,6 +359,7 @@ export async function checkTestbedPlatformViews(
     assert.equal(await editor.inputValue(), value);
     await clickCanvasControl(page, addEditor);
     await labelContaining(page, 'Urivf clicks: 5').waitFor();
+    await checkPlatformViewRevisits(page);
   }
 
   await clickCanvasControl(page, await navigationTab(page, /^Components\b/, 0));

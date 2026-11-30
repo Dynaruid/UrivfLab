@@ -84,6 +84,7 @@ class SliverFillViewportRenderObjectWidget extends SliverMultiBoxAdaptorWidget {
       childManager: context,
       viewportFraction: this.viewportFraction,
       allowImplicitScrolling: this.allowImplicitScrolling,
+      resources: context.services.resources,
     });
   }
   updateRenderObject(_context: BuildContext, render: RenderSliverFillViewport): void {

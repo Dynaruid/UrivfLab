@@ -250,7 +250,7 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
   private display: WebSkiaSurface | undefined;
   private readonly platformDisplays = new Map<
     WebSkiaCanvas,
-    { surface: WebSkiaSurface; retiring: boolean }
+    { surface: WebSkiaSurface; state: 'active' | 'parking' | 'parked' | 'retiring' }
   >();
   private auxiliary: { readonly surface: WebSkiaSurface; stop(): void; lost: boolean } | undefined;
   private registry: ResourceRegistry | undefined;
@@ -1480,20 +1480,33 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
   releaseDisplayCanvas(canvas: WebSkiaCanvas): void {
     const entry = this.platformDisplays.get(canvas);
     if (!entry) return;
-    entry.retiring = true;
-    this.releasePlatformDisplays();
+    entry.state = 'retiring';
+    this.collectPlatformDisplays();
   }
-  private releasePlatformDisplays(): void {
+  /** Keep the context available for the next composition after its fences retire. */
+  parkDisplayCanvas(canvas: WebSkiaCanvas): boolean {
+    const entry = this.platformDisplays.get(canvas);
+    if (!entry || entry.state === 'retiring' || entry.surface.contextLost) return false;
+    entry.state = 'parking';
+    this.collectPlatformDisplays();
+    return true;
+  }
+  private collectPlatformDisplays(): void {
     for (const [canvas, entry] of this.platformDisplays) {
-      if (!entry.retiring) continue;
+      if (entry.state !== 'parking' && entry.state !== 'retiring') continue;
       if (
         [...this.pending.values()].some(({ fences }) =>
           fences.some(({ surface }) => surface === entry.surface),
         )
       )
         continue;
-      this.platformDisplays.delete(canvas);
-      entry.surface.reset(this.lost, true);
+      if (entry.state === 'parking') {
+        entry.surface.park();
+        entry.state = 'parked';
+      } else {
+        this.platformDisplays.delete(canvas);
+        entry.surface.reset(this.lost, true);
+      }
     }
   }
   private rasterContext() {
@@ -1566,9 +1579,10 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
         if (!entry) {
           const surface = new WebSkiaSurface(this.ck, canvas, this.options);
           surface.prepare();
-          this.platformDisplays.set(canvas, (entry = { surface, retiring: false }));
+          this.platformDisplays.set(canvas, (entry = { surface, state: 'active' }));
         }
-        if (entry.retiring) throw new Error('Platform view display canvas has retired');
+        if (entry.state === 'retiring') throw new Error('Platform view display canvas has retired');
+        entry.state = 'active';
         return { surface: entry.surface, commands };
       }) ?? [];
     displays.push({
@@ -1635,7 +1649,7 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
           pending.lease.returnBy('renderer');
         } finally {
           this.events.retired(id, 'gpu-retired');
-          this.releasePlatformDisplays();
+          this.collectPlatformDisplays();
         }
       } else if (failed || statuses.includes('timeout')) {
         this.failed = true;
@@ -1666,7 +1680,7 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
     }
     this.display?.reset(true);
     this.releasePending('discarded');
-    this.releasePlatformDisplays();
+    this.collectPlatformDisplays();
   }
   restore() {
     this.ensureOpen();

@@ -25,6 +25,7 @@ import { FoundationBuildMode } from '../../foundation/constants.ts';
 import type { Key } from '../../foundation/key.ts';
 import type { ViewControllerContext } from '../../hosting/runtime.ts';
 import type { ViewMetrics } from '../../ui/types.ts';
+import { textLayoutOptionalHeadroom } from '../../ui/text.ts';
 import type { FrameTiming } from '../../foundation/clock.ts';
 import type { AppDiagnosticsObserver } from './app-diagnostics-data.ts';
 import type { PreparationResourceBudget } from '../../hosting/resources.ts';
@@ -409,7 +410,7 @@ export class BuildOwner {
     this.preparationBudgetMisses = 0;
     // One normal host opportunity for a new offer. Keeping the same valid offer
     // does not poll forever when deadlines/renderer admission are unavailable.
-    if (!this.preparation) this.requestPreparationFrame();
+    if (!this.preparation && this.hasPreparationHeadroom) this.requestPreparationFrame();
   }
   private requestPreparationFrame(): void {
     if (this.preparationWake || this.disposed) return;
@@ -444,9 +445,17 @@ export class BuildOwner {
     this.preparationWake = undefined;
     wake?.dispose();
   }
+  private get hasPreparationHeadroom(): boolean {
+    return textLayoutOptionalHeadroom(this.services.resources.accountedTotals) > 0;
+  }
   /** @internal Required work provides a fresh reason to retry parked work. */
   _schedulePreparationOpportunity(): void {
-    if (this.preparationCandidate && !this.preparation?.adopted && !this.preparationWork?.ready) {
+    if (!this.preparationCandidate || this.preparation?.adopted) return;
+    if (!this.hasPreparationHeadroom) {
+      if (this.preparation) this._cancelPreparation();
+      return;
+    }
+    if (!this.preparationWork?.ready) {
       this.preparationBudgetMisses = 0;
       this.requestPreparationFrame();
     }
@@ -503,7 +512,12 @@ export class BuildOwner {
       this._cancelPreparation();
       return;
     }
-    if (!candidate || this.preparation?.adopted || this.preparationWork?.ready) return;
+    if (!candidate || this.preparation?.adopted) return;
+    if (!this.hasPreparationHeadroom) {
+      if (this.preparation) this._cancelPreparation();
+      return;
+    }
+    if (this.preparationWork?.ready) return;
     this.preparationCounts.opportunities++;
     const deadline = timing?.observedDeadline;
     const hasFrameBudget =
@@ -549,7 +563,12 @@ export class BuildOwner {
         current - last,
       );
       last = current;
-      return current < end && (!timeRemaining || timeRemaining() > 1) && allowed();
+      return (
+        current < end &&
+        (!timeRemaining || timeRemaining() > 1) &&
+        allowed() &&
+        this.hasPreparationHeadroom
+      );
     };
     const status = work.advance(allow),
       elapsed = now() - started;
@@ -557,6 +576,10 @@ export class BuildOwner {
     this.preparationCounts.sliceMs += elapsed;
     if (idle) this.preparationCounts.idleSlices++;
     this.preparationCounts.maxSliceMs = Math.max(this.preparationCounts.maxSliceMs, elapsed);
+    if (!this.hasPreparationHeadroom) {
+      this._cancelPreparation();
+      return;
+    }
     if (status === 'pending') {
       if (this.preparationCounts.productionSteps > stepsBefore) {
         this.preparationBudgetMisses = 0;

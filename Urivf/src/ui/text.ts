@@ -25,6 +25,8 @@ export const textLimits = Object.freeze({
   units: 4096,
   width: 16777216,
   resources: 256,
+  // One more page of short labels, including calendar days and weekday headers.
+  pageTransitionReserve: 48,
   retainedResources: 1024,
   producerUnits: 65536,
   retainedUnits: 262144,
@@ -47,6 +49,21 @@ export interface TextLayoutResourceTotals {
   readonly producerUnits: number;
   readonly residentBytes: number;
   readonly producerBytes: number;
+}
+/** @internal Estimate optional capacity from the tightest live or retained budget. */
+export function textLayoutOptionalHeadroom(totals: TextLayoutResourceTotals): number {
+  const fractionUsed = Math.max(
+    totals.producers / textLimits.resources,
+    totals.producerUnits / textLimits.producerUnits,
+    totals.producerBytes / textLimits.producerInputBytes,
+    totals.resident / textLimits.retainedResources,
+    totals.residentUnits / textLimits.retainedUnits,
+    totals.residentBytes / textLimits.retainedInputBytes,
+  );
+  return Math.max(
+    0,
+    Math.floor(textLimits.resources * (1 - fractionUsed)) - textLimits.pageTransitionReserve,
+  );
 }
 const retainedInputCosts = new WeakMap<TextLayout, TextInputCost>();
 const capturedInputs = new WeakMap<TextLayoutInput, TextLayoutInput>();
@@ -156,6 +173,7 @@ export function admitAccountedTextLayoutResources(
   read: (candidate: TextInputCost) => TextLayoutResourceTotals & {
     readonly replacement: TextInputCost | undefined;
     readonly reusing: boolean;
+    readonly producerLimit?: number;
   },
   input: TextLayoutInput,
   request: TextLayoutRequest = {},
@@ -178,6 +196,7 @@ export function admitAccountedTextLayoutResources(
     candidate,
     request,
     retained,
+    totals.producerLimit,
   );
   return candidate;
 }
@@ -186,6 +205,7 @@ function checkTextLayoutAdmission(
   candidate: TextInputCost,
   request: TextLayoutRequest,
   retained?: TextLayout,
+  producerLimit: number = textLimits.resources,
 ): void {
   const {
     resident,
@@ -211,7 +231,8 @@ function checkTextLayoutAdmission(
     );
   if (!(resident + (reusing ? 0 : 1) <= textLimits.retainedResources))
     invariant(false, 'oversize', 'Retained paragraph resource budget exhausted');
-  if (!(producers - (replacing ? 1 : 0) < textLimits.resources + (request.transient ? 1 : 0)))
+  const limit = Math.min(producerLimit, textLimits.resources + textLimits.pageTransitionReserve);
+  if (!(producers - (replacing ? 1 : 0) < limit + (request.transient ? 1 : 0)))
     invariant(false, 'oversize', 'Live paragraph producer budget exhausted');
   if (
     !(

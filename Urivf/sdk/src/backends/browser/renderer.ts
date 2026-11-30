@@ -159,6 +159,10 @@ export class BrowserRenderer implements Renderer {
     this.platformViews = platformViews;
   }
 
+  parkPlatformViewCanvas(canvas: HTMLCanvasElement): boolean {
+    return this.direct && this.library.parkDisplayCanvas(canvas);
+  }
+
   releasePlatformViewCanvas(canvas: HTMLCanvasElement): void {
     if (this.direct) this.library.releaseDisplayCanvas(canvas);
     else this.worker?.releaseLayer(canvas);

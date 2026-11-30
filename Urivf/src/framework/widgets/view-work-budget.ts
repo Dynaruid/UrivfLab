@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { invariant } from '../../foundation/errors.ts';
 import type { ResourceRegistry } from '../../hosting/resources.ts';
-import { textLimits } from '../../ui/text.ts';
+import { textLayoutOptionalHeadroom } from '../../ui/text.ts';
 import type { Element } from './framework.ts';
 import type { FrameTiming } from '../../foundation/clock.ts';
 import { sectionLifetimeProtocol as sectionProtocol } from '../../hosting/section-lifetime.ts';
@@ -307,14 +307,7 @@ export class ViewWorkBudget {
     if (record) record.retiring = true;
   }
   private get pressure(): boolean {
-    const value = this.resources.accountedTotals;
-    return (
-      value.resident >= textLimits.retainedResources ||
-      value.residentUnits >= textLimits.retainedUnits ||
-      value.residentBytes >= textLimits.retainedInputBytes ||
-      value.producerUnits >= textLimits.producerUnits ||
-      value.producerBytes >= textLimits.producerInputBytes
-    );
+    return textLayoutOptionalHeadroom(this.resources.accountedTotals) === 0;
   }
   private requestEviction(record: ChildRecord): boolean {
     if (record.evictionRequested || record.retiring) return false;

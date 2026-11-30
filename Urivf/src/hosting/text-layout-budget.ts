@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { ResourceAccounting } from './resources.ts';
 import type { ResourceRegistry, ResourceAccountingRegistration } from './resources.ts';
-import { admitAccountedTextLayoutResources, textLimits } from '../ui/text.ts';
+import {
+  admitAccountedTextLayoutResources,
+  textLayoutOptionalHeadroom,
+  textLimits,
+} from '../ui/text.ts';
 import type { TextInputCost } from '../ui/text.ts';
 import { invariant } from '../foundation/errors.ts';
 import type { TextLayout, TextLayoutInput, TextLayoutRequest } from '../ui/types.ts';
@@ -34,59 +38,69 @@ export class TextLayoutBudget {
     const reuse = retainedIdentity
       ? this.accounting.record(retained!.resource, retainedIdentity)
       : undefined;
+    const totals = this.accounting.totals;
+    const replacement = previous && previous.producers > 0 ? previous : undefined;
+    const transitionLimit = textLimits.resources + textLimits.pageTransitionReserve;
+    // Existing producers can drain after the page scope ends. An exact
+    // replacement or a synchronous measurement can still use their budget.
+    const producerLimit = this.registry._inPageTransition
+      ? transitionLimit
+      : Math.max(
+          textLimits.resources,
+          replacement || request.transient ? Math.min(totals.producers, transitionLimit) : 0,
+        );
     return {
-      ...this.accounting.totals,
-      replacement: previous && previous.producers > 0 ? previous : undefined,
+      ...totals,
+      replacement,
       reusing: reuse !== undefined,
+      producerLimit,
     };
   }
   admit(
     input: TextLayoutInput,
     request: TextLayoutRequest = {},
     retained?: TextLayout,
-    cache?: { trimIdle(except?: TextLayout): void },
+    cache?: {
+      limitRetention?(capacity: number, except?: TextLayout): void;
+      trimIdle(except?: TextLayout): void;
+    },
   ): void {
     // Never read fields of a foreign/Proxy layout just to reject its identity.
     // Cost serialization may run caller toJSON code. Read live counts afterward,
     // just as the iterable admission path does, before checking any limit.
     const cost = admitAccountedTextLayoutResources(
       (candidate) => {
-        let state = this.snapshot(request, retained);
-        const added = state.reusing ? 0 : 1;
-        if (
-          cache &&
-          (state.resident + added > textLimits.retainedResources ||
+        cache?.limitRetention?.(
+          textLayoutOptionalHeadroom(this.registry.accountedTotals),
+          retained,
+        );
+        const residentsExceedLimit = (state: ReturnType<TextLayoutBudget['snapshot']>) => {
+          const added = state.reusing ? 0 : 1;
+          return (
+            state.resident + added > textLimits.retainedResources ||
             state.residentUnits + candidate.units * added > textLimits.retainedUnits ||
-            state.residentBytes + candidate.bytes * added > textLimits.retainedInputBytes)
-        ) {
+            state.residentBytes + candidate.bytes * added > textLimits.retainedInputBytes
+          );
+        };
+        let state = this.snapshot(request, retained);
+        if (cache && residentsExceedLimit(state)) {
           cache.trimIdle(retained);
           state = this.snapshot(request, retained);
         }
         const replacement = state.replacement;
-        // Optional retention may be shortened even for a transient measurement.
-        // All original admission checks still run on fresh, actually retired
-        // counts; no cached Element or in-flight lease receives a discount.
+        // Reclaim optional work at the ordinary limit before using the page
+        // reserve. Frame leases can outlive the retired cache owners.
         if (
           state.producers - (replacement ? 1 : 0) >= textLimits.resources ||
           state.producerUnits - (replacement?.units ?? 0) + candidate.units >
             textLimits.producerUnits ||
           state.producerBytes - (replacement?.bytes ?? 0) + candidate.bytes >
             textLimits.producerInputBytes ||
-          state.resident + (state.reusing ? 0 : 1) > textLimits.retainedResources ||
-          state.residentUnits + (state.reusing ? 0 : candidate.units) > textLimits.retainedUnits ||
-          state.residentBytes + (state.reusing ? 0 : candidate.bytes) >
-            textLimits.retainedInputBytes
+          residentsExceedLimit(state)
         ) {
           if (this.registry.reclaimOptionalResources()) {
             state = this.snapshot(request, retained);
-            if (
-              cache &&
-              (state.resident + (state.reusing ? 0 : 1) > textLimits.retainedResources ||
-                state.residentUnits + (state.reusing ? 0 : candidate.units) >
-                  textLimits.retainedUnits ||
-                state.residentBytes + (state.reusing ? 0 : candidate.bytes) >
-                  textLimits.retainedInputBytes)
-            ) {
+            if (cache && residentsExceedLimit(state)) {
               cache.trimIdle(retained);
               state = this.snapshot(request, retained);
             }

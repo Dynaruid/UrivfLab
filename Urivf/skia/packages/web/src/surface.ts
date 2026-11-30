@@ -51,6 +51,7 @@ export class WebSkiaSurface {
   private surface: Surface | undefined;
   private handle: WebGLContextHandle | undefined;
   private gl: WebGL2RenderingContext | undefined;
+  private parked = false;
   private backingScale: number | undefined;
   private backingLimit: { width: number; height: number } | undefined;
 
@@ -61,7 +62,13 @@ export class WebSkiaSurface {
   ) {}
 
   prepare(): GrDirectContext {
-    if (this.context) return this.context;
+    if (this.context) {
+      if (this.parked) {
+        this.context.setResourceCacheLimitBytes(webGpuResourceCacheBytes);
+        this.parked = false;
+      }
+      return this.context;
+    }
     const handle = this.ck.GetWebGLContext(this.canvas, {
       majorVersion: 2,
       alpha: 1,
@@ -211,6 +218,18 @@ export class WebSkiaSurface {
     this.gl?.finish();
   }
 
+  /** The caller has retired all fences before releasing the backing. */
+  park(): void {
+    if (!this.context) return;
+    this.context.setResourceCacheLimitBytes(0);
+    this.surface?.delete();
+    this.surface = undefined;
+    this.backingScale = undefined;
+    this.canvas.width = 1;
+    this.canvas.height = 1;
+    this.parked = true;
+  }
+
   reset(abandon: boolean, close = false): void {
     const gl = this.gl;
     this.surface?.delete();
@@ -227,6 +246,7 @@ export class WebSkiaSurface {
     this.gl = undefined;
     this.backingLimit = undefined;
     this.backingScale = undefined;
+    this.parked = false;
     if (close && gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 }

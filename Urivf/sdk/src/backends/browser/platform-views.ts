@@ -99,6 +99,7 @@ export class DomPlatformViews {
   private presentedInput: readonly PlatformViewHitRegion[] = [];
   private configureCanvas: ((canvas: HTMLCanvasElement) => void) | undefined;
   private releaseCanvas: ((canvas: HTMLCanvasElement) => void) | undefined;
+  private parkCanvas: ((canvas: HTMLCanvasElement) => boolean) | undefined;
   private onLost: ((event: Event) => void) | undefined;
   private onRestored: ((event: Event) => void) | undefined;
   private cancelPointerStreams: (() => void) | undefined;
@@ -186,9 +187,11 @@ export class DomPlatformViews {
     release: (canvas: HTMLCanvasElement) => void,
     lost: (event: Event) => void,
     restored: (event: Event) => void,
+    park?: (canvas: HTMLCanvasElement) => boolean,
   ): void {
     this.configureCanvas = configure;
     this.releaseCanvas = release;
+    this.parkCanvas = park;
     this.onLost = lost;
     this.onRestored = restored;
   }
@@ -234,12 +237,13 @@ export class DomPlatformViews {
         canvas.style.cssText = 'display:block;visibility:hidden;pointer-events:none';
         canvas.setAttribute('aria-hidden', 'true');
         this.configureCanvas?.(canvas);
-        canvas.addEventListener('webglcontextlost', this.onLost!);
+        canvas.addEventListener('webglcontextlost', this.foregroundLost);
         canvas.addEventListener('webglcontextrestored', this.onRestored!);
-        this.viewport.appendChild(canvas);
         foreground = { canvas, lastUsed: 0 };
         this.foregrounds[index] = foreground;
       }
+      if (foreground.canvas.parentNode !== this.viewport)
+        this.viewport.appendChild(foreground.canvas);
       foreground.lastUsed = frame.token.sequence;
       return { canvas: foreground.canvas, range };
     });
@@ -252,7 +256,12 @@ export class DomPlatformViews {
     this.native?.commit(token, prepared?.native);
     const input = prepared?.scene.input ?? [];
     this.presentedInput = input;
-    if (!prepared && !this.shown.size && !this.foregrounds.length) return;
+    if (
+      !prepared &&
+      !this.shown.size &&
+      !this.foregrounds.some(({ canvas }) => canvas.parentNode === this.viewport)
+    )
+      return;
     const shown = new Set<number>();
     let drawing = 0;
     let zIndex = 0;
@@ -290,11 +299,18 @@ export class DomPlatformViews {
     this.applyInput(domInput, zIndex + 1);
     if (lostPointerTarget) this.cancelPointerStreams?.();
     this.syncSemantics(this.semantics);
-    for (let index = prepared?.layers.length ?? 0; index < this.foregrounds.length; index++)
-      this.foregrounds[index]!.canvas.style.visibility = 'hidden';
     const count = prepared?.layers.length ?? 0;
-    while (this.foregrounds.length > count && this.foregrounds.at(-1)!.lastUsed <= token.sequence)
-      this.removeCanvas(this.foregrounds.pop()!.canvas);
+    for (let index = this.foregrounds.length - 1; index >= count; index--) {
+      const { canvas, lastUsed } = this.foregrounds[index]!;
+      if (canvas.parentNode !== this.viewport) continue;
+      canvas.style.visibility = 'hidden';
+      if (lastUsed > token.sequence) continue;
+      if (this.parkCanvas?.(canvas)) canvas.remove();
+      else {
+        this.foregrounds.splice(index, 1);
+        this.removeCanvas(canvas);
+      }
+    }
   }
 
   fail(frame: PaintFrame, reason: string): void {
@@ -375,8 +391,18 @@ export class DomPlatformViews {
     while (this.sensors.length > input.length) this.sensors.pop()!.remove();
   }
 
+  private readonly foregroundLost = (event: Event): void => {
+    const index = this.foregrounds.findIndex(({ canvas }) => canvas === event.currentTarget);
+    const foreground = this.foregrounds[index];
+    if (foreground && foreground.canvas.parentNode !== this.viewport) {
+      // A detached context may be reclaimed by the browser while another tab is active.
+      this.foregrounds.splice(index, 1);
+      this.removeCanvas(foreground.canvas);
+    } else this.onLost?.(event);
+  };
+
   private removeCanvas(canvas: HTMLCanvasElement): void {
-    if (this.onLost) canvas.removeEventListener('webglcontextlost', this.onLost);
+    canvas.removeEventListener('webglcontextlost', this.foregroundLost);
     if (this.onRestored) canvas.removeEventListener('webglcontextrestored', this.onRestored);
     canvas.remove();
     this.releaseCanvas?.(canvas);
