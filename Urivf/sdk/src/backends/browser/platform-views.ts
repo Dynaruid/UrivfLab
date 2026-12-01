@@ -10,13 +10,13 @@ import type {
   PlatformViewPlacement,
   PlatformViewScene,
 } from '@urivf/core/hosting/platform-views';
-import { intersect } from '@urivf/core/ui/geometry';
 import type { FrameBuildToken, PaintFrame, Rect, ViewOwner } from '@urivf/core/ui/types';
 import { NativePlatformViews } from './native-platform-views.ts';
 import type {
   OpenNativePlatformViews,
   NativePlatformViewType,
   NativeViewFrame,
+  RasterPlatformView,
 } from './native-platform-views.ts';
 
 export interface DomPlatformView {
@@ -214,10 +214,10 @@ export class DomPlatformViews {
 
   inputMatchesPresentation = (): boolean => this.registry.matchesInput(this.presentedInput);
 
-  prepare(frame: PaintFrame): DomViewFrame | undefined {
+  prepare(frame: PaintFrame, rasterize?: RasterPlatformView): DomViewFrame | undefined {
     const scene = frame.platformViews;
     if (this.closed || !scene || this.failure) return;
-    const native = this.native?.prepare(frame);
+    const native = this.native?.prepare(frame, rasterize);
     if (native) {
       const domViews = scene.parts.flatMap((part) =>
         'view' in part && this.slots.has(part.view.instanceId) ? [part] : [],
@@ -279,8 +279,6 @@ export class DomPlatformViews {
     )
       return;
     const shown = new Set<number>();
-    const native = new Set(prepared?.native?.placements.map(({ instanceId }) => instanceId));
-    const nativeBehind: Rect[] = [];
     let effectCount = 0;
     let drawing = 0;
     let zIndex = 0;
@@ -293,14 +291,10 @@ export class DomPlatformViews {
           layer.canvas.style.visibility = 'visible';
         }
       } else if ('effect' in part) {
-        const { bounds, sigma, saturation } = part.effect;
-        if (
-          this.backdropProperty &&
-          !nativeBehind.some((clip) => {
-            const overlap = intersect(clip, bounds);
-            return overlap.width > 0 && overlap.height > 0;
-          })
-        ) {
+        if (this.backdropProperty) {
+          const { bounds, sigma, saturation } = part.effect;
+          // The OS plane sits above this CSS layer. The exposed browser pixels
+          // still need the filter when a native view covers part of the effect.
           const element = this.effectElement(effectCount++);
           position(element, bounds);
           element.style.zIndex = String(++zIndex);
@@ -311,10 +305,7 @@ export class DomPlatformViews {
         }
       } else if ('view' in part) {
         const { view } = part;
-        if (this.native?.owns(view.instanceId)) {
-          if (native.has(view.instanceId)) nativeBehind.push(view.clip);
-          continue;
-        }
+        if (this.native?.owns(view.instanceId)) continue;
         this.registry.placementSupport(view.instanceId, view.unsupportedReason);
         const slot = this.slots.get(view.instanceId);
         if (slot && view.visible) {

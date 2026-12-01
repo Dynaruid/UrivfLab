@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   backendCrates,
   backendFiles,
@@ -93,6 +94,34 @@ function checkDeclaration(directory, writeBindings) {
     throw new Error('SDK Wasm bindings are stale. Run npm run generate:backend-bindings.');
   ensureDirectory(path.dirname(wasmDeclaration));
   fs.writeFileSync(wasmDeclaration, declaration);
+}
+
+async function publishSupply(stage, destination, signal) {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      publishDirectory(stage, destination);
+      return;
+    } catch (error) {
+      const cause = error.cause;
+      // Retry only when moving the old dist failed and both directories are still in place.
+      if (
+        process.platform !== 'win32' ||
+        cause?.syscall !== 'rename' ||
+        cause.path !== destination ||
+        !['EACCES', 'EBUSY', 'EPERM'].includes(cause.code)
+      )
+        throw error;
+      if (attempt === 3)
+        throw new Error(
+          'Windows could not replace the generated Rust SDK directory ' +
+            destination +
+            '. Close the process using it, such as a VS Code Java or Gradle project importer, and retry.',
+          { cause },
+        );
+      await delay(250 * (attempt + 1), undefined, { signal });
+    }
+  }
 }
 
 export async function buildRustSupply(signal, writeBindings = false) {
@@ -243,8 +272,7 @@ export async function buildRustSupply(signal, writeBindings = false) {
           2,
         ) + '\n',
       );
-      signal.throwIfAborted();
-      publishDirectory(stage, path.join(directory, 'dist'));
+      await publishSupply(stage, path.join(directory, 'dist'), signal);
       buildStage('rust-supply', start, {
         package: name,
         published: 1,

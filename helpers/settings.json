@@ -2,6 +2,7 @@
   "java.server.launchMode": "LightWeight",
   "java.import.gradle.enabled": false,
   "gradle.autoDetect": "off",
+  "gradle.nestedProjects": [],
   "intellij.buildTool": "",
   "files.watcherExclude": {
     "**/reference/flutter-master/**": true
@@ -14,11 +15,11 @@
     "**/.metadata/**",
     "**/archetype-resources/**",
     "**/META-INF/maven/**",
+    "**/Urivf/backend/packages/tauri",
+    "**/Urivf/backend/packages/tauri/**",
+    "**/sample/*/.urivf",
+    "**/sample/*/.urivf/**",
     "**/reference/flutter-master/**"
   ],
-  "java.project.resourceFilters": [
-    "node_modules",
-    "\\.git",
-    "^flutter-master$"
-  ]
+  "java.project.resourceFilters": ["node_modules", "\\.git", "^flutter-master$"]
 }

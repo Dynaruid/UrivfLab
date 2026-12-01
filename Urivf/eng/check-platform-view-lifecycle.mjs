@@ -189,6 +189,11 @@ try {
     try {
       await page.goto(url + (mode === 'direct' ? '' : '?worker'));
       await page.waitForFunction(() => Boolean(window.lifecycleTest));
+      if (mode === 'direct')
+        assert.deepEqual(await page.evaluate(() => window.lifecycleTest.mixedBackdrop()), {
+          nativePresented: true,
+          filter: 'blur(6px) saturate(0.7)',
+        });
       await page.evaluate(() => window.lifecycleTest.start('first'));
       const slot = page.locator('[data-urivf-platform-view="test.lifecycle-editor"]');
       const editor = slot.locator('textarea');

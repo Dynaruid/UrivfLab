@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 param(
   [Parameter(Mandatory=$true)][int]$TestbedProcess,
-  [Parameter(Mandatory=$true)][ValidateSet('showProbe', 'alternateMonitor', 'resizeCorner', 'textAccessibility', 'inspect', 'plus', 'edit', 'tab', 'scrollEditor', 'clickSaved', 'inspectSaved', 'clickClient', 'sampleClient', 'accessibility', 'dragExplorer', 'dragOut', 'menuClick', 'menuShortcut', 'windowState', 'clickNativeButton', 'nativeWebView', 'typeKorean', 'narrator')][string]$Action,
+  [Parameter(Mandatory=$true)][ValidateSet('showProbe', 'alternateMonitor', 'resizeCorner', 'textAccessibility', 'inspect', 'plus', 'edit', 'tab', 'scrollEditor', 'clickSaved', 'inspectSaved', 'clickClient', 'sampleClient', 'fillEditor', 'clearEditor', 'accessibility', 'dragExplorer', 'dragOut', 'menuClick', 'menuShortcut', 'windowState', 'clickNativeButton', 'nativeWebView', 'typeKorean', 'narrator')][string]$Action,
   [int]$ClickX, [int]$ClickY, [string]$DropFile, [switch]$CancelDrop,
+  [ValidateRange(1, 384)][int]$SampleWidth = 1, [ValidateRange(1, 384)][int]$SampleHeight = 1,
   [string]$WindowTitle, [ValidateSet('GKSRMF', 'SKAN')][string]$ImeKeys, [switch]$RetryIme,
   [string]$NarratorNext, [switch]$MoveDropAcrossMonitors
 )
@@ -387,10 +388,28 @@ try {
       }
       $editor = [TestbedControls]::FindChild($parent, 'Edit')
       $windowColor = [TestbedControls]::GetSysColor(5)
-      $image = New-Object System.Drawing.Bitmap(1, 1)
+      $image = [System.Drawing.Bitmap]::new($SampleWidth, $SampleHeight)
       $drawing = [System.Drawing.Graphics]::FromImage($image)
       try {
         $drawing.CopyFromScreen($point.X, $point.Y, 0, 0, $image.Size)
+        if ($SampleWidth -gt 1 -or $SampleHeight -gt 1) {
+          $total = 0
+          $edges = 0
+          $rowGreen = @()
+          for ($y = 0; $y -lt $SampleHeight; $y++) {
+            $row = 0
+            for ($x = 0; $x -lt $SampleWidth; $x++) {
+              $green = [int]$image.GetPixel($x, $y).G
+              $row += $green
+              if ($x -gt 0) { $edges += [Math]::Abs($green - $previous) }
+              $previous = $green
+            }
+            $total += $row
+            $rowGreen += $row / $SampleWidth
+          }
+          @{ meanGreen = $total / ($SampleWidth * $SampleHeight); edges = $edges; rowGreen = $rowGreen; editorHandle = $editor.ToInt64() } | ConvertTo-Json -Compress
+          return
+        }
         $sample = $image.GetPixel(0, 0)
         @{
           sample = @($sample.R, $sample.G, $sample.B)
@@ -768,6 +787,13 @@ try {
     return
   }
   $editor = [TestbedControls]::FindChild($parent, 'Edit')
+  if ($Action -in 'fillEditor', 'clearEditor') {
+    if ($editor -eq [IntPtr]::Zero -or ![TestbedControls]::IsWindowVisible($editor)) { throw 'Missing Win32 editor' }
+    $text = if ($Action -eq 'fillEditor') { (1..8 | ForEach-Object { 'Win32 live text 0123456789' }) -join "`r`n" } else { '' }
+    [void][TestbedControls]::SendText($editor, 0x000C, [IntPtr]::Zero, $text)
+    @{ editorHandle = $editor.ToInt64() } | ConvertTo-Json -Compress
+    return
+  }
   $foreground = [TestbedControls]::FindChild($parent, 'UrivfSkiaForeground')
   if ($Action -eq 'accessibility') {
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes

@@ -117,11 +117,6 @@ class WebViewGalleryState extends State<WebViewGallery> {
   private readonly panelOffset = new ValueNotifier(new Offset(24, 24));
   private dragOrigin: { pointer: Offset; panel: Offset } | null = null;
 
-  override initState(): void {
-    this.native = this.widget.supportsNative;
-    if (this.native) this.status = 'Opening WebView2';
-  }
-
   private get htmlPage(): string | null {
     return this.history[this.index]!;
   }
@@ -297,12 +292,13 @@ class WebViewGalleryState extends State<WebViewGallery> {
   }
 
   private settings(context: BuildContext): Widget {
-    const slider = (label: string, value: number, onChanged: ((value: number) => void) | null) =>
+    const slider = (label: string, value: number, onChanged: (value: number) => void) =>
       new SizedBox(
         220,
         undefined,
         new Row([new Text(label), new Expanded(new M.Slider({ value, onChanged }))]),
       );
+    const settingsLabel = this.native ? 'tint settings' : 'blur settings';
     const tint = tintColors[this.tint]!;
     const followTheme = M.TextButton.icon({
       icon: new Icon(this.followTheme ? M.Icons.check : M.Icons.palette_outlined),
@@ -317,7 +313,13 @@ class WebViewGalleryState extends State<WebViewGallery> {
       new Wrap(
         [
           new M.TextButton({
-            child: new Text(this.settingsVisible ? 'Close blur settings' : 'Blur settings'),
+            child: new Text(
+              this.settingsVisible
+                ? `Close ${settingsLabel}`
+                : this.native
+                  ? 'Tint settings'
+                  : 'Blur settings',
+            ),
             onPressed: () =>
               this.setState(() => {
                 this.settingsVisible = !this.settingsVisible;
@@ -325,16 +327,15 @@ class WebViewGalleryState extends State<WebViewGallery> {
           }),
           ...(this.settingsVisible
             ? [
-                slider(
-                  `Blur ${(this.strength * 16).toFixed(1)} px`,
-                  this.strength,
-                  this.native
-                    ? null
-                    : (value) =>
+                ...(!this.native
+                  ? [
+                      slider(`Blur ${(this.strength * 16).toFixed(1)} px`, this.strength, (value) =>
                         this.setState(() => {
                           this.strength = value;
                         }),
-                ),
+                      ),
+                    ]
+                  : []),
                 slider(`Tint ${Math.round(this.opacity * 100)}%`, this.opacity, (value) =>
                   this.setState(() => {
                     this.opacity = value;

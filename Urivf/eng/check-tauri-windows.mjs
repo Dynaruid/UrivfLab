@@ -12,9 +12,11 @@ import { capture, execute, startOwnedCommand } from '../sdk/tooling/cli/src/comm
 import { publishDirectory, removeDirectory } from '../sdk/tooling/cli/src/publication.mjs';
 import {
   checkGalleryWebView,
+  checkPlatformGalleryBlur,
   checkTestbedPlatformViews,
   clickCanvasControl,
   openHostServices,
+  openPlatformGallery,
   pixel,
   recoverDirectContext,
   recoverWorkerContext,
@@ -410,11 +412,21 @@ try {
   if (args.includes('--platform-views')) {
     assert.equal(config.name, '@urivf/testbed-3');
     page.setDefaultTimeout(20_000);
+    if (!args.includes('--win32-platform-views')) {
+      await openPlatformGallery(page);
+      console.log(
+        renderMode,
+        'Platform views checkerboard contrast',
+        await checkPlatformGalleryBlur(page),
+      );
+    }
     await checkTestbedPlatformViews(page, { extended: false, liveBackdrop: true });
-    if (renderMode === 'direct')
-      await checkGalleryWebView(page, {
-        nativeVisible: () => runWin32Control(child.pid, 'nativeWebView').visible,
-      });
+    await checkGalleryWebView(page, {
+      checkBlur: true,
+      ...(renderMode === 'direct'
+        ? { nativeVisible: () => runWin32Control(child.pid, 'nativeWebView').visible }
+        : {}),
+    });
     console.log('Packaged Testbed 3 DOM PlatformView verified in WebView2', renderMode);
   }
   if (args.includes('--win32-platform-views')) {

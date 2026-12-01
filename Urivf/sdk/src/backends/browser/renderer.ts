@@ -478,7 +478,9 @@ export class BrowserRenderer implements Renderer {
       return { status: 'rejected', reason: 'oversize' };
     const started = performance.now();
     const platformViews = this.platformViews;
-    let prepared = platformViews?.prepare(frame);
+    let prepared = platformViews?.prepare(frame, (range, bounds) =>
+      this.library.rasterPlatformView(frame, range, bounds),
+    );
     const commit =
       platformViews &&
       (() => {

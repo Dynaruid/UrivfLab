@@ -161,6 +161,36 @@ export async function openPlatformGallery(page) {
   await page.getByRole('button', { name: 'Next overlap case', exact: true }).waitFor();
 }
 
+export async function checkPlatformGalleryBlur(page, sample = (x, y) => pixel(page, x, y)) {
+  await labelContaining(page, 'Interleaved layers').waitFor();
+  const overlay = page.locator('[data-semantics-identifier="platform-gallery-effect"]');
+  await overlay.waitFor();
+  const bounds = await overlay.boundingBox();
+  assert(bounds);
+  const x = bounds.x + 20;
+  const inside = bounds.y + 90;
+  const outside = bounds.y + 130;
+  const contrast = async (y) => {
+    const a = await sample(x, y);
+    const b = await sample(x + 20, y);
+    return Math.max(...a.slice(0, 3).map((channel, index) => Math.abs(channel - b[index])));
+  };
+  const disable = page.getByRole('button', { name: 'Disable backdrop blur', exact: true });
+  const enable = page.getByRole('button', { name: 'Enable backdrop blur', exact: true });
+  const blurred = await contrast(inside);
+  const outsideContrast = await contrast(outside);
+  await clickCanvasControl(page, disable);
+  await enable.waitFor();
+  const sharp = await contrast(inside);
+  const observed = JSON.stringify({ blurred, sharp, outsideContrast });
+  assert(sharp > 65 && blurred < sharp / 3, 'The shipped checkerboard did not blur ' + observed);
+  assert(outsideContrast > 80, 'The checkerboard outside the overlay was blurred ' + observed);
+  await clickCanvasControl(page, enable);
+  await disable.waitFor();
+  assert((await contrast(inside)) < sharp / 3, 'Re-enabling blur did not soften the checkerboard');
+  return { blurred, sharp, outsideContrast };
+}
+
 async function openEditorAndIframeDemo(page) {
   if (await page.locator(foreground).count()) {
     await clickCanvasControl(page, page.getByRole('tablist').first().getByRole('tab').first());
@@ -257,6 +287,7 @@ async function checkGalleryOverlap(page) {
   const next = () => action('Next overlap case');
   await labelContaining(page, 'Interleaved layers').waitFor();
   await editor.waitFor();
+  await checkPlatformGalleryBlur(page);
   const id = await page.locator(editorType).getAttribute('id');
   const original = await editor.boundingBox();
   assert(original);
@@ -271,7 +302,12 @@ async function checkGalleryOverlap(page) {
   await labelContaining(page, 'Translucent cover').waitFor();
   await next();
   await labelContaining(page, 'Pointer pass-through').waitFor();
-  await page.mouse.click(original.x + 66, original.y + 41);
+  const point = { x: original.x + 66, y: original.y + 41 };
+  await page.waitForFunction(
+    ({ x, y, selector }) => document.elementFromPoint(x, y)?.matches(selector),
+    { ...point, selector: editorType + ' textarea' },
+  );
+  await page.mouse.click(point.x, point.y);
   assert(await editor.evaluate((element) => element === document.activeElement));
   await page.keyboard.insertText('갤러리');
   const draft = await editor.inputValue();
@@ -303,36 +339,47 @@ async function checkGalleryOverlap(page) {
   await editor.waitFor({ state: 'detached' });
 }
 
-export async function checkGalleryWebView(page, { nativeVisible, external } = {}) {
+async function checkGalleryBlur(page, frame) {
+  await clickCanvasControl(page, page.getByRole('button', { name: 'Blur settings', exact: true }));
+  const effect = page.locator(backdrop);
+  await effect.waitFor({ state: 'visible' });
+  const panel = await effect.boundingBox();
+  const slider = await page.getByRole('slider').first().boundingBox();
+  assert(panel && slider);
+  const y = panel.y + panel.height - 18;
+  const inside = panel.x + panel.width - 48;
+  const outside = panel.x - 32;
+  const contrast = async (x) =>
+    Math.abs((await pixel(page, x, y))[0] - (await pixel(page, x + 8, y))[0]);
+  const root = frame.locator('html');
+  await root.evaluate((element) => {
+    const style = element.ownerDocument.createElement('style');
+    style.id = 'testbed-blur-stripes';
+    style.textContent = `html { background: repeating-linear-gradient(90deg, black 0 8px, white 8px 16px); }
+      body { visibility: hidden; }`;
+    element.append(style);
+  });
+  try {
+    const softened = await contrast(inside);
+    const outsideBefore = await contrast(outside);
+    await page.mouse.click(slider.x + 2, slider.y + slider.height / 2);
+    await effect.waitFor({ state: 'detached' });
+    const sharp = await contrast(inside);
+    assert(sharp > 90 && softened < sharp / 3, 'The floating panel did not blur the document');
+    assert(outsideBefore > 160, 'The document outside the panel lost its stripe contrast');
+    await page.mouse.click(slider.x + slider.width - 2, slider.y + slider.height / 2);
+    await effect.waitFor({ state: 'visible' });
+    assert((await contrast(inside)) < sharp / 3, 'Increasing the slider did not restore blur');
+  } finally {
+    await root.locator('#testbed-blur-stripes').evaluate((element) => element.remove());
+  }
+}
+
+export async function checkGalleryWebView(page, { nativeVisible, external, checkBlur } = {}) {
   await clickCanvasControl(page, await navigationTab(page, /^WebView\b/, 5));
   const action = (name) =>
     clickCanvasControl(page, page.getByRole('button', { name, exact: true }));
   const status = page.locator('[data-semantics-identifier="gallery-webview-status"]');
-  if (nativeVisible) {
-    await status.and(page.locator('[aria-label="loaded help/index.html"]')).waitFor();
-    let visible = false;
-    for (let attempt = 0; attempt < 4 && !visible; attempt++) {
-      visible = nativeVisible();
-      if (!visible) await page.waitForTimeout(125);
-    }
-    assert(
-      visible,
-      'The native WebView2 control is not visible\n' +
-        (await page.locator('main').ariaSnapshot())
-          .split('\n')
-          .filter((line) =>
-            /resource|foreground|opening|unavailable|error|Clip|Platform|WebView/i.test(line),
-          )
-          .slice(0, 20)
-          .join('\n'),
-    );
-    await action('Open bundled details');
-    await status.and(page.locator('[aria-label="loaded help/details.html"]')).waitFor();
-    await action('Back');
-    await status.and(page.locator('[aria-label="loaded help/index.html"]')).waitFor();
-    await action('Use HTML WebView');
-  }
-
   const selector = 'iframe[title="Local WebView sample"]';
   const iframe = page.locator(selector);
   const frame = page.frameLocator(selector);
@@ -364,7 +411,8 @@ export async function checkGalleryWebView(page, { nativeVisible, external } = {}
   await page.locator(backdrop).first().waitFor({ state: 'visible' });
   await counter.click();
   assert.equal(await counter.innerText(), 'Count: 1');
-  await action('Blur settings');
+  if (checkBlur) await checkGalleryBlur(page, frame);
+  else await action('Blur settings');
   await clickCanvasControl(page, page.getByRole('button', { name: /^Tint color:/ }));
   await labelContaining(page, 'Follow theme: OFF').waitFor();
   await action('Close blur settings');
@@ -390,7 +438,35 @@ export async function checkGalleryWebView(page, { nativeVisible, external } = {}
     await action('Local sample');
     await counter.waitFor();
   }
-  if (nativeVisible) await clickCanvasControl(page, await navigationTab(page, /^Components\b/, 0));
+  if (nativeVisible) {
+    await action('Use WebView2');
+    await status.and(page.locator('[aria-label="loaded help/index.html"]')).waitFor();
+    let visible = false;
+    for (let attempt = 0; attempt < 4 && !visible; attempt++) {
+      visible = nativeVisible();
+      if (!visible) await page.waitForTimeout(125);
+    }
+    assert(
+      visible,
+      'The native WebView2 control is not visible\n' +
+        (await page.locator('main').ariaSnapshot())
+          .split('\n')
+          .filter((line) =>
+            /resource|foreground|opening|unavailable|error|Clip|Platform|WebView/i.test(line),
+          )
+          .slice(0, 20)
+          .join('\n'),
+    );
+    await page.getByRole('button', { name: 'Tint settings', exact: true }).waitFor();
+    assert.equal(await page.locator(backdrop).count(), 0);
+    await action('Open bundled details');
+    await status.and(page.locator('[aria-label="loaded help/details.html"]')).waitFor();
+    await action('Back');
+    await status.and(page.locator('[aria-label="loaded help/index.html"]')).waitFor();
+    await action('Use HTML WebView');
+    await page.locator(backdrop).waitFor({ state: 'visible' });
+    await clickCanvasControl(page, await navigationTab(page, /^Components\b/, 0));
+  }
 }
 
 export async function checkTestbedPlatformViews(
@@ -570,7 +646,7 @@ export async function checkTestbedPlatformViews(
   await page.locator(foreground).first().waitFor({ state: 'detached' });
   assert.equal(await page.locator('[data-urivf-platform-input]').count(), 0);
   if (galleryViews) {
-    await checkGalleryWebView(page, { external: webViewAddress });
+    await checkGalleryWebView(page, { external: webViewAddress, checkBlur: true });
     await clickCanvasControl(page, await navigationTab(page, /^Texture\b/, 6));
     await page.getByLabel('Texture preview').waitFor();
     assert.equal(await page.locator('iframe[title="Local WebView sample"]').count(), 0);

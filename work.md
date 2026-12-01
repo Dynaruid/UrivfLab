@@ -1,6 +1,6 @@
 # Doroti 대비 Urivf 후속 작업
 
-작성 2026-11-28 KST · 갱신 2026-11-30 KST · 상태 **부분 완료**
+작성 2026-11-28 KST · 갱신 2026-12-01 KST · 상태 **부분 완료**
 
 구현과 공급본별 검증 결과는 11월 28일자 이력에서 확인한다. 작업 번호와 우선순위는 기존 계획을 따른다. [구현·검증 이력](history/26/11/28/work-summary.md)
 
@@ -47,7 +47,10 @@
 - Apple Silicon에서 Xcode 27.2로 Testbed 3의 macOS `.app`·`.dmg`, iOS Simulator `.app`, 실기기용 개발 서명 `.ipa`를 빌드했다. 초기 Apple 검증의 공통 프런트엔드 빌드 ID는 `7e5a4eb20cac`로 시작하며 Rust 타깃은 각각 `aarch64-apple-darwin`, `aarch64-apple-ios-sim`, `aarch64-apple-ios`다. 후속 macOS 패키지 빌드 `35fe79f449ea`의 DMG 체크섬을 검증했다. 실기기용 IPA를 일반 CLI로 iPhone 12에 설치·실행했다. Simulator는 패키지 빌드까지 확인했고 iOS 런타임 검증은 실기기에서 진행했다. [Apple 실행 명령](history/26/11/27/work9-summary.md#apple-실행-명령)
 - AppKit 배치를 창의 콘텐츠 영역에 맞췄다. Retina 2×에서 판독한 편집기 상단과 프런트엔드 위치가 일치했고 실제 `+` 클릭에 카운터가 한 번 증가했다. 한글 IME, Tab·Shift+Tab, 인앱 모달 복귀 후 편집값 유지를 확인했다. VoiceOver 자막에서 편집기 이름, 텍스트 편집 역할, 캐럿 위치와 값을 확인했다. 디스플레이 간 이동과 배율 변경은 남아 있다. [AppKit 배치](Urivf/sdk/tooling/cli/templates/tauri/src/apple_platform_views_macos.rs)
 - iPhone 12에서 UIKit 편집기와 Skia 전경을 표시했고 `+` 터치 한 번에 카운터가 한 번 증가했다. 소프트웨어 키보드가 열려도 편집 영역이 보였고 한글 `나무`를 확정한 뒤 인앱 모달을 닫아도 값이 유지됐다. 키보드 프레임 변화에 따른 인셋 값은 추가 확인한다. iOS VoiceOver 발화는 이번 검증에서 제외했다.
-- `PlatformEffect`는 사각형 DOM 뷰와 iframe 위에서 배경과 앱 그림을 함께 흐리고 자식을 선명하게 그린다. 별도 OS 표면 위에는 틴트를 표시한다. Windows에서는 네이티브 표면 뒤로 들어가는 DOM 슬롯의 겹침을 허용한다. DOM 슬롯이 네이티브 표면보다 앞에 있어야 하는 장면은 뷰 대체 경로를 사용한다. [위젯](Urivf/src/framework/widgets/platform-effect.ts) · [네이티브 배치](Urivf/sdk/src/backends/browser/native-platform-views.ts)
+- `PlatformEffect`는 사각형 DOM 뷰와 iframe 위에서 HTML 요소의 `backdrop-filter`로 배경과 앱 그림을 흐린다. Windows에서는 필요한 영역의 CanvasKit 레이어와 Win32 EDIT·스크롤바·버튼의 라이브 표면을 페인트 순서대로 합성하고 한 번 흐린다. EDIT 경계를 포함한 효과 출력은 오버레이 경계로 자르고 뒤이은 틴트와 전경을 그 위에 합성한다. 입력 영역에 DOM이나 독립 HWND가 겹치거나 불투명한 CanvasKit 배경을 얻지 못하면 표면별 필터와 틴트 경로를 사용한다. Windows에서는 네이티브 표면 뒤로 들어가는 DOM 슬롯의 겹침을 허용한다. DOM 슬롯이 네이티브 표면보다 앞에 있어야 하는 장면은 뷰 대체 경로를 사용한다. [위젯](Urivf/src/framework/widgets/platform-effect.ts) · [브라우저 합성](Urivf/sdk/src/backends/browser/platform-views.ts) · [Windows 합성](Urivf/sdk/tooling/cli/templates/tauri/skia-foreground/src/win32.rs)
+- Testbed 3의 **Platform views** 첫 장면에서 배경 체크무늬의 블러를 켜고 끌 수 있다. Windows 패키지 `30618c93f914`의 `direct` 모드 화면에서 같은 두 타일의 최대 RGB 채널 차이가 블러를 끄면 127, 켜면 16이었다. [장면](sample/urivf-testbed-app-3/src/platform-views-gallery.ts) · [Windows 화면 검사](Urivf/eng/fixtures/testbed-win32-platform-views.mjs)
+- Windows x64 패키지 `5e282dbcd531`의 화면에서 같은 EDIT 영역의 가로 픽셀 차이 합이 블러를 끄면 452,212, 켜면 135,478이었다. 효과 바깥 픽셀과 EDIT 핸들을 유지했고, 블러를 켠 상태에서 텍스트를 지우면 화면에 반영됐다. [EDIT 픽셀 검사](Urivf/eng/fixtures/testbed-win32-platform-views.mjs)
+- Windows x64 패키지 `a847b6f5330f`의 200% 화면에서 EDIT 아래 경계를 가로지르는 인접 행의 평균 녹색 채널 차이 최댓값이 세 렌더 모드 모두 블러를 끄면 69.5, 켜면 1.5였다. 오버레이 밖에서 같은 경계를 측정한 값은 일치했다. 블러를 끄고 켜도 HWND를 유지했고, 입력과 스크롤바, Tab·Shift+Tab, 모달 복귀를 확인했다. [경계 픽셀 검사](Urivf/eng/fixtures/testbed-win32-platform-views.mjs)
 - Chrome의 세 렌더 모드에서 교차 출처 iframe의 줄무늬 대비가 줄고 내부 색 변화가 효과에 반영되는 것을 확인했다. 전경 버튼 픽셀·DOM 입력·초점 순서·뷰 이동과 폐기도 확인했다. Windows 배치 계획 검사에서는 가림으로 대체 장면을 표시한 뒤 DOM을 뒤로 옮겼을 때 기존 네이티브 뷰가 복귀했다. [DOM 검사](Urivf/eng/check-platform-views-dom.mjs) · [수명 검사](Urivf/eng/check-platform-view-lifecycle.mjs)
 - Windows 패키지 `414ba9d8f338`의 세 렌더 모드에서 로컬 iframe의 라이브 블러를 확인했다. direct에서는 틴트 전환, Win32 EDIT 핸들 유지, UI Automation·MSAA, Tab 복귀, 스크롤바, 모달 복귀와 두 네이티브 컨트롤을 확인했다. [Windows 검사](Urivf/eng/check-tauri-windows.mjs)
 - WebView 109에서 시작할 수 있도록 스타일시트 글꼴 로더의 취소 신호와 URL 파싱을 보완했다. Android x64 에뮬레이터에 Debug APK `414ba9d8f338`를 설치해 APK 해시를 대조하고, 틴트 전환, EditText 터치·입력, 키보드 인셋, 모달·회전·백그라운드 복귀와 기존 입력값 유지를 확인했다. [Android 검사](Urivf/eng/check-tauri-android-platform-views.mjs)

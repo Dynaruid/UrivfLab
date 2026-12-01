@@ -4,8 +4,14 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { t as readTar } from 'tar';
+import { backendCrates } from '../sdk/tooling/contracts/src/backend-supply.mjs';
 import { assertInstalledSupply } from '../sdk/tooling/contracts/src/installed-supply.cjs';
-import { localFile, relativeFile, sha256 } from '../sdk/tooling/contracts/src/node-files.mjs';
+import {
+  fileTree,
+  localFile,
+  relativeFile,
+  sha256,
+} from '../sdk/tooling/contracts/src/node-files.mjs';
 import {
   buildStage,
   readBuildState,
@@ -96,11 +102,18 @@ function damagedPackages(app, supply) {
     .filter(([name, { files }]) => {
       try {
         const root = localFile(app, 'node_modules/' + name);
-        return !files.every(([relative, bytes, hash]) => {
+        const intact = files.every(([relative, bytes, hash]) => {
           const file = path.join(root, relative);
           const info = fs.lstatSync(file, { throwIfNoEntry: false });
           return info?.isFile() && info.size === bytes && sha256(file) === hash;
         });
+        if (!intact) return true;
+        // The Rust SDK rejects any files added to dist, including IDE-generated caches.
+        return (
+          Object.hasOwn(backendCrates, name.slice('@urivf/'.length)) &&
+          fileTree(localFile(root, 'dist')).length !==
+            files.filter(([relative]) => relative.startsWith('dist/')).length
+        );
       } catch {
         return true;
       }

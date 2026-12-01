@@ -30,13 +30,19 @@ export async function openNativePlatformViewSession(
   const control = platform + '_platform_view';
   const command = (request: Record<string, unknown>) =>
     invoke<void>(control, { request: { owner, ...request } });
+  let opened: { nativeBackdrop?: boolean; backdropScene?: boolean } | null;
   try {
-    await invoke(control, { request: { action: 'open', owner }, ...(events ? { events } : {}) });
+    opened = await invoke(control, {
+      request: { action: 'open', owner },
+      ...(events ? { events } : {}),
+    });
   } catch (error) {
     release();
     throw error;
   }
   return {
+    nativeBackdrop: platform === 'windows' && opened?.nativeBackdrop === true,
+    backdropScene: platform === 'windows' && opened?.backdropScene === true,
     create: (instanceId, viewType, text) =>
       command({ action: 'create', instanceId, viewType, text }),
     update: (instanceId, text) => command({ action: 'update', instanceId, text }),

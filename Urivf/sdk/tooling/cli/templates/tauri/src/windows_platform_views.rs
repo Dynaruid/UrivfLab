@@ -5,17 +5,18 @@ use std::{
     rc::Rc,
 };
 
-use urivf_skia_foreground::{
-    win32::{
-        ChildWindowLayout, CompositionForeground, ControlType, NativeControl, NativeControlEvent,
-        NativeControlEvents, NativeHitRegion, NativePointerKind, PreparedForeground,
-    },
-    ForegroundFrame, FrameKey, SUPPLY_MANIFEST,
-};
 use serde_json::{json, Value};
 use tauri::{
     ipc::{Channel, InvokeBody, JavaScriptChannelId, Request},
     Builder, Manager, PhysicalSize, Webview, WindowEvent, Wry,
+};
+use urivf_skia_foreground::{
+    win32::{
+        ChildWindowLayout, CompositionForeground, ControlType, NativeBackdrop, NativeControl,
+        NativeControlEvent, NativeControlEvents, NativeDrawing, NativeHitRegion, NativeLayer,
+        NativePointerKind,
+    },
+    ForegroundFrame, FrameKey, SUPPLY_MANIFEST,
 };
 use windows::Win32::{
     Foundation::{HWND, POINT, RECT},
@@ -24,7 +25,7 @@ use windows::Win32::{
 
 use crate::{
     desktop_platform_view_wire::{
-        id, parse_frame, pixel, Bounds, Command, ControlEvent, Event, Frame, Owner, Pointer,
+        id, parse_frame, pixel, Bounds, Command, ControlEvent, Event, Frame, Layer, Owner, Pointer,
         HOST_WIRE_VERSION, MAX_ID, MAX_REGIONS, MAX_VIEWS,
     },
     windows_webview::HostedPage,
@@ -54,14 +55,10 @@ struct PresentedLayout {
     // The frame's geometry stays in WebView pixels until the next submission.
     pointer: PointerFrame,
     placements: Vec<Placement>,
+    layers: Vec<NativeLayer>,
     regions: Vec<RECT>,
     offset: POINT,
     client: RECT,
-}
-
-enum ForegroundPlacement {
-    Frame(Option<PreparedForeground>),
-    Shift(POINT),
 }
 
 struct Session {
@@ -120,6 +117,124 @@ fn translate(rect: RECT, offset: POINT) -> RECT {
         right: rect.right + offset.x,
         bottom: rect.bottom + offset.y,
     }
+}
+
+const MAX_BACKDROPS: usize = 4;
+
+fn decode_layers<'a>(
+    frame: &Frame,
+    key: FrameKey,
+    mut commands: &'a [u8],
+    origin: POINT,
+) -> Result<(Vec<NativeLayer>, Vec<NativeDrawing<'a>>), String> {
+    let decode = |bytes: &[u8]| -> Result<ForegroundFrame, String> {
+        let drawing = ForegroundFrame::decode(bytes, key)
+            .map_err(|error| format!("Unsupported native foreground: {error:?}"))?;
+        if !drawing.matches_dimensions(frame.width, frame.height, frame.scale) {
+            return Err("The native drawing and window placement dimensions differ".into());
+        }
+        Ok(drawing)
+    };
+    let raster = match frame.raster_bounds {
+        Some([left, top, right, bottom])
+            if left >= 0
+                && top >= 0
+                && right > left
+                && bottom > top
+                && right <= frame.width.min(16_384)
+                && bottom <= frame.height.min(16_384)
+                && matches!(frame.layers.first(), Some(Layer::Draw { after: 0, .. })) =>
+        {
+            let rect = RECT {
+                left,
+                top,
+                right,
+                bottom,
+            };
+            let bytes = (right - left) as usize * (bottom - top) as usize * 4;
+            Some((translate(rect, origin), bytes))
+        }
+        Some(_) => return Err("Invalid native backdrop raster bounds".into()),
+        None => None,
+    };
+    if frame.layers.is_empty() {
+        if commands.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        return Ok((
+            vec![NativeLayer::Draw {
+                after: frame.placements.len(),
+                index: 0,
+            }],
+            vec![NativeDrawing::Shape(decode(commands)?)],
+        ));
+    }
+    if frame.layers.len() > MAX_VIEWS + 2 * MAX_BACKDROPS {
+        return Err("Too many native composition layers".into());
+    }
+    let mut after = usize::from(raster.is_none());
+    let mut backdrops = 0;
+    let mut layers = Vec::with_capacity(frame.layers.len());
+    let mut draws = Vec::new();
+    for layer in &frame.layers {
+        let position = match *layer {
+            Layer::Draw { after, .. } | Layer::Backdrop { after, .. } => after,
+        };
+        if position < after || position > frame.placements.len() {
+            return Err("Invalid native composition order".into());
+        }
+        after = position;
+        layers.push(match *layer {
+            Layer::Draw { bytes, .. } => {
+                let (drawing, remaining) = commands
+                    .split_at_checked(bytes)
+                    .ok_or("Invalid native drawing length")?;
+                let index = draws.len();
+                draws.push(if let Some((bounds, expected)) = raster {
+                    if bytes != expected
+                        || (index == 0 && drawing[3..].iter().step_by(4).any(|&a| a != 255))
+                    {
+                        return Err("Invalid native backdrop raster data".into());
+                    }
+                    NativeDrawing::Raster {
+                        bounds,
+                        pixels: drawing,
+                    }
+                } else {
+                    NativeDrawing::Shape(decode(drawing)?)
+                });
+                commands = remaining;
+                NativeLayer::Draw { after, index }
+            }
+            Layer::Backdrop {
+                bounds,
+                sigma,
+                saturation,
+                ..
+            } => {
+                backdrops += 1;
+                if backdrops > MAX_BACKDROPS
+                    || !(0.0..=16.0).contains(&sigma)
+                    || !(0.0..=2.0).contains(&saturation)
+                    || (sigma == 0.0 && saturation == 1.0)
+                {
+                    return Err("Invalid native backdrop settings".into());
+                }
+                NativeLayer::Backdrop {
+                    after,
+                    effect: NativeBackdrop {
+                        bounds: bounds.physical(origin, frame.scale)?,
+                        sigma: (sigma * frame.scale).min(250.0) as f32,
+                        saturation: saturation as f32,
+                    },
+                }
+            }
+        });
+    }
+    if !commands.is_empty() || (raster.is_some() && backdrops == 0) {
+        return Err("Unclaimed native drawing bytes".into());
+    }
+    Ok((layers, draws))
 }
 
 thread_local! {
@@ -187,7 +302,7 @@ impl Session {
         let mut client = RECT::default();
         unsafe { GetClientRect(parent, &mut client) }.map_err(text_error)?;
         let mut placements: Vec<Placement> = Vec::with_capacity(frame.placements.len());
-        for placement in frame.placements {
+        for placement in &frame.placements {
             if !self.controls.contains_key(&placement.instance_id)
                 || placements
                     .iter()
@@ -204,7 +319,7 @@ impl Session {
             });
         }
         let mut regions = Vec::with_capacity(frame.input.len());
-        for hit in frame.input {
+        for hit in &frame.input {
             let placement = placements
                 .iter()
                 .find(|placement| placement.id == hit.instance_id)
@@ -214,9 +329,16 @@ impl Session {
                 regions.push(rect);
             }
         }
+        let local_client = translate(
+            client,
+            POINT {
+                x: -offset.x,
+                y: -offset.y,
+            },
+        );
         let foreground_clip = placements
             .iter()
-            .map(|placement| intersect(translate(placement.clip, offset), client))
+            .map(|placement| intersect(placement.clip, local_client))
             .filter(|clip| visible(*clip))
             .reduce(|a, b| RECT {
                 left: a.left.min(b.left),
@@ -224,21 +346,12 @@ impl Session {
                 right: a.right.max(b.right),
                 bottom: a.bottom.max(b.bottom),
             });
-        let foreground = if commands.is_empty() {
-            None
-        } else {
-            let decoded = ForegroundFrame::decode(commands, key)
-                .map_err(|error| format!("Unsupported native foreground: {error:?}"))?;
-            if !decoded.matches_dimensions(frame.width, frame.height, frame.scale) {
-                return Err("The native drawing and window placement dimensions differ".into());
-            }
-            Some(decoded)
-        };
+        let (layers, drawings) = decode_layers(&frame, key, commands, origin)?;
         let has_projected_controls = placements
             .iter()
             .any(|placement| self.controls[&placement.id].control.is_projected());
-        let prepared = if let Some(clip) =
-            foreground_clip.filter(|_| foreground.is_some() || has_projected_controls)
+        if let Some(clip) =
+            foreground_clip.filter(|_| !drawings.is_empty() || has_projected_controls)
         {
             if self.foreground.is_none() {
                 self.foreground = Some(
@@ -247,26 +360,12 @@ impl Session {
             }
             let presentation = self.foreground.as_mut().unwrap();
             presentation.prepare_window(client).map_err(text_error)?;
-            if let Some(decoded) = foreground {
-                presentation
-                    .prepare(
-                        &decoded,
-                        POINT {
-                            x: origin.x + offset.x,
-                            y: origin.y + offset.y,
-                        },
-                        clip,
-                    )
-                    .map_err(text_error)?
-            } else {
-                None
-            }
-        } else {
-            if let Some(foreground) = &mut self.foreground {
-                foreground.hide().map_err(text_error)?;
-            }
-            None
-        };
+            presentation
+                .prepare_projected_drawings(&drawings, origin, clip)
+                .map_err(text_error)?;
+        } else if let Some(foreground) = &mut self.foreground {
+            foreground.hide().map_err(text_error)?;
+        }
         let layout = PresentedLayout {
             pointer: PointerFrame {
                 sequence: key.sequence,
@@ -275,11 +374,12 @@ impl Session {
                 scale: frame.scale,
             },
             placements,
+            layers,
             regions,
             offset,
             client,
         };
-        self.place(parent, &layout, ForegroundPlacement::Frame(prepared), None)?;
+        self.place(parent, &layout, None)?;
         self.layout = Some(layout);
         Ok(())
     }
@@ -288,7 +388,6 @@ impl Session {
         &mut self,
         parent: HWND,
         layout: &PresentedLayout,
-        foreground_placement: ForegroundPlacement,
         webview_move: Option<(HWND, RECT, bool)>,
     ) -> Result<(), String> {
         for (id, control) in &self.controls {
@@ -311,13 +410,6 @@ impl Session {
         }
         if let Some(foreground) = self.foreground.as_ref() {
             foreground.queue_window(&mut windows, webview_move.is_some());
-            match &foreground_placement {
-                ForegroundPlacement::Frame(Some(frame)) => {
-                    foreground.queue_frame(&mut windows, frame)
-                }
-                ForegroundPlacement::Frame(None) => {}
-                ForegroundPlacement::Shift(delta) => foreground.queue_shift(&mut windows, *delta),
-            }
         }
         let mut regions = Vec::with_capacity(layout.regions.len());
         for rect in &layout.regions {
@@ -374,10 +466,6 @@ impl Session {
             .as_mut()
             .filter(|foreground| foreground.hwnd().is_some())
         {
-            let (frame, retain) = match foreground_placement {
-                ForegroundPlacement::Frame(frame) => (frame, false),
-                ForegroundPlacement::Shift(_) => (None, true),
-            };
             // Submit the control and Skia visuals in the same DirectComposition transaction.
             let slots = layout.placements.iter().map(|placement| {
                 (
@@ -387,7 +475,7 @@ impl Session {
                 )
             });
             foreground
-                .present_slots(frame, retain, slots)
+                .present_slots(&layout.layers, layout.offset, layout.client, slots)
                 .map_err(text_error)?;
         }
         for placement in &layout.placements {
@@ -416,10 +504,6 @@ impl Session {
             return Ok(());
         };
         if layout.offset != offset || layout.client != client || webview_move.is_some() {
-            let delta = POINT {
-                x: offset.x - layout.offset.x,
-                y: offset.y - layout.offset.y,
-            };
             layout.offset = offset;
             layout.client = client;
             if let Some(foreground) = self
@@ -429,12 +513,7 @@ impl Session {
             {
                 foreground.prepare_window(client).map_err(text_error)?;
             }
-            self.place(
-                parent,
-                &layout,
-                ForegroundPlacement::Shift(delta),
-                webview_move,
-            )?;
+            self.place(parent, &layout, webview_move)?;
         }
         self.layout = Some(layout);
         Ok(())
@@ -561,7 +640,7 @@ async fn windows_platform_view(
         let types = grants(webview)?;
         if matches!(request, Command::Probe) {
             let skia: Value = serde_json::from_str(SUPPLY_MANIFEST).map_err(text_error)?;
-            return Ok(json!({ "wireVersion": HOST_WIRE_VERSION, "types": types, "skia": skia }));
+            return Ok(json!({ "wireVersion": HOST_WIRE_VERSION, "types": types, "skia": skia, "nativeBackdrop": true, "backdropScene": true }));
         }
         let parent = webview.window().hwnd().map_err(text_error)?;
         let mut start_page = None;
@@ -607,7 +686,7 @@ async fn windows_platform_view(
                         hidden_through: 0,
                     },
                 );
-                return Ok(Value::Null);
+                return Ok(json!({ "nativeBackdrop": true, "backdropScene": true }));
             }
             let session = sessions
                 .get_mut(label)

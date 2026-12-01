@@ -58,7 +58,8 @@ type Scenario = (typeof scenarios)[number];
 
 const stageWidth = 440;
 const stageHeight = 240;
-const editorText = 'Edit text in the host control.\n한글을 입력하거나 선택할 수 있습니다.';
+const editorText =
+  'Edit text in the host control.\nTry selecting text under the overlay.\n한글을 입력하거나 선택할 수 있습니다.';
 
 class CheckerboardPainter extends CustomPainter {
   constructor(
@@ -100,6 +101,7 @@ export class PlatformViewsGallery extends StatefulWidget {
 
 class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
   private stage = scenarios.indexOf('Interleaved layers');
+  private blur = true;
   private controlsMounted = true;
   private foregroundTaps = 0;
   private hostTaps = 0;
@@ -196,8 +198,16 @@ class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
     );
     const full = scenario === 'Full cover';
     const opaque = full || scenario === 'Partial cover';
-    const effect = new PlatformEffect({
-      style: { strength: opaque ? 0 : 0.375, tint: opaque ? 0xffff5500 : 0x99ff5500 },
+    const effect = new Semantics({
+      identifier: 'platform-gallery-effect',
+      label: 'Platform effect overlay',
+      container: true,
+      child: new PlatformEffect({
+        style: {
+          strength: !opaque && this.blur ? 0.625 : 0,
+          tint: opaque ? 0xffff5500 : 0x38ff5500,
+        },
+      }),
     });
     const foreground = new Positioned(
       scenario === 'Pointer pass-through'
@@ -247,10 +257,7 @@ class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
             Positioned.fill(
               new RepaintBoundary(
                 new CustomPaint(undefined, {
-                  painter: new CheckerboardPainter(
-                    scheme.surfaceContainer,
-                    scheme.surfaceContainerHighest,
-                  ),
+                  painter: new CheckerboardPainter(scheme.surface, scheme.primary),
                 }),
               ),
               { key: new ValueKey('gallery-checkerboard') },
@@ -294,7 +301,11 @@ class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
         child: new Column(
           [
             new Text('Platform views', { style: M.Theme.of(context).textTheme.titleLarge! }),
-            new Text('Try the host button and editor with Urivf layers.'),
+            new Text(
+              this.widget.nativeHost && this.widget.nativeHost !== 'windows'
+                ? 'Compare the checkerboard with blur on and off. Native controls use tint.'
+                : 'Compare the checkerboard and controls with blur on and off.',
+            ),
             new Semantics({
               liveRegion: true,
               child: new Text(
@@ -308,6 +319,13 @@ class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
                   onPressed: () =>
                     this.setState(() => {
                       this.stage = (this.stage + 1) % scenarios.length;
+                    }),
+                }),
+                new M.TextButton({
+                  child: new Text(this.blur ? 'Disable backdrop blur' : 'Enable backdrop blur'),
+                  onPressed: () =>
+                    this.setState(() => {
+                      this.blur = !this.blur;
                     }),
                 }),
                 new M.TextButton({

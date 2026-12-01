@@ -4,7 +4,11 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { capture } from '../../sdk/tooling/cli/src/commands.mjs';
-import { clickCanvasControl, openPlatformGallery } from './testbed-platform-views.mjs';
+import {
+  checkPlatformGalleryBlur,
+  clickCanvasControl,
+  openPlatformGallery,
+} from './testbed-platform-views.mjs';
 
 export async function checkWin32PlatformViews(page, pid) {
   const manifest = JSON.parse(
@@ -14,7 +18,7 @@ export async function checkWin32PlatformViews(page, pid) {
     ),
   );
   const nativeScript = fileURLToPath(new URL('./testbed-win32-controls.ps1', import.meta.url));
-  const native = (action = 'inspect', point) =>
+  const native = (action = 'inspect', point, size) =>
     JSON.parse(
       capture(
         'powershell.exe',
@@ -30,6 +34,7 @@ export async function checkWin32PlatformViews(page, pid) {
           '-Action',
           action,
           ...(point ? ['-ClickX', String(point[0]), '-ClickY', String(point[1])] : []),
+          ...(size ? ['-SampleWidth', String(size[0]), '-SampleHeight', String(size[1])] : []),
         ],
         { timeout: 10000 },
       ),
@@ -44,12 +49,66 @@ export async function checkWin32PlatformViews(page, pid) {
     manifest.targets['x86_64-pc-windows-msvc'],
   );
   assert(probe.types.includes('urivf.win32.edit'));
+  assert.equal(probe.nativeBackdrop, true);
+  assert.equal(probe.backdropScene, true);
   const initial = new URL(page.url());
   assert.equal(native('showProbe').visible, true);
   await openPlatformGallery(page);
-  await page.locator('[aria-label*="Interleaved layers"]').first().waitFor();
+  const dpr = await page.evaluate(() => devicePixelRatio);
+  const checkerboard = await checkPlatformGalleryBlur(
+    page,
+    (x, y) => native('sampleClient', [Math.round(x * dpr), Math.round(y * dpr)]).sample,
+  );
+  console.log('Windows Platform views checkerboard contrast', checkerboard);
   const galleryAction = (name) =>
     clickCanvasControl(page, page.getByRole('button', { name, exact: true }));
+  const overlay = await page
+    .locator('[data-semantics-identifier="platform-gallery-effect"]')
+    .boundingBox();
+  assert(overlay);
+  const editorPatch = (outside = false) =>
+    native(
+      'sampleClient',
+      [Math.round((overlay.x + (outside ? -39 : 10)) * dpr), Math.round((overlay.y + 3) * dpr)],
+      [Math.round((outside ? 30 : 80) * dpr), Math.round(63 * dpr)],
+    );
+  // The panel crosses the bottom of EDIT 40 logical pixels above its own edge.
+  const editorBoundary = (outside = false) =>
+    native(
+      'sampleClient',
+      [Math.round((overlay.x + (outside ? -46 : 8)) * dpr), Math.round((overlay.y + 66) * dpr)],
+      [Math.round((outside ? 32 : 84) * dpr), Math.round(28 * dpr)],
+    );
+  const boundaryJump = (rows) =>
+    Math.max(...rows.slice(1).map((green, index) => Math.abs(green - rows[index])));
+  assert(editorPatch().edges > 0, 'The default gallery text missed the blur region');
+  const originalEditor = native('fillEditor').editorHandle;
+  const blurred = editorPatch();
+  const outside = editorPatch(true);
+  const blurredBoundary = boundaryJump(editorBoundary().rowGreen);
+  const outsideBoundary = editorBoundary(true).rowGreen;
+  await galleryAction('Disable backdrop blur');
+  await page.getByRole('button', { name: 'Enable backdrop blur', exact: true }).waitFor();
+  const sharp = editorPatch();
+  const sharpBoundary = boundaryJump(editorBoundary().rowGreen);
+  assert(
+    sharpBoundary > 30 && blurredBoundary < sharpBoundary / 3,
+    JSON.stringify({ blurredBoundary, sharpBoundary }),
+  );
+  assert.deepEqual(editorBoundary(true).rowGreen, outsideBoundary);
+  assert(sharp.edges > 800 && blurred.edges < sharp.edges / 2, JSON.stringify({ blurred, sharp }));
+  assert.deepEqual(editorPatch(true), outside, 'The native blur crossed its clip');
+  assert.equal(blurred.editorHandle, originalEditor);
+  assert.equal(sharp.editorHandle, originalEditor, 'Toggling blur recreated EDIT');
+  await galleryAction('Enable backdrop blur');
+  await page.getByRole('button', { name: 'Disable backdrop blur', exact: true }).waitFor();
+  assert.equal(native('clearEditor').editorHandle, sharp.editorHandle);
+  const cleared = editorPatch();
+  assert(cleared.meanGreen > blurred.meanGreen + 1, JSON.stringify({ blurred, cleared }));
+  console.log('Windows EDIT pixels with blur on and off', {
+    textEdges: [blurred.edges, sharp.edges],
+    boundaryJump: [blurredBoundary, sharpBoundary],
+  });
   for (const stage of ['Translucent cover', 'Pointer pass-through', 'Reverse order']) {
     await galleryAction('Next overlap case');
     await page
@@ -131,14 +190,23 @@ export async function checkWin32PlatformViews(page, pid) {
   assert.deepEqual(original.editorBackground, original.windowColor);
   assert(original.sampleUnobstructed && hasTint(original), JSON.stringify(original));
   assert.equal(await page.locator('canvas[data-urivf-platform-foreground]').count(), 0);
+  const plusBounds = await page.getByRole('button', { name: 'Add above editor' }).boundingBox();
+  assert(plusBounds);
+  const plusPixel = () =>
+    native('sampleClient', [
+      Math.round((plusBounds.x + 6) * dpr),
+      Math.round((plusBounds.y + 6) * dpr),
+    ]).sample;
+  const foreground = plusPixel();
+  assert.deepEqual(foreground, [78, 60, 126]);
   await clickCanvasControl(page, page.getByRole('button', { name: 'Enable backdrop' }));
   const disableBackdrop = page.getByRole('button', { name: 'Disable backdrop' });
   await disableBackdrop.waitFor();
-  const fallback = await waitVisible(true);
-  assert.equal(fallback.handle, original.handle);
-  assert(hasTint(fallback), JSON.stringify(fallback));
+  const filtered = await waitVisible(true);
+  assert.equal(filtered.handle, original.handle);
+  assert(hasTint(filtered), JSON.stringify(filtered));
   assert.equal(await page.locator('[data-urivf-platform-effect]').count(), 0);
-  await clickCanvasControl(page, disableBackdrop);
+  assert.deepEqual(plusPixel(), foreground, 'Backdrop blur changed the foreground button');
   const plus = native('plus');
   assert.notEqual(plus.hitClass.toUpperCase(), 'EDIT');
   await page.locator('[aria-label*="Urivf clicks: 1"]').first().waitFor();

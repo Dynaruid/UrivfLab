@@ -19,6 +19,7 @@ import type { AssetRef } from '@urivf/core/foundation/assets';
 import type { Disposable } from '@urivf/core/foundation/disposable';
 import type {
   PaintFrame,
+  Rect,
   RendererCapabilities,
   RendererNotification,
   SubmitResult,
@@ -1546,6 +1547,33 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
     auxiliary.stop();
     auxiliary.surface.reset(auxiliary.lost, true);
     this.auxiliary = undefined;
+  }
+  /** Copy just the app pixels needed by the Windows compositor, in device coordinates. */
+  rasterPlatformView(frame: PaintFrame, range: PlatformViewDrawRange, bounds: Rect): Uint8Array {
+    const { x, y, width, height } = bounds;
+    const context = this.rasterContext();
+    const info = {
+      width,
+      height,
+      colorType: this.ck.ColorType.RGBA_8888,
+      alphaType: this.ck.AlphaType.Premul,
+      colorSpace: this.ck.ColorSpace.SRGB,
+    };
+    const surface = this.ck.MakeRenderTarget(context, info);
+    if (!surface) throw new Error('Native backdrop drawing surface unavailable');
+    try {
+      const canvas = surface.getCanvas();
+      canvas.translate(-x, -y);
+      const commands = platformViewDrawCommands(frame.commands, range);
+      this.replay.draw(canvas, frame, frame.token.metrics.scale, commands, surface);
+      surface.flush();
+      const pixels = canvas.readPixels(0, 0, info);
+      if (!(pixels instanceof Uint8Array) || pixels.byteLength !== width * height * 4)
+        throw new Error('Native backdrop drawing readback failed');
+      return pixels;
+    } finally {
+      surface.delete();
+    }
   }
   canBuildFrame(): boolean {
     return (

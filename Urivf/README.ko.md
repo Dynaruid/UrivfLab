@@ -38,7 +38,7 @@ API는 명시적인 하위 경로에서 import합니다. Core는 패키지 루�
 
 `@urivf/core/framework/widgets/platform-effect`의 `PlatformEffect`는 위젯 영역의 배경을 흐리고 채도와 틴트를 적용한 다음 자식을 그립니다. `style.strength`는 0–1, `style.saturation`은 0–2이며 `style.tint`는 ARGB 값입니다. 자식 없이 쓸 때는 `SizedBox`나 `Positioned`로 효과 크기를 지정합니다.
 
-CanvasKit은 같은 표면의 배경을 읽습니다. 브라우저 합성에서는 사각형으로 배치된 DOM 편집기와 iframe의 라이브 픽셀도 읽습니다. 호스트에서 별도의 OS 표면을 샘플링할 수 없는 영역에는 틴트를 적용합니다. [Testbed 3 Platform views](../sample/urivf-testbed-app-3/src/platform-views.ts)
+CanvasKit은 같은 표면의 배경을 읽습니다. 브라우저는 사각형 DOM 편집기와 iframe 위에 CSS `backdrop-filter`를 사용하는 HTML 요소를 합성합니다. Windows Tauri는 필요한 CanvasKit 영역과 Win32 EDIT, 스크롤바, 버튼의 라이브 표면을 페인트 순서대로 합성한 뒤 DirectComposition 효과를 한 번 적용합니다. 결과를 효과의 경계로 자르므로 컨트롤의 가장자리까지 흐려집니다. DOM이나 별도 OS 표면이 겹치는 영역은 표면별로 가능한 필터와 틴트를 적용합니다. [Testbed 3 Platform views](../sample/urivf-testbed-app-3/src/platform-views-gallery.ts)
 
 ## Widget 앱
 

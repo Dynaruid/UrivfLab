@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-use urivf_skia_foreground::FrameKey;
 use serde::{Deserialize, Serialize};
+use urivf_skia_foreground::FrameKey;
 
 pub const MAX_ID: u64 = (1 << 53) - 1;
 pub const MAX_VIEWS: usize = 8;
@@ -96,6 +96,22 @@ pub struct Bounds {
     pub height: f64,
 }
 
+#[cfg(windows)]
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Layer {
+    Draw {
+        after: usize,
+        bytes: usize,
+    },
+    Backdrop {
+        after: usize,
+        bounds: Bounds,
+        sigma: f64,
+        saturation: f64,
+    },
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Frame {
@@ -111,6 +127,11 @@ pub struct Frame {
     pub height: i32,
     pub placements: Vec<Placement>,
     pub input: Vec<Hit>,
+    #[cfg(windows)]
+    #[serde(default)]
+    pub layers: Vec<Layer>,
+    #[cfg(windows)]
+    pub raster_bounds: Option<[i32; 4]>,
 }
 
 impl Frame {
@@ -209,7 +230,13 @@ pub fn pixel(value: f64) -> Result<i32, String> {
 }
 
 pub fn parse_frame(bytes: &[u8]) -> Result<(Frame, &[u8]), String> {
-    if bytes.len() < 8 || bytes.len() > 384 * 1024 {
+    let shape_limit = 384 * 1024;
+    let limit = if cfg!(windows) {
+        8 * 1024 * 1024
+    } else {
+        shape_limit
+    };
+    if bytes.len() < 8 || bytes.len() > limit {
         return Err("Invalid native frame packet size".into());
     }
     let version = u32::from_le_bytes(bytes[..4].try_into().unwrap());
@@ -218,6 +245,10 @@ pub fn parse_frame(bytes: &[u8]) -> Result<(Frame, &[u8]), String> {
         return Err("Invalid native frame packet header".into());
     }
     let (metadata, commands) = bytes[8..].split_at(length);
-    let frame = serde_json::from_slice(metadata).map_err(|error| error.to_string())?;
+    let frame: Frame = serde_json::from_slice(metadata).map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    if bytes.len() > shape_limit && frame.raster_bounds.is_none() {
+        return Err("Invalid native shape frame packet size".into());
+    }
     Ok((frame, commands))
 }

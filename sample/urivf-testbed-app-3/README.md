@@ -10,7 +10,7 @@ Texture displays live frames on a canvas. Camera and WebCodecs depend on host su
 
 Open **Platform views** to try a host button and editor in the same scene as Urivf layers. **Next overlap case** cycles through ten arrangements, including full cover, interleaving, pointer pass-through, reversed order, and moving the editor. **Dispose controls** and **Create controls** exercise the host view lifecycle. Use **Open modal** and the **Urivf IME / native focus return** field to test focus and keyboard behavior. The stage scrolls horizontally in narrow windows.
 
-The Web app uses DOM controls. Windows Tauri uses a Win32 button and editor. Android, Linux, iOS, and macOS Tauri pair the native editor with a Material button. The foreground uses `PlatformEffect` for blur and tint over DOM views and tint over separately composited native controls. [Scene code](src/platform-views-gallery.ts)
+The first **Platform views** scene blurs the checkerboard and editor text behind the overlay. Use **Disable backdrop blur** and **Enable backdrop blur** to compare the same area. The Web app uses an HTML backdrop layer over DOM controls. Windows Tauri blends the Win32 editor into the checkerboard inside the overlay, including along the editor's lower edge. Android, Linux, iOS, and macOS Tauri tint their separately composited editors. [Scene code](src/platform-views-gallery.ts)
 
 **Open editor and iframe demo** opens the separate `+` overlay, backdrop toggle, view reordering, and modal checks. The Web app accepts a `platformFrame` query parameter for an HTTP(S) fixture that sends a verified ready message. Tauri uses the bundled iframe document. This page also links to the dedicated system editor demo on native hosts. **Open Host services** opens the window, file, restoration, and scene examples. [Editor and iframe code](src/platform-views.ts)
 
@@ -18,7 +18,7 @@ The Web app uses DOM controls. Windows Tauri uses a Win32 button and editor. And
 
 The navigation toolbar sits above the document. The floating panel starts visible and moves by its title bar. **Blur settings** controls blur, tint opacity, and tint color. **Follow theme** selects the light or dark tint. Moving the panel or changing its settings preserves the loaded document.
 
-The HTML WebView supports the bundled interactive page, browser history, and **Read title with JS**. On the Web target, the address field opens HTTP(S) pages that permit embedding. On Windows Tauri, the tab starts on native WebView2 with bundled help documents. Use **Use HTML WebView** to try live document blur. The panel uses tint over native WebView2. [WebView code](src/webview-gallery.ts)
+The **WebView** tab opens in HTML mode with live document blur. It supports the bundled interactive page, browser history, and **Read title with JS**. On the Web target, the address field opens HTTP(S) pages that permit embedding. On Windows Tauri, **Use WebView2** opens the bundled help documents on a separate native surface with **Tint settings** for the panel. [WebView code](src/webview-gallery.ts)
 
 ## Run
 

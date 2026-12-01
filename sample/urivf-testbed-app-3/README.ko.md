@@ -10,7 +10,7 @@ Texture는 Canvas에 실시간 프레임을 표시합니다. 카메라와 WebCod
 
 **Platform views**에서 호스트 버튼과 편집기 위에 Urivf 레이어를 겹쳐 볼 수 있습니다. **Next overlap case**로 전체 가림, 레이어 교차 배치, 포인터 통과, 순서 반전, 편집기 이동 등 10개 사례를 전환합니다. **Dispose controls**와 **Create controls**로 컨트롤을 제거하고 다시 생성합니다. **Open modal**과 **Urivf IME / native focus return** 입력란에서 포커스와 키보드 동작을 확인할 수 있습니다. 좁은 창에서는 장면을 가로로 스크롤할 수 있습니다.
 
-Web은 DOM 컨트롤을, Windows Tauri는 Win32 버튼과 편집기를 사용합니다. Android, Linux, iOS, macOS Tauri는 네이티브 편집기와 Material 버튼을 사용합니다. 겹침 영역의 `PlatformEffect`는 DOM 뷰에 블러와 색조를, 별도 합성되는 네이티브 컨트롤에 색조를 적용합니다. [장면 코드](src/platform-views-gallery.ts)
+**Platform views**의 첫 장면은 패널 아래 체크무늬와 편집기 글자를 흐립니다. **Disable backdrop blur**와 **Enable backdrop blur**로 같은 위치에서 비교할 수 있습니다. 웹은 DOM 컨트롤 위에 HTML 요소의 `backdrop-filter`를 사용합니다. Windows Tauri에서는 패널 안에서 Win32 편집기의 아래쪽 경계도 체크무늬와 함께 흐려집니다. Android, Linux, iOS, macOS Tauri의 별도 표면에 있는 편집기에는 틴트를 적용합니다. [장면 코드](src/platform-views-gallery.ts)
 
 **Open editor and iframe demo**에서 기존 `+` 오버레이, 블러 전환, 순서 변경, 모달을 시험할 수 있습니다. Web의 `platformFrame` 쿼리 매개변수는 검증 가능한 준비 메시지를 보내는 HTTP(S) 문서를 받습니다. Tauri는 앱에 포함된 iframe 문서를 사용합니다. 네이티브 호스트에서는 이 화면에서 전용 OS 편집기 데모도 열 수 있습니다. **Open Host services**에서 창, 파일, 복원, 장면 예제를 실행합니다. [편집기와 iframe 코드](src/platform-views.ts)
 
@@ -18,7 +18,7 @@ Web은 DOM 컨트롤을, Windows Tauri는 Win32 버튼과 편집기를 사용합
 
 문서 위에 탐색 도구 모음을 배치했습니다. 처음부터 표시되는 플로팅 패널은 제목 표시줄을 끌어 옮길 수 있습니다. **Blur settings**에서 블러 강도, 색조 투명도, 색상을 조절합니다. **Follow theme**는 밝은 테마와 어두운 테마에 맞춰 색상을 선택합니다. 패널을 움직이거나 설정을 바꿔도 열린 문서의 상태가 유지됩니다.
 
-HTML WebView에서는 앱에 포함된 대화형 페이지, 탐색 기록, **Read title with JS**를 사용할 수 있습니다. Web 타깃에서는 주소 입력란에 임베딩을 허용하는 HTTP(S) 페이지를 열 수 있습니다. Windows Tauri에서는 앱에 포함된 도움말을 네이티브 WebView2로 엽니다. **Use HTML WebView**로 전환하면 실제 문서에 블러를 적용할 수 있습니다. 네이티브 WebView2 위에는 색조가 적용됩니다. [WebView 코드](src/webview-gallery.ts)
+**WebView** 탭은 실제 문서에 블러를 적용하는 HTML WebView로 시작합니다. 앱에 포함된 대화형 페이지, 탐색 기록, **Read title with JS**를 사용할 수 있습니다. Web 타깃에서는 주소 입력란에 임베딩을 허용하는 HTTP(S) 페이지를 열 수 있습니다. Windows Tauri의 **Use WebView2**는 앱에 포함된 도움말을 별도 네이티브 표면에 열고 패널에 **Tint settings**를 제공합니다. [WebView 코드](src/webview-gallery.ts)
 
 ## 실행
 

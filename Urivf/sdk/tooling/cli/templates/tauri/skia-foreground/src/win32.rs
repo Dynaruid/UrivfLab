@@ -9,14 +9,15 @@ use windows::{
             WPARAM,
         },
         Graphics::{
-            Direct2D::Common::D2D_RECT_F,
+            Direct2D::Common::{D2D1_BORDER_MODE_HARD, D2D_RECT_F},
             Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP},
             Direct3D11::{
                 D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX,
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
             },
             DirectComposition::{
-                DCompositionCreateDevice, IDCompositionDevice, IDCompositionScaleTransform,
+                DCompositionCreateDevice, DCompositionCreateDevice3, IDCompositionDevice,
+                IDCompositionDevice3, IDCompositionEffect, IDCompositionScaleTransform,
                 IDCompositionSurface, IDCompositionTarget, IDCompositionVisual,
             },
             Dxgi::{
@@ -175,6 +176,37 @@ pub struct PreparedForeground {
     bounds: RECT,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub struct NativeBackdrop {
+    pub bounds: RECT,
+    pub sigma: f32,
+    pub saturation: f32,
+}
+
+pub enum NativeLayer {
+    Draw {
+        after: usize,
+        index: usize,
+    },
+    Backdrop {
+        after: usize,
+        effect: NativeBackdrop,
+    },
+}
+
+pub enum NativeDrawing<'a> {
+    Shape(ForegroundFrame),
+    Raster { bounds: RECT, pixels: &'a [u8] },
+}
+
+impl NativeLayer {
+    fn after(&self) -> usize {
+        match *self {
+            Self::Draw { after, .. } | Self::Backdrop { after, .. } => after,
+        }
+    }
+}
+
 struct ChildWindow(HWND);
 
 impl Drop for ChildWindow {
@@ -267,6 +299,10 @@ struct ForegroundBuffer {
 impl CompositionForeground {
     /// The parent belongs to this process and must outlive the foreground.
     pub fn new(parent: HWND) -> Result<Self> {
+        Self::new_device(parent, false)
+    }
+
+    fn new_device(parent: HWND, native_effects: bool) -> Result<Self> {
         unsafe {
             let mut device: Option<ID3D11Device> = None;
             let mut immediate = None;
@@ -285,7 +321,11 @@ impl CompositionForeground {
             };
             open(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| open(D3D_DRIVER_TYPE_WARP))?;
             let dxgi: IDXGIDevice = device.ok_or_else(|| Error::from_hresult(E_FAIL))?.cast()?;
-            let device: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
+            let device: IDCompositionDevice = if native_effects {
+                DCompositionCreateDevice3(&dxgi).or_else(|_| DCompositionCreateDevice(&dxgi))?
+            } else {
+                DCompositionCreateDevice(&dxgi)?
+            };
             let visual = device.CreateVisual()?;
             Ok(Self {
                 parent,
@@ -303,14 +343,17 @@ impl CompositionForeground {
     }
 
     pub fn with_projected_controls(parent: HWND) -> Result<Self> {
-        let mut foreground = Self::new(parent)?;
+        let mut foreground = Self::new_device(parent, true)?;
         foreground.projected = Some(ProjectedScene {
             root: unsafe { foreground.device.CreateVisual()? },
+            effects: foreground.device.cast().ok(),
             controls: Vec::new(),
+            drawings: Vec::new(),
+            raster: false,
+            layers: Vec::new(),
             color: None,
             capacity: RECT::default(),
             window_bounds: Cell::new(RECT::default()),
-            foreground_bounds: None,
         });
         Ok(foreground)
     }
@@ -329,7 +372,6 @@ impl CompositionForeground {
                 &self.device,
                 &scene.root,
             )?);
-            unsafe { scene.root.AddVisual(&self.visual, true, None)? };
         }
         scene.capacity.right = scene.capacity.right.max(client.right);
         scene.capacity.bottom = scene.capacity.bottom.max(client.bottom);
@@ -353,25 +395,15 @@ impl CompositionForeground {
                 "Stale native platform-view foreground",
             ));
         }
-        let left = clip.left.max(origin.x);
-        let top = clip.top.max(origin.y);
-        let right = clip.right.min(origin.x + frame.size.0);
-        let bottom = clip.bottom.min(origin.y + frame.size.1);
-        if right <= left || bottom <= top {
-            return Ok(None);
-        }
-        let size = (right - left, bottom - top);
-        let mut raster = frame
-            .rasterize_as(ColorType::BGRA8888, (left - origin.x, top - origin.y), size)
-            .map_err(|error| {
-                Error::new(E_FAIL, format!("Skia foreground raster failed: {error:?}"))
-            })?;
-        let pixels = raster
-            .peek_pixels()
-            .ok_or_else(|| Error::from_hresult(E_FAIL))?;
-        let bytes = pixels.bytes().ok_or_else(|| Error::from_hresult(E_FAIL))?;
-        let stride = pixels.row_bytes();
-        let Some(painted) = painted_bounds(bytes, stride, size) else {
+        let Some(bounds) = prepare_drawing(
+            &self.device,
+            &self.immediate,
+            &mut self.buffer,
+            frame,
+            origin,
+            clip,
+        )?
+        else {
             return Ok(None);
         };
         if self.window.is_none() {
@@ -381,63 +413,59 @@ impl CompositionForeground {
                 &self.visual,
             )?);
         }
-        // On resize the displayed bitmap can follow the new paint origin
-        // without waiting for a surface sized to the entire editor.
-        let size = (painted.right - painted.left, painted.bottom - painted.top);
-        let first_pixel = painted.top as usize * stride + painted.left as usize * 4;
-        let (width, height) = size;
-        let row_bytes = width as usize * 4;
-        let rows = bytes[first_pixel..]
-            .chunks(stride)
-            .take(height as usize)
-            .map(|row| &row[..row_bytes]);
-        if self
-            .buffer
-            .as_ref()
-            .is_none_or(|previous| previous.size != size)
-        {
-            let surface = unsafe {
-                self.device.CreateSurface(
-                    width as u32,
-                    height as u32,
-                    DXGI_FORMAT_B8G8R8A8_UNORM,
-                    DXGI_ALPHA_MODE_PREMULTIPLIED,
-                )?
-            };
-            self.buffer = Some(ForegroundBuffer {
-                size,
-                surface,
-                pixels: Vec::new(),
-                needs_commit: false,
-            });
-        }
-        let buffer = self.buffer.as_mut().unwrap();
-        // A position-only change can keep the presented surface with its child window.
-        if !buffer.pixels.chunks_exact(row_bytes).eq(rows.clone()) {
-            upload_pixels(
-                &self.immediate,
-                &buffer.surface,
-                size,
-                &bytes[first_pixel..],
-                stride,
-            )?;
-            buffer.needs_commit = true;
-            if row_bytes * height as usize <= RETAINED_FOREGROUND_BYTES {
-                buffer.pixels.clear();
-                for row in rows {
-                    buffer.pixels.extend_from_slice(row);
-                }
-            }
-        }
         Ok(Some(PreparedForeground {
             key: frame.key,
-            bounds: RECT {
-                left: left + painted.left,
-                top: top + painted.top,
-                right: left + painted.right,
-                bottom: top + painted.bottom,
-            },
+            bounds,
         }))
+    }
+
+    pub fn prepare_projected_drawings(
+        &mut self,
+        frames: &[NativeDrawing<'_>],
+        origin: POINT,
+        clip: RECT,
+    ) -> Result<()> {
+        let scene = self
+            .projected
+            .as_mut()
+            .ok_or_else(|| Error::from_hresult(E_FAIL))?;
+        scene.raster = matches!(frames.first(), Some(NativeDrawing::Raster { .. }));
+        scene.drawings.truncate(frames.len());
+        while scene.drawings.len() < frames.len() {
+            scene.drawings.push(ProjectedDrawing {
+                visual: unsafe { self.device.CreateVisual()? },
+                buffer: None,
+                bounds: None,
+                placement: None,
+            });
+        }
+        for (drawing, frame) in scene.drawings.iter_mut().zip(frames) {
+            drawing.bounds = match frame {
+                NativeDrawing::Shape(frame) => prepare_drawing(
+                    &self.device,
+                    &self.immediate,
+                    &mut drawing.buffer,
+                    frame,
+                    origin,
+                    clip,
+                )?,
+                NativeDrawing::Raster { bounds, pixels } => {
+                    let mut bgra = pixels.to_vec();
+                    for pixel in bgra.chunks_exact_mut(4) {
+                        pixel.swap(0, 2);
+                    }
+                    prepare_drawing_pixels(
+                        &self.device,
+                        &self.immediate,
+                        &mut drawing.buffer,
+                        *bounds,
+                        &bgra,
+                        (bounds.right - bounds.left) as usize * 4,
+                    )?
+                }
+            };
+        }
+        Ok(())
     }
 
     pub fn queue_frame<'a>(
@@ -446,20 +474,6 @@ impl CompositionForeground {
         frame: &PreparedForeground,
     ) {
         self.queue_bounds(layout, frame.bounds);
-    }
-
-    pub fn queue_shift<'a>(&'a self, layout: &mut ChildWindowLayout<'a>, delta: POINT) {
-        if let Some(bounds) = self.bounds.get() {
-            self.queue_bounds(
-                layout,
-                RECT {
-                    left: bounds.left + delta.x,
-                    top: bounds.top + delta.y,
-                    right: bounds.right + delta.x,
-                    bottom: bounds.bottom + delta.y,
-                },
-            );
-        }
     }
 
     pub fn queue_window<'a>(&'a self, layout: &mut ChildWindowLayout<'a>, restore_origin: bool) {
@@ -498,31 +512,32 @@ impl CompositionForeground {
 
     pub fn present_slots<'a>(
         &mut self,
-        frame: Option<PreparedForeground>,
-        keep_foreground: bool,
+        layers: &[NativeLayer],
+        offset: POINT,
+        client: RECT,
         slots: impl IntoIterator<Item = (&'a NativeControl, RECT, RECT)>,
     ) -> Result<()> {
         let Some(scene) = self.projected.as_mut() else {
             return Err(Error::from_hresult(E_FAIL));
         };
-        let mut changed = scene.update(&self.device, &self.immediate, &self.visual, slots)?;
-        if frame.is_none() && !keep_foreground && self.buffer.take().is_some() {
-            unsafe { self.visual.SetContent(None)? };
-            self.bounds.set(None);
-            changed = true;
-        }
-        let bounds = self.bounds.get();
-        if scene.foreground_bounds != bounds {
-            if let Some(bounds) = bounds {
-                unsafe {
-                    self.visual.SetOffsetX2(bounds.left as f32)?;
-                    self.visual.SetOffsetY2(bounds.top as f32)?;
-                }
+        let changed = scene.update(&self.device, &self.immediate, slots, layers, offset, client)?;
+        let needs_commit = |drawing: &ProjectedDrawing| {
+            drawing.bounds.is_some()
+                && drawing
+                    .buffer
+                    .as_ref()
+                    .is_some_and(|buffer| buffer.needs_commit)
+        };
+        commit(
+            &self.device,
+            changed || scene.drawings.iter().any(needs_commit),
+        )?;
+        for drawing in &mut scene.drawings {
+            if let Some(buffer) = &mut drawing.buffer {
+                buffer.needs_commit = false;
             }
-            scene.foreground_bounds = bounds;
-            changed = true;
         }
-        self.publish(frame, changed)
+        Ok(())
     }
 
     fn publish(&mut self, frame: Option<PreparedForeground>, mut changed: bool) -> Result<()> {
@@ -537,16 +552,11 @@ impl CompositionForeground {
                 changed = true;
             }
         }
+        commit(&self.device, changed)?;
         if changed {
-            unsafe { self.device.Commit()? };
             if let Some(buffer) = self.buffer.as_mut() {
                 buffer.needs_commit = false;
             }
-        } else if !unsafe { self.device.CheckDeviceState()? }.as_bool() {
-            return Err(Error::new(
-                E_FAIL,
-                "The native foreground device is no longer valid",
-            ));
         }
         if let Some(frame) = frame {
             self.presented = Some(frame.key);
@@ -565,9 +575,10 @@ impl CompositionForeground {
             if let Some(scene) = self.projected.as_mut() {
                 scene.root.RemoveAllVisuals()?;
                 scene.controls.clear();
+                scene.drawings.clear();
+                scene.layers.clear();
                 scene.color = None;
                 scene.window_bounds.set(RECT::default());
-                scene.foreground_bounds = None;
             }
             window.target.SetRoot(None)?;
             self.device.Commit()?;
@@ -597,13 +608,67 @@ impl Drop for CompositionForeground {
     }
 }
 
+fn commit(device: &IDCompositionDevice, changed: bool) -> Result<()> {
+    if changed {
+        unsafe { device.Commit()? };
+    } else if !unsafe { device.CheckDeviceState()? }.as_bool() {
+        return Err(Error::new(
+            E_FAIL,
+            "The native foreground device is no longer valid",
+        ));
+    }
+    Ok(())
+}
+
 struct ProjectedScene {
     root: IDCompositionVisual,
+    effects: Option<IDCompositionDevice3>,
     controls: Vec<ProjectedControl>,
+    drawings: Vec<ProjectedDrawing>,
+    raster: bool,
+    layers: Vec<PlaneLayer>,
     color: Option<(u32, IDCompositionSurface)>,
     capacity: RECT,
     window_bounds: Cell<RECT>,
-    foreground_bounds: Option<RECT>,
+}
+
+struct ProjectedDrawing {
+    visual: IDCompositionVisual,
+    buffer: Option<ForegroundBuffer>,
+    bounds: Option<RECT>,
+    placement: Option<(RECT, IDCompositionSurface)>,
+}
+
+impl ProjectedDrawing {
+    fn place(&mut self, offset: POINT) -> Result<bool> {
+        let placement = self
+            .bounds
+            .zip(self.buffer.as_ref())
+            .map(|(bounds, buffer)| (translate(bounds, offset), buffer.surface.clone()));
+        if self.placement == placement {
+            return Ok(false);
+        }
+        if let Some((bounds, surface)) = &placement {
+            place_drawing(&self.visual, *bounds, surface)?;
+        } else {
+            unsafe { self.visual.SetContent(None)? };
+        }
+        self.placement = placement;
+        Ok(true)
+    }
+}
+
+#[derive(PartialEq)]
+enum PlaneLayer {
+    Control(usize),
+    Draw {
+        index: usize,
+        clips: Option<Vec<RECT>>,
+    },
+    Backdrop {
+        effect: NativeBackdrop,
+        clips: Vec<RECT>,
+    },
 }
 
 impl ProjectedScene {
@@ -611,29 +676,33 @@ impl ProjectedScene {
         &mut self,
         device: &IDCompositionDevice,
         immediate: &ID3D11DeviceContext,
-        foreground: &IDCompositionVisual,
         slots: impl IntoIterator<Item = (&'a NativeControl, RECT, RECT)>,
+        overlays: &[NativeLayer],
+        offset: POINT,
+        client: RECT,
     ) -> Result<bool> {
-        let ordered: Vec<_> = slots
-            .into_iter()
-            .filter(|(_, _, clip)| has_area(clip))
-            .collect();
+        let ordered: Vec<_> = slots.into_iter().collect();
         let projected: Vec<_> = ordered
             .iter()
             .enumerate()
             .filter_map(|(index, &(control, bounds, clip))| {
-                control.projected.then(|| {
+                (control.projected && has_area(&clip)).then(|| {
                     let windows_above = ordered[index + 1..]
                         .iter()
                         .filter_map(|(window, _, clip)| (!window.projected).then_some(*clip));
-                    (control, bounds, subtract_window_clips(clip, windows_above))
+                    (
+                        index,
+                        control,
+                        bounds,
+                        subtract_window_clips(clip, windows_above),
+                    )
                 })
             })
             .collect();
         let mut changed = false;
         if projected
             .iter()
-            .any(|(control, _, _)| control.scroll_bar.is_some())
+            .any(|(_, control, _, _)| control.scroll_bar.is_some())
         {
             let color = unsafe { GetSysColor(COLOR_WINDOW) };
             if self
@@ -658,29 +727,27 @@ impl ProjectedScene {
                 changed = true;
             }
         }
-        if !self
+        let controls_changed = !self
             .controls
             .iter()
             .map(|item| item.hwnd)
-            .eq(projected.iter().map(|(control, _, _)| control.hwnd()))
-        {
+            .eq(projected.iter().map(|(_, control, _, _)| control.hwnd()));
+        if controls_changed {
             let mut previous = std::mem::take(&mut self.controls);
-            unsafe { self.root.RemoveAllVisuals()? };
-            for &(control, _, _) in &projected {
+            for &(_, control, _, _) in &projected {
                 let projection = match previous.iter().position(|item| item.hwnd == control.hwnd())
                 {
                     Some(index) => previous.swap_remove(index),
                     None => ProjectedControl::new(device, control)?,
                 };
-                // With a null reference, insertAbove=false adds a topmost child.
-                unsafe { self.root.AddVisual(&projection.group, false, None)? };
                 self.controls.push(projection);
             }
-            unsafe { self.root.AddVisual(foreground, false, None)? };
             changed = true;
         }
-        for (projection, (control, bounds, clips)) in self.controls.iter_mut().zip(projected) {
-            changed |= projection.place(
+        let indices: Vec<_> = projected.iter().map(|(index, _, _, _)| *index).collect();
+        let mut geometry_changed = false;
+        for (projection, (_, control, bounds, clips)) in self.controls.iter_mut().zip(projected) {
+            geometry_changed |= projection.place(
                 device,
                 bounds,
                 clips,
@@ -688,12 +755,254 @@ impl ProjectedScene {
                 self.color.as_ref().map(|(_, surface)| surface),
             )?;
         }
-        Ok(changed)
+        for drawing in &mut self.drawings {
+            geometry_changed |= drawing.place(offset)?;
+        }
+        let mut layers = Vec::new();
+        let mut coverage = Vec::new();
+        let mut controls = indices.iter().copied().enumerate().peekable();
+        let mut overlays = overlays.iter().peekable();
+        for after in 0..=ordered.len() {
+            if controls.peek().is_some_and(|(_, slot)| *slot + 1 == after) {
+                let (index, _) = controls.next().unwrap();
+                for clip in self.controls[index].clips() {
+                    extend_coverage(&mut coverage, *clip);
+                }
+                layers.push(PlaneLayer::Control(index));
+            }
+            while overlays.peek().is_some_and(|layer| layer.after() == after) {
+                match *overlays.next().unwrap() {
+                    NativeLayer::Draw { index, .. } if self.drawings[index].placement.is_some() => {
+                        layers.push(PlaneLayer::Draw {
+                            index,
+                            // App pixels remain visible in WebView2 outside the
+                            // regions owned by a Win32 control or an earlier effect.
+                            clips: self.raster.then(|| coverage.clone()),
+                        });
+                    }
+                    NativeLayer::Backdrop { mut effect, .. }
+                        if self.effects.is_some()
+                            && (effect.sigma > 0.0 || effect.saturation != 1.0) =>
+                    {
+                        effect.bounds = intersect(translate(effect.bounds, offset), client);
+                        let clips = if self.raster && has_area(&effect.bounds) {
+                            extend_coverage(&mut coverage, effect.bounds);
+                            vec![effect.bounds]
+                        } else {
+                            coverage
+                                .iter()
+                                .map(|clip| intersect(*clip, effect.bounds))
+                                .filter(has_area)
+                                .collect()
+                        };
+                        if !clips.is_empty() {
+                            layers.push(PlaneLayer::Backdrop { effect, clips });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let has_backdrop = layers
+            .iter()
+            .any(|layer| matches!(layer, PlaneLayer::Backdrop { .. }));
+        if controls_changed || layers != self.layers || (has_backdrop && geometry_changed) {
+            let filters = layers
+                .iter()
+                .map(|layer| match layer {
+                    PlaneLayer::Backdrop { effect, .. } => {
+                        create_backdrop(self.effects.as_ref().unwrap(), *effect).map(Some)
+                    }
+                    _ => Ok(None),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let visuals = self.visuals(device, &layers, &filters, None)?;
+            unsafe {
+                self.root.RemoveAllVisuals()?;
+                // With a null reference, insertAbove=false adds a topmost child.
+                for visual in visuals {
+                    self.root.AddVisual(&visual, false, None)?;
+                }
+            }
+            self.layers = layers;
+            changed = true;
+        }
+        Ok(changed || geometry_changed)
+    }
+
+    fn visuals(
+        &self,
+        device: &IDCompositionDevice,
+        layers: &[PlaneLayer],
+        filters: &[Option<IDCompositionEffect>],
+        sample: Option<RECT>,
+    ) -> Result<Vec<IDCompositionVisual>> {
+        let mut visuals = Vec::new();
+        for (index, layer) in layers.iter().enumerate() {
+            match layer {
+                PlaneLayer::Control(index) => {
+                    let control = &self.controls[*index];
+                    if let Some(bounds) = sample {
+                        if control
+                            .clips()
+                            .iter()
+                            .any(|clip| has_area(&intersect(bounds, *clip)))
+                        {
+                            visuals.push(
+                                control.copy(
+                                    device,
+                                    self.color.as_ref().map(|(_, surface)| surface),
+                                )?,
+                            );
+                        }
+                    } else {
+                        visuals.push(control.group.clone());
+                    }
+                }
+                PlaneLayer::Draw { index, clips } => {
+                    let drawing = &self.drawings[*index];
+                    let (bounds, surface) = drawing.placement.as_ref().unwrap();
+                    if let Some(sample) = sample {
+                        if has_area(&intersect(sample, *bounds)) {
+                            let visual = unsafe { device.CreateVisual()? };
+                            place_drawing(&visual, *bounds, surface)?;
+                            visuals.push(visual);
+                        }
+                    } else if let Some(clips) = clips {
+                        for clip in clips {
+                            let output = intersect(*clip, *bounds);
+                            if has_area(&output) {
+                                let visual = unsafe { device.CreateVisual()? };
+                                place_drawing(&visual, *bounds, surface)?;
+                                visuals.push(clip_visual(device, output, &visual)?);
+                            }
+                        }
+                    } else {
+                        visuals.push(drawing.visual.clone());
+                    }
+                }
+                PlaneLayer::Backdrop { effect, clips } => {
+                    let padding = (effect.sigma * 3.0).ceil() as i32;
+                    for clip in clips {
+                        let output = sample.map_or(*clip, |sample| intersect(sample, *clip));
+                        if !has_area(&output) {
+                            continue;
+                        }
+                        let input = RECT {
+                            left: output.left - padding,
+                            top: output.top - padding,
+                            right: output.right + padding,
+                            bottom: output.bottom + padding,
+                        };
+                        // Duplicate the visual references to the live sources in paint order.
+                        // The filter samples a padded subtree. The outer clip limits its output.
+                        let sources =
+                            self.visuals(device, &layers[..index], filters, Some(input))?;
+                        unsafe {
+                            let source = device.CreateVisual()?;
+                            source.SetClip2(&rect_f(input))?;
+                            for visual in sources {
+                                source.AddVisual(&visual, false, None)?;
+                            }
+                            let filtered = device.CreateVisual()?;
+                            filtered.SetEffect(filters[index].as_ref().unwrap())?;
+                            filtered.AddVisual(&source, false, None)?;
+                            visuals.push(clip_visual(device, output, &filtered)?);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(visuals)
+    }
+}
+
+fn create_backdrop(
+    device: &IDCompositionDevice3,
+    style: NativeBackdrop,
+) -> Result<IDCompositionEffect> {
+    unsafe {
+        let blur = if style.sigma > 0.0 {
+            let blur = device.CreateGaussianBlurEffect()?;
+            blur.SetStandardDeviation2(style.sigma)?;
+            blur.SetBorderMode(D2D1_BORDER_MODE_HARD)?;
+            Some(blur)
+        } else {
+            None
+        };
+        if style.saturation != 1.0 {
+            let saturation = device.CreateSaturationEffect()?;
+            saturation.SetSaturation2(style.saturation)?;
+            if let Some(blur) = blur {
+                saturation.SetInput(0, &blur, 0)?;
+            }
+            Ok(saturation.into())
+        } else {
+            blur.map(Into::into)
+                .ok_or_else(|| Error::from_hresult(E_INVALIDARG))
+        }
+    }
+}
+
+fn place_drawing(
+    visual: &IDCompositionVisual,
+    bounds: RECT,
+    surface: &IDCompositionSurface,
+) -> Result<()> {
+    unsafe {
+        visual.SetOffsetX2(bounds.left as f32)?;
+        visual.SetOffsetY2(bounds.top as f32)?;
+        visual.SetContent(surface)
+    }
+}
+
+fn clip_visual(
+    device: &IDCompositionDevice,
+    bounds: RECT,
+    visual: &IDCompositionVisual,
+) -> Result<IDCompositionVisual> {
+    unsafe {
+        let clipped = device.CreateVisual()?;
+        clipped.SetClip2(&rect_f(bounds))?;
+        clipped.AddVisual(visual, false, None)?;
+        Ok(clipped)
+    }
+}
+
+fn rect_f(rect: RECT) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: rect.left as f32,
+        top: rect.top as f32,
+        right: rect.right as f32,
+        bottom: rect.bottom as f32,
+    }
+}
+
+fn translate(rect: RECT, offset: POINT) -> RECT {
+    RECT {
+        left: rect.left + offset.x,
+        top: rect.top + offset.y,
+        right: rect.right + offset.x,
+        bottom: rect.bottom + offset.y,
+    }
+}
+
+fn intersect(a: RECT, b: RECT) -> RECT {
+    RECT {
+        left: a.left.max(b.left),
+        top: a.top.max(b.top),
+        right: a.right.min(b.right),
+        bottom: a.bottom.min(b.bottom),
     }
 }
 
 fn has_area(rect: &RECT) -> bool {
     rect.left < rect.right && rect.top < rect.bottom
+}
+
+fn extend_coverage(coverage: &mut Vec<RECT>, clip: RECT) {
+    let uncovered = subtract_window_clips(clip, coverage.iter().copied());
+    coverage.extend(uncovered);
 }
 
 fn subtract_window_clips(clip: RECT, covers: impl Iterator<Item = RECT>) -> Vec<RECT> {
@@ -702,12 +1011,7 @@ fn subtract_window_clips(clip: RECT, covers: impl Iterator<Item = RECT>) -> Vec<
         visible = visible
             .into_iter()
             .flat_map(|rect| {
-                let cut = RECT {
-                    left: rect.left.max(cover.left),
-                    top: rect.top.max(cover.top),
-                    right: rect.right.min(cover.right),
-                    bottom: rect.bottom.min(cover.bottom),
-                };
+                let cut = intersect(rect, cover);
                 if !has_area(&cut) {
                     return [rect, RECT::default(), RECT::default(), RECT::default()];
                 }
@@ -765,6 +1069,28 @@ impl ProjectedControl {
                 geometry: None,
             })
         }
+    }
+
+    fn clips(&self) -> &[RECT] {
+        &self.geometry.as_ref().unwrap().1
+    }
+
+    fn copy(
+        &self,
+        device: &IDCompositionDevice,
+        background: Option<&IDCompositionSurface>,
+    ) -> Result<IDCompositionVisual> {
+        let mut copy = Self {
+            hwnd: self.hwnd,
+            group: unsafe { device.CreateVisual()? },
+            body: self.body.clone(),
+            scroll_bar: self.scroll_bar.clone(),
+            fragments: Vec::new(),
+            geometry: None,
+        };
+        let (bounds, clips, body_width) = self.geometry.as_ref().unwrap();
+        copy.place(device, *bounds, clips.clone(), *body_width, background)?;
+        Ok(copy.group)
     }
 
     fn place(
@@ -880,6 +1206,111 @@ impl ProjectedFragment {
         }
         Ok(())
     }
+}
+
+fn prepare_drawing(
+    device: &IDCompositionDevice,
+    immediate: &ID3D11DeviceContext,
+    cache: &mut Option<ForegroundBuffer>,
+    frame: &ForegroundFrame,
+    origin: POINT,
+    clip: RECT,
+) -> Result<Option<RECT>> {
+    let left = clip.left.max(origin.x);
+    let top = clip.top.max(origin.y);
+    let right = clip.right.min(origin.x + frame.size.0);
+    let bottom = clip.bottom.min(origin.y + frame.size.1);
+    if right <= left || bottom <= top {
+        return Ok(None);
+    }
+    let size = (right - left, bottom - top);
+    let mut raster = frame
+        .rasterize_as(ColorType::BGRA8888, (left - origin.x, top - origin.y), size)
+        .map_err(|error| Error::new(E_FAIL, format!("Skia foreground raster failed: {error:?}")))?;
+    let pixels = raster
+        .peek_pixels()
+        .ok_or_else(|| Error::from_hresult(E_FAIL))?;
+    let bytes = pixels.bytes().ok_or_else(|| Error::from_hresult(E_FAIL))?;
+    prepare_drawing_pixels(
+        device,
+        immediate,
+        cache,
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        },
+        bytes,
+        pixels.row_bytes(),
+    )
+}
+
+fn prepare_drawing_pixels(
+    device: &IDCompositionDevice,
+    immediate: &ID3D11DeviceContext,
+    cache: &mut Option<ForegroundBuffer>,
+    bounds: RECT,
+    bytes: &[u8],
+    stride: usize,
+) -> Result<Option<RECT>> {
+    let RECT {
+        left,
+        top,
+        right,
+        bottom,
+    } = bounds;
+    let size = (right - left, bottom - top);
+    let Some(painted) = painted_bounds(bytes, stride, size) else {
+        return Ok(None);
+    };
+    let size = (painted.right - painted.left, painted.bottom - painted.top);
+    let first_pixel = painted.top as usize * stride + painted.left as usize * 4;
+    let (width, height) = size;
+    let row_bytes = width as usize * 4;
+    let rows = bytes[first_pixel..]
+        .chunks(stride)
+        .take(height as usize)
+        .map(|row| &row[..row_bytes]);
+    if cache.as_ref().is_none_or(|previous| previous.size != size) {
+        let surface = unsafe {
+            device.CreateSurface(
+                width as u32,
+                height as u32,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                DXGI_ALPHA_MODE_PREMULTIPLIED,
+            )?
+        };
+        *cache = Some(ForegroundBuffer {
+            size,
+            surface,
+            pixels: Vec::new(),
+            needs_commit: false,
+        });
+    }
+    let buffer = cache.as_mut().unwrap();
+    if !buffer.pixels.chunks_exact(row_bytes).eq(rows.clone()) {
+        upload_pixels(
+            immediate,
+            &buffer.surface,
+            size,
+            &bytes[first_pixel..],
+            stride,
+        )?;
+        buffer.needs_commit = true;
+        if row_bytes * height as usize <= RETAINED_FOREGROUND_BYTES {
+            buffer.pixels.clear();
+            for row in rows {
+                buffer.pixels.extend_from_slice(row);
+            }
+        }
+    }
+    Ok(Some(RECT {
+        left: left + painted.left,
+        top: top + painted.top,
+        right: left + painted.right,
+        bottom: top + painted.bottom,
+    }))
 }
 
 fn upload_pixels(

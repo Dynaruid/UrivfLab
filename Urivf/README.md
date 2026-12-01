@@ -38,7 +38,7 @@ Public subpaths are listed in [package.json](package.json). Core does not depend
 
 `PlatformEffect` from `@urivf/core/framework/widgets/platform-effect` blurs and tints the scene behind its box before painting its child. Set `style.strength` from 0 to 1, `style.saturation` from 0 to 2, and `style.tint` to an ARGB color. Give childless effects an explicit size with `SizedBox` or `Positioned`.
 
-CanvasKit reads pixels on the same surface. The browser compositor can also sample live DOM controls and iframes in rectangular slots. When a host cannot sample a separate OS surface, the effect paints the configured tint. [Testbed 3 Platform views](../sample/urivf-testbed-app-3/src/platform-views.ts)
+CanvasKit reads pixels on the same surface. The browser uses an HTML element with CSS `backdrop-filter` over rectangular DOM controls and iframes. Windows Tauri can composite cropped CanvasKit drawing layers and live Win32 EDIT, scrollbar, and button surfaces in paint order before applying a single DirectComposition backdrop effect. The output is clipped to the effect bounds so the blur can cross control edges. Regions that include browser DOM or separate OS surfaces use the available per-surface filter and tint. [Testbed 3 Platform views](../sample/urivf-testbed-app-3/src/platform-views-gallery.ts)
 
 ## Widget applications
 
