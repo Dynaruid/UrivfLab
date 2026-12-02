@@ -13,6 +13,7 @@ import type { AssetMetadata } from '../../services/asset-manifest.ts';
 import { ImageConfiguration } from './image-configuration.ts';
 import { ImageCache } from './image-cache.ts';
 import type { ImageCacheStatus } from './image-cache.ts';
+import { indexAssetImageKey, indexedAssetName } from './image-cache-key.ts';
 import {
   ImageStream,
   ImageStreamCompleter,
@@ -124,7 +125,7 @@ export abstract class ImageProvider<K = unknown> {
       () => {
         const value = stream.completer ?? this.loadImage(key, decode);
         value.addEphemeralErrorListener((error) => {
-          if (!owner.isClosed) owner.scheduleFrame(() => cache.evict(key));
+          if (!owner.isClosed) owner.scheduleFrame(() => cache.evictCompleter(key, value));
           throw error;
         });
         return value;
@@ -395,6 +396,9 @@ export class AssetBundleImageKey {
     return `AssetBundleImageKey(bundle: ${this.bundle}, name: "${this.name}", scale: ${this.scale})`;
   }
 }
+function assetBundleKey(bundle: AssetBundle, name: string, scale: number): AssetBundleImageKey {
+  return indexAssetImageKey(new AssetBundleImageKey(bundle, name, scale), name);
+}
 export abstract class AssetBundleImageProvider extends ImageProvider<AssetBundleImageKey> {
   loadImage(key: AssetBundleImageKey, decode: ImageDecoderCallback): ImageStreamCompleter {
     return completer(
@@ -435,7 +439,7 @@ export class ExactAssetImage extends AssetBundleImageProvider {
     return this.package === null ? this.assetName : `packages/${this.package}/${this.assetName}`;
   }
   obtainKey(configuration: ImageConfiguration): AssetBundleImageKey {
-    return new AssetBundleImageKey(
+    return assetBundleKey(
       this.bundle ?? configuration.bundle ?? imageAssetBundleFor(service(configuration)),
       this.keyName,
       this.scale,
@@ -479,11 +483,7 @@ export class AssetImage extends AssetBundleImageProvider {
           configuration,
           manifest.getAssetVariants(this.keyName),
         );
-        return new AssetBundleImageKey(
-          bundle,
-          candidate.key,
-          candidate.targetDevicePixelRatio ?? 1,
-        );
+        return assetBundleKey(bundle, candidate.key, candidate.targetDevicePixelRatio ?? 1);
       },
       cached = AssetManifest.tryGetFromAssetBundle(bundle);
     return cached ? create(cached) : AssetManifest.loadFromAssetBundle(bundle).then(create);
@@ -613,14 +613,17 @@ export class ResizeImage extends ImageProvider<ResizeImageKey> {
   obtainKey(configuration: ImageConfiguration): ResizeImageKey | Promise<ResizeImageKey> {
     const dpr = this.useLogicalSize ? (configuration.devicePixelRatio ?? 1) : 1,
       key = this.imageProvider.obtainKey(configuration),
-      create = (value: unknown) =>
-        new ResizeImageKey(
+      create = (value: unknown) => {
+        const resized = new ResizeImageKey(
           value,
           this.policy,
           this.width === null ? null : Math.ceil(this.width * dpr),
           this.height === null ? null : Math.ceil(this.height * dpr),
           this.allowUpscaling,
         );
+        const asset = indexedAssetName(value);
+        return asset === undefined ? resized : indexAssetImageKey(resized, asset);
+      };
     return key instanceof Promise ? key.then(create) : create(key);
   }
   loadImage(key: ResizeImageKey, decode: ImageDecoderCallback): ImageStreamCompleter {

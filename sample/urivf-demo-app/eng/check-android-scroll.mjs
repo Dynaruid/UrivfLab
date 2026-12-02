@@ -8,8 +8,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { chromium } from 'playwright';
 import { installPictureProbe } from './gallery-picture-probe.mjs';
+import { measureTestbedTheme, testbedThemeMenu } from './android-testbed-theme.mjs';
 
-const pkg = 'dev.urivf.demo.tauri';
+const testbed = process.argv.includes('--testbed-theme');
+const pkg = testbed ? 'dev.urivf.urivftestbed3.tauri' : 'dev.urivf.demo.tauri';
 const device = process.env.ANDROID_SERIAL ?? 'emulator-5554';
 const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
 const java = process.env.JAVA_HOME;
@@ -38,6 +40,7 @@ assert(
   controls.every((name) => Object.hasOwn(controlChecks, name)),
   'Use --controls=slider,range,ime,image',
 );
+assert(!testbed || controls.length === 0, '--controls applies to the Demo route');
 const gl = cpu || process.argv.includes('--gl');
 const cssOnly = process.argv.includes('--css-only');
 const traceProcessor = process.argv.includes('--timeline')
@@ -160,7 +163,7 @@ async function drag(x, y, segments, { step = 8, cancel = false } = {}) {
 const galleryTouch = (...args) =>
   shell('CLASSPATH=' + remote, 'app_process', '/system/bin', 'GalleryTouch', ...args);
 
-function installProbe({ gl, cpu, range }) {
+function installProbe({ gl, cpu, range, testbed }) {
   if (range) {
     const samples = [];
     window.galleryTouches = () => samples.splice(0);
@@ -176,11 +179,19 @@ function installProbe({ gl, cpu, range }) {
         true,
       );
   }
-  if (cpu)
+  if (testbed) {
+    window.urivfTestbedMetricsProbe = (_metrics, rendering) => {
+      window.galleryTestbedRendering = rendering;
+    };
+    if (cpu)
+      window.urivfTestbedFrameProbe = (drain) => {
+        window.galleryTestbedFrames = drain;
+      };
+  } else if (cpu)
     window.urivfDemoFrameProbe = (read) => {
       window.galleryFrames = read;
     };
-  if (cpu && !window.CanvasKitInit) {
+  if (cpu) {
     const events = (window.galleryCodecs = []);
     function measure(owner, name, dimensions, label = name) {
       const original = owner[name];
@@ -225,38 +236,39 @@ function installProbe({ gl, cpu, range }) {
         (_result, [pixels, options]) => [pixels.byteLength, options?.format ?? 'native'],
         'VideoFrame copy dispatch',
       );
-    Object.defineProperty(window, 'CanvasKitInit', {
+    const wrapFactory = (initialize) => async (options) => {
+      const kit = await initialize(options);
+      measure(kit, 'MakeAnimatedImageFromEncoded', (result, [bytes]) =>
+        result ? [result.width(), result.height(), result.getFrameCount(), bytes.byteLength] : [],
+      );
+      measure(kit, 'MakeImageFromEncoded', (result, [bytes]) =>
+        result ? [result.width(), result.height(), 1, bytes.byteLength] : [],
+      );
+      measure(kit, 'MakeSurface', (_result, args) => args.slice(0, 2));
+      measure(kit, 'MakeImage', (_result, [info]) => [info.width, info.height]);
+      measure(kit, 'MakeLazyImageFromTextureSource', (_result, [, info]) =>
+        info ? [info.width, info.height] : [],
+      );
+      measure(kit.Surface.prototype, 'makeImageFromTextureSource', (_result, [, info]) =>
+        info ? [info.width, info.height] : [],
+      );
+      measure(kit.AnimatedImage.prototype, 'makeImageAtCurrentFrame', (result) =>
+        result ? [result.width(), result.height()] : [],
+      );
+      measure(kit.Surface.prototype, 'makeImageSnapshot', (result) =>
+        result ? [result.width(), result.height()] : [],
+      );
+      window.galleryInspectCanvasKit?.(kit);
+      window.galleryCodecProbeReady = true;
+      return kit;
+    };
+    // The browser loader keeps CanvasKitInit inside a factory on its script element.
+    Object.defineProperty(HTMLScriptElement.prototype, 'urivfCanvasKit', {
       configurable: true,
       set(factory) {
-        Object.defineProperty(window, 'CanvasKitInit', {
+        Object.defineProperty(this, 'urivfCanvasKit', {
           configurable: true,
-          async value(options) {
-            const kit = await factory(options);
-            measure(kit, 'MakeAnimatedImageFromEncoded', (result, [bytes]) =>
-              result
-                ? [result.width(), result.height(), result.getFrameCount(), bytes.byteLength]
-                : [],
-            );
-            measure(kit, 'MakeImageFromEncoded', (result, [bytes]) =>
-              result ? [result.width(), result.height(), 1, bytes.byteLength] : [],
-            );
-            measure(kit, 'MakeSurface', (_result, args) => args.slice(0, 2));
-            measure(kit, 'MakeImage', (_result, [info]) => [info.width, info.height]);
-            measure(kit, 'MakeLazyImageFromTextureSource', (_result, [, info]) =>
-              info ? [info.width, info.height] : [],
-            );
-            measure(kit.Surface.prototype, 'makeImageFromTextureSource', (_result, [, info]) =>
-              info ? [info.width, info.height] : [],
-            );
-            measure(kit.AnimatedImage.prototype, 'makeImageAtCurrentFrame', (result) =>
-              result ? [result.width(), result.height()] : [],
-            );
-            measure(kit.Surface.prototype, 'makeImageSnapshot', (result) =>
-              result ? [result.width(), result.height()] : [],
-            );
-            window.galleryInspectCanvasKit?.(kit);
-            return kit;
-          },
+          value: (fetch) => wrapFactory(factory(fetch)),
         });
       },
     });
@@ -345,7 +357,7 @@ function readGallerySurface(page) {
   });
 }
 
-async function openDemo(check) {
+async function openGallery(check) {
   await shell('am', 'force-stop', pkg);
   const launch = await shell('am', 'start', '-n', pkg + '/.MainActivity');
   assert.match(launch, /^Starting: Intent/m);
@@ -403,7 +415,8 @@ async function openDemo(check) {
     const errors = [];
     page.setDefaultTimeout(12_000);
     page.on('pageerror', (error) => errors.push(String(error)));
-    const probe = { gl, cpu, range: check === 'range' };
+    const probe = { gl, cpu, range: check === 'range', testbed };
+    const entry = testbed ? testbedThemeMenu(page) : filled(page);
     let probeReloaded = false;
     const reloadWithProbe = async () => {
       await context.addInitScript(installProbe, probe);
@@ -415,26 +428,28 @@ async function openDemo(check) {
       await context.addInitScript(installPictureProbe);
       await page.evaluate(installPictureProbe);
     }
-    if (probe.range) await reloadWithProbe();
+    if (probe.range || testbed) await reloadWithProbe();
     else if (gl) await page.evaluate(installProbe, probe);
-    await filled(page).waitFor({ state: 'attached', timeout: 25_000 });
+    await entry.waitFor({ state: 'attached', timeout: 25_000 });
+    if (testbed)
+      await page.waitForFunction(() => typeof window.galleryTestbedRendering === 'function');
     const hasProbe = () =>
       page.evaluate(
-        (pictures) =>
+        ({ pictures, testbed }) =>
           Boolean(
-            window.galleryFrames &&
-            window.galleryCodecs &&
+            (testbed ? window.galleryTestbedFrames : window.galleryFrames) &&
+            window.galleryCodecProbeReady &&
             (!pictures || window.galleryPictureDraws),
           ),
-        pictures,
+        { pictures, testbed },
       );
     if (cpu && !(await hasProbe())) {
       assert(!probeReloaded, 'CPU probe did not attach after reload');
       await reloadWithProbe();
-      await filled(page).waitFor({ state: 'attached', timeout: 25_000 });
+      await entry.waitFor({ state: 'attached', timeout: 25_000 });
       assert(await hasProbe());
     }
-    const top = (await filled(page).boundingBox())?.y;
+    const top = (await entry.boundingBox())?.y;
     assert(Number.isFinite(top));
     const current = await page.evaluate(async (cpu) => {
       const manifest = await fetch(new URL('build.json', location.href)).then((response) =>
@@ -445,6 +460,7 @@ async function openDemo(check) {
         width: innerWidth,
         height: innerHeight,
         dpr: devicePixelRatio,
+        renderPath: document.querySelector('[data-urivf-render-path]')?.dataset.urivfRenderPath,
         ...(cpu ? { timeOrigin: performance.timeOrigin } : {}),
       };
     }, cpu);
@@ -510,6 +526,7 @@ async function traceAndroidFrames(layers, run) {
   const remoteTrace = `/data/misc/perfetto-traces/${key}.pftrace`;
   const localTrace = join(temp, key + '.pftrace');
   const windows = [];
+  const gpuMemory = testbed && cpu;
   const config = `
     buffers { size_kb: 2048 fill_policy: RING_BUFFER }
     data_sources { config { name: "android.surfaceflinger.frametimeline" } }
@@ -517,6 +534,14 @@ async function traceAndroidFrames(layers, run) {
       name: "linux.process_stats"
       process_stats_config { scan_all_processes_on_start: true }
     } }
+    ${
+      gpuMemory
+        ? `data_sources { config {
+      name: "linux.ftrace"
+      ftrace_config { ftrace_events: "gpu_mem/gpu_mem_total" }
+    } }`
+        : ''
+    }
     duration_ms: 240000
     write_into_file: true
     file_write_period_ms: 1000
@@ -578,6 +603,7 @@ async function traceAndroidFrames(layers, run) {
         // A surface slice ends at app completion. Follow its token to the
         // display slice and take the SurfaceFlinger presentation time.
         const query = `
+          ${gpuMemory ? 'INCLUDE PERFETTO MODULE android.gpu.memory;' : ''}
           WITH app_frames AS (
             SELECT app.display_frame_token, EXTRACT_ARG(app.arg_set_id, 'Is Buffer?') AS buffer
             FROM actual_frame_timeline_slice AS app JOIN process USING (upid)
@@ -602,6 +628,14 @@ async function traceAndroidFrames(layers, run) {
           WHERE process.name = '/system/bin/surfaceflinger' AND display.layer_name IS NULL
             AND display.dur > 0
             AND display.present_type IN ('Early Present', 'On-time Present', 'Late Present')
+          ${
+            gpuMemory
+              ? `UNION ALL
+            SELECT 'app_gpu_memory', memory.ts, memory.gpu_memory
+            FROM android_gpu_memory_per_process AS memory JOIN process USING (upid)
+            WHERE process.name = ${quote(pkg)}`
+              : ''
+          }
         `;
         const { stdout } = await execute(
           traceProcessor,
@@ -629,6 +663,18 @@ async function traceAndroidFrames(layers, run) {
         const [traceStart, traceEnd] = pair('coverage');
         const offset = (minOffset + maxOffset) / 2;
         const timestamps = rows.filter(([kind]) => kind === '"layer"' || kind === '"buffer"');
+        const memorySamples = rows
+          .filter(([kind]) => kind === '"app_gpu_memory"')
+          .map(([, ts, bytes]) => [Number(ts) - offset, Number(bytes)])
+          .sort(([a], [b]) => a - b);
+        const memoryInWindow = (start, end) => {
+          const startBytes = memorySamples.findLast(([ts]) => ts <= start)?.[1] ?? null;
+          const peakBytes = memorySamples.reduce(
+            (max, [ts, bytes]) => (ts >= start && ts < end ? Math.max(max ?? 0, bytes) : max),
+            startBytes,
+          );
+          return { startBytes, peakBytes };
+        };
         const nextBufferOnOrAfter = (start, end) => {
           let earliest = Infinity;
           for (const [kind, value] of timestamps) {
@@ -684,6 +730,7 @@ async function traceAndroidFrames(layers, run) {
                 ...(covered
                   ? stats(start, end)
                   : { display: null, bufferDisplay: null, firstBufferPresentDelayMs: null }),
+                ...(covered && gpuMemory ? { appGpuMemory: memoryInWindow(start, end) } : {}),
                 ...(covered && movingEnd
                   ? { movingBufferDisplay: stats(start, movingEnd).bufferDisplay }
                   : {}),
@@ -758,6 +805,8 @@ async function measureCss(page, layer, timeline) {
 async function drain(page) {
   return page.evaluate(() => ({
     trace: window.galleryFrames?.(),
+    rendering: window.galleryTestbedRendering?.(),
+    testbedFrames: window.galleryTestbedFrames?.(),
     gl: window.galleryGl?.splice(0) ?? [],
     codecs: window.galleryCodecs?.splice(0) ?? [],
     pictures: window.galleryPictureDraws?.(),
@@ -820,6 +869,35 @@ function imageWork({ codecs, gl, trace }) {
     uploadSources: [...uploadSources.values()],
     firstUpload,
     dynamicImageBytes: trace?.pictures?.dynamicImageBytes,
+  };
+}
+
+function testbedCosts(read, clocks, start, released, end) {
+  const from = start / 1e6 - clocks.monotonicMsAtTimeOrigin;
+  const release = released / 1e6 - clocks.monotonicMsAtTimeOrigin;
+  const to = end / 1e6 - clocks.monotonicMsAtTimeOrigin;
+  const stages = ['build', 'layout', 'paint', 'native-replay', 'native-submit'];
+  const stats = (begin, finish) => ({
+    ...Object.fromEntries(
+      stages.map((stage) => [
+        stage,
+        percentiles(
+          read.testbedFrames.samples
+            .filter(
+              (sample) => sample.stage === stage && sample.begin >= begin && sample.begin < finish,
+            )
+            .map((sample) => sample.duration),
+        ),
+      ]),
+    ),
+    canvasKit: read.codecs
+      .filter(([, at]) => at >= begin && at < finish)
+      .map(([name, at, elapsed, ...details]) => [name, rounded(at), rounded(elapsed), ...details]),
+  });
+  return {
+    beforeRelease: stats(from, release),
+    afterRelease: stats(release, to),
+    overwritten: read.testbedFrames.overwritten,
   };
 }
 
@@ -889,7 +967,7 @@ function visibleCards(page) {
 }
 
 async function measure(page, layer, route, gesture, tail, timeline, clocks) {
-  const before = gl ? await drain(page) : undefined;
+  const before = gl || testbed ? await drain(page) : undefined;
   await shell('dumpsys', 'gfxinfo', pkg, 'reset');
   if (layer) await shell('dumpsys', 'SurfaceFlinger', '--latency-clear', layer);
   const from = await visibleCards(page);
@@ -913,8 +991,20 @@ async function measure(page, layer, route, gesture, tail, timeline, clocks) {
     hwui: displayIntervals(stats, start, bounds, false),
     compositor: displayIntervals(sf, start, bounds, true),
   };
+  const read = gl || testbed ? await drain(page) : undefined;
+  if (testbed && before?.rendering && read?.rendering) {
+    const earlier = before.rendering,
+      later = read.rendering;
+    assert.equal(later.path, earlier.path, 'Testbed renderer changed during the measured window');
+    result.rendering = {
+      path: later.path,
+      accepted: later.accepted - earlier.accepted,
+      gpuRetired: later.gpuRetired - earlier.gpuRetired,
+      discarded: later.discarded - earlier.discarded,
+    };
+    if (cpu) result.costs = testbedCosts(read, clocks, start, end, bounds);
+  }
   if (gl) {
-    const read = await drain(page);
     const fences = read.gl.filter(([name]) => name === 'fenceSync').map(([, at]) => at);
     const linkStatus = read.gl.filter(
       ([name, , , selector]) => name === 'getProgramParameter' && selector === 0x8b82,
@@ -1877,22 +1967,33 @@ try {
   if (!controls.length && (compositorRenderer || device.startsWith('emulator-')))
     assertHardwareRenderer(compositorRenderer, 'Android compositor');
   const size = await shell('wm', 'size');
-  assert.match(
-    size.split(/\r?\n/).at(-1),
-    /size: 1080x2340$/,
-    'Gallery route requires a 1080×2340 portrait display',
-  );
-  const systemUi = await shell(
-    'dumpsys',
-    'activity',
-    'service',
-    'com.android.systemui/.SystemUIService',
-  );
-  const leftEdges = [...systemUi.matchAll(/\bmEdgeWidthLeft=(\d+)/g)].map((match) =>
-    Number(match[1]),
-  );
-  // Keep the gesture within the gallery and clear of Android's back gesture region.
-  galleryTouchX = Math.max(galleryTouchX, ...leftEdges.map((edge) => edge + 14));
+  const displaySize = size.split(/\r?\n/).at(-1);
+  let testbedDevice;
+  if (testbed) {
+    const [model, abi, density] = await Promise.all([
+      shell('getprop', 'ro.product.model'),
+      shell('getprop', 'ro.product.cpu.abi'),
+      shell('wm', 'density'),
+    ]);
+    testbedDevice = { model, abi, displaySize, density: density.split(/\r?\n/).at(-1) };
+  } else {
+    assert.match(
+      displaySize,
+      /size: 1080x2340$/,
+      'Gallery route requires a 1080×2340 portrait display',
+    );
+    const systemUi = await shell(
+      'dumpsys',
+      'activity',
+      'service',
+      'com.android.systemui/.SystemUIService',
+    );
+    const leftEdges = [...systemUi.matchAll(/\bmEdgeWidthLeft=(\d+)/g)].map((match) =>
+      Number(match[1]),
+    );
+    // Keep the gesture within the gallery and clear of Android's back gesture region.
+    galleryTouchX = Math.max(galleryTouchX, ...leftEdges.map((edge) => edge + 14));
+  }
   await prepareTouch();
   if (controls.length) {
     let failures = 0;
@@ -1901,7 +2002,7 @@ try {
         signal.throwIfAborted();
         let demo;
         try {
-          demo = await openDemo(check);
+          demo = await openGallery(check);
           const { page, top, current, errors } = demo;
           const result = await controlChecks[check](page, top, current);
           assert.deepEqual(errors, []);
@@ -1943,7 +2044,7 @@ try {
     assert.equal(failures, 0, 'Failed Android control checks');
   }
   for (let run = 1; controls.length === 0 && run <= runs; run++) {
-    const { page, top, current, errors, close } = await openDemo();
+    const { page, top, current, errors, close } = await openGallery();
     let timeline;
     try {
       const displayLayers = await shell('dumpsys', 'SurfaceFlinger', '--list');
@@ -1959,6 +2060,12 @@ try {
         return [prefix + activity + suffix];
       });
       const layer = layers.find((name) => name.startsWith('VRI-')) ?? layers[0];
+      const refreshPeriodNs =
+        testbed && layer
+          ? Number(
+              (await shell('dumpsys', 'SurfaceFlinger', '--latency', layer)).split(/\r?\n/, 1)[0],
+            )
+          : undefined;
       let clocks;
       if (cpu) {
         const [before, epochMs, after] = (await galleryTouch('--clocks')).split(',').map(Number);
@@ -1975,13 +2082,24 @@ try {
           compositorRenderer,
           layer,
           layers,
-          swipeX: galleryTouchX,
+          ...(refreshPeriodNs > 0 ? { refreshPeriodNs } : {}),
+          ...(testbed ? { device: testbedDevice } : { swipeX: galleryTouchX }),
           clocks,
         }),
       );
       if (traceProcessor) {
         assert(layers.length > 0, 'FrameTimeline requires a gallery window or view-root layer');
         timeline = await traceAndroidFrames(layers, run);
+      }
+      if (testbed) {
+        await measureTestbedTheme(page, current, {
+          drag,
+          wait,
+          measure: (route, gesture, tail) =>
+            measure(page, layer, route, gesture, tail, timeline, clocks),
+        });
+        assert.deepEqual(errors, []);
+        continue;
       }
       let sawImageCard = false;
       const readCards = async () => {

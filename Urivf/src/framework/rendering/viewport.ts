@@ -622,16 +622,25 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
   protected override get childCountLimit(): number {
     return 256;
   }
-  readonly childBefore = (child: RenderSliver): RenderSliver | null => {
-    const index = this.children.indexOf(child);
+  readonly childBefore = (child: RenderSliver): RenderSliver | null => this.siblingOf(child, -1);
+  readonly childAfter = (child: RenderSliver): RenderSliver | null => this.siblingOf(child, 1);
+  private siblingOf(child: RenderSliver, direction: -1 | 1): RenderSliver | null {
+    invariant(
+      child.parent === this && this.hasLinkedChild(child),
+      'invalid-viewport-child',
+      'Sliver must belong to this viewport',
+    );
+    const data = child.parentData;
+    if (
+      data instanceof SliverPhysicalContainerParentData ||
+      data instanceof SliverLogicalContainerParentData
+    )
+      return direction === -1 ? data.previousSibling : data.nextSibling;
+    const children = this.children;
+    const index = children.indexOf(child);
     invariant(index >= 0, 'invalid-viewport-child', 'Sliver must belong to this viewport');
-    return this.children[index - 1] ?? null;
-  };
-  readonly childAfter = (child: RenderSliver): RenderSliver | null => {
-    const index = this.children.indexOf(child);
-    invariant(index >= 0, 'invalid-viewport-child', 'Sliver must belong to this viewport');
-    return this.children[index + 1] ?? null;
-  };
+    return children[index + direction] ?? null;
+  }
   private syncSiblings(): void {
     this.children.forEach((child, index) => {
       const data = child.parentData;

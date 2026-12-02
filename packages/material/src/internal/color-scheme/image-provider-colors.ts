@@ -43,6 +43,8 @@ async function scaledPixels(
       height =
         original.height > original.width ? maximum : (maximum / original.width) * original.height;
     }
+    width = Math.max(1, width);
+    height = Math.max(1, height);
     canvas.drawImageRect(
       original,
       Rect.fromLTWH(0, 0, original.width, original.height),

@@ -21,7 +21,7 @@ import {
 import { createLocalImageConfiguration, Image } from '@urivf/core/framework/widgets/image';
 import { Wrap } from '@urivf/core/framework/widgets/wrap';
 import * as M from '@urivf/material/widgets';
-import { imageScheme, sampleImage } from './image-palette.ts';
+import { imageColorSource, sampleImage } from './image-palette.ts';
 
 const imageUrl = 'https://plus.unsplash.com/premium_photo-1734210255965-0a721514a34e';
 
@@ -69,14 +69,15 @@ class ComponentImageState extends State<ComponentImage> {
       this.palettes = null;
     });
     try {
-      const provider = this.provider();
-      const [light, dark] = await Promise.all([
-        imageScheme(context, provider),
-        imageScheme(context, provider, 'dark'),
-      ]);
+      const seedColor = await M.ColorScheme.seedColorFromImageProvider(
+        imageColorSource(context, this.provider()),
+      );
       if (this.mounted && revision === this.revision)
         this.setState(() => {
-          this.palettes = [light, dark];
+          this.palettes = [
+            M.ColorScheme.fromSeed({ seedColor }),
+            M.ColorScheme.fromSeed({ seedColor, brightness: 'dark' }),
+          ];
         });
     } catch {
       if (this.mounted && revision === this.revision)

@@ -1,6 +1,6 @@
 # Doroti Record Box 최적화 이식과 Urivf 자체 개선 검토
 
-2026-12-02 KST · Urivf 기준 커밋 `b87b4e1` · 코드 검토와 소규모 재현 완료 · 구현 전
+2026-12-02 KST · Urivf 기준 커밋 `b87b4e1` · [구현 및 검증 결과](#구현-및-검증-결과)
 
 **Doroti에서 가져올 첫 작업은 공용 `Cubic`의 정밀도 개선이다.** Urivf에서도 서로 다른 입력이 같은 출력으로 뭉치며, Cupertino 화면 전환이 해당 곡선을 사용한다. 이미지 크기 최적화는 Testbed 3 테마 메뉴의 40 논리 픽셀 썸네일에서 비교한다. Material 캐러셀 샘플은 텍스트 20개를 표시하므로 앨범 표지 아홉 장을 위한 최적화는 해당 구성이 생길 때 적용한다. [Urivf 곡선](Urivf/src/framework/animation/curves.ts) · [Cupertino 전환](packages/cupertino/src/route.ts) · [테마 메뉴](sample/urivf-testbed-app-3/src/app.ts) · [캐러셀 샘플](sample/urivf-testbed-app-3/src/components.ts)
 
@@ -111,3 +111,36 @@ Demo는 라이트·다크 `ColorScheme.fromImageProvider`를 순차 호출하고
 1. P0 두 오류는 위의 재현 순서로 수정 전 실패와 수정 후 정상 동작을 확인한다. 곡선 정밀도는 독립 변경으로 검증하고, 같은 진행률에서 마지막 이동량·최종 위치·정착 시각을 기록한다. 이후 P1은 슬리버 탐색 횟수, 팔레트 추출 횟수, 곡선 객체 생성 수, 썸네일 메뉴 비용을 각각 비교한다. P2는 대표 장면에서 비용을 계측한 뒤 착수한다.
 2. 공용 재생 경로를 변경한다면 같은 장면을 direct, worker-transfer, worker-shared에서 비교한다. DPR 1과 3, 컨텍스트 손실·복구에서 픽셀과 자원 회수를 확인한다. 테스트별 제한 시간은 20분이다. [렌더 모드 검사](Urivf/eng/check-web-renderers.mjs) · [저장소 지침](.github/copilot-instructions.md)
 3. 표시 성능은 같은 Galaxy ARM64 Release 기기·배율·주사율·렌더 모드와 동일 입력으로 전후를 비교하고 설치 빌드 ID를 기록한다. 첫 진입, 재진입, 드래그 중, 손을 뗀 뒤 첫 600ms를 따로 집계한다. 앱 레이어의 표시 간격 수·p95·최장값과 build/디코드/표면 비용을 함께 기록한다. 경계 이동용 화면 녹화는 성능 측정과 별도로 수집한다. 기존 Demo 계측의 기기 시계·표시 시각 매칭을 재사용하되, Testbed 장면은 해당 앱·레이어에 맞춰 연결한다. [Android 표시 구간 계측](sample/urivf-demo-app/eng/check-android-scroll.mjs)
+
+## 구현 및 검증 결과
+
+**구현과 로컬 검증 완료 · Galaxy ARM64 Release 표시 검증 대기.**
+
+| 항목 | 결과 |
+| --- | --- |
+| 베지어 역산과 전환 | `easeIn(0.6574)`와 `easeIn(0.6576)`이 각각 `0.4998734234`, `0.5001265887`로 구분된다. Doroti 참조 입력의 절대 오차는 모두 `1e-8` 미만이다. `ThreePointCubic`의 중간 `Cubic` 생성은 0회이며 사용자 정의 `Offset`은 호출 시 값을 읽는다. [곡선 검사](Urivf/eng/check-scroll-continuity.mjs) |
+| Cupertino와 Material 동작 | Navigator에서 페이지와 시트를 왕복시켰다. 1ms 간격의 마지막 표본에서 500ms에 끝 위치에 도달했고, 다음 501ms 틱에 완료 상태가 전달됐다. 동일 진행률의 마지막 5ms에서 최대 이동은 DPR 3 기준 페이지 0.077→0.058px, 시트 0.142→0.107px였다. Material fixed·weighted 캐러셀은 242dp에서 시작한 세 속도 사례에서 200·300·200dp로 스냅했다. 거리 허용 오차는 DPR 3에서 `1/3`dp였다. [Cupertino 전환 검사](packages/cupertino/test/route-transitions.test.mjs) |
+| 이미지 재시도 | 실패 후 명시적 evict와 재요청을 수행하고 이전 프레임 콜백을 실행해도 새 요청이 pending에 남는다. 세 번째 구독자가 새 요청을 공유했다. 성공·재실패·종료 후 각 이미지와 completer 핸들의 반환 횟수를 확인했다. [캐시 검사](Urivf/eng/check-image-cache.mjs) |
+| 이미지 팔레트 | 2048×8, 8×2048, 1×1의 샘플을 각각 112×1, 1×112, 1×1로 채웠다. 사진 한 장에서 두 팔레트의 래스터화·픽셀 읽기·seed 계산을 각각 한 번 수행한다. 일반 사진의 라이트·다크 역할 색상은 기준 빌드와 모두 일치했고 두 프레임을 내보내는 공급자는 첫 프레임으로 두 팔레트를 계산했다. [팔레트 검사](packages/material/eng/check-image-colors.mjs) |
+| 슬리버 | 일반·shrink-wrap 뷰포트의 24개 슬리버 양방향 순회에서 배열 검색은 48→0회였다. 가운데 `center`의 앞뒤 배치와 삽입·이동·삭제 후 순서, 히트 테스트와 시맨틱스 순서를 검사했다. Demo Web의 텍스트 선택 검사도 통과했다. [뷰포트 검사](Urivf/eng/check-scroll-continuity.mjs) · [Demo 검사](sample/urivf-demo-app/eng/check-text-selection.mjs) |
+| 테마 썸네일 | Testbed 3의 팝업과 넓은 화면 설정에 64px 단위의 물리 폭을 적용했다. 실제 PNG 여섯 장을 CanvasKit CPU 경로에서 열었을 때 DPR 3의 출력은 128×128, 캐시 사용량은 5,179,312→393,216바이트였다. 원본 코덱의 최대 예산은 5,179,312바이트로 같았고 임시 축소 표면 한 장의 최대 크기는 1,000,000→65,536바이트였다. 첫 열기 디코드 여섯 건, 재열기 추가 0건, 선택용 원본 추가 한 건, DPR 1 전환 추가 여섯 건, DPR 3 복귀 추가 0건을 확인했다. 둥근 썸네일 모서리의 알파는 전후 동일했다. [테마 메뉴](sample/urivf-testbed-app-3/src/app.ts) |
+| CanvasKit 중첩 효과 | 최상위 재생이 준비한 Paint와 리소스를 자식 표면이 공유한다. 효과 0·1·2겹에서 같은 자식 Paint 준비가 1·2·3회에서 각각 1회가 됐다. Testbed 줄무늬와 SkSL을 사용한 CPU 재생·flush의 20개 대응 표본 중앙값은 1겹에서 6.96→6.49ms, 2겹에서 10.17→10.06ms였다. 각 깊이의 전후 픽셀이 일치했고 대체 렌더와 오류 종료의 Paint 해제 횟수도 일치했다. [CanvasKit 검사](Urivf/eng/check-web-canvaskit.mjs) |
+| 이미지 캐시 조회 | 공급자에서 생성한 불변 자산 키와 해당 리사이즈 키를 자산명으로 색인했다. 동명 충돌과 사용자 정의 `equals`를 검사했고, LRU·`clear`·live 단독 상태와 정리를 확인했다. 256개 자산의 히트·미스 비교 횟수는 256·512회에서 1·0회로 줄었다. 여섯 장 장면에서는 조회 시간 차이가 작았다. [캐시 검사](Urivf/eng/check-image-cache.mjs) |
+
+- Testbed 3 Web `bcfffbd025f0`와 Demo Web `0ec5a7130414`를 빌드했고 두 샘플의 타입 검사를 통과했다. Testbed 3의 팝업 첫 열기·재열기·선택·DPR 전환·복귀와 넓은 화면 설정에서 이미지 선택을 확인했다. Image demo에서 로컬 사진의 두 팔레트를 표시했고, 원격 응답을 지연시킨 뒤 이미지 소스를 바꾸거나 화면을 닫으면 이전 팔레트가 표시되지 않았다. DPR 1·3의 direct, worker-transfer, worker-shared에서 중첩 효과 영역의 픽셀이 일치했다. 컨텍스트 복구 후 새 프레임의 픽셀과 제출 프레임의 완료·폐기 집계를 확인했다.
+- 확대 Node 검사 37개 중 34개가 통과했다. `refresh.test.mjs`의 보이지 않는 인디케이터와 `segmented-control.test.mjs`의 페인트 모의 객체 관련 세 실패는 변경한 Core 파일을 `b87b4e1` 버전으로 실행했을 때도 재현됐다.
+- 현재 샘플에서 그룹 `srcATop` 표면 축소를 채택할 장면과 Picture 재생이 병목인 장면은 확인되지 않았다. 고정 표지 미리보기와 상세 표지 최적화는 해당 구성의 화면이 생길 때 적용한다.
+
+### Android 실기기 계측 준비
+
+| 비교용 빌드 | 기준 프런트엔드 ID | 변경 프런트엔드 ID |
+| --- | --- | --- |
+| Testbed 3 테마·목록 | [`44a5fb712c45`](sample/urivf-testbed-app-3/.urivf/tauri/testbed3-arm64-benchmark-baseline.apk) | [`20b117ef72f6`](sample/urivf-testbed-app-3/.urivf/tauri/testbed3-arm64-benchmark-release.apk) |
+| Testbed 2 Cupertino 전환 | [`da730d46aa44`](sample/urivf-testbed-app-2/.urivf/tauri/testbed2-arm64-boundary-baseline.apk) | [`2b35a670103c`](sample/urivf-testbed-app-2/.urivf/tauri/testbed2-arm64-boundary-release.apk) |
+
+- 각 앱의 `b87b4e1` 기준본과 변경본에 같은 WebView DevTools 옵션을 적용했다. Testbed 3 기준본에는 변경본과 동일한 프레임 계측 훅을 추가했다. APK 네 개의 ARM64 Release 매니페스트, v2·v3 서명, 내장 빌드 ID를 확인했다. Testbed 3의 일반 Release AAB도 빌드했다. [Testbed 3 계측 훅](sample/urivf-testbed-app-3/src/app-surface.tsx)
+- Testbed 3의 `--testbed-theme` 모드는 테마 메뉴를 처음 열고 닫은 뒤 다시 연다. 메뉴를 닫은 상태에서 Components 목록에 220ms 플링을 입력한다. Android 터치 시계로 입력과 표시 시각을 맞추고 앱 레이어의 표시 간격을 플링 중과 손을 뗀 뒤 600ms로 집계한다. 앱 빌드 ID, 모델, ABI, 표시 크기, 밀도, DPR, 주사 주기와 렌더 경로도 함께 기록한다. [Android 검사](sample/urivf-demo-app/eng/check-android-scroll.mjs) · [입력 경로](sample/urivf-demo-app/eng/android-testbed-theme.mjs)
+- 주 측정은 `ANDROID_SERIAL`과 `URIVF_TRACE_PROCESSOR`를 지정하고 `node sample/urivf-demo-app/eng/check-android-scroll.mjs --testbed-theme --timeline`으로 실행한다. 비용은 같은 입력으로 `--cpu`를 추가한 별도 실행에서 수집한다. build·layout·paint·재생·제출 시간과 코덱·표면 이벤트를 기록하며, 드라이버가 제공하는 앱 프로세스 GPU 메모리 표본으로 시작값과 최대값을 집계한다. 두 쿼리를 Windows Perfetto 59.1에서 확인했다. [Trace Processor 배포](https://get.perfetto.dev/trace_processor) · [GPU 메모리 이벤트](https://perfetto.dev/docs/data-sources/gpu#gpu-memory)
+- 실제 Testbed 3 Web 계측 빌드 `931a97eec955`에서 메뉴 첫 열기·재열기와 Components 플링을 실행했다. 첫 열기에 128×128 썸네일 표면 6개가 잡혔고 이후 두 구간의 추가 썸네일 표면은 0개였다. 입력 종료 뒤 600ms에 해당하는 CPU 표본이 따로 집계되는 것도 확인했다.
+- Cupertino 경계 영상은 Testbed 2의 Cupertino 탐색 화면에서 `Open named route` 진입·복귀와 `Open Cupertino sheet` 진입·드래그 닫기를 같은 입력으로 녹화한다. 플링 표시 간격 계측과 분리한 실행에서 경계 좌표를 비교한다. [실제 페이지와 시트](sample/urivf-testbed-app-2/src/cupertino-gallery.ts) · [기존 탐색 검증](sample/urivf-testbed-app-2/eng/check-w11-design-demos.mjs)
+- ADB에서 Galaxy S25가 확인되면 기준·변경 APK를 순서대로 실행하고 같은 표시 설정과 입력으로 결과를 대조한다. Galaxy의 빌드 실행, 표시 간격, GPU 비용 및 경계 영상은 기기 연결을 기다리고 있다.

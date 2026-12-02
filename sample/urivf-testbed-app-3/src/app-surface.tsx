@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { useEffect, useMemo, useState } from 'react';
 import { describeError } from '@urivf/core/foundation/errors';
+import { FrameDiagnostics } from '@urivf/core/ui/frame';
 import type { ViewMetrics } from '@urivf/core/ui/types';
 import { defineApp } from '@urivf/sdk/app';
 import type { WebApplication } from '@urivf/sdk/frontend/dom/application';
@@ -27,6 +28,7 @@ declare global {
       read: () => ViewMetrics,
       rendering: () => WebApplication['rendering'],
     ) => void;
+    urivfTestbedFrameProbe?: (drain: () => ReturnType<FrameDiagnostics['drain']>) => void;
     urivfTestbedCheckpointProbe?: (id: string) => string;
   }
 }
@@ -36,6 +38,12 @@ function reportMetrics(application: WebApplication) {
     () => application.view.currentMetrics,
     () => application.rendering,
   );
+  const probe = window.urivfTestbedFrameProbe;
+  if (probe) {
+    const frames = new FrameDiagnostics(performance, 16384);
+    application.view.frameDiagnostics = frames;
+    probe(() => frames.drain());
+  }
 }
 
 export function App({ options }: FrontendProps) {

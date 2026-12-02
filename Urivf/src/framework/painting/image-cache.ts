@@ -2,6 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from pinned painting/image_cache.dart. Deferred handle retirement is injectable.
 import { invariant, exceptionStack } from '../../foundation/errors.ts';
+import { indexedAssetName } from './image-cache-key.ts';
 import { ImageStreamListener } from './image-stream.ts';
 import type {
   ImageStreamCompleter,
@@ -65,10 +66,53 @@ function failures(errors: unknown[]): void {
   if (errors.length === 1) throw errors[0];
   if (errors.length > 1) throw new AggregateError(errors, 'Image cache retirement failed');
 }
+class ImageCacheEntries<T> extends Map<unknown, T> {
+  private readonly assets = new Map<string, Set<unknown>>();
+  private unindexed = 0;
+
+  candidates(value: unknown): Iterable<unknown> {
+    const name = indexedAssetName(value);
+    // A custom key can match a built-in key in the stored key's equals method.
+    if (name === undefined || this.unindexed > 0) return this.keys();
+    return this.assets.get(name) ?? [];
+  }
+
+  override set(key: unknown, value: T): this {
+    if (!this.has(key)) {
+      const name = indexedAssetName(key);
+      if (name === undefined) this.unindexed++;
+      else {
+        const matching = this.assets.get(name);
+        if (matching) matching.add(key);
+        else this.assets.set(name, new Set([key]));
+      }
+    }
+    return super.set(key, value);
+  }
+
+  override delete(key: unknown): boolean {
+    if (!super.delete(key)) return false;
+    const name = indexedAssetName(key);
+    if (name === undefined) this.unindexed--;
+    else {
+      const matching = this.assets.get(name)!;
+      matching.delete(key);
+      if (matching.size === 0) this.assets.delete(name);
+    }
+    return true;
+  }
+
+  override clear(): void {
+    super.clear();
+    this.assets.clear();
+    this.unindexed = 0;
+  }
+}
+
 export class ImageCache {
-  private pending = new Map<unknown, Pending>();
-  private cache = new Map<unknown, Cached>();
-  private live = new Map<unknown, Live>();
+  private pending = new ImageCacheEntries<Pending>();
+  private cache = new ImageCacheEntries<Cached>();
+  private live = new ImageCacheEntries<Live>();
   private inFlight = new Set<Pending>();
   private deferred = new Set<() => void>();
   private retired = new WeakSet<Cached>();
@@ -83,7 +127,7 @@ export class ImageCache {
   ) {}
   private key(value: unknown): unknown {
     for (const map of [this.pending, this.cache, this.live])
-      for (const key of map.keys()) if (valueEquals(key, value)) return key;
+      for (const key of map.candidates(value)) if (valueEquals(key, value)) return key;
     return value;
   }
   get maximumSize(): number {
@@ -225,19 +269,31 @@ export class ImageCache {
     failures(errors);
   }
   evict(value: unknown, { includeLive = true }: { readonly includeLive?: boolean } = {}): boolean {
+    return this.evictEntries(value, includeLive);
+  }
+  /** Retires the entries of a failed request even if its key has since been reused. */
+  evictCompleter(value: unknown, completer: ImageStreamCompleter): void {
+    this.evictEntries(value, true, completer);
+  }
+  private evictEntries(
+    value: unknown,
+    includeLive: boolean,
+    completer?: ImageStreamCompleter,
+  ): boolean {
     const key = this.key(value);
     if (includeLive) {
       const live = this.live.get(key);
-      if (live) this.removeLive(key, live);
+      if (live && (completer === undefined || live.completer === completer))
+        this.removeLive(key, live);
     }
     const pending = this.pending.get(key);
-    if (pending) {
+    if (pending && (completer === undefined || pending.completer === completer)) {
       this.pending.delete(key);
       this.removePending(pending);
-      return true;
+      if (completer === undefined) return true;
     }
     const image = this.cache.get(key);
-    if (image) {
+    if (image && (completer === undefined || image.completer === completer)) {
       this.cache.delete(key);
       this.bytes -= image.sizeBytes!;
       this.retire(image);

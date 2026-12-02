@@ -68,16 +68,17 @@ class ImageDemoState extends State<ImageDemo> {
       if (!rasterizer) throw Error('Image color extraction is unavailable on this renderer.');
       const provider = this.provider();
       const configuration = createLocalImageConfiguration(context);
-      const light = await ColorScheme.fromImageProvider({ provider, configuration, rasterizer });
-      const dark = await ColorScheme.fromImageProvider({
+      const seedColor = await ColorScheme.seedColorFromImageProvider({
         provider,
         configuration,
         rasterizer,
-        brightness: 'dark',
       });
       if (this.mounted && revision === this.revision)
         this.setState(() => {
-          this.palettes = [light, dark];
+          this.palettes = [
+            ColorScheme.fromSeed({ seedColor }),
+            ColorScheme.fromSeed({ seedColor, brightness: 'dark' }),
+          ];
           this.loading = false;
         });
     } catch (error) {

@@ -8,10 +8,12 @@ import CanvasKitInit from 'canvaskit-wasm';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { Canvas } from '@urivf/core/ui/canvas';
 import { ImageFilter } from '@urivf/core/ui/image-filter';
+import { Paint } from '@urivf/core/ui/paint';
 import { Path } from '@urivf/core/ui/path';
 import { SceneBuilder } from '@urivf/core/ui/scene';
 import { WebSkiaLibrary } from '@urivf/skia-web/library';
 import { WebSkiaReplay } from '../skia/packages/web/dist/replay.js';
+import { createRuntimeShaderCache } from '../skia/packages/web/dist/paint-effects.js';
 import { readWebRuntime } from '../sdk/tooling/contracts/src/web-runtime.mjs';
 import { prepareCanvasKit } from '../sdk/dist/backends/browser/canvaskit.js';
 
@@ -54,6 +56,95 @@ test(
     } finally {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
+    }
+  },
+);
+
+test(
+  'CanvasKit uses one prepared paint per command inside nested effect surfaces',
+  { timeout: 1_200_000 },
+  async () => {
+    const { runtime } = readWebRuntime(fileURLToPath(new URL('../../', import.meta.url)));
+    const ck = await CanvasKitInit({
+      wasmBinary: runtime.find(({ file }) => file.id === 'canvaskit.wasm').bytes,
+    });
+    const programs = createRuntimeShaderCache(ck);
+    const replay = new WebSkiaReplay(ck, { image: () => undefined }, programs);
+    const configure = replay.configurePaint.bind(replay);
+    const color = 0xff126abd;
+    let childPaints = 0,
+      prepared = 0,
+      released = 0;
+    replay.configurePaint = (paint, value, own) => {
+      if (value.color === color) childPaints++;
+      prepared++;
+      const remove = paint.delete.bind(paint);
+      paint.delete = () => {
+        released++;
+        remove();
+      };
+      return configure(paint, value, own);
+    };
+    const bounds = { x: 0, y: 0, width: 12, height: 12 };
+    const identity = ImageFilter.shader(
+      {
+        source: 'uniform shader source; half4 main(float2 p) { return source.eval(p); }',
+        uniforms: [],
+      },
+      { bounds },
+    );
+    const draw = (depth, { fallback = false, missingImage = false, invalidChild = false } = {}) => {
+      const surface = ck.MakeSurface(16, 16);
+      assert.ok(surface);
+      const target = surface.getCanvas();
+      const recorder = new Canvas();
+      try {
+        // The effect's child surface inherits the transform and has its own save stack.
+        recorder.translate(2, 2);
+        for (let layer = 0; layer < depth; layer++)
+          recorder.saveLayer(null, new Paint({ imageFilter: identity }));
+        recorder.drawRect({ x: 1, y: 2, width: 7, height: 6 }, new Paint({ color }));
+        for (let layer = 0; layer < depth; layer++) recorder.restore();
+        const commands = [...recorder.commands];
+        if (missingImage)
+          commands.splice(2, 0, {
+            op: 'image',
+            resource: { id: 'missing', generation: 1 },
+            rect: bounds,
+          });
+        if (invalidChild) commands.splice(3, 0, { op: 'unknown' });
+        if (fallback) surface.makeSurface = () => null;
+        const saveCount = target.getSaveCount();
+        childPaints = prepared = released = 0;
+        const render = () => replay.draw(target, { commands }, 1, commands, surface);
+        if (missingImage) assert.throws(render, /Web image retired/);
+        else if (invalidChild) assert.throws(render, /Unsupported Web paint command/);
+        else render();
+        assert.equal(target.getSaveCount(), saveCount);
+        assert.equal(released, prepared);
+        assert.equal(childPaints, 1);
+        return target.readPixels(0, 0, {
+          width: 16,
+          height: 16,
+          colorType: ck.ColorType.RGBA_8888,
+          alphaType: ck.AlphaType.Unpremul,
+          colorSpace: ck.ColorSpace.SRGB,
+        });
+      } finally {
+        recorder.dispose();
+        surface.dispose();
+      }
+    };
+    try {
+      const reference = draw(0);
+      assert.ok(reference.some((value) => value !== 0));
+      assert.deepEqual(draw(1), reference);
+      assert.deepEqual(draw(2), reference);
+      assert.deepEqual(draw(2, { fallback: true }), reference);
+      assert.ok(draw(2, { missingImage: true }).every((value) => value === 0));
+      assert.ok(draw(2, { invalidChild: true }).every((value) => value === 0));
+    } finally {
+      programs.dispose();
     }
   },
 );

@@ -17,11 +17,11 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-ffac51b63c24cdba89305112ab64152accf2a34c13bf0f22143bf9da7af4bbab.tgz",
+    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-9129acb009fdd649682bac34cd8c845cf66f23bdfa2179c7f4bdd4bd5c047e5a.tgz",
     "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0-f0a3384f88059118708e8d015255da5e143d96bae628af3c94400694b66e1edf.tgz",
-    "@urivf/material": "file:.urivf/supply/urivf-material-0.2.0-464689c29c996caf9efe6c4e50f1c1eff8f4b621b57f59d4b3e102ae7fa24934.tgz",
+    "@urivf/material": "file:.urivf/supply/urivf-material-0.2.0-c58c57825b9f7c738230c400d44ce9c6f088effe8685d55c747fdec867fa5cea.tgz",
     "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-0333e6e5b680c035bb617ca9e54c2d4b6f72a2b21e0d10aa23dba6be9a0d8087.tgz",
-    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-4244b6d9434a542b4b53d2435bc56f53655c529da1a8d54f11945b1bd37adc13.tgz",
+    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-049911ccbda9a41cf309e9e07651ded0c54223fe69207349d6c83da9135dcbf7.tgz",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "@urivf/backend-rust": "file:.urivf/supply/urivf-backend-rust-0.1.0-e7678877d24e1383163f137fba98093a304eaa98d187a426eaee317652480366.tgz",

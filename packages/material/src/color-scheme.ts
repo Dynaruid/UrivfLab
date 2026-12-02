@@ -121,8 +121,24 @@ export class ColorScheme extends Diagnosticable(class {}) {
     rasterizer,
     ...options
   }: ColorSchemeFromImageOptions): Promise<ColorScheme> {
+    const seedColor = await ColorScheme.seedColorFromImageProvider({
+      provider,
+      configuration,
+      rasterizer,
+    });
+    return ColorScheme.fromSeed({ ...options, seedColor });
+  }
+  /** Samples a single frame for callers that derive several schemes from one image. */
+  static async seedColorFromImageProvider({
+    provider,
+    configuration,
+    rasterizer,
+  }: Pick<
+    ColorSchemeFromImageOptions,
+    'provider' | 'configuration' | 'rasterizer'
+  >): Promise<number> {
     const pixels = await imageProviderPixels(provider, configuration, rasterizer);
-    return ColorScheme.fromSeed({ ...options, seedColor: materialImageSeed(pixels) });
+    return materialImageSeed(pixels);
   }
   /** @dartParam t double */
   static lerp(a: ColorScheme, b: ColorScheme, t: number): ColorScheme {

@@ -18,6 +18,8 @@ import {
 import { ClipRRect } from '@urivf/core/framework/widgets/clip';
 import { State, StatefulWidget } from '@urivf/core/framework/widgets/framework';
 import type { BuildContext, Widget } from '@urivf/core/framework/widgets/framework';
+import { MediaQuery } from '@urivf/core/framework/widgets/app-data';
+import { ValueKey } from '@urivf/core/foundation/key';
 import { GlobalKey } from '@urivf/core/framework/widgets/global-key';
 import { Icon } from '@urivf/core/framework/widgets/icon';
 import { Image } from '@urivf/core/framework/widgets/image';
@@ -54,6 +56,7 @@ const seeds = [
   ['Deep Orange', 0xffff5722],
   ['Pink', 0xffe91e63],
 ] as const;
+const themeImageWidths = [500, 396, 372, 500, 500, 500] as const;
 const { Icons } = M;
 const destinations = [
   { label: 'Components', icon: Icons.widgets_outlined, selected: Icons.widgets },
@@ -297,11 +300,20 @@ class HomeState extends RestorationMixin<Home> {
   }
 
   private themeImage(index: number, width: number): Widget {
-    return Image.asset(themeImageAsset(index), {
-      width,
-      fit: 'cover',
-      excludeFromSemantics: true,
-      errorBuilder: () => new Icon(Icons.broken_image),
+    const asset = themeImageAsset(index);
+    return new Builder((context) => {
+      const dpr = MediaQuery.devicePixelRatioOf(context);
+      const cacheWidth = 64 * Math.ceil((width * dpr) / 64);
+      return Image.asset(asset, {
+        key: new ValueKey(asset),
+        width,
+        cacheWidth: cacheWidth < themeImageWidths[index]! ? cacheWidth : null,
+        useLogicalCacheSize: false,
+        gaplessPlayback: true,
+        fit: 'cover',
+        excludeFromSemantics: true,
+        errorBuilder: () => new Icon(Icons.broken_image),
+      });
     });
   }
 

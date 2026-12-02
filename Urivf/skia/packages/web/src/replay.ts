@@ -26,6 +26,18 @@ interface LayerSpan {
   readonly end: number;
   readonly readsBackdrop: boolean;
 }
+interface PreparedReplay {
+  readonly commands: readonly Command[];
+  readonly paint: import('canvaskit-wasm').Paint | undefined;
+  readonly imageRefs: ReadonlyMap<Command, Image> | undefined;
+  readonly paragraphRefs: ReadonlyMap<Command, WebParagraphDrawing> | undefined;
+  readonly pictureRefs: ReadonlyMap<Command, SkPicture> | undefined;
+  readonly scenePictures: ReadonlyMap<Command, PaintFrame> | undefined;
+  readonly styles: ReadonlyMap<Command, import('canvaskit-wasm').Paint> | undefined;
+  readonly backdrops: ReadonlyMap<Command, import('canvaskit-wasm').ImageFilter | null> | undefined;
+  readonly readsBackdrop: boolean;
+  layers?: ReadonlyMap<number, LayerSpan>;
+}
 
 function sceneLayers(
   commands: readonly Command[],
@@ -123,9 +135,8 @@ export class WebSkiaReplay {
     layerDepth = 0,
     webGL2Backdrop?: RenderWebGL2Backdrop,
   ): void {
-    const saveCount = canvas.getSaveCount(),
-      errors: unknown[] = [],
-      paths: { delete(): void }[] = [];
+    const errors: unknown[] = [],
+      owned: { delete(): void }[] = [];
     let paint: import('canvaskit-wasm').Paint | undefined,
       imageRefs: Map<Command, Image> | undefined,
       paragraphRefs: Map<Command, WebParagraphDrawing> | undefined,
@@ -135,7 +146,7 @@ export class WebSkiaReplay {
       backdrops: Map<Command, import('canvaskit-wasm').ImageFilter | null> | undefined;
     let readsBackdrop = false;
     const own = <T extends { delete(): void }>(value: T): T => {
-      paths.push(value);
+      owned.push(value);
       return value;
     };
     try {
@@ -143,7 +154,7 @@ export class WebSkiaReplay {
       // prepare temporary paints and lookup tables for commands that use them.
       for (const command of commands) {
         if (!paint && (command.op === 'rect' || command.op === 'rrect' || command.op === 'image')) {
-          paint = new this.ck.Paint();
+          paint = own(new this.ck.Paint());
           paint.setAntiAlias(true);
         }
         if ('paint' in command) {
@@ -174,11 +185,69 @@ export class WebSkiaReplay {
             (imageRefs ??= new Map()).set(command, value);
           }
         }
+      this.drawRange(
+        canvas,
+        {
+          commands,
+          paint,
+          imageRefs,
+          paragraphRefs,
+          pictureRefs,
+          scenePictures,
+          styles,
+          backdrops,
+          readsBackdrop,
+        },
+        0,
+        commands.length,
+        surface,
+        scale,
+        layerDepth,
+        webGL2Backdrop,
+      );
+    } catch (error) {
+      errors.push(error);
+    } finally {
+      for (let index = owned.length - 1; index >= 0; index--)
+        try {
+          owned[index]!.delete();
+        } catch (error) {
+          errors.push(error);
+        }
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length)
+      throw new AggregateError(errors, 'Web paint replay/temporary disposal failed');
+  }
+  private drawRange(
+    canvas: import('canvaskit-wasm').Canvas,
+    replay: PreparedReplay,
+    start: number,
+    end: number,
+    surface?: Surface,
+    scale = 1,
+    layerDepth = 0,
+    webGL2Backdrop?: RenderWebGL2Backdrop,
+  ): void {
+    const {
+      commands,
+      paint,
+      imageRefs,
+      paragraphRefs,
+      pictureRefs,
+      scenePictures,
+      styles,
+      backdrops,
+      readsBackdrop,
+    } = replay;
+    const saveCount = canvas.getSaveCount(),
+      errors: unknown[] = [],
+      paths: { delete(): void }[] = [];
+    try {
       canvas.save();
       if (scale !== 1) canvas.scale(scale, scale);
       const saves: boolean[] = [];
-      let layers: ReadonlyMap<number, LayerSpan> | undefined;
-      for (let index = 0; index < commands.length; index++) {
+      for (let index = start; index < end; index++) {
         const command = commands[index]!;
         const styled = ('paint' in command ? styles!.get(command) : undefined)!;
         switch (command.op) {
@@ -323,11 +392,11 @@ export class WebSkiaReplay {
             const filter = command.paint.imageFilter;
             const effect = isSceneEffect(filter);
             if (surface && (effect || readsBackdrop || scenePictures)) {
-              const span = (layers ??= sceneLayers(commands, scenePictures)).get(index);
+              const span = (replay.layers ??= sceneLayers(commands, scenePictures)).get(index);
               if (!span && effect) throw new Error('Runtime effect layer has no matching restore');
               if (span && (effect || (span.readsBackdrop && layerDepth === 0))) {
                 const drawChild = (child: import('canvaskit-wasm').Canvas, target: Surface) =>
-                  this.draw(child, frame, 1, commands.slice(index + 1, span.end), target);
+                  this.drawRange(child, replay, index + 1, span.end, target);
                 const drawn = effect
                   ? drawSceneEffect(
                       this.ck,
@@ -368,9 +437,10 @@ export class WebSkiaReplay {
           }
           case 'drawShadow': {
             // Flutter DlSkCanvasDispatcher::DrawShadow at the pinned engine revision.
-            const path = own(createEnginePath(this.ck, command.path)),
+            const path = createEnginePath(this.ck, command.path),
               color = command.color,
               alpha = color >>> 24;
+            paths.push(path);
             const rgb = [(color >>> 16) & 255, (color >>> 8) & 255, color & 255] as const;
             const tonal = this.ck.computeTonalColors({
               ambient: this.ck.Color(...rgb, Math.trunc(Math.fround(0.039) * alpha) / 255),
@@ -396,7 +466,8 @@ export class WebSkiaReplay {
             break;
           case 'drawPath':
           case 'clipPath': {
-            const path = own(createEnginePath(this.ck, command.path));
+            const path = createEnginePath(this.ck, command.path);
+            paths.push(path);
             if (command.op === 'drawPath') {
               canvas.drawPath(path, styled);
             } else
@@ -429,11 +500,6 @@ export class WebSkiaReplay {
         } catch (error) {
           errors.push(error);
         }
-      try {
-        paint?.delete();
-      } catch (error) {
-        errors.push(error);
-      }
     }
     if (errors.length === 1) throw errors[0];
     if (errors.length)

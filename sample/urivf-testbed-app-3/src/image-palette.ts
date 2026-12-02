@@ -11,17 +11,12 @@ export function themeImageAsset(index: number): string {
   return `theme-image-${index + 1}`;
 }
 
-export function imageScheme(
-  context: BuildContext,
-  provider: ImageProvider,
-  brightness: 'light' | 'dark' = 'light',
-) {
+export function imageScheme(context: BuildContext, provider: ImageProvider) {
+  return ColorScheme.fromImageProvider(imageColorSource(context, provider));
+}
+
+export function imageColorSource(context: BuildContext, provider: ImageProvider) {
   const rasterizer = context.services.rasterizer;
   if (!rasterizer) throw new Error('Image colors require the view rasterizer.');
-  return ColorScheme.fromImageProvider({
-    provider,
-    brightness,
-    configuration: createLocalImageConfiguration(context),
-    rasterizer,
-  });
+  return { provider, configuration: createLocalImageConfiguration(context), rasterizer };
 }

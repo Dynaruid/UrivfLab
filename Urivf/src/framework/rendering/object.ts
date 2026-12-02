@@ -1487,6 +1487,9 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
   private get entries(): RenderChildStore {
     return (this.childStore ??= new RenderChildStore());
   }
+  protected hasLinkedChild(child: RenderObject): boolean {
+    return this.childStore?.has(child) ?? false;
+  }
   get children(): readonly RenderObject[] {
     const store = this.childStore;
     if (!store) return emptyRenderChildren;

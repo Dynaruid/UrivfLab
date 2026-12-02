@@ -12,14 +12,14 @@ import { Offset } from '../../ui/offset.ts';
 import { SeededRandom } from '../../math/seeded-random.ts';
 const fixedTwo = (value: number): string => (Object.is(value, -0) ? '-0.00' : value.toFixed(2));
 
+function checkCurveProgress(t: number): void {
+  if (FoundationBuildMode.debug)
+    invariant(t >= 0 && t <= 1, 'invalid-curve-progress', `Parametric value ${t} is outside [0,1]`);
+}
+
 export abstract class ParametricCurve<T> {
   transform(t: number): T {
-    if (FoundationBuildMode.debug)
-      invariant(
-        t >= 0 && t <= 1,
-        'invalid-curve-progress',
-        `Parametric value ${t} is outside [0,1]`,
-      );
+    checkCurveProgress(t);
     return this.transformInternal(t);
   }
   protected transformInternal(_t: number): T {
@@ -135,12 +135,64 @@ export class Threshold extends Curve {
     return t < this.threshold ? 0 : 1;
   }
 }
+const cubicParameterTolerance = 1e-9;
+// Keep the loop bounded for Hermes 94aa5e1d under -O, including fallback bisection.
+const cubicMaxIterations = 1076;
+
+function evaluateCubic(a: number, b: number, u: number): number {
+  const v = 1 - u;
+  return 3 * a * v * v * u + 3 * b * v * u * u + u * u * u;
+}
+
+function solveCubic(a: number, b: number, c: number, d: number, t: number): number {
+  if (Number.isNaN(t)) throw new RangeError('t must not be NaN');
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  let start = 0,
+    end = 1,
+    u = 0.5,
+    newtonSteps = a >= 0 && a <= 1 && c >= 0 && c <= 1 ? 6 : 0;
+  for (let iteration = 0; iteration < cubicMaxIterations; iteration++) {
+    // With a stationary point at u = 0.5, subtract in centered coordinates
+    // so rounding x near 0.5 does not hide differences between adjacent inputs.
+    const error =
+      a === 1 && c === 0
+        ? 4 * (u - 0.5) ** 3 - (t - 0.5)
+        : t > 0.5
+          ? 1 - t - evaluateCubic(1 - c, 1 - a, 1 - u)
+          : evaluateCubic(a, c, u) - t;
+    if (!Number.isFinite(error)) break;
+    if (error === 0) return evaluateCubic(b, d, u);
+    if (error < 0) start = u;
+    else end = u;
+
+    if (newtonSteps > 0) {
+      newtonSteps--;
+      const v = 1 - u;
+      const slope = 3 * (a * v * v + 2 * (c - a) * v * u + (1 - c) * u * u);
+      if (slope > 0) {
+        const next = u - error / slope;
+        if (next > start && next < end) {
+          if (Math.abs(next - u) <= cubicParameterTolerance) return evaluateCubic(b, d, next);
+          u = next;
+          continue;
+        }
+      }
+    }
+
+    u = (start + end) / 2;
+    if (end - start <= cubicParameterTolerance) return evaluateCubic(b, d, u);
+  }
+  throw new RangeError('Cubic curve did not converge within its binary64 interval');
+}
+
+function transformCubicSegment(a: number, b: number, c: number, d: number, t: number): number {
+  if (t === 0 || t === 1) return t;
+  checkCurveProgress(t);
+  return solveCubic(a, b, c, d, t);
+}
+
 export class Cubic extends Curve {
-  private static readonly _cubicErrorBound = 0.001;
-  // [0,1] has at most 1074 binary64 halvings before the smallest subnormal
-  // step. Keep the loop bounded: Hermes 94aa5e1d can miscompile its unbounded
-  // equivalent under -O. Preserve the upstream evaluation order and tolerance.
-  private static readonly _cubicMaxIterations = 1076;
   constructor(
     readonly a: number,
     readonly b: number,
@@ -150,25 +202,8 @@ export class Cubic extends Curve {
     super();
     protect(this, ['a', 'b', 'c', 'd']);
   }
-  private _evaluateCubic(a: number, b: number, m: number): number {
-    return 3 * a * (1 - m) * (1 - m) * m + 3 * b * (1 - m) * m * m + m * m * m;
-  }
   protected override transformInternal(t: number): number {
-    if (Number.isNaN(t)) throw new RangeError('t must not be NaN');
-    if (t <= 0) return 0;
-    if (t >= 1) return 1;
-    let start = 0,
-      end = 1;
-    for (let iteration = 0; iteration < Cubic._cubicMaxIterations; iteration++) {
-      const midpoint = (start + end) / 2,
-        estimate = this._evaluateCubic(this.a, this.c, midpoint);
-      if (Math.abs(t - estimate) < Cubic._cubicErrorBound)
-        return this._evaluateCubic(this.b, this.d, midpoint);
-      if (midpoint === start || midpoint === end) break;
-      if (estimate < t) start = midpoint;
-      else end = midpoint;
-    }
-    throw new RangeError('Cubic curve did not converge within its binary64 interval');
+    return solveCubic(this.a, this.b, this.c, this.d, t);
   }
   override toString(): string {
     return `${objectRuntimeType(this, 'Cubic')}(${fixedTwo(this.a)}, ${fixedTwo(this.b)}, ${fixedTwo(this.c)}, ${fixedTwo(this.d)})`;
@@ -191,18 +226,20 @@ export class ThreePointCubic extends Curve {
       scaleY = first ? this.midpoint.dy : 1 - this.midpoint.dy,
       scaledT = (t - (first ? 0 : this.midpoint.dx)) / scaleX;
     return first
-      ? new Cubic(
+      ? transformCubicSegment(
           this.a1.dx / scaleX,
           this.a1.dy / scaleY,
           this.b1.dx / scaleX,
           this.b1.dy / scaleY,
-        ).transform(scaledT) * scaleY
-      : new Cubic(
+          scaledT,
+        ) * scaleY
+      : transformCubicSegment(
           (this.a2.dx - this.midpoint.dx) / scaleX,
           (this.a2.dy - this.midpoint.dy) / scaleY,
           (this.b2.dx - this.midpoint.dx) / scaleX,
           (this.b2.dy - this.midpoint.dy) / scaleY,
-        ).transform(scaledT) *
+          scaledT,
+        ) *
           scaleY +
           this.midpoint.dy;
   }
