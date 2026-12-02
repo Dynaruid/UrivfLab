@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #[cfg(all(windows, feature = "win32-input"))]
 pub mod acp;
-#[cfg(all(windows, feature = "win32-input"))]
-pub mod backing_audit;
 pub mod document;
-pub mod frame_lease;
 #[cfg(all(windows, feature = "win32-input"))]
 pub mod input_trace;
 pub mod paragraph;

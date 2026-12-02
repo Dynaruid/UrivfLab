@@ -47,6 +47,7 @@ Android 도구를 준비한 뒤 x86_64 에뮬레이터에는 `--architecture x64
 | [Core](Urivf/README.ko.md) | 위젯과 프레임워크 |
 | [SDK](Urivf/sdk/README.ko.md) | 공용 DOM 화면, 호스트 서비스와 자산 |
 | [Rust 백엔드](Urivf/backend/) | 공통 API, Wasm 어댑터와 Tauri 플러그인 |
+| [네이티브 엔진](Urivf/engine/) · [검사 도구](Urivf/eng/) | 독립 엔진 크레이트와 테스트, 플랫폼별 검증 도구 |
 | [Skia](Urivf/skia/README.ko.md) | CanvasKit 공급과 렌더링 |
 | [CLI](Urivf/sdk/tooling/cli/README.ko.md) | 앱 생성, SDK 공급과 타깃별 명령 |
 | [Demo](sample/urivf-demo-app/README.ko.md), [Testbed 2](sample/urivf-testbed-app-2/README.ko.md), [Testbed 3](sample/urivf-testbed-app-3/README.ko.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.ko.md) | 샘플 앱 |
