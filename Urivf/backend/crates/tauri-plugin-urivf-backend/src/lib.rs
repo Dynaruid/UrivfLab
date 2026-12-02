@@ -10,6 +10,8 @@ use tauri::{
 };
 mod scroll_edge_effects;
 mod file_drops;
+#[cfg(target_os = "ios")]
+mod ios_viewport;
 #[cfg(feature = "device-files")]
 mod picked_files;
 mod desktop_windows;
@@ -574,6 +576,7 @@ pub fn init<R: Runtime>(
     #[cfg(target_os = "ios")]
     let builder = builder.on_webview_ready(move |webview| {
         if let Some(window) = windows.iter().find(|window| window.label == webview.label()) {
+            ios_viewport::initialize(&webview);
             scroll_edge_effects::ios::initialize(&webview, window.scroll_edge_effects);
         }
     });

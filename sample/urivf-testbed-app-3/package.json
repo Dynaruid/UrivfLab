@@ -20,13 +20,13 @@
     "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-9129acb009fdd649682bac34cd8c845cf66f23bdfa2179c7f4bdd4bd5c047e5a.tgz",
     "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0-f0a3384f88059118708e8d015255da5e143d96bae628af3c94400694b66e1edf.tgz",
     "@urivf/material": "file:.urivf/supply/urivf-material-0.2.0-c58c57825b9f7c738230c400d44ce9c6f088effe8685d55c747fdec867fa5cea.tgz",
-    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-0333e6e5b680c035bb617ca9e54c2d4b6f72a2b21e0d10aa23dba6be9a0d8087.tgz",
+    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-b526c17596d8b862d458ae84b0b68e8579a31b0cf93f13fcaa73bc43117d8960.tgz",
     "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-049911ccbda9a41cf309e9e07651ded0c54223fe69207349d6c83da9135dcbf7.tgz",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "@urivf/backend-rust": "file:.urivf/supply/urivf-backend-rust-0.1.0-e7678877d24e1383163f137fba98093a304eaa98d187a426eaee317652480366.tgz",
-    "@urivf/backend-wasm": "file:.urivf/supply/urivf-backend-wasm-0.1.0-e1e157857cae9fbbb5e1f1b59ceddf24b22352f8e41d9b580c355dd8d8e322fd.tgz",
-    "@urivf/backend-tauri": "file:.urivf/supply/urivf-backend-tauri-0.1.0-5cfdaf50b3b64da92e1f32a232a9fb6e5dcafb0b66cf8612740a5e075ae52484.tgz",
+    "@urivf/backend-wasm": "file:.urivf/supply/urivf-backend-wasm-0.1.0-803b249ee44b6a86f683030cfdaa33c90c537ac62664263acb50a95e6be388e2.tgz",
+    "@urivf/backend-tauri": "file:.urivf/supply/urivf-backend-tauri-0.1.0-b7b54a19572ff9d36c8bcb6d1e82d537e3fff6f5ed5afe189f9bc415e8f8a0d1.tgz",
     "@tauri-apps/api": "2.12.5"
   },
   "devDependencies": {
@@ -176,6 +176,7 @@
               "read": true,
               "write": true
             },
+            "systemChrome": true,
             "deviceServices": [
               "files",
               "fileDrops",

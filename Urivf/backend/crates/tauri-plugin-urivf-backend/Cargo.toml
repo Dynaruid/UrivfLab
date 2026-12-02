@@ -52,6 +52,15 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
+block2 = "=0.6.2"
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
+  "std", "CABase", "CADisplayLink", "CALayer", "objc2-core-foundation",
+] }
+objc2-ui-kit = { version = "=0.3.2", default-features = false, features = [
+  "std", "UIAccessibility", "UIGeometry", "UIResponder", "UIView", "UIWindow", "block2",
+  "objc2-core-foundation", "objc2-quartz-core",
+] }
 tauri = { version = "=2.12.7", default-features = false, features = ["wry"] }
 
 [target.'cfg(windows)'.dependencies]

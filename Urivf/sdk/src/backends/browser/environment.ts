@@ -3,6 +3,7 @@ import type { ViewEnvironment } from '@urivf/core/ui/types';
 import { freezeEnvironment } from '@urivf/core/ui/frame';
 
 export const retainedViewportLeftProperty = '--urivf-viewport-left';
+export const nativeViewportInsetsChanged = 'urivf:viewport-insets';
 
 /** Set on the document by the Windows retained viewport host before app startup. */
 export function readRetainedViewportLeft(document: Document): number | undefined {
@@ -34,7 +35,11 @@ export function createBrowserEnvironment(
   probe.style.cssText =
     'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;';
   for (const side of ['top', 'right', 'bottom', 'left'])
-    probe.style.setProperty('padding-' + side, `env(safe-area-inset-${side}, 0px)`, 'important');
+    probe.style.setProperty(
+      'padding-' + side,
+      `var(--urivf-safe-area-${side}, env(safe-area-inset-${side}, 0px))`,
+      'important',
+    );
   viewport.parentElement!.appendChild(probe);
   return {
     read(): ViewEnvironment {

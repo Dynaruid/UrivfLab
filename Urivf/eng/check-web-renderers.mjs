@@ -7,7 +7,7 @@ import http from 'node:http';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
-import { chromium, firefox, webkit } from 'playwright';
+import { chromium, devices, firefox, webkit } from 'playwright';
 import { isAppNavigation, mediaType } from '../sdk/tooling/vite/src/content.mjs';
 
 const { values } = parseArgs({
@@ -304,9 +304,14 @@ console.log(JSON.stringify({ engine, version: browser.version(), gpu, glRenderer
 
 async function tab(
   action,
-  { serviceWorkers = 'block', fault = '', allowAlert = false, hideShared = false } = {},
+  { serviceWorkers = 'block', fault = '', allowAlert = false, hideShared = false, device } = {},
 ) {
-  const context = await browser.newContext({ viewport: view, deviceScaleFactor, serviceWorkers });
+  const context = await browser.newContext({
+    viewport: view,
+    deviceScaleFactor,
+    ...device,
+    serviceWorkers,
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(18000);
   await page.addInitScript(addProbe, fault);
@@ -886,6 +891,68 @@ async function embeddedResize() {
   );
 }
 
+async function iphoneRotation() {
+  const device = devices['iPhone 12'];
+  const portrait = device.viewport;
+  const landscape = { width: portrait.height, height: portrait.width };
+  const center = ({ width, height }) => ({
+    x: (width - 160) / 2,
+    y: (height - 150) / 2,
+    width: 160,
+    height: 150,
+  });
+  await serve(
+    values.testbed,
+    (root) =>
+      tab(
+        async (page) => {
+          await page.addInitScript(() => {
+            Object.defineProperty(navigator, 'platform', { value: 'iPhone' });
+          });
+          await page.goto(modeUrl(root, 'direct'));
+          const canvas = appCanvas(page);
+          await onPath(page, 'direct');
+          await page.getByRole('button').first().waitFor();
+          await nextFrames(page);
+          const backing = () => canvas.evaluate(({ width, height }) => [width, height]);
+          const scale = device.deviceScaleFactor;
+          for (const [from, to] of [
+            [portrait, landscape],
+            [landscape, portrait],
+          ]) {
+            await page.evaluate(() => {
+              // Keep the current bitmap visible while blocking new framework frames.
+              Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+              document.dispatchEvent(new Event('visibilitychange'));
+            });
+            const before = await page.screenshot({ clip: center(from), scale: 'device' });
+            await page.setViewportSize(to);
+            await nextFrames(page);
+            assert.deepEqual(await backing(), [from.width * scale, from.height * scale]);
+            const held = await page.screenshot({ clip: center(to), scale: 'device' });
+            assert.ok(held.equals(before), 'The held canvas should clip around its center');
+            await page.evaluate(() => {
+              delete document.hidden;
+              document.dispatchEvent(new Event('visibilitychange'));
+            });
+            await page.waitForFunction(
+              ({ width, height, scale }) => {
+                const canvas = document.querySelector('canvas[data-urivf-frame-ready]');
+                return canvas?.width === width * scale && canvas.height === height * scale;
+              },
+              { ...to, scale },
+            );
+            const settled = await screenshotPixels(page, canvas);
+            assert.deepEqual(settled.size, [to.width, to.height]);
+          }
+          reports.push({ case: 'iphone-rotation', scale });
+        },
+        { device },
+      ),
+    { base: '/' },
+  );
+}
+
 async function canvasKitCompatibility() {
   await serve(
     values.demo,
@@ -1368,6 +1435,7 @@ try {
     }
   }
   if (engine === 'chrome' && suite('resize')) await embeddedResize();
+  if (engine === 'webkit' && values.testbed && suite('iphone-rotation')) await iphoneRotation();
   if (engine === 'chrome' && suite('touch')) await touchScroll();
   if (engine === 'chrome' && suite('popup')) await externalPopup();
   if (values.dev && suite('strict')) await strictModeRemount();

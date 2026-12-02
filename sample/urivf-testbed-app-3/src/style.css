@@ -27,6 +27,13 @@ html[data-window-acrylic] body {
     env(safe-area-inset-left);
 }
 
+html[data-tauri-os='ios'] #app {
+  /* Let the app bar paint behind the status bar and lay out its own safe area. */
+  padding: 0 var(--urivf-safe-area-right, env(safe-area-inset-right))
+    var(--urivf-safe-area-bottom, env(safe-area-inset-bottom))
+    var(--urivf-safe-area-left, env(safe-area-inset-left));
+}
+
 .testbed-surface {
   display: flex;
   flex-direction: column;

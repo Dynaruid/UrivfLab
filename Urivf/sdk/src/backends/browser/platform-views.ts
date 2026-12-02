@@ -265,7 +265,7 @@ export class DomPlatformViews {
     };
   }
 
-  commit(token: FrameBuildToken, prepared: DomViewFrame | undefined): void {
+  commit(token: FrameBuildToken, prepared: DomViewFrame | undefined): boolean | undefined {
     if (this.closed || token.sequence <= this.sequence) return;
     this.sequence = token.sequence;
     this.native?.commit(token, prepared?.native);
@@ -277,7 +277,7 @@ export class DomPlatformViews {
       !this.effects.length &&
       !this.foregrounds.some(({ canvas }) => canvas.parentNode === this.viewport)
     )
-      return;
+      return false;
     const shown = new Set<number>();
     let effectCount = 0;
     let drawing = 0;
@@ -342,6 +342,7 @@ export class DomPlatformViews {
         this.removeCanvas(canvas);
       }
     }
+    return shown.size > 0 || effectCount > 0 || count > 0 || prepared?.native?.packet !== undefined;
   }
 
   fail(frame: PaintFrame, reason: string): void {

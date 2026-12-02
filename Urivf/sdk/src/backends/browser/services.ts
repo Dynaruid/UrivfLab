@@ -25,11 +25,12 @@ import { isAppUrl } from './local-url.ts';
 import { bindCanvasInput } from './input.ts';
 import {
   createBrowserEnvironment,
+  nativeViewportInsetsChanged,
   readRetainedViewportLeft,
   retainedViewportLeftProperty,
 } from './environment.ts';
 import type { WebSafeAreaSource } from './environment.ts';
-import { getBrowserPlatformEnvironment } from './platform.ts';
+import { getBrowserPlatformEnvironment, getFrontendHost } from './platform.ts';
 import { ImageService } from '@urivf/core/hosting/images';
 import { readImageUrl, encodeImageAssetManifest } from '../../runtime/image-loading.ts';
 import { bindViewLocale } from './view-locale.ts';
@@ -107,6 +108,13 @@ export function createWebServices(
   const isolation = canvasViewport?.style.isolation ?? '';
   const retainedViewport =
     canvasViewport !== undefined && readRetainedViewportLeft(document) !== undefined;
+  const host = getFrontendHost(window);
+  const nativeIosViewport = host.target === 'tauri' && host.os === 'iOS';
+  const centerCanvas =
+    canvasViewport !== undefined &&
+    !retainedViewport &&
+    options?.ownsDocument === true &&
+    host.os === 'iOS';
   const readViewport = () => canvasViewport ?? canvas;
   const nativeTypes: NativePlatformViewType[] = [...(options?.windowsPlatformViews ?? [])];
   if (options?.androidPlatformViews) nativeTypes.push('urivf.android.edit');
@@ -206,6 +214,7 @@ export function createWebServices(
     let current = metrics(),
       observer: ResizeObserver | undefined,
       media: MediaQueryList | undefined;
+    let canvasPosition = centerCanvas ? 'center' : 'left top';
     function fitCanvas(scale: number, target = canvas): void {
       if (!canvasViewport) return;
       const rasterScale = Math.min(scale, options?.maxRasterScale ?? Infinity);
@@ -223,7 +232,8 @@ export function createWebServices(
         : `${100 * rasterScale}%`;
       style.height = `${100 * rasterScale}%`;
       style.objectFit = 'none';
-      style.objectPosition = 'left top';
+      // While iOS changes the viewport, clip the previous frame around its center.
+      style.objectPosition = target === canvas ? canvasPosition : 'left top';
       style.transformOrigin = '0 0';
       style.transform = rasterScale === 1 ? '' : `scale(${1 / rasterScale})`;
     }
@@ -352,6 +362,8 @@ export function createWebServices(
       media?.removeEventListener('change', resize);
       media = undefined;
       window.removeEventListener('resize', resizeViewport);
+      if (nativeIosViewport)
+        window.removeEventListener(nativeViewportInsetsChanged, resizeViewport);
       window.removeEventListener('scroll', resize, true);
       window.visualViewport?.removeEventListener('resize', resizeViewport);
       window.visualViewport?.removeEventListener('scroll', resize);
@@ -360,6 +372,17 @@ export function createWebServices(
     };
     display.bindSurface({
       submitPrepared: () => attachedView?.submitPreparedFrame(),
+      ...(centerCanvas && platformViews
+        ? {
+            setPlatformViewComposition(active: boolean) {
+              // Platform views and their foregrounds use the same top-left origin.
+              const position = active ? 'left top' : 'center';
+              if (canvasPosition === position) return;
+              canvasPosition = position;
+              canvas.style.objectPosition = position;
+            },
+          }
+        : {}),
       replace(create) {
         const previous = canvas,
           previousParent = previous.parentElement,
@@ -559,6 +582,8 @@ export function createWebServices(
           observer = new window.ResizeObserver(resizeViewport);
           attachCanvas(view);
           window.addEventListener('resize', resizeViewport);
+          if (nativeIosViewport)
+            window.addEventListener(nativeViewportInsetsChanged, resizeViewport);
           window.addEventListener('scroll', resize, true);
           window.visualViewport?.addEventListener('resize', resizeViewport);
           window.visualViewport?.addEventListener('scroll', resize);

@@ -50,6 +50,7 @@ interface BrowserRenderOptions extends WebSkiaSurfaceOptions {
 }
 interface DisplaySurface {
   submitPrepared(): void;
+  setPlatformViewComposition?(active: boolean): void;
   replace(create: NonNullable<BrowserRenderOptions['replaceCanvas']>): HTMLCanvasElement;
   publishGeneration(): void;
   closeFailedView(): void;
@@ -484,8 +485,9 @@ export class BrowserRenderer implements Renderer {
     const commit =
       platformViews &&
       (() => {
-        if (this.visible && this.metrics && isCurrent(frame, this.owner, this.metrics))
-          platformViews.commit(frame.token, prepared);
+        if (!this.visible || !this.metrics || !isCurrent(frame, this.owner, this.metrics)) return;
+        const composed = platformViews.commit(frame.token, prepared);
+        if (composed !== undefined) this.displaySurface?.setPlatformViewComposition?.(composed);
       });
     let result: SubmitResult;
     if (this.direct) {
