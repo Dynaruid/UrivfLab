@@ -4,7 +4,7 @@
 
 초기 비교는 NelyxLab `8a015b53c3e284f6dd37e563ca8127d694d07074`와 DorotiLab `3a9e07cc3eb087f0c623c1d73651ba865c92cb8b`의 공개 API와 제품 호스트 연결을 기준으로 했다. 날짜 현지화, Windows Acrylic, 기본 PlatformView는 선행 작업에서 구현했다. 11월 29일에는 아래 구현과 빌드별 관측을 기록했다. [현지화](../26/work6-summary.md) · [Acrylic](../27/work8-summary.md) · [PlatformView](../27/work9-summary.md)
 
-**부분 완료.** 검증 결과는 당시 공급본과 실행 범위에 해당한다. 이번 공급의 Galaxy S25·Linux ARM64 실기기와 Apple Xcode·VoiceOver 결과는 미검증이다. Testbed 3 `abe2fa2239ba`의 `arm64-v8a` 서명 디버그 APK는 빌드했다. [남은 작업과 수락 기준](../../../../work.md)
+**부분 완료.** 검증 결과는 당시 공급본과 실행 범위에 해당한다. 이번 공급의 Galaxy S25·Linux ARM64 실기기와 Apple Xcode·VoiceOver 결과는 미검증이다. Testbed 3 `abe2fa2239ba`의 `arm64-v8a` 서명 디버그 APK는 빌드했다. [12월 1일까지의 후속 결과와 남은 수락 기준](work-followup-summary.md)
 
 ## 반영한 구현과 확인 범위
 

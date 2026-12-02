@@ -4,6 +4,13 @@
 
 이력의 PASS·PARTIAL·NO_ADOPTION·notVerified·공급 식별은 **당시 범위**이며 현재 제품의 재검증 결과가 아니다. 같은 `workN.md` 이름을 재사용한 문서도 날짜와 주제로 구분한다.
 
+## 2026-12-02 보관한 Urivf 후속 작업과 Record Box 최적화
+
+| 원문 | 작성·갱신 (KST) | 요약 | 당시 판정 |
+| --- | --- | --- | --- |
+| `work.md` | 11-28 작성 / 12-01 갱신 | [Doroti 대비 Urivf 후속 작업](26/11/28/work-followup-summary.md) | 부분 완료. 12개 항목의 플랫폼별 검증 결과와 남은 조건을 기록 |
+| `work2.md` | 12-02 작성 | [Record Box 최적화 이식과 Urivf 자체 개선](26/12/02/work2-summary.md) | 구현·로컬 검증 완료. Galaxy S25 ARM64 Release 표시 성능 확인 대기 |
+
 ## 2026-11-30 UrivfLab 이름 변경
 
 프로젝트와 프레임워크 이름을 각각 UrivfLab과 Urivf로 바꿨다. [변경 범위와 검증](26/11/30/urivf-rename.md)
@@ -16,7 +23,7 @@
 | --- | --- | --- | --- |
 | `work.md` | 2026-11-28 | [Doroti 대비 기능 보강과 플랫폼 검증](26/11/28/work-summary.md) | 부분 완료, 호스트별 수락 검증 진행 |
 
-후속 구현과 미검증 조건은 [현재 작업 계획](../work.md)을 따른다.
+12월 1일까지 추가로 확인한 결과와 미검증 조건은 [Urivf 후속 작업 요약](26/11/28/work-followup-summary.md)에 기록했다.
 
 ## 2026-11-28 보관한 Rust 백엔드·렌더러·PlatformView 작업
 
