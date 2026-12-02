@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""Run the standalone engine tests with the pinned Windows paragraph library."""
+"""Run standalone rendering contract tests with the pinned Windows paragraph library."""
 import argparse
 import hashlib
 import json
@@ -14,7 +14,7 @@ import urllib.request
 
 URIVF = Path(__file__).resolve().parents[1]
 ROOT = URIVF.parent
-CRATE = URIVF / "engine"
+CRATE = URIVF / "eng" / "engine-contracts"
 SUPPLY = json.loads((URIVF / "sdk/tooling/cli/templates/tauri/skia-foreground/supply.json").read_text())
 WINDOWS = "x86_64-pc-windows-msvc"
 TIMEOUT = 20 * 60
@@ -66,7 +66,7 @@ def paragraph(directory, crate):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("paragraph",))
-    parser.add_argument("--crate", type=Path, default=CRATE, help="path to the engine Cargo workspace")
+    parser.add_argument("--crate", type=Path, default=CRATE, help="path to the standalone contract test crate")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="urivf-engine-") as tmp:
         paragraph(Path(tmp), args.crate.resolve(strict=True))

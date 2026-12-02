@@ -1,6 +1,0 @@
-[workspace]
-members = ["core"]
-resolver = "2"
-
-[workspace.dependencies]
-skia-safe = { version = "=0.99.0", default-features = false, features = ["binary-cache", "no-compile", "jpeg", "pdf", "textlayout"] }

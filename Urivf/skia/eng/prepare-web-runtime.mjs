@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 const skia = path.resolve(import.meta.dirname, '..'),
-  packageRoot = path.join(skia, 'packages/web'),
+  packageRoot = path.join(skia, '../engine/skia-web'),
   destination = path.join(packageRoot, 'generated/runtime');
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex'),
   json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));

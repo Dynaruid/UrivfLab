@@ -21,7 +21,7 @@
     "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0-f0a3384f88059118708e8d015255da5e143d96bae628af3c94400694b66e1edf.tgz",
     "@urivf/material": "file:.urivf/supply/urivf-material-0.2.0-c58c57825b9f7c738230c400d44ce9c6f088effe8685d55c747fdec867fa5cea.tgz",
     "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-01e4f25eface2df20ddc1b4209dff2b434a1e5f0662f34ce6b61a567df1526c1.tgz",
-    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-57376b503d2e7a470ad2b1bcaa446ce2e25ddd7d3a05a100ca74c5237b0bbf72.tgz",
+    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-e390efacf8d994c1c366feaac1d1eb8ccdac22110d7d1b086ecd3009e716d3f2.tgz",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "@urivf/backend-rust": "file:.urivf/supply/urivf-backend-rust-0.1.0-e7678877d24e1383163f137fba98093a304eaa98d187a426eaee317652480366.tgz",

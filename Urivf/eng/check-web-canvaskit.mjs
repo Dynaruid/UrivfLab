@@ -12,8 +12,8 @@ import { Paint } from '@urivf/core/ui/paint';
 import { Path } from '@urivf/core/ui/path';
 import { SceneBuilder } from '@urivf/core/ui/scene';
 import { WebSkiaLibrary } from '@urivf/skia-web/library';
-import { WebSkiaReplay } from '../skia/packages/web/dist/replay.js';
-import { createRuntimeShaderCache } from '../skia/packages/web/dist/paint-effects.js';
+import { WebSkiaReplay } from '../engine/skia-web/dist/replay.js';
+import { createRuntimeShaderCache } from '../engine/skia-web/dist/paint-effects.js';
 import { readWebRuntime } from '../sdk/tooling/contracts/src/web-runtime.mjs';
 import { prepareCanvasKit } from '../sdk/dist/backends/browser/canvaskit.js';
 import {

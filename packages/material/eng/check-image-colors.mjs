@@ -13,7 +13,7 @@ import { ImageProvider, MemoryImage } from '@urivf/core/framework/painting/image
 import { ImageInfo, ImageStreamCompleter } from '@urivf/core/framework/painting/image-stream';
 import { WebSkiaLibrary } from '@urivf/skia-web/library';
 import { readWebRuntime } from '../../../Urivf/sdk/tooling/contracts/src/web-runtime.mjs';
-import { WebSkiaReplay } from '../../../Urivf/skia/packages/web/dist/replay.js';
+import { WebSkiaReplay } from '../../../Urivf/engine/skia-web/dist/replay.js';
 import { ColorScheme } from '../dist/color-scheme.js';
 
 const root = new URL('../../../', import.meta.url);

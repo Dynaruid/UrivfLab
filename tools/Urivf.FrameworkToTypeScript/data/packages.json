@@ -21,7 +21,7 @@
     },
     {
       "name": "@urivf/skia-web",
-      "directory": "Urivf/skia/packages/web",
+      "directory": "Urivf/engine/skia-web",
       "sourceRoot": "src",
       "config": "tsconfig.build.json"
     },

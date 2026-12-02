@@ -6,7 +6,7 @@ publish = false
 license = "BSD-3-Clause"
 
 [dependencies]
-urivf-engine-core = { path = "../../engine/core" }
+urivf-engine-contracts = { path = "../engine-contracts" }
 windows-core = "=0.62.2"
 windows = { version = "=0.62.2", features = [
     "Win32_Foundation", "Win32_Graphics_DirectManipulation", "Win32_Graphics_Gdi",

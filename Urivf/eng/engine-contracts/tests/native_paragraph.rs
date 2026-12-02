@@ -5,7 +5,7 @@ use skia_safe::textlayout::{
     TextDirection, TextStyle,
 };
 use std::{path::PathBuf, sync::Arc};
-use urivf_engine_core::{paragraph::*, skia_paragraph::observe};
+use urivf_engine_contracts::{paragraph::*, skia_paragraph::observe};
 #[path = "native_paragraph/fonts.rs"]
 mod fonts;
 

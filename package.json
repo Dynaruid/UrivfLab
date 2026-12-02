@@ -8,7 +8,7 @@
     "Urivf/sdk",
     "Urivf/sdk/tooling/vite",
     "Urivf/sdk/tooling/cli",
-    "Urivf/skia/packages/web",
+    "Urivf/engine/skia-web",
     "packages/material",
     "packages/cupertino",
     "Urivf/sdk/tooling/contracts",

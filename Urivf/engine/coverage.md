@@ -4,7 +4,7 @@
 
 ## 제품에서 기능을 받는 경로
 
-- Web과 Tauri WebView는 같은 프런트엔드에서 CanvasKit을 로드한다. `WebSkiaLibrary.layout`이 문단을 생성·조판하고 리소스 레지스트리에 등록한다. 재생기는 등록된 문단을 그리며 `range`와 `hit`는 같은 문단에 질의한다. `entry`는 레이아웃 객체와 리소스 소유 상태를 검사하고, 해제 콜백이 캐시와 문단 맵에서 항목을 제거한다. [앱 진입점](../sdk/src/frontend/dom/application.ts) · [문단 소유·질의](../skia/packages/web/src/library.ts) · [화면 재생](../skia/packages/web/src/replay.ts)
+- Web과 Tauri WebView는 같은 프런트엔드에서 CanvasKit을 로드한다. `WebSkiaLibrary.layout`이 문단을 생성·조판하고 리소스 레지스트리에 등록한다. 재생기는 등록된 문단을 그리며 `range`와 `hit`는 같은 문단에 질의한다. `entry`는 레이아웃 객체와 리소스 소유 상태를 검사하고, 해제 콜백이 캐시와 문단 맵에서 항목을 제거한다. [앱 진입점](../sdk/src/frontend/dom/application.ts) · [문단 소유·질의](skia-web/src/library.ts) · [화면 재생](skia-web/src/replay.ts)
 - 일반 텍스트 필드는 `createDomInteraction`에서 EditContext 또는 DOM 입력 요소에 연결한다. 같은 모듈의 `publish`, `applyContent`, `applyGeometry`가 Core의 시맨틱스 트리를 DOM 역할·속성·좌표로 반영한다. 접근성 안내 방송은 별도 브라우저 서비스가 담당한다. [입력과 시맨틱스](../sdk/src/backends/browser/interaction.ts) · [EditContext](../sdk/src/backends/browser/edit-context.ts) · [안내 방송](../sdk/src/backends/browser/accessibility.ts)
 - 플랫폼 뷰를 선언한 앱은 OS 편집기를 생성하고 그 위의 도형은 `urivf-skia-foreground`가 CPU로 래스터화한다. Windows는 D3D11·DirectComposition, Linux는 GTK·Cairo로 전경을 합성한다. Android는 래스터 픽셀을 전달하고 Apple은 Metal로 복사한다. [호스트와 Cargo 의존성 생성](../sdk/tooling/cli/src/tauri-host.mjs) · [도형 재생](../sdk/tooling/cli/templates/tauri/skia-foreground/src/lib.rs) · [Windows 합성](../sdk/tooling/cli/templates/tauri/skia-foreground/src/win32.rs) · [Linux 합성](../sdk/tooling/cli/templates/tauri/src/linux_platform_views.rs) · [Android 플랫폼 뷰](../sdk/tooling/cli/templates/tauri/android/PlatformViewsPlugin.kt) · [Apple 전경](../sdk/tooling/cli/templates/tauri/skia-foreground/src/metal.rs)
 
@@ -42,7 +42,7 @@
 
 | 원본 | 이전 사용처와 현재 대응 |
 | --- | --- |
-| `render/skia/font_services.h` | Windows 문단용 폰트 관리자 인터페이스였다. 독립 문단 검사는 [테스트용 폰트 초기화](core/tests/native_paragraph/fonts.rs)를 사용한다. |
+| `render/skia/font_services.h` | Windows 문단용 폰트 관리자 인터페이스였다. 독립 문단 검사는 [테스트용 폰트 초기화](../eng/engine-contracts/tests/native_paragraph/fonts.rs)를 사용한다. |
 | `platform/windows/font_services.cpp` | 별도 네이티브 문단용 ICU와 DirectWrite 초기화였다. 실제 앱의 시스템 폰트 바이트 조회는 [Tauri 플러그인](../backend/crates/tauri-plugin-urivf-backend/src/windows_fonts.rs)이 담당한다. |
 | `platform/windows/input/WindowsMonotonic.h` | 입력 추적에 쓰던 QPC 시간축은 Rust의 `win32_input::monotonic_milliseconds`에서 검사한다. |
 | `platform/windows/input/WindowsInputTrace.h` | 트랙패드 추적용 매핑과 링 버퍼는 독립 Rust `input_trace` 모듈에 있다. |
@@ -50,16 +50,16 @@
 
 ## SDK 공급과 독립 도구
 
-`@urivf/cli`는 `templates`를 패키징한다. 기존 `templates/tauri/engine`의 23개 파일은 앱에 설치됐지만, 생성 호스트의 Cargo 의존성에는 `urivf-skia-foreground`만 전경 구현으로 지정돼 있었다. 독립 크레이트를 [Urivf/engine](Cargo.toml)으로 옮기고 [정밀 트랙패드 프로브](../eng/precision-probe/Cargo.toml)와 [네이티브 검사 도구](../eng/check-native.py)의 경로를 변경했다. 이동 당시 Rust 소스·테스트·잠금 파일·라이선스 23개를 원본과 대조했다. 패키지 입력 해시와 Tauri 호스트 캐시 키는 기존 템플릿 목록에서 자동으로 다시 계산된다.
+`@urivf/cli`는 `templates`를 패키징한다. 기존 `templates/tauri/engine`의 23개 파일은 앱에 설치됐지만, 생성 호스트의 Cargo 의존성에는 `urivf-skia-foreground`만 전경 구현으로 지정돼 있었다. 독립 크레이트를 `Urivf/engine`으로 옮기고 [정밀 트랙패드 프로브](../eng/precision-probe/Cargo.toml)와 [네이티브 검사 도구](../eng/check-native.py)의 경로를 변경했다. 이동 당시 Rust 소스·테스트·잠금 파일·라이선스 23개를 원본과 대조했다. 패키지 입력 해시와 Tauri 호스트 캐시 키는 기존 템플릿 목록에서 자동으로 다시 계산된다.
 
 | 독립 소비자 | 사용하는 모듈 |
 | --- | --- |
 | [정밀 트랙패드 프로브](../eng/precision-probe/src/main.rs)와 단위 테스트 | 공통 트랙패드 상태, Win32 입력과 추적 버퍼 |
-| `core/tests/contracts.rs` | UTF-16 문서 편집, 문단 티켓, 좌표, 트랙패드 관성 |
-| `core/tests/text_geometry.rs`, `semantics_text` 단위 테스트 | 문서 선택, UTF-16 범위 수명, 문단 좌표와 화면 변환 |
-| `check-native.py paragraph`가 실행하는 [네이티브 문단 검사](core/tests/native_paragraph.rs) | 선택 기능 `native-paragraph`의 Skia 질의와 Windows의 ICU·DirectWrite 초기화 |
+| `../eng/engine-contracts/tests/contracts.rs` | UTF-16 문서 편집, 문단 티켓, 좌표, 트랙패드 관성 |
+| `../eng/engine-contracts/tests/text_geometry.rs`, `semantics_text` 단위 테스트 | 문서 선택, UTF-16 범위 수명, 문단 좌표와 화면 변환 |
+| `check-native.py paragraph`가 실행하는 [네이티브 문단 검사](../eng/engine-contracts/tests/native_paragraph.rs) | 선택 기능 `native-paragraph`의 Skia 질의와 Windows의 ICU·DirectWrite 초기화 |
 
-독립 Rust 워크스페이스의 [urivf-engine-core](core/Cargo.toml)는 문서, 문단, 좌표, 트랙패드 상태를 제공한다. 기본 기능은 외부 크레이트 없이 Wasm 대상으로도 빌드할 수 있다. [정밀 트랙패드 프로브](../eng/precision-probe/Cargo.toml)는 이 코어를 직접 사용하며 자체 Win32 입력과 추적 코드를 포함한다.
+현재 [urivf-engine-contracts](../eng/engine-contracts/Cargo.toml)는 독립 검증에서 사용하는 문서, 문단, 좌표, 트랙패드 상태를 제공한다. [정밀 트랙패드 프로브](../eng/precision-probe/Cargo.toml)는 이 크레이트의 트랙패드 로직을 사용한다. SDK는 [Web 렌더러](skia-web/package.json)를 로드하고, Tauri 호스트 생성기는 [네이티브 전경 렌더러](../sdk/tooling/cli/templates/tauri/skia-foreground/Cargo.toml)를 플랫폼 뷰의 빌드 의존성으로 선언한다.
 
 Testbed 3의 [Linux 플랫폼 뷰 검사](../eng/check-tauri-linux-platform-views.py)는 빌드한 앱의 패키지 매니페스트를 인수로 받아 GTK 편집기의 표시·크기 변경·해제·재생성을 확인한다.
 

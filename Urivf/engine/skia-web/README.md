@@ -1,6 +1,6 @@
 # Urivf Skia for Web
 
-`@urivf/skia-web` provides CanvasKit/Ganesh WebGL2 rendering and text layout. The [SDK](../../../sdk/README.md) connects it to browser input and application lifetime.
+`@urivf/skia-web` provides CanvasKit/Ganesh WebGL2 rendering and text layout. The [SDK](../../sdk/README.md) connects it to browser input and application lifetime.
 
 ## API and resources
 
@@ -22,7 +22,7 @@ From the repository root, after `npm install`:
 npm run build:skia
 ```
 
-Follow the [Web sample guide](../../../../sample/urivf-testbed-app-2/README.md#web) to build and serve an app. Full graphics recovery, physical input/IME, screen readers, and performance require further qualification.
+Follow the [Web sample guide](../../../sample/urivf-testbed-app-2/README.md#web) to build and serve an app. Full graphics recovery, physical input/IME, screen readers, and performance require further qualification.
 
 ## License
 

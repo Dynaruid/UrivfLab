@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2013 The Flutter Authors. All rights reserved.
-// See Urivf/engine/FlutterEngine-LICENSE.md for the reference-derived contact/inertia protocol.
+// See Urivf/eng/engine-contracts/FlutterEngine-LICENSE.md for the reference-derived contact/inertia protocol.
 #[cfg(test)]
 mod tests;
 use crate::input_trace::{InputTrace, Stage};
@@ -10,7 +10,7 @@ use std::{
     rc::{Rc, Weak},
     sync::atomic::{AtomicU32, Ordering},
 };
-use urivf_engine_core::trackpad::{Event, Gesture, Origin, Status, Trackpad, Transform};
+use urivf_engine_contracts::trackpad::{Event, Gesture, Origin, Status, Trackpad, Transform};
 use windows::{
     core::{implement, Error, Ref, Result},
     Win32::{

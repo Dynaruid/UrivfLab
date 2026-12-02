@@ -3,7 +3,7 @@ mod input_trace;
 mod win32_input;
 
 use std::{cell::Cell, rc::Rc};
-use urivf_engine_core::trackpad::{Gesture, Origin};
+use urivf_engine_contracts::trackpad::{Gesture, Origin};
 use win32_input::PrecisionTrackpad;
 use windows::{
     core::{w, Error, Result},

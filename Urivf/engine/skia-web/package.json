@@ -25,6 +25,6 @@
     "./native-manifest.json": "./native-manifest.json"
   },
   "scripts": {
-    "build": "node ../../../eng/build-packages.mjs skia-web"
+    "build": "node ../../eng/build-packages.mjs skia-web"
   }
 }

@@ -2,7 +2,7 @@
 
 **English** | [한국어](README.ko.md)
 
-Browsers and Tauri WebViews use the default WebGL2 build of the pinned npm package `canvaskit-wasm@0.42.0`. The frontend builder reads its installed JS and Wasm files, checks the hashes in the manifest and publishes both files as local app assets. [Runtime manifest](packages/web/native-manifest.json)
+Browsers and Tauri WebViews use the default WebGL2 build of the pinned npm package `canvaskit-wasm@0.42.0`. The frontend builder reads its installed JS and Wasm files, checks the hashes in the manifest and publishes both files as local app assets. [Runtime manifest](../engine/skia-web/native-manifest.json)
 
 In a secure, cross-origin-isolated realm the loader tests shared WebAssembly memory with a write and read through cloned views. It derives a separately hash-pinned variant from the two verified assets. The Wasm memory declaration enables sharing, and the JS binding copies the specific spans passed to `TextDecoder` and `ImageData`. Each CanvasKit instance still owns its allocator. Older manifests, unsupported realms and shared-heap initialization failures use the original runtime. The renderer diagnostic `wasmMemory` reports the backing store of an actual CanvasKit allocation.
 
@@ -16,4 +16,4 @@ Run the check from the repository root.
 node Urivf/skia/eng/build-native-foreground.mjs test
 ```
 
-The source recipe, patches and licenses describe the reused Skia and React Native Skia code. [Third party notices](THIRD_PARTY_NOTICES.md) · [Package](packages/web/README.md)
+The source recipe, patches and licenses describe the reused Skia and React Native Skia code. [Third party notices](THIRD_PARTY_NOTICES.md) · [Package](../engine/skia-web/README.md)

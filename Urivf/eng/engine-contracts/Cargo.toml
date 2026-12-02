@@ -1,5 +1,6 @@
 [package]
-name = "urivf-engine-core"
+name = "urivf-engine-contracts"
+description = "Standalone text, paragraph and trackpad models used by contract tests and input probes"
 version = "0.1.0"
 edition = "2021"
 license = "BSD-3-Clause"
@@ -9,7 +10,7 @@ publish = false
 native-paragraph = ["dep:skia-safe", "dep:skia-bindings"]
 
 [dependencies]
-skia-safe = { workspace = true, optional = true }
+skia-safe = { version = "=0.99.0", optional = true, default-features = false, features = ["binary-cache", "no-compile", "jpeg", "pdf", "textlayout"] }
 
 [target.'cfg(windows)'.dependencies]
 skia-bindings = { version = "=0.99.0", optional = true, default-features = false, features = ["textlayout"] }
