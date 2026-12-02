@@ -31,12 +31,13 @@ use windows::{
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
+            Controls::EM_SETLIMITTEXT,
             HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
             Input::KeyboardAndMouse::{GetFocus, SetFocus},
             WindowsAndMessaging::{
                 BeginDeferWindowPos, CreateWindowExW, DefWindowProcW, DeferWindowPos,
                 DestroyWindow, EndDeferWindowPos, GetParent, GetSystemMetrics, GetWindow,
-                IsWindowVisible, RegisterClassW, SetLayeredWindowAttributes, SetWindowTextW,
+                IsWindowVisible, RegisterClassW, SendMessageW, SetLayeredWindowAttributes, SetWindowTextW,
                 ShowWindow, ES_AUTOVSCROLL, ES_MULTILINE, GW_HWNDPREV, HTTRANSPARENT, HWND_TOP,
                 LWA_ALPHA, SBS_VERT, SET_WINDOW_POS_FLAGS, SM_CXVIRTUALSCREEN, SM_CXVSCROLL,
                 SM_CYVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
@@ -55,6 +56,7 @@ use crate::{ColorType, ForegroundFrame, FrameKey};
 
 // Keep the comparison bounded even when a foreground fills the viewport.
 const RETAINED_FOREGROUND_BYTES: usize = 1024 * 1024;
+pub(super) const MAX_CONTROL_TEXT_UNITS: usize = 65_536;
 
 struct WindowPosition {
     hwnd: HWND,
@@ -1431,6 +1433,11 @@ impl NativeControl {
             layered,
             projected,
         )?;
+        if matches!(kind, ControlType::Editor) {
+            unsafe {
+                SendMessageW(window.window.0, EM_SETLIMITTEXT, Some(WPARAM(MAX_CONTROL_TEXT_UNITS)), None);
+            }
+        }
         let scroll_bar = (projected && matches!(kind, ControlType::Editor))
             .then(|| {
                 ControlWindow::new(
@@ -1737,8 +1744,15 @@ impl ControlWindow {
 }
 
 fn wide(text: &str) -> Result<Vec<u16>> {
-    if text.contains('\0') {
+    // Every UTF-16 unit encodes to at most three UTF-8 bytes. Bound allocation
+    // before encoding, then apply the same WCHAR limit used by EN_CHANGE.
+    if text.len() > 3 * MAX_CONTROL_TEXT_UNITS || text.contains('\0') {
         return Err(Error::from_hresult(E_INVALIDARG));
     }
-    Ok(text.encode_utf16().chain([0]).collect())
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    if units.len() > MAX_CONTROL_TEXT_UNITS {
+        return Err(Error::from_hresult(E_INVALIDARG));
+    }
+    units.push(0);
+    Ok(units)
 }

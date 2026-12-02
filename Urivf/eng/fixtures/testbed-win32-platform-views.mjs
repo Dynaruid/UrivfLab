@@ -18,6 +18,7 @@ export async function checkWin32PlatformViews(page, pid) {
     ),
   );
   const nativeScript = fileURLToPath(new URL('./testbed-win32-controls.ps1', import.meta.url));
+  let parentHandle;
   const native = (action = 'inspect', point, size) =>
     JSON.parse(
       capture(
@@ -33,6 +34,8 @@ export async function checkWin32PlatformViews(page, pid) {
           String(pid),
           '-Action',
           action,
+          ...(parentHandle ? ['-ParentHandle', String(parentHandle)] : []),
+          ...(action === 'showProbe' && !parentHandle ? ['-FitToMonitor'] : []),
           ...(point ? ['-ClickX', String(point[0]), '-ClickY', String(point[1])] : []),
           ...(size ? ['-SampleWidth', String(size[0]), '-SampleHeight', String(size[1])] : []),
         ],
@@ -52,7 +55,10 @@ export async function checkWin32PlatformViews(page, pid) {
   assert.equal(probe.nativeBackdrop, true);
   assert.equal(probe.backdropScene, true);
   const initial = new URL(page.url());
-  assert.equal(native('showProbe').visible, true);
+  const shown = native('showProbe');
+  parentHandle = shown.parent;
+  assert.equal(shown.visible, true);
+  await page.waitForFunction((dpi) => window.devicePixelRatio === dpi / 96, shown.dpi);
   await openPlatformGallery(page);
   const dpr = await page.evaluate(() => devicePixelRatio);
   const checkerboard = await checkPlatformGalleryBlur(
@@ -219,13 +225,13 @@ export async function checkWin32PlatformViews(page, pid) {
     () => document.activeElement?.getAttribute('aria-label') === 'Add above editor',
   );
   await page.keyboard.press('Shift+Tab');
-  let editorFocused = false;
+  let focusState;
   for (let attempt = 0; attempt < 3; attempt++) {
-    editorFocused = native().editorFocused;
-    if (editorFocused) break;
+    focusState = native();
+    if (focusState.editorFocused) break;
     await delay(250);
   }
-  assert(editorFocused, 'Shift+Tab did not return keyboard focus to the Win32 editor');
+  assert(focusState.editorFocused, 'Shift+Tab did not return keyboard focus to the Win32 editor: ' + JSON.stringify(focusState));
   await clickCanvasControl(page, page.getByRole('button', { name: 'Hide overlay' }));
   await page.getByRole('button', { name: 'Show overlay' }).waitFor();
   const base = await waitVisible(true);
@@ -274,6 +280,9 @@ export async function checkWin32PlatformViews(page, pid) {
   await clickCanvasControl(page, page.getByRole('button', { name: 'Hide second native view' }));
   await page.getByRole('button', { name: 'Show second native view' }).waitFor();
   assert.equal((await waitVisible(true)).handle, original.handle);
+  // Selecting text for UIA changes the pixels and focus of the real editor.
+  // Finish the original pixel, Tab and pointer checks before exercising it.
+  console.log('Win32 EDIT retained its UIA selection across resize', native('editorTextRange'));
   await page.goto(initial.href);
   await openPlatformGallery(page);
   assert.notEqual((await waitVisible(true)).handle, original.handle);

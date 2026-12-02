@@ -703,7 +703,7 @@ async fn windows_platform_view(
                         || session.controls.len() == MAX_VIEWS
                         || session.controls.contains_key(&instance_id)
                         || !types.contains(&view_type.as_str())
-                        || text.len() > 65_536
+                        || (view_type == "urivf.win32.webview" && text.len() > 65_536)
                     {
                         return Err("Invalid native control registration".into());
                     }
@@ -749,14 +749,14 @@ async fn windows_platform_view(
                 Command::Update {
                     instance_id, text, ..
                 } => {
-                    if text.len() > 65_536 {
-                        return Err("Native control text is too large".into());
-                    }
                     let control = session
                         .controls
                         .get(&instance_id)
                         .ok_or("Unknown native control")?;
                     if let Some(page) = &control.page {
+                        if text.len() > 65_536 {
+                            return Err("Native page command is too large".into());
+                        }
                         page.command(&text);
                     } else {
                         control.control.set_text(&text).map_err(text_error)?;

@@ -25,14 +25,14 @@
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "@urivf/backend-rust": "file:.urivf/supply/urivf-backend-rust-0.1.0-e7678877d24e1383163f137fba98093a304eaa98d187a426eaee317652480366.tgz",
-    "@urivf/backend-wasm": "file:.urivf/supply/urivf-backend-wasm-0.1.0-803b249ee44b6a86f683030cfdaa33c90c537ac62664263acb50a95e6be388e2.tgz",
+    "@urivf/backend-wasm": "file:.urivf/supply/urivf-backend-wasm-0.1.0-4085a9cecee3e7aed54ad0ee95c3743d6b91c3fcc4a11c20ebd99749d597ea97.tgz",
     "@urivf/backend-tauri": "file:.urivf/supply/urivf-backend-tauri-0.1.0-b7b54a19572ff9d36c8bcb6d1e82d537e3fff6f5ed5afe189f9bc415e8f8a0d1.tgz",
     "@tauri-apps/api": "2.12.5"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.6",
     "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0-86a999f120c082af85516b1e0c562992ea0065f06fb869753e0e779ab2ab7b8d.tgz",
-    "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0-1ff8e50ff1ec0efc1eba08c47dfc866ee9656a884ece76c93630ce13f97e7d85.tgz",
+    "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0-a64908811dc2463b9e6f38e5fd6b6e6290f82a450683fb1e7080b3a2ec014f9e.tgz",
     "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0-d2975627bd74bb73ea1175b39514b5a34ec1b1a34ad735fa1a8e8e03266537cd.tgz",
     "vite": "8.3.8",
     "typescript": "7.0.2",

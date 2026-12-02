@@ -592,6 +592,15 @@ mod tests {
         let mut text = [0; 8];
         let len = unsafe { GetWindowTextW(handle, &mut text) };
         assert_eq!(String::from_utf16_lossy(&text[..len as usize]), "한글");
+        let unicode_limit = "한🙂".repeat(21_845) + "끝";
+        assert_eq!(unicode_limit.encode_utf16().count(), 65_536);
+        editor.set_text(&unicode_limit).unwrap();
+        assert!(editor.set_text(&(unicode_limit.clone() + "a")).is_err());
+        assert!(editor.set_text("a\0b").is_err());
+        let mut actual = vec![0; 65_537];
+        let count = unsafe { GetWindowTextW(handle, &mut actual) };
+        assert_eq!(String::from_utf16(&actual[..count as usize]).unwrap(), unicode_limit);
+        editor.set_text("한글").unwrap();
         let mut foreground = CompositionForeground::new(parent.0).unwrap();
         let bytes = packet(&[(1, 0, 0, &[]), (6, 0x80ff0000, 0, &[0.0, 0.0, 12.0, 12.0])]);
         let frame = ForegroundFrame::decode(&bytes, KEY).unwrap();
@@ -653,9 +662,19 @@ mod tests {
         editor
             .queue(&mut layout, moved, RECT { right: 26, ..moved })
             .unwrap();
-        foreground.queue_shift(&mut layout, POINT { x: 1, y: 4 });
+        let moved_key = FrameKey { sequence: KEY.sequence + 3, ..KEY };
+        let bytes = packet_with_key(
+            moved_key,
+            &[(1, 0, 0, &[]), (6, 0x800000ff, 0, &[0.0, 0.0, 12.0, 12.0])],
+        );
+        let frame = ForegroundFrame::decode(&bytes, moved_key).unwrap();
+        let prepared = foreground
+            .prepare(&frame, POINT { x: moved.left, y: moved.top }, moved)
+            .unwrap().unwrap();
+        foreground.queue_frame(&mut layout, &prepared);
         hit.queue(&mut layout, moved).unwrap();
         layout.apply().unwrap();
+        foreground.present(prepared).unwrap();
         assert_eq!(unsafe { GetWindowRgnBox(handle, &mut clip) }, SIMPLEREGION);
         assert_eq!(clip.right, 20);
         let mut host = RECT::default();

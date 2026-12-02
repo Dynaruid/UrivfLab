@@ -195,7 +195,7 @@ unsafe extern "system" fn command_proc(
                 ControlType::Editor if code == EN_CHANGE => {
                     let control = HWND(lparam.0 as *mut _);
                     let length = unsafe { GetWindowTextLengthW(control) } as usize;
-                    if length > 65_536 {
+                    if length > crate::win32::MAX_CONTROL_TEXT_UNITS {
                         None
                     } else {
                         let mut text = vec![0; length + 1];

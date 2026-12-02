@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: BSD-3-Clause
 param(
   [Parameter(Mandatory=$true)][int]$TestbedProcess,
-  [Parameter(Mandatory=$true)][ValidateSet('showProbe', 'alternateMonitor', 'resizeCorner', 'textAccessibility', 'inspect', 'plus', 'edit', 'tab', 'scrollEditor', 'clickSaved', 'inspectSaved', 'clickClient', 'sampleClient', 'fillEditor', 'clearEditor', 'accessibility', 'dragExplorer', 'dragOut', 'menuClick', 'menuShortcut', 'windowState', 'clickNativeButton', 'nativeWebView', 'typeKorean', 'narrator')][string]$Action,
+  [Parameter(Mandatory=$true)][ValidateSet('showProbe', 'alternateMonitor', 'resizeCorner', 'textAccessibility', 'editorTextRange', 'inspect', 'plus', 'edit', 'tab', 'scrollEditor', 'clickSaved', 'inspectSaved', 'clickClient', 'sampleClient', 'fillEditor', 'clearEditor', 'accessibility', 'dragExplorer', 'dragOut', 'menuClick', 'menuShortcut', 'windowState', 'clickNativeButton', 'nativeWebView', 'typeKorean', 'narrator')][string]$Action,
   [int]$ClickX, [int]$ClickY, [string]$DropFile, [switch]$CancelDrop,
   [ValidateRange(1, 384)][int]$SampleWidth = 1, [ValidateRange(1, 384)][int]$SampleHeight = 1,
   [string]$WindowTitle, [ValidateSet('GKSRMF', 'SKAN')][string]$ImeKeys, [switch]$RetryIme,
-  [string]$NarratorNext, [switch]$MoveDropAcrossMonitors
+  [string]$NarratorNext, [switch]$MoveDropAcrossMonitors, [switch]$FitToMonitor, [long]$ParentHandle
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -53,6 +53,10 @@ public static class TestbedControls {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
   [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  public static bool Owns(IntPtr window, int pid) {
+    uint owner;
+    return GetWindowThreadProcessId(window, out owner) != 0 && owner == pid;
+  }
   [DllImport("user32.dll")] private static extern IntPtr GetKeyboardLayout(uint thread);
   [DllImport("imm32.dll")] public static extern IntPtr ImmGetDefaultIMEWnd(IntPtr window);
   [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref GuiState state);
@@ -198,16 +202,29 @@ function Get-NarratorSpokenPhrase([string]$expected) {
 
 $previousDpi = [TestbedControls]::SetThreadDpiAwarenessContext([IntPtr](-4))
 try {
-  $parent = if ($WindowTitle) {
+  $parent = if ($ParentHandle) {
+    $handle = [IntPtr]::new($ParentHandle)
+    if (![TestbedControls]::Owns($handle, $TestbedProcess)) { throw 'Testbed window retired' }
+    $handle
+  } elseif ($WindowTitle) {
     [TestbedControls]::FindAppWindow($TestbedProcess, $WindowTitle)
   } else {
     (Get-Process -Id $TestbedProcess).MainWindowHandle
   }
   if ($parent -eq [IntPtr]::Zero) { throw 'Missing test-owned Testbed window' }
   if ($Action -eq 'showProbe') {
-    $shown = [TestbedControls]::SetWindowPos($parent, [IntPtr](-1), 0, 0, 0, 0, 0x53)
+    if ($FitToMonitor) {
+      $work = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+      $rect = New-Object TestbedControls+Rect
+      if (![TestbedControls]::GetWindowRect($parent, [ref]$rect)) { throw 'Missing probe window bounds' }
+      $width = [Math]::Min($rect.Right - $rect.Left, $work.Width - 16)
+      $height = [Math]::Min($rect.Bottom - $rect.Top, $work.Height - 16)
+      $shown = [TestbedControls]::SetWindowPos($parent, [IntPtr](-1), ($work.Left + 8), ($work.Top + 8), $width, $height, 0x50)
+    } else {
+      $shown = [TestbedControls]::SetWindowPos($parent, [IntPtr](-1), 0, 0, 0, 0, 0x53)
+    }
     [void][TestbedControls]::SetForegroundWindow($parent)
-    @{ visible = $shown -and [TestbedControls]::IsWindowVisible($parent) } | ConvertTo-Json -Compress
+    @{ visible = $shown -and [TestbedControls]::IsWindowVisible($parent); dpi = [TestbedControls]::GetDpiForWindow($parent); parent = $parent.ToInt64() } | ConvertTo-Json -Compress
     return
   }
   if ($Action -eq 'alternateMonitor') {
@@ -384,7 +401,9 @@ try {
     if ($Action -eq 'sampleClient') {
       $hit = [TestbedControls]::WindowFromPoint($point)
       if ([TestbedControls]::GetAncestor($hit, 2) -ne $parent) {
-        throw 'The Testbed does not own the sampled screen point'
+        $bounds = New-Object TestbedControls+Rect
+        [void][TestbedControls]::GetWindowRect($parent, [ref]$bounds)
+        throw "The Testbed does not own sample ($($point.X),$($point.Y)); window ($($bounds.Left),$($bounds.Top),$($bounds.Right),$($bounds.Bottom)); hit $([TestbedControls]::ClassOf($hit))"
       }
       $editor = [TestbedControls]::FindChild($parent, 'Edit')
       $windowColor = [TestbedControls]::GetSysColor(5)
@@ -787,6 +806,69 @@ try {
     return
   }
   $editor = [TestbedControls]::FindChild($parent, 'Edit')
+  if ($Action -eq 'editorTextRange') {
+    $sdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+    $interop = Get-ChildItem -Path "$sdkBin/*/x64/UIAVerify/Interop.UIAutomationClient.dll" |
+      Sort-Object FullName -Descending | Select-Object -First 1
+    if (!$interop) { throw 'Missing native UI Automation client from the Windows SDK' }
+    Add-Type -Path $interop.FullName
+    Add-Type -ReferencedAssemblies $interop.FullName -TypeDefinition @'
+using System;
+using UIAutomationClient;
+public class TestbedEditRange {
+  private readonly IUIAutomationTextPattern text;
+  private readonly IUIAutomationElement editor;
+  public TestbedEditRange(IntPtr handle) {
+    editor = new CUIAutomation8Class().ElementFromHandle(handle);
+    text = editor.GetCurrentPattern(UIA_PatternIds.UIA_TextPatternId) as IUIAutomationTextPattern;
+    if (text == null) throw new InvalidOperationException("Missing TextPattern on " + editor.CurrentProviderDescription);
+    var range = text.DocumentRange.FindText("W9", 0, 0);
+    if (range == null) throw new InvalidOperationException("Missing test text");
+    range.Select();
+  }
+  public double[] Read() {
+    var selection = text.GetSelection();
+    if (selection.Length != 1 || selection.GetElement(0).GetText(3) != "W9")
+      throw new InvalidOperationException("Win32 selection changed");
+    var rects = (double[])selection.GetElement(0).GetBoundingRectangles();
+    var b = editor.CurrentBoundingRectangle;
+    if (rects.Length < 4 || rects[2] <= 0 || rects[3] <= 0 || rects[0] >= b.right ||
+        rects[1] >= b.bottom || rects[0] + rects[2] <= b.left || rects[1] + rects[3] <= b.top)
+      throw new InvalidOperationException("UIA range escaped the visible EDIT");
+    return rects;
+  }
+}
+'@
+    $range = [TestbedEditRange]::new($editor)
+    function Read-EditorSelection {
+      $boxes = $range.Read()
+      @{ x = $boxes[0]; y = $boxes[1]; dpi = [TestbedControls]::GetDpiForWindow($parent) }
+    }
+    $original = New-Object TestbedControls+Rect
+    if (![TestbedControls]::GetWindowRect($parent, [ref]$original)) { throw 'Missing test window bounds' }
+    $width = $original.Right - $original.Left
+    $height = $original.Bottom - $original.Top
+    $before = Read-EditorSelection
+    $screen = [System.Windows.Forms.Screen]::FromHandle($parent)
+    $other = [System.Windows.Forms.Screen]::AllScreens | Where-Object DeviceName -NE $screen.DeviceName | Select-Object -First 1
+    $x = if ($other) { $other.WorkingArea.Left + 10 } else { $original.Left + 32 }
+    $y = if ($other) { $other.WorkingArea.Top + 10 } else { $original.Top + 24 }
+    try {
+      if (![TestbedControls]::SetWindowPos($parent, [IntPtr]::Zero, $x, $y, ($width - 32), ($height - 20), 0x0014)) {
+        throw 'Testbed resize failed'
+      }
+      for ($attempt = 0; $attempt -lt 12; $attempt++) {
+        Start-Sleep -Milliseconds 100
+        $after = Read-EditorSelection
+        if ($before.x -ne $after.x -or $before.y -ne $after.y) { break }
+      }
+      if ($before.x -eq $after.x -and $before.y -eq $after.y) { throw 'UIA reported the old screen rectangle' }
+      @{ before = $before; after = $after } | ConvertTo-Json -Depth 3 -Compress
+    } finally {
+      [void][TestbedControls]::SetWindowPos($parent, [IntPtr]::Zero, $original.Left, $original.Top, $width, $height, 0x0014)
+    }
+    return
+  }
   if ($Action -in 'fillEditor', 'clearEditor') {
     if ($editor -eq [IntPtr]::Zero -or ![TestbedControls]::IsWindowVisible($editor)) { throw 'Missing Win32 editor' }
     $text = if ($Action -eq 'fillEditor') { (1..8 | ForEach-Object { 'Win32 live text 0123456789' }) -join "`r`n" } else { '' }
