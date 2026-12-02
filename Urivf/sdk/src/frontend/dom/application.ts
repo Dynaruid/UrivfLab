@@ -36,6 +36,7 @@ import { getFrontendHost } from './environment.ts';
 
 export type { WebRenderMode, WebRenderPath } from '../../backends/browser/render-protocol.ts';
 export type { WebRenderDiagnostics } from '../../backends/browser/render-telemetry.ts';
+export { canShareArrayBuffer } from '../../backends/browser/render-shared-memory.ts';
 
 export type { WebSafeAreaSource } from '../../backends/browser/environment.ts';
 

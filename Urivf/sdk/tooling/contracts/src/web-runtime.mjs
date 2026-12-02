@@ -13,6 +13,9 @@ export function checkWebRuntimeManifest(manifest) {
     manifest.initialMemoryBytes !== 128 * 1024 * 1024 ||
     manifest.maximumMemoryBytes !== 2 * 1024 * 1024 * 1024 ||
     manifest.adapterAbi !== 1 ||
+    (manifest.sharedMemory !== undefined &&
+      (!/^[a-f0-9]{64}$/.test(manifest.sharedMemory?.wasmSha256 ?? '') ||
+        !/^[a-f0-9]{64}$/.test(manifest.sharedMemory?.scriptSha256 ?? ''))) ||
     !Array.isArray(manifest.files) ||
     manifest.files.length !== 2 ||
     new Set(manifest.files.map((file) => file?.id)).size !== 2 ||

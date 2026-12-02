@@ -185,6 +185,9 @@ async function serve(directory, action, options = {}) {
 }
 
 function addProbe(fault = '') {
+  window.urivfTestbedMetricsProbe = (_, rendering) => {
+    window.readUrivf = () => ({ rendering: rendering() });
+  };
   window.urivfDemoFrameProbe = (read, close) => {
     window.readUrivf = read;
     window.closeUrivf = close;
@@ -1326,8 +1329,26 @@ try {
     }
 
   if (suite('shared-memory')) {
+    const directory = values.testbed ?? values.demo;
+    for (const [policy, memory] of [
+      ['both', 'shared'],
+      ['none', 'compatible'],
+    ]) {
+      await serve(
+        directory,
+        (root) =>
+          tab(async (page) => {
+            await page.goto(modeUrl(root, 'direct'));
+            await firstFrame(page, 'direct');
+            const rendering = await diag(page);
+            assert.equal(rendering.wasmMemory, memory);
+            reports.push({ case: 'direct-wasm-memory', rendering });
+          }),
+        { policy },
+      );
+    }
     await serve(
-      values.demo,
+      directory,
       (root) =>
         tab(
           async (page) => {
@@ -1337,6 +1358,7 @@ try {
             const rendering = await diag(page);
             assert.equal(rendering.path, 'worker-shared', JSON.stringify(rendering));
             assert.equal(rendering.workerIsolated, true);
+            assert.equal(rendering.wasmMemory, 'shared');
             assert.ok(rendering.sharedConsumed > 0);
             reports.push({ case: 'wasm-shared-memory', rendering });
           },

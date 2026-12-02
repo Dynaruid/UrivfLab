@@ -38,19 +38,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
-name = "urivf-engine"
+name = "urivf-engine-core"
 version = "0.1.0"
-dependencies = [
- "windows",
- "windows-core",
-]
 
 [[package]]
 name = "urivf-precision-probe"
 version = "0.1.0"
 dependencies = [
- "urivf-engine",
+ "urivf-engine-core",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

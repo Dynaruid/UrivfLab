@@ -42,7 +42,7 @@
 
 | 원본 | 이전 사용처와 현재 대응 |
 | --- | --- |
-| `render/skia/font_services.h` | Windows 문단용 폰트 관리자 인터페이스였다. 독립 문단 검사는 `skia_paragraph::fonts`를 사용한다. |
+| `render/skia/font_services.h` | Windows 문단용 폰트 관리자 인터페이스였다. 독립 문단 검사는 [테스트용 폰트 초기화](core/tests/native_paragraph/fonts.rs)를 사용한다. |
 | `platform/windows/font_services.cpp` | 별도 네이티브 문단용 ICU와 DirectWrite 초기화였다. 실제 앱의 시스템 폰트 바이트 조회는 [Tauri 플러그인](../backend/crates/tauri-plugin-urivf-backend/src/windows_fonts.rs)이 담당한다. |
 | `platform/windows/input/WindowsMonotonic.h` | 입력 추적에 쓰던 QPC 시간축은 Rust의 `win32_input::monotonic_milliseconds`에서 검사한다. |
 | `platform/windows/input/WindowsInputTrace.h` | 트랙패드 추적용 매핑과 링 버퍼는 독립 Rust `input_trace` 모듈에 있다. |
@@ -54,10 +54,12 @@
 
 | 독립 소비자 | 사용하는 모듈 |
 | --- | --- |
-| `precision-probe`, `tests/win32_input.rs` | `win32_input`, `trackpad`, 입력 추적 |
-| `tests/tsf.rs`, `tests/contracts.rs`, 모듈 단위 테스트 | `acp`, `tsf`, `document`, `text_data`, 문단 티켓 |
-| `tests/text_geometry.rs`, `semantics_text` 단위 테스트 | 문서 선택, UTF-16 범위 수명, 문단 좌표와 화면 변환 |
-| `check-native.py paragraph`가 실행하는 `tests/native_paragraph.rs` | 선택 기능 `native-paragraph`의 Skia 질의와 폰트 서비스 |
+| [정밀 트랙패드 프로브](../eng/precision-probe/src/main.rs)와 단위 테스트 | 공통 트랙패드 상태, Win32 입력과 추적 버퍼 |
+| `core/tests/contracts.rs` | UTF-16 문서 편집, 문단 티켓, 좌표, 트랙패드 관성 |
+| `core/tests/text_geometry.rs`, `semantics_text` 단위 테스트 | 문서 선택, UTF-16 범위 수명, 문단 좌표와 화면 변환 |
+| `check-native.py paragraph`가 실행하는 [네이티브 문단 검사](core/tests/native_paragraph.rs) | 선택 기능 `native-paragraph`의 Skia 질의와 Windows의 ICU·DirectWrite 초기화 |
+
+독립 Rust 워크스페이스의 [urivf-engine-core](core/Cargo.toml)는 문서, 문단, 좌표, 트랙패드 상태를 제공한다. 기본 기능은 외부 크레이트 없이 Wasm 대상으로도 빌드할 수 있다. [정밀 트랙패드 프로브](../eng/precision-probe/Cargo.toml)는 이 코어를 직접 사용하며 자체 Win32 입력과 추적 코드를 포함한다.
 
 Testbed 3의 [Linux 플랫폼 뷰 검사](../eng/check-tauri-linux-platform-views.py)는 빌드한 앱의 패키지 매니페스트를 인수로 받아 GTK 편집기의 표시·크기 변경·해제·재생성을 확인한다.
 

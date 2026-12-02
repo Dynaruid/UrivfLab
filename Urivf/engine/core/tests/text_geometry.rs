@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
-use urivf_engine::{document::*, paragraph::*, text_geometry::*};
+use urivf_engine_core::{document::*, paragraph::*, text_geometry::*};
 
 struct Paragraph;
 impl ShapedParagraph for Paragraph {

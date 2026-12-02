@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
+mod input_trace;
+mod win32_input;
+
 use std::{cell::Cell, rc::Rc};
-use urivf_engine::{
-    trackpad::{Gesture, Origin},
-    win32_input::PrecisionTrackpad,
-};
+use urivf_engine_core::trackpad::{Gesture, Origin};
+use win32_input::PrecisionTrackpad;
 use windows::{
     core::{w, Error, Result},
     Win32::{

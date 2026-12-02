@@ -571,7 +571,7 @@ pub fn init<R: Runtime>(
     register: fn(&mut Registry),
     windows: &'static [WindowFeatures],
     frontend_build_id: Option<&'static str>,
-) -> TauriPlugin<R> {
+) -> TauriPlugin<R, serde_json::Value> {
     let builder = Builder::new("urivf-backend");
     #[cfg(target_os = "ios")]
     let builder = builder.on_webview_ready(move |webview| {

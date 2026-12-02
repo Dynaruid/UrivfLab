@@ -184,6 +184,9 @@ try {
     if (renderMode)
       assert.ok(release.rendererWorker, 'Build the app with the render worker supply');
     await page.addInitScript((measureSemantics) => {
+      window.urivfTestbedMetricsProbe = (_, rendering) => {
+        window.readUrivfRendering = rendering;
+      };
       window.urivfDemoFrameProbe = (read) => {
         window.readUrivfRendering = () => read().rendering;
         if (measureSemantics) window.readUrivfSemantics = () => read().frames;

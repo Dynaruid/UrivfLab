@@ -43,6 +43,7 @@ export class WebRenderTelemetry {
     readonly requested: WebRenderMode,
     readonly secureContext: boolean,
     readonly crossOriginIsolated: boolean,
+    readonly wasmMemory: 'shared' | 'compatible',
   ) {}
 
   sample(name: Timing, value: number): void {
@@ -94,6 +95,7 @@ export class WebRenderTelemetry {
       path: this.path,
       secureContext: this.secureContext,
       crossOriginIsolated: this.crossOriginIsolated,
+      wasmMemory: this.wasmMemory,
       workerIsolated: this.workerIsolated,
       failures: Object.freeze(this.failures.map((failure) => Object.freeze({ ...failure }))),
       firstGpuFrameMs: this.firstGpuFrameMs,

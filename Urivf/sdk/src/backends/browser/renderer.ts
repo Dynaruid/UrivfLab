@@ -105,6 +105,7 @@ export class BrowserRenderer implements Renderer {
       requested,
       this.window.isSecureContext === true,
       this.window.crossOriginIsolated === true,
+      library.wasmMemory,
     );
     this.surfaceOptions = {
       ...(options.maxRasterScale === undefined ? {} : { maxRasterScale: options.maxRasterScale }),

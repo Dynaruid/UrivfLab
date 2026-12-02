@@ -1,0 +1,22 @@
+[package]
+name = "urivf-engine-core"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+publish = false
+
+[features]
+native-paragraph = ["dep:skia-safe", "dep:skia-bindings"]
+
+[dependencies]
+skia-safe = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+skia-bindings = { version = "=0.99.0", optional = true, default-features = false, features = ["textlayout"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+sha2 = "=0.10.9"
+
+[[test]]
+name = "native_paragraph"
+required-features = ["native-paragraph"]

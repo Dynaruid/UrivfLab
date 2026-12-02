@@ -26,40 +26,16 @@ const CAPACITY: usize = 8192;
 const WORDS: usize = HEADER + (STAGES + CAPACITY) * 8;
 
 #[repr(usize)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub enum Stage {
-    WindowWheel,
-    PrecisionState,
-    PrecisionInteraction,
-    PrecisionTick,
-    PrecisionContent,
-    PrecisionEmit,
-    PrecisionSurfaceDrop,
-    NativeInput,
-    PayloadWritten,
-    WheelSuppressed,
-    WheelSurfaceDrop,
-    SdkReceived,
-    SdkDrop,
-    SdkQueued,
-    CoreQueued,
-    CoreDispatchBegin,
-    CoreDispatchEnd,
-    CoreDrop,
-    FrameRequested,
-    ClockReady,
-    JsFrameBegin,
-    JsFrameEnd,
-    UiQueued,
-    UiBegin,
-    UiEnd,
-    FrameSubmitted,
-    GpuComplete,
-    SurfaceUpdated,
-    FrameRetired,
-    FrameFailed,
-    Focus,
-    FrameSuperseded,
+    // Slot numbers are part of the UrivfInputTrace.v1 mapping read by external tools.
+    PrecisionState = 1,
+    PrecisionInteraction = 2,
+    PrecisionTick = 3,
+    PrecisionContent = 4,
+    PrecisionEmit = 5,
+    FrameRequested = 18,
+    ClockReady = 19,
 }
 
 struct Mapping {
@@ -71,13 +47,8 @@ unsafe impl Send for Mapping {}
 unsafe impl Sync for Mapping {}
 
 impl Mapping {
-    fn create() -> Result<Self> {
-        let name: Vec<_> = format!("Local\\UrivfInputTrace.v1.{}", unsafe {
-            GetCurrentProcessId()
-        })
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    fn create(name: &str) -> Result<Self> {
+        let name: Vec<_> = name.encode_utf16().chain([0]).collect();
         unsafe {
             let file = CreateFileMappingW(
                 INVALID_HANDLE_VALUE,
@@ -132,7 +103,7 @@ pub struct InputTrace {
 }
 
 impl InputTrace {
-    pub fn open(full: bool) -> Result<Self> {
+    fn open(name: &str, full: bool) -> Result<Self> {
         let mut creation = FILETIME::default();
         unsafe {
             GetProcessTimes(
@@ -143,7 +114,7 @@ impl InputTrace {
                 &mut FILETIME::default(),
             )?;
         }
-        let mapping = Mapping::create()?;
+        let mapping = Mapping::create(name)?;
         let every = if full { 1 } else { 16 };
         let header = [
             0x5552495646545243,
@@ -176,8 +147,10 @@ impl InputTrace {
         if let Some(trace) = weak.upgrade() {
             return Some(trace);
         }
+        let name = format!("Local\\UrivfInputTrace.v1.{}", std::process::id());
         let trace = Arc::new(
             Self::open(
+                &name,
                 std::env::var_os("URIVF_WINDOWS_INPUT_TRACE_FULL").as_deref() == Some("1".as_ref()),
             )
             .ok()?,
@@ -218,11 +191,7 @@ impl InputTrace {
         ];
         m.publish(start, row);
         m.word(8).fetch_add(1, Ordering::Release);
-        let delay = (stage == Stage::SdkReceived && a > 0. && now - a >= 200.)
-            || (matches!(stage, Stage::CoreDispatchBegin | Stage::CoreDispatchEnd) && b >= 200.)
-            || (stage == Stage::JsFrameEnd && b >= 100.);
         if important
-            || delay
             || (previous > 0. && now - previous >= 250.)
             || (count - 1).is_multiple_of(self.every)
         {
@@ -244,8 +213,9 @@ mod tests {
     use super::*;
     #[test]
     fn publishes_existing_mapped_abi_without_replacing_a_live_writer() {
-        let trace = InputTrace::open(false).unwrap();
-        assert!(InputTrace::open(false).is_err());
+        let name = format!("Local\\UrivfInputTrace.test.{}", std::process::id());
+        let trace = InputTrace::open(&name, false).unwrap();
+        assert!(InputTrace::open(&name, false).is_err());
         for _ in 0..18 {
             trace.record(Stage::PrecisionTick, 1, 2, 3, [0., 0.], false);
         }
@@ -256,6 +226,6 @@ mod tests {
         assert_eq!(trace.mapping.word(last).load(Ordering::Acquire), stored);
         assert_eq!(trace.mapping.word(last + 5).load(Ordering::Acquire), 3);
         drop(trace);
-        assert!(InputTrace::open(true).is_ok());
+        assert!(InputTrace::open(&name, true).is_ok());
     }
 }

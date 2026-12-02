@@ -171,6 +171,7 @@ interface FramePictureEntry {
 }
 /** Fork-owned CanvasKit resources and replay; no React, RN or native bootstrap import. */
 export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQueryService {
+  readonly wasmMemory: 'shared' | 'compatible';
   private readonly replay: WebSkiaReplay;
   private readonly runtimePrograms: ReturnType<typeof createRuntimeShaderCache>;
   get debugRuntimePrograms() {
@@ -390,6 +391,15 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
     const { maxRasterScale } = options;
     if (maxRasterScale !== undefined && (!Number.isFinite(maxRasterScale) || maxRasterScale < 1))
       throw new RangeError('Web raster scale limit must be finite and at least one');
+    const probe = ck.Malloc(Uint8Array, 1);
+    try {
+      this.wasmMemory =
+        Object.prototype.toString.call(probe.toTypedArray().buffer) === '[object SharedArrayBuffer]'
+          ? 'shared'
+          : 'compatible';
+    } finally {
+      ck.Free(probe);
+    }
     if (typeof canvas !== 'function') this.display = new WebSkiaSurface(ck, canvas, options);
     this.events = new RendererEvents(owner);
     this.runtimePrograms = createRuntimeShaderCache(ck);
@@ -467,17 +477,9 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
     try {
       // A parent clip can cut across a nested picture that records no clip itself.
       // Replay in order so the canvas clips each draw without picture-index omissions.
-      const canvas = recorder.beginRecording(
-        framePicture
-          ? this.ck.LTRBRect(
-              -framePictureCullExtent,
-              -framePictureCullExtent,
-              framePictureCullExtent,
-              framePictureCullExtent,
-            )
-          : this.ck.XYWHRect(0, 0, imageLimits.dimension, imageLimits.dimension),
-        false,
-      );
+      const min = framePicture ? -framePictureCullExtent : 0;
+      const max = framePicture ? framePictureCullExtent : imageLimits.dimension;
+      const canvas = this.replay.beginRecording(recorder, min, min, max, max);
       this.replay.draw(canvas, capture.frame);
       picture = recorder.finishRecordingAsPicture();
       if (framePicture) this.framePictureCompilations++;
@@ -1748,6 +1750,7 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
     this.closePromise = closing;
     this.closed = true;
     try {
+      this.replay.dispose();
       this.events.stop();
       this.clearTimer();
       if (this.runtimePrograms.retirementError) throw this.runtimePrograms.retirementError;

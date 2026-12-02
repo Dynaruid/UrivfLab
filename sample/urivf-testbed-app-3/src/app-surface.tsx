@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { useEffect, useMemo, useState } from 'react';
 import { describeError } from '@urivf/core/foundation/errors';
+import { ValueNotifier } from '@urivf/core/foundation/notifier';
 import { FrameDiagnostics } from '@urivf/core/ui/frame';
 import type { ViewMetrics } from '@urivf/core/ui/types';
 import { defineApp } from '@urivf/sdk/app';
@@ -90,6 +91,10 @@ export function App({ options }: FrontendProps) {
     document.documentElement.toggleAttribute('data-window-acrylic', transparent);
     return () => document.documentElement.removeAttribute('data-window-acrylic');
   }, [transparent]);
+  const activeApplication = useMemo(
+    () => new ValueNotifier<WebApplication | undefined>(undefined),
+    [surfaceOptions],
+  );
   const definition = useMemo(
     () =>
       defineApp({
@@ -118,9 +123,16 @@ export function App({ options }: FrontendProps) {
                   restorationScopeId: 'testbed',
                   home: new HostServicesScreen(),
                 })
-              : new Testbed(setPlacement, acrylic, setTransparent, nativeHost, webTarget),
+              : new Testbed(
+                  setPlacement,
+                  acrylic,
+                  setTransparent,
+                  nativeHost,
+                  webTarget,
+                  activeApplication,
+                ),
       }),
-    [acrylic, host?.target, managedWindow, nativeEditor, nativeHost, webTarget],
+    [acrylic, host?.target, managedWindow, nativeEditor, nativeHost, webTarget, activeApplication],
   );
 
   return (
@@ -130,7 +142,10 @@ export function App({ options }: FrontendProps) {
         definition={definition}
         options={surfaceOptions}
         style={{ flex: 1, width: '100%', height: '100%' }}
-        onReady={reportMetrics}
+        onReady={(application) => {
+          activeApplication.value = application;
+          reportMetrics(application);
+        }}
         onError={(error) => {
           const message = describeError(error);
           console.error(message, error);

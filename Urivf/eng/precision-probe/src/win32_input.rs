@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2013 The Flutter Authors. All rights reserved.
-// See FlutterEngine-LICENSE.md for the reference-derived contact/inertia protocol.
+// See Urivf/engine/FlutterEngine-LICENSE.md for the reference-derived contact/inertia protocol.
+#[cfg(test)]
+mod tests;
 use crate::input_trace::{InputTrace, Stage};
-use crate::trackpad::{Event, Gesture, Origin, Status, Trackpad, Transform};
 use std::{
     cell::{Cell, RefCell},
     panic::{catch_unwind, AssertUnwindSafe},
     rc::{Rc, Weak},
     sync::atomic::{AtomicU32, Ordering},
 };
+use urivf_engine_core::trackpad::{Event, Gesture, Origin, Status, Trackpad, Transform};
 use windows::{
     core::{implement, Error, Ref, Result},
     Win32::{
@@ -37,7 +39,6 @@ pub fn monotonic_milliseconds() -> Result<f64> {
 }
 
 pub struct TimedGesture {
-    pub pointer: u32,
     pub milliseconds: f64,
     pub event: Event,
 }
@@ -58,7 +59,6 @@ struct Host {
     input: RefCell<Trackpad>,
     map: Box<dyn Fn(POINT) -> Option<Origin>>,
     emit: Box<dyn Fn(TimedGesture)>,
-    frame_poll: RefCell<Option<Rc<dyn Fn()>>>,
     trace: Option<std::sync::Arc<InputTrace>>,
     diagnostics: bool,
     last_status: Cell<i32>,
@@ -168,7 +168,6 @@ impl Host {
                 );
             }
             (self.emit)(TimedGesture {
-                pointer: self.pointer,
                 milliseconds: monotonic_milliseconds()?,
                 event,
             });
@@ -186,21 +185,17 @@ impl Host {
 
     fn arm(&self) -> Result<()> {
         if self.live.get() && !self.armed.replace(true) {
-            let poll = self.frame_poll.borrow().clone();
-            if let Some(poll) = poll {
-                poll();
-            } else if unsafe { SetTimer(Some(self.hwnd), self.id(), 14, None) } == 0 {
+            if unsafe { SetTimer(Some(self.hwnd), self.id(), 14, None) } == 0 {
                 self.armed.set(false);
                 return Err(Error::from_thread());
-            } else {
-                self.record(Stage::FrameRequested, 1., self.flags().into(), false);
             }
+            self.record(Stage::FrameRequested, 1., self.flags().into(), false);
         }
         Ok(())
     }
 
     fn disarm(&self) {
-        if self.armed.replace(false) && self.frame_poll.borrow().is_none() {
+        if self.armed.replace(false) {
             let _ = unsafe { KillTimer(Some(self.hwnd), self.id()) };
         }
     }
@@ -545,7 +540,6 @@ impl PrecisionTrackpad {
                 input: RefCell::default(),
                 map: Box::new(map),
                 emit: Box::new(emit),
-                frame_poll: RefCell::default(),
                 trace: InputTrace::configured(),
                 diagnostics: std::env::var_os("URIVF_TRACKPAD_DIAGNOSTICS").as_deref()
                     == Some("1".as_ref()),
@@ -593,23 +587,6 @@ impl PrecisionTrackpad {
 
     pub fn owns_wheel(&self) -> bool {
         self.0.live.get() && self.0.input.borrow().owns_wheel()
-    }
-    pub fn poll_frame(&self) -> Result<()> {
-        if self.0.live.get() && self.0.armed.get() {
-            self.0.poll()?;
-        }
-        Ok(())
-    }
-    pub fn coordinate(&self, request: Option<Rc<dyn Fn()>>) -> Result<()> {
-        self.0.disarm();
-        *self.0.frame_poll.borrow_mut() = request;
-        if self.0.input.borrow().needs_poll() {
-            self.0.arm()?;
-        }
-        Ok(())
-    }
-    pub fn cancel(&self) -> Result<()> {
-        self.0.cancel()
     }
 }
 

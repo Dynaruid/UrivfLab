@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import type { CanvasKit, Image, Paragraph, SkPicture, Surface } from 'canvaskit-wasm';
+import type {
+  CanvasKit,
+  Image,
+  MallocObj,
+  Paragraph,
+  PictureRecorder,
+  SkPicture,
+  Surface,
+} from 'canvaskit-wasm';
 import type { PaintFrame } from '@urivf/core/ui/types';
 import { resourceKey } from '@urivf/core/ui/frame';
 import type { BlendMode, PaintSnapshot } from '@urivf/core/ui/paint';
@@ -74,21 +82,58 @@ function sceneLayers(
 }
 
 export class WebSkiaReplay {
+  private fourFloats: MallocObj | undefined;
+  private roundedRect: MallocObj | undefined;
   constructor(
     private readonly ck: CanvasKit,
     private readonly resources: ReplayResources,
     private readonly runtimePrograms: ReturnType<typeof createRuntimeShaderCache>,
   ) {}
-  private color(value: number) {
-    return this.ck.Color(
-      (value >>> 16) & 255,
-      (value >>> 8) & 255,
-      value & 255,
-      (value >>> 24) / 255,
-    );
+  // CanvasKit consumes these arguments synchronously, including during picture recording.
+  // Ask the allocation for its current view each time because Wasm memory can grow.
+  private four(a: number, b: number, c: number, d: number): Float32Array {
+    const values = (this.fourFloats ??= this.ck.Malloc(
+      Float32Array,
+      4,
+    )).toTypedArray() as Float32Array;
+    values[0] = a;
+    values[1] = b;
+    values[2] = c;
+    values[3] = d;
+    return values;
+  }
+  beginRecording(
+    recorder: PictureRecorder,
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+  ) {
+    return recorder.beginRecording(this.four(left, top, right, bottom), false);
   }
   private rect(value: { x: number; y: number; width: number; height: number }) {
-    return this.ck.XYWHRect(value.x, value.y, value.width, value.height);
+    return this.four(value.x, value.y, value.x + value.width, value.y + value.height);
+  }
+  private rrect(command: Extract<Command, { op: 'rrect' | 'drawRRect' | 'clipRRect' }>) {
+    const values = (this.roundedRect ??= this.ck.Malloc(
+      Float32Array,
+      12,
+    )).toTypedArray() as Float32Array;
+    if ('rrect' in command) values.set(command.rrect.values);
+    else {
+      const { x, y, width, height } = command.rect;
+      values[0] = x;
+      values[1] = y;
+      values[2] = x + width;
+      values[3] = y + height;
+      values.fill(command.radius, 4);
+    }
+    return values;
+  }
+  dispose(): void {
+    if (this.fourFloats) this.ck.Free(this.fourFloats);
+    if (this.roundedRect) this.ck.Free(this.roundedRect);
+    this.fourFloats = this.roundedRect = undefined;
   }
   configurePaint(
     paint: import('canvaskit-wasm').Paint,
@@ -97,7 +142,7 @@ export class WebSkiaReplay {
   ) {
     const mode = (value.blendMode[0]!.toUpperCase() +
       value.blendMode.slice(1)) as Capitalize<BlendMode>;
-    paint.setColor(this.color(value.color));
+    paint.setColorInt(value.color);
     paint.setAntiAlias(value.isAntiAlias);
     paint.setStyle(value.style === 'stroke' ? this.ck.PaintStyle.Stroke : this.ck.PaintStyle.Fill);
     paint.setStrokeWidth(value.strokeWidth);
@@ -259,7 +304,14 @@ export class WebSkiaReplay {
             break;
           }
           case 'clear':
-            canvas.clear(this.color(command.color));
+            canvas.clear(
+              this.four(
+                ((command.color >>> 16) & 255) / 255,
+                ((command.color >>> 8) & 255) / 255,
+                (command.color & 255) / 255,
+                (command.color >>> 24) / 255,
+              ),
+            );
             break;
           case 'save':
             canvas.save();
@@ -296,23 +348,22 @@ export class WebSkiaReplay {
           case 'rect':
           case 'rrect': {
             const solid = paint!;
-            solid.setColor(this.color(command.color));
-            if (command.op === 'rect') canvas.drawRect(this.rect(command.rect), solid);
-            else
-              canvas.drawRRect(
-                this.ck.RRectXY(this.rect(command.rect), command.radius, command.radius),
-                solid,
-              );
+            solid.setColorInt(command.color);
+            if (command.op === 'rect') {
+              const { x, y, width, height } = command.rect;
+              canvas.drawRect4f(x, y, x + width, y + height, solid);
+            } else canvas.drawRRect(this.rrect(command), solid);
             break;
           }
           case 'image': {
             const image = imageRefs!.get(command)!,
               solid = paint!;
-            solid.setColor(this.color(0xff000000));
+            solid.setColorInt(0xff000000);
+            const { x, y, width, height } = command.rect;
             canvas.drawImageRect(
               image,
               this.ck.XYWHRect(0, 0, image.width(), image.height()),
-              this.rect(command.rect),
+              this.ck.XYWHRect(x, y, width, height),
               solid,
             );
             break;
@@ -320,9 +371,12 @@ export class WebSkiaReplay {
           case 'drawImageRect':
           case 'drawImageNine': {
             const image = imageRefs!.get(command)!;
-            const quality = command.paint.filterQuality ?? 'none',
-              source = this.rect(command.op === 'drawImageRect' ? command.src : command.center),
-              dst = this.rect(command.dst);
+            // CanvasKit 0.42 image-rect wrappers read their own two fixed heap slots.
+            const quality = command.paint.filterQuality ?? 'none';
+            const src = command.op === 'drawImageRect' ? command.src : command.center;
+            const source = this.ck.XYWHRect(src.x, src.y, src.width, src.height);
+            const { x, y, width, height } = command.dst;
+            const dst = this.ck.XYWHRect(x, y, width, height);
             if (command.op === 'drawImageNine')
               canvas.drawImageNine(
                 image,
@@ -354,16 +408,13 @@ export class WebSkiaReplay {
           }
           case 'drawRect':
           case 'drawOval':
-            if (command.op === 'drawRect') canvas.drawRect(this.rect(command.rect), styled);
-            else canvas.drawOval(this.rect(command.rect), styled);
+            if (command.op === 'drawRect') {
+              const { x, y, width, height } = command.rect;
+              canvas.drawRect4f(x, y, x + width, y + height, styled);
+            } else canvas.drawOval(this.rect(command.rect), styled);
             break;
           case 'drawRRect':
-            canvas.drawRRect(
-              'rrect' in command
-                ? Float32Array.from(command.rrect.values)
-                : this.ck.RRectXY(this.rect(command.rect), command.radius, command.radius),
-              styled,
-            );
+            canvas.drawRRect(this.rrect(command), styled);
             break;
           case 'drawLine':
             canvas.drawLine(command.from.x, command.from.y, command.to.x, command.to.y, styled);
@@ -425,14 +476,7 @@ export class WebSkiaReplay {
               command.clipOp === 'intersect' ? this.ck.ClipOp.Intersect : this.ck.ClipOp.Difference;
             if (command.op === 'clipRect')
               canvas.clipRect(this.rect(command.rect), op, command.doAntiAlias);
-            else
-              canvas.clipRRect(
-                'rrect' in command
-                  ? Float32Array.from(command.rrect.values)
-                  : this.ck.RRectXY(this.rect(command.rect), command.radius, command.radius),
-                op,
-                command.doAntiAlias,
-              );
+            else canvas.clipRRect(this.rrect(command), op, command.doAntiAlias);
             break;
           }
           case 'drawShadow': {

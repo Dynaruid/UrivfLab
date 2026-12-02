@@ -92,6 +92,8 @@ export interface TauriWindowConfig {
 export interface TauriTargetConfig {
   readonly identifier: string;
   readonly productName?: string;
+  /** Opt the bundled HTTPS app origin into Android WebView's cross-origin-isolated APIs. */
+  readonly androidCrossOriginIsolated?: boolean;
   readonly windows?: readonly TauriWindowConfig[];
   /** HTTPS origins that serve linked font stylesheets or their font files. */
   readonly webFontOrigins?: readonly string[];
@@ -431,6 +433,7 @@ function defineTauri(tauri: TauriTargetConfig): TauriTargetConfig {
           'productName',
           'windows',
           'webFontOrigins',
+          'androidCrossOriginIsolated',
           'deviceUsage',
           'deepLinks',
         ].includes(key),
@@ -446,6 +449,11 @@ function defineTauri(tauri: TauriTargetConfig): TauriTargetConfig {
       /[<>:"/\\|?*]/.test(tauri.productName))
   )
     throw new Error('Invalid targets.tauri.productName');
+  if (
+    tauri.androidCrossOriginIsolated !== undefined &&
+    typeof tauri.androidCrossOriginIsolated !== 'boolean'
+  )
+    throw new Error('targets.tauri.androidCrossOriginIsolated must be a boolean');
   const fontOrigins = tauri.webFontOrigins;
   if (
     fontOrigins !== undefined &&

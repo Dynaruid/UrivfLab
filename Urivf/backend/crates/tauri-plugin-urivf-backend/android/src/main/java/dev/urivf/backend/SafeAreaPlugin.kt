@@ -17,6 +17,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -74,6 +76,16 @@ class SafeAreaPlugin(private val activity: Activity) : Plugin(activity) {
     private val documentQueries = Executors.newSingleThreadExecutor()
 
     override fun load(webView: WebView) {
+        if (
+            getConfig(JsonNode::class.java).path("androidCrossOriginIsolated").asBoolean(false) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.CROSS_ORIGIN_ISOLATED_ALLOWLIST)
+        ) {
+            val profile = WebViewCompat.getProfile(webView)
+            profile.setCrossOriginIsolatedAllowlist(
+                profile.getCrossOriginIsolatedAllowlist() + "https://tauri.localhost"
+            )
+        }
         // Listen on the host content so the WebView retains its own IME inset handling.
         val host = webView.parent as View
         this.webView?.removeOnLayoutChangeListener(layoutListener)

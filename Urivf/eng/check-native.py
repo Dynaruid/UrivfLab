@@ -59,14 +59,14 @@ def paragraph(directory, crate):
         env.pop(name, None)
     env.update(SKIA_BINARIES_URL="file://" + str(archive), URIVF_ENGINE_TEST_ICU=str(icu),
                CARGO_TARGET_DIR=str(ROOT / ".cache/engine-rust/target"))
-    subprocess.run(["cargo", "test", "--locked", "--target", WINDOWS, "--features", "native-paragraph,win32-input"],
+    subprocess.run(["cargo", "test", "--workspace", "--locked", "--target", WINDOWS, "--features", "native-paragraph"],
                    cwd=crate, env=env, timeout=TIMEOUT, check=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("paragraph",))
-    parser.add_argument("--crate", type=Path, default=CRATE, help="path to the standalone engine crate")
+    parser.add_argument("--crate", type=Path, default=CRATE, help="path to the engine Cargo workspace")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="urivf-engine-") as tmp:
         paragraph(Path(tmp), args.crate.resolve(strict=True))

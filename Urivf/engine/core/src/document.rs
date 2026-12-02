@@ -186,7 +186,8 @@ impl TextDocument {
             .ok_or(EditError::Closed)
     }
 
-    pub(crate) fn current_frame(&self) -> Option<(u64, Geometry, Selection)> {
+    /// Capture the document revision, geometry and selection together for a host query.
+    pub fn current_frame(&self) -> Option<(u64, Geometry, Selection)> {
         let state = self.0.borrow();
         let doc = state.as_ref()?;
         Some((doc.revision, doc.frame()?.clone(), doc.value.selection))

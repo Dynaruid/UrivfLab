@@ -119,6 +119,7 @@ async function withColors(verify) {
   try {
     await verify({ configuration, rasterizer, captures, reads, Frames });
   } finally {
+    replay.dispose();
     await images.dispose();
     await rasterizer.dispose();
     await library.dispose();

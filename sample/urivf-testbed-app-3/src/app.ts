@@ -44,6 +44,7 @@ import { PlatformViewsScreen, type nativeEditorDemos } from './platform-views.ts
 import { HostServicesScreen } from './host-services.ts';
 import { RestorableInt, RestorationMixin } from '@urivf/core/framework/widgets/restoration';
 import { WebViewGallery } from './webview-gallery.ts';
+import { settingsScreen, type SettingsApplication } from './settings-screen.ts';
 
 const seeds = [
   ['M3 Baseline', 0xff6750a4],
@@ -58,18 +59,30 @@ const seeds = [
 ] as const;
 const themeImageWidths = [500, 396, 372, 500, 500, 500] as const;
 const { Icons } = M;
+const platformDestination = 4;
+// Page IDs also identify stored destinations. IDs 7 and 8 predate the Settings tab.
+const editorAndIframeExample = 7;
+const hostServicesExample = 8;
+const settingsDestination = 9;
 const destinations = [
-  { label: 'Components', icon: Icons.widgets_outlined, selected: Icons.widgets },
-  { label: 'Color', icon: Icons.format_paint_outlined, selected: Icons.format_paint },
-  { label: 'Typography', icon: Icons.text_snippet_outlined, selected: Icons.text_snippet },
-  { label: 'Elevation', icon: Icons.invert_colors_on_outlined, selected: Icons.opacity },
+  { page: 0, label: 'Components', icon: Icons.widgets_outlined, selected: Icons.widgets },
+  { page: 1, label: 'Color', icon: Icons.format_paint_outlined, selected: Icons.format_paint },
+  { page: 2, label: 'Typography', icon: Icons.text_snippet_outlined, selected: Icons.text_snippet },
+  { page: 3, label: 'Elevation', icon: Icons.invert_colors_on_outlined, selected: Icons.opacity },
   {
+    page: platformDestination,
     label: 'Platform views',
     icon: Icons.web_asset_outlined,
     selected: Icons.web_asset,
   },
-  { label: 'WebView', icon: Icons.language, selected: Icons.language },
-  { label: 'Texture', icon: Icons.image, selected: Icons.image },
+  { page: 5, label: 'WebView', icon: Icons.language, selected: Icons.language },
+  { page: 6, label: 'Texture', icon: Icons.image, selected: Icons.image },
+  {
+    page: settingsDestination,
+    label: 'Settings',
+    icon: Icons.settings_outlined,
+    selected: Icons.settings,
+  },
 ] as const;
 const barDestinations = destinations.map(
   ({ label, icon, selected }) =>
@@ -90,10 +103,6 @@ const railDestinations = destinations.map(
 );
 const navigationItemWidth = 96;
 type NavigationLayout = 'scrollingBar' | 'bar' | 'rail' | 'extendedRail';
-const platformDestination = 4;
-const editorAndIframeExample = 7;
-// Stored checkpoints use 8 for the Host services screen and its draft.
-const hostServicesExample = 8;
 const popupShape = new RoundedRectangleBorder({ borderRadius: BorderRadius.circular(10) });
 
 function themes(seed: number, light = M.ColorScheme.fromSeed({ seedColor: seed })) {
@@ -111,6 +120,7 @@ export class Testbed extends StatefulWidget {
     readonly setTransparent: (enabled: boolean) => void,
     readonly nativeHost: keyof typeof nativeEditorDemos | undefined,
     readonly webTarget: boolean,
+    readonly application: SettingsApplication,
   ) {
     super();
   }
@@ -200,6 +210,7 @@ class TestbedState extends State<Testbed> {
         showHost: this.widget.showHost,
         nativeHost: this.widget.nativeHost,
         webTarget: this.widget.webTarget,
+        application: this.widget.application,
         seed: this.seed,
         image: this.image,
         pendingImage: this.pendingImage,
@@ -226,6 +237,7 @@ class TestbedState extends State<Testbed> {
 }
 
 interface HomeOptions {
+  readonly application: SettingsApplication;
   readonly showHost: Testbed['showHost'];
   readonly nativeHost: Testbed['nativeHost'];
   readonly webTarget: boolean;
@@ -264,7 +276,7 @@ class HomeState extends RestorationMixin<Home> {
   override restoreState(): void {
     this.registerForRestoration(this.selection, 'destination');
     const value = this.selection.value;
-    if ((value >= 0 && value < destinations.length) || value === hostServicesExample)
+    if (destinations.some(({ page }) => page === value) || value === hostServicesExample)
       this.selected = value;
     else if (value === editorAndIframeExample) this.selected = platformDestination;
   }
@@ -284,8 +296,14 @@ class HomeState extends RestorationMixin<Home> {
   };
 
   private get activeDestination(): number {
-    return this.selected < destinations.length ? this.selected : platformDestination;
+    const page =
+      this.selected === editorAndIframeExample || this.selected === hostServicesExample
+        ? platformDestination
+        : this.selected;
+    return destinations.findIndex((destination) => destination.page === page);
   }
+
+  private readonly selectDestination = (index: number) => this.select(destinations[index]!.page);
 
   private revealDestination() {
     tickerScheduler(this.context).addPostFrameCallback(() => {
@@ -515,6 +533,8 @@ class HomeState extends RestorationMixin<Home> {
         );
       case 6:
         return new HostSlot(this.widget.options.showHost, !this.popupOpen);
+      case settingsDestination:
+        return settingsScreen(this.widget.options.application);
       case editorAndIframeExample:
         return this.platformSubpage(new PlatformViewsScreen());
       case hostServicesExample:
@@ -574,7 +594,7 @@ class HomeState extends RestorationMixin<Home> {
     const bar = new M.NavigationBar({
       destinations: barDestinations,
       selectedIndex: this.activeDestination,
-      onDestinationSelected: this.select,
+      onDestinationSelected: this.selectDestination,
       ...(this.widget.options.acrylic
         ? { backgroundColor: new Color(0), surfaceTintColor: new Color(0) }
         : {}),
@@ -682,7 +702,7 @@ class HomeState extends RestorationMixin<Home> {
                   ? new M.NavigationRail({
                       destinations: railDestinations,
                       selectedIndex: this.activeDestination,
-                      onDestinationSelected: this.select,
+                      onDestinationSelected: this.selectDestination,
                       extended,
                       scrollable: true,
                       backgroundColor: acrylic ? new Color(0) : null,

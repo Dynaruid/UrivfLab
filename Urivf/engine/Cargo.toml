@@ -1,24 +1,6 @@
-[package]
-name = "urivf-engine"
-version = "0.1.0"
-edition = "2021"
-license = "BSD-3-Clause"
-publish = false
+[workspace]
+members = ["core"]
+resolver = "2"
 
-[features]
-win32-input = ["dep:windows", "dep:windows-core"]
-native-paragraph = ["dep:skia-safe", "dep:skia-bindings", "dep:sha2"]
-
-[dependencies]
-skia-safe = { version = "=0.99.0", optional = true, default-features = false, features = ["binary-cache", "no-compile", "jpeg", "pdf", "textlayout"] }
-
-[target.'cfg(windows)'.dependencies]
-windows-core = { version = "=0.62.2", optional = true }
-windows = { version = "=0.62.2", optional = true, features = [
-    "Win32_Foundation", "Win32_Graphics_DirectManipulation", "Win32_Graphics_Gdi",
-    "Win32_System_Com", "Win32_System_Performance", "Win32_System_Threading", "Win32_Security", "Win32_System_Memory",
-    "Win32_UI_Input_Pointer", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell",
-    "Win32_UI_TextServices", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant",
-] }
-sha2 = { version = "=0.10.9", optional = true }
-skia-bindings = { version = "=0.99.0", optional = true, default-features = false, features = ["textlayout"] }
+[workspace.dependencies]
+skia-safe = { version = "=0.99.0", default-features = false, features = ["binary-cache", "no-compile", "jpeg", "pdf", "textlayout"] }

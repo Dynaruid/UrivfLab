@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 use std::{ops::Range, sync::Arc};
-use urivf_engine::{
+use urivf_engine_core::{
     document::*,
     paragraph::{
         Hit, Identity, ParagraphSource, QueryContext, QueryError, ShapedParagraph, TextBox,

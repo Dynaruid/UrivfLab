@@ -213,7 +213,7 @@ async function navigationTab(page, name, index) {
   if (await labelled.isVisible()) return labelled;
   for (const list of await page.getByRole('tablist').all()) {
     const tabs = list.getByRole('tab');
-    if ((await tabs.count()) === 7) return tabs.nth(index);
+    if ((await tabs.count()) === 8) return tabs.nth(index);
   }
   // On compact layouts the bottom bar only publishes destinations inside its viewport.
   const navigation = page.getByRole('tablist').last();

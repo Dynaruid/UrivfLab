@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
-#![cfg(all(windows, feature = "win32-input"))]
+use super::{monotonic_milliseconds, PrecisionTrackpad};
 use std::{cell::Cell, rc::Rc};
-use urivf_engine::win32_input::{monotonic_milliseconds, PrecisionTrackpad};
 use windows::{
     core::w,
     Win32::{
         Foundation::{HWND, WPARAM},
         System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, SendMessageW, WM_CANCELMODE, WM_SIZE, WS_CHILD,
-            WS_POPUP,
+            CreateWindowExW, DestroyWindow, SendMessageW, WM_CANCELMODE, WM_SIZE, WM_TIMER,
+            WS_CHILD, WS_POPUP,
         },
     },
 };
@@ -77,13 +76,15 @@ fn viewport_attaches_polls_and_detaches_on_its_ui_thread() {
         let pad = PrecisionTrackpad::attach(child.0, |_| None, move |_| calls.set(calls.get() + 1))
             .unwrap();
         assert!(!pad.owns_wheel());
-        pad.coordinate(None).unwrap();
+        let ticks = pad.0.ticks.get();
+        pad.0.arm().unwrap();
         unsafe {
+            SendMessageW(child.0, WM_TIMER, Some(WPARAM(pad.0.id())), None);
             SendMessageW(child.0, WM_SIZE, Some(WPARAM(0)), None);
             SendMessageW(root.0, WM_CANCELMODE, None, None);
         }
-        pad.poll_frame().unwrap();
-        pad.cancel().unwrap();
+        assert!(pad.0.ticks.get() > ticks);
+        assert!(!pad.0.armed.get());
         drop(child);
         drop(pad);
     }

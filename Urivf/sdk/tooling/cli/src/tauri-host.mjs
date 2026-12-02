@@ -93,7 +93,7 @@ export function inspectTauriBackend(value, options) {
   };
 }
 
-function windowFeatures(value, base, platform) {
+function windowFeatures(value, base, platform, androidIsolation) {
   const title = value.config.displayName ?? value.config.name;
   const desktop = ['windows', 'macos', 'linux'].includes(platform);
   const declarations = value.config.targets.tauri.windows ?? [{ label: 'main', safeArea: true }];
@@ -136,7 +136,8 @@ function windowFeatures(value, base, platform) {
               ? { dragDropEnabled: platform !== 'windows' }
               : {}),
             ...(acrylic ? { transparent: true } : {}),
-            ...(owner || (platform === 'windows' && windowsRetainedViewport)
+            // Android isolation installs a response handler while constructing the window in setup.
+            ...(owner || androidIsolation || (platform === 'windows' && windowsRetainedViewport)
               ? { create: false }
               : {}),
             ...(owner ? { url: 'index.html?urivfWindow=' + encodeURIComponent(window.label) } : {}),
@@ -297,7 +298,7 @@ custom-protocol = ["tauri/custom-protocol"]
 `;
 }
 
-function nativeSource(project, features, frontendBuildId, plugins, platform) {
+function nativeSource(project, features, frontendBuildId, plugins, platform, androidIsolation) {
   const { identity, appCrate } = project;
   const clipboard = features.some(({ clipboard }) => clipboard?.read || clipboard?.write);
   const nativeViews =
@@ -473,6 +474,22 @@ ${registerDevicePlugins(plugins, true)}    let builder = builder.plugin(tauri_pl
         ))
 ${clipboard ? '        .plugin(tauri_plugin_clipboard_manager::init())' : ''};
 ${registerDevicePlugins(plugins, false)}${
+    androidIsolation
+      ? `    #[cfg(target_os = "android")]
+    let builder = builder.setup(|app| {
+        for config in &app.config().app.windows {
+            tauri::WebviewWindowBuilder::from_config(app, config)?
+                .on_web_resource_request(|_, response| {
+                    response.headers_mut().insert("document-isolation-policy",
+                        tauri::http::HeaderValue::from_static("isolate-and-require-corp"));
+                })
+                .build()?;
+        }
+        Ok(())
+    });
+`
+      : ''
+  }${
     retainedWindows.length
       ? `    #[cfg(windows)]
     let builder = builder.setup(|app| {
@@ -563,7 +580,9 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
   const base = readJson(localFile(template, 'tauri.conf.json'));
   const tauri = config.targets.tauri;
   const display = config.displayName ?? config.name;
-  const features = windowFeatures(value, base, platform);
+  const androidIsolation =
+    platform === 'android' && config.crossOriginIsolated && tauri.androidCrossOriginIsolated;
+  const features = windowFeatures(value, base, platform, androidIsolation);
   const windowsViews =
     platform === 'windows' &&
     features.some(({ windowsPlatformViews }) => windowsPlatformViews.length);
@@ -694,7 +713,15 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
     productName: tauri.productName ?? (display.replace(/[<>:"/\\|?*]/g, ' ').trim() || config.name),
     identifier: tauri.identifier,
     version,
-    ...(deviceLinks ? { plugins: { ...base.plugins, 'deep-link': deviceLinks } } : {}),
+    ...(deviceLinks || androidIsolation
+      ? {
+          plugins: {
+            ...base.plugins,
+            ...(deviceLinks ? { 'deep-link': deviceLinks } : {}),
+            ...(androidIsolation ? { 'urivf-backend': { androidCrossOriginIsolated: true } } : {}),
+          },
+        }
+      : {}),
     app: {
       ...base.app,
       windows: features.map(({ window }) => window),
@@ -768,7 +795,7 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
   sourceFile(
     directory,
     'src/lib.rs',
-    nativeSource(project, features, frontendBuildId, plugins, platform),
+    nativeSource(project, features, frontendBuildId, plugins, platform, androidIsolation),
   );
   writeDeviceIosInfo(directory, deviceServices, tauri.deviceUsage, platform);
   return {

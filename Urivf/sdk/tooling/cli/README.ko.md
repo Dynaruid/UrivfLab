@@ -47,6 +47,8 @@ npx.cmd --no-install urivf run --app . --target web --base /demo/
 
 앱의 `package.json`에서 `urivf.crossOriginIsolated`를 설정합니다. 기본값인 `true`는 웹 개발·미리보기 서버와 Tauri 앱에 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp` 응답 헤더를 추가합니다. 격리를 끄려면 `false`를 지정한 뒤 서버를 다시 시작하거나 Tauri 앱을 다시 빌드합니다. 웹에서 잠시 켜려면 `urivf dev` 또는 `urivf run`에 `--cross-origin-isolated`를 추가합니다. 실행 환경에 따라 격리된 문서에서도 공유 버퍼를 사용할 수 있는지 별도로 검사합니다.
 
+Android Tauri에서 번들 앱의 공유 메모리를 사용하려면 `urivf.targets.tauri.androidCrossOriginIsolated`를 `true`로 설정하고 다시 빌드합니다. 이 옵션은 `urivf.crossOriginIsolated`가 켜져 있을 때 앱 응답에 `Document-Isolation-Policy: isolate-and-require-corp`를 추가합니다. 지원되는 WebView 프로필은 번들 앱의 `https://tauri.localhost` 출처에 격리 API를 허용합니다. Android WebView는 렌더러 프로세스를 다른 출처와 공유할 수 있습니다. [Android WebView 프로필 API](https://developer.android.com/reference/androidx/webkit/Profile#setCrossOriginIsolatedAllowlist(java.util.Set))
+
 정적 웹 배포는 HTTPS 서버에서 문서와 워커 스크립트에 해당 헤더를 설정합니다. 다른 출처의 자산에는 요청 방식에 맞는 CORS 또는 CORP가 필요합니다. iframe은 상위 문서와 권한 정책도 확인합니다. COOP `same-origin`은 다른 출처 팝업과의 `window.opener` 연결을 끊습니다. [출처 간 격리 배포](https://web.dev/articles/coop-coep)
 
 CSP를 사용한다면 앱과 같은 출처의 렌더 워커와 CanvasKit 초기화에 쓰이는 검증한 blob 스크립트를 허용하는지 확인합니다. PWA는 캐시된 버전의 문서와 렌더 워커를 재검증해 동일한 릴리스의 정책 변경을 반영합니다. SDK의 `readWebApplicationDiagnostics()`와 앱의 `rendering`에서 경로, 격리 상태, 복구 사유와 프레임 지표를 확인할 수 있습니다.

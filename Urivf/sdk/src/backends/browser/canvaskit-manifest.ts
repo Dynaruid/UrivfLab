@@ -7,6 +7,7 @@ export interface CanvasKitManifest {
   readonly source: 'npm';
   readonly initialMemoryBytes: 134217728;
   readonly maximumMemoryBytes: 2147483648;
+  readonly sharedMemory?: { readonly wasmSha256: string; readonly scriptSha256: string };
   readonly files: readonly {
     readonly id: 'canvaskit.js' | 'canvaskit.wasm';
     readonly path: string;

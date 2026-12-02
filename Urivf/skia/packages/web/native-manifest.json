@@ -5,6 +5,10 @@
   "source": "npm",
   "initialMemoryBytes": 134217728,
   "maximumMemoryBytes": 2147483648,
+  "sharedMemory": {
+    "wasmSha256": "c15622369ca87b19f07883a1bb1c16c4eed41efa235423dcc81ab3a13bfa07c9",
+    "scriptSha256": "0e6802003af7187be85f4e4c23d52a74b66708315728185e052e1f0c1c75449f"
+  },
   "files": [
     {
       "id": "canvaskit.js",

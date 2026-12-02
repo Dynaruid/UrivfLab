@@ -16,6 +16,10 @@ import { WebSkiaReplay } from '../skia/packages/web/dist/replay.js';
 import { createRuntimeShaderCache } from '../skia/packages/web/dist/paint-effects.js';
 import { readWebRuntime } from '../sdk/tooling/contracts/src/web-runtime.mjs';
 import { prepareCanvasKit } from '../sdk/dist/backends/browser/canvaskit.js';
+import {
+  instantiateCanvasKit,
+  readCanvasKit,
+} from '../sdk/dist/backends/browser/canvaskit-loader.js';
 
 test(
   'CanvasKit prepares one verified copy and retries a failed preparation',
@@ -56,6 +60,69 @@ test(
     } finally {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
+    }
+  },
+);
+
+test(
+  'a rejected shared heap retries the verified compatible CanvasKit pair',
+  { timeout: 1_200_000 },
+  async (t) => {
+    const { runtime, manifest } = readWebRuntime(fileURLToPath(new URL('../../', import.meta.url)));
+    const root = new URL('http://localhost/runtime/');
+    const originalFetch = globalThis.fetch;
+    const flags = ['isSecureContext', 'crossOriginIsolated'];
+    const previous = flags.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
+    try {
+      for (const name of flags)
+        Object.defineProperty(globalThis, name, { configurable: true, value: true });
+      t.mock.method(globalThis, 'fetch', (input, options) => {
+        const file = runtime.find(({ file }) => new URL(file.path, root).href === String(input));
+        return file ? Promise.resolve(new Response(file.bytes)) : originalFetch(input, options);
+      });
+      const assets = await readCanvasKit(root, manifest, 'test');
+      assert.ok(assets.shared);
+      assert.ok(WebAssembly.validate(await assets.shared.wasm.arrayBuffer()));
+      await assert.rejects(
+        readCanvasKit(
+          root,
+          {
+            ...manifest,
+            sharedMemory: { ...manifest.sharedMemory, wasmSha256: '0'.repeat(64) },
+          },
+          'test',
+        ),
+        /shared module hash mismatch/,
+      );
+      const attempts = [];
+      const runtimeStub = {
+        ParagraphBuilder: { MakeFromFontCollection() {} },
+        TypefaceFontProvider: { Make() {} },
+        PictureRecorder() {},
+      };
+      const value = await instantiateCanvasKit(
+        assets,
+        async (script) =>
+          (fetchModule) =>
+          async ({ locateFile }) => {
+            const module = await (await fetchModule(locateFile('canvaskit.wasm'))).arrayBuffer();
+            const shared = script === assets.shared.script;
+            assert.deepEqual(
+              module,
+              await (shared ? assets.shared.wasm : assets.wasm).arrayBuffer(),
+            );
+            attempts.push(shared ? 'shared' : 'compatible');
+            if (shared) throw new RangeError('shared heap unavailable');
+            return runtimeStub;
+          },
+      );
+      assert.equal(value, runtimeStub);
+      assert.deepEqual(attempts, ['shared', 'compatible']);
+    } finally {
+      for (const [index, name] of flags.entries()) {
+        if (previous[index]) Object.defineProperty(globalThis, name, previous[index]);
+        else delete globalThis[name];
+      }
     }
   },
 );
@@ -144,6 +211,7 @@ test(
       assert.ok(draw(2, { missingImage: true }).every((value) => value === 0));
       assert.ok(draw(2, { invalidChild: true }).every((value) => value === 0));
     } finally {
+      replay.dispose();
       programs.dispose();
     }
   },
@@ -248,6 +316,7 @@ test(
       assert.deepEqual(planned.pixels, render(128, 153).pixels);
       assert.deepEqual(render(255).pixels, full);
     } finally {
+      replay.dispose();
       body.dispose();
       surface.dispose();
     }

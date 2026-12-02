@@ -59,8 +59,8 @@ pub struct Trackpad {
 }
 
 impl Trackpad {
-    #[cfg(all(windows, feature = "win32-input"))]
-    pub(crate) fn diagnostic_state(&self) -> (u64, u32) {
+    /// Current view generation and gesture flags for input tracing.
+    pub fn diagnostic_state(&self) -> (u64, u32) {
         let flags = ((self.running as u32) << 1)
             | ((self.inertia as u32) << 2)
             | ((self.interacting as u32) << 3)

@@ -2,7 +2,13 @@
 
 **English** | [한국어](README.ko.md)
 
-This sample ports the default Material 3 gallery from `DorotiLab/samples/DorotiTestbedApp` to Urivf widgets. It opens on **Components** on first launch and uses the same seven destinations. The component gallery is split into two independently scrolling columns above 1000 logical pixels, and the navigation rail expands above 1500. Change the theme with one of nine seed colors or six bundled images.
+This sample ports the default Material 3 gallery from `DorotiLab/samples/DorotiTestbedApp` to Urivf widgets. It opens on **Components** on first launch. The component gallery is split into two independently scrolling columns above 1000 logical pixels, and the navigation rail expands above 1500. Change the theme with one of nine seed colors or six bundled images.
+
+Open **Settings** to check cross-origin isolation, secure context, and `SharedArrayBuffer` availability in the current window. **Rendering** shows the requested mode, the active renderer, and the active worker’s isolation status. To compare with automatic renderer selection on the web, open the app with `?renderMode=auto`.
+
+The Web and Tauri hosts send isolation headers on documents and workers. Android also opts its bundled app origin into WebView's isolated APIs. The renderer defaults to `direct`, and shared memory is available independently on capable hosts. **SharedArrayBuffer** checks that a cloned buffer shares its backing memory. With `?renderMode=auto`, **Active renderer** shows `worker-shared` when the document and worker also pass the round-trip probe.
+
+**CanvasKit memory (app)** shows the heap used by the running engine. It reads `shared` for shared Wasm memory or `compatible` for private Wasm memory. Both work with `direct`.
 
 Texture displays live frames on a canvas. Camera and WebCodecs depend on host support and permissions. Supported Windows 11 Tauri windows can toggle Acrylic.
 
