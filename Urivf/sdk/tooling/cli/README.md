@@ -7,20 +7,20 @@
 Build the SDK with the pinned CanvasKit and Wasm toolchains, then run these commands from the Urivf checkout.
 
 ```powershell
-npm.cmd install
-npm.cmd run build:sdk
-npm.cmd run pack:sdk -- C:/dev/urivf-packages
+npm install
+npm run build:sdk
+npm run pack:sdk "--" C:/dev/urivf-packages
 node Urivf/sdk/tooling/cli/src/main.mjs create C:/dev/MyApp --name MyApp --packages C:/dev/urivf-packages
 Set-Location C:/dev/MyApp
-npm.cmd install --workspaces=false
+npm install --workspaces=false
 npx.cmd --no-install urivf prepare --app . --target web
-npm.cmd run typecheck
+npm run typecheck
 npx.cmd --no-install urivf dev --app . --target web
 ```
 
 `create` includes both design packages and both targets by default. Set `--designs none`, `--designs material` or `--designs cupertino` to choose a smaller starter. Choose `--target web --static --no-backend --designs none` for a regular website that uses the supplied default Wasm. Choose `--target windows` for an installed app. On Linux and macOS use `npm` and `npx`.
 
-Use `urivf supply --app . --packages C:/dev/urivf-packages` followed by `npm.cmd install --workspaces=false` to update the SDK. Commit the app's npm lock and the `backend/locks/{web,native}/Cargo.lock` files produced by `prepare`. When Cargo dependencies change, run `prepare --update-lock` for each affected target. The build restores the selected lock and invokes Cargo with `--locked`.
+Use `urivf supply --app . --packages C:/dev/urivf-packages` followed by `npm install --workspaces=false` to update the SDK. Commit the app's npm lock and the `backend/locks/{web,native}/Cargo.lock` files produced by `prepare`. When Cargo dependencies change, run `prepare --update-lock` for each affected target. The build restores the selected lock and invokes Cargo with `--locked`.
 
 The platform SDK ships as `@urivf/platform-core`, `@urivf/platform-web` and `@urivf/platform-tauri`. Running `supply` with the new CLI replaces the previous packages according to the app's declared targets. In apps or feature packages with custom Rust commands, change the `urivf-backend-core` dependency and its path in `Cargo.toml` to `urivf-platform-core`, update Rust imports to `urivf_platform_core`, then refresh the target locks. Use the `urivf-platform` plugin ID in custom Tauri invocations and permissions.
 

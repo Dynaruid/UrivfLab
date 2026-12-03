@@ -12,29 +12,31 @@ Node.js 24.3 이상 24.x와 npm 11을 사용합니다. `npm install`가 고정�
 
 저장소 루트에서 PowerShell로 실행합니다. `--app`으로 샘플 경로를, `--target`으로 플랫폼을 선택합니다. 빌드 명령은 SDK를 공급한 뒤 현재 공급과 일치하는 앱 의존성을 재사용합니다. 설치나 갱신이 필요하면 앱 디렉터리에서 `npm install`을 실행합니다.
 
+npm 스크립트에 인자를 넘길 때는 PowerShell이 구분자를 npm에 전달하도록 `"--"`로 씁니다. `npm run build -- ...`처럼 따옴표를 생략하려면 Windows PowerShell에서 `Set-Alias npm npm.cmd`를 한 번 실행합니다. 이 별칭은 현재 터미널 세션에만 적용됩니다.
+
 ```powershell
-npm.cmd install
+npm install
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.128 --locked
-npm.cmd run build -- --app sample/urivf-demo-app --target web
-npm.cmd run build -- --app sample/urivf-demo-app --target windows
+npm run build "--" --app sample/urivf-demo-app --target web
+npm run build "--" --app sample/urivf-demo-app --target windows
 ```
 
 앱 디렉터리에서 필요한 개발 또는 실행 명령을 사용합니다.
 
 ```powershell
 Set-Location sample/urivf-demo-app
-npm.cmd run dev:web
-npm.cmd run dev -- --target windows
-npm.cmd run run:web -- --base /demo/
-npm.cmd run run -- --target windows
+npm run dev:web
+npm run dev "--" --target windows
+npm run run:web "--" --base /demo/
+npm run run "--" --target windows
 ```
 
 앱 TypeScript 위젯의 호환되는 `build()` 수정은 웹과 Tauri에서 현재 화면에 적용됩니다. CLI에서 문서나 호스트의 재시작 사유와 빌드 단계별 산출물 재사용 여부를 확인할 수 있습니다. [Urivf CLI 개발 안내](Urivf/sdk/tooling/cli/README.ko.md#앱-개발)
 
 ### 샘플 배포 헬퍼
 
-`npm run deploy`에서 Demo, Testbed, Testbed3, Cupertino2 중 하나를 골라 Web, Windows, Android, iOS에 배포할 수 있습니다. 아이폰 설치는 Xcode가 설치된 Mac에서 실행합니다. Windows PowerShell에서는 `npm.cmd run deploy`를 사용합니다. [배포 옵션과 준비 절차](helpers/deploy-helper/README.ko.md)
+`npm run deploy`에서 Demo, Testbed, Testbed3, Cupertino2 중 하나를 골라 Web, Windows, Android, iOS에 배포할 수 있습니다. 아이폰 설치는 Xcode가 설치된 Mac에서 실행합니다. [배포 옵션과 준비 절차](helpers/deploy-helper/README.ko.md)
 
 ### Android에서 Demo 실행
 

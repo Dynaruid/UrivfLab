@@ -12,15 +12,15 @@ npm run deploy -- --target ios --app Testbed3 --destination device
 
 Use `--destination simulator` to run in the iOS Simulator.
 
-Use `npm.cmd` for npm commands in Windows PowerShell.
+In PowerShell, quote the `"--"` separator to pass options to the deployment helper.
 
 ```powershell
-npm.cmd run deploy
-npm.cmd run deploy -- --list
-npm.cmd run deploy -- --target web --app Demo
-npm.cmd run deploy -- --target windows --app Testbed --no-launch
-npm.cmd run deploy -- --target web --app Testbed3
-npm.cmd run deploy -- --target android --destination emulator --list
+npm run deploy
+npm run deploy "--" --list
+npm run deploy "--" --target web --app Demo
+npm run deploy "--" --target windows --app Testbed --no-launch
+npm run deploy "--" --target web --app Testbed3
+npm run deploy "--" --target android --destination emulator --list
 ```
 
 From another directory, run `node <path-to-UrivfLab>/helpers/deploy-helper/deploy.mjs` with the same options. Use `--target` and `--app` to skip their menus. A single available mobile destination is selected automatically. For several destinations, use the menu or pass the ID from `--list` to `--device`. Use `q` or Ctrl+C to cancel, and `--dry-run` to print the commands and output location. Mobile dry runs read the destination list before printing the plan.

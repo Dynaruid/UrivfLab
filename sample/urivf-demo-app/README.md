@@ -11,33 +11,33 @@ Use **Settings → Render path** to switch between **Direct** and **Worker (auto
 Prepare Node.js 24.x and the pinned CanvasKit and Rust Wasm toolchains. Run from the Urivf root, then change to this app directory. [SDK setup](../../README.md#run-testbed-or-demo)
 
 ```powershell
-npm.cmd install
-npm.cmd run build:sdk
-npm.cmd run prepare:sample -- --app sample/urivf-demo-app
+npm install
+npm run build:sdk
+npm run prepare:sample "--" --app sample/urivf-demo-app
 Set-Location sample/urivf-demo-app
-npm.cmd install --workspaces=false
-npm.cmd run prepare:web
-npm.cmd run typecheck
-npm.cmd run dev:web
+npm install --workspaces=false
+npm run prepare:web
+npm run typecheck
+npm run dev:web
 ```
 
 ## Web and Tauri
 
-From the repository root, use `npm run deploy -- --app Demo` to build and run this sample. [Deployment helper](../../helpers/deploy-helper/README.md)
+From the repository root, use `npm run deploy "--" --app Demo` to build and run this sample. [Deployment helper](../../helpers/deploy-helper/README.md)
 
 Run the commands for the delivery target from the app root.
 
 ```powershell
-npm.cmd run build:web
-npm.cmd run run:web -- --base /demo/
+npm run build:web
+npm run run:web "--" --base /demo/
 ```
 
 The browser release is published under `.urivf/web/` with installation and offline support configured by `targets.web.pwa`.
 
 ```powershell
-npm.cmd run prepare:app -- --target windows
-npm.cmd run build -- --target windows
-npm.cmd run run -- --target windows
+npm run prepare:app "--" --target windows
+npm run build "--" --target windows
+npm run run "--" --target windows
 ```
 
 `dev` runs the app in a WebView connected to Vite. `build` creates its own frontend and generates the native host. Use the corresponding OS and toolchain for other platforms. The app owns `src/`, `backend/`, assets and `platform/`. [CLI commands](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
@@ -53,9 +53,9 @@ $env:NDK_HOME = Join-Path $env:ANDROID_HOME 'ndk\30.0.14904198'
 $env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
 adb devices -l
 rustup target add x86_64-linux-android
-npm.cmd run prepare:app -- --target android --architecture x64
-npm.cmd run build -- --target android --architecture x64
-npm.cmd run run -- --target android --device emulator-5554
+npm run prepare:app "--" --target android --architecture x64
+npm run build "--" --target android --architecture x64
+npm run run "--" --target android --device emulator-5554
 ```
 
 On an ARM64 phone use `rustup target add aarch64-linux-android`, change `x64` to `arm64` and pass the phone's serial from `adb devices -l`. USB uses the phone's USB debugging prompt. Wi-Fi pairing is available from Android Studio. [Android wireless debugging](https://developer.android.com/studio/run/device#wireless)

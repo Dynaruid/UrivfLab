@@ -44,7 +44,7 @@ const usage = `Usage: node cleanup-plan-all.mjs [options]
   --help, -h                   Show usage
 
 Project includes build caches and outputs, temporary directories, and node_modules.
-It also includes Tauri and Wasm Cargo caches for apps in this workspace.
+It also includes Tauri and Wasm Cargo caches and native Skia binaries for apps in this workspace.
 DeveloperCaches includes package manager and VS Code caches.`;
 
 function contains(directory, file) {
@@ -200,7 +200,15 @@ function collectProjectTargets(workspaces, includeDependencies, add, covered) {
         if (app || sample) {
           for (const output of ['web', 'tauri', 'wasm', 'vite', 'sdk', 'supply'])
             add(path.join(relative, output));
-          for (const output of ['frontend.d.ts', 'tsconfig.json'])
+          for (const output of [
+            'frontend.d.ts',
+            'tsconfig.json',
+            'frontend-web-inputs.json',
+            'frontend-native-inputs.json',
+            'frontend-tauri-inputs.json',
+            'sdk-archive-inputs.json',
+            'sdk-installation.json',
+          ])
             add(path.join(relative, output), 'file');
         } else if (!directory) {
           pending.push(relative);
@@ -229,25 +237,28 @@ function collectProjectTargets(workspaces, includeDependencies, add, covered) {
   return apps;
 }
 
-function collectProjectCargoCaches(apps, profileRoot, alternateProfile, add) {
+function platformCacheRoot(profileRoot, alternateProfile) {
   let root = path.join(profileRoot, '.cache');
   if (macOS) root = path.join(profileRoot, 'Library/Caches');
   else if (windows)
     root = alternateProfile ? path.join(profileRoot, 'AppData/Local') : process.env.LOCALAPPDATA;
   else if (!alternateProfile) root = process.env.XDG_CACHE_HOME ?? root;
-  if (!root || !path.isAbsolute(root)) return;
+  return root && path.isAbsolute(root) ? root : undefined;
+}
 
+function collectAppBuildCaches(apps, add) {
   // Match the CLI's cargoCache path without loading its installed dependencies.
   for (const app of apps) {
     const id = createHash('sha256')
       .update(windows ? app.toLowerCase() : app)
       .digest('hex')
       .slice(0, 32);
-    for (const kind of ['tauri', 'wasm']) add(root, path.join('Urivf', kind, id, 'target'));
+    for (const kind of ['tauri', 'wasm']) add(path.join('Urivf', kind, id, 'target'));
+    add(path.join('Urivf', 'tauri', id, 'skia-supply'));
   }
 }
 
-function collectDeveloperCaches(profileRoot, add) {
+function collectDeveloperCaches(profileRoot, cacheRoot, add) {
   const caches = [
     '.nuget/packages',
     '.local/share/NuGet/http-cache',
@@ -270,7 +281,8 @@ function collectDeveloperCaches(profileRoot, add) {
     ])
       caches.push(`Library/Application Support/Code/${name}`);
   }
-  for (const cache of caches) add(cache);
+  for (const cache of caches) add(profileRoot, cache);
+  if (windows && cacheRoot) add(cacheRoot, 'npm-cache/_cacache');
 
   for (const extensions of ['.vscode/extensions', '.vscode-server/extensions']) {
     const obsoleteFile = path.join(profileRoot, extensions, '.obsolete');
@@ -290,7 +302,7 @@ function collectDeveloperCaches(profileRoot, add) {
         (windows && /:|[. ]$/.test(name))
       )
         throw new Error(`Invalid obsolete extension directory name: ${name}`);
-      add(path.join(extensions, name));
+      add(profileRoot, path.join(extensions, name));
     }
   }
 }
@@ -335,20 +347,19 @@ function measureTargets(targets) {
   return allocated ? 'allocated' : 'logical';
 }
 
-function printPlan(targets, skipped, scope, includeDependencies) {
+function printPlan(targets, skipped, scope, includeDependencies, profileRoot) {
   const sizeKind = measureTargets(targets);
   console.log(`Workspace ${workspaceRoot}`);
   console.log(`Scope ${scope} (${includeDependencies ? 'including' : 'excluding'} node_modules)`);
   if (targets.length) console.log('Category'.padEnd(18) + 'GiB'.padStart(8) + '  Path');
   const sorted = [...targets].sort((a, b) => (b.bytes ?? -1) - (a.bytes ?? -1));
   for (const target of sorted) {
-    const relative = path.relative(target.root, target.file);
-    const displayPath =
-      target.category === 'Project'
-        ? target.root === workspaceRoot
-          ? relative
-          : target.file
-        : `~/${relative.split(path.sep).join('/')}`;
+    let displayPath = target.file;
+    if (target.category === 'Project' && target.root === workspaceRoot) {
+      displayPath = path.relative(workspaceRoot, target.file);
+    } else if (target.category === 'DeveloperCaches' && contains(profileRoot, target.file)) {
+      displayPath = `~/${path.relative(profileRoot, target.file).split(path.sep).join('/')}`;
+    }
     const gib = target.bytes === undefined ? '?' : (target.bytes / gibibyte).toFixed(3);
     console.log(`${target.category.padEnd(18)}${gib.padStart(8)}  ${displayPath}`);
   }
@@ -436,6 +447,7 @@ function main() {
 
   const includeDependencies =
     includeProject && values['include-dependencies'] && !values['exclude-dependencies'];
+  const cacheRoot = platformCacheRoot(profileRoot, alternateProfile !== undefined);
   if (includeProject) {
     const apps = collectProjectTargets(
       manifest.workspaces,
@@ -444,15 +456,14 @@ function main() {
       (relative) =>
         targets.some((target) => contains(target.file, path.join(workspaceRoot, relative))),
     );
-    collectProjectCargoCaches(apps, profileRoot, alternateProfile !== undefined, (root, relative) =>
-      addTarget('Project', root, relative),
-    );
+    if (cacheRoot)
+      collectAppBuildCaches(apps, (relative) => addTarget('Project', cacheRoot, relative));
   }
   if (includeDeveloper)
-    collectDeveloperCaches(profileRoot, (relative) =>
-      addTarget('DeveloperCaches', profileRoot, relative),
+    collectDeveloperCaches(profileRoot, cacheRoot, (root, relative) =>
+      addTarget('DeveloperCaches', root, relative),
     );
-  printPlan(targets, skipped, scope, includeDependencies);
+  printPlan(targets, skipped, scope, includeDependencies, profileRoot);
   if (!values.execute || values['dry-run'] || values['what-if']) {
     console.log('Preview only. For deletion, use --execute and omit --dry-run and --what-if.');
     return;

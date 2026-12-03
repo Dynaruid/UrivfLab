@@ -12,29 +12,31 @@ Use Node.js 24.3 or later in the 24.x range and npm 11. `npm install` installs t
 
 From the repository root in PowerShell, select the sample with `--app` and the platform with `--target`. The build supplies the SDK and reuses the app's installed dependencies when they match. It runs `npm install` in the app directory when an update is needed.
 
+When passing arguments to an npm script, write `"--"` so PowerShell passes the separator to npm. If you prefer to type `npm run build -- ...` with an unquoted separator, run `Set-Alias npm npm.cmd` once in that Windows PowerShell session.
+
 ```powershell
-npm.cmd install
+npm install
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.128 --locked
-npm.cmd run build -- --app sample/urivf-demo-app --target web
-npm.cmd run build -- --app sample/urivf-demo-app --target windows
+npm run build "--" --app sample/urivf-demo-app --target web
+npm run build "--" --app sample/urivf-demo-app --target windows
 ```
 
 The app root owns the development commands. Run the one for the target you want to open.
 
 ```powershell
 Set-Location sample/urivf-demo-app
-npm.cmd run dev:web
-npm.cmd run dev -- --target windows
-npm.cmd run run:web -- --base /demo/
-npm.cmd run run -- --target windows
+npm run dev:web
+npm run dev "--" --target windows
+npm run run:web "--" --base /demo/
+npm run run "--" --target windows
 ```
 
 Compatible `build()` edits in app-owned TypeScript widgets reload in the current Web or Tauri view. The CLI reports the reason for a document or host restart and records which build stages ran or reused verified output. [Urivf CLI development guide](Urivf/sdk/tooling/cli/README.md#develop-the-app)
 
 ### Sample deployment helper
 
-Run `npm run deploy` to choose Demo, Testbed, Testbed3, or Cupertino2 and deploy to Web, Windows, Android, or iOS. Use a Mac with Xcode to install on an iPhone. In Windows PowerShell, run `npm.cmd run deploy`. [Deployment options and prerequisites](helpers/deploy-helper/README.md)
+Run `npm run deploy` to choose Demo, Testbed, Testbed3, or Cupertino2 and deploy to Web, Windows, Android, or iOS. Use a Mac with Xcode to install on an iPhone. [Deployment options and prerequisites](helpers/deploy-helper/README.md)
 
 ### Run Demo on Android
 

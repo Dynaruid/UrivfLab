@@ -15,11 +15,11 @@ A Urivf sample based on `DorotiLab/samples/DorotiCupertinoApp2`. The six tabs sh
 Use the repository root after installing the [SDK prerequisites](../../README.md#run-testbed-or-demo).
 
 ```powershell
-npm.cmd run deploy -- --target web --app Cupertino2
-npm.cmd run deploy -- --target windows --app Cupertino2
+npm run deploy "--" --target web --app Cupertino2
+npm run deploy "--" --target windows --app Cupertino2
 ```
 
-After supplying and installing the app, run `npm.cmd run dev:web` from this folder for development. Use `npm.cmd run dev -- --target windows` for a Windows development window. [Platform commands](../../Urivf/sdk/tooling/cli/README.md)
+After supplying and installing the app, run `npm run dev:web` from this folder for development. Use `npm run dev "--" --target windows` for a Windows development window. [Platform commands](../../Urivf/sdk/tooling/cli/README.md)
 
 ## Licenses
 

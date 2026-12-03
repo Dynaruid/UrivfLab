@@ -15,11 +15,11 @@
 [SDK 준비 절차](../../README.ko.md#testbed와-demo-실행)를 마친 뒤 저장소 루트에서 실행합니다.
 
 ```powershell
-npm.cmd run deploy -- --target web --app Cupertino2
-npm.cmd run deploy -- --target windows --app Cupertino2
+npm run deploy "--" --target web --app Cupertino2
+npm run deploy "--" --target windows --app Cupertino2
 ```
 
-SDK 공급과 설치가 끝나면 이 폴더에서 `npm.cmd run dev:web`로 개발 서버를 실행할 수 있습니다. Windows 개발 창은 `npm.cmd run dev -- --target windows`로 실행합니다. [플랫폼별 명령](../../Urivf/sdk/tooling/cli/README.ko.md)
+SDK 공급과 설치가 끝나면 이 폴더에서 `npm run dev:web`로 개발 서버를 실행할 수 있습니다. Windows 개발 창은 `npm run dev "--" --target windows`로 실행합니다. [플랫폼별 명령](../../Urivf/sdk/tooling/cli/README.ko.md)
 
 ## 라이선스
 

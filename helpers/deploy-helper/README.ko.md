@@ -12,15 +12,15 @@ npm run deploy -- --target ios --app Testbed3 --destination device
 
 iOS 시뮬레이터에서 실행하려면 `--destination simulator`를 사용합니다.
 
-Windows PowerShell에서는 `npm.cmd`를 사용합니다.
+PowerShell에서는 배포 옵션이 헬퍼에 전달되도록 구분자를 `"--"`로 감쌉니다.
 
 ```powershell
-npm.cmd run deploy
-npm.cmd run deploy -- --list
-npm.cmd run deploy -- --target web --app Demo
-npm.cmd run deploy -- --target windows --app Testbed --no-launch
-npm.cmd run deploy -- --target web --app Testbed3
-npm.cmd run deploy -- --target android --destination emulator --list
+npm run deploy
+npm run deploy "--" --list
+npm run deploy "--" --target web --app Demo
+npm run deploy "--" --target windows --app Testbed --no-launch
+npm run deploy "--" --target web --app Testbed3
+npm run deploy "--" --target android --destination emulator --list
 ```
 
 다른 작업 폴더에서는 `node <UrivfLab 경로>/helpers/deploy-helper/deploy.mjs`에 같은 옵션을 넘깁니다. `--target`과 `--app`을 지정하면 해당 선택 메뉴를 건너뜁니다. 사용할 수 있는 모바일 기기가 하나면 자동으로 선택합니다. 여러 대가 연결됐으면 메뉴에서 선택하거나 `--list`에 나온 ID를 `--device`에 넘깁니다. `q` 또는 Ctrl+C로 취소할 수 있습니다. `--dry-run`은 명령과 산출물 경로를 출력하며, 모바일에서는 먼저 기기 목록을 조회합니다.

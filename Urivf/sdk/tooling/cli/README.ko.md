@@ -7,20 +7,20 @@
 고정된 CanvasKit과 Rust Wasm 도구를 준비한 뒤 Urivf 저장소에서 실행합니다.
 
 ```powershell
-npm.cmd install
-npm.cmd run build:sdk
-npm.cmd run pack:sdk -- C:/dev/urivf-packages
+npm install
+npm run build:sdk
+npm run pack:sdk "--" C:/dev/urivf-packages
 node Urivf/sdk/tooling/cli/src/main.mjs create C:/dev/MyApp --name MyApp --packages C:/dev/urivf-packages
 Set-Location C:/dev/MyApp
-npm.cmd install --workspaces=false
+npm install --workspaces=false
 npx.cmd --no-install urivf prepare --app . --target web
-npm.cmd run typecheck
+npm run typecheck
 npx.cmd --no-install urivf dev --app . --target web
 ```
 
 `create`는 기본적으로 두 디자인 패키지와 두 타깃을 설정합니다. `--designs none`, `--designs material`, `--designs cupertino`로 필요한 디자인을 고릅니다. `--target web --static --no-backend --designs none`는 SDK 기본 Wasm을 쓰는 일반 정적 웹을 구성합니다. `--target windows`는 설치 앱을 구성합니다. Linux와 macOS에서는 `npm`과 `npx`를 사용합니다.
 
-SDK를 갱신할 때는 앱 루트에서 `urivf supply --app . --packages C:/dev/urivf-packages`와 `npm.cmd install --workspaces=false`를 순서대로 실행합니다. 앱의 npm 잠금 파일과 `prepare`가 만드는 `backend/locks/{web,native}/Cargo.lock`을 버전 관리합니다. Cargo 의존성을 변경하면 영향을 받는 타깃마다 `prepare --update-lock`을 실행합니다. 빌드는 타깃의 잠금 파일을 복원해 Cargo에 `--locked`를 전달합니다.
+SDK를 갱신할 때는 앱 루트에서 `urivf supply --app . --packages C:/dev/urivf-packages`와 `npm install --workspaces=false`를 순서대로 실행합니다. 앱의 npm 잠금 파일과 `prepare`가 만드는 `backend/locks/{web,native}/Cargo.lock`을 버전 관리합니다. Cargo 의존성을 변경하면 영향을 받는 타깃마다 `prepare --update-lock`을 실행합니다. 빌드는 타깃의 잠금 파일을 복원해 Cargo에 `--locked`를 전달합니다.
 
 플랫폼 SDK의 npm 패키지는 `@urivf/platform-core`, `@urivf/platform-web`, `@urivf/platform-tauri`입니다. 새 CLI로 `supply`를 실행하면 앱이 선언한 타깃에 맞춰 이전 패키지를 교체합니다. 자체 Rust 명령이 있는 앱이나 기능 패키지는 `Cargo.toml`의 `urivf-backend-core` 의존성과 해당 경로를 `urivf-platform-core`로, Rust의 `urivf_backend_core` import를 `urivf_platform_core`로 갱신한 뒤 타깃 잠금 파일을 갱신합니다. Tauri 명령이나 권한을 직접 선언했다면 플러그인 ID로 `urivf-platform`을 사용합니다.
 

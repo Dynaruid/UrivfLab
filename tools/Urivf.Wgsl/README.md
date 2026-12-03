@@ -4,12 +4,12 @@ WGSL fragment 효과를 WebGL2용 GLSL ES 3.00으로 변환하는 빌드 도구�
 
 ## 실행
 
-저장소 루트에서 실행한다. 의존성을 처음 설치할 때 `npm.cmd ci`를 사용한다.
+저장소 루트에서 실행한다. 의존성을 처음 설치할 때 `npm ci`를 사용한다.
 
 ```powershell
-npm.cmd run wgsl -- validate tools/Urivf.Wgsl/examples/tint.wgsl tools/Urivf.Wgsl/examples/tint.effect.json
-npm.cmd run wgsl -- compile tools/Urivf.Wgsl/examples/tint.wgsl tools/Urivf.Wgsl/examples/tint.effect.json .tmp/tint-webgl2
-npm.cmd run typecheck --workspace @urivf/wgsl-tool
+npm run wgsl "--" validate tools/Urivf.Wgsl/examples/tint.wgsl tools/Urivf.Wgsl/examples/tint.effect.json
+npm run wgsl "--" compile tools/Urivf.Wgsl/examples/tint.wgsl tools/Urivf.Wgsl/examples/tint.effect.json .tmp/tint-webgl2
+npm run typecheck --workspace @urivf/wgsl-tool
 node tools/Urivf.Wgsl/check-webgl2.ts
 ```
 

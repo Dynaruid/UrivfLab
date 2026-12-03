@@ -31,23 +31,23 @@ The **WebView** tab opens in HTML mode with live document blur. It supports the 
 Run from the repository root. [SDK setup](../../README.md#run-testbed-or-demo)
 
 ```powershell
-npm.cmd run deploy -- --target web --app Testbed3
-npm.cmd run deploy -- --target windows --app Testbed3
+npm run deploy "--" --target web --app Testbed3
+npm run deploy "--" --target windows --app Testbed3
 ```
 
 Supply the SDK before running the development server from this app directory.
 
 ```powershell
-npm.cmd run build:sdk
-npm.cmd run prepare:sample -- --app sample/urivf-testbed-app-3
+npm run build:sdk
+npm run prepare:sample "--" --app sample/urivf-testbed-app-3
 Set-Location sample/urivf-testbed-app-3
-npm.cmd install --workspaces=false
-npm.cmd run prepare:web
-npm.cmd run typecheck
-npm.cmd run dev:web
+npm install --workspaces=false
+npm run prepare:web
+npm run typecheck
+npm run dev:web
 ```
 
-On Windows, run `npm.cmd run dev -- --target windows` in the same app directory for Tauri development. On a Linux build host with GTK 3 and WebKitGTK 4.1 development packages, run the following from the supplied app directory.
+On Windows, run `npm run dev "--" --target windows` in the same app directory for Tauri development. On a Linux build host with GTK 3 and WebKitGTK 4.1 development packages, run the following from the supplied app directory.
 
 ```sh
 npm run prepare:app -- --target linux

@@ -60,6 +60,6 @@ converter. Preserve source attribution and verify changed calendar, input or
 restoration behavior through the public picker. Build from the repository root:
 
 ```powershell
-npm.cmd run build --workspace @urivf/core
-npm.cmd run build --workspace @urivf/material
+npm run build --workspace @urivf/core
+npm run build --workspace @urivf/material
 ```
