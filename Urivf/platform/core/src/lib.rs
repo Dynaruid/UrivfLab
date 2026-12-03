@@ -54,6 +54,8 @@ pub struct Description {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windows_acrylic: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub macos_acrylic: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub windows_fallback_font: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_font_fallback: Option<&'static str>,
@@ -75,6 +77,7 @@ impl Identity {
             safe_area: false,
             window_title: false,
             windows_acrylic: None,
+            macos_acrylic: None,
             windows_fallback_font: None,
             system_font_fallback: None,
             title: None,

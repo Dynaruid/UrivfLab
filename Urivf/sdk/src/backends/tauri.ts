@@ -156,6 +156,7 @@ export async function openTauriBackend(
       )
     : undefined;
   const platformViews = os === 'iOS' || os === 'macOS' ? 'apple' : os;
+  const acrylic = backend.macosAcrylic ?? backend.windowsAcrylic;
   const fontFamily = backend.windowsFallbackFont ?? undefined;
   const fontCommand = fontFamily
     ? 'read_windows_fallback_font'
@@ -211,9 +212,7 @@ export async function openTauriBackend(
           },
         }
       : {}),
-    ...(typeof backend.windowsAcrylic === 'boolean'
-      ? { windowAcrylic: createWindowAcrylic(backend.windowsAcrylic) }
-      : {}),
+    ...(typeof acrylic === 'boolean' ? { windowAcrylic: createWindowAcrylic(acrylic) } : {}),
     ...(fontCommand
       ? {
           async readFallbackFont(owner: Window) {

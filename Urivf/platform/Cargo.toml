@@ -64,7 +64,7 @@ block2 = "=0.6.2"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
   "std", "NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession",
   "NSEvent", "NSImage", "NSPasteboard", "NSPasteboardItem", "NSResponder",
-  "NSView", "NSWindow", "block2",
+  "NSUserInterfaceItemIdentification", "NSView", "NSVisualEffectView", "NSWindow", "block2",
 ] }
 
 [target.'cfg(target_os = "ios")'.dependencies]

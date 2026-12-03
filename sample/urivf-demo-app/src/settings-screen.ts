@@ -109,7 +109,7 @@ export function settingsScreen(
       acrylicControls.push(
         new Semantics({
           liveRegion: true,
-          child: new Text('Windows could not change the backdrop.'),
+          child: new Text('Could not change the window backdrop.'),
         }),
       );
   }

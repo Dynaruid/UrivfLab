@@ -122,6 +122,7 @@ function windowFeatures(value, base, platform, androidIsolation) {
         safeArea = false,
         windowTitle = true,
         windowsAcrylic = false,
+        macosAcrylic = false,
         windowsFallbackFont,
         systemFontFallback,
         windowsRetainedViewport = false,
@@ -132,7 +133,8 @@ function windowFeatures(value, base, platform, androidIsolation) {
         commands,
         ...window
       }) => {
-        const acrylic = platform === 'windows' && windowsAcrylic;
+        const acrylic =
+          (platform === 'windows' && windowsAcrylic) || (platform === 'macos' && macosAcrylic);
         const nativeMenu = desktop && (platform !== 'windows' || windowsMenu) ? menu : [];
         return {
           window: {
@@ -166,7 +168,7 @@ function windowFeatures(value, base, platform, androidIsolation) {
           deviceServices,
           safeArea: safeArea || (platform === 'android' && androidPlatformViews),
           windowTitle,
-          windowsAcrylic: acrylic,
+          windowAcrylic: acrylic,
           windowsFallbackFont: platform === 'windows' ? windowsFallbackFont : undefined,
           systemFontFallback: platform !== 'windows' && systemFontFallback === 'ko',
           windowsRetainedViewport,
@@ -309,7 +311,7 @@ function nativeSource(project, features, frontendBuildId, plugins, platform, and
         deviceServices,
         safeArea,
         windowTitle,
-        windowsAcrylic,
+        windowAcrylic,
         windowsFallbackFont,
         systemFontFallback,
         commands,
@@ -335,7 +337,7 @@ function nativeSource(project, features, frontendBuildId, plugins, platform, and
         device_services: &${JSON.stringify(desktopWindow ? [...deviceServices, 'desktopWindows'] : deviceServices)},
         safe_area: ${safeArea},
         window_title: ${windowTitle},
-        windows_acrylic: ${windowsAcrylic},
+        window_acrylic: ${windowAcrylic},
         windows_fallback_font: ${optional(JSON.stringify(windowsFallbackFont))},
         system_font_fallback: ${systemFontFallback},
         commands: ${commands ? 'Some(&' + JSON.stringify(commands) + ')' : 'None'},
@@ -640,7 +642,7 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
     deviceServices: windowDevices,
     safeArea,
     windowTitle,
-    windowsAcrylic,
+    windowAcrylic,
     windowsFallbackFont,
     systemFontFallback,
     windowsPlatformViews,
@@ -677,7 +679,12 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
     if (haptics) capability('haptics', hapticsPermissions, ['android', 'iOS']);
     if (androidBack) capability('android-back', backPermissions, ['android']);
     if (systemChrome) capability('system-chrome', [plugin + 'system-chrome'], ['android', 'iOS']);
-    if (windowsAcrylic) capability('window-acrylic', [plugin + 'set-window-acrylic'], ['windows']);
+    if (windowAcrylic)
+      capability(
+        'window-acrylic',
+        [plugin + 'set-window-acrylic'],
+        [platform === 'macos' ? 'macOS' : 'windows'],
+      );
     if (windowsFallbackFont)
       capability('system-font', [plugin + 'read-windows-fallback-font'], ['windows']);
     if (systemFontFallback)

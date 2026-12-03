@@ -6,6 +6,8 @@
 
 `getFrontendHost()`는 타깃, OS, 백엔드 식별값과 창 기능을 돌려줍니다. `@urivf/sdk/frontend/dom/environment`의 `invokeAppBackend('app.example', 10)`으로 앱 Rust 라이브러리에서 등록한 명령을 호출할 수 있습니다. CanvasKit 렌더링과 프레임 스케줄링은 DOM에서 처리합니다.
 
+`urivf.targets.native.windows`의 해당 창에 `macosAcrylic: true` 또는 `windowsAcrylic: true`를 지정하면 창 배경에 아크릴 효과를 사용할 수 있습니다. 처음에는 꺼져 있습니다. 지원되는 창에서 같은 모듈의 `await windowAcrylicFor()?.setEnabled(true)`를 호출한 뒤 페이지와 캔버스 배경을 투명하게 하면 창 뒤의 흐림 효과가 보입니다. [Demo 구현](../../sample/urivf-demo-app/src/app-surface.tsx)
+
 위젯에서는 `Clipboard`와 `HapticFeedback`을 사용합니다. 웹과 PWA에서 앱 백엔드 Wasm은 클립보드·권한 변경·진동을 캔버스가 속한 창에 연결합니다. 데스크톱 브라우저의 편집 메뉴는 읽기 권한을 확인한 경우에만 텍스트를 미리 읽습니다. Tauri의 Android·iOS 창은 햅틱 플러그인을 선택적으로 사용하고, Android 창은 시스템 뒤로 가기를 현재 내비게이터에 연결할 수 있습니다. 창 설정과 대체 동작은 CLI 가이드를 참고하세요.
 
 위젯에서는 `@urivf/sdk/devices`의 `deviceServicesFor(context.services)`로 뷰의 서비스에 접근합니다. 앱의 `startup`에서는 받은 컨텍스트를 그대로 넘깁니다. 서비스는 `devices?.location`처럼 확인합니다. 사용자 동작에서 `current()`로 위치를 읽거나 `watch()`로 구독하고 위젯에서 관찰이 끝나면 구독의 `dispose()`를 호출합니다.

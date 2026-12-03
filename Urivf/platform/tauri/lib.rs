@@ -29,6 +29,9 @@ mod system_chrome;
 mod system_chrome_ios;
 #[cfg(any(target_os = "android", target_os = "linux", target_vendor = "apple"))]
 mod system_fonts;
+#[cfg(target_os = "macos")]
+#[path = "../macos/acrylic.rs"]
+mod window_acrylic;
 #[cfg(windows)]
 #[path = "../windows/acrylic.rs"]
 mod window_acrylic;
@@ -50,7 +53,7 @@ pub struct WindowFeatures {
     pub device_services: &'static [&'static str],
     pub safe_area: bool,
     pub window_title: bool,
-    pub windows_acrylic: bool,
+    pub window_acrylic: bool,
     pub windows_fallback_font: Option<&'static str>,
     pub system_font_fallback: bool,
     pub commands: Option<&'static [&'static str]>,
@@ -161,8 +164,12 @@ async fn describe<R: Runtime>(
     description.safe_area = cfg!(target_os = "android") && features.safe_area;
     description.window_title = features.window_title;
     #[cfg(windows)]
-    if features.windows_acrylic && webview.window().label() == webview.label() {
+    if features.window_acrylic && webview.window().label() == webview.label() {
         description.windows_acrylic = window_acrylic::enabled(&webview.window());
+    }
+    #[cfg(target_os = "macos")]
+    if features.window_acrylic && webview.window().label() == webview.label() {
+        description.macos_acrylic = window_acrylic::configure(webview.window(), None).await.ok();
     }
     #[cfg(windows)]
     {
@@ -241,7 +248,7 @@ async fn set_window_acrylic<R: Runtime>(
 ) -> Result<(), BackendError> {
     let features = allowed(&backend, &webview)?;
     let window = webview.window();
-    if !features.windows_acrylic || window.label() != webview.label() {
+    if !features.window_acrylic || window.label() != webview.label() {
         return Err(BackendError::new(
             "permission-denied",
             "Desktop Acrylic is disabled for this window",
@@ -249,12 +256,16 @@ async fn set_window_acrylic<R: Runtime>(
     }
     #[cfg(windows)]
     return window_acrylic::set_enabled(&window, enabled);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return window_acrylic::configure(window, Some(enabled))
+        .await
+        .map(|_| ());
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = enabled;
         Err(BackendError::new(
             "unsupported",
-            "Desktop Acrylic requires Windows 11",
+            "Window Acrylic requires macOS or a supported Windows 11 window",
         ))
     }
 }

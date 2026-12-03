@@ -31,6 +31,7 @@ export interface BackendDescription extends BackendIdentity {
   readonly safeArea: boolean;
   readonly windowTitle: boolean;
   readonly windowsAcrylic?: boolean | null;
+  readonly macosAcrylic?: boolean | null;
   readonly windowsFallbackFont?: string | null;
   readonly systemFontFallback?: string | null;
   readonly title: string | null;
@@ -106,6 +107,10 @@ export function validateBackend(expected: BackendIdentity, actual: BackendDescri
       (typeof actual.windowsAcrylic !== 'boolean' ||
         actual.kind !== 'native' ||
         actual.os !== 'windows')) ||
+    (actual.macosAcrylic != null &&
+      (typeof actual.macosAcrylic !== 'boolean' ||
+        actual.kind !== 'native' ||
+        actual.os !== 'macos')) ||
     (actual.windowsFallbackFont != null &&
       (typeof actual.windowsFallbackFont !== 'string' ||
         !actual.windowsFallbackFont ||

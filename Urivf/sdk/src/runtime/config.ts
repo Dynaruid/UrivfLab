@@ -73,6 +73,8 @@ export interface TauriWindowConfig {
   readonly windowTitle?: boolean;
   /** Allow this window to use Desktop Acrylic on Windows 11. */
   readonly windowsAcrylic?: boolean;
+  /** Allow this window to toggle the macOS translucent background material. */
+  readonly macosAcrylic?: boolean;
   /** Installed DirectWrite family to use when the app fonts lack a glyph. */
   readonly windowsFallbackFont?: string;
   /** Use the host's Korean fallback face on Android, Linux, iOS and macOS. */
@@ -565,6 +567,7 @@ function defineTauri(tauri: UrivfTargetConfig): UrivfTargetConfig {
             'safeArea',
             'windowTitle',
             'windowsAcrylic',
+            'macosAcrylic',
             'windowsFallbackFont',
             'systemFontFallback',
             'windowsRetainedViewport',
@@ -590,6 +593,7 @@ function defineTauri(tauri: UrivfTargetConfig): UrivfTargetConfig {
         window.windowTitle,
         window.windowsMenu,
         window.windowsAcrylic,
+        window.macosAcrylic,
         window.windowsRetainedViewport,
         window.haptics,
         window.androidBack,

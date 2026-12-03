@@ -10,7 +10,7 @@ The Web and Tauri hosts send isolation headers on documents and workers. Android
 
 **CanvasKit memory (app)** shows the heap used by the running engine. It reads `shared` for shared Wasm memory or `compatible` for private Wasm memory. Both work with `direct`.
 
-Texture displays live frames on a canvas. Camera and WebCodecs depend on host support and permissions. Supported Windows 11 Tauri windows can toggle Acrylic.
+Texture displays live frames on a canvas. Camera and WebCodecs depend on host support and permissions. On macOS and supported Windows 11 Tauri windows, **Acrylic window** toggles the blur behind the window.
 
 ## Platform views
 

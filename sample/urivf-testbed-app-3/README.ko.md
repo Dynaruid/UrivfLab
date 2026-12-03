@@ -10,7 +10,7 @@
 
 **CanvasKit memory (app)**는 실행 중인 엔진의 힙을 표시합니다. 공유 Wasm 메모리를 사용하면 `shared`, 전용 Wasm 메모리를 사용하면 `compatible`이며, 두 경우 모두 `direct`로 그릴 수 있습니다.
 
-Texture는 Canvas에 실시간 프레임을 표시합니다. 카메라와 WebCodecs는 호스트에서 지원하고 필요한 권한을 허용할 때 사용할 수 있습니다. 지원되는 Windows 11 Tauri 창에서는 Acrylic을 전환할 수 있습니다.
+Texture는 Canvas에 실시간 프레임을 표시합니다. 카메라와 WebCodecs는 호스트에서 지원하고 필요한 권한을 허용할 때 사용할 수 있습니다. macOS와 지원되는 Windows 11 Tauri 창에서는 **Acrylic window**로 창 뒤의 흐림 효과를 켜고 끌 수 있습니다.
 
 ## Platform views
 

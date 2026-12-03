@@ -90,7 +90,7 @@ export function webViewScrollEdgeEffectsFor(
   return backends.get(view)?.scrollEdgeEffects;
 }
 
-/** Desktop Acrylic for the current opted-in Windows Tauri window, when supported by DWM. */
+/** Native backdrop for the current opted-in macOS or supported Windows 11 Tauri window. */
 export function windowAcrylicFor(view: Window = window): WindowAcrylic | undefined {
   return backends.get(view)?.windowAcrylic;
 }
