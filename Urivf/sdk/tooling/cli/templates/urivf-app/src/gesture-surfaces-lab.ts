@@ -186,7 +186,7 @@ class GestureSurfacesLabState extends State<GestureSurfacesLab> {
       const feedback = this.box('Parcel', 100, 55, 0xff287d65);
       source =
         this.mode === 'Long press'
-          ? new LongPressDraggable(source, feedback, { ...options, hapticFeedbackOnStart: false })
+          ? new LongPressDraggable(source, feedback, options)
           : new Draggable(source, feedback, options);
     }
     const target = new DragTarget<string>({

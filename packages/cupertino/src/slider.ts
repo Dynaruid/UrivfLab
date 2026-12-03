@@ -14,7 +14,7 @@ import { Rect } from '@urivf/core/ui/rect';
 import { RRect } from '@urivf/core/ui/rrect';
 import { Offset } from '@urivf/core/ui/offset';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
-import { HapticFeedback } from '@urivf/core/services/haptic-feedback';
+import { requestHapticFeedback } from '@urivf/core/framework/widgets/feedback';
 import { MouseCursor, SystemMouseCursors } from '@urivf/core/services/mouse-cursor';
 import { invariant } from '@urivf/core/foundation/errors';
 import { CupertinoThumbPainter } from './thumb-painter.ts';
@@ -148,14 +148,14 @@ class CupertinoSliderState extends State<CupertinoSlider> {
       ...(o.id === undefined ? {} : { id: o.id }),
       onChanged: o.onChanged
         ? (value, isFast) => {
-            if (value === widget.min || value === widget.max) {
-              const messenger = context.services.binaryMessenger;
-              if (messenger && FoundationPlatform.defaultTargetPlatform === 'iOS') {
-                const future = isFast
-                  ? HapticFeedback.mediumImpact(messenger)
-                  : HapticFeedback.selectionClick(messenger);
-                void future.catch((error) => context.services.reportError?.(error));
-              }
+            if (
+              (value === widget.min || value === widget.max) &&
+              FoundationPlatform.defaultTargetPlatform === 'iOS'
+            ) {
+              const { reportError } = context.services;
+              void requestHapticFeedback(context, isFast ? 'mediumImpact' : 'selectionClick').catch(
+                (error) => reportError?.(error),
+              );
             }
             this.widget.options.onChanged?.(value);
           }

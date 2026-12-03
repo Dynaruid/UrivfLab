@@ -25,7 +25,7 @@ import type {
 } from '@urivf/core/framework/widgets/framework';
 import { LayoutBuilder } from '@urivf/core/framework/widgets/layout-builder';
 import { Opacity } from '@urivf/core/framework/widgets/opacity';
-import { HapticFeedback } from '@urivf/core/services/haptic-feedback';
+import { requestHapticFeedback } from '@urivf/core/framework/widgets/feedback';
 import { CupertinoActivityIndicator } from './activity-indicator.ts';
 
 export enum RefreshIndicatorMode {
@@ -147,9 +147,11 @@ class CupertinoRefreshState extends State<CupertinoSliverRefreshControl> {
 
   private async runRefresh(callback: RefreshCallback): Promise<void> {
     const { owner } = this.context as Element;
-    const messenger = this.context.services.binaryMessenger;
+    const { reportError } = this.context.services;
     try {
-      if (messenger) void HapticFeedback.mediumImpact(messenger).catch(() => {});
+      void requestHapticFeedback(this.context, 'mediumImpact').catch((error) =>
+        reportError?.(error),
+      );
       await callback();
     } catch (exception) {
       owner.reportError(new FlutterErrorDetails({ exception, library: 'Cupertino refresh' }));

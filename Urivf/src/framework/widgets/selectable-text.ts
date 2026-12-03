@@ -49,6 +49,7 @@ import {
   magnifierViewportBounds,
 } from './magnifier.ts';
 import type { TextSelectionControls } from './text-selection.ts';
+import { feedbackForSelectionHold } from './text-selection.ts';
 import { GlobalKey } from './global-key.ts';
 import { Overlay } from './overlay.ts';
 import { isCurrentRoute } from './navigation.ts';
@@ -440,10 +441,13 @@ export class SelectableTextState extends State<SelectableText> {
   private beginHold(global: Offset): void {
     const render = this.render;
     if (!render) return;
+    const wasFocused = this.focus.hasFocus;
     this.closeSelectionUI();
     this.focus.requestFocus();
     this.selectWord(render, render.globalToLocal(global));
-    if (!this.mounted || this.render !== render || !this.ensureOverlay(render)) return;
+    if (!this.mounted || this.render !== render) return;
+    feedbackForSelectionHold(this.context, wasFocused);
+    if (!this.ensureOverlay(render)) return;
     const initial = this.controller.selection;
     this.drag = { global, initial, opposite: initial.anchor, grip: Offset.zero };
     this.refreshOverlayGeometry();

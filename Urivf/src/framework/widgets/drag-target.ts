@@ -13,6 +13,7 @@ import { ExcludeSemantics } from './semantics.ts';
 import { Overlay, OverlayEntry } from './overlay.ts';
 import type { OverlayState } from './overlay.ts';
 import { MediaQuery } from './app-data.ts';
+import { requestHapticFeedback } from './feedback.ts';
 import { RenderBox } from '../rendering/object.ts';
 import { RenderMetaData } from '../rendering/meta-data.ts';
 import { HitTestBehavior } from '../rendering/pointer-listener.ts';
@@ -225,11 +226,10 @@ export class LongPressDraggable<T = unknown> extends Draggable<T> {
     recognizer.onStart = (position) => {
       const result = onStart(position);
       if (result !== null && this.hapticFeedbackOnStart && context.mounted) {
-        const channel = context.services.platformServices?.channels.platform;
-        if (channel)
-          void channel
-            .invokeMethod('HapticFeedback.vibrate', 'HapticFeedbackType.selectionClick')
-            .catch((error) => context.services.reportError?.(error));
+        const { reportError } = context.services;
+        void requestHapticFeedback(context, 'selectionClick').catch((error) =>
+          reportError?.(error),
+        );
       }
       return result;
     };

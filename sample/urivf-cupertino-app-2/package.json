@@ -16,8 +16,8 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-6960cd90ab4f49d78faa40ed58ef38985a288160bfc137ba6e3bbc3710154227.tgz",
-    "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0-43a273454a8c11e0bcf1284537a735c67a8d006d23c3323c03fc3e941a450f10.tgz",
+    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-106fb0219a478833a1e38dbf3780bb77d12371084de13a5bcd3c8ae7ec202565.tgz",
+    "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0-d0db8575030ddd700c514b7788ea65bfc4c5283b351d6d4ab35e61251f7a1357.tgz",
     "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-4ac220f0fb79864f11ef7eb762defc5e9a7ea041e0fe0c90ec1400827eb1597b.tgz",
     "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-6fdd2a2e9d0e4a027766552d5184f7176085e3dc4f8d00d6cfee8aa4917bcba9.tgz",
     "@tauri-apps/api": "2.12.5",
@@ -25,10 +25,10 @@
     "react-dom": "19.2.0",
     "@urivf/platform-core": "file:.urivf/supply/urivf-platform-core-0.1.0-42601502c2dc67bb2cf4391457113c00e4556fcc23d03e47320a37f51110d689.tgz",
     "@urivf/platform-web": "file:.urivf/supply/urivf-platform-web-0.1.0-901273f07f7a193afbfe91516a4921712babf45ebac61261f5395ab47a15b96e.tgz",
-    "@urivf/platform-tauri": "file:.urivf/supply/urivf-platform-tauri-0.1.0-134faa95c748ce043b5d3fc93269fce27df3b5d43d2189b77d82728af6bc04a7.tgz"
+    "@urivf/platform-tauri": "file:.urivf/supply/urivf-platform-tauri-0.1.0-f9af35f2b9c4021682c895e06c6eeb74981a003cc2a655d1e3eba7d14a2f8448.tgz"
   },
   "devDependencies": {
-    "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0-2afac7879b2fc8f11e117888fdd0f5ee4d6d6a3e8050185e178b3f37ef5a202d.tgz",
+    "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0-20cc082eb0fdb4a8ca9ea3117e3e350222adf9805b2c085fa18cddb2b455317a.tgz",
     "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0-91e5f8cebb84a0d700f6164749b2eed745c6578b4bbcc571af6b772b77ff2534.tgz",
     "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0-b791ede0a67037e4375592f75576121f838d3f4f64ea8bd7c822ddf767f133e4.tgz",
     "@tauri-apps/cli": "2.12.6",
@@ -111,6 +111,7 @@
       "web": {},
       "native": {
         "identifier": "dev.urivf.cupertinoapp2",
+        "androidWebViewHaptics": false,
         "productName": "Urivf Cupertino App 2",
         "webFontOrigins": [
           "https://cdn.jsdelivr.net"
@@ -118,6 +119,7 @@
         "windows": [
           {
             "label": "main",
+            "haptics": true,
             "title": "Urivf Cupertino App 2",
             "width": 720,
             "height": 840,

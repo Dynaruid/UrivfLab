@@ -47,6 +47,7 @@ import { IgnorePointer } from '@urivf/core/framework/widgets/pointer-blocking';
 import { Semantics } from '@urivf/core/framework/widgets/semantics';
 import { HitTestBehavior } from '@urivf/core/framework/rendering/pointer-listener';
 import { HapticFeedback } from '@urivf/core/services/haptic-feedback';
+import { feedbackMessenger } from '@urivf/core/framework/widgets/feedback';
 import { SystemSound, SystemSoundType } from '@urivf/core/services/system-sound';
 import { Radius } from '@urivf/core/ui/radius';
 import { CupertinoColors } from './colors.ts';
@@ -166,7 +167,8 @@ class PickerState extends State<CupertinoPicker> {
   }
 
   private readonly handleScroll = (): void => {
-    const { binaryMessenger: messenger, reportError } = this.context.services;
+    const messenger = feedbackMessenger(this.context);
+    const { reportError } = this.context.services;
     if (!messenger || FoundationPlatform.defaultTargetPlatform !== 'iOS' || this.tap !== null)
       return;
     const controller = this.controller;

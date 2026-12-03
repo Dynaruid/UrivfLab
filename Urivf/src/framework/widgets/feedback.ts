@@ -9,6 +9,20 @@ import type { GestureTapCallback } from '../gestures/tap.ts';
 import type { GestureLongPressCallback } from '../gestures/long-press.ts';
 import type { BuildContext } from './framework.ts';
 
+export function feedbackMessenger(context: BuildContext) {
+  const services = context.services;
+  return services.binaryMessenger ?? services.platformServices?.defaultBinaryMessenger;
+}
+
+/** Route widget feedback through the messenger belonging to its View. */
+export function requestHapticFeedback(
+  context: BuildContext,
+  effect: Exclude<keyof typeof HapticFeedback, 'prototype'>,
+): Promise<void> {
+  const messenger = feedbackMessenger(context);
+  return messenger ? HapticFeedback[effect](messenger) : Promise.resolve();
+}
+
 export class Feedback {
   private constructor() {}
   static async forTap(context: BuildContext): Promise<void> {
@@ -16,11 +30,7 @@ export class Feedback {
     switch (FoundationPlatform.defaultTargetPlatform) {
       case 'android':
       case 'fuchsia':
-        return SystemSound.play(
-          'click',
-          context.services.binaryMessenger ??
-            context.services.platformServices?.defaultBinaryMessenger,
-        );
+        return SystemSound.play('click', feedbackMessenger(context));
       case 'iOS':
       case 'linux':
       case 'macOS':
@@ -40,8 +50,7 @@ export class Feedback {
   }
   static forLongPress(context: BuildContext): Promise<void> {
     context.findRenderObject()!.sendSemanticsEvent(new LongPressSemanticsEvent());
-    const messenger =
-      context.services.binaryMessenger ?? context.services.platformServices?.defaultBinaryMessenger;
+    const messenger = feedbackMessenger(context);
     switch (FoundationPlatform.defaultTargetPlatform) {
       case 'android':
       case 'fuchsia':

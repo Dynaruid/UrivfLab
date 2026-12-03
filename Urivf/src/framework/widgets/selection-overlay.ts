@@ -3,6 +3,7 @@
 // Reviewed SelectionOverlay and its two private widgets from widgets/text_selection.dart.
 import { FoundationBuildMode } from '../../foundation/constants.ts';
 import { FoundationPlatform } from '../../foundation/platform.ts';
+import { requestHapticFeedback } from './feedback.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { FlutterError } from '../../foundation/flutter-error.ts';
 import { FlutterErrorDetails } from '../../foundation/assertions.ts';
@@ -323,11 +324,7 @@ export class SelectionOverlay {
         (this.startDrag || this.endDrag) &&
         FoundationPlatform.defaultTargetPlatform === 'android'
       ) {
-        const channel = this.context.services.platformServices?.channels.platform;
-        if (channel)
-          this.observe(
-            channel.invokeMethod('HapticFeedback.vibrate', 'HapticFeedbackType.selectionClick'),
-          );
+        this.observe(requestHapticFeedback(this.context, 'selectionClick'));
       }
     }
     this.endpoints = value;

@@ -2,6 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/cupertino/dialog.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
+import { requestHapticFeedback } from '@urivf/core/framework/widgets/feedback';
 import { GestureDisposition } from '@urivf/core/framework/gestures/arena';
 import type { GestureBinding } from '@urivf/core/framework/gestures/binding';
 import {
@@ -78,12 +79,8 @@ export function dialogSlideRegion(
 export function dialogSelectionClick(context: BuildContext): void {
   const platform = FoundationPlatform.defaultTargetPlatform;
   if (platform !== 'iOS' && platform !== 'android') return;
-  const services = context.services;
-  const channel = services.platformServices?.channels.platform;
-  if (channel)
-    void channel
-      .invokeMethod('HapticFeedback.vibrate', 'HapticFeedbackType.selectionClick')
-      .catch((error: unknown) => services.reportError?.(error));
+  const { reportError } = context.services;
+  void requestHapticFeedback(context, 'selectionClick').catch((error) => reportError?.(error));
 }
 
 export class DialogActionBackground extends StatefulWidget {

@@ -68,7 +68,7 @@ import { ScrollController } from '@urivf/core/framework/widgets/scroll-controlle
 import { SingleBoxScrollView } from '@urivf/core/framework/widgets/scroll-view';
 import { ExcludeSemantics, Semantics } from '@urivf/core/framework/widgets/semantics';
 import { SingleTickerProviderStateMixin } from '@urivf/core/framework/widgets/ticker-provider';
-import { HapticFeedback } from '@urivf/core/services/haptic-feedback';
+import { requestHapticFeedback } from '@urivf/core/framework/widgets/feedback';
 import { SystemMouseCursors } from '@urivf/core/services/mouse-cursor';
 import { Color } from '@urivf/core/ui/color';
 import type { Size } from '@urivf/core/ui/geometry';
@@ -216,11 +216,9 @@ class CupertinoContextMenuState extends SingleTickerProviderStateMixin<Cupertino
     }
     this.accepted = true;
     if (this.widget.enableHapticFeedback) {
-      const messenger =
-        this.context.services.binaryMessenger ??
-        this.context.services.platformServices?.defaultBinaryMessenger;
-      void HapticFeedback.heavyImpact(messenger).catch((error) =>
-        this.context.services.reportError?.(error),
+      const { reportError } = this.context.services;
+      void requestHapticFeedback(this.context, 'heavyImpact').catch((error) =>
+        reportError?.(error),
       );
     }
     this.tap?.acceptHold();

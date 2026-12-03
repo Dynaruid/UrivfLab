@@ -6,7 +6,11 @@ import { AutofillGroup } from './autofill.ts';
 import { SizedBox } from './basic.ts';
 import type { AutofillGroupState } from './autofill.ts';
 import type { Disposable } from '../../foundation/disposable.ts';
-import { getEditableButtonItems, ClipboardStatus } from './text-selection.ts';
+import {
+  getEditableButtonItems,
+  ClipboardStatus,
+  feedbackForSelectionHold,
+} from './text-selection.ts';
 import type { TextSelectionControls } from './text-selection.ts';
 import { ChangeNotifier } from '../../foundation/notifier.ts';
 import type { Listenable } from '../../foundation/notifier.ts';
@@ -2391,12 +2395,15 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     if (!render?.hasSize || render.needsLayout) return;
     const local = this.dragPosition(render, global);
     if (!local) return;
+    const focusedReadOnly =
+      this.focus?.hasFocus === true && this.boundConfiguration.readOnly === true;
     this.startSelectionDrag('hold', global);
     if (!this.selectAt(local, false, true)) {
       this.stopSelectionDrag();
       return;
     }
     this.heldSelection = this.selection();
+    feedbackForSelectionHold(this.context, focusedReadOnly);
     this.overlayRequested = true;
     this.queueSelectionOverlay();
     this.updateSelectionScroll();

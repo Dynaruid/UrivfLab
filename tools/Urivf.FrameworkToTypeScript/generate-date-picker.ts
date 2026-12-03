@@ -1146,6 +1146,14 @@ recipe.adapters[
   'package:flutter/src/widgets/media_query.dart::MediaQuery.maybeSupportsAnnounceOf:METHOD'
 ] = { target: 'dateMaybeSupportsAnnounceOf', kind: 'call' };
 recipe.imports.dateMaybeSupportsAnnounceOf = './internal/date/source-host.ts';
+recipe.adapters[
+  'package:flutter/src/services/haptic_feedback.dart::HapticFeedback.vibrate:METHOD'
+] = {
+  target: 'datePickerVibrate',
+  kind: 'call',
+  receiver: 'owner',
+};
+recipe.imports.datePickerVibrate = './internal/date/source-host.ts';
 recipe.adapters['dart:core::String.isEmpty:GETTER'] = {
   target: 'dateStringIsEmpty',
   kind: 'call',

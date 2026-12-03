@@ -2,6 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Reviewed control declarations from the pinned widgets/text_selection.dart.
 import { FoundationPlatform } from '../../foundation/platform.ts';
+import { Feedback, feedbackMessenger } from './feedback.ts';
 import { ContextMenuButtonItem, ContextMenuButtonType } from './context-menu-button-item.ts';
 import { SizedBox } from './basic.ts';
 import type { Widget, BuildContext } from './framework.ts';
@@ -38,6 +39,16 @@ export class ClipboardStatus {
     return 'ClipboardStatus.' + this.name;
   }
 }
+
+/** Apple text selection gives long-press feedback in an already focused, read-only field. */
+export function feedbackForSelectionHold(context: BuildContext, focusedReadOnly: boolean): void {
+  const platform = FoundationPlatform.defaultTargetPlatform;
+  if ((platform === 'iOS' || platform === 'macOS') && !focusedReadOnly) return;
+  const { reportError } = context.services;
+  if (feedbackMessenger(context))
+    void Feedback.forLongPress(context).catch((error) => reportError?.(error));
+}
+
 export interface EditableContextMenuOptions {
   readonly clipboardStatus: ClipboardStatus | null;
   readonly onCopy: (() => void) | null;

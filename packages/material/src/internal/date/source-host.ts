@@ -2,6 +2,7 @@
 // Constructor/collection ABI between generated Flutter bodies and Urivf owners.
 import { InheritedWidget, Widget } from '@urivf/core/framework/widgets/framework';
 import type { BuildContext, WidgetOptions } from '@urivf/core/framework/widgets/framework';
+import { requestHapticFeedback } from '@urivf/core/framework/widgets/feedback';
 import {
   Align,
   Center,
@@ -578,6 +579,11 @@ export const dateOrientationOf = (context: BuildContext): 'portrait' | 'landscap
   const data = MediaQuery.of(context);
   return data.width > data.height ? 'landscape' : 'portrait';
 };
+export function datePickerVibrate({ context }: { readonly context: BuildContext }): void {
+  const { reportError } = context.services;
+  void requestHapticFeedback(context, 'vibrate').catch((error) => reportError?.(error));
+}
+
 export const dateMaybeSupportsAnnounceOf = (context: BuildContext): boolean | null =>
   context.maybeDependOn(MediaQuery)?.data.supportsAnnounce ?? null;
 export function dateForm({

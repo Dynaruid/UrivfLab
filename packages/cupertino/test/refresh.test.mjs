@@ -12,6 +12,8 @@ import {
 } from '@urivf/core/framework/gestures/events';
 import { HitTestEntry } from '@urivf/core/framework/gestures/hit-test';
 import { PointerDeviceKind } from '@urivf/core/ui/pointer';
+import { JSONMethodCodec } from '@urivf/core/services/message-codecs';
+import { CupertinoActivityIndicator } from '@urivf/cupertino/activity-indicator';
 import { PipelineOwner } from '@urivf/core/framework/rendering/object';
 import { FrameScheduler } from '@urivf/core/framework/scheduler/scheduler';
 import { Directionality, MediaQuery } from '@urivf/core/framework/widgets/app-data';
@@ -52,8 +54,19 @@ async function exercise(options, verify, { physics = bouncing, rows = 1 } = {}) 
   let now = 0;
   const clock = { now: () => now };
   const scheduler = new FrameScheduler(clock, () => {});
+  const codec = new JSONMethodCodec();
+  const haptics = [];
+  const binaryMessenger = {
+    async send(channel, message) {
+      if (channel !== 'flutter/platform') return null;
+      const call = codec.decodeMethodCall(message);
+      if (call.method !== 'HapticFeedback.vibrate') return null;
+      haptics.push(call.arguments);
+      return codec.encodeSuccessEnvelope(null);
+    },
+  };
   const owner = new BuildOwner(
-    { clock, scheduler, readMetrics: () => media, readStatus: () => 'open' },
+    { clock, scheduler, binaryMessenger, readMetrics: () => media, readStatus: () => 'open' },
     async () => {},
     (callback) => scheduler.addPostFrame(callback),
   );
@@ -137,6 +150,9 @@ async function exercise(options, verify, { physics = bouncing, rows = 1 } = {}) 
     assert.deepEqual(errors, []);
     await verify({
       controller,
+      haptics,
+      hasIndicator: () =>
+        [...descendants(root)].some((e) => e.widget instanceof CupertinoActivityIndicator),
       errors,
       flush,
       draw: () => scheduler.handleDrawFrame(),
@@ -218,6 +234,7 @@ test(
         view.settle();
         assert.equal(view.controller.offset, 0);
         assert.equal(calls, 0);
+        assert.deepEqual(view.haptics, []);
 
         view.down();
         view.move(45);
@@ -227,6 +244,7 @@ test(
         const before = view.contentTop();
         view.draw();
         assert.equal(calls, 1);
+        assert.deepEqual(view.haptics, ['HapticFeedbackType.mediumImpact']);
         view.flush();
         assert.equal(view.contentTop(), before);
         assert.equal(view.geometry().scrollExtent, 60);
@@ -257,6 +275,7 @@ test(
         view.down();
         view.move(200);
         assert.equal(calls, 2);
+        assert.deepEqual(view.haptics, Array(2).fill('HapticFeedbackType.mediumImpact'));
         view.up();
         view.unmount();
         task.resolve();
@@ -304,7 +323,9 @@ test(
         view.down();
         view.move(200);
         assert.equal(calls, 1);
-        assert.equal(view.geometry().paintExtent, 0);
+        assert.deepEqual(view.haptics, ['HapticFeedbackType.mediumImpact']);
+        assert.equal(view.hasIndicator(), false);
+        assert.equal(view.geometry().paintExtent, -view.controller.offset);
         view.up();
         view.settle();
         assert.equal(view.geometry().layoutExtent, 60);
@@ -368,6 +389,7 @@ test('no callback shows armed then done without reserving space', { timeout }, a
       assert.equal(modes.at(-1), Mode.armed);
       view.flush();
       assert.equal(modes.at(-1), Mode.done);
+      assert.deepEqual(view.haptics, []);
       assert.equal(view.geometry().scrollExtent, 0);
       view.up();
       view.settle();

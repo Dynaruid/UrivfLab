@@ -134,6 +134,7 @@
         "windows": [
           {
             "label": "main",
+            "haptics": true,
             "safeArea": true,
             "clipboard": {
               "read": true,

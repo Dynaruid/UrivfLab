@@ -55,7 +55,7 @@ import { DatePickerMode } from './date.generated.ts';
 import { MediaQuery } from '@urivf/core/framework/widgets/app-data';
 import { SemanticsService } from '@urivf/core/framework/semantics/semantics-service';
 import { View } from './source-host.ts';
-import { HapticFeedback } from '@urivf/core/services/haptic-feedback';
+import { datePickerVibrate } from './source-host.ts';
 import { SizedBox } from '@urivf/core/framework/widgets/basic';
 import { AccessibilityFocusBlockType } from '@urivf/core/framework/semantics/semantics';
 import { Semantics } from '@urivf/core/framework/widgets/semantics';
@@ -553,7 +553,7 @@ export class _CalendarDatePickerState extends State<CalendarDatePicker> {
       case 'fuchsia':
       case 'linux':
       case 'windows': {
-        void HapticFeedback.vibrate();
+        void datePickerVibrate(this);
         break;
       }
       case 'iOS':
