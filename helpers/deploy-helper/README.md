@@ -2,9 +2,9 @@
 
 **English** | [한국어](README.ko.md)
 
-Run `npm run deploy` from the repository root to choose a platform and one of Demo, Testbed, Testbed3, or Cupertino2. The helper supplies the SDK and reuses valid app dependencies. It runs `npm install` when the app needs an installation or update. [Repository setup](../../README.md#run-testbed-or-demo)
+Run `npm run deploy` from the repository root to choose a platform and one of Demo, Testbed, Testbed3, or Cupertino2. If a required workspace package is missing, the build runs `npm ci` at the repository root. It then builds the SDK and runs `npm install` in the app directory when the app needs an installation or update. [Repository setup](../../README.md#run-testbed-or-demo)
 
-To install on an iPhone, connect it to a Mac with Xcode and run the following command from the repository root. Run `npm ci` first if you still need to install the repository dependencies.
+To install on an iPhone, connect it to a Mac with Xcode and run the following command from the repository root.
 
 ```sh
 npm run deploy -- --target ios --app Testbed3 --destination device

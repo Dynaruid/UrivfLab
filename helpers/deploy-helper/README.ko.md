@@ -2,9 +2,9 @@
 
 [English](README.md) | **한국어**
 
-저장소 루트에서 `npm run deploy`를 실행해 플랫폼을 선택하고 Demo, Testbed, Testbed3, Cupertino2 중 하나를 고릅니다. 헬퍼는 SDK를 공급한 뒤 유효한 앱 의존성을 재사용하고, 설치나 갱신이 필요하면 `npm install`을 실행합니다. [저장소 준비 절차](../../README.ko.md#testbed와-demo-실행)
+저장소 루트에서 `npm run deploy`를 실행해 플랫폼을 선택하고 Demo, Testbed, Testbed3, Cupertino2 중 하나를 고릅니다. 빌드에 필요한 워크스페이스 패키지가 없으면 루트에서 `npm ci`를 실행합니다. 이어서 SDK를 빌드하고, 앱 의존성을 설치하거나 갱신해야 할 때는 앱 디렉터리에서 `npm install`을 실행합니다. [저장소 준비 절차](../../README.ko.md#testbed와-demo-실행)
 
-아이폰에 설치하려면 Xcode가 설치된 Mac에 아이폰을 연결하고 저장소 루트에서 실행합니다. 저장소 의존성을 아직 설치하지 않았다면 먼저 `npm ci`를 실행합니다.
+아이폰에 설치하려면 Xcode가 설치된 Mac에 아이폰을 연결하고 저장소 루트에서 실행합니다.
 
 ```sh
 npm run deploy -- --target ios --app Testbed3 --destination device

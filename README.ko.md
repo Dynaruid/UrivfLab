@@ -10,12 +10,11 @@ Urivf는 Flutter의 위젯과 렌더링 모델을 TypeScript로 구현한 SDK입
 
 Node.js 24.3 이상 24.x와 npm 11을 사용합니다. `npm install`가 고정된 CanvasKit 런타임을 설치합니다. SDK를 빌드하려면 Rust Wasm 타깃과 wasm-bindgen-cli 0.2.128을 설치합니다. [CanvasKit 런타임](Urivf/engine/skia-web/README.ko.md)
 
-저장소 루트에서 PowerShell로 실행합니다. `--app`으로 샘플 경로를, `--target`으로 플랫폼을 선택합니다. 빌드 명령은 SDK를 공급한 뒤 현재 공급과 일치하는 앱 의존성을 재사용합니다. 설치나 갱신이 필요하면 앱 디렉터리에서 `npm install`을 실행합니다.
+저장소 루트에서 PowerShell로 실행합니다. `--app`으로 샘플 경로를, `--target`으로 플랫폼을 선택합니다. 필수 워크스페이스 패키지가 없으면 루트에서 `npm ci`를 실행합니다. 이어서 SDK를 공급하고, 앱 의존성을 설치하거나 갱신해야 할 때는 앱 디렉터리에서 `npm install`을 실행합니다.
 
 npm 스크립트에 인자를 넘길 때는 PowerShell이 구분자를 npm에 전달하도록 `"--"`로 씁니다. `npm run build -- ...`처럼 따옴표를 생략하려면 Windows PowerShell에서 `Set-Alias npm npm.cmd`를 한 번 실행합니다. 이 별칭은 현재 터미널 세션에만 적용됩니다.
 
 ```powershell
-npm install
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.128 --locked
 npm run build "--" --app sample/urivf-demo-app --target web

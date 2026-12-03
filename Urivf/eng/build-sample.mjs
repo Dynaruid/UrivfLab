@@ -3,10 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execute } from '../sdk/tooling/cli/src/commands.mjs';
 import { withSignals } from '../sdk/tooling/cli/src/publication.mjs';
-import { installSample } from './install-sample.mjs';
-import { buildStage } from '../sdk/tooling/cli/src/build-cache.mjs';
+import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
 
-const root = path.resolve(import.meta.dirname, '../..');
 const args = process.argv.slice(2);
 const option = args.indexOf('--app');
 if (option !== -1 && (!args[option + 1] || args[option + 1].startsWith('--')))
@@ -25,7 +23,26 @@ await withSignals(async (signal) => {
       ? execute('cmd.exe', ['/d', '/c', 'npm.cmd', ...args], { cwd, signal })
       : execute('npm', args, { cwd, signal });
   };
-  const { prepareSample } = await import('./prepare-sample.mjs');
+  // Restore the workspace before loading tooling that imports npm packages.
+  await withSdkLock(async () => {
+    const { packages } = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+    const missing = Object.entries(packages).find(
+      ([directory, record]) =>
+        directory.includes('node_modules/') &&
+        !record.optional &&
+        !record.extraneous &&
+        !fs.existsSync(path.join(root, directory, 'package.json')),
+    );
+    if (missing) {
+      console.log('Installing workspace dependencies (missing ' + missing[0] + ')');
+      await npm(['ci', '--include=dev', '--no-audit', '--no-fund'], root);
+    }
+  });
+  const [{ prepareSample }, { installSample }, { buildStage }] = await Promise.all([
+    import('./prepare-sample.mjs'),
+    import('./install-sample.mjs'),
+    import('../sdk/tooling/cli/src/build-cache.mjs'),
+  ]);
   await prepareSample(app, () => installSample(app, npm), signal);
   await execute(
     process.execPath,

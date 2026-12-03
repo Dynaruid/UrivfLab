@@ -10,12 +10,11 @@ Urivf brings Flutter's widget and rendering model to TypeScript. React DOM hosts
 
 Use Node.js 24.3 or later in the 24.x range and npm 11. `npm install` installs the pinned CanvasKit runtime. To build the SDK, install the Rust Wasm target and wasm-bindgen-cli 0.2.128. [CanvasKit runtime](Urivf/engine/skia-web/README.md)
 
-From the repository root in PowerShell, select the sample with `--app` and the platform with `--target`. The build supplies the SDK and reuses the app's installed dependencies when they match. It runs `npm install` in the app directory when an update is needed.
+From the repository root in PowerShell, select the sample with `--app` and the platform with `--target`. The build runs `npm ci` at the root if a required workspace package is missing. It then supplies the SDK and runs `npm install` in the app directory when an update is needed.
 
 When passing arguments to an npm script, write `"--"` so PowerShell passes the separator to npm. If you prefer to type `npm run build -- ...` with an unquoted separator, run `Set-Alias npm npm.cmd` once in that Windows PowerShell session.
 
 ```powershell
-npm install
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.128 --locked
 npm run build "--" --app sample/urivf-demo-app --target web
