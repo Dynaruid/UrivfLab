@@ -87,7 +87,7 @@ import { Theme } from './theme.ts';
 import { SliderTheme, SliderThemeData, ShowValueIndicator, Thumb } from './slider-theme.ts';
 import type { SemanticFormatterCallback } from './slider-theme.ts';
 export type { PaintValueIndicator as PaintRangeValueIndicator } from './slider.ts';
-import { sliderThemeFieldNames } from './generated/slider/slider-theme-fields.generated.ts';
+import { sliderThemeFieldNames } from './internal/slider/slider-theme-fields.generated.ts';
 import { RangeValues, RangeLabels } from './range-slider-values.ts';
 import type { RangeThumbSelector } from './range-slider-values.ts';
 import {

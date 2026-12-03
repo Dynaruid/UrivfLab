@@ -2,4 +2,4 @@
 export {
   CupertinoUserInterfaceLevel,
   CupertinoUserInterfaceLevelData,
-} from './generated/theme/interface-level.generated.ts';
+} from './internal/theme/interface-level.generated.ts';

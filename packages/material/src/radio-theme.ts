@@ -3,7 +3,7 @@
 import { InheritedTheme } from '@urivf/core/framework/widgets/inherited-theme';
 import type { BuildContext, Widget, WidgetOptions } from '@urivf/core/framework/widgets/framework';
 import { Theme } from './theme.ts';
-import { RadioThemeData } from './generated/theme/toggle-theme-data.generated.ts';
+import { RadioThemeData } from './internal/theme/toggle-theme-data.generated.ts';
 export class RadioTheme extends InheritedTheme {
   constructor(
     readonly data: RadioThemeData,
@@ -22,5 +22,5 @@ export class RadioTheme extends InheritedTheme {
     return !this.data.equals(old.data);
   }
 }
-export { RadioThemeData } from './generated/theme/toggle-theme-data.generated.ts';
-export type { RadioThemeOptions } from './generated/theme/toggle-theme-data.generated.ts';
+export { RadioThemeData } from './internal/theme/toggle-theme-data.generated.ts';
+export type { RadioThemeOptions } from './internal/theme/toggle-theme-data.generated.ts';

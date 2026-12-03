@@ -3,7 +3,7 @@
 import { InheritedTheme } from '@urivf/core/framework/widgets/inherited-theme';
 import type { BuildContext, Widget, WidgetOptions } from '@urivf/core/framework/widgets/framework';
 import { Theme } from './theme.ts';
-import { SwitchThemeData } from './generated/theme/toggle-theme-data.generated.ts';
+import { SwitchThemeData } from './internal/theme/toggle-theme-data.generated.ts';
 export class SwitchTheme extends InheritedTheme {
   constructor(
     readonly data: SwitchThemeData,
@@ -22,5 +22,5 @@ export class SwitchTheme extends InheritedTheme {
     return !this.data.equals(old.data);
   }
 }
-export { SwitchThemeData } from './generated/theme/toggle-theme-data.generated.ts';
-export type { SwitchThemeOptions } from './generated/theme/toggle-theme-data.generated.ts';
+export { SwitchThemeData } from './internal/theme/toggle-theme-data.generated.ts';
+export type { SwitchThemeOptions } from './internal/theme/toggle-theme-data.generated.ts';

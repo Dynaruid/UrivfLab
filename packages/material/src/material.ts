@@ -57,7 +57,7 @@ import {
   MaterialInkController,
   materialDefaultSplashRadius,
 } from './internal/material/material-ink-owner.ts';
-import { MaterialType } from './generated/material/material-values.generated.ts';
+import { MaterialType } from './internal/material/material-values.generated.ts';
 import { RepaintBoundary } from '@urivf/core/framework/widgets/repaint-boundary';
 import { valueEquals } from '@urivf/core/framework/painting/value-equality';
 import { ValueNotifier } from '@urivf/core/foundation/notifier';
@@ -65,7 +65,7 @@ import type { ValueListenable } from '@urivf/core/foundation/notifier';
 import { RenderPhysicalShape } from '@urivf/core/framework/rendering/clip';
 export { InkFeature, MaterialInkController } from './internal/material/material-ink-owner.ts';
 export type { InkFeatureOptions } from './internal/material/material-ink-owner.ts';
-export { MaterialType } from './generated/material/material-values.generated.ts';
+export { MaterialType } from './internal/material/material-values.generated.ts';
 const cardAndButtonRadius = BorderRadius.circular(2);
 Object.freeze(cardAndButtonRadius);
 /** Default radii of the Material surface types. The circle uses its own shape. */

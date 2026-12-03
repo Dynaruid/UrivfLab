@@ -1,3 +1,3 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Canonical public facade; generated data has one defining owner.
-export { materialIconFont } from './generated/icons/icon-assets.ts';
+export { materialIconFont } from './internal/icons/icon-assets.ts';

@@ -2,9 +2,9 @@
 export {
   RangeValues,
   RangeLabels,
-} from './generated/slider/range-slider-parts-values.generated.ts';
-import type { RangeValues } from './generated/slider/range-slider-parts-values.generated.ts';
-import type { Thumb } from './generated/slider/slider-theme-values.generated.ts';
+} from './internal/slider/range-slider-parts-values.generated.ts';
+import type { RangeValues } from './internal/slider/range-slider-parts-values.generated.ts';
+import type { Thumb } from './internal/slider/slider-theme-values.generated.ts';
 import type { Size } from '@urivf/core/ui/size';
 /** @dartParam tapValue double
  * @dartParam dx double

@@ -6,7 +6,7 @@ import { ColorScheme } from '../../color-scheme.ts';
 import type { BuildContext } from '@urivf/core/framework/widgets/framework';
 import { Color } from '@urivf/core/ui/color';
 import { captureSourceColor } from '@urivf/core/internal/ui/color-source-adapter';
-import type { SourceScrollbarThemeData } from '../../generated/scrollbar/scrollbar-theme.generated.ts';
+import type { SourceScrollbarThemeData } from './scrollbar-theme.generated.ts';
 const schemes = new WeakMap<ColorScheme, ScrollbarColorScheme>();
 const themes = new WeakMap<ThemeData, ScrollbarMaterialThemeData>();
 export class ScrollbarColorScheme {

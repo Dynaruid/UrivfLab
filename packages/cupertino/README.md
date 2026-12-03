@@ -6,7 +6,7 @@ Start with the [project guide](../../README.md) or explore the [Testbed](../../s
 
 ## Maintaining widgets
 
-W11 incorporated the candidates from `src/generated/flutter-design` into the package or adopted equivalent implementations. Edit and test the package TypeScript directly, preserving upstream notices. [W11 migration summary](../../history/26/11/19/work11-summary.md)
+Maintain the Flutter ports directly in the package TypeScript. Public widget modules live in `src/`, with supporting implementations and data grouped by feature in `src/internal/`. Preserve the upstream notices when editing these files. [W11 migration summary](../../history/26/11/19/work11-summary.md)
 
 ## Imports
 

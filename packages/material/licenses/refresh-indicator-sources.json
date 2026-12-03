@@ -718,7 +718,7 @@
       "sha256": "080022ac629a6579af631a9b1cc5edb20021d901db1a07129d925662b49bf55a"
     },
     {
-      "file": "packages/material/src/generated/localizations/refresh-localizations-data.ts",
+      "file": "packages/material/src/internal/localizations/refresh-localizations-data.ts",
       "sha256": "4781b9b702e58daeb01158f51096daf46c30360bf19d7aba7f7841121d481f0c"
     }
   ],

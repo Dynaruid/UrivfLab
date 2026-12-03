@@ -3,4 +3,4 @@ export {
   SourceScrollbarTheme as ScrollbarTheme,
   SourceScrollbarThemeData as ScrollbarThemeData,
   constScrollbarThemeData,
-} from './generated/scrollbar/scrollbar-theme.generated.ts';
+} from './internal/scrollbar/scrollbar-theme.generated.ts';

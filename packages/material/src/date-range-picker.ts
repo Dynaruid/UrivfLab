@@ -55,8 +55,8 @@ import { DatePickerTheme } from './date-picker-theme.ts';
 import { debugCheckHasMaterialLocalizations } from './debug.ts';
 import { Dialog, showDialog } from './dialog.ts';
 import { DialogTheme } from './dialog-theme.ts';
-import { DatePickerEntryMode, GregorianCalendarDelegate } from './generated/date/date.generated.ts';
-import type { CalendarDelegate } from './generated/date/date.generated.ts';
+import { DatePickerEntryMode, GregorianCalendarDelegate } from './internal/date/date.generated.ts';
+import type { CalendarDelegate } from './internal/date/date.generated.ts';
 import {
   _DatePickerHeader,
   _RestorableDatePickerEntryMode,
@@ -65,8 +65,8 @@ import {
   _inputPortraitDialogSizeM3,
   _inputRangeLandscapeDialogSize,
   _kMaxRangeTextScaleFactor,
-} from './generated/date/date_picker.generated.ts';
-import { RestorableDateTimeN } from './generated/date/restoration_properties.generated.ts';
+} from './internal/date/date_picker.generated.ts';
+import { RestorableDateTimeN } from './internal/date/restoration_properties.generated.ts';
 import { IconButton } from './icon-button.ts';
 import { Icons } from './icons.ts';
 import { OutlineInputBorder, UnderlineInputBorder } from './input-border.ts';

@@ -10,7 +10,7 @@ import { hashValues } from '@urivf/core/framework/painting/value-equality';
 import { TextTheme } from './text-theme.ts';
 import { ColorScheme } from './color-scheme.ts';
 import { ScriptCategory } from './script-category.ts';
-import { material2021, platformTextThemes } from './generated/theme/typography-data.ts';
+import { material2021, platformTextThemes } from './internal/theme/typography-data.ts';
 import { platformTypographyNames } from './internal/theme/text-theme-defaults.ts';
 import { material2014TextGeometry } from './internal/theme/typography-2014.ts';
 export { ScriptCategory } from './script-category.ts';

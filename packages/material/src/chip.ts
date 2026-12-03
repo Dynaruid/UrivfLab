@@ -10,5 +10,5 @@ export type {
   DisabledChipAttributes,
   TappableChipAttributes,
 } from './raw-chip.ts';
-export { Chip } from './generated/chip/chip-wrapper.generated.ts';
-export type { ChipOptions } from './generated/chip/chip-wrapper.generated.ts';
+export { Chip } from './internal/chip/chip-wrapper.generated.ts';
+export type { ChipOptions } from './internal/chip/chip-wrapper.generated.ts';

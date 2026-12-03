@@ -18,9 +18,9 @@ import '@urivf/core/foundation/flutter-error';
 import '@urivf/core/foundation/assertions';
 import '@urivf/core/foundation/diagnostics';
 import { CupertinoColors } from './colors.ts';
-import { CupertinoListSectionType } from './generated/list/list-section-types.ts';
+import { CupertinoListSectionType } from './internal/list/list-section-types.ts';
 import { buildCupertinoListSection } from './internal/list/list-build.ts';
-export { CupertinoListSectionType } from './generated/list/list-section-types.ts';
+export { CupertinoListSectionType } from './internal/list/list-section-types.ts';
 const defaultRowsMargin = EdgeInsets.only({ bottom: 8 }),
   defaultInsetRowsMargin = EdgeInsetsDirectional.fromSTEB(20, 20, 20, 10),
   defaultInsetRowsMarginWithHeader = EdgeInsetsDirectional.fromSTEB(20, 0, 20, 10);

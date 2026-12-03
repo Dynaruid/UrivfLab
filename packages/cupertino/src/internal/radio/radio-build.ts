@@ -21,7 +21,7 @@ import {
   _kDefaultBorderColor,
   _kDefaultInnerColor,
   _kDefaultOuterColor,
-} from '../../generated/radio/radio-defaults.generated.ts';
+} from './radio-defaults.generated.ts';
 import { cupertinoFocusOutlineColor } from '../toggle/control-values.ts';
 import { CupertinoRadioPainter } from './radio-painter.ts';
 import type { CupertinoRadioPaintValues } from './radio-painter.ts';

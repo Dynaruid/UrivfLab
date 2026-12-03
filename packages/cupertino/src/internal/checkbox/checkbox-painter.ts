@@ -16,7 +16,7 @@ import {
   _kDarkGradientOpacities,
   _kDisabledDarkGradientOpacities,
   _kPressedOverlayOpacity,
-} from '../../generated/checkbox/checkbox-defaults.generated.ts';
+} from './checkbox-defaults.generated.ts';
 export interface CupertinoCheckboxPaintValues {
   readonly activeColor: Color;
   readonly inactiveColor: Color;

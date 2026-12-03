@@ -78,7 +78,7 @@ import { RoundedRectangleBorder } from '@urivf/core/framework/painting/rounded-r
 import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
 import { Colors } from './colors.ts';
 import { DialogTheme } from './dialog-theme.ts';
-import { Dialog } from './generated/date/dialog.generated.ts';
+import { Dialog } from './internal/date/dialog.generated.ts';
 import { FilledButton } from './filled-button.ts';
 import { InkWell } from './ink-well.ts';
 import { MaterialLocalizations } from './material-localizations.ts';

@@ -15,7 +15,7 @@ import type { ImageProvider } from '@urivf/core/framework/painting/image-provide
 import type { ImageConfiguration } from '@urivf/core/framework/painting/image-configuration';
 import type { RasterizationService } from '@urivf/core/hosting/rasterization';
 export { DynamicSchemeVariant } from './dynamic-scheme-variant.ts';
-import { m3LightColorRoles, m3DarkColorRoles } from './generated/theme/color-scheme-data.ts';
+import { m3LightColorRoles, m3DarkColorRoles } from './internal/theme/color-scheme-data.ts';
 export type ColorRole = Exclude<
   keyof typeof m3LightColorRoles,
   'brightness' | 'background' | 'onBackground' | 'surfaceVariant'

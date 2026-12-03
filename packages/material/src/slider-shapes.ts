@@ -7,7 +7,7 @@ export {
   RectangularRangeSliderValueIndicatorShape,
   PaddleSliderValueIndicatorShape,
   PaddleRangeSliderValueIndicatorShape,
-} from './generated/slider/slider-value-indicator-shape.generated.ts';
+} from './internal/slider/slider-value-indicator-shape.generated.ts';
 export {
   SliderTickMarkShape,
   SliderTrackShape,
@@ -20,7 +20,7 @@ export {
   HandleThumbShape,
   GappedSliderTrackShape,
   RoundedRectSliderValueIndicatorShape,
-} from './generated/slider/slider-parts.generated.ts';
+} from './internal/slider/slider-parts.generated.ts';
 export {
   RangeSliderThumbShape,
   RangeSliderValueIndicatorShape,
@@ -35,18 +35,18 @@ export {
   HandleRangeSliderThumbShape,
   RoundedRectRangeSliderValueIndicatorShape,
   DropRangeSliderValueIndicatorShape,
-} from './generated/slider/range-slider-parts.generated.ts';
-import type { SliderComponentShape } from './generated/slider/slider-value-indicator-shape.generated.ts';
+} from './internal/slider/range-slider-parts.generated.ts';
+import type { SliderComponentShape } from './internal/slider/slider-value-indicator-shape.generated.ts';
 import type {
   SliderTickMarkShape,
   SliderTrackShape,
-} from './generated/slider/slider-parts.generated.ts';
+} from './internal/slider/slider-parts.generated.ts';
 import type {
   RangeSliderThumbShape,
   RangeSliderValueIndicatorShape,
   RangeSliderTickMarkShape,
   RangeSliderTrackShape,
-} from './generated/slider/range-slider-parts.generated.ts';
+} from './internal/slider/range-slider-parts.generated.ts';
 export type SliderComponentPaintOptions = Parameters<SliderComponentShape['paint']>[2];
 export type SliderTickMarkSizeOptions = Parameters<SliderTickMarkShape['getPreferredSize']>[0];
 export type SliderTickMarkPaintOptions = Parameters<SliderTickMarkShape['paint']>[2];

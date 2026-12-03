@@ -22,7 +22,7 @@ import {
 } from '@urivf/core/ui/geometry';
 import { invariant } from '@urivf/core/foundation/errors';
 import type { VisualDensity } from '../../theme-data.ts';
-import { ListTileTitleAlignment } from '../../generated/list/list-tile-types.ts';
+import { ListTileTitleAlignment } from './list-tile-types.ts';
 type RenderBox = CoreRenderBox<RenderObject>;
 export interface ListTileRenderOptions {
   readonly leading: Widget | null;

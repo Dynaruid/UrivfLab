@@ -3,7 +3,7 @@
 import { InheritedTheme } from '@urivf/core/framework/widgets/inherited-theme';
 import type { BuildContext, Widget, WidgetOptions } from '@urivf/core/framework/widgets/framework';
 import { Theme } from './theme.ts';
-import { CheckboxThemeData } from './generated/theme/toggle-theme-data.generated.ts';
+import { CheckboxThemeData } from './internal/theme/toggle-theme-data.generated.ts';
 export class CheckboxTheme extends InheritedTheme {
   constructor(
     readonly data: CheckboxThemeData,
@@ -22,5 +22,5 @@ export class CheckboxTheme extends InheritedTheme {
     return !this.data.equals(old.data);
   }
 }
-export { CheckboxThemeData } from './generated/theme/toggle-theme-data.generated.ts';
-export type { CheckboxThemeOptions } from './generated/theme/toggle-theme-data.generated.ts';
+export { CheckboxThemeData } from './internal/theme/toggle-theme-data.generated.ts';
+export type { CheckboxThemeOptions } from './internal/theme/toggle-theme-data.generated.ts';

@@ -10,6 +10,7 @@
   "license": "BSD-3-Clause",
   "files": [
     "src",
+    "!src/generated",
     "dist",
     "README.md",
     "LICENSE.md",
@@ -118,8 +119,8 @@
       "default": "./dist/internal/scrollbar/scrollbar-style-source-adapter.js"
     },
     "./internal/scrollbar.generated": {
-      "types": "./dist/generated/scrollbar/scrollbar.generated.d.ts",
-      "default": "./dist/generated/scrollbar/scrollbar.generated.js"
+      "types": "./dist/internal/scrollbar/scrollbar.generated.d.ts",
+      "default": "./dist/internal/scrollbar/scrollbar.generated.js"
     },
     "./refresh": {
       "types": "./dist/refresh.d.ts",

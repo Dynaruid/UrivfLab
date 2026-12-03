@@ -28,7 +28,7 @@ import {
   _kDefaultCheckColor,
   _kDefaultBorderColor,
   _kDisabledBorderColor,
-} from '../../generated/checkbox/checkbox-defaults.generated.ts';
+} from './checkbox-defaults.generated.ts';
 const radius = BorderRadius.circular(4);
 for (const r of [radius.topLeft, radius.topRight, radius.bottomLeft, radius.bottomRight])
   Object.freeze(r);

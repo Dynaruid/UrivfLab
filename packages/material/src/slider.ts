@@ -78,7 +78,7 @@ import {
   SliderInteraction,
 } from './slider-theme.ts';
 import type { SemanticFormatterCallback } from './slider-theme.ts';
-import { sliderThemeFieldNames } from './generated/slider/slider-theme-fields.generated.ts';
+import { sliderThemeFieldNames } from './internal/slider/slider-theme-fields.generated.ts';
 import { materialSliderDefaults, sliderOverlayColor } from './internal/slider/slider-defaults.ts';
 import { RectangularSliderValueIndicatorShape } from './slider-shapes.ts';
 

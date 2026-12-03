@@ -13,9 +13,9 @@ import type { DateRangeLabel } from './internal/date/range-labels.ts';
 import type { MenuKeyboardLabel } from './internal/menu-keyboard-labels.ts';
 import { IntlDateLocalizations } from './internal/date/date-localizations.ts';
 import type { DateTime } from './internal/date/date-time.ts';
-import { SourceDateLocalizations } from './generated/date/material_localizations.generated.ts';
-import { materialArb } from './generated/localizations/material-arb.generated.ts';
-import { timeDigits } from './generated/localizations/time-localizations-data.generated.ts';
+import { SourceDateLocalizations } from './internal/date/material_localizations.generated.ts';
+import { materialArb } from './internal/localizations/material-arb.generated.ts';
+import { timeDigits } from './internal/localizations/time-localizations-data.generated.ts';
 import { DayPeriod, HourFormat, TimeOfDayFormat, hourFormat } from './time.ts';
 import type { TimeOfDay } from './time.ts';
 function localeCandidates(locale: string): string[] {

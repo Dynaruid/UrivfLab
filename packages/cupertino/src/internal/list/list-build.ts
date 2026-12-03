@@ -40,7 +40,7 @@ import {
 } from '../../colors.ts';
 import { CupertinoTheme } from '../../theme.ts';
 import { CupertinoIcons } from '../../icons.ts';
-import { CupertinoListSectionType } from '../../generated/list/list-section-types.ts';
+import { CupertinoListSectionType } from './list-section-types.ts';
 import type { CupertinoListTile } from '../../list-tile.ts';
 import type { CupertinoListSection } from '../../list-section.ts';
 export function buildCupertinoListTile(

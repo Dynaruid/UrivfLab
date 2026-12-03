@@ -8,9 +8,9 @@ import { Localizations, LocalizationsDelegate } from '@urivf/core/framework/widg
 import type { Locale } from '@urivf/core/ui/locale';
 import { IntlProvider } from '@urivf/core/framework/widgets/intl-provider';
 import { WidgetLocalizationCatalog } from '@urivf/core/framework/widgets/widget-localization-catalog';
-import { cupertinoArb } from './generated/localizations/cupertino-arb.generated.ts';
-import { pickerFormats } from './generated/localizations/picker-localizations-data.generated.ts';
-import type { PickerFormats } from './generated/localizations/picker-localizations-data.generated.ts';
+import { cupertinoArb } from './internal/localizations/cupertino-arb.generated.ts';
+import { pickerFormats } from './internal/localizations/picker-localizations-data.generated.ts';
+import type { PickerFormats } from './internal/localizations/picker-localizations-data.generated.ts';
 
 export enum DatePickerDateOrder {
   dmy = 'dmy',

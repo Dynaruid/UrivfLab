@@ -20,7 +20,7 @@ import { clampDouble } from '@urivf/core/ui/math';
 import { Paint } from '@urivf/core/ui/paint';
 import { Path } from '@urivf/core/ui/path';
 import type { TextDirection } from '@urivf/core/ui/typography';
-import { animatedIconFrames } from './generated/animated-icons/animated-icon-frames.generated.ts';
+import { animatedIconFrames } from './internal/animated-icons/animated-icon-frames.generated.ts';
 import type { AnimatedIconFrames, IconPoint } from './internal/animated-icon-frames.ts';
 
 export abstract class AnimatedIconData {

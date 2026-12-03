@@ -38,7 +38,7 @@ import { ColorProperty } from '@urivf/core/framework/painting/color-property';
 import { FoundationBuildMode } from '@urivf/core/foundation/constants';
 import { invariant } from '@urivf/core/foundation/errors';
 import type { ListTile } from '../../list-tile.ts';
-import { ListTileStyle, ListTileTitleAlignment } from '../../generated/list/list-tile-types.ts';
+import { ListTileStyle, ListTileTitleAlignment } from './list-tile-types.ts';
 import { ListTileTheme, ListTileThemeData } from '../../list-tile-theme.ts';
 import { ListTileRenderWidget } from './list-tile-render.ts';
 import { Theme } from '../../theme.ts';

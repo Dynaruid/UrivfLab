@@ -14,7 +14,7 @@ import {
   ListTileStyle,
   ListTileControlAffinity,
   ListTileTitleAlignment,
-} from './generated/list/list-tile-types.ts';
+} from './internal/list/list-tile-types.ts';
 import { Diagnosticable } from '@urivf/core/foundation/diagnosticable';
 import { DiagnosticsProperty } from '@urivf/core/foundation/diagnostics';
 import type { DiagnosticPropertiesBuilder } from '@urivf/core/foundation/diagnostics';

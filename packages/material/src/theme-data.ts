@@ -55,7 +55,7 @@ import { DialogThemeData } from './dialog-theme-data.ts';
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 import { InkSparkle } from './ink-sparkle.ts';
-import { SourceScrollbarThemeData } from './generated/scrollbar/scrollbar-theme-data.generated.ts';
+import { SourceScrollbarThemeData } from './internal/scrollbar/scrollbar-theme-data.generated.ts';
 import { Color } from '@urivf/core/ui/color';
 import { constSourceColor } from '@urivf/core/internal/ui/color-source-adapter';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
@@ -87,7 +87,7 @@ import {
   CheckboxThemeData,
   RadioThemeData,
   SwitchThemeData,
-} from './generated/theme/toggle-theme-data.generated.ts';
+} from './internal/theme/toggle-theme-data.generated.ts';
 import { Adaptation } from './adaptation.ts';
 import type { ThemeAdaptation, ThemeType } from './adaptation.ts';
 import { ThemeExtension } from './theme-extension.ts';

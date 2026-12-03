@@ -24,7 +24,7 @@ import {
   CheckboxThemeData,
   RadioThemeData,
   SwitchThemeData,
-} from '../../generated/theme/toggle-theme-data.generated.ts';
+} from '../theme/toggle-theme-data.generated.ts';
 const transparent = constSourceColor(Color, 0),
   radius = BorderRadius.circular(2);
 for (const corner of [radius.topLeft, radius.topRight, radius.bottomLeft, radius.bottomRight])

@@ -4,7 +4,7 @@
 // This module owns selected Material policy values; Core owns the Dart const runtime.
 import { InputDecorationThemeData } from '../../input-decoration-theme-data.ts';
 import { PageTransitionsTheme } from '../../page-transitions-theme.ts';
-import { constScrollbarThemeData } from '../../generated/scrollbar/scrollbar-theme-data.generated.ts';
+import { constScrollbarThemeData } from '../scrollbar/scrollbar-theme-data.generated.ts';
 import { BadgeThemeData } from '../../badge-theme-data.ts';
 import { MaterialBannerThemeData } from '../../material-banner-theme-data.ts';
 import { BottomAppBarThemeData } from '../../bottom-app-bar-theme-data.ts';
@@ -12,7 +12,7 @@ import { BottomNavigationBarThemeData } from '../../bottom-navigation-bar-theme-
 import { BottomSheetThemeData } from '../../bottom-sheet-theme-data.ts';
 import { CardThemeData } from '../../card-theme-data.ts';
 import { CarouselViewThemeData } from '../../carousel-view-theme-data.ts';
-import { CheckboxThemeData } from '../../generated/theme/toggle-theme-data.generated.ts';
+import { CheckboxThemeData } from './toggle-theme-data.generated.ts';
 import { ChipThemeData } from '../../chip-theme-data.ts';
 import { DataTableThemeData } from '../../data-table-theme-data.ts';
 import { DatePickerThemeData } from '../../date-picker-theme-data.ts';
@@ -35,13 +35,13 @@ import { NavigationRailThemeData } from '../../navigation-rail-theme-data.ts';
 import { OutlinedButtonThemeData } from '../../outlined-button-theme-data.ts';
 import { PopupMenuThemeData } from '../../popup-menu-theme-data.ts';
 import { ProgressIndicatorThemeData } from '../../progress-indicator-theme-data.ts';
-import { RadioThemeData } from '../../generated/theme/toggle-theme-data.generated.ts';
+import { RadioThemeData } from './toggle-theme-data.generated.ts';
 import { SearchBarThemeData } from '../../search-bar-theme-data.ts';
 import { SearchViewThemeData } from '../../search-view-theme-data.ts';
 import { SegmentedButtonThemeData } from '../../segmented-button-theme-data.ts';
 import { SliderThemeData } from '../../slider-theme-data.ts';
 import { SnackBarThemeData } from '../../snack-bar-theme-data.ts';
-import { SwitchThemeData } from '../../generated/theme/toggle-theme-data.generated.ts';
+import { SwitchThemeData } from './toggle-theme-data.generated.ts';
 import { TabBarThemeData } from '../../tab-bar-theme-data.ts';
 import { TextButtonThemeData } from '../../text-button-theme-data.ts';
 import { TextSelectionThemeData } from '../../text-selection-theme-data.ts';

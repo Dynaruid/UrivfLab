@@ -5,5 +5,5 @@ export {
   constCupertinoDynamicColorWithBrightness,
   constCupertinoDynamicColorWithBrightnessAndContrast,
   createCupertinoColorProperty,
-} from './generated/colors/dynamic-color.generated.ts';
-export { CupertinoColors } from './generated/colors/palette.generated.ts';
+} from './internal/colors/dynamic-color.generated.ts';
+export { CupertinoColors } from './internal/colors/palette.generated.ts';

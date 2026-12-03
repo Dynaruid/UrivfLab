@@ -10,6 +10,7 @@
   "license": "BSD-3-Clause",
   "files": [
     "src",
+    "!src/generated",
     "dist",
     "README.md",
     "LICENSE.md",

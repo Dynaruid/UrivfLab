@@ -12,7 +12,7 @@ import type { MouseCursor } from '@urivf/core/services/mouse-cursor';
 import type { FocusNode } from '@urivf/core/framework/widgets/focus';
 import type { WidgetStatesController } from '@urivf/core/framework/widgets/widget-state';
 import type { VisualDensity } from './theme-data.ts';
-import { ListTileStyle, ListTileTitleAlignment } from './generated/list/list-tile-types.ts';
+import { ListTileStyle, ListTileTitleAlignment } from './internal/list/list-tile-types.ts';
 import { invariant } from '@urivf/core/foundation/errors';
 import {
   buildListTile,
@@ -24,7 +24,7 @@ export {
   ListTileStyle,
   ListTileControlAffinity,
   ListTileTitleAlignment,
-} from './generated/list/list-tile-types.ts';
+} from './internal/list/list-tile-types.ts';
 export interface ListTileOptions extends WidgetOptions {
   readonly id?: string;
   readonly leading?: Widget | null;

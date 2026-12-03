@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // One default path for ThemeData and TextTheme's ambient fallback; no Widget or ThemeData value dependency.
 import { ColorScheme } from '../../color-scheme.ts';
-import { material2021 } from '../../generated/theme/typography-data.ts';
-import { platformTextThemes } from '../../generated/theme/typography-data.ts';
+import { material2021 } from './typography-data.ts';
+import { platformTextThemes } from './typography-data.ts';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
 import type { TargetPlatform } from '@urivf/core/foundation/platform';
 import { Color } from '@urivf/core/ui/color';

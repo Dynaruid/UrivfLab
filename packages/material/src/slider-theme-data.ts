@@ -10,17 +10,17 @@ import { sourceSizeType, sourceSizeLerp } from '@urivf/core/ui/size-source';
 import { valueEquals, hashValues } from '@urivf/core/framework/painting/value-equality';
 import './internal/slider/slider-shape-defaults.ts';
 import './colors.ts';
-import './generated/slider/slider-theme-values.generated.ts';
+import './internal/slider/slider-theme-values.generated.ts';
 import {
   SliderThemeFieldsBase,
   sliderThemeFieldNames,
   sliderThemeColorFields,
   sliderThemeNumberFields,
-} from './generated/slider/slider-theme-fields.generated.ts';
-import type { SliderThemeOptions } from './generated/slider/slider-theme-fields.generated.ts';
-export type { SliderThemeOptions } from './generated/slider/slider-theme-fields.generated.ts';
-export { ShowValueIndicator, Thumb } from './generated/slider/slider-theme-values.generated.ts';
-export { SliderInteraction } from './generated/slider/slider-values.generated.ts';
+} from './internal/slider/slider-theme-fields.generated.ts';
+import type { SliderThemeOptions } from './internal/slider/slider-theme-fields.generated.ts';
+export type { SliderThemeOptions } from './internal/slider/slider-theme-fields.generated.ts';
+export { ShowValueIndicator, Thumb } from './internal/slider/slider-theme-values.generated.ts';
+export { SliderInteraction } from './internal/slider/slider-values.generated.ts';
 const sizeType = nullableDartType(sourceSizeType),
   emptyFields = () => Object.fromEntries(sliderThemeFieldNames.map((name) => [name, null]));
 export class SliderThemeData extends SliderThemeFieldsBase {

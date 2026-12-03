@@ -46,7 +46,7 @@ import { Paint } from '@urivf/core/ui/paint';
 import { Rect } from '@urivf/core/ui/rect';
 import { DatePickerTheme } from '../../date-picker-theme.ts';
 import { Divider } from '../../divider.ts';
-import type { CalendarDelegate } from '../../generated/date/date.generated.ts';
+import type { CalendarDelegate } from './date.generated.ts';
 import { InkResponse } from '../../ink-well.ts';
 import { colorProperty } from '../button/style-properties.ts';
 import type { MaterialLocalizations } from '../../material-localizations.ts';

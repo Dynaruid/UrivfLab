@@ -23,7 +23,7 @@ import {
   _kBorderOutlineStrokeWidth,
   _kDarkGradientOpacities,
   _kDisabledDarkGradientOpacities,
-} from '../../generated/radio/radio-defaults.generated.ts';
+} from './radio-defaults.generated.ts';
 
 export interface CupertinoRadioPaintValues {
   readonly activeColor: Color;
