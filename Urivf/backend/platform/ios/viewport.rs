@@ -311,7 +311,7 @@ fn publish_insets(webview: &UIView, insets: Option<UIEdgeInsets>) {
         }
         None => "null".into(),
     };
-    let update = include_str!("ios_viewport.js")
+    let update = include_str!("viewport.js")
         .trim_end()
         .trim_end_matches(';');
     let script = NSString::from_str(&format!("{update}({arguments});"));

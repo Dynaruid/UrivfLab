@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { parse, stringify } from 'smol-toml';
 import {
   backendCrates,
   backendFiles,
@@ -24,6 +25,7 @@ import {
 } from '../../sdk/tooling/cli/src/backend-project.mjs';
 import { buildStage } from '../../sdk/tooling/cli/src/build-cache.mjs';
 import { withSdkLock } from '../../eng/sdk-lock.mjs';
+import { workspacePackages } from '../../eng/workspace-packages.mjs';
 import {
   ensureDirectory,
   publishDirectory,
@@ -53,26 +55,47 @@ function inputsForDefault() {
   return rustInputs([
     manifest,
     lock,
-    path.join(root, 'default.rs'),
-    ...crateFiles(backendCrates['backend-rust']),
-    ...crateFiles(backendCrates['backend-wasm']),
+    path.join(root, 'platform/web/default.rs'),
+    ...crateFiles('backend-rust'),
+    ...crateFiles('backend-wasm'),
   ]);
 }
 
-function crateFiles(crate) {
-  // The npm workspace owns the publication, including dist and its staging directories.
-  return rustInputFiles(path.join(root, crate), { excludeRoot: ['npm'] });
+function crateRoot(name) {
+  return path.dirname(workspacePackages.get('@urivf/' + name).directory);
+}
+
+function crateFiles(name) {
+  const excludeRoot = ['npm'];
+  // The Web adapter and the SDK's prebuilt Web entry point are separate Cargo targets.
+  if (name === 'backend-tauri') excludeRoot.push('web');
+  if (name === 'backend-wasm') excludeRoot.push('default.rs');
+  return rustInputFiles(crateRoot(name), { excludeRoot });
+}
+
+function publishedManifest(name) {
+  const directory = crateRoot(name);
+  const source = fs.readFileSync(path.join(directory, 'Cargo.toml'), 'utf8');
+  if (name === 'backend-rust') return source;
+  const cargo = parse(source);
+  const core = backendCrates['backend-rust'];
+  const dependency = cargo.dependencies[core];
+  if (path.resolve(directory, dependency.path) !== crateRoot('backend-rust'))
+    throw new Error('Expected the local Rust core dependency in ' + directory);
+  // Installed apps address the projected crates by their Cargo package names.
+  dependency.path = '../' + core;
+  return stringify(cargo);
 }
 
 export function checkRustPackages() {
   const expected = backendHash(inputsForDefault());
-  for (const [name, crate] of Object.entries(backendCrates)) {
+  for (const name of Object.keys(backendCrates)) {
     const {
       data: { inputs, defaultBuild, files },
     } = installedSupply(name);
     if (
       files.find(({ path }) => path === 'LICENSE.md')?.sha256 !== sha256(license) ||
-      JSON.stringify(inputs) !== JSON.stringify(rustInputs(crateFiles(crate))) ||
+      JSON.stringify(inputs) !== JSON.stringify(rustInputs(crateFiles(name))) ||
       (name === 'backend-wasm' && defaultBuild?.inputs !== expected)
     )
       throw new Error('Rebuild @urivf/' + name + ' before packing SDK');
@@ -80,9 +103,13 @@ export function checkRustPackages() {
 }
 
 function installedSupply(name) {
-  const directory = path.join(root, backendCrates[name], 'npm');
+  const directory = workspacePackages.get('@urivf/' + name).directory;
   const { version } = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
-  return verifyBackendSupply(directory, name, version);
+  const supply = verifyBackendSupply(directory, name, version);
+  const manifest = path.join(supply.directory, 'crates', backendCrates[name], 'Cargo.toml');
+  if (fs.readFileSync(manifest, 'utf8') !== publishedManifest(name))
+    throw new Error('Rebuild the published Cargo manifest for @urivf/' + name);
+  return supply;
 }
 
 function checkDeclaration(directory, writeBindings) {
@@ -152,7 +179,7 @@ export async function buildRustSupply(signal, writeBindings = false) {
     .map((file) => [file, sha256(file)]);
   const defaultBuild = {
     inputs: sourceId,
-    coreInputs: backendHash(rustInputs(crateFiles(backendCrates['backend-rust']))),
+    coreInputs: backendHash(rustInputs(crateFiles('backend-rust'))),
     cargoLock: sha256(lock),
     cargo: version('cargo'),
     rustc: version('rustc'),
@@ -165,10 +192,10 @@ export async function buildRustSupply(signal, writeBindings = false) {
   };
   for (const [name, crate] of Object.entries(backendCrates)) {
     const start = performance.now();
-    const source = path.join(root, crate);
-    const directory = path.join(source, 'npm');
+    const source = crateRoot(name);
+    const directory = workspacePackages.get('@urivf/' + name).directory;
     const { version } = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
-    const files = crateFiles(crate);
+    const files = crateFiles(name);
     const isWasm = name === 'backend-wasm';
     let previous;
     try {
@@ -221,7 +248,9 @@ export async function buildRustSupply(signal, writeBindings = false) {
       for (const file of files) {
         const destination = path.join(stage, 'crates', crate, path.relative(source, file));
         fs.mkdirSync(path.dirname(destination), { recursive: true });
-        fs.copyFileSync(file, destination);
+        if (file === path.join(source, 'Cargo.toml'))
+          fs.writeFileSync(destination, publishedManifest(name));
+        else fs.copyFileSync(file, destination);
       }
       fs.copyFileSync(license, path.join(stage, 'LICENSE.md'));
       if (isWasm) {
@@ -259,7 +288,7 @@ export async function buildRustSupply(signal, writeBindings = false) {
       }
       if (
         sourceId !== backendHash(inputsForDefault()) ||
-        JSON.stringify(supply.inputs) !== JSON.stringify(rustInputs(crateFiles(crate)))
+        JSON.stringify(supply.inputs) !== JSON.stringify(rustInputs(crateFiles(name)))
       )
         throw new Error('Rust SDK inputs changed during build');
       fs.writeFileSync(

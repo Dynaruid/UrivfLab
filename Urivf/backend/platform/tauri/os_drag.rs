@@ -3,6 +3,7 @@ use urivf_backend_core::BackendError;
 use tauri::{Runtime, Webview};
 
 #[cfg(target_os = "macos")]
+#[path = "../macos/drag.rs"]
 mod macos;
 #[cfg(target_os = "macos")]
 pub(super) use macos::on_event;

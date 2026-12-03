@@ -14,9 +14,9 @@
     "packages/example-counter",
     "packages/skia-foreground",
     "Urivf/sdk/tooling/contracts",
-    "Urivf/backend/urivf-backend-core/npm",
-    "Urivf/backend/urivf-backend-wasm/npm",
-    "Urivf/backend/tauri-plugin-urivf-backend/npm",
+    "Urivf/backend/core/npm",
+    "Urivf/backend/platform/web/npm",
+    "Urivf/backend/platform/npm",
     "tools/Urivf.Wgsl"
   ],
   "scripts": {
@@ -41,6 +41,7 @@
     "playwright": "1.64.0",
     "react": "19.2.0",
     "react-dom": "19.2.0",
+    "smol-toml": "1.9.1",
     "typescript": "npm:@typescript/typescript6@6.0.2"
   },
   "engines": {

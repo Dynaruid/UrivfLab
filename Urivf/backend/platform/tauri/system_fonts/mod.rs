@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #[cfg(target_os = "android")]
-#[path = "android.rs"]
+#[path = "../../android/fonts.rs"]
 mod platform;
 #[cfg(target_vendor = "apple")]
-#[path = "apple.rs"]
+#[path = "../../apple/fonts.rs"]
 mod platform;
 #[cfg(target_os = "linux")]
-#[path = "linux.rs"]
+#[path = "../../linux/fonts.rs"]
 mod platform;
 mod sfnt;
 

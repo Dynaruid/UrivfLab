@@ -5,8 +5,6 @@ use std::{
     collections::{HashMap, HashSet},
     sync::Mutex,
 };
-#[cfg(target_os = "linux")]
-use tauri::menu::{Menu, MenuBuilder, SubmenuBuilder};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use tauri::menu::{MenuItem, MenuItemBuilder};
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -15,9 +13,14 @@ use tauri::{
     ipc::Channel, AppHandle, Manager, RunEvent, Runtime, State, Webview, WebviewWindow, WindowEvent,
 };
 
+#[cfg(target_os = "linux")]
+#[path = "../linux/menu.rs"]
+mod linux_menu;
 #[cfg(target_os = "macos")]
+#[path = "../macos/windows.rs"]
 mod macos;
 #[cfg(windows)]
+#[path = "../windows/menu.rs"]
 mod windows_menu;
 
 #[derive(Clone, Copy)]
@@ -157,7 +160,7 @@ pub async fn watch_desktop_window<R: Runtime>(
             .get_webview_window(webview.label())
             .ok_or_else(closed)?;
         window
-            .set_menu(build_menu(
+            .set_menu(linux_menu::build_menu(
                 webview.app_handle(),
                 webview.label(),
                 features.menu,
@@ -301,23 +304,6 @@ fn menu_item<R: Runtime>(
         item = item.accelerator(accelerator);
     }
     item.build(app).map_err(failed)
-}
-
-#[cfg(target_os = "linux")]
-fn build_menu<R: Runtime>(
-    app: &AppHandle<R>,
-    label: &str,
-    groups: &[MenuGroup],
-) -> Result<Menu<R>, BackendError> {
-    let mut menu = MenuBuilder::new(app);
-    for group in groups {
-        let mut submenu = SubmenuBuilder::new(app, group.title);
-        for entry in group.items {
-            submenu = submenu.item(&menu_item(app, label, entry)?);
-        }
-        menu = menu.item(&submenu.build().map_err(failed)?);
-    }
-    menu.build().map_err(failed)
 }
 
 fn focus<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), BackendError> {

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["urivf-backend-core", "urivf-backend-wasm", "tauri-plugin-urivf-backend"]
-default-members = [".", "urivf-backend-core", "urivf-backend-wasm", "tauri-plugin-urivf-backend"]
+members = ["core", "platform", "platform/web"]
+default-members = [".", "core", "platform", "platform/web"]
 
 [package]
 name = "urivf-default-backend"
@@ -11,12 +11,12 @@ license = "BSD-3-Clause"
 publish = false
 
 [lib]
-path = "default.rs"
+path = "platform/web/default.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-urivf-backend-core = { path = "urivf-backend-core", version = "=0.1.0" }
-urivf-backend-wasm = { path = "urivf-backend-wasm", version = "=0.1.0" }
+urivf-backend-core = { path = "core", version = "=0.1.0" }
+urivf-backend-wasm = { path = "platform/web", version = "=0.1.0" }
 wasm-bindgen = "=0.2.128"
 
 [profile.release]

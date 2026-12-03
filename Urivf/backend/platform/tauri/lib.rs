@@ -7,14 +7,17 @@ use urivf_backend_core::{
     BackendError, BackendResult, ClipboardGrants, ClipboardInput, ClipboardPolicy, Description,
     Identity, Registry, Value,
 };
+#[path = "../android/commands.rs"]
 mod android;
 mod desktop_windows;
 mod device_store;
 mod file_drops;
 #[cfg(target_os = "ios")]
+#[path = "../ios/viewport.rs"]
 mod ios_viewport;
 mod locale_preferences;
 #[cfg(target_os = "macos")]
+#[path = "../macos/appkit.rs"]
 mod macos;
 mod os_drag;
 mod picked_files;
@@ -22,12 +25,15 @@ mod restoration;
 mod scroll_edge_effects;
 mod system_chrome;
 #[cfg(target_os = "ios")]
+#[path = "../ios/system_chrome.rs"]
 mod system_chrome_ios;
 #[cfg(any(target_os = "android", target_os = "linux", target_vendor = "apple"))]
 mod system_fonts;
 #[cfg(windows)]
+#[path = "../windows/acrylic.rs"]
 mod window_acrylic;
 #[cfg(windows)]
+#[path = "../windows/fonts.rs"]
 mod windows_fonts;
 
 pub use desktop_windows::{DesktopWindowFeatures, MenuEntry, MenuGroup};
