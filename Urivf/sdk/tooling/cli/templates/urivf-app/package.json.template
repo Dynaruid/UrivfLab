@@ -130,6 +130,7 @@
       },
       "native": {
         "identifier": "dev.urivf.app.tauri",
+        "androidWebViewHaptics": false,
         "windows": [
           {
             "label": "main",

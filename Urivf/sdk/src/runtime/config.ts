@@ -94,6 +94,8 @@ export interface UrivfTargetConfig {
   readonly productName?: string;
   /** Opt the bundled HTTPS app origin into Android WebView's cross-origin-isolated APIs. */
   readonly androidCrossOriginIsolated?: boolean;
+  /** Enable or disable Android WebView feedback for gestures such as a long press. */
+  readonly androidWebViewHaptics?: boolean;
   readonly windows?: readonly TauriWindowConfig[];
   /** HTTPS origins that serve linked font stylesheets or their font files. */
   readonly webFontOrigins?: readonly string[];
@@ -447,6 +449,7 @@ function defineTauri(tauri: UrivfTargetConfig): UrivfTargetConfig {
           'windows',
           'webFontOrigins',
           'androidCrossOriginIsolated',
+          'androidWebViewHaptics',
           'deviceUsage',
           'deepLinks',
         ].includes(key),
@@ -467,6 +470,8 @@ function defineTauri(tauri: UrivfTargetConfig): UrivfTargetConfig {
     typeof tauri.androidCrossOriginIsolated !== 'boolean'
   )
     throw new Error('targets.native.androidCrossOriginIsolated must be a boolean');
+  if (tauri.androidWebViewHaptics !== undefined && typeof tauri.androidWebViewHaptics !== 'boolean')
+    throw new Error('targets.native.androidWebViewHaptics must be a boolean');
   const fontOrigins = tauri.webFontOrigins;
   if (
     fontOrigins !== undefined &&

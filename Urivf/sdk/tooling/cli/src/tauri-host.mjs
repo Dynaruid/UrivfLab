@@ -716,6 +716,13 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
   const deviceLinks = deviceServices.has('deepLinks')
     ? deepLinkPluginConfig(tauri.deepLinks)
     : undefined;
+  const androidBackendConfig = {
+    ...(androidIsolation ? { androidCrossOriginIsolated: true } : {}),
+    ...(platform === 'android' && tauri.androidWebViewHaptics !== undefined
+      ? { androidWebViewHaptics: tauri.androidWebViewHaptics }
+      : {}),
+  };
+  const hasAndroidConfig = Object.keys(androidBackendConfig).length > 0;
   const fontOrigins = tauri.webFontOrigins?.join(' ');
   const allowWebFonts = (csp) => ({
     ...csp,
@@ -728,12 +735,12 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
     productName: tauri.productName ?? (display.replace(/[<>:"/\\|?*]/g, ' ').trim() || config.name),
     identifier: tauri.identifier,
     version,
-    ...(deviceLinks || androidIsolation
+    ...(deviceLinks || hasAndroidConfig
       ? {
           plugins: {
             ...base.plugins,
             ...(deviceLinks ? { 'deep-link': deviceLinks } : {}),
-            ...(androidIsolation ? { 'urivf-backend': { androidCrossOriginIsolated: true } } : {}),
+            ...(hasAndroidConfig ? { 'urivf-backend': androidBackendConfig } : {}),
           },
         }
       : {}),

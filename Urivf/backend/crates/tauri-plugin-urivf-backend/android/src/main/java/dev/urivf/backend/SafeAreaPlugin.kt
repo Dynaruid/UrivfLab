@@ -76,8 +76,10 @@ class SafeAreaPlugin(private val activity: Activity) : Plugin(activity) {
     private val documentQueries = Executors.newSingleThreadExecutor()
 
     override fun load(webView: WebView) {
+        val config = getConfig(JsonNode::class.java)
+        config.get("androidWebViewHaptics")?.let { webView.isHapticFeedbackEnabled = it.asBoolean() }
         if (
-            getConfig(JsonNode::class.java).path("androidCrossOriginIsolated").asBoolean(false) &&
+            config.path("androidCrossOriginIsolated").asBoolean(false) &&
             WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) &&
             WebViewFeature.isFeatureSupported(WebViewFeature.CROSS_ORIGIN_ISOLATED_ALLOWLIST)
         ) {

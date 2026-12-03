@@ -16,10 +16,10 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-650985823a7f09ed62ec8fcb5fde9522ef0fafe85d6609464b787705eac32054.tgz",
-    "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0-869ab275ceb5795c2fe2eeb56f4d3dd4f641771c2b52f49164a0e0bb81dcb2b2.tgz",
-    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-02f59bd526ebf905ba44409ee8e8c4cc4007815e50066e98bd92579d8ceab562.tgz",
-    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-e390efacf8d994c1c366feaac1d1eb8ccdac22110d7d1b086ecd3009e716d3f2.tgz",
+    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-6960cd90ab4f49d78faa40ed58ef38985a288160bfc137ba6e3bbc3710154227.tgz",
+    "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0-43a273454a8c11e0bcf1284537a735c67a8d006d23c3323c03fc3e941a450f10.tgz",
+    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-913b6b9fc431e1923655abd70bf73ba965f912dd7b840969f776edf0152b3194.tgz",
+    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-6fdd2a2e9d0e4a027766552d5184f7176085e3dc4f8d00d6cfee8aa4917bcba9.tgz",
     "@urivf/backend-rust": "file:.urivf/supply/urivf-backend-rust-0.1.0-e7678877d24e1383163f137fba98093a304eaa98d187a426eaee317652480366.tgz",
     "@urivf/backend-wasm": "file:.urivf/supply/urivf-backend-wasm-0.1.0-4085a9cecee3e7aed54ad0ee95c3743d6b91c3fcc4a11c20ebd99749d597ea97.tgz",
     "@urivf/backend-tauri": "file:.urivf/supply/urivf-backend-tauri-0.1.0-649a9bbbcf03599e861c04d74337243f9d84c3a292631987c9e073c7cf3b1950.tgz",
@@ -29,7 +29,7 @@
   },
   "devDependencies": {
     "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0-8cca212c24d002eaf016136210f288dc8a7a8e06711bbf699df4be2adea859ed.tgz",
-    "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0-a60309c805ae498847ee96986e6114597234b6a60be5e5c8a79b39e7b81e907a.tgz",
+    "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0-29a5361c0574a47daa5f0b8abeb127b06fecb8d0331c67ad891442ae8e4761cb.tgz",
     "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0-b791ede0a67037e4375592f75576121f838d3f4f64ea8bd7c822ddf767f133e4.tgz",
     "@tauri-apps/cli": "2.12.6",
     "@types/node": "24.10.1",
