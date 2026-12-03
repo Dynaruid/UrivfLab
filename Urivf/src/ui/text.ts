@@ -18,14 +18,13 @@ import {
   isCapturedTextArray,
 } from './text-input-data.ts';
 import type { TextRun, TextPlaceholder } from './text-styles.ts';
-// Keep current UI producers bounded separately from immutable recorded scenes
-// and the two admitted renderer frames. Retained resources retire by their real
-// leases, including while the next layout is replacing the current paragraphs.
 export const textLimits = Object.freeze({
   units: 4096,
   width: 16777216,
+  // Active references guide optional cache retention. Required layouts share
+  // the resident resource and input payload budgets below.
   resources: 256,
-  // One more page of short labels, including calendar days and weekday headers.
+  // Leave headroom for short labels when pages overlap.
   pageTransitionReserve: 48,
   retainedResources: 1024,
   producerUnits: 65536,
@@ -116,15 +115,12 @@ export function admitTextLayoutResources(
     invariant(false, 'invalid-text-request', 'Invalid transient paragraph request');
   // An unbounded aligned measurement can lay out twice. Its second layout
   // replaces the exact live transient producer under the same ownership gate.
-  // Count small labels independently of content-heavy paragraphs. UTF-16 units
-  // and serialized snapshot bytes bound aggregate content/style payloads before
-  // shaping; these are workload limits, not measurements of native heap bytes.
+  // Charge UTF-16 units and serialized input bytes to each logical producer.
   // A replacement discounts only its exact live producer. Its old recording/GPU
   // holders still consume the resident count and content budgets until retired.
   // Reusing an owned immutable paragraph adds one logical producer, but no
   // resident allocation. Its existing recordings remain fully charged.
   let resident = 0,
-    producers = 0,
     residentUnits = 0,
     producerUnits = 0,
     residentBytes = 0,
@@ -141,7 +137,6 @@ export function admitTextLayoutResources(
     const raw = isInitialProducer(layout),
       count = typeof raw === 'boolean' ? Number(raw) : raw;
     if (count) {
-      producers += count;
       producerUnits += cost.units * count;
       producerBytes += cost.bytes * count;
       if (layout === request.replacing) {
@@ -154,7 +149,6 @@ export function admitTextLayoutResources(
   checkTextLayoutAdmission(
     {
       resident,
-      producers,
       residentUnits,
       producerUnits,
       residentBytes,
@@ -173,7 +167,6 @@ export function admitAccountedTextLayoutResources(
   read: (candidate: TextInputCost) => TextLayoutResourceTotals & {
     readonly replacement: TextInputCost | undefined;
     readonly reusing: boolean;
-    readonly producerLimit?: number;
   },
   input: TextLayoutInput,
   request: TextLayoutRequest = {},
@@ -196,20 +189,20 @@ export function admitAccountedTextLayoutResources(
     candidate,
     request,
     retained,
-    totals.producerLimit,
   );
   return candidate;
 }
 function checkTextLayoutAdmission(
-  state: TextLayoutResourceTotals & { readonly replacing: boolean; readonly reusing: boolean },
+  state: Omit<TextLayoutResourceTotals, 'producers'> & {
+    readonly replacing: boolean;
+    readonly reusing: boolean;
+  },
   candidate: TextInputCost,
   request: TextLayoutRequest,
   retained?: TextLayout,
-  producerLimit: number = textLimits.resources,
 ): void {
   const {
     resident,
-    producers,
     residentUnits,
     producerUnits,
     residentBytes,
@@ -231,9 +224,6 @@ function checkTextLayoutAdmission(
     );
   if (!(resident + (reusing ? 0 : 1) <= textLimits.retainedResources))
     invariant(false, 'oversize', 'Retained paragraph resource budget exhausted');
-  const limit = Math.min(producerLimit, textLimits.resources + textLimits.pageTransitionReserve);
-  if (!(producers - (replacing ? 1 : 0) < limit + (request.transient ? 1 : 0)))
-    invariant(false, 'oversize', 'Live paragraph producer budget exhausted');
   if (
     !(
       residentUnits + (reusing ? 0 : candidate.units) <= textLimits.retainedUnits &&

@@ -50,15 +50,16 @@ export class _RenderScrollSemantics extends RenderProxyBox {
       position.haveDimensions &&
       described.min === position.minScrollExtent &&
       described.max === position.maxScrollExtent &&
-      described.pixels === position.pixels &&
       this.describedScrollable === this.scrollable &&
       this.hasStaticLayoutSemantics(
         _RenderScrollSemantics.prototype,
         _RenderScrollSemantics.prototype.describeSemanticsConfiguration,
       ) &&
       !Object.hasOwn(this, 'assembleSemanticsNode')
-    )
+    ) {
+      if (described.pixels !== position.pixels) this.markNeedsSemanticsGeometryUpdate();
       return;
+    }
     this.markNeedsSemanticsUpdate();
   }
   private readonly onScrollToOffset = (offset: Offset): void =>

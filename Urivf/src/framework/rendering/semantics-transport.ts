@@ -345,9 +345,17 @@ export class SemanticsTransportSnapshot {
     const { entries, root, owner } = previous;
     const affected = new Set<SemanticsNode>();
     const orderChanges = new Set<SemanticsNode>();
-    for (const node of dirty) {
+    const projectedDirty = new Set<SemanticsNode>();
+    for (const source of dirty) {
+      if (source.owner !== owner) return;
+      // The host exposes a merged subtree as a single control.
+      let node = source;
+      while (!entries.has(node) && node.isMergedIntoParent && node.parent) node = node.parent;
+      if (node !== source && !node.mergeAllDescendantsIntoThisNode) return;
+      if (projectedDirty.has(node)) continue;
       const entry = entries.get(node);
-      if (!entry || node.owner !== owner || node.mergeAllDescendantsIntoThisNode) return;
+      if (!entry) return;
+      projectedDirty.add(node);
       if (entry.parent) orderChanges.add(entry.parent);
       for (
         let current: SemanticsNode | undefined = node;
@@ -379,7 +387,7 @@ export class SemanticsTransportSnapshot {
       visited++;
       const before = entry.geometry;
       const geometry =
-        dirty.has(source) || inputsChanged
+        projectedDirty.has(source) || inputsChanged
           ? projectGeometry(source, matrix, clip, entry.hidden)
           : before;
       if (!!before !== !!geometry) valid = false;
@@ -400,9 +408,11 @@ export class SemanticsTransportSnapshot {
         const editorBounds = editor
           ? editorGeometry(editor, render, transform)
           : old.editorGeometry;
-        const scrollPosition = dirty.has(source)
-          ? (source.scrollPosition ?? undefined)
-          : old.scrollPosition;
+        let scrollPosition = old.scrollPosition;
+        if (projectedDirty.has(source)) {
+          const data = source.mergeAllDescendantsIntoThisNode ? source.getSemanticsData() : source;
+          scrollPosition = data.scrollPosition ?? undefined;
+        }
         const geometryChanged =
           !sameRect(old.bounds, rect) ||
           !sameEditor(old.editorGeometry, editorBounds) ||

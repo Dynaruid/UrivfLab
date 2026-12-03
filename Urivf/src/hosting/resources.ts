@@ -185,23 +185,8 @@ export class ResourceRegistry {
   private allocationSequence = 0;
   private optionalReclaimers: Set<() => void> | undefined;
   private reclaimingOptional = false;
-  private pageTransition = false;
   private preparationBudget: PreparationResourceBudget | undefined;
   private preparationBudgetProvider: (() => PreparationResourceBudget | undefined) | undefined;
-  /** @internal Allow the shared text reserve while laying out or painting overlapping pages. */
-  _withPageTransition<T>(perform: () => T): T {
-    const previous = this.pageTransition;
-    this.pageTransition = true;
-    try {
-      return perform();
-    } finally {
-      this.pageTransition = previous;
-    }
-  }
-  /** @internal Nested page transitions share the same reserve. */
-  get _inPageTransition(): boolean {
-    return this.pageTransition && !this.preparationBudget;
-  }
   /** @internal A parent can adopt a prepared child midway through required
    * layout; only allocations after that adoption belong to its generation. */
   _withPreparationBudgetProvider<T>(

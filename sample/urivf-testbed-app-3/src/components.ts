@@ -68,7 +68,7 @@ import { GalleryDrawer, mailDestinations } from './gallery-drawer.ts';
 
 type Update = (change: () => void) => void;
 type Example = (context: BuildContext, update: Update) => Widget;
-type Demo = readonly [label: string, build: Example, keepAlive?: boolean];
+type Demo = readonly [label: string, build: Example];
 type InputState = 'normal' | 'error' | 'disabled';
 const { Icons } = M;
 const sectionRadius = Radius.circular(12);
@@ -187,7 +187,7 @@ class SectionState extends AutomaticKeepAliveClientMixin<GallerySection> {
   private readonly focus = new FocusNode();
 
   protected get wantKeepAlive(): boolean {
-    return this.widget.demo[2] ?? false;
+    return true;
   }
 
   private readonly updateExample: Update = (change) => {
@@ -332,7 +332,6 @@ export class ComponentsState extends State<ComponentsScreen> {
   private switched = false;
   private iconSwitch = true;
 
-  // Keep sections attached when nested controls or a persistent sheet need their State.
   private readonly groups: readonly (readonly [string, readonly Demo[]])[] = [
     [
       'Actions',
@@ -357,7 +356,7 @@ export class ComponentsState extends State<ComponentsScreen> {
     [
       'Containment',
       [
-        ['Bottom sheet', (context, update) => this.bottomSheet(context, update), true],
+        ['Bottom sheet', (context, update) => this.bottomSheet(context, update)],
         ['Cards', (context) => this.cards(context)],
         ['Carousel', (context) => this.carousel(context)],
         ['Dialog', (context) => this.dialogs(context)],
@@ -392,7 +391,6 @@ export class ComponentsState extends State<ComponentsScreen> {
                 ),
               ),
             ),
-          true,
         ],
         [
           'Navigation rail',
@@ -421,8 +419,8 @@ export class ComponentsState extends State<ComponentsScreen> {
               }),
             ),
         ],
-        ['Tabs', () => this.tabs(), true],
-        ['Search', (_context, update) => this.search(update), true],
+        ['Tabs', () => this.tabs()],
+        ['Search', (_context, update) => this.search(update)],
         ['Top app bars', (context) => this.topAppBars(context)],
       ],
     ],
@@ -453,14 +451,14 @@ export class ComponentsState extends State<ComponentsScreen> {
               },
             }),
         ],
-        ['Menus', (context, update) => this.menus(context, update), true],
+        ['Menus', (context, update) => this.menus(context, update)],
         ['Radio buttons', (_context, update) => this.radios(update)],
         ['Sliders', (_context, update) => this.sliders(update)],
         ['Switches', (_context, update) => this.switches(update)],
       ],
     ],
-    ['Text inputs', [['Text fields', () => this.textInputs(), true]]],
-    ['Image demo', [['Image demo', () => new ComponentImage(), true]]],
+    ['Text inputs', [['Text fields', () => this.textInputs()]]],
+    ['Image demo', [['Image demo', () => new ComponentImage()]]],
   ];
 
   private readonly sections = this.groups.map(([name, demos]) =>
@@ -504,7 +502,6 @@ export class ComponentsState extends State<ComponentsScreen> {
 
   override build(): Widget {
     const wide = this.widget.wide;
-    // Preserve nested scroll positions while letting offscreen demos retire their render trees.
     return new PageStorage({
       bucket: this.demoScrollPositions,
       child: new Row(

@@ -38,22 +38,10 @@ export class TextLayoutBudget {
     const reuse = retainedIdentity
       ? this.accounting.record(retained!.resource, retainedIdentity)
       : undefined;
-    const totals = this.accounting.totals;
-    const replacement = previous && previous.producers > 0 ? previous : undefined;
-    const transitionLimit = textLimits.resources + textLimits.pageTransitionReserve;
-    // Existing producers can drain after the page scope ends. An exact
-    // replacement or a synchronous measurement can still use their budget.
-    const producerLimit = this.registry._inPageTransition
-      ? transitionLimit
-      : Math.max(
-          textLimits.resources,
-          replacement || request.transient ? Math.min(totals.producers, transitionLimit) : 0,
-        );
     return {
-      ...totals,
-      replacement,
+      ...this.accounting.totals,
+      replacement: previous && previous.producers > 0 ? previous : undefined,
       reusing: reuse !== undefined,
-      producerLimit,
     };
   }
   admit(
@@ -88,8 +76,7 @@ export class TextLayoutBudget {
           state = this.snapshot(request, retained);
         }
         const replacement = state.replacement;
-        // Reclaim optional work at the ordinary limit before using the page
-        // reserve. Frame leases can outlive the retired cache owners.
+        // High reference counts reclaim optional work before admitting a layout.
         if (
           state.producers - (replacement ? 1 : 0) >= textLimits.resources ||
           state.producerUnits - (replacement?.units ?? 0) + candidate.units >

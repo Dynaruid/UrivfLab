@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import com.android.build.api.artifact.SingleArtifact
 import groovy.json.JsonOutput
 
 // Applied by the app module after the settings callback has resolved the Cargo plugins.
@@ -48,7 +47,10 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
         .getOrElse(variant.buildType)
     if (variant.name != selected) return
     def format = debug ? 'apk' : 'aab'
-    def built = variant.artifacts.get(debug ? SingleArtifact.APK.INSTANCE : SingleArtifact.BUNDLE.INSTANCE)
+    // Applied scripts do not inherit the app plugin's compilation classpath.
+    def agp = plugins.getPlugin('com.android.application').class.classLoader
+    def artifactType = agp.loadClass('com.android.build.api.artifact.SingleArtifact$' + (debug ? 'APK' : 'BUNDLE'))
+    def built = variant.artifacts.get(artifactType.INSTANCE)
     tasks.register(debug ? 'urivfDebugApk' : 'urivfReleaseBundle', UrivfArtifactLocation) {
         variantName.set(variant.name)
         appId.set(variant.applicationId)
