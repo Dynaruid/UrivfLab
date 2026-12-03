@@ -32,7 +32,7 @@ Import APIs from explicit subpaths. Core has no aggregate root API.
 | [Framework](src/framework/) | Widgets, rendering, scheduling, gestures, animation, and navigation | `@urivf/core/framework/widgets/basic` |
 | [Services](src/services/) | Editing, platform channels, keyboard, and OS-service contracts | `@urivf/core/services/text-editing` |
 
-Public subpaths are listed in [package.json](package.json). Core does not depend on React Native or OS APIs.
+Register public TS files and aliases in [public-entries.json](public-entries.json). The package build generates the public subpaths in [package.json](package.json). Core does not depend on React Native or OS APIs.
 
 ## Inline backdrop effects
 

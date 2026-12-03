@@ -26,145 +26,52 @@
   },
   "files": [
     "dist",
-    "README.md",
-    "LICENSE.md",
     "providers",
     "licenses/Flutter-LICENSE.md",
     "licenses/FlutterEngine-LICENSE.md",
     "licenses/browser-input-sources.json",
-    "licenses/system-color-sources.json"
+    "licenses/system-color-sources.json",
+    "public-entries.json"
   ],
   "exports": {
-    "./platform-plugin": {
-      "types": "./dist/platform-plugin.d.ts",
-      "default": "./dist/platform-plugin.js"
-    },
-    "./texture": {
-      "types": "./dist/texture.d.ts",
-      "default": "./dist/texture.js"
-    },
-    "./windows-webview": {
-      "types": "./dist/windows-webview.d.ts",
-      "default": "./dist/windows-webview.js"
-    },
-    "./app": {
-      "types": "./dist/app.d.ts",
-      "default": "./dist/app.js"
-    },
-    "./devices": {
-      "types": "./dist/devices.d.ts",
-      "default": "./dist/devices.js"
-    },
-    "./os-drop": {
-      "types": "./dist/os-drop.d.ts",
-      "default": "./dist/os-drop.js"
-    },
-    "./runtime/app-localizations": {
-      "types": "./dist/runtime/app-localizations.d.ts",
-      "default": "./dist/runtime/app-localizations.js"
-    },
-    "./version": {
-      "types": "./dist/version.d.ts",
-      "default": "./dist/version.js"
-    },
-    "./backends/shared-assets": {
-      "types": "./dist/backends/shared-assets.d.ts",
-      "default": "./dist/backends/shared-assets.js"
-    },
-    "./runtime/bootstrap": {
-      "types": "./dist/runtime/bootstrap.d.ts",
-      "default": "./dist/runtime/bootstrap.js"
-    },
-    "./runtime/providers": {
-      "types": "./dist/runtime/providers.d.ts",
-      "default": "./dist/runtime/providers.js"
-    },
-    "./runtime/provider-migration": {
-      "types": "./dist/runtime/provider-migration.d.ts",
-      "default": "./dist/runtime/provider-migration.js"
-    },
-    "./runtime/config": {
-      "types": "./dist/runtime/config.d.ts",
-      "default": "./dist/runtime/config.js"
-    },
-    "./frontend/dom/application": {
-      "types": "./dist/frontend/dom/application.d.ts",
-      "default": "./dist/frontend/dom/application.js"
-    },
+    "./platform-plugin": "./dist/platform-plugin.js",
+    "./texture": "./dist/texture.js",
+    "./windows-webview": "./dist/windows-webview.js",
+    "./app": "./dist/app.js",
+    "./devices": "./dist/devices.js",
+    "./os-drop": "./dist/os-drop.js",
+    "./runtime/app-localizations": "./dist/runtime/app-localizations.js",
+    "./version": "./dist/version.js",
+    "./backends/shared-assets": "./dist/backends/shared-assets.js",
+    "./runtime/bootstrap": "./dist/runtime/bootstrap.js",
+    "./runtime/providers": "./dist/runtime/providers.js",
+    "./runtime/provider-migration": "./dist/runtime/provider-migration.js",
+    "./runtime/config": "./dist/runtime/config.js",
+    "./frontend/dom/application": "./dist/frontend/dom/application.js",
+    "./runtime/assets": "./dist/runtime/assets.js",
+    "./runtime/artifacts": "./dist/runtime/artifacts.js",
+    "./runtime/reload": "./dist/runtime/reload.js",
+    "./frontend/dom/surface": "./dist/frontend/dom/surface.js",
+    "./runtime/cohorts": "./dist/runtime/cohorts.js",
+    "./backends/browser/platform": "./dist/backends/browser/platform.js",
+    "./runtime/platform-messages": "./dist/runtime/platform-messages.js",
+    "./runtime/plugin-port": "./dist/runtime/plugin-port.js",
+    "./runtime/os-services": "./dist/runtime/os-services.js",
+    "./backends/browser/platform-messages": "./dist/backends/browser/platform-messages.js",
+    "./runtime/worker-messages": "./dist/runtime/worker-messages.js",
+    "./runtime/frame-clock": "./dist/runtime/frame-clock.js",
+    "./runtime/image-memory": "./dist/runtime/image-memory.js",
+    "./frontend/dom/environment": "./dist/frontend/dom/environment.js",
+    "./backends/web-wasm": "./dist/backends/web-wasm.js",
+    "./backends/tauri": "./dist/backends/tauri.js",
+    "./backends/backend-contract": "./dist/backends/backend-contract.js",
     "./providers/web.json": "./providers/web.json",
     "./providers/schema.json": "./providers/schema.json",
-    "./runtime/assets": {
-      "types": "./dist/runtime/assets.d.ts",
-      "default": "./dist/runtime/assets.js"
-    },
-    "./runtime/artifacts": {
-      "types": "./dist/runtime/artifacts.d.ts",
-      "default": "./dist/runtime/artifacts.js"
-    },
-    "./runtime/reload": {
-      "types": "./dist/runtime/reload.d.ts",
-      "default": "./dist/runtime/reload.js"
-    },
-    "./frontend/dom/surface": {
-      "types": "./dist/frontend/dom/surface.d.ts",
-      "default": "./dist/frontend/dom/surface.js"
-    },
-    "./runtime/cohorts": {
-      "types": "./dist/runtime/cohorts.d.ts",
-      "default": "./dist/runtime/cohorts.js"
-    },
-    "./package.json": "./package.json",
-    "./backends/browser/platform": {
-      "types": "./dist/backends/browser/platform.d.ts",
-      "default": "./dist/backends/browser/platform.js"
-    },
-    "./runtime/platform-messages": {
-      "types": "./dist/runtime/platform-messages.d.ts",
-      "default": "./dist/runtime/platform-messages.js"
-    },
-    "./runtime/plugin-port": {
-      "types": "./dist/runtime/plugin-port.d.ts",
-      "default": "./dist/runtime/plugin-port.js"
-    },
-    "./runtime/os-services": {
-      "types": "./dist/runtime/os-services.d.ts",
-      "default": "./dist/runtime/os-services.js"
-    },
-    "./backends/browser/platform-messages": {
-      "types": "./dist/backends/browser/platform-messages.d.ts",
-      "default": "./dist/backends/browser/platform-messages.js"
-    },
-    "./runtime/worker-messages": {
-      "types": "./dist/runtime/worker-messages.d.ts",
-      "default": "./dist/runtime/worker-messages.js"
-    },
-    "./runtime/frame-clock": {
-      "types": "./dist/runtime/frame-clock.d.ts",
-      "default": "./dist/runtime/frame-clock.js"
-    },
-    "./runtime/image-memory": {
-      "types": "./dist/runtime/image-memory.d.ts",
-      "default": "./dist/runtime/image-memory.js"
-    },
-    "./frontend/dom/environment": {
-      "types": "./dist/frontend/dom/environment.d.ts",
-      "default": "./dist/frontend/dom/environment.js"
-    },
-    "./backends/web-wasm": {
-      "types": "./dist/backends/web-wasm.d.ts",
-      "default": "./dist/backends/web-wasm.js"
-    },
-    "./backends/tauri": {
-      "types": "./dist/backends/tauri.d.ts",
-      "default": "./dist/backends/tauri.js"
-    },
-    "./backends/backend-contract": {
-      "types": "./dist/backends/backend-contract.d.ts",
-      "default": "./dist/backends/backend-contract.js"
-    }
+    "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "node ../eng/build-packages.mjs sdk"
+    "build": "node ../eng/build-packages.mjs sdk",
+    "prepack": "npm run build"
   },
   "license": "BSD-3-Clause"
 }

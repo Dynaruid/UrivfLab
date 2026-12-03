@@ -1,0 +1,8 @@
+{
+  "modules": [
+    "library.ts"
+  ],
+  "exports": {
+    "./native-manifest.json": "./native-manifest.json"
+  }
+}

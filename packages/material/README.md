@@ -29,7 +29,7 @@ import {ColorScheme} from '@urivf/material/color-scheme';
 | Data | `data-table`, `data-table-theme`, `data-table-source`, `paginated-data-table` |
 | Assets | `icons`, `icon-assets`, `animated-icons` |
 
-All names are relative to `@urivf/material/`. See [package.json](package.json) for the full export list.
+All names are relative to `@urivf/material/`. Register public TS files in [public-entries.json](public-entries.json). The package build generates the import paths in [package.json](package.json).
 
 ## Themes and state
 
@@ -67,8 +67,6 @@ Import `FloatingActionButton` from `@urivf/material/floating-action-button`. Use
 
 With a Hero-enabled navigator, use distinct `heroTag` values for multiple buttons on one route, or pass `null` to opt out. FABs register with Core Hero; Flutter's default flight tween and inherited-theme interpolation are not implemented, and end-to-end route flights are not covered by the check. Material 2 is not supported by the current Material theme.
 
-Run the mounted package regression with `node packages/material/eng/check-floating-action-button.mjs` after building Material.
-
 ## Bottom sheets
 
 Import `BottomSheet` and `showModalBottomSheet<T>` from `@urivf/material/bottom-sheet`. The inline widget leaves dismissal to its owner. The modal uses Core's nearest navigator by default, resolves with the value passed to `Navigator.pop`, and resolves to `undefined` on dismissal. Set `useRootNavigator` to use the outer navigator. The optional handle closes the sheet on activation; swipe-to-dismiss, draggable scrolling, and custom transition controllers are not available.
@@ -91,7 +89,7 @@ Table style overrides fall back to `DataTableTheme` and then `ThemeData.dataTabl
 
 Parity limits against Flutter `71e4717a61786faab4c7aa39825989305ed29e8a`: sort arrows switch immediately, without Flutter's fade, rotation, or baseline offset; dropdown underlines are not suppressed; and the Material-local `TableBorder` provides border painting but not Flutter's factories, interpolation, or value methods. Visual options are available through `DataTable.options` rather than individual Dart-style properties. Source semantics retain the table, row, header, and cell roles and the mixed checkbox state. The current host transport does not preserve all those roles or the mixed state. There is no separate semantic sort-direction property.
 
-Run `node packages/material/eng/check-data-table.mjs` after building Material. The Material Testbed has a sortable/selectable example under **Containment → Data table**.
+The Material Testbed has a sortable/selectable example under **Containment → Data table**.
 
 ### Paginated data table
 

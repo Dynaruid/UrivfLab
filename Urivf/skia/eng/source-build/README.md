@@ -46,7 +46,3 @@ After adoption, the package carries the new bytes under `generated/runtime`.
 If a source update marks the manifest `requires-build`, build and adopt the
 matching runtime before preparing a Web application. The npm dependency supplies
 public type declarations. Full dependency notice qualification remains PARTIAL.
-
-Run `node Urivf/skia/eng/source-build/check-webgl-shader-validation.mjs` after
-adopting the runtime. Chromium checks both a successful draw and a deliberately
-invalid shader, including the order of compile and link calls.

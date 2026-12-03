@@ -10,6 +10,7 @@ import {
   writeBuildState,
 } from '../sdk/tooling/cli/src/build-cache.mjs';
 import { packageBuildInputs } from './package-build-inputs.mjs';
+import { verifyPublicOutput, writePackageExports } from './public-entries.mjs';
 import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
 import { workspacePackages } from './workspace-packages.mjs';
 // Package ownership comes from workspace manifests, not a fixed core/SDK list.
@@ -25,6 +26,7 @@ export function buildPackage(name, signal) {
     packageBuildInputs(root, sdk, [
       import.meta.filename,
       path.join(import.meta.dirname, 'package-build-inputs.mjs'),
+      path.join(import.meta.dirname, 'public-entries.mjs'),
       path.join(import.meta.dirname, 'shader-assets.mjs'),
       path.join(root, 'Urivf/sdk/tooling/contracts/src/typescript-compiler.cjs'),
     ]);
@@ -36,6 +38,7 @@ export function buildPackage(name, signal) {
       fs.existsSync(output) &&
       JSON.stringify(hashTree(output)) === JSON.stringify(previous.output)
     ) {
+      if (project.publicExports) writePackageExports(sdk, project.publicExports);
       buildStage('typescript', start, {
         package: name,
         checks: 0,
@@ -213,6 +216,7 @@ export function buildPackage(name, signal) {
   try {
     compile('tsconfig.build.json', { outDir: staged });
     finalizeOutput(staged);
+    verifyPublicOutput(project.publicExports, staged);
     // Restore source-map paths after the generated tree moves from staging to dist.
     const visit = (directory) => {
       for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -274,6 +278,18 @@ export function buildPackage(name, signal) {
           throw error;
         }
       }
+    if (project.publicExports) {
+      try {
+        writePackageExports(sdk, project.publicExports);
+      } catch (error) {
+        if (fs.existsSync(backup)) copyTree(backup, output);
+        else {
+          filesIn(output);
+          fs.rmSync(insideSdk(output), { recursive: true, maxRetries: 3, retryDelay: 100 });
+        }
+        throw error;
+      }
+    }
     writeBuildState(state, { key: project.key, output: inventory });
     buildStage('typescript', start, { package: name, checks: 2, emits: 1, reason });
   } finally {

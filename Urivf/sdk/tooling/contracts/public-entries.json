@@ -1,0 +1,17 @@
+{
+  "modules": [
+    "provider.ts"
+  ],
+  "exports": {
+    "./typescript-compiler": {
+      "types": "./src/typescript-compiler.d.cts",
+      "default": "./src/typescript-compiler.cjs"
+    },
+    "./app-assets": "./src/app-assets.cjs",
+    "./installed-supply": "./src/installed-supply.cjs",
+    "./web-runtime": "./src/web-runtime.mjs",
+    "./node-files": "./src/node-files.mjs",
+    "./feature-packages": "./src/feature-packages.mjs",
+    "./backend-supply": "./src/backend-supply.mjs"
+  }
+}

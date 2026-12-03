@@ -27,7 +27,7 @@ import {CupertinoThemeData} from '@urivf/cupertino/theme';
 | Scrolling and selection | `refresh`, `scrollbar`, `scroll-behavior`, `text-selection` |
 | Assets | `icons`, `icon-assets` |
 
-All names are relative to `@urivf/cupertino/`. See [package.json](package.json) for all exports.
+All names are relative to `@urivf/cupertino/`. Register public TS files in [public-entries.json](public-entries.json). The package build generates the import paths in [package.json](package.json).
 
 ## Themes, controls, and editing
 

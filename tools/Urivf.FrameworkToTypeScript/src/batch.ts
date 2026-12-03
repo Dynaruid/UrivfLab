@@ -236,13 +236,14 @@ function dependencyIdentity(recipe: BatchRecipe): Record<string, string> {
     const p = registry.packages.find((p) => p.name === match[1]);
     if (!p) throw new Error('Unregistered public import: ' + specifier);
     const packageFile = path.join(repository, p.directory, 'package.json'),
-      manifest = read<{ exports: Record<string, { default: string }> }>(packageFile),
-      entry = manifest.exports['./' + match[2]];
-    if (!entry?.default) throw new Error('Public import is not exported: ' + specifier);
+      manifest = read<{ exports: Record<string, string | { default: string }> }>(packageFile),
+      entry = manifest.exports['./' + match[2]],
+      target = typeof entry === 'string' ? entry : entry?.default;
+    if (!target) throw new Error('Public import is not exported: ' + specifier);
     return path.resolve(
       repository,
       p.directory,
-      entry.default.replace('./dist/', './src/').replace(/\.js$/, '.ts'),
+      target.replace('./dist/', './src/').replace(/\.js$/, '.ts'),
     );
   }
   // Transitive imports are traversed with a cycle guard before visit's hash work.

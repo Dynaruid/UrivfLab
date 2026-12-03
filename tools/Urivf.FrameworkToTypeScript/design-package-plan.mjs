@@ -56,8 +56,10 @@ const existing = new Map();
 for (const pkg of ['cupertino', 'material']) {
   const manifest = JSON.parse(fs.readFileSync('packages/' + pkg + '/package.json', 'utf8'));
   for (const [specifier, entry] of Object.entries(manifest.exports)) {
+    const target = typeof entry === 'string' ? entry : entry.default;
+    if (!target?.startsWith('./dist/') || !target.endsWith('.js')) continue;
     const file =
-      'packages/' + pkg + '/' + entry.default.replace('./dist/', 'src/').replace(/\.js$/, '.ts');
+      'packages/' + pkg + '/' + target.replace('./dist/', 'src/').replace(/\.js$/, '.ts');
     const source = ts.createSourceFile(
       file,
       fs.readFileSync(file, 'utf8'),

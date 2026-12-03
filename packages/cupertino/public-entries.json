@@ -1,0 +1,80 @@
+{
+  "modules": [
+    "widgets.ts",
+    "constants.ts",
+    "debug.ts",
+    "cupertino-focus-halo.ts",
+    "search-field.ts",
+    "picker.ts",
+    "timer-picker.ts",
+    "date-picker.ts",
+    "segmented-control.ts",
+    "sliding-segmented-control.ts",
+    "context-menu.ts",
+    "context-menu-action.ts",
+    "text-selection.ts",
+    "theme.ts",
+    "magnifier.ts",
+    "cupertino-localizations.ts",
+    "text-selection-toolbar.ts",
+    "spell-check-suggestions-toolbar.ts",
+    "text-selection-toolbar-button.ts",
+    "desktop-text-selection-toolbar.ts",
+    {
+      "./desktop-text-selection": "text-selection.ts"
+    },
+    {
+      "./desktop-text-selection-toolbar-button": "desktop-text-selection-toolbar.ts"
+    },
+    {
+      "./localizations": "cupertino-localizations.ts"
+    },
+    "adaptive-text-selection-toolbar.ts",
+    {
+      "./internal/scrollbar-style-source-adapter": "internal/scrollbar/scrollbar-style-source-adapter.ts"
+    },
+    {
+      "./internal/scrollbar.generated": "internal/scrollbar/scrollbar.generated.ts"
+    },
+    "refresh.ts",
+    "scrollbar.ts",
+    "colors.ts",
+    "interface-level.ts",
+    "scroll-behavior.ts",
+    "text-theme.ts",
+    "app.ts",
+    "button.ts",
+    "activity-indicator.ts",
+    "slider.ts",
+    "thumb-painter.ts",
+    "icon-theme-data.ts",
+    "icons.ts",
+    "icon-assets.ts",
+    "expansion-tile.ts",
+    "list-tile.ts",
+    "list-section.ts",
+    "checkbox.ts",
+    "nav-bar.ts",
+    "menu-anchor.ts",
+    "bottom-tab-bar.ts",
+    "tab-scaffold.ts",
+    "tab-view.ts",
+    "page-scaffold.ts",
+    "text-field.ts",
+    "text-form-field-row.ts",
+    "form-row.ts",
+    "form-section.ts",
+    "dialog.ts",
+    "action-sheet.ts",
+    "radio.ts",
+    "switch.ts",
+    "route.ts",
+    "sheet.ts",
+    "internal/route/edge-shadow.ts",
+    "internal/route/back-gesture.ts"
+  ],
+  "exports": {
+    "./assets/CupertinoIcons.ttf": "./assets/CupertinoIcons.ttf",
+    "./licenses/CupertinoIcons-LICENSE.txt": "./licenses/CupertinoIcons-LICENSE.txt"
+  }
+}

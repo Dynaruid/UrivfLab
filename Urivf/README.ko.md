@@ -32,7 +32,7 @@ API는 명시적인 하위 경로에서 import합니다. Core는 패키지 루�
 | [Framework](src/framework/) | 위젯, 렌더링, 스케줄링, 제스처, 애니메이션과 내비게이션 | `@urivf/core/framework/widgets/basic` |
 | [Services](src/services/) | 편집, 플랫폼 채널, 키보드와 OS 서비스 계약 | `@urivf/core/services/text-editing` |
 
-공개 하위 경로는 [package.json](package.json)에 있습니다. Core는 React Native나 OS API에 의존하지 않습니다.
+공개할 TS 파일과 별칭을 [public-entries.json](public-entries.json)에 등록하면 패키지 빌드가 [package.json](package.json)의 공개 경로를 생성합니다. Core는 React Native나 OS API에 의존하지 않습니다.
 
 ## 인라인 배경 효과
 

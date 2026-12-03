@@ -42,30 +42,30 @@
 
 | 원본 | 이전 사용처와 현재 대응 |
 | --- | --- |
-| `render/skia/font_services.h` | Windows 문단용 폰트 관리자 인터페이스였다. 독립 문단 검사는 [테스트용 폰트 초기화](../eng/engine-contracts/tests/native_paragraph/fonts.rs)를 사용한다. |
+| `render/skia/font_services.h` | Windows 문단용 폰트 관리자 인터페이스였다. 당시 독립 문단 검사는 자체 테스트 코드에서 폰트를 초기화했다. |
 | `platform/windows/font_services.cpp` | 별도 네이티브 문단용 ICU와 DirectWrite 초기화였다. 실제 앱의 시스템 폰트 바이트 조회는 [Tauri 플러그인](../backend/crates/tauri-plugin-urivf-backend/src/windows_fonts.rs)이 담당한다. |
-| `platform/windows/input/WindowsMonotonic.h` | 입력 추적에 쓰던 QPC 시간축은 Rust의 `win32_input::monotonic_milliseconds`에서 검사한다. |
-| `platform/windows/input/WindowsInputTrace.h` | 트랙패드 추적용 매핑과 링 버퍼는 독립 Rust `input_trace` 모듈에 있다. |
-| `platform/windows/input/WindowsPrecisionTrackpad.h` | 직접 조작 뷰포트는 독립 Windows 프로브의 `PrecisionTrackpad`가 사용한다. 실제 WebView는 브라우저가 전달하는 입력을 받는다. |
+| `platform/windows/input/WindowsMonotonic.h` | 입력 추적에 쓰던 QPC 시간축은 Rust의 `win32_input::monotonic_milliseconds`에서 검사했다. |
+| `platform/windows/input/WindowsInputTrace.h` | 트랙패드 추적용 매핑과 링 버퍼는 독립 Rust `input_trace` 모듈에 있었다. |
+| `platform/windows/input/WindowsPrecisionTrackpad.h` | 직접 조작 뷰포트는 독립 Windows 프로브의 `PrecisionTrackpad`가 사용했다. 실제 WebView는 브라우저가 전달하는 입력을 받는다. |
 
 ## SDK 공급과 독립 도구
 
-`@urivf/cli`는 `templates`를 패키징한다. 기존 `templates/tauri/engine`의 23개 파일은 앱에 설치됐지만, 생성 호스트의 Cargo 의존성에는 `urivf-skia-foreground`만 전경 구현으로 지정돼 있었다. 독립 크레이트를 `Urivf/engine`으로 옮기고 [정밀 트랙패드 프로브](../eng/precision-probe/Cargo.toml)와 [네이티브 검사 도구](../eng/check-native.py)의 경로를 변경했다. 이동 당시 Rust 소스·테스트·잠금 파일·라이선스 23개를 원본과 대조했다. 패키지 입력 해시와 Tauri 호스트 캐시 키는 기존 템플릿 목록에서 자동으로 다시 계산된다.
+`@urivf/cli`는 `templates`를 패키징한다. 기존 `templates/tauri/engine`의 23개 파일은 앱에 설치됐지만, 생성 호스트의 Cargo 의존성에는 `urivf-skia-foreground`만 전경 구현으로 지정돼 있었다. 독립 크레이트를 `Urivf/engine`으로 옮기고 정밀 트랙패드 프로브와 네이티브 검사 도구의 경로를 변경했다. 이동 당시 Rust 소스·테스트·잠금 파일·라이선스 23개를 원본과 대조했다. 패키지 입력 해시와 Tauri 호스트 캐시 키는 기존 템플릿 목록에서 자동으로 다시 계산된다.
 
-| 독립 소비자 | 사용하는 모듈 |
+| 당시 독립 검사 | 확인한 기능 |
 | --- | --- |
-| [정밀 트랙패드 프로브](../eng/precision-probe/src/main.rs)와 단위 테스트 | 공통 트랙패드 상태, Win32 입력과 추적 버퍼 |
-| `../eng/engine-contracts/tests/contracts.rs` | UTF-16 문서 편집, 문단 티켓, 좌표, 트랙패드 관성 |
-| `../eng/engine-contracts/tests/text_geometry.rs`, `semantics_text` 단위 테스트 | 문서 선택, UTF-16 범위 수명, 문단 좌표와 화면 변환 |
-| `check-native.py paragraph`가 실행하는 [네이티브 문단 검사](../eng/engine-contracts/tests/native_paragraph.rs) | 선택 기능 `native-paragraph`의 Skia 질의와 Windows의 ICU·DirectWrite 초기화 |
+| 정밀 트랙패드 프로브와 단위 테스트 | 공통 트랙패드 상태, Win32 입력과 추적 버퍼 |
+| Rust 계약 테스트 | UTF-16 문서 편집, 문단 티켓, 좌표, 트랙패드 관성 |
+| 텍스트 좌표와 시맨틱스 단위 테스트 | 문서 선택, UTF-16 범위 수명, 문단 좌표와 화면 변환 |
+| 네이티브 문단 검사 | 선택 기능 `native-paragraph`의 Skia 질의와 Windows의 ICU·DirectWrite 초기화 |
 
-현재 [urivf-engine-contracts](../eng/engine-contracts/Cargo.toml)는 독립 검증에서 사용하는 문서, 문단, 좌표, 트랙패드 상태를 제공한다. [정밀 트랙패드 프로브](../eng/precision-probe/Cargo.toml)는 이 크레이트의 트랙패드 로직을 사용한다. SDK는 [Web 렌더러](skia-web/package.json)를 로드하고, Tauri 호스트 생성기는 [네이티브 전경 렌더러](../../packages/skia-foreground/urivf/Cargo.toml)를 플랫폼 뷰의 빌드 의존성으로 선언한다.
+독립 검사 크레이트와 정밀 트랙패드 프로브는 2026-12-03에 제거했다. SDK는 [Web 렌더러](skia-web/package.json)를 로드하고, Tauri 호스트 생성기는 [네이티브 전경 렌더러](../../packages/skia-foreground/urivf/Cargo.toml)를 플랫폼 뷰의 빌드 의존성으로 선언한다.
 
-Testbed 3의 [Linux 플랫폼 뷰 검사](../eng/check-tauri-linux-platform-views.py)는 빌드한 앱의 패키지 매니페스트를 인수로 받아 GTK 편집기의 표시·크기 변경·해제·재생성을 확인한다.
+Testbed 3의 Linux 플랫폼 뷰 검사는 빌드한 앱의 패키지 매니페스트를 인수로 받아 GTK 편집기의 표시·크기 변경·해제·재생성을 확인했다.
 
 ## 공급 경계
 
-제품 전경의 타깃별 바이너리와 해시는 [전경 공급 매니페스트](../../packages/skia-foreground/urivf/supply.json)가 관리한다. 독립 문단 검사에는 같은 리비전의 textlayout·ICU를 사용한다. 구형 장치의 Graphite 심볼 조사 명령은 제거했다. 구형 포크의 [파일 해시 목록](../skia/fork-files.json)과 패치는 당시 소스 이력을 보존한다.
+제품 전경의 타깃별 바이너리와 해시는 [전경 공급 매니페스트](../../packages/skia-foreground/urivf/supply.json)가 관리한다. 당시 독립 문단 검사에는 같은 리비전의 textlayout·ICU를 사용했다. 구형 장치의 Graphite 심볼 조사 명령은 제거했다. 구형 포크의 [파일 해시 목록](../skia/fork-files.json)과 패치는 당시 소스 이력을 보존한다.
 
 ## 정리 후 검증 (2026-12-02)
 
@@ -73,8 +73,8 @@ Testbed 3의 [Linux 플랫폼 뷰 검사](../eng/check-tauri-linux-platform-view
 | --- | --- |
 | 원본과 참조 | 기준 트리의 26개 경로와 위 표를 일대일 대조했다. 이번에 제거한 21개의 현재 경로·이전 투영 경로·헬퍼 항목을 확인하고, 빌드 및 패키지 입력에서 해당 파일을 가리키는 참조가 없는지 검사했다. Android 추가 정리 때는 Tauri 호스트 생성기와 Kotlin 플랫폼 뷰 소스를 대조하고 기존 arm64·x64 디버그 APK의 DEX에서 실제 편집기 플러그인을 확인했다. |
 | Testbed 3의 SDK 설치본 | `prepare:sample`이 변경된 CLI 하나를 다시 패키징했다. SHA-256 `1a9bd0d20ebbf30a54e8acf907e68ee8db6c5818fd7497bdde439ef5819aab91`인 아카이브의 파일 105개를 설치본과 바이트 단위로 대조했다. Tauri 템플릿 31개의 경로 집합이 소스·아카이브·설치본에서 일치했다. |
-| Web | 설치한 CLI로 Testbed 3 Web을 빌드했다. 빌드 ID는 `0fd360e7650d03e5c55050852dbfe211d9bbe1078493b1a8b92b035c150617fb`이다. [브라우저 플랫폼 뷰 검사](../eng/check-platform-views-dom.mjs)의 Chrome 시나리오 5개가 통과했다. direct·worker-transfer·worker-shared와 iframe 허용·거부를 포함한다. |
+| Web | 설치한 CLI로 Testbed 3 Web을 빌드했다. 빌드 ID는 `0fd360e7650d03e5c55050852dbfe211d9bbe1078493b1a8b92b035c150617fb`이다. 브라우저 플랫폼 뷰 검사의 Chrome 시나리오 5개가 통과했다. direct·worker-transfer·worker-shared와 iframe 허용·거부를 포함한다. |
 | 문단 질의 | 실제 CanvasKit Wasm에서 한글과 이모지가 섞인 문단을 너비 300과 45로 조판했다. 줄 수가 달라진 두 레이아웃 모두 UTF-16 범위 `3..4`의 상자 중심을 hit 질의했을 때 같은 글자 범위를 돌려줬다. 첫 레이아웃을 해제한 뒤 해당 질의가 거부되고 두 번째 레이아웃은 계속 조회됐다. |
-| Windows x64 | 설치된 전경 크레이트에서 Testbed 3 EXE와 NSIS를 빌드했다. 빌드 ID `12629b24f181b419af7a9c345fd6a152b3bcc3064ad7872b2f4c090cbf3ddaec`의 EXE를 오프라인 WebView2로 실행했다. [Windows 패키지 검사](../eng/check-tauri-windows.mjs)의 `--win32-platform-views`에서 Rust IPC, 전경 블러의 픽셀 차이, 실제 EDIT 입력과 16줄 스크롤, 복수 컨트롤, 192→120 DPI 이동 후 UIA 선택 유지를 확인했다. |
+| Windows x64 | 설치된 전경 크레이트에서 Testbed 3 EXE와 NSIS를 빌드했다. 빌드 ID `12629b24f181b419af7a9c345fd6a152b3bcc3064ad7872b2f4c090cbf3ddaec`의 EXE를 오프라인 WebView2로 실행했다. Windows 패키지 검사의 `--win32-platform-views`에서 Rust IPC, 전경 블러의 픽셀 차이, 실제 EDIT 입력과 16줄 스크롤, 복수 컨트롤, 192→120 DPI 이동 후 UIA 선택 유지를 확인했다. |
 | Android·Linux·macOS·iOS | Testbed 3의 설치된 CLI로 각 타깃의 호스트를 생성했다. 타깃에 맞는 플랫폼 뷰 모듈 등록과 Cargo 경로가 설치된 CPU Skia 전경을 가리키는 것을 확인했다. 이 네 타깃의 네이티브 빌드와 기기 실행은 이번 검증에서 생략했다. |
-| 계약 및 독립 도구 | [CanvasKit](../eng/check-web-canvaskit.mjs)·[frame wire](../eng/check-web-frame-wire.mjs)·[semantics transport](../eng/check-semantics-transport.mjs) 검사 6건이 통과했다. Vulkan 전용 모듈을 정리한 뒤 `python Urivf/eng/check-native.py paragraph`로 Windows 입력·네이티브 문단을 포함한 Rust 테스트 11건을 통과했고 `precision-probe`를 빌드했다. |
+| 계약 및 독립 도구 | CanvasKit·frame wire·semantics transport 검사 6건이 통과했다. Vulkan 전용 모듈을 정리한 뒤 독립 문단 검사로 Windows 입력·네이티브 문단을 포함한 Rust 테스트 11건을 통과했고 `precision-probe`를 빌드했다. |

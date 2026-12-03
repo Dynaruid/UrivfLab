@@ -4,6 +4,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import { sha256 } from '../sdk/tooling/contracts/src/node-files.mjs';
 import { fingerprint, hashTree } from '../sdk/tooling/cli/src/build-cache.mjs';
+import { readPublicExports } from './public-entries.mjs';
 
 const declaration = (file) => /\.d\.[cm]?ts$/.test(file);
 const compilerDirectory = '@typescript/typescript-' + process.platform + '-' + process.arch;
@@ -33,6 +34,8 @@ export function packageBuildInputs(root, directory, scripts) {
     );
   const manifestFile = path.join(directory, 'package.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  const publicExports = readPublicExports(directory);
+  if (publicExports) manifest.exports = publicExports;
   const modules = path.join(root, 'node_modules');
   const dependencies = new Set([
     ...Object.keys({
@@ -74,11 +77,11 @@ export function packageBuildInputs(root, directory, scripts) {
     node: process.version,
     typescript: ts.version,
     config: [...configs].sort(([a], [b]) => a.localeCompare(b)),
-    manifest: sha256(manifestFile),
+    manifest,
     sources: parsed.fileNames.sort().map((file) => [file, sha256(file)]),
     dependencies: [...typeInputs].sort(([a], [b]) => a.localeCompare(b)),
     shaders: fs.existsSync(shaders) ? hashTree(shaders) : [],
     scripts: scripts.map((file) => sha256(file)),
   };
-  return { parsed, key: fingerprint(inputs) };
+  return { parsed, publicExports, key: fingerprint(inputs) };
 }

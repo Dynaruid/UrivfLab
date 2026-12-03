@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
 import path from 'node:path';
+import { readPublicExports, verifyPublicOutput } from './public-entries.mjs';
 const inside = (root, file) => {
   const relative = path.relative(root, file);
   return (
@@ -19,6 +20,10 @@ export function verifyPackageSourceInputs(directory) {
   const fail = (message) => {
     throw Error('Rebuild ' + manifest.name + ' before supply: ' + message);
   };
+  const publicExports = readPublicExports(root);
+  if (publicExports && JSON.stringify(publicExports) !== JSON.stringify(manifest.exports))
+    fail('package exports differ from public-entries.json');
+  verifyPublicOutput(publicExports, dist);
   if (!fs.existsSync(dist)) {
     if (
       /"(?:\.\/)?dist(?:\/|")/.test(

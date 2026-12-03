@@ -50,7 +50,7 @@ const owners = await Promise.all(
     directory,
     manifest: JSON.parse(await readFile(path.join(root, directory, 'package.json'), 'utf8')) as {
       name: string;
-      exports?: Record<string, { default?: string }>;
+      exports?: Record<string, string | { default?: string }>;
     },
   })),
 );
@@ -60,12 +60,13 @@ const packages = owners.filter(
 function awaitableConfig(directory: string): boolean {
   return ts.sys.fileExists(path.join(root, directory, 'tsconfig.build.json'));
 }
-function authoringFile(directory: string, entry: { default?: string }): string | null {
-  if (!entry.default?.startsWith('./dist/') || !entry.default.endsWith('.js')) return null;
+function authoringFile(directory: string, entry: string | { default?: string }): string | null {
+  const target = typeof entry === 'string' ? entry : entry.default;
+  if (!target?.startsWith('./dist/') || !target.endsWith('.js')) return null;
   const file = path.resolve(
     root,
     directory,
-    entry.default.replace('./dist/', './src/').replace(/\.js$/, '.ts'),
+    target.replace('./dist/', './src/').replace(/\.js$/, '.ts'),
   );
   return ts.sys.fileExists(file + 'x') && !ts.sys.fileExists(file) ? file + 'x' : file;
 }

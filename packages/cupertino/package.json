@@ -12,267 +12,81 @@
     "src",
     "!src/generated",
     "dist",
-    "README.md",
-    "LICENSE.md",
     "licenses",
-    "assets"
+    "assets",
+    "public-entries.json"
   ],
   "exports": {
-    "./widgets": {
-      "types": "./dist/widgets.d.ts",
-      "default": "./dist/widgets.js"
-    },
-    "./constants": {
-      "types": "./dist/constants.d.ts",
-      "default": "./dist/constants.js"
-    },
-    "./debug": {
-      "types": "./dist/debug.d.ts",
-      "default": "./dist/debug.js"
-    },
-    "./cupertino-focus-halo": {
-      "types": "./dist/cupertino-focus-halo.d.ts",
-      "default": "./dist/cupertino-focus-halo.js"
-    },
-    "./search-field": {
-      "types": "./dist/search-field.d.ts",
-      "default": "./dist/search-field.js"
-    },
-    "./picker": {
-      "types": "./dist/picker.d.ts",
-      "default": "./dist/picker.js"
-    },
-    "./timer-picker": {
-      "types": "./dist/timer-picker.d.ts",
-      "default": "./dist/timer-picker.js"
-    },
-    "./date-picker": {
-      "types": "./dist/date-picker.d.ts",
-      "default": "./dist/date-picker.js"
-    },
-    "./segmented-control": {
-      "types": "./dist/segmented-control.d.ts",
-      "default": "./dist/segmented-control.js"
-    },
-    "./sliding-segmented-control": {
-      "types": "./dist/sliding-segmented-control.d.ts",
-      "default": "./dist/sliding-segmented-control.js"
-    },
-    "./context-menu": {
-      "types": "./dist/context-menu.d.ts",
-      "default": "./dist/context-menu.js"
-    },
-    "./context-menu-action": {
-      "types": "./dist/context-menu-action.d.ts",
-      "default": "./dist/context-menu-action.js"
-    },
-    "./text-selection": {
-      "types": "./dist/text-selection.d.ts",
-      "default": "./dist/text-selection.js"
-    },
-    "./theme": {
-      "types": "./dist/theme.d.ts",
-      "default": "./dist/theme.js"
-    },
-    "./magnifier": {
-      "types": "./dist/magnifier.d.ts",
-      "default": "./dist/magnifier.js"
-    },
-    "./cupertino-localizations": {
-      "types": "./dist/cupertino-localizations.d.ts",
-      "default": "./dist/cupertino-localizations.js"
-    },
-    "./text-selection-toolbar": {
-      "types": "./dist/text-selection-toolbar.d.ts",
-      "default": "./dist/text-selection-toolbar.js"
-    },
-    "./spell-check-suggestions-toolbar": {
-      "types": "./dist/spell-check-suggestions-toolbar.d.ts",
-      "default": "./dist/spell-check-suggestions-toolbar.js"
-    },
-    "./text-selection-toolbar-button": {
-      "types": "./dist/text-selection-toolbar-button.d.ts",
-      "default": "./dist/text-selection-toolbar-button.js"
-    },
-    "./desktop-text-selection-toolbar": {
-      "types": "./dist/desktop-text-selection-toolbar.d.ts",
-      "default": "./dist/desktop-text-selection-toolbar.js"
-    },
-    "./desktop-text-selection": {
-      "types": "./dist/text-selection.d.ts",
-      "default": "./dist/text-selection.js"
-    },
-    "./desktop-text-selection-toolbar-button": {
-      "types": "./dist/desktop-text-selection-toolbar.d.ts",
-      "default": "./dist/desktop-text-selection-toolbar.js"
-    },
-    "./localizations": {
-      "types": "./dist/cupertino-localizations.d.ts",
-      "default": "./dist/cupertino-localizations.js"
-    },
-    "./adaptive-text-selection-toolbar": {
-      "types": "./dist/adaptive-text-selection-toolbar.d.ts",
-      "default": "./dist/adaptive-text-selection-toolbar.js"
-    },
-    "./internal/scrollbar-style-source-adapter": {
-      "types": "./dist/internal/scrollbar/scrollbar-style-source-adapter.d.ts",
-      "default": "./dist/internal/scrollbar/scrollbar-style-source-adapter.js"
-    },
-    "./internal/scrollbar.generated": {
-      "types": "./dist/internal/scrollbar/scrollbar.generated.d.ts",
-      "default": "./dist/internal/scrollbar/scrollbar.generated.js"
-    },
-    "./refresh": {
-      "types": "./dist/refresh.d.ts",
-      "default": "./dist/refresh.js"
-    },
-    "./scrollbar": {
-      "types": "./dist/scrollbar.d.ts",
-      "default": "./dist/scrollbar.js"
-    },
-    "./colors": {
-      "types": "./dist/colors.d.ts",
-      "default": "./dist/colors.js"
-    },
-    "./interface-level": {
-      "types": "./dist/interface-level.d.ts",
-      "default": "./dist/interface-level.js"
-    },
-    "./scroll-behavior": {
-      "types": "./dist/scroll-behavior.d.ts",
-      "default": "./dist/scroll-behavior.js"
-    },
-    "./text-theme": {
-      "types": "./dist/text-theme.d.ts",
-      "default": "./dist/text-theme.js"
-    },
-    "./app": {
-      "types": "./dist/app.d.ts",
-      "default": "./dist/app.js"
-    },
-    "./button": {
-      "types": "./dist/button.d.ts",
-      "default": "./dist/button.js"
-    },
-    "./activity-indicator": {
-      "types": "./dist/activity-indicator.d.ts",
-      "default": "./dist/activity-indicator.js"
-    },
-    "./slider": {
-      "types": "./dist/slider.d.ts",
-      "default": "./dist/slider.js"
-    },
-    "./thumb-painter": {
-      "types": "./dist/thumb-painter.d.ts",
-      "default": "./dist/thumb-painter.js"
-    },
-    "./icon-theme-data": {
-      "types": "./dist/icon-theme-data.d.ts",
-      "default": "./dist/icon-theme-data.js"
-    },
-    "./icons": {
-      "types": "./dist/icons.d.ts",
-      "default": "./dist/icons.js"
-    },
-    "./icon-assets": {
-      "types": "./dist/icon-assets.d.ts",
-      "default": "./dist/icon-assets.js"
-    },
+    "./widgets": "./dist/widgets.js",
+    "./constants": "./dist/constants.js",
+    "./debug": "./dist/debug.js",
+    "./cupertino-focus-halo": "./dist/cupertino-focus-halo.js",
+    "./search-field": "./dist/search-field.js",
+    "./picker": "./dist/picker.js",
+    "./timer-picker": "./dist/timer-picker.js",
+    "./date-picker": "./dist/date-picker.js",
+    "./segmented-control": "./dist/segmented-control.js",
+    "./sliding-segmented-control": "./dist/sliding-segmented-control.js",
+    "./context-menu": "./dist/context-menu.js",
+    "./context-menu-action": "./dist/context-menu-action.js",
+    "./text-selection": "./dist/text-selection.js",
+    "./theme": "./dist/theme.js",
+    "./magnifier": "./dist/magnifier.js",
+    "./cupertino-localizations": "./dist/cupertino-localizations.js",
+    "./text-selection-toolbar": "./dist/text-selection-toolbar.js",
+    "./spell-check-suggestions-toolbar": "./dist/spell-check-suggestions-toolbar.js",
+    "./text-selection-toolbar-button": "./dist/text-selection-toolbar-button.js",
+    "./desktop-text-selection-toolbar": "./dist/desktop-text-selection-toolbar.js",
+    "./desktop-text-selection": "./dist/text-selection.js",
+    "./desktop-text-selection-toolbar-button": "./dist/desktop-text-selection-toolbar.js",
+    "./localizations": "./dist/cupertino-localizations.js",
+    "./adaptive-text-selection-toolbar": "./dist/adaptive-text-selection-toolbar.js",
+    "./internal/scrollbar-style-source-adapter": "./dist/internal/scrollbar/scrollbar-style-source-adapter.js",
+    "./internal/scrollbar.generated": "./dist/internal/scrollbar/scrollbar.generated.js",
+    "./refresh": "./dist/refresh.js",
+    "./scrollbar": "./dist/scrollbar.js",
+    "./colors": "./dist/colors.js",
+    "./interface-level": "./dist/interface-level.js",
+    "./scroll-behavior": "./dist/scroll-behavior.js",
+    "./text-theme": "./dist/text-theme.js",
+    "./app": "./dist/app.js",
+    "./button": "./dist/button.js",
+    "./activity-indicator": "./dist/activity-indicator.js",
+    "./slider": "./dist/slider.js",
+    "./thumb-painter": "./dist/thumb-painter.js",
+    "./icon-theme-data": "./dist/icon-theme-data.js",
+    "./icons": "./dist/icons.js",
+    "./icon-assets": "./dist/icon-assets.js",
+    "./expansion-tile": "./dist/expansion-tile.js",
+    "./list-tile": "./dist/list-tile.js",
+    "./list-section": "./dist/list-section.js",
+    "./checkbox": "./dist/checkbox.js",
+    "./nav-bar": "./dist/nav-bar.js",
+    "./menu-anchor": "./dist/menu-anchor.js",
+    "./bottom-tab-bar": "./dist/bottom-tab-bar.js",
+    "./tab-scaffold": "./dist/tab-scaffold.js",
+    "./tab-view": "./dist/tab-view.js",
+    "./page-scaffold": "./dist/page-scaffold.js",
+    "./text-field": "./dist/text-field.js",
+    "./text-form-field-row": "./dist/text-form-field-row.js",
+    "./form-row": "./dist/form-row.js",
+    "./form-section": "./dist/form-section.js",
+    "./dialog": "./dist/dialog.js",
+    "./action-sheet": "./dist/action-sheet.js",
+    "./radio": "./dist/radio.js",
+    "./switch": "./dist/switch.js",
+    "./route": "./dist/route.js",
+    "./sheet": "./dist/sheet.js",
+    "./internal/route/edge-shadow": "./dist/internal/route/edge-shadow.js",
+    "./internal/route/back-gesture": "./dist/internal/route/back-gesture.js",
     "./assets/CupertinoIcons.ttf": "./assets/CupertinoIcons.ttf",
-    "./licenses/CupertinoIcons-LICENSE.txt": "./licenses/CupertinoIcons-LICENSE.txt",
-    "./expansion-tile": {
-      "types": "./dist/expansion-tile.d.ts",
-      "default": "./dist/expansion-tile.js"
-    },
-    "./list-tile": {
-      "types": "./dist/list-tile.d.ts",
-      "default": "./dist/list-tile.js"
-    },
-    "./list-section": {
-      "types": "./dist/list-section.d.ts",
-      "default": "./dist/list-section.js"
-    },
-    "./checkbox": {
-      "types": "./dist/checkbox.d.ts",
-      "default": "./dist/checkbox.js"
-    },
-    "./nav-bar": {
-      "types": "./dist/nav-bar.d.ts",
-      "default": "./dist/nav-bar.js"
-    },
-    "./menu-anchor": {
-      "types": "./dist/menu-anchor.d.ts",
-      "default": "./dist/menu-anchor.js"
-    },
-    "./bottom-tab-bar": {
-      "types": "./dist/bottom-tab-bar.d.ts",
-      "default": "./dist/bottom-tab-bar.js"
-    },
-    "./tab-scaffold": {
-      "types": "./dist/tab-scaffold.d.ts",
-      "default": "./dist/tab-scaffold.js"
-    },
-    "./tab-view": {
-      "types": "./dist/tab-view.d.ts",
-      "default": "./dist/tab-view.js"
-    },
-    "./page-scaffold": {
-      "types": "./dist/page-scaffold.d.ts",
-      "default": "./dist/page-scaffold.js"
-    },
-    "./text-field": {
-      "types": "./dist/text-field.d.ts",
-      "default": "./dist/text-field.js"
-    },
-    "./text-form-field-row": {
-      "types": "./dist/text-form-field-row.d.ts",
-      "default": "./dist/text-form-field-row.js"
-    },
-    "./form-row": {
-      "types": "./dist/form-row.d.ts",
-      "default": "./dist/form-row.js"
-    },
-    "./form-section": {
-      "types": "./dist/form-section.d.ts",
-      "default": "./dist/form-section.js"
-    },
-    "./dialog": {
-      "types": "./dist/dialog.d.ts",
-      "default": "./dist/dialog.js"
-    },
-    "./action-sheet": {
-      "types": "./dist/action-sheet.d.ts",
-      "default": "./dist/action-sheet.js"
-    },
-    "./radio": {
-      "types": "./dist/radio.d.ts",
-      "default": "./dist/radio.js"
-    },
-    "./switch": {
-      "types": "./dist/switch.d.ts",
-      "default": "./dist/switch.js"
-    },
-    "./route": {
-      "types": "./dist/route.d.ts",
-      "default": "./dist/route.js"
-    },
-    "./sheet": {
-      "types": "./dist/sheet.d.ts",
-      "default": "./dist/sheet.js"
-    },
-    "./internal/route/edge-shadow": {
-      "types": "./dist/internal/route/edge-shadow.d.ts",
-      "default": "./dist/internal/route/edge-shadow.js"
-    },
-    "./internal/route/back-gesture": {
-      "types": "./dist/internal/route/back-gesture.d.ts",
-      "default": "./dist/internal/route/back-gesture.js"
-    }
+    "./licenses/CupertinoIcons-LICENSE.txt": "./licenses/CupertinoIcons-LICENSE.txt"
   },
   "peerDependencies": {
     "@urivf/core": "0.17.0"
   },
   "scripts": {
-    "build": "node ../../Urivf/eng/build-packages.mjs cupertino"
+    "build": "node ../../Urivf/eng/build-packages.mjs cupertino",
+    "prepack": "npm run build"
   }
 }

@@ -48,6 +48,8 @@ npx.cmd --no-install urivf create-package packages/greetings --name @demo/greeti
 
 새 패키지의 `src/index.ts`는 TypeScript API를 제공하고, `urivf/src/lib.rs`는 Web과 네이티브가 공유하는 Rust 명령을 구현합니다. 독립적으로 배포하려면 생성된 README의 `npm pack` 절차를 따릅니다. 저장소의 SDK 공급에 포함하려면 루트 `package.json`의 `workspaces`에 디렉터리를 추가하고 `npm install`을 실행합니다. 앱에서는 `urivf.packages`에 패키지 이름을 등록합니다. [패키지 형식](Urivf/sdk/tooling/cli/README.ko.md#urivf-기능-패키지)
 
+`public-entries.json`이 있는 SDK 워크스페이스에서는 공개할 파일을 `src/` 기준으로 `modules`에 한 번 등록합니다. 예를 들어 Material에 `"filled-button.ts"`를 등록하면 앱에서 `@urivf/material/filled-button`으로 가져올 수 있습니다. 같은 소스에 별칭을 주려면 `{ "./desktop-text-selection": "text-selection.ts" }`처럼 적습니다. JSON이나 폰트 파일은 같은 목록의 `exports`에 지정합니다. 워크스페이스 빌드와 `npm pack`이 `package.json`의 Node용 `exports`를 생성합니다. 소스 목록과 함께 갱신된 `package.json`을 커밋합니다. [Material 공개 모듈 목록](packages/material/public-entries.json)
+
 ## 문서
 
 | 경로 | 내용 |
@@ -55,7 +57,7 @@ npx.cmd --no-install urivf create-package packages/greetings --name @demo/greeti
 | [Core](Urivf/README.ko.md) | 위젯과 프레임워크 |
 | [SDK](Urivf/sdk/README.ko.md) | 공용 DOM 화면, 호스트 서비스와 자산 |
 | [Rust 백엔드](Urivf/backend/) | 공통 API, Wasm 어댑터와 Tauri 플러그인 |
-| [렌더링 엔진](Urivf/engine/) · [검사 도구](Urivf/eng/) | Web·Tauri WebView 공용 CanvasKit 렌더러와 독립 검증 도구 |
+| [렌더링 엔진](Urivf/engine/) · [빌드 도구](Urivf/eng/) | Web·Tauri WebView 공용 CanvasKit 렌더러와 SDK·샘플 빌드 스크립트 |
 | [Skia](Urivf/skia/README.ko.md) | CanvasKit 공급과 렌더링 |
 | [CLI](Urivf/sdk/tooling/cli/README.ko.md) | 앱 생성, SDK 공급과 타깃별 명령 |
 | [Demo](sample/urivf-demo-app/README.ko.md), [Testbed 2](sample/urivf-testbed-app-2/README.ko.md), [Testbed 3](sample/urivf-testbed-app-3/README.ko.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.ko.md) | 샘플 앱 |

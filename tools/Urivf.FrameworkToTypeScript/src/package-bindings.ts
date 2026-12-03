@@ -15,7 +15,7 @@ export interface RequiredPackageExport {
   manifest: string;
   key: string;
   source: string;
-  entry: { types: string; default: string };
+  entry: string | Record<string, string>;
 }
 
 /** Bind retained imports to their registered producer's package API. The caller
@@ -139,15 +139,17 @@ function packageBinder(root: string, file: string) {
     if (!existing) {
       if (exports[key])
         throw new Error('Conflicting package export: ' + producer.name + key.slice(1));
-      const entry = { types: './dist/' + relative.replace(/\.ts$/, '.d.ts'), default: output };
+      const catalog = path.join(producer.directory, 'public-entries.json');
+      const sourceManaged = fs.existsSync(path.join(root, catalog));
       required.set(producer.name + key, {
         package: producer.name,
-        manifest: path
-          .relative(root, path.join(root, producer.directory, 'package.json'))
-          .replaceAll('\\', '/'),
+        manifest: (sourceManaged
+          ? catalog
+          : path.join(producer.directory, 'package.json')
+        ).replaceAll('\\', '/'),
         key,
         source: path.relative(root, target).replaceAll('\\', '/'),
-        entry,
+        entry: sourceManaged ? { [key]: relative } : output,
       });
     }
     return producer.name + (key === '.' ? '' : key.slice(1));

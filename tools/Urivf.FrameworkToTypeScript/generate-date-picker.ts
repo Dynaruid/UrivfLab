@@ -360,12 +360,14 @@ for (const base of ['Urivf/src', 'packages/material/src', 'packages/cupertino/sr
       }
     }
   }
-const coreExports = JSON.parse(fs.readFileSync('Urivf/package.json', 'utf8')).exports;
+const coreExports: Record<string, string | { default?: string; import?: string }> = JSON.parse(
+  fs.readFileSync('Urivf/package.json', 'utf8'),
+).exports;
 function moduleFor(file: string) {
   if (file.startsWith('Urivf/src/')) {
     const dist = './dist/' + file.slice(10).replace(/\.ts$/, '.js');
-    const found = Object.entries(coreExports).find(
-      ([, v]: any) => v.default === dist || v.import === dist,
+    const found = Object.entries(coreExports).find(([, entry]) =>
+      typeof entry === 'string' ? entry === dist : entry.default === dist || entry.import === dist,
     );
     return found ? '@urivf/core/' + found[0].slice(2) : '../../../' + file;
   }

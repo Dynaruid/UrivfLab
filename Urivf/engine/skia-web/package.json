@@ -15,16 +15,15 @@
     "native-manifest.json",
     "README.md",
     "LICENSE.md",
-    "licenses"
+    "licenses",
+    "public-entries.json"
   ],
   "exports": {
-    "./library": {
-      "types": "./dist/library.d.ts",
-      "default": "./dist/library.js"
-    },
+    "./library": "./dist/library.js",
     "./native-manifest.json": "./native-manifest.json"
   },
   "scripts": {
-    "build": "node ../../eng/build-packages.mjs skia-web"
+    "build": "node ../../eng/build-packages.mjs skia-web",
+    "prepack": "npm run build"
   }
 }

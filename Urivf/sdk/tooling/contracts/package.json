@@ -9,13 +9,11 @@
     "src",
     "dist",
     "README.md",
-    "LICENSE.md"
+    "LICENSE.md",
+    "public-entries.json"
   ],
   "exports": {
-    "./provider": {
-      "types": "./dist/provider.d.ts",
-      "default": "./dist/provider.js"
-    },
+    "./provider": "./dist/provider.js",
     "./typescript-compiler": {
       "types": "./src/typescript-compiler.d.cts",
       "default": "./src/typescript-compiler.cjs"
@@ -28,6 +26,7 @@
     "./backend-supply": "./src/backend-supply.mjs"
   },
   "scripts": {
-    "build": "node ../../../eng/build-packages.mjs tooling-contracts"
+    "build": "node ../../../eng/build-packages.mjs tooling-contracts",
+    "prepack": "npm run build"
   }
 }

@@ -1,0 +1,40 @@
+{
+  "modules": [
+    "platform-plugin.ts",
+    "texture.ts",
+    "windows-webview.ts",
+    "app.ts",
+    "devices.ts",
+    "os-drop.ts",
+    "runtime/app-localizations.ts",
+    "version.ts",
+    "backends/shared-assets.ts",
+    "runtime/bootstrap.ts",
+    "runtime/providers.ts",
+    "runtime/provider-migration.ts",
+    "runtime/config.ts",
+    "frontend/dom/application.ts",
+    "runtime/assets.ts",
+    "runtime/artifacts.ts",
+    "runtime/reload.ts",
+    "frontend/dom/surface.tsx",
+    "runtime/cohorts.ts",
+    "backends/browser/platform.ts",
+    "runtime/platform-messages.ts",
+    "runtime/plugin-port.ts",
+    "runtime/os-services.ts",
+    "backends/browser/platform-messages.ts",
+    "runtime/worker-messages.ts",
+    "runtime/frame-clock.ts",
+    "runtime/image-memory.ts",
+    "frontend/dom/environment.ts",
+    "backends/web-wasm.ts",
+    "backends/tauri.ts",
+    "backends/backend-contract.ts"
+  ],
+  "exports": {
+    "./providers/web.json": "./providers/web.json",
+    "./providers/schema.json": "./providers/schema.json",
+    "./package.json": "./package.json"
+  }
+}
