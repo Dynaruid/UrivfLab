@@ -330,11 +330,7 @@ class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
         child: new Column(
           [
             new Text('Platform views', { style: M.Theme.of(context).textTheme.titleLarge! }),
-            new Text(
-              this.widget.nativeHost === 'android' || this.widget.nativeHost === 'linux'
-                ? 'Compare the checkerboard with blur on and off. Native controls use tint.'
-                : 'Compare the checkerboard and controls with blur on and off.',
-            ),
+            new Text('Compare the checkerboard and controls with blur on and off.'),
             new Semantics({
               liveRegion: true,
               child: new Text(

@@ -96,7 +96,6 @@ pub struct Bounds {
     pub height: f64,
 }
 
-#[cfg(any(windows, target_vendor = "apple"))]
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Layer {
@@ -129,10 +128,9 @@ pub struct Frame {
     pub height: i32,
     pub placements: Vec<Placement>,
     pub input: Vec<Hit>,
-    #[cfg(any(windows, target_vendor = "apple"))]
     #[serde(default)]
     pub layers: Vec<Layer>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub raster_bounds: Option<[i32; 4]>,
 }
 
@@ -233,11 +231,7 @@ pub fn pixel(value: f64) -> Result<i32, String> {
 
 pub fn parse_frame(bytes: &[u8]) -> Result<(Frame, &[u8]), String> {
     let shape_limit = 384 * 1024;
-    let limit = if cfg!(any(windows, target_vendor = "apple")) {
-        8 * 1024 * 1024
-    } else {
-        shape_limit
-    };
+    let limit = 8 * 1024 * 1024;
     if bytes.len() < 8 || bytes.len() > limit {
         return Err("Invalid native frame packet size".into());
     }
@@ -248,7 +242,7 @@ pub fn parse_frame(bytes: &[u8]) -> Result<(Frame, &[u8]), String> {
     }
     let (metadata, commands) = bytes[8..].split_at(length);
     let frame: Frame = serde_json::from_slice(metadata).map_err(|error| error.to_string())?;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     if bytes.len() > shape_limit && frame.raster_bounds.is_none() {
         return Err("Invalid native shape frame packet size".into());
     }

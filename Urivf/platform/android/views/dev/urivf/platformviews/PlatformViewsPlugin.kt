@@ -3,10 +3,17 @@ package dev.urivf.platformviews
 
 import android.app.Activity
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.PorterDuff
 import android.graphics.Rect
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.graphics.Shader
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.util.Base64
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -17,6 +24,7 @@ import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import android.widget.EditText
 import android.widget.FrameLayout
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -28,6 +36,8 @@ import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.io.DataInputStream
+import java.util.zip.GZIPInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
@@ -55,6 +65,112 @@ class NativeViewControlArgs {
 @InvokeArg
 class NativeViewFrameArgs {
     lateinit var packet: String
+    var size: Int? = null
+}
+
+// Device-pixel slices of the same scene, including the real interactive view.
+private sealed interface SceneLayer {
+    data class Draw(val bitmap: Bitmap) : SceneLayer
+    object Controls : SceneLayer
+    data class Filter(val bounds: Rect, val sigma: Float, val saturation: Float) : SceneLayer
+}
+
+@RequiresApi(31)
+private class BackdropOverlay(activity: Activity) : FrameLayout(activity) {
+    private class Pass(val filter: SceneLayer.Filter) {
+        val input = RenderNode("Urivf backdrop input")
+        val filtered = RenderNode("Urivf backdrop filter")
+        val output = RenderNode("Urivf clipped backdrop")
+
+        init {
+            val blur = if (filter.sigma > 0f)
+                RenderEffect.createBlurEffect(filter.sigma, filter.sigma, Shader.TileMode.CLAMP) else null
+            val effect = if (filter.saturation == 1f) blur else {
+                val color = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(filter.saturation) })
+                if (blur == null) RenderEffect.createColorFilterEffect(color)
+                else RenderEffect.createColorFilterEffect(color, blur)
+            }
+            filtered.setRenderEffect(effect)
+        }
+
+        fun release() {
+            input.discardDisplayList()
+            filtered.discardDisplayList()
+            output.discardDisplayList()
+        }
+    }
+    private var passes = emptyList<Pass>()
+    private var layers = emptyList<SceneLayer>()
+    private var crop = Rect()
+
+    fun present(bounds: Rect?, next: List<SceneLayer>) {
+        if (layers.isEmpty() && next.isEmpty()) return
+        val filters = next.filterIsInstance<SceneLayer.Filter>()
+        if (filters != passes.map { it.filter }) {
+            passes.forEach { it.release() }
+            passes = filters.map { Pass(it) }
+        }
+        crop = bounds ?: Rect()
+        layers = next
+        invalidate()
+    }
+
+    private inline fun record(node: RenderNode, draw: (Canvas) -> Unit) {
+        node.setPosition(0, 0, crop.width(), crop.height())
+        val canvas = node.beginRecording()
+        try { draw(canvas) } finally { node.endRecording() }
+    }
+
+    private fun drawRange(canvas: Canvas, start: Int, end: Int) {
+        for (i in start until end) {
+            when (val layer = layers[i]) {
+                is SceneLayer.Draw -> canvas.drawBitmap(layer.bitmap, 0f, 0f, null)
+                SceneLayer.Controls -> {
+                    val saved = canvas.save()
+                    canvas.translate(-crop.left.toFloat(), -crop.top.toFloat())
+                    super.dispatchDraw(canvas)
+                    canvas.restoreToCount(saved)
+                }
+                is SceneLayer.Filter -> error("Unexpected backdrop in drawing range")
+            }
+        }
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        if (layers.isEmpty() || !canvas.isHardwareAccelerated) {
+            super.dispatchDraw(canvas)
+            return
+        }
+        var start = 0
+        var previous: RenderNode? = null
+        var passIndex = 0
+        for ((i, layer) in layers.withIndex()) {
+            if (layer !is SceneLayer.Filter) continue
+            val pass = passes[passIndex++]
+            record(pass.input) { target ->
+                previous?.let { target.drawRenderNode(it) }
+                drawRange(target, start, i)
+            }
+            record(pass.filtered) { it.drawRenderNode(pass.input) }
+            record(pass.output) {
+                val saved = it.save()
+                it.clipOutRect(layer.bounds)
+                it.drawRenderNode(pass.input)
+                it.restoreToCount(saved)
+                it.save()
+                it.clipRect(layer.bounds)
+                it.drawRenderNode(pass.filtered)
+                it.restoreToCount(saved)
+            }
+            previous = pass.output
+            start = i + 1
+        }
+        val saved = canvas.save()
+        canvas.translate(crop.left.toFloat(), crop.top.toFloat())
+        previous?.let { canvas.drawRenderNode(it) }
+        drawRange(canvas, start, layers.size)
+        canvas.restoreToCount(saved)
+    }
 }
 
 @TauriPlugin
@@ -64,12 +180,19 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
     private data class Placement(val id: Long, val bounds: Rect, val clip: Rect)
     private data class Geometry(val width: Int, val height: Int, val scale: Double, val x: Int, val y: Int)
     private data class Input(val id: Long, val bounds: Rect)
+    private sealed interface WireLayer {
+        data class Draw(val offset: Int, val bytes: Int) : WireLayer
+        object Controls : WireLayer
+        data class Filter(val effect: SceneLayer.Filter) : WireLayer
+    }
     private data class Scene(
         val token: LongArray,
         val geometry: Geometry,
         val placements: List<Placement>,
         val input: List<Input>,
         val wire: ByteArray,
+        val layers: List<WireLayer>,
+        val crop: Rect?,
     ) {
         val sequence get() = token[1]
         val viewport get() = token[2]
@@ -123,12 +246,18 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             try {
                 handle(args)
-                invoke.resolve()
+                if (args.action == "open") invoke.resolve(JSObject().apply {
+                    put("nativeBackdrop", supportsBackdrop())
+                    put("backdropScene", supportsBackdrop())
+                })
+                else invoke.resolve()
             } catch (error: Exception) {
                 invoke.reject(error.message ?: "Android platform view command failed")
             }
         }
     }
+
+    private fun supportsBackdrop() = Build.VERSION.SDK_INT >= 31 && webView?.isHardwareAccelerated == true
 
     private fun handle(args: NativeViewControlArgs) {
         val view = webView ?: error("Android WebView is unavailable")
@@ -141,7 +270,8 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             require(args.window.isNotEmpty()) { "Native view window is required" }
             if (active?.owner == owner) error("The native view session already exists")
             close()
-            val overlay = FrameLayout(activity).apply {
+            val overlay = if (Build.VERSION.SDK_INT >= 31 && supportsBackdrop()) BackdropOverlay(activity) else FrameLayout(activity)
+            overlay.apply {
                 clipChildren = true
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
@@ -220,16 +350,28 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun frame(invoke: Invoke) {
-        val encoded = invoke.parseArgs(NativeViewFrameArgs::class.java).packet
+        val args = invoke.parseArgs(NativeViewFrameArgs::class.java)
+        val packet = try {
+            require(args.packet.length <= MAX_ENCODED_FRAME)
+            val bytes = Base64.decode(args.packet, Base64.DEFAULT)
+            val size = args.size ?: bytes.size
+            require(size in 8..MAX_FRAME_BYTES)
+            if (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) {
+                DataInputStream(GZIPInputStream(bytes.inputStream())).use { input ->
+                    ByteArray(size).also { input.readFully(it); require(input.read() == -1) }
+                }
+            } else bytes.also { require(it.size == size) }
+        } catch (error: Exception) {
+            invoke.reject(error.message ?: "Invalid Android native packet")
+            return
+        }
         activity.runOnUiThread {
             try {
-                require(encoded.length <= 512 * 1024) { "Android foreground is too large" }
-                val packet = Base64.decode(encoded, Base64.DEFAULT)
                 val session = active ?: error("Native view session is closed")
                 val scene = decode(session, packet)
                 if (paused || stale(session, scene)) {
                     invoke.resolve()
-                } else if (scene.wire.isEmpty()) {
+                } else if (scene.wire.isEmpty() && scene.layers.isEmpty()) {
                     retireForeground(session)
                     place(session, scene)
                     invoke.resolve()
@@ -243,7 +385,7 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun decode(session: Session, packet: ByteArray): Scene {
-        require(packet.size in 8..384 * 1024) { "Invalid Android frame length" }
+        require(packet.size in 8..MAX_FRAME_BYTES) { "Invalid Android frame length" }
         val header = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN)
         require(header.int == 1) { "Unsupported Android platform view wire" }
         val metadataLength = header.int
@@ -283,7 +425,50 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             val clip = placements.firstOrNull { it.id == id }?.clip ?: error("Unknown Android hit target")
             Input(id, clipping(rectangle(row.getJSONObject("rect"), geometry), clip))
         }.filter { !it.bounds.isEmpty }.distinct()
-        return Scene(key, geometry, placements, input, packet.copyOfRange(8 + metadataLength, packet.size))
+        val payloadStart = 8 + metadataLength
+        val raster = meta.optJSONArray("rasterBounds")
+        if (raster == null) {
+            require(!meta.has("layers") && packet.size <= 384 * 1024)
+            return Scene(key, geometry, placements, input, packet.copyOfRange(payloadStart, packet.size), emptyList(), null)
+        }
+        require(supportsBackdrop() && raster.length() == 4 && placements.size == 1)
+        val crop = Rect(raster.getInt(0), raster.getInt(1), raster.getInt(2), raster.getInt(3))
+        require(!crop.isEmpty && Rect(0, 0, width, height).contains(crop))
+        val bytesPerSlice = crop.width() * crop.height() * 4
+        crop.offset(geometry.x, geometry.y)
+        require(crop.contains(placements.single().clip))
+        val rows = meta.getJSONArray("layers")
+        require(rows.length() in 2..16)
+        val layers = mutableListOf<WireLayer>()
+        var offset = payloadStart
+        var after = 0
+        var filters = 0
+        for (index in 0 until rows.length()) {
+            val row = rows.getJSONObject(index)
+            val position = row.getInt("after")
+            require(position in after..1 && (index > 0 || position == 0))
+            if (position > after) layers.add(WireLayer.Controls)
+            after = position
+            when (row.getString("kind")) {
+                "draw" -> {
+                    require(!row.has("pixels") && row.getInt("bytes") == bytesPerSlice && bytesPerSlice <= packet.size - offset)
+                    layers.add(WireLayer.Draw(offset, bytesPerSlice))
+                    offset += bytesPerSlice
+                }
+                "backdrop" -> {
+                    require(index > 0 && ++filters <= 4)
+                    val bounds = clipping(rectangle(row.getJSONObject("bounds"), geometry), crop)
+                    bounds.offset(-crop.left, -crop.top)
+                    val sigma = row.getDouble("sigma")
+                    val saturation = row.getDouble("saturation")
+                    require(sigma in 0.0..16.0 && saturation in 0.0..2.0)
+                    layers.add(WireLayer.Filter(SceneLayer.Filter(bounds, (sigma * scale).toFloat(), saturation.toFloat())))
+                }
+                else -> error("Unknown Android backdrop layer")
+            }
+        }
+        require(filters > 0 && after == 1 && offset == packet.size)
+        return Scene(key, geometry, placements, input, packet, layers, crop)
     }
 
     private fun pixel(value: Double): Int {
@@ -311,10 +496,29 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun render(session: Session, scene: Scene, invoke: Invoke) {
         val (width, height, scale) = scene.geometry
-        val bitmap = try {
-            val pixels = rasterize(scene.wire, scene.token, width, height, scale) ?: error("Unsupported Android Skia foreground")
-            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
-                copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
+        fun makeBitmap(w: Int, h: Int, pixels: ByteBuffer) =
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+                density = Bitmap.DENSITY_NONE
+                copyPixelsFromBuffer(pixels)
+            }
+        val bitmap: Bitmap?
+        val layers: List<SceneLayer>
+        try {
+            val crop = scene.crop
+            if (crop == null) {
+                val pixels = rasterize(scene.wire, scene.token, width, height, scale) ?: error("Unsupported Android Skia foreground")
+                bitmap = makeBitmap(width, height, ByteBuffer.wrap(pixels))
+                layers = emptyList()
+            } else {
+                bitmap = null
+                layers = scene.layers.map { layer ->
+                    when (layer) {
+                        is WireLayer.Draw -> SceneLayer.Draw(makeBitmap(crop.width(), crop.height(),
+                            ByteBuffer.wrap(scene.wire, layer.offset, layer.bytes).slice()))
+                        WireLayer.Controls -> SceneLayer.Controls
+                        is WireLayer.Filter -> layer.effect
+                    }
+                }
             }
         } catch (error: Exception) {
             activity.runOnUiThread {
@@ -325,7 +529,12 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         }
         activity.runOnUiThread {
             if (active !== session || paused || stale(session, scene)) {
-                bitmap.recycle()
+                bitmap?.recycle()
+                for (layer in layers) if (layer is SceneLayer.Draw) layer.bitmap.recycle()
+                invoke.resolve()
+            } else if (bitmap == null) {
+                retireForeground(session)
+                place(session, scene, layers)
                 invoke.resolve()
             } else {
                 val pending = Pending(scene, bitmap, invoke)
@@ -381,7 +590,8 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         } finally { pending.bitmap.recycle() }
     }
 
-    private fun place(session: Session, scene: Scene) {
+    private fun place(session: Session, scene: Scene, layers: List<SceneLayer> = emptyList()) {
+        if (Build.VERSION.SDK_INT >= 31) (session.overlay as? BackdropOverlay)?.present(scene.crop, layers)
         for ((id, control) in session.controls) {
             val placement = scene.placements.firstOrNull { it.id == id }
             if (placement == null || placement.clip.isEmpty) {
@@ -444,6 +654,7 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun hide(session: Session, reason: String? = null) {
+        if (Build.VERSION.SDK_INT >= 31) (session.overlay as? BackdropOverlay)?.present(null, emptyList())
         clearHits(session)
         for (control in session.controls.values) hideControl(control)
         retireForeground(session, reason)
@@ -496,5 +707,9 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
 
     private external fun rasterize(packet: ByteArray, token: LongArray, width: Int, height: Int, scale: Double): ByteArray?
 
-    companion object { private const val MAX_ID = 9_007_199_254_740_991L }
+    companion object {
+        private const val MAX_ID = 9_007_199_254_740_991L
+        private const val MAX_FRAME_BYTES = 8 * 1024 * 1024
+        private const val MAX_ENCODED_FRAME = ((MAX_FRAME_BYTES + 2) / 3) * 4
+    }
 }

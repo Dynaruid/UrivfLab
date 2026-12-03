@@ -110,3 +110,77 @@ test('a live backdrop crossing the editor edge owns the whole effect and its tin
   assert.equal(prepare([background, clipped]).packet, undefined);
   await native.dispose();
 });
+
+for (const platform of ['android', 'gtk']) {
+  test(`${platform} samples the app and the live editor in paint order before applying tint`, async () => {
+    const owner = { id: 'main', generation: 1 };
+    const registry = new PlatformViewRegistry(owner);
+    const type = `urivf.${platform}.edit`;
+    const native = new NativePlatformViews(
+      { getBoundingClientRect: () => ({ x: 0, y: 0 }) },
+      registry,
+      async () => ({ nativeBackdrop: true, backdropScene: true, create() {}, close() {} }),
+      [type],
+      () => {},
+    );
+    const ready = Promise.withResolvers();
+    const editor = registry.reserve(type, '', ready.resolve);
+    editor.start();
+    try {
+      await ready.promise;
+      const bounds = { x: 8, y: 8, width: 36, height: 24 };
+      const view = {
+        view: { instanceId: editor.identity.instanceId, bounds, clip: bounds, visible: true },
+      };
+      const effect = {
+        effect: { bounds: { x: 12, y: 16, width: 45, height: 36 }, sigma: 4, saturation: 1 },
+      };
+      const draw = (start) => ({ draw: { start, end: start + 1, prefix: [], restoreCount: 0 } });
+      const metrics = {
+        scale: 1,
+        logicalWidth: 90,
+        logicalHeight: 80,
+        physicalWidth: 90,
+        physicalHeight: 80,
+        rendererGeneration: 1,
+        viewportGeneration: 1,
+        nativeContextGeneration: null,
+        nativeSurfaceGeneration: null,
+      };
+      const frame = (parts) => ({
+        token: { owner, sequence: 1, metrics },
+        commands: [
+          { op: 'clear', color: 0xffffffff },
+          { op: 'rect', rect: bounds, color: 0x38ff5500 },
+        ],
+        platformViews: { parts, input: [] },
+      });
+      const calls = [];
+      const raster = (range, crop) => {
+        calls.push(range.start);
+        return new Uint8Array(crop.width * crop.height * 4).fill(range.start === 0 ? 255 : 0);
+      };
+      const header = (parts) => {
+        const { packet } = native.prepare(frame(parts), raster);
+        assert.ok(packet, JSON.stringify(editor.status));
+        const length = new DataView(packet.buffer).getUint32(4, true);
+        return JSON.parse(new TextDecoder().decode(packet.subarray(8, 8 + length)));
+      };
+      const ordered = header([draw(0), view, effect, draw(1)]);
+      assert.deepEqual(calls, [0, 1]);
+      assert.deepEqual(
+        ordered.layers.map(({ kind, after }) => [kind, after]),
+        [
+          ['draw', 0],
+          ['backdrop', 1],
+          ['draw', 1],
+        ],
+      );
+      assert.ok(ordered.rasterBounds[3] > bounds.y + bounds.height);
+      assert.equal(header([draw(0), effect, view, draw(1)]).rasterBounds, undefined);
+      assert.equal(header([draw(0), view, draw(1)]).layers, undefined);
+    } finally {
+      await native.dispose();
+    }
+  });
+}

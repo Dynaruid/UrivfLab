@@ -25,6 +25,7 @@ npm run deploy
 npm run deploy "--" --list
 npm run deploy "--" --target web --app Demo
 npm run deploy "--" --target windows --app Testbed --no-launch
+npm run deploy "--" --target linux --app Testbed3
 npm run deploy "--" --target web --app Testbed3
 npm run deploy "--" --target android --destination emulator --list
 ```
@@ -35,12 +36,14 @@ npm run deploy "--" --target android --destination emulator --list
 | --- | --- | --- |
 | Web | `.urivf/web/`에 게시한 뒤 `127.0.0.1`에서 제공하고 기본 브라우저를 엽니다. | 서버를 시작하고 직접 열 수 있는 URL을 출력합니다. |
 | Windows | `.urivf/tauri/windows-x64/`에 Tauri x64 EXE와 NSIS 설치 파일을 생성하고, 실행한 앱 창을 닫을 때까지 기다립니다. | 패키지 생성 후 종료합니다. |
+| Linux | 앱의 `.urivf/tauri/linux-<아키텍처>/`에 GTK 실행 파일과 Debian 패키지를 만들고 GTK 창을 엽니다. Windows에서는 WSLg로 창이 열립니다. | 두 파일을 빌드하고 종료합니다. |
 | macOS | `.urivf/tauri/macos-<아키텍처>/`에 `.app`과 `.dmg`를 생성하고 앱을 실행합니다. | 패키지 생성 후 종료합니다. |
 | Android | `.urivf/tauri/android-<아키텍처>-debug/`에 Debug APK를 게시합니다. ABI와 서명을 확인한 APK를 선택한 기기에 설치해 실행합니다. | APK를 빌드해 설치합니다. |
 | iOS | macOS에서 `.urivf/tauri/ios-<아키텍처>/`에 시뮬레이터 앱 또는 기기용 서명 IPA를 생성합니다. 선택한 시뮬레이터를 필요한 경우 부팅한 뒤 앱을 설치하고 실행합니다. | 앱을 빌드하고 설치합니다. |
 
 - **Web.** 기본으로 빈 포트를 배정합니다. `--port 4173`으로 포트를 고정하고 `--base /demo/`로 하위 경로에서 열 수 있습니다. Ctrl+C로 서버를 종료합니다.
 - **Windows.** Visual Studio C++ x64 빌드 도구, Windows SDK, Rust MSVC 타깃과 WebView2를 준비합니다. [Tauri 준비](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
+- **Linux와 WSL.** Windows에 Linux 배포판이 설치되어 있으면 메뉴에 `linux (WSL)`이 표시됩니다. 프런트엔드는 Windows에서 빌드하고, 기본 WSL 배포판에서 앱을 패키징하고 실행합니다. `--target linux --list`로 배포판 목록을 보고 `--wsl-distro Ubuntu`로 선택할 수 있습니다. 배포판에 Linux용 Node.js 24.3 이상, npm, Rust, C/C++ 빌드 도구, GTK 3·WebKitGTK 4.1 개발 패키지와 Debian 패키징 도구를 준비하세요. 창을 열려면 WSLg 또는 다른 Linux 디스플레이가 필요합니다. Windows 드라이브의 같은 앱을 다시 배포할 때는 열려 있는 GTK 창을 먼저 닫으세요. Linux 컴퓨터에서는 같은 `--target linux` 명령으로 직접 빌드하고 실행합니다.
 - **macOS.** Apple Silicon에서는 `arm64`, Intel Mac에서는 `x64`를 기본으로 사용합니다. `--architecture`로 아키텍처를 지정할 수 있으며, 해당 Rust 타깃(`aarch64-apple-darwin` 또는 `x86_64-apple-darwin`)이 필요합니다.
 - **Android.** 패키징에 `JAVA_HOME`, `ANDROID_HOME`, `NDK_HOME`을 설정합니다. 목록 조회에는 `ANDROID_HOME` 또는 `ANDROID_SDK_ROOT`를 사용하고, 둘 다 비어 있으면 `PATH`에서 `adb`를 찾습니다. 기기 ABI를 읽어 `arm64` 또는 `x64`를 고릅니다. `--destination device`나 `--destination emulator`로 목록을 좁힐 수 있습니다. [Android 준비](../../sample/urivf-demo-app/README.ko.md#android에서-실행)
 - **iOS.** Xcode와 해당 Rust 타깃을 준비합니다. 시뮬레이터에는 iOS 런타임이 필요합니다. 실기기에는 `rustup target add aarch64-apple-ios`로 Rust 타깃을 추가하고 아이폰의 개발자 모드를 켭니다. `--destination simulator`나 `--destination device`로 목록을 좁힐 수 있습니다. 실기기에는 `arm64`를 사용하고 시뮬레이터는 Mac CPU에 따라 `arm64-sim` 또는 `x64-sim`을 선택합니다. [Tauri 준비](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행) · [Apple 개발자 모드](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Native replay for the shape-only platform-view foreground.
+//! Native platform-view foreground drawing and backdrop composition.
 use skia_safe::{
     surfaces, AlphaType, Canvas, Color, ColorSpace, ColorType, ImageInfo, Paint, RRect, Rect,
     Surface, Vector,
@@ -25,6 +25,71 @@ const MAX_PIXELS: u64 = 16_777_216;
 const SKIA_COORDINATE_LIMIT: f64 = 16_777_216.0;
 pub const FOREGROUND_WIRE_VERSION: u32 = 1;
 pub const SUPPLY_MANIFEST: &str = include_str!("../supply.json");
+
+/// Apply a backdrop to a clipped part of a composed Cairo ARGB32 surface.
+#[cfg(target_os = "linux")]
+pub fn filter_bgra(
+    pixels: &mut [u8],
+    size: (i32, i32),
+    stride: usize,
+    clip: [i32; 4],
+    sigma: f32,
+    saturation: f32,
+) -> Result<(), FrameError> {
+    use skia_safe::{color_filters, image_filters, BlendMode, TileMode};
+    let info = ImageInfo::new(
+        size,
+        ColorType::BGRA8888,
+        AlphaType::Premul,
+        ColorSpace::new_srgb(),
+    );
+    let mut surface =
+        surfaces::wrap_pixels(&info, pixels, stride, None).ok_or(FrameError::Surface)?;
+    let input = surface.image_snapshot();
+    let mut paint = Paint::default();
+    if sigma > 0.0 {
+        paint.set_image_filter(
+            image_filters::blur((sigma, sigma), TileMode::Clamp, None, None)
+                .ok_or(FrameError::Surface)?,
+        );
+    }
+    if saturation != 1.0 {
+        let r = 0.2126 * (1.0 - saturation);
+        let g = 0.7152 * (1.0 - saturation);
+        let b = 0.0722 * (1.0 - saturation);
+        paint.set_color_filter(color_filters::matrix_row_major(
+            &[
+                r + saturation,
+                g,
+                b,
+                0.,
+                0.,
+                r,
+                g + saturation,
+                b,
+                0.,
+                0.,
+                r,
+                g,
+                b + saturation,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                1.,
+                0.,
+            ],
+            None,
+        ));
+    }
+    paint.set_blend_mode(BlendMode::Src);
+    let [l, t, r, b] = clip.map(|v| v as f32);
+    let canvas = surface.canvas();
+    canvas.clip_rect(Rect::new(l, t, r, b), None, false);
+    canvas.draw_image(input, (0., 0.), Some(&paint));
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameKey {

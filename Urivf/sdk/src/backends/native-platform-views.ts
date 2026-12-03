@@ -42,19 +42,33 @@ export async function openNativePlatformViewSession(
   }
   return {
     nativeBackdrop: opened?.nativeBackdrop === true,
-    backdropScene: platform === 'windows' && opened?.backdropScene === true,
+    backdropScene: opened?.backdropScene === true,
     create: (instanceId, viewType, text) =>
       command({ action: 'create', instanceId, viewType, text }),
     update: (instanceId, text) => command({ action: 'update', instanceId, text }),
     remove: (instanceId) => command({ action: 'remove', instanceId }),
     focus: (instanceId) => command({ action: 'focus', instanceId }),
     hide: (through) => command({ action: 'hide', through }),
-    present: (packet) => {
+    present: async (packet) => {
       if (platform !== 'android') return invoke<void>(control + '_frame', packet);
+      // Cropped RGBA scene slices can be several MiB before mobile IPC encoding.
+      let payload = packet;
+      if (
+        opened?.backdropScene &&
+        packet.length > 64 * 1024 &&
+        typeof CompressionStream !== 'undefined'
+      ) {
+        const gzip = new Blob([packet]).stream().pipeThrough(new CompressionStream('gzip'));
+        const compressed = await new Response(gzip).arrayBuffer();
+        if (compressed.byteLength < packet.length) payload = new Uint8Array(compressed);
+      }
       let serialized = '';
-      for (let offset = 0; offset < packet.length; offset += 16_384)
-        serialized += String.fromCharCode(...packet.subarray(offset, offset + 16_384));
-      return invoke<void>('android_platform_view_frame', { packet: btoa(serialized) });
+      for (let offset = 0; offset < payload.length; offset += 16_384)
+        serialized += String.fromCharCode(...payload.subarray(offset, offset + 16_384));
+      return invoke<void>('android_platform_view_frame', {
+        packet: btoa(serialized),
+        size: packet.length,
+      });
     },
     async close() {
       if (events) events.onmessage = () => {};

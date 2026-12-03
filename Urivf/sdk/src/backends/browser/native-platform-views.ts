@@ -184,7 +184,11 @@ export class NativePlatformViews {
           this.backdropScene = this.nativeBackdrop && session.backdropScene === true;
           this.instances.set(id, {
             emit: request.emit,
-            projected: type === 'urivf.win32.edit' || type === 'urivf.win32.button',
+            projected:
+              type === 'urivf.win32.edit' ||
+              type === 'urivf.win32.button' ||
+              type === 'urivf.android.edit' ||
+              type === 'urivf.gtk.edit',
           });
           try {
             await session.create(
@@ -364,7 +368,7 @@ export class NativePlatformViews {
         return packet;
       };
       if (clippedEditor) return { ...blank, packet: packetFor({ wires: [], layers: [] }) };
-      if (!this.windowsComposition && this.nativeBackdrop) {
+      if (!this.windowsComposition && this.nativeBackdrop && !this.backdropScene) {
         const live = this.liveBackdropPlane(frame, scene, shown[0]!, afterSlot, rasterize);
         if (live)
           return {
@@ -391,7 +395,9 @@ export class NativePlatformViews {
         }
       }
       try {
-        packet = packetFor(this.encodePlane(frame, shown, parts, backdrops > 0));
+        packet = packetFor(
+          this.encodePlane(frame, shown, parts, this.windowsComposition && backdrops > 0),
+        );
       } catch (error) {
         if (!backdrops) throw error;
         // A staged draw can reveal resources hidden by a later control. Preserve the
@@ -548,7 +554,7 @@ export class NativePlatformViews {
       )
     )
       return;
-    // Rasterize the app slices before and after the HWNDs individually. The
+    // Rasterize the app slices before and after the native controls individually. The
     // native target places each slice between the same live views.
     let after = 0;
     const wires: Uint8Array[] = [];

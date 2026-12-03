@@ -37,7 +37,7 @@ npm run run "--" --target windows
 
 ### 샘플 배포 헬퍼
 
-`npm run deploy`에서 Demo, Testbed, Testbed3, Cupertino2 중 하나를 골라 Web, Windows, macOS, Android, iOS에 배포할 수 있습니다. macOS 앱 빌드와 아이폰 설치는 Xcode가 설치된 Mac에서 실행합니다. [배포 옵션과 준비 절차](helpers/deploy-helper/README.ko.md)
+`npm run deploy`에서 Demo, Testbed, Testbed3, Cupertino2 중 하나를 골라 Web, Windows, Linux, macOS, Android, iOS에 배포할 수 있습니다. WSL이 설치된 Windows에서는 `linux (WSL)`을 선택하면 GTK 앱이 열립니다. macOS 앱 빌드와 아이폰 설치는 Xcode가 설치된 Mac에서 실행합니다. [배포 옵션과 준비 절차](helpers/deploy-helper/README.ko.md)
 
 ### Android에서 Demo 실행
 

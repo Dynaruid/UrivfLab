@@ -25,6 +25,7 @@ npm run deploy
 npm run deploy "--" --list
 npm run deploy "--" --target web --app Demo
 npm run deploy "--" --target windows --app Testbed --no-launch
+npm run deploy "--" --target linux --app Testbed3
 npm run deploy "--" --target web --app Testbed3
 npm run deploy "--" --target android --destination emulator --list
 ```
@@ -35,12 +36,14 @@ From another directory, run `node <path-to-UrivfLab>/helpers/deploy-helper/deplo
 | --- | --- | --- |
 | Web | Builds `.urivf/web/` and serves it on `127.0.0.1`. Opens the default browser after the server starts. | Serves the build with a URL you can open manually. |
 | Windows | Builds the Tauri x64 EXE and NSIS installer under `.urivf/tauri/windows-x64/`. Runs the EXE and waits for its window to close. | Builds the packages and exits. |
+| Linux | Builds the GTK executable and Debian package under the app's `.urivf/tauri/linux-<architecture>/` and opens the GTK window. On Windows the window opens through WSLg. | Builds both artifacts and exits. |
 | macOS | Builds an `.app` and a `.dmg` under `.urivf/tauri/macos-<architecture>/` and launches the app. | Builds the packages and exits. |
 | Android | Publishes a debug APK in `.urivf/tauri/android-<architecture>-debug/`. Verifies its ABI and signature, then installs the exact APK and launches it on the selected device. | Builds and installs the APK. |
 | iOS | On macOS, builds the simulator app or signed device IPA under `.urivf/tauri/ios-<architecture>/`. Boots the selected simulator when needed, then installs and launches the app. | Builds and installs the app. |
 
 - **Web.** The server chooses a free port by default. Pass `--port 4173` for a stable URL and `--base /demo/` for a subpath. Ctrl+C stops the preview.
 - **Windows.** Install Visual Studio C++ x64 build tools, a Windows SDK, the Rust MSVC target, and WebView2. [Tauri platform setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
+- **Linux and WSL.** On Windows, the platform menu shows `linux (WSL)` when a Linux distribution is installed. The helper builds the frontend on Windows, then packages and runs the app in the default WSL distribution. Use `--target linux --list` to see distributions and `--wsl-distro Ubuntu` to select one. Install Linux Node.js 24.3 or later, npm, Rust, a C/C++ toolchain, GTK 3 and WebKitGTK 4.1 development packages, and Debian packaging tools in the distribution. WSLg or another Linux display is needed to open the window. Close the GTK window before redeploying the same app from a Windows drive. On a Linux host, the same `--target linux` command builds and runs locally.
 - **macOS.** The helper defaults to `arm64` on Apple Silicon and `x64` on Intel. Use `--architecture` to override the default. Install the matching Rust target (`aarch64-apple-darwin` or `x86_64-apple-darwin`).
 - **Android.** Set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` for packaging. `--list` uses `ANDROID_HOME` or `ANDROID_SDK_ROOT`, with `adb` on `PATH` as a fallback. The helper reads the device ABI to choose `arm64` or `x64`. Use `--destination device` or `--destination emulator` to filter the list. Use `build -- --target android` to publish an APK and AAB for distribution. [Android setup](../../sample/urivf-demo-app/README.md#run-on-android)
 - **iOS.** Install Xcode and the matching Rust target. Set up an iOS runtime for the simulator. For a physical iPhone, run `rustup target add aarch64-apple-ios` and enable Developer Mode on the device. Use `--destination simulator` or `--destination device` to filter the list. The helper picks `arm64` for a device and `arm64-sim` or `x64-sim` for a simulator according to the Mac CPU. [Tauri platform setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri) · [Apple Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)

@@ -14,10 +14,11 @@ import {
   platformTarget,
 } from '../../Urivf/sdk/tooling/cli/src/tauri-platforms.mjs';
 import { androidTargets, iosTargets, macArchitecture } from './devices.mjs';
+import { deployWsl, wslDistributions } from './wsl-linux.mjs';
 import { configuredIosDevelopmentTeam, iosSigningTeams } from './ios-signing.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const platforms = ['web', 'windows', 'android', 'ios', 'macos'];
+const platforms = ['web', 'windows', 'android', 'ios', 'macos', 'linux'];
 const apps = {
   Demo: 'sample/urivf-demo-app',
   Testbed: 'sample/urivf-testbed-app-2',
@@ -33,6 +34,7 @@ const cliOptions = {
   device: { type: 'string' },
   'development-team': { type: 'string' },
   architecture: { type: 'string' },
+  'wsl-distro': { type: 'string' },
   port: { type: 'string' },
   base: { type: 'string' },
   'no-launch': { type: 'boolean' },
@@ -48,9 +50,10 @@ const usage = `Usage: npm run deploy -- [--target ${platforms.join('|')}] [--app
   --device <id>                          ADB serial, iOS device ID, or simulator UDID
   --development-team <id>                Apple Team ID for physical iOS deployment
   --architecture <arch>                  Tauri architecture (Android matches the device ABI)
+  --wsl-distro <name>                    WSL distribution for Linux on Windows (uses WSL default)
   --port <0..65535>                       Web preview port (0 selects a free port)
   --base </path/>                         Web preview path (default /)
-  --no-launch                            Serve Web and print its URL, package Windows or macOS,
+  --no-launch                            Serve Web and print its URL, package a desktop app,
                                          or build and install the app on mobile
   --list                                 List apps and destinations for the selected platform
   --dry-run                              Print the build and run commands
@@ -91,6 +94,8 @@ async function select(items, title, flag, signal, label = String) {
 }
 
 function validateOptions(platform, options) {
+  if (options['wsl-distro'] !== undefined && (platform !== 'linux' || process.platform !== 'win32'))
+    throw new Error('--wsl-distro requires --target linux on Windows');
   const kinds = targetKinds[platform] ?? [];
   if (!['auto', ...kinds].includes(options.destination))
     throw new Error(
@@ -136,6 +141,8 @@ function openPreview(url) {
 }
 
 async function deploy(platform, app, device, options, signal) {
+  if (platform === 'linux' && process.platform === 'win32')
+    return deployWsl(root, app, options, signal);
   let architecture = options.architecture?.toLowerCase();
   if (platform === 'macos' && process.platform === 'darwin') architecture ??= macArchitecture();
   if (platform === 'android')
@@ -269,9 +276,23 @@ async function main(signal) {
   }
   if (options.list && options['dry-run']) throw new Error('Choose either --list or --dry-run');
   const names = Object.keys(apps);
+  const requested = optionName(options.target, platforms, '--target');
+  const distros =
+    process.platform === 'win32' && (!requested || requested === 'linux') ? wslDistributions() : [];
+  const availablePlatforms = platforms.filter(
+    (name) => name !== 'linux' || process.platform === 'linux' || distros.length,
+  );
+  const platformLabel = (name) =>
+    name === 'linux' && process.platform === 'win32' ? 'linux (WSL)' : name;
   const platform =
-    optionName(options.target, platforms, '--target') ??
-    (options.list ? undefined : await select(platforms, 'Platforms', '--target', signal));
+    requested ??
+    (options.list
+      ? undefined
+      : await select(availablePlatforms, 'Platforms', '--target', signal, platformLabel));
+  if (platform === 'linux' && !availablePlatforms.includes('linux'))
+    throw Error('Deploy Linux from Linux or Windows with an installed WSL distribution.');
+  if (options['wsl-distro'] !== undefined && platform === 'linux' && process.platform === 'win32')
+    options['wsl-distro'] = optionName(options['wsl-distro'], distros, '--wsl-distro');
   const app =
     optionName(options.app, names, '--app') ??
     (options.list ? undefined : await select(names, 'Apps', '--app', signal));
@@ -294,8 +315,12 @@ async function main(signal) {
               [id, udid].some((value) => value?.toLowerCase() === options.device.toLowerCase())),
         );
   if (options.list) {
-    console.log(`Platforms  ${platform ?? platforms.join(', ')}`);
+    console.log(
+      `Platforms  ${platform ? platformLabel(platform) : availablePlatforms.map(platformLabel).join(', ')}`,
+    );
     console.log(`Apps       ${app ?? names.join(', ')}`);
+    if (platform === 'linux' && distros.length)
+      console.log('WSL distributions  ' + distros.join(', '));
     if (mobile(platform)) {
       console.log('Destinations');
       if (!candidates.length) console.log('  (none)');

@@ -6,18 +6,16 @@ use std::{
 };
 
 use gtk::{atk::prelude::AtkObjectExt, cairo, gdk, glib, prelude::*};
-use urivf_skia_foreground::{ForegroundFrame, FrameKey, SUPPLY_MANIFEST};
 use serde_json::{json, Value};
 use tauri::{
     ipc::{Channel, InvokeBody, JavaScriptChannelId, Request},
     Builder, Manager, Webview, WindowEvent, Wry,
 };
+use urivf_skia_foreground::{ForegroundFrame, FrameKey, SUPPLY_MANIFEST};
 
-use crate::{
-    desktop_platform_view_wire::{
-        id, parse_frame, pixel, Bounds, Command, ControlEvent, Event, Frame, Owner, Pointer,
-        HOST_WIRE_VERSION, MAX_ID, MAX_REGIONS, MAX_VIEWS,
-    },
+use crate::desktop_platform_view_wire::{
+    id, parse_frame, pixel, Bounds, Command, ControlEvent, Event, Frame, Layer, Owner, Pointer,
+    HOST_WIRE_VERSION, MAX_ID, MAX_REGIONS, MAX_VIEWS,
 };
 
 const EDITOR_TYPE: &str = "urivf.gtk.edit";
@@ -261,6 +259,182 @@ struct Foreground {
     surface: cairo::ImageSurface,
 }
 
+enum BackdropLayer {
+    Draw(cairo::ImageSurface),
+    Editor,
+    Filter {
+        clip: [i32; 4],
+        sigma: f32,
+        saturation: f32,
+    },
+}
+
+struct BackdropScene {
+    layers: Vec<BackdropLayer>,
+    editor: gtk::TextView,
+    bounds: Rect,
+    clip: Rect,
+    size: (i32, i32),
+    origin: [f64; 2],
+    device_scale: f64,
+}
+
+impl BackdropScene {
+    fn new(
+        frame: &Frame,
+        bytes: &[u8],
+        editor: &Editor,
+        bounds: Rect,
+        clip: Rect,
+        origin: [i32; 2],
+        device_scale: f64,
+        raster: [i32; 4],
+    ) -> Result<Self, String> {
+        let [left, top, right, bottom] = raster;
+        if left < 0
+            || top < 0
+            || right > frame.width
+            || bottom > frame.height
+            || right <= left
+            || bottom <= top
+            || frame.layers.len() > MAX_VIEWS + 8
+            || !matches!(frame.layers.first(), Some(Layer::Draw { after: 0, .. }))
+        {
+            return Err("Invalid GTK backdrop bounds or layers".into());
+        }
+        let (w, h) = (right - left, bottom - top);
+        let slice_bytes = w as usize * h as usize * 4;
+        let mut remaining = bytes;
+        let mut layers = Vec::new();
+        let mut after = 0;
+        let mut effects = 0;
+        for layer in &frame.layers {
+            let position = match layer {
+                Layer::Draw { after, .. } | Layer::Backdrop { after, .. } => *after,
+            };
+            if position < after || position > 1 {
+                return Err("Invalid GTK backdrop order".into());
+            }
+            if position > after {
+                layers.push(BackdropLayer::Editor);
+            }
+            after = position;
+            match layer {
+                Layer::Draw { bytes, .. } => {
+                    if *bytes != slice_bytes || *bytes > remaining.len() {
+                        return Err("Invalid GTK raster length".into());
+                    }
+                    let mut data = remaining[..*bytes].to_vec();
+                    remaining = &remaining[*bytes..];
+                    for pixel in data.chunks_exact_mut(4) {
+                        pixel.swap(0, 2);
+                    }
+                    let surface = cairo::ImageSurface::create_for_data(
+                        data,
+                        cairo::Format::ARgb32,
+                        w,
+                        h,
+                        w * 4,
+                    )
+                    .map_err(text_error)?;
+                    layers.push(BackdropLayer::Draw(surface));
+                }
+                Layer::Backdrop {
+                    bounds,
+                    sigma,
+                    saturation,
+                    ..
+                } => {
+                    effects += 1;
+                    if effects > 4
+                        || !(0.0..=16.0).contains(sigma)
+                        || !(0.0..=2.0).contains(saturation)
+                    {
+                        return Err("Invalid GTK backdrop filter".into());
+                    }
+                    let rect = bounds.gtk_rect([-left, -top], frame.scale)?;
+                    layers.push(BackdropLayer::Filter {
+                        clip: [rect.left, rect.top, rect.right, rect.bottom],
+                        sigma: (sigma * frame.scale) as f32,
+                        saturation: *saturation as f32,
+                    });
+                }
+            }
+        }
+        if !remaining.is_empty() || after != 1 || effects == 0 {
+            return Err("Incomplete GTK backdrop".into());
+        }
+        Ok(Self {
+            layers,
+            editor: editor.widget.clone(),
+            bounds,
+            clip,
+            size: (w, h),
+            device_scale,
+            origin: [
+                origin[0] as f64 + left as f64 / device_scale,
+                origin[1] as f64 + top as f64 / device_scale,
+            ],
+        })
+    }
+
+    fn paint(&self, target: &cairo::Context) -> Result<(), String> {
+        let (w, h) = self.size;
+        let mut scene =
+            cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).map_err(text_error)?;
+        for layer in &self.layers {
+            match layer {
+                BackdropLayer::Draw(surface) => {
+                    let cr = cairo::Context::new(&scene).map_err(text_error)?;
+                    cr.set_source_surface(surface, 0., 0.).map_err(text_error)?;
+                    cr.paint().map_err(text_error)?;
+                }
+                BackdropLayer::Editor => {
+                    let cr = cairo::Context::new(&scene).map_err(text_error)?;
+                    cr.scale(self.device_scale, self.device_scale);
+                    cr.translate(-self.origin[0], -self.origin[1]);
+                    cr.rectangle(
+                        self.clip.left as f64,
+                        self.clip.top as f64,
+                        self.clip.width() as f64,
+                        self.clip.height() as f64,
+                    );
+                    cr.clip();
+                    cr.translate(self.bounds.left as f64, self.bounds.top as f64);
+                    self.editor.draw(&cr);
+                }
+                BackdropLayer::Filter {
+                    clip,
+                    sigma,
+                    saturation,
+                } => {
+                    let stride = scene.stride() as usize;
+                    let mut data = scene.data().map_err(text_error)?;
+                    urivf_skia_foreground::filter_bgra(
+                        &mut data,
+                        self.size,
+                        stride,
+                        *clip,
+                        *sigma,
+                        *saturation,
+                    )
+                    .map_err(|error| format!("GTK backdrop filter: {error:?}"))?;
+                }
+            }
+        }
+        scene.set_device_scale(self.device_scale, self.device_scale);
+        target
+            .set_source_surface(&scene, self.origin[0], self.origin[1])
+            .map_err(text_error)?;
+        target.paint().map_err(text_error)
+    }
+}
+
+enum OverlayFrame {
+    Shapes(Foreground),
+    Backdrop(BackdropScene),
+}
+
 impl Foreground {
     fn new(
         frame: &Frame,
@@ -299,7 +473,7 @@ struct Host {
     webview: gtk::Widget,
     overlay: gtk::Overlay,
     drawing: gtk::DrawingArea,
-    foreground: Rc<RefCell<Option<Foreground>>>,
+    foreground: Rc<RefCell<Option<OverlayFrame>>>,
     input: gtk::Fixed,
 }
 
@@ -327,14 +501,22 @@ impl Host {
                 window.set_pass_through(true);
             }
         });
-        let foreground = Rc::new(RefCell::new(None::<Foreground>));
+        let foreground = Rc::new(RefCell::new(None::<OverlayFrame>));
         let picture = Rc::clone(&foreground);
         drawing.connect_draw(move |_, context| {
-            if let Some(image) = picture.borrow().as_ref() {
-                let [x, y] = image.origin.map(f64::from);
-                if context.set_source_surface(&image.surface, x, y).is_ok() {
-                    let _ = context.paint();
+            match picture.borrow().as_ref() {
+                Some(OverlayFrame::Backdrop(scene)) => {
+                    if let Err(error) = scene.paint(context) {
+                        eprintln!("{error}");
+                    }
                 }
+                Some(OverlayFrame::Shapes(image)) => {
+                    let [x, y] = image.origin.map(f64::from);
+                    if context.set_source_surface(&image.surface, x, y).is_ok() {
+                        let _ = context.paint();
+                    }
+                }
+                None => {}
             }
             glib::Propagation::Stop
         });
@@ -371,7 +553,7 @@ impl Host {
         }
     }
 
-    fn draw(&self, foreground: Option<Foreground>) {
+    fn draw(&self, foreground: Option<OverlayFrame>) {
         let shown = foreground.is_some();
         self.foreground.replace(foreground);
         self.drawing.set_visible(shown);
@@ -490,9 +672,28 @@ impl Session {
                 regions.push(rect);
             }
         }
-        let foreground = (!commands.is_empty())
-            .then(|| Foreground::new(frame, key, commands, origin, device_scale))
-            .transpose()?;
+        let foreground = if let Some(raster) = frame.raster_bounds {
+            Some(OverlayFrame::Backdrop(BackdropScene::new(
+                frame,
+                commands,
+                &self.editors[&slot.instance_id],
+                bounds,
+                clip,
+                origin,
+                device_scale,
+                raster,
+            )?))
+        } else {
+            if !frame.layers.is_empty() {
+                return Err("GTK backdrop requires raster slices".into());
+            }
+            (!commands.is_empty())
+                .then(|| {
+                    Foreground::new(frame, key, commands, origin, device_scale)
+                        .map(OverlayFrame::Shapes)
+                })
+                .transpose()?
+        };
         self.replace_hits(regions);
         for (id, editor) in &self.editors {
             if *id == slot.instance_id {
@@ -561,7 +762,7 @@ async fn linux_platform_view(
             let display = host.webview.display().type_().name();
             return Ok(json!({
                 "wireVersion": HOST_WIRE_VERSION, "types": [EDITOR_TYPE], "skia": skia,
-                "display": display,
+                "display": display, "nativeBackdrop": true, "backdropScene": true,
             }));
         }
         SESSIONS.with_borrow_mut(|sessions| {
@@ -588,7 +789,7 @@ async fn linux_platform_view(
                         hidden_through: 0,
                     },
                 );
-                return Ok(Value::Null);
+                return Ok(json!({ "nativeBackdrop": true, "backdropScene": true }));
             }
             let session = sessions
                 .get_mut(label)

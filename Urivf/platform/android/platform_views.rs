@@ -81,15 +81,22 @@ async fn android_platform_view(webview: Webview<Wry>, mut request: Value) -> Res
 }
 
 #[tauri::command]
-async fn android_platform_view_frame(webview: Webview<Wry>, packet: String) -> Result<(), String> {
+async fn android_platform_view_frame(
+    webview: Webview<Wry>,
+    packet: String,
+    size: Option<usize>,
+) -> Result<(), String> {
     allowed(&webview)?;
-    if packet.len() > 512 * 1024 {
+    const MAX_FRAME: usize = 8 * 1024 * 1024;
+    if packet.len() > MAX_FRAME.div_ceil(3) * 4
+        || size.is_some_and(|n| !(8..=MAX_FRAME).contains(&n))
+    {
         return Err("Android foreground packet exceeds its byte budget".into());
     }
     webview
         .state::<PlatformViews>()
         .plugin
-        .run_mobile_plugin_async("frame", json!({ "packet": packet }))
+        .run_mobile_plugin_async("frame", json!({ "packet": packet, "size": size }))
         .await
         .map_err(|error| error.to_string())
 }
