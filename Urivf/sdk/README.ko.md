@@ -41,6 +41,23 @@ const greeting = await commands.greet('Urivf');
 
 `urivf create-package`는 이 구조를 생성합니다. 독립 패키지의 함수 시그니처를 바꾸면 `urivf bindings ./urivf`로 갱신한 뒤 `npm pack`을 실행합니다. 앱 빌드는 설치한 패키지의 바인딩이 Rust 선언과 일치하는지 검사합니다. 네이티브 창의 `commands`를 지정했다면 호출할 명령의 전체 이름을 추가합니다. [카운터 Rust 선언](../../packages/example-counter/urivf/src/urivf_commands.rs)
 
+이름 있는 필드의 구조체와 값 없는 변형의 enum도 입력·결과로 사용할 수 있습니다. 명령 모듈에 선언하거나 `use crate::models::Note;`처럼 명시적인 크레이트 내부 경로로 가져옵니다. 생성 레지스트리에서 타입과 필드를 읽을 수 있도록 `pub(crate)` 등의 가시성을 지정합니다. 입력은 Serde `Deserialize`를, 결과는 `Serialize`를 파생합니다. 타입의 `rename_all`이 직렬화 이름을 정하고, 필드·변형의 `rename`이 그 이름을 덮어씁니다. 예를 들어 `#[serde(rename_all = "kebab-case")] enum Host { NativeDesktop }`의 값은 `"native-desktop"`입니다. 벡터와 옵션 안에 중첩된 필드도 검사합니다.
+
+### SDK 내장 명령
+
+SDK 기여자는 platform-core 크레이트에 내장 명령을 선언합니다. 다음 등록 함수는 기존 정책 함수의 반환값을 명령의 결과 타입으로 감쌉니다.
+
+```rust
+use crate::{BackendError, ClipboardInput, ClipboardPolicy};
+
+pub const NAMESPACE: &str = "sdk";
+pub fn clipboard_policy(input: ClipboardInput) -> Result<ClipboardPolicy, BackendError> {
+    Ok(crate::clipboard_policy(input))
+}
+```
+
+선언을 변경하면 `npm run generate:backend-bindings`로 생성하고 `npm run check:backend-bindings`로 일치 여부를 확인합니다. SDK 백엔드는 Wasm 내보내기 함수 또는 Tauri 플러그인 메서드에 연결된 생성 클라이언트로 정책을 조회합니다. 네이티브 창의 `commands`가 앱 명령을 제어하며, 클립보드 플러그인의 실제 읽기와 쓰기는 각각 `clipboard.read`와 `clipboard.write` 권한을 적용합니다. [SDK 선언](../platform/core/src/urivf_commands.rs) · [플랫폼 클라이언트](src/backends/generated/builtins.ts)
+
 ## 스타일시트로 웹 폰트 사용
 
 `index.html`에 스타일시트 `<link>`를 추가하고 위젯의 `TextStyle`에서 `@font-face`의 글꼴 이름을 사용합니다. DOM 프런트엔드는 시작할 때 해당 URL의 폰트를 CanvasKit에 등록합니다. CDN은 스타일시트와 폰트 파일에 CORS를 허용해야 합니다. 앱에서 `defaultFont`를 생략하면 로드에 성공한 첫 번째 스타일시트 폰트가 기본이 됩니다. 스타일시트 폰트를 불러오지 못하면 첫 번째 번들 폰트를 사용합니다.

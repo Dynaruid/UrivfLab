@@ -27,7 +27,8 @@ pub fn invoke(registry: &Registry, command: &str, input: &str) -> String {
 pub fn policy(input: &str) -> Result<String, wasm_bindgen::JsValue> {
     let error = |error: serde_json::Error| wasm_bindgen::JsValue::from_str(&error.to_string());
     let input = serde_json::from_str(input).map_err(error)?;
-    let policy = builtins::clipboard_policy(input).map_err(|e| wasm_bindgen::JsValue::from_str(&e.message))?;
+    let policy = builtins::clipboard_policy(input)
+        .map_err(|e| wasm_bindgen::JsValue::from_str(&e.message))?;
     serde_json::to_string(&policy).map_err(error)
 }
 

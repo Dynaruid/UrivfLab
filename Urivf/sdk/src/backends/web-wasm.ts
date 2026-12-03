@@ -5,7 +5,8 @@ import type { BackendConnection, BackendDescription, BackendIdentity } from './b
 import { createClipboard } from './browser/clipboard.ts';
 import { browserDeviceServices } from './browser/devices.ts';
 import type { BrowserGeolocation } from './browser/devices.ts';
-import type { ClipboardIO, ClipboardPermission, ClipboardPolicy } from './browser/clipboard.ts';
+import type { ClipboardIO, ClipboardPermission } from './browser/clipboard.ts';
+import { wasmBuiltins } from './generated/builtins.ts';
 import { sha256 } from './sha256.ts';
 
 type WasmModule = typeof import('./generated/wasm/backend.js');
@@ -83,6 +84,7 @@ export async function openWasmBackend(
     if (typeof module[name] !== 'function')
       throw new Error('Urivf backend Wasm is missing export ' + name);
   }
+  const builtins = wasmBuiltins(module, () => signal.throwIfAborted());
   return {
     host: { target: 'web', os: new BrowserPlatformEnvironment(navigator).operatingSystem, backend },
     async invoke(command, input = null) {
@@ -94,10 +96,7 @@ export async function openWasmBackend(
     clipboard: (view) =>
       createClipboard(
         view,
-        (input) => {
-          signal.throwIfAborted();
-          return JSON.parse(module.clipboard_policy(JSON.stringify(input))) as ClipboardPolicy;
-        },
+        builtins.clipboard_policy,
         { io: bindClipboard(module, view) },
         signal,
       ),

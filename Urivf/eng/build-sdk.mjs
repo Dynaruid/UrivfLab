@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildPackage } from './build-packages.mjs';
-import { buildBindingParser } from './build-bindings.mjs';
+import { buildBindingParser, sdkBindings } from './build-bindings.mjs';
 import {
   workspaceBindings,
   workspaceDependencies,
@@ -24,6 +24,7 @@ import {
 /** Called while the workspace SDK publication lock is held. */
 export async function buildSdk(signal) {
   await buildBindingParser(signal);
+  sdkBindings();
   for (const workspace of workspacePackages.values()) workspaceBindings(workspace);
   const inputs = [...workspacePackages].filter(
     ([, pkg]) =>

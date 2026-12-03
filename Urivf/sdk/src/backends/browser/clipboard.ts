@@ -5,20 +5,8 @@ import type { ClipboardServiceHost } from '../../runtime/clipboard-service.ts';
 import { BrowserPlatformEnvironment } from '../../frontend/dom/environment.ts';
 import { deviceFailure } from '../backend-contract.ts';
 
-type Permission = PermissionState | 'unavailable';
-type Preflight = 'read' | 'permission-required' | 'permission-denied' | 'unsupported';
-export interface ClipboardInput {
-  host: 'browser' | 'browser-mobile' | 'native-desktop' | 'native-mobile';
-  readApi: boolean;
-  writeApi: boolean;
-  readPermission: Permission;
-  writePermission: Permission;
-}
-export interface ClipboardPolicy {
-  read: boolean;
-  write: boolean;
-  preflight: Preflight;
-}
+import type { ClipboardInput, ClipboardPolicy, Permission } from '../generated/builtins.ts';
+
 type ClipboardPermissionName = 'clipboard-read' | 'clipboard-write';
 export interface ClipboardPermission {
   readonly state: Permission;

@@ -21,8 +21,8 @@
   ],
   "scripts": {
     "build:sdk": "node Urivf/eng/build-sdk.mjs",
-    "generate:backend-bindings": "npm run build --workspace @urivf/tooling-contracts && node Urivf/eng/specta-bindings.mjs --write && node Urivf/eng/build-supply.mjs --write-wasm-bindings",
-    "check:backend-bindings": "node Urivf/eng/specta-bindings.mjs",
+    "generate:backend-bindings": "npm run build --workspace @urivf/tooling-contracts && node Urivf/eng/build-bindings.mjs && node Urivf/eng/specta-bindings.mjs --write && node Urivf/eng/build-supply.mjs --write-wasm-bindings",
+    "check:backend-bindings": "node Urivf/eng/build-bindings.mjs --check && node Urivf/eng/specta-bindings.mjs",
     "build": "node Urivf/eng/build-sample.mjs",
     "deploy": "node helpers/deploy-helper/deploy.mjs",
     "prepare:sample": "node Urivf/eng/prepare-sample.mjs",

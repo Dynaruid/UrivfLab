@@ -21,7 +21,10 @@ function readContract(crate) {
   const source = read(file);
   const load = (module) => {
     if (module === 'crate') return read(path.join(src, 'lib.rs'));
-    const parts = module.split('::').slice(1).map((part) => part.replace(/^r#/, ''));
+    const parts = module
+      .split('::')
+      .slice(1)
+      .map((part) => part.replace(/^r#/, ''));
     const base = path.join(src, ...parts);
     const candidates = [base + '.rs', path.join(base, 'mod.rs')].filter(fs.existsSync);
     if (candidates.length !== 1) throw new Error('Expected one Rust module for ' + module);
@@ -35,12 +38,21 @@ function readContract(crate) {
   }
 }
 
+// Rust raw identifiers and JS/TS built-ins remain distinct in the public client.
+// A dollar sign cannot occur in a Rust identifier, so this escape is unambiguous.
+function tsName(name) {
+  return /^[A-Z][a-zA-Z0-9_]*$/.test(name) &&
+    !['Array', 'Promise', 'BackendInvoke', 'Endpoints', 'WasmExports'].includes(name)
+    ? name
+    : '$' + name;
+}
+
 function tsType(type) {
   if (Array.isArray(type)) {
     const inner = tsType(type[1]);
     return type[0] === 'Vec' ? 'Array<' + inner + '>' : inner + ' | null';
   }
-  if (type.ref) return type.ref;
+  if (type.ref) return tsName(type.ref);
   return { String: 'string', bool: 'boolean', '()': 'null' }[type] ?? 'number';
 }
 
@@ -56,12 +68,14 @@ function rustType(type, definitions) {
 
 const quote = JSON.stringify;
 function declarations(definitions) {
-  return Object.entries(definitions).flatMap(([name, { fields, values }]) => {
+  return Object.entries(definitions).flatMap(([rustName, { fields, values }]) => {
+    const name = tsName(rustName);
     if (values) return [`export type ${name} = ${values.map((v) => quote(v)).join(' | ')};`, ''];
     return [
       `export interface ${name} {`,
       ...fields.map((field) => `  ${quote(field.name)}: ${tsType(field.type)};`),
-      '}', '',
+      '}',
+      '',
     ];
   });
 }
@@ -83,12 +97,14 @@ function rustChecks(definitions, core) {
       `impl ${core}::BindingValue for ${path} {`,
       '    fn fits_json(&self) -> bool {',
       '        ' + (checks?.length ? checks.join('\n            && ') : 'true'),
-      '    }', '}', '',
+      '    }',
+      '}',
+      '',
     ];
   });
 }
 
-function validateContract({ namespace, commands, types }) {
+function validateContract({ namespace, commands }) {
   if (!/^[a-z][a-zA-Z0-9_.-]*$/.test(namespace))
     throw new Error('Invalid Urivf command namespace: ' + namespace);
   const names = new Set();
@@ -97,10 +113,6 @@ function validateContract({ namespace, commands, types }) {
       throw new Error('Invalid or duplicate Urivf command: ' + name);
     names.add(name);
   }
-  for (const name of Object.keys(types)) {
-    if (!/^[A-Z][a-zA-Z0-9_]*$/.test(name) || ['Array', 'Promise', 'BackendInvoke'].includes(name))
-      throw new Error('Invalid or reserved TypeScript binding type: ' + name);
-  }
 }
 
 const file = (lines) => header + lines.join('\n') + '\n';
@@ -108,14 +120,21 @@ function render({ namespace, commands, types: definitions }) {
   const hasSchema = Object.keys(definitions).length !== 0;
   const js = [
     "import { invokeBinding } from '@urivf/sdk/bindings';",
-    '', ...schema(definitions), '// prettier-ignore', 'export const commands = {',
+    '',
+    ...schema(definitions),
+    '// prettier-ignore',
+    'export const commands = {',
   ];
   const types = [
     'type BackendInvoke = (name: string, input: unknown) => Promise<unknown>;',
-    '', ...declarations(definitions), '// prettier-ignore', 'export declare const commands: {',
+    '',
+    ...declarations(definitions),
+    '// prettier-ignore',
+    'export declare const commands: {',
   ];
   const rust = [
-    'const _: &str = crate::urivf_commands::NAMESPACE;', '',
+    'const _: &str = crate::urivf_commands::NAMESPACE;',
+    '',
     ...rustChecks(definitions, 'urivf_platform_core'),
     '#[rustfmt::skip]',
     'pub fn register(registry: &mut urivf_platform_core::Registry) {',
@@ -127,7 +146,9 @@ function render({ namespace, commands, types: definitions }) {
     const callback = input === null ? `|()| ${handler}()` : handler;
     rust.push(
       `    registry.register_typed::<${args}>(`,
-      `        ${id},`, `        ${callback},`, '    );',
+      `        ${id},`,
+      `        ${callback},`,
+      '    );',
     );
     const params = input === null ? 'invoke' : 'input, invoke';
     const value = input === null ? 'null' : 'input';
@@ -137,7 +158,9 @@ function render({ namespace, commands, types: definitions }) {
       '  },',
     );
     const inputParam = input === null ? '' : `input: ${tsType(input)}, `;
-    types.push(`  readonly ${name}: (${inputParam}invoke?: BackendInvoke) => Promise<${tsType(output)}>;`);
+    types.push(
+      `  readonly ${name}: (${inputParam}invoke?: BackendInvoke) => Promise<${tsType(output)}>;`,
+    );
   }
   return {
     'registry.rs': file([...rust, '}']),
@@ -150,14 +173,24 @@ function render({ namespace, commands, types: definitions }) {
 // never the caller's app registry, even when a command has the same name.
 function renderBuiltins({ commands, types, namespace }) {
   const client = [
-    "import { checkedBinding } from '@urivf/sdk/bindings';", '',
-    ...declarations(types), ...schema(types, true),
+    "import { checkedBinding } from '@urivf/sdk/bindings';",
+    '',
+    ...declarations(types),
+    ...(Object.keys(types).length ? schema(types, true) : ['const schema = {} as const;', '']),
     'interface Endpoints {',
-    ...commands.map(({name}) => `  ${name}(input: unknown): unknown;`),
-    '}', '', 'function bind(endpoints: Endpoints) {', '  return {',
+    ...commands.map(({ name }) => `  ${name}(input: unknown): unknown;`),
+    '}',
+    '',
+    'function bind(endpoints: Endpoints) {',
+    '  return {',
   ];
-  const rust = [...rustChecks(types, 'crate')];
-  const wasm = [], native = [];
+  const rust = [
+    'const _: &str = crate::urivf_commands::NAMESPACE;',
+    '',
+    ...rustChecks(types, 'crate'),
+  ];
+  const wasm = [],
+    native = [];
   for (const { name, input, output } of commands) {
     const value = input === null ? 'null' : 'input';
     const args = input === null ? '' : `input: ${tsType(input)}`;
@@ -170,17 +203,36 @@ function renderBuiltins({ commands, types, namespace }) {
     rust.push(
       `pub fn ${name}(input: ${inputTy}) -> Result<${rustType(output, types)}, crate::BackendError> {`,
       `    crate::checked_call(input, ${input === null ? '|()| ' : ''}crate::urivf_commands::${name}${input === null ? '()' : ''})`,
-      '}', '',
+      '}',
+      '',
     );
-    wasm.push(`    ${name}(input) { beforeCall(); return JSON.parse(module.${name}(JSON.stringify(input))); },`);
-    native.push(`    ${name}: (input) => invoke(${quote('plugin:urivf-platform|' + name)}, { input }),`);
+    wasm.push(
+      `    ${name}(input) { beforeCall(); return JSON.parse(module.${name}(JSON.stringify(input))); },`,
+    );
+    native.push(
+      `    ${name}: (input) => invoke(${quote('plugin:urivf-platform|' + name)}, { input }),`,
+    );
   }
-  client.push('  };', '}', '',
-    'interface WasmExports {', ...commands.map(({name}) => `  ${name}(json: string): string;`), '}', '',
+  client.push(
+    '  };',
+    '}',
+    '',
+    'interface WasmExports {',
+    ...commands.map(({ name }) => `  ${name}(json: string): string;`),
+    '}',
+    '',
     'export function wasmBuiltins(module: WasmExports, beforeCall: () => void) {',
-    '  return bind({', ...wasm, '  });', '}', '',
+    '  return bind({',
+    ...wasm,
+    '  });',
+    '}',
+    '',
     'export function tauriBuiltins(invoke: (name: string, args: { input: unknown }) => Promise<unknown>) {',
-    '  return bind({', ...native, '  });', '}');
+    '  return bind({',
+    ...native,
+    '  });',
+    '}',
+  );
   return { rust: file(rust).trimEnd() + '\n', client: file(client) };
 }
 
@@ -191,12 +243,11 @@ function publish(outputs, sources, check) {
     if (stat && !stat.isFile()) throw new Error('Expected a generated file: ' + target);
     const previous = stat && fs.readFileSync(target, 'utf8').replaceAll('\r\n', '\n');
     if (previous === contents) continue;
-    if (check) throw new Error('Missing or stale ' + target + '. Regenerate bindings before packing.');
-    if (stat && !previous.startsWith(header)) throw new Error('Expected a Urivf-generated file: ' + target);
+    if (check)
+      throw new Error('Missing or stale ' + target + '. Regenerate bindings before packing.');
+    if (stat && !previous.startsWith(header))
+      throw new Error('Expected a Urivf-generated file: ' + target);
     pending.push([target, contents]);
-  }
-  for (const [source, contents] of sources) {
-    if (fs.readFileSync(source, 'utf8') !== contents) throw new Error('Rust bindings changed during generation: ' + source);
   }
   for (const [target, contents] of pending) {
     const temporary = target + '.' + randomUUID() + '.tmp';
@@ -206,6 +257,10 @@ function publish(outputs, sources, check) {
     } finally {
       fs.rmSync(temporary, { force: true });
     }
+  }
+  for (const [source, contents] of sources) {
+    if (fs.readFileSync(source, 'utf8') !== contents)
+      throw new Error('Rust bindings changed during generation: ' + source);
   }
 }
 
@@ -223,15 +278,27 @@ export function generateBindings(crate, { check = false, optional = false } = {}
   const { contract, sources } = readContract(root);
   validateContract(contract);
   const directory = bindingsDirectory(root, check);
-  publish(Object.entries(render(contract)).map(([name, value]) => [path.join(directory, name), value]), sources, check);
+  publish(
+    Object.entries(render(contract)).map(([name, value]) => [path.join(directory, name), value]),
+    sources,
+    check,
+  );
   return directory;
 }
 
 // Called only by the workspace SDK build with its owned platform-core crate.
-export function generateBuiltinBindings(core, clientFile, check) {
-  const root = fs.realpathSync(core);
+export function generateSdkBindings(check = false) {
+  const root = fs.realpathSync(path.resolve(import.meta.dirname, '../../platform/core'));
+  const clientFile = path.resolve(import.meta.dirname, '../src/backends/generated/builtins.ts');
   const { contract, sources } = readContract(root);
   validateContract(contract);
   const { rust, client } = renderBuiltins(contract);
-  publish([[path.join(bindingsDirectory(root, check), 'builtins.rs'), rust], [clientFile, client]], sources, check);
+  publish(
+    [
+      [path.join(bindingsDirectory(root, check), 'builtins.rs'), rust],
+      [clientFile, client],
+    ],
+    sources,
+    check,
+  );
 }

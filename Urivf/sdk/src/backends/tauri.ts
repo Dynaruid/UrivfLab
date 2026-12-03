@@ -12,6 +12,7 @@ import type { HapticRequest } from './browser/haptics.ts';
 import type { WebSafeAreaSource } from './browser/environment.ts';
 import { createAndroidBack } from './tauri-android-back.ts';
 import { tauriDeviceServices } from './tauri-devices.ts';
+import { tauriBuiltins } from './generated/builtins.ts';
 import { commands } from './generated/tauri.ts';
 import type { SystemChromeHost } from '../runtime/os-services.ts';
 import type { TauriScrollEdgeEffects } from '../runtime/config.ts';
@@ -51,6 +52,7 @@ export async function openTauriBackend(
       throw fail(error);
     }
   }
+  const builtins = tauriBuiltins((name, args) => request(() => invoke(name, args)));
   const backend = await request(commands.describe);
   validateBackend(expected, backend);
   if (developmentBuildId && backend.frontendBuildId !== developmentBuildId)
@@ -186,7 +188,7 @@ export async function openTauriBackend(
       owner === view
         ? createClipboard(
             owner,
-            (input) => request(() => commands.clipboardPolicy(input)),
+            builtins.clipboard_policy,
             clipboard
               ? { host: mobile ? 'native-mobile' : 'native-desktop', io: clipboard }
               : { host: mobile ? 'browser-mobile' : 'browser' },

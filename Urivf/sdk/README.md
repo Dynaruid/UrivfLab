@@ -41,6 +41,23 @@ Public functions take zero or one input and return `Result<T, BackendError>`. Su
 
 `urivf create-package` scaffolds this layout. After changing a standalone feature's signatures, run `urivf bindings ./urivf` before `npm pack`. The app build checks the installed bindings against the package's Rust declarations. Include each full command name in the calling native window's `commands` list when configured. [Counter declaration](../../packages/example-counter/urivf/src/urivf_commands.rs)
 
+Named-field structs and unit enums can also be command inputs or results. Define them in the command module or import them with an explicit crate-local path, such as `use crate::models::Note;`. Make the types and fields visible to the generated registry (for example, `pub(crate)`). Derive Serde `Deserialize` for inputs and `Serialize` for results. A Serde `rename_all` on a type sets the wire names, and a field or variant `rename` takes precedence. For example, `#[serde(rename_all = "kebab-case")] enum Host { NativeDesktop }` produces the value `"native-desktop"`. Validation includes fields nested inside vectors and optional values.
+
+### SDK built-in commands
+
+SDK contributors declare built-ins in the platform-core crate. Its registration module adapts the existing policy function to the command result type.
+
+```rust
+use crate::{BackendError, ClipboardInput, ClipboardPolicy};
+
+pub const NAMESPACE: &str = "sdk";
+pub fn clipboard_policy(input: ClipboardInput) -> Result<ClipboardPolicy, BackendError> {
+    Ok(crate::clipboard_policy(input))
+}
+```
+
+Run `npm run generate:backend-bindings` after editing this declaration and `npm run check:backend-bindings` to compare the generated files. The SDK backend calls the generated client through the Wasm export or Tauri plugin method. Both return a typed policy. The native window's `commands` list controls app commands. Its `clipboard.read` and `clipboard.write` grants control the clipboard plugin operations independently of policy queries. [SDK declaration](../platform/core/src/urivf_commands.rs) · [Platform clients](src/backends/generated/builtins.ts)
+
 ## Linked web fonts
 
 Add a stylesheet `<link>` in `index.html` and use its `@font-face` family in a widget's `TextStyle`. The DOM frontend loads font URLs into CanvasKit at startup. The CDN must allow CORS for the stylesheet and font files. When the app omits `defaultFont`, the first linked face that loads becomes the default. The first bundled font serves as the fallback.

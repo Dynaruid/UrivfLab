@@ -30,6 +30,8 @@ SDK를 갱신할 때는 앱 루트에서 `urivf supply --app . --packages C:/dev
 
 `urivf create-package ./greetings --name @demo/greetings`는 Rust 함수(`urivf/src/urivf_commands.rs`)와 생성한 클라이언트를 공개하는 TypeScript 진입점(`src/index.ts`)을 만듭니다. 시그니처를 바꾸면 패키지에서 `urivf bindings ./urivf`를 실행합니다. `--name`을 생략하면 디렉터리 이름을 npm 이름으로 사용합니다. [바인딩 작성과 호출](../../README.ko.md#rust-명령-바인딩)
 
+앱에서 `pub fn example(input: i64) -> Result<i64, BackendError>`를 선언하면 생성 클라이언트로 `await commands.example(10)`을 호출합니다. SDK 기여자는 platform-core에 내장 명령을 등록한 뒤 `npm run generate:backend-bindings`를 실행합니다. 예를 들어 네이티브 SDK 백엔드는 `tauriBuiltins((name, args) => request(() => invoke(name, args))).clipboard_policy(input)`으로 정책을 조회합니다. 생성 클라이언트는 플러그인 진입점을 호출하고 해당 창의 capability를 적용받습니다. [SDK 내장 명령 예제](../../README.ko.md#sdk-내장-명령)
+
 앱의 `urivf.packages`에 설치한 패키지 이름을 지정합니다. Material과 Cupertino 같은 TypeScript 라이브러리는 `package.json`에 `"urivf": { "schema": "urivf.package/v1" }`를 선언하고, 표준 npm `exports`로 JavaScript 모듈과 타입을 공개합니다. Web과 네이티브에서 동일한 경로(예: `@urivf/material/widgets`)로 import하면 Vite가 각 프런트엔드에 번들합니다. 같은 패키지에 공통 Rust 구현도 선언할 수 있습니다.
 
 ```json

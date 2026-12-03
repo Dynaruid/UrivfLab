@@ -69,6 +69,27 @@ fn imported(tree: &UseTree, name: &str, prefix: &str) -> Option<String> {
     }
 }
 
+fn import_path(items: &[Item], name: &str) -> Result<Option<String>, String> {
+    let mut path = None;
+    for item in items {
+        if let Item::Use(import) = item {
+            if let Some(found) = imported(&import.tree, name, "") {
+                if import
+                    .attrs
+                    .iter()
+                    .any(|a| a.path().is_ident("cfg") || a.path().is_ident("cfg_attr"))
+                {
+                    return Err(format!("Conditional import of wire type {name}"));
+                }
+                if path.replace(found).is_some() {
+                    return Err(format!("Ambiguous import of wire type {name}"));
+                }
+            }
+        }
+    }
+    Ok(path)
+}
+
 type ModuleLoader<'a> = dyn Fn(&str) -> Result<Vec<Item>, String> + 'a;
 pub struct Resolver<'a> {
     modules: BTreeMap<String, Vec<Item>>,
@@ -119,14 +140,36 @@ impl<'a> Resolver<'a> {
 
     pub fn wire(&mut self, module: &str, ty: &Type) -> Result<Value, String> {
         let (name, args) = type_name(ty)?;
-        match (name.as_str(), args.as_slice()) {
-            ("Vec" | "Option", [inner]) => return Ok(json!([name, self.wire(module, inner)?])),
+        // A local model or an explicit crate import can shadow a prelude type.
+        let items = self.module(module)?;
+        let imported = import_path(items, &name)?;
+        let shadowed = items.iter().any(|item| match item {
+            Item::Struct(s) => s.ident == name,
+            Item::Enum(e) => e.ident == name,
+            Item::Type(t) => t.ident == name,
+            _ => false,
+        }) || imported.as_ref().is_some_and(|p| {
+            !matches!(
+                (name.as_str(), p.as_str()),
+                ("String", "std::string::String" | "alloc::string::String")
+                    | ("Vec", "std::vec::Vec" | "alloc::vec::Vec")
+                    | ("Option", "std::option::Option" | "core::option::Option")
+            ) && p
+                .strip_prefix("std::primitive::")
+                .or_else(|| p.strip_prefix("core::primitive::"))
+                != Some(name.as_str())
+        });
+        match (name.as_str(), args.as_slice(), shadowed) {
+            ("Vec" | "Option", [inner], false) => {
+                return Ok(json!([name, self.wire(module, inner)?]))
+            }
             (
                 "String" | "bool" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64"
                 | "f64" | "()",
                 [],
+                false,
             ) => return Ok(json!(name)),
-            (_, []) => (),
+            (_, [], _) => (),
             _ => return Err(format!("Unsupported Urivf wire type {name}")),
         }
         let (mut scope, mut reference) = (module.to_owned(), name.clone());
@@ -156,10 +199,7 @@ impl<'a> Resolver<'a> {
                     }
                 }
                 _ => {
-                    let import = self.module(&scope)?.iter().find_map(|item| match item {
-                        Item::Use(u) => imported(&u.tree, first, ""),
-                        _ => None,
-                    });
+                    let import = import_path(self.module(&scope)?, first)?;
                     if let Some(import) = import {
                         let suffix = &reference[first.len()..];
                         reference = format!("{import}{suffix}");
@@ -206,11 +246,7 @@ impl<'a> Resolver<'a> {
                 }
                 return Ok(json!({"ref": public_name}));
             }
-            if scope == module && reference == ident
-                || !self.module(&scope)?.iter().any(
-                    |item| matches!(item, Item::Use(u) if imported(&u.tree, ident, "").is_some()),
-                )
-            {
+            if import_path(self.module(&scope)?, ident)?.is_none() {
                 return Err(format!("Unsupported Urivf wire type {name}"));
             }
             reference = ident.to_owned();

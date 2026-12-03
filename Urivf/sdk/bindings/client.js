@@ -12,15 +12,30 @@ const integers = {
   u64: [0, Number.MAX_SAFE_INTEGER],
 };
 
-function validate(type, value, label) {
+function validate(type, value, label, schema) {
   if (Array.isArray(type)) {
     const [container, inner] = type;
     if (container === 'Option') {
-      if (value !== null) validate(inner, value, label);
+      if (value !== null) validate(inner, value, label, schema);
       return;
     }
     if (!Array.isArray(value)) throw new TypeError(label + ' requires an array');
-    for (const item of value) validate(inner, item, label);
+    for (const [i, item] of value.entries()) validate(inner, item, label + '[' + i + ']', schema);
+    return;
+  }
+  if (typeof type === 'object') {
+    const definition = schema?.[type.ref];
+    if (!definition) throw new TypeError(label + ' has unknown type ' + type.ref);
+    if (definition.values) {
+      if (!definition.values.includes(value)) throw new TypeError(label + ' requires ' + type.ref);
+      return;
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      throw new TypeError(label + ' requires ' + type.ref);
+    for (const [field, fieldType] of definition.fields) {
+      if (!Object.hasOwn(value, field)) throw new TypeError(label + ' requires field ' + field);
+      validate(fieldType, value[field], label + '.' + field, schema);
+    }
     return;
   }
   const range = integers[type];
@@ -39,9 +54,20 @@ function validate(type, value, label) {
   throw new TypeError(label + ' requires ' + type);
 }
 
-export async function invokeBinding(name, inputType, outputType, value, invoke = invokeAppBackend) {
-  validate(inputType, value, name + ' input');
-  const result = await invoke(name, value);
-  validate(outputType, result, name + ' result');
+export async function checkedBinding(name, inputType, outputType, value, call, schema) {
+  validate(inputType, value, name + ' input', schema);
+  const result = await call(value);
+  validate(outputType, result, name + ' result', schema);
   return result;
+}
+
+export function invokeBinding(
+  name,
+  inputType,
+  outputType,
+  value,
+  invoke = invokeAppBackend,
+  schema,
+) {
+  return checkedBinding(name, inputType, outputType, value, (input) => invoke(name, input), schema);
 }

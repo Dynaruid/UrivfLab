@@ -102,20 +102,23 @@ impl BackendError {
 pub type BackendResult = Result<Value, BackendError>;
 type Handler = Box<dyn Fn(Value) -> BackendResult + Send + Sync>;
 
-fn checked_call<I: BindingValue, O: BindingValue>(input: I, handler: impl FnOnce(I) -> Result<O, BackendError>) -> Result<O, BackendError> {
-            if !input.fits_json() {
-                return Err(BackendError::new(
-                    "invalid-arguments",
-                    "Input exceeds the JSON binding range",
-                ));
-            }
-            let result = handler(input)?;
-            if !result.fits_json() {
-                return Err(BackendError::new(
-                    "invalid-result",
-                    "Result exceeds the JSON binding range",
-                ));
-            }
+fn checked_call<I: BindingValue, O: BindingValue>(
+    input: I,
+    handler: impl FnOnce(I) -> Result<O, BackendError>,
+) -> Result<O, BackendError> {
+    if !input.fits_json() {
+        return Err(BackendError::new(
+            "invalid-arguments",
+            "Input exceeds the JSON binding range",
+        ));
+    }
+    let result = handler(input)?;
+    if !result.fits_json() {
+        return Err(BackendError::new(
+            "invalid-result",
+            "Result exceeds the JSON binding range",
+        ));
+    }
     Ok(result)
 }
 

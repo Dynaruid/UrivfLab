@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
+import { generateSdkBindings } from '../sdk/bindings/generate.mjs';
 import path from 'node:path';
 import { bindgenVersion, wasmTarget } from '@urivf/tooling-contracts/backend-supply';
 import { sha256 } from '@urivf/tooling-contracts/node-files';
@@ -79,5 +80,12 @@ export async function buildBindingParser(signal) {
   }
 }
 
+export { generateSdkBindings as sdkBindings };
+
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename)
-  await withSignals((signal) => withSdkLock(() => buildBindingParser(signal)));
+  await withSignals((signal) =>
+    withSdkLock(async () => {
+      await buildBindingParser(signal);
+      generateSdkBindings(process.argv.includes('--check'));
+    }),
+  );

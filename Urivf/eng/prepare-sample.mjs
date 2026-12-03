@@ -17,7 +17,7 @@ import {
   writeBuildState,
 } from '../sdk/tooling/cli/src/build-cache.mjs';
 import { buildSdk } from './build-sdk.mjs';
-import { bindingParserCurrent } from './build-bindings.mjs';
+import { bindingParserCurrent, sdkBindings } from './build-bindings.mjs';
 import { withSdkLock } from './sdk-lock.mjs';
 import {
   workspaceBindings,
@@ -82,6 +82,7 @@ function pack(directory, names = supply) {
 function verifySource(names) {
   if (!bindingParserCurrent())
     throw new Error('Run npm run build:sdk to build the Rust binding parser');
+  sdkBindings(true);
   readWebRuntime(root);
   checkRustPackages();
   for (const name of names.filter((name) => !Object.hasOwn(backendCrates, name))) {

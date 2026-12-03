@@ -6,7 +6,6 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 /** Commands */
 export const commands = {
 	describe: (options?: InvokeOptions) => __TAURI_INVOKE<Description_Serialize>("plugin:urivf-platform|describe", undefined, options),
-	clipboardPolicy: (input: ClipboardInput, options?: InvokeOptions) => __TAURI_INVOKE<ClipboardPolicy>("plugin:urivf-platform|clipboard_policy", { input }, options),
 	setWindowAcrylic: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("plugin:urivf-platform|set_window_acrylic", { enabled }, options),
 };
 
@@ -21,22 +20,6 @@ export type BackendKind = "wasm" | "native";
 export type ClipboardGrants = {
 	read: boolean,
 	write: boolean,
-};
-
-export type ClipboardHost = "browser" | "browser-mobile" | "native-desktop" | "native-mobile";
-
-export type ClipboardInput = {
-	host: ClipboardHost,
-	readApi: boolean,
-	writeApi: boolean,
-	readPermission: Permission,
-	writePermission: Permission,
-};
-
-export type ClipboardPolicy = {
-	read: boolean,
-	write: boolean,
-	preflight: Preflight,
 };
 
 export type Description = Description_Serialize | Description_Deserialize;
@@ -80,7 +63,3 @@ export type Identity = {
 	sourceId: string,
 	kind: BackendKind,
 };
-
-export type Permission = "granted" | "prompt" | "denied" | "unavailable";
-
-export type Preflight = "read" | "permission-required" | "permission-denied" | "unsupported";

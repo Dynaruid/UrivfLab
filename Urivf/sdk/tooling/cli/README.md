@@ -30,6 +30,8 @@ Build and run commands take one destination through `--target web|windows|linux|
 
 `urivf create-package ./greetings --name @demo/greetings` creates a Rust function in `urivf/src/urivf_commands.rs` and exposes its generated client through `src/index.ts`. Run `urivf bindings ./urivf` in the package after changing a signature. Omitting `--name` uses the directory name as the npm package name. [Writing and calling bindings](../../README.md#rust-command-bindings)
 
+For an app declaration such as `pub fn example(input: i64) -> Result<i64, BackendError>`, call `await commands.example(10)` from the generated app client. SDK contributors register built-ins in platform-core, then run `npm run generate:backend-bindings`. For example, the native SDK backend uses `tauriBuiltins((name, args) => request(() => invoke(name, args))).clipboard_policy(input)`. The generated client targets the plugin endpoint and uses the calling window's capabilities. [SDK built-in example](../../README.md#sdk-built-in-commands)
+
 List installed package names in the app's `urivf.packages`. TypeScript libraries such as Material and Cupertino declare `"urivf": { "schema": "urivf.package/v1" }` alongside standard npm `exports` for JavaScript and type declarations. Import the same subpaths on Web and native, for example `@urivf/material/widgets`. Vite bundles the imported modules in each frontend. A package can also declare a shared Rust implementation in its `package.json`.
 
 ```json
