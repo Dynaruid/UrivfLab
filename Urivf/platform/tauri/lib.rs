@@ -204,14 +204,13 @@ async fn invoke<R: Runtime>(
 }
 
 #[tauri::command]
-#[cfg_attr(feature = "generate-bindings", specta::specta)]
 async fn clipboard_policy<R: Runtime>(
     webview: Webview<R>,
     backend: State<'_, Backend>,
     input: ClipboardInput,
 ) -> Result<ClipboardPolicy, BackendError> {
     allowed(&backend, &webview)?;
-    Ok(urivf_platform_core::clipboard_policy(input))
+    urivf_platform_core::builtins::clipboard_policy(input)
 }
 
 #[tauri::command]
@@ -397,7 +396,6 @@ pub fn export_bindings(
         .plugin_name("urivf-platform")
         .commands(collect_commands![
             describe::<MockRuntime>,
-            clipboard_policy::<MockRuntime>,
             set_window_acrylic::<MockRuntime>
         ])
         .error_handling(ErrorHandlingMode::Throw)

@@ -1,49 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 use serde_json::{json, Value};
-use syn::{FnArg, GenericArgument, Item, Lit, Pat, PathArguments, ReturnType, Type, Visibility};
+use syn::{FnArg, Item, Lit, Pat, ReturnType, Type, Visibility};
 use wasm_bindgen::prelude::*;
 
-fn type_name(ty: &Type) -> Result<(String, Vec<&Type>), String> {
-    if let Type::Tuple(tuple) = ty {
-        if tuple.elems.is_empty() {
-            return Ok(("()".into(), vec![]));
-        }
-    }
-    if let Type::Path(path) = ty {
-        if path.qself.is_none() && path.path.segments.len() == 1 {
-            let segment = &path.path.segments[0];
-            let args = match &segment.arguments {
-                PathArguments::None => vec![],
-                PathArguments::AngleBracketed(params) => params
-                    .args
-                    .iter()
-                    .map(|arg| match arg {
-                        GenericArgument::Type(ty) => Ok(ty),
-                        _ => Err("Expected a wire type"),
-                    })
-                    .collect::<Result<_, _>>()?,
-                _ => return Err("Unsupported type arguments".into()),
-            };
-            return Ok((segment.ident.to_string(), args));
-        }
-    }
-    Err("Expected an owned Urivf wire type".into())
-}
+mod wire;
+use wire::{type_name, Resolver};
 
-fn wire_type(ty: &Type) -> Result<Value, String> {
-    let (name, args) = type_name(ty)?;
-    match (name.as_str(), args.as_slice()) {
-        ("Vec" | "Option", [inner]) => Ok(json!([name, wire_type(inner)?])),
-        (
-            "String" | "bool" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "f64"
-            | "()",
-            [],
-        ) => Ok(json!(name)),
-        _ => Err(format!("Unsupported Urivf wire type {name}")),
-    }
-}
-
-fn command(function: syn::ItemFn) -> Result<Value, String> {
+fn command(function: syn::ItemFn, resolver: &mut Resolver) -> Result<Value, String> {
     let sig = function.sig;
     if sig.asyncness.is_some()
         || sig.unsafety.is_some()
@@ -62,7 +25,7 @@ fn command(function: syn::ItemFn) -> Result<Value, String> {
     let input = match (inputs.next(), inputs.next()) {
         (None, None) => Value::Null,
         (Some(FnArg::Typed(arg)), None) if matches!(&*arg.pat, Pat::Ident(_)) => {
-            wire_type(&arg.ty)?
+            resolver.wire("crate::urivf_commands", &arg.ty)?
         }
         _ => return Err("Expected zero or one named input".into()),
     };
@@ -71,7 +34,7 @@ fn command(function: syn::ItemFn) -> Result<Value, String> {
             let (name, args) = type_name(ty)?;
             match (name.as_str(), args.as_slice()) {
                 ("Result", [result, err]) if matches!(err, Type::Path(p) if p.path.is_ident("BackendError")) => {
-                    wire_type(result)?
+                    resolver.wire("crate::urivf_commands", result)?
                 }
                 _ => return Err("Expected Result<T, BackendError>".into()),
             }
@@ -81,8 +44,12 @@ fn command(function: syn::ItemFn) -> Result<Value, String> {
     Ok(json!({"name": sig.ident.to_string(), "input": input, "output": output}))
 }
 
-fn read_contract(source: &str) -> Result<Value, String> {
+fn read_contract(
+    source: &str,
+    load: &impl Fn(&str) -> Result<Vec<Item>, String>,
+) -> Result<Value, String> {
     let file = syn::parse_file(source).map_err(|e| e.to_string())?;
+    let mut resolver = Resolver::new(file.items.clone(), load);
     let mut namespace = None;
     let mut commands = vec![];
     for item in file.items {
@@ -100,7 +67,9 @@ fn read_contract(source: &str) -> Result<Value, String> {
             }
             Item::Fn(function) if matches!(function.vis, Visibility::Public(_)) => {
                 let name = function.sig.ident.to_string();
-                commands.push(command(function).map_err(|err| format!("{name}: {err}"))?);
+                commands.push(
+                    command(function, &mut resolver).map_err(|err| format!("{name}: {err}"))?,
+                );
             }
             _ => {}
         }
@@ -108,12 +77,23 @@ fn read_contract(source: &str) -> Result<Value, String> {
     if commands.is_empty() {
         return Err("Expected at least one pub fn".into());
     }
-    Ok(json!({"namespace": namespace.ok_or("Missing NAMESPACE")?, "commands": commands}))
+    Ok(
+        json!({"namespace": namespace.ok_or("Missing NAMESPACE")?, "commands": commands, "types": resolver.types}),
+    )
 }
 
 #[wasm_bindgen]
-pub fn parse_contract(source: &str) -> Result<String, JsError> {
-    read_contract(source)
-        .map(|contract| contract.to_string())
-        .map_err(|error| JsError::new(&error))
+pub fn parse_contract(source: &str, loader: &js_sys::Function) -> Result<String, JsError> {
+    read_contract(source, &|module| {
+        let source = loader
+            .call1(&JsValue::NULL, &JsValue::from_str(module))
+            .map_err(|e| format!("Cannot load {module}: {e:?}"))?
+            .as_string()
+            .ok_or_else(|| format!("Missing source for {module}"))?;
+        syn::parse_file(&source)
+            .map(|f| f.items)
+            .map_err(|e| format!("{module}: {e}"))
+    })
+    .map(|contract| contract.to_string())
+    .map_err(|error| JsError::new(&error))
 }

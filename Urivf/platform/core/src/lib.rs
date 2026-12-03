@@ -4,6 +4,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 pub use serde_json::{json, Value};
 mod binding_value;
+mod urivf_commands;
+pub mod builtins {
+    include!("../bindings/builtins.rs");
+}
 pub use binding_value::BindingValue;
 
 pub const PROTOCOL_VERSION: u32 = 3;
@@ -98,6 +102,23 @@ impl BackendError {
 pub type BackendResult = Result<Value, BackendError>;
 type Handler = Box<dyn Fn(Value) -> BackendResult + Send + Sync>;
 
+fn checked_call<I: BindingValue, O: BindingValue>(input: I, handler: impl FnOnce(I) -> Result<O, BackendError>) -> Result<O, BackendError> {
+            if !input.fits_json() {
+                return Err(BackendError::new(
+                    "invalid-arguments",
+                    "Input exceeds the JSON binding range",
+                ));
+            }
+            let result = handler(input)?;
+            if !result.fits_json() {
+                return Err(BackendError::new(
+                    "invalid-result",
+                    "Result exceeds the JSON binding range",
+                ));
+            }
+    Ok(result)
+}
+
 #[derive(Default)]
 pub struct Registry(BTreeMap<&'static str, Handler>);
 
@@ -114,19 +135,7 @@ impl Registry {
         self.register(name, move |value| {
             let input: I = serde_json::from_value(value)
                 .map_err(|err| BackendError::new("invalid-arguments", err.to_string()))?;
-            if !input.fits_json() {
-                return Err(BackendError::new(
-                    "invalid-arguments",
-                    "Input exceeds the JSON binding range",
-                ));
-            }
-            let result = handler(input)?;
-            if !result.fits_json() {
-                return Err(BackendError::new(
-                    "invalid-result",
-                    "Result exceeds the JSON binding range",
-                ));
-            }
+            let result = checked_call(input, &handler)?;
             serde_json::to_value(result)
                 .map_err(|err| BackendError::new("invalid-result", err.to_string()))
         });
@@ -156,7 +165,6 @@ impl Registry {
 }
 
 #[derive(Clone, Copy, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "kebab-case")]
 pub enum ClipboardHost {
     Browser,
@@ -166,7 +174,6 @@ pub enum ClipboardHost {
 }
 
 #[derive(Clone, Copy, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "kebab-case")]
 pub enum Permission {
     Granted,
@@ -176,7 +183,6 @@ pub enum Permission {
 }
 
 #[derive(Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardInput {
     pub host: ClipboardHost,
@@ -187,7 +193,6 @@ pub struct ClipboardInput {
 }
 
 #[derive(Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "kebab-case")]
 pub enum Preflight {
     Read,
@@ -197,7 +202,6 @@ pub enum Preflight {
 }
 
 #[derive(Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ClipboardPolicy {
     pub read: bool,
     pub write: bool,
