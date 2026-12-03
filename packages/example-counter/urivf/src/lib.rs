@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-use urivf_backend_core::{json, BackendError, Registry};
+use urivf_platform_core::{json, BackendError, Registry};
 
 pub fn register(registry: &mut Registry) {
     registry.register("example.counter.increment", |input| {

@@ -2122,7 +2122,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "urivf-backend-core"
+name = "urivf-platform-core"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -2133,13 +2133,13 @@ dependencies = [
 name = "urivf-urivf-cupertino-app-2-host"
 version = "0.1.0"
 dependencies = [
- "urivf-backend-core",
+ "urivf-platform-core",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
- "tauri-plugin-urivf-backend",
+ "tauri-plugin-urivf-platform",
 ]
 
 [[package]]
@@ -3721,13 +3721,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "tauri-plugin-urivf-backend"
+name = "tauri-plugin-urivf-platform"
 version = "0.1.0"
 dependencies = [
  "block2",
  "glib",
  "muda",
- "urivf-backend-core",
+ "urivf-platform-core",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",

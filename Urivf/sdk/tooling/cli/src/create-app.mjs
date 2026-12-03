@@ -104,9 +104,9 @@ function populateApp(destination, name, designs, packages, { target, staticWeb, 
         : {}),
     },
   });
-  if (!web) delete manifest.dependencies['@urivf/backend-wasm'];
+  if (!web) delete manifest.dependencies['@urivf/platform-web'];
   if (!native) {
-    delete manifest.dependencies['@urivf/backend-tauri'];
+    delete manifest.dependencies['@urivf/platform-tauri'];
     delete manifest.dependencies['@tauri-apps/api'];
     delete manifest.devDependencies['@tauri-apps/cli'];
   }

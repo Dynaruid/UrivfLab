@@ -18,7 +18,7 @@ type NativeDrop =
       }[];
     };
 const formats = Object.freeze(['files'] as const);
-const backend = 'plugin:urivf-backend|';
+const backend = 'plugin:urivf-platform|';
 
 export function tauriFileDrops(
   view: Window,

@@ -22,6 +22,8 @@ npx.cmd --no-install urivf dev --app . --target web
 
 SDK를 갱신할 때는 앱 루트에서 `urivf supply --app . --packages C:/dev/urivf-packages`와 `npm.cmd install --workspaces=false`를 순서대로 실행합니다. 앱의 npm 잠금 파일과 `prepare`가 만드는 `backend/locks/{web,native}/Cargo.lock`을 버전 관리합니다. Cargo 의존성을 변경하면 영향을 받는 타깃마다 `prepare --update-lock`을 실행합니다. 빌드는 타깃의 잠금 파일을 복원해 Cargo에 `--locked`를 전달합니다.
 
+플랫폼 SDK의 npm 패키지는 `@urivf/platform-core`, `@urivf/platform-web`, `@urivf/platform-tauri`입니다. 새 CLI로 `supply`를 실행하면 앱이 선언한 타깃에 맞춰 이전 패키지를 교체합니다. 자체 Rust 명령이 있는 앱이나 기능 패키지는 `Cargo.toml`의 `urivf-backend-core` 의존성과 해당 경로를 `urivf-platform-core`로, Rust의 `urivf_backend_core` import를 `urivf_platform_core`로 갱신한 뒤 타깃 잠금 파일을 갱신합니다. Tauri 명령이나 권한을 직접 선언했다면 플러그인 ID로 `urivf-platform`을 사용합니다.
+
 ## Urivf 기능 패키지
 
 빌드·실행 명령은 `--target web|windows|linux|macos|android|ios`로 산출물을 선택합니다. 앱은 `urivf.targets.web`과 `urivf.targets.native`에서 브라우저와 네이티브 호스트를 설정합니다. 기존 앱을 옮길 때는 `urivf.targets.tauri`를 `native`로 바꾸고 `backend/locks/tauri/Cargo.lock`을 `backend/locks/native/Cargo.lock`으로 이동합니다. 설치된 앱의 식별자는 그대로 사용합니다.

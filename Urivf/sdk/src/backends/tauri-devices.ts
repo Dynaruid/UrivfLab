@@ -52,7 +52,7 @@ export function tauriDeviceServices(
     native.fileDrops = tauriFileDrops(view, options.surface, scope, releaseCallback);
   if (enabled.has('osDrag') && os === 'macos' && options.surface)
     native.osDrag = browserOsDrag(options.surface, scope, (text, uris) =>
-      scope.run(() => invoke('plugin:urivf-backend|start_os_drag', { text, uris })),
+      scope.run(() => invoke('plugin:urivf-platform|start_os_drag', { text, uris })),
     );
   if (enabled.has('openUrl'))
     native.openUrl = (input) =>
@@ -226,7 +226,7 @@ function nativeFiles(scope: DeviceScope, os: string): NonNullable<DeviceServices
                   () => null,
                 ),
                 os === 'android' && path.startsWith('content:')
-                  ? invoke<string | null>('plugin:urivf-backend|device_file_name', { uri: path })
+                  ? invoke<string | null>('plugin:urivf-platform|device_file_name', { uri: path })
                   : null,
               ]);
               const size =
@@ -245,7 +245,7 @@ function nativeFiles(scope: DeviceScope, os: string): NonNullable<DeviceServices
                 },
                 async (offset, length) => {
                   const bytes = await invoke<ArrayBuffer | number[]>(
-                    'plugin:urivf-backend|read_picked_file_range',
+                    'plugin:urivf-platform|read_picked_file_range',
                     {
                       path,
                       offset,
@@ -294,7 +294,7 @@ function nativeStore(scope: DeviceScope): NonNullable<DeviceServices['store']> {
     get: (key) =>
       scope.run(async () => {
         const result = await invoke<{ found: boolean; value: DeviceValue }>(
-          'plugin:urivf-backend|device_store',
+          'plugin:urivf-platform|device_store',
           {
             input: { operation: 'get', key: deviceKey(key) },
           },
@@ -303,13 +303,13 @@ function nativeStore(scope: DeviceScope): NonNullable<DeviceServices['store']> {
       }),
     set: (key, value) =>
       scope.run(() =>
-        invoke('plugin:urivf-backend|device_store', {
+        invoke('plugin:urivf-platform|device_store', {
           input: { operation: 'set', key: deviceKey(key), value },
         }),
       ),
     remove: (key) =>
       scope.run(() =>
-        invoke('plugin:urivf-backend|device_store', {
+        invoke('plugin:urivf-platform|device_store', {
           input: { operation: 'remove', key: deviceKey(key) },
         }),
       ),

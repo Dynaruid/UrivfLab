@@ -1,0 +1,8 @@
+{
+  "name": "@urivf/platform-tauri",
+  "version": "0.1.0",
+  "private": true,
+  "license": "BSD-3-Clause",
+  "files": ["dist"],
+  "dependencies": { "@urivf/platform-core": "0.1.0" }
+}

@@ -600,7 +600,7 @@ pub fn can_align_retained_views(webview: &Webview<Wry>, parent: HWND, container:
 }
 
 fn grants(webview: &Webview<Wry>) -> Result<&'static [&'static str], String> {
-    tauri_plugin_urivf_backend::verify_app_webview(webview).map_err(|error| error.message)?;
+    tauri_plugin_urivf_platform::verify_app_webview(webview).map_err(|error| error.message)?;
     if webview.label() != webview.window().label() {
         return Err("Windows platform views require the named app WebView".into());
     }

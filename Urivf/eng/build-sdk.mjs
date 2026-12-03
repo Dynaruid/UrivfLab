@@ -4,7 +4,7 @@ import path from 'node:path';
 import { buildPackage } from './build-packages.mjs';
 import { workspaceDependencies, workspacePackages } from './workspace-packages.mjs';
 import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
-import { buildRustSupply } from '../backend/eng/build-supply.mjs';
+import { buildRustSupply } from './build-supply.mjs';
 import { sha256 } from '../sdk/tooling/contracts/src/node-files.mjs';
 import { execute } from '../sdk/tooling/cli/src/commands.mjs';
 import { withSignals } from '../sdk/tooling/cli/src/publication.mjs';

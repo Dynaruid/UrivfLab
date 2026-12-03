@@ -5,7 +5,8 @@ import { capture } from '../sdk/tooling/cli/src/commands.mjs';
 import { withPublicationLock, removeDirectory } from '../sdk/tooling/cli/src/publication.mjs';
 import { readWebRuntime } from '../sdk/tooling/contracts/src/web-runtime.mjs';
 import { verifyPackageSourceInputs } from './package-source-inputs.mjs';
-import { checkRustPackages } from '../backend/eng/build-supply.mjs';
+import { checkRustPackages } from './build-supply.mjs';
+import { backendCrates } from '../sdk/tooling/contracts/src/backend-supply.mjs';
 import { featureNames, foregroundName } from '../sdk/tooling/contracts/src/feature-packages.mjs';
 import { rustPackages } from '../sdk/tooling/cli/src/rust-supply.mjs';
 import { sha256 } from '../sdk/tooling/contracts/src/node-files.mjs';
@@ -32,9 +33,7 @@ const supply = [
   'vite',
   'cli',
   'tooling-contracts',
-  'backend-rust',
-  'backend-wasm',
-  'backend-tauri',
+  ...Object.keys(backendCrates),
 ];
 const args = process.argv.slice(2);
 
@@ -78,7 +77,7 @@ function pack(directory, names = supply) {
 function verifySource(names) {
   readWebRuntime(root);
   checkRustPackages();
-  for (const name of names.filter((name) => !name.startsWith('backend-')))
+  for (const name of names.filter((name) => !Object.hasOwn(backendCrates, name)))
     verifyPackageSourceInputs(workspacePackages.get(fullName(name)).directory);
 }
 
@@ -179,7 +178,9 @@ export function prepareSample(app, install, buildSignal) {
       ]);
       const selected = new Set([...rustPackages(config.targets), ...features]);
       const names = supply.filter((name) =>
-        name.startsWith('backend-') || featureWorkspaces.includes(name) ? selected.has(name) : true,
+        Object.hasOwn(backendCrates, name) || featureWorkspaces.includes(name)
+          ? selected.has(name)
+          : true,
       );
       if (!buildSignal) verifySource(names);
       const state = path.join(app, '.urivf', 'sdk-archive-inputs.json');

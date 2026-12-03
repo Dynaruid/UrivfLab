@@ -66,19 +66,19 @@ export const deviceCapabilities = {
         'dialog:allow-open',
         'fs:allow-read-file',
         'fs:allow-stat',
-        'urivf-backend:allow-read-picked-file-range',
+        'urivf-platform:allow-read-picked-file-range',
       ],
     },
     {
       suffix: '-metadata',
       platforms: ['android'],
-      permissions: ['urivf-backend:allow-device-file-name'],
+      permissions: ['urivf-platform:allow-device-file-name'],
     },
   ],
   fileDrops: [
     {
       platforms: ['macOS', 'linux'],
-      permissions: grant('urivf-backend', [
+      permissions: grant('urivf-platform', [
         'watch-file-drops',
         'unwatch-file-drops',
         'read-dropped-file',
@@ -86,7 +86,7 @@ export const deviceCapabilities = {
       ]),
     },
   ],
-  osDrag: [{ platforms: ['macOS'], permissions: ['urivf-backend:allow-start-os-drag'] }],
+  osDrag: [{ platforms: ['macOS'], permissions: ['urivf-platform:allow-start-os-drag'] }],
   openUrl: [
     {
       permissions: [
@@ -106,7 +106,7 @@ export const deviceCapabilities = {
       ],
     },
   ],
-  store: [{ permissions: ['urivf-backend:allow-device-store'] }],
+  store: [{ permissions: ['urivf-platform:allow-device-store'] }],
   camera: [{ platforms: mobile, permissions: barcodePermissions }],
   barcode: [
     {

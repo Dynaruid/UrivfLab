@@ -16,11 +16,11 @@ export const backendFiles = [
   'backend.d.ts',
   'backend_bg.wasm.d.ts',
 ];
-export const backendPackages = { web: 'backend-wasm', native: 'backend-tauri' };
+export const backendPackages = { web: 'platform-web', native: 'platform-tauri' };
 export const backendCrates = {
-  'backend-rust': 'urivf-backend-core',
-  'backend-wasm': 'urivf-backend-wasm',
-  'backend-tauri': 'tauri-plugin-urivf-backend',
+  'platform-core': 'urivf-platform-core',
+  'platform-web': 'urivf-platform-web',
+  'platform-tauri': 'tauri-plugin-urivf-platform',
 };
 
 /** wasm-bindgen's low-level export table depends on each app's linked Wasm. */
@@ -95,7 +95,7 @@ export function verifyBackendSupply(root, name, version) {
     throw new Error('Incompatible Rust SDK supply: ' + name);
   verifyInventory(directory, data.files, ['supply.json']);
   if (
-    name === 'backend-wasm' &&
+    name === 'platform-web' &&
     (data.bindgenVersion !== bindgenVersion ||
       data.defaultBackend?.kind !== 'wasm' ||
       data.defaultBackend?.protocolVersion !== backendProtocol ||

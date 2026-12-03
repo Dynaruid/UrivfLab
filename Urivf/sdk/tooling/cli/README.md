@@ -22,6 +22,8 @@ npx.cmd --no-install urivf dev --app . --target web
 
 Use `urivf supply --app . --packages C:/dev/urivf-packages` followed by `npm.cmd install --workspaces=false` to update the SDK. Commit the app's npm lock and the `backend/locks/{web,native}/Cargo.lock` files produced by `prepare`. When Cargo dependencies change, run `prepare --update-lock` for each affected target. The build restores the selected lock and invokes Cargo with `--locked`.
 
+The platform SDK ships as `@urivf/platform-core`, `@urivf/platform-web` and `@urivf/platform-tauri`. Running `supply` with the new CLI replaces the previous packages according to the app's declared targets. In apps or feature packages with custom Rust commands, change the `urivf-backend-core` dependency and its path in `Cargo.toml` to `urivf-platform-core`, update Rust imports to `urivf_platform_core`, then refresh the target locks. Use the `urivf-platform` plugin ID in custom Tauri invocations and permissions.
+
 ## Urivf feature packages
 
 Build and run commands take one destination through `--target web|windows|linux|macos|android|ios`. The app configures its browser and native host through `urivf.targets.web` and `urivf.targets.native`. When updating an existing app, rename `urivf.targets.tauri` to `native` and move `backend/locks/tauri/Cargo.lock` to `backend/locks/native/Cargo.lock`. Keep the installed application identifier.

@@ -25,9 +25,9 @@
     "react-dom": "19.2.0",
     "@urivf/material": "0.2.0",
     "@urivf/cupertino": "0.2.0",
-    "@urivf/backend-rust": "0.1.0",
-    "@urivf/backend-wasm": "0.1.0",
-    "@urivf/backend-tauri": "0.1.0",
+    "@urivf/platform-core": "0.1.0",
+    "@urivf/platform-web": "0.1.0",
+    "@urivf/platform-tauri": "0.1.0",
     "@tauri-apps/api": "2.12.5"
   },
   "devDependencies": {

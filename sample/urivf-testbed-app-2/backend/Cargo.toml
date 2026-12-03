@@ -5,4 +5,4 @@ edition = "2021"
 publish = false
 
 [dependencies]
-urivf-backend-core = { path = "../.urivf/sdk/rust/crates/urivf-backend-core", version = "=0.1.0" }
+urivf-platform-core = { path = "../.urivf/sdk/rust/crates/urivf-platform-core", version = "=0.1.0" }

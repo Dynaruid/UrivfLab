@@ -521,7 +521,7 @@ fn text_error(error: impl std::fmt::Display) -> String {
 }
 
 fn allowed(webview: &Webview<Wry>) -> Result<(), String> {
-    tauri_plugin_urivf_backend::verify_app_webview(webview).map_err(|error| error.message)?;
+    tauri_plugin_urivf_platform::verify_app_webview(webview).map_err(|error| error.message)?;
     if webview.label() != webview.window().label()
         || !LINUX_PLATFORM_VIEWS.contains(&webview.label())
     {

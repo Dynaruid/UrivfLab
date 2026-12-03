@@ -23,12 +23,10 @@ import {
   removeDirectory,
 } from '../sdk/tooling/cli/src/publication.mjs';
 
-function currentInstall(app) {
+function currentInstall(app, expected, installed) {
   const read = (name) => JSON.parse(fs.readFileSync(localFile(app, name), 'utf8'));
   try {
-    const expected = read('package-lock.json');
-    const installed = read('node_modules/.package-lock.json');
-    if (expected.lockfileVersion !== installed.lockfileVersion || !expected.packages[''])
+    if (!expected?.packages?.[''] || expected.lockfileVersion !== installed?.lockfileVersion)
       return false;
     for (const [name, record] of Object.entries(expected.packages))
       if (name && !record.optional && !installed.packages[name]) return false;
@@ -126,10 +124,13 @@ export async function installSample(app, npm) {
   const start = performance.now();
   const state = path.join(app, '.urivf', 'sdk-installation.json');
   const supply = suppliedFiles(app, readBuildState(state));
-  const current = currentInstall(app);
+  const readLock = (relative) =>
+    fs.existsSync(path.join(app, relative)) ? readBuildState(localFile(app, relative)) : undefined;
+  const expected = readLock('package-lock.json');
+  const hidden = readLock('node_modules/.package-lock.json');
+  const current = currentInstall(app, expected, hidden);
   // npm reinstalls changed archives from the public lock. Check unchanged
   // packages for damage even when an unrelated dependency also changed.
-  const hidden = readBuildState(path.join(app, 'node_modules', '.package-lock.json'));
   const unchanged = Object.fromEntries(
     Object.entries(supply).filter(([name, { spec }]) => {
       const record = hidden?.packages?.['node_modules/' + name];
@@ -140,14 +141,24 @@ export async function installSample(app, npm) {
     }),
   );
   const repairs = damagedPackages(app, unchanged);
+  // npm can retain removed SDK archives as extraneous when supply updates the lock first.
+  const removed = Object.entries(hidden?.packages ?? {})
+    .filter(
+      ([key, record]) =>
+        /^node_modules\/@urivf\/[a-z0-9-]+$/.test(key) &&
+        record.resolved?.startsWith('file:.urivf/supply/') &&
+        expected?.packages &&
+        !Object.hasOwn(expected.packages, key),
+    )
+    .map(([key]) => key.slice('node_modules/'.length));
   let calls = 0;
   let stage;
   const moved = [];
   try {
-    if (repairs.length) {
+    if (repairs.length || removed.length) {
       const parent = ensureDirectory(path.join(app, '.urivf'));
       stage = fs.mkdtempSync(path.join(parent, '.npm-repair-'));
-      for (const name of repairs) {
+      for (const name of [...repairs, ...removed]) {
         const packageDir = path.join(app, 'node_modules', name);
         if (!fs.lstatSync(packageDir, { throwIfNoEntry: false })) continue;
         ownedDirectory(packageDir);
@@ -156,7 +167,7 @@ export async function installSample(app, npm) {
         moved.push({ packageDir, backup });
       }
     }
-    if (!current || repairs.length) {
+    if (!current || repairs.length || removed.length) {
       calls++;
       await npm(['install', '--workspaces=false', '--include=dev', '--no-audit', '--no-fund'], app);
     }
@@ -179,6 +190,7 @@ export async function installSample(app, npm) {
   buildStage('npm-install', start, {
     calls,
     repaired: repairs,
+    removed,
     reason: repairs.length
       ? 'installed SDK files differed from archives'
       : current

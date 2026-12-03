@@ -6,4 +6,4 @@ license = "BSD-3-Clause"
 publish = false
 
 [dependencies]
-urivf-backend-core = "=0.1.0"
+urivf-platform-core = "=0.1.0"

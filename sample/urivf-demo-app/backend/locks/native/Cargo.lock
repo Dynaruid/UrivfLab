@@ -2420,7 +2420,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "urivf-backend-core"
+name = "urivf-platform-core"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -2431,14 +2431,14 @@ dependencies = [
 name = "urivf-demo-app-backend"
 version = "0.1.0"
 dependencies = [
- "urivf-backend-core",
+ "urivf-platform-core",
 ]
 
 [[package]]
 name = "urivf-urivf-demo-host"
 version = "0.1.0"
 dependencies = [
- "urivf-backend-core",
+ "urivf-platform-core",
  "urivf-demo-app-backend",
  "serde_json",
  "tauri",
@@ -2451,7 +2451,7 @@ dependencies = [
  "tauri-plugin-fs",
  "tauri-plugin-geolocation",
  "tauri-plugin-haptics",
- "tauri-plugin-urivf-backend",
+ "tauri-plugin-urivf-platform",
  "tauri-plugin-nfc",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
@@ -4246,13 +4246,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "tauri-plugin-urivf-backend"
+name = "tauri-plugin-urivf-platform"
 version = "0.1.0"
 dependencies = [
  "block2",
  "glib",
  "muda",
- "urivf-backend-core",
+ "urivf-platform-core",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",

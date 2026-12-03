@@ -2203,7 +2203,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "urivf-backend-core"
+name = "urivf-platform-core"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -2217,7 +2217,7 @@ dependencies = [
  "block2",
  "gtk",
  "jni",
- "urivf-backend-core",
+ "urivf-platform-core",
  "urivf-skia-foreground",
  "objc2",
  "objc2-app-kit",
@@ -2232,7 +2232,7 @@ dependencies = [
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
- "tauri-plugin-urivf-backend",
+ "tauri-plugin-urivf-platform",
  "webview2-com",
  "windows",
 ]
@@ -3906,13 +3906,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "tauri-plugin-urivf-backend"
+name = "tauri-plugin-urivf-platform"
 version = "0.1.0"
 dependencies = [
  "block2",
  "glib",
  "muda",
- "urivf-backend-core",
+ "urivf-platform-core",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",

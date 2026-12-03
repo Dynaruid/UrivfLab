@@ -74,7 +74,7 @@ export async function openTauriBackend(
           : new BrowserPlatformEnvironment(view.navigator).operatingSystem;
   const mobile = os === 'android' || os === 'iOS';
   const readPreferredLocales = () =>
-    request(() => invoke<readonly string[]>('plugin:urivf-backend|preferred_locales'));
+    request(() => invoke<readonly string[]>('plugin:urivf-platform|preferred_locales'));
   const initialLocales = await readPreferredLocales().catch(() => []);
   const clipboard: ClipboardIO | undefined = backend.clipboard
     ? {
@@ -105,7 +105,7 @@ export async function openTauriBackend(
   const systemChrome: SystemChromeHost = (method, args) => {
     const update = chromeUpdates.then(() =>
       request(() =>
-        invoke<void>('plugin:urivf-backend|system_chrome', {
+        invoke<void>('plugin:urivf-platform|system_chrome', {
           request: { method, arguments: args },
         }),
       ),
@@ -118,7 +118,7 @@ export async function openTauriBackend(
     const settings = effects && { ...effects };
     const update = edgeUpdates.then(() =>
       request(() =>
-        invoke<Required<TauriScrollEdgeEffects>>('plugin:urivf-backend|scroll_edge_effects', {
+        invoke<Required<TauriScrollEdgeEffects>>('plugin:urivf-platform|scroll_edge_effects', {
           effects: settings,
         }),
       ),
@@ -148,7 +148,7 @@ export async function openTauriBackend(
   const back = backend.androidBack
     ? createAndroidBack(
         view,
-        () => request(() => invoke<void>('plugin:urivf-backend|dispatch_default_back')),
+        () => request(() => invoke<void>('plugin:urivf-platform|dispatch_default_back')),
         releaseCallback,
         signal,
       )
@@ -167,7 +167,7 @@ export async function openTauriBackend(
         operation: { kind: 'read' } | { kind: 'write'; revision: number; data: string },
       ) =>
         request(() =>
-          invoke<RestorationCheckpoint>('plugin:urivf-backend|restoration_checkpoint', {
+          invoke<RestorationCheckpoint>('plugin:urivf-platform|restoration_checkpoint', {
             id,
             perWindow,
             operation,
@@ -181,7 +181,7 @@ export async function openTauriBackend(
     },
     preferredLocales: { initial: initialLocales, read: readPreferredLocales },
     invoke: (command, input = null) =>
-      request(() => invoke('plugin:urivf-backend|invoke', { command, input })),
+      request(() => invoke('plugin:urivf-platform|invoke', { command, input })),
     clipboard: (owner) =>
       owner === view
         ? createClipboard(
@@ -217,7 +217,7 @@ export async function openTauriBackend(
           async readFallbackFont(owner: Window) {
             if (owner !== view) return;
             const data = await request(() =>
-              invoke<ArrayBuffer | number[]>('plugin:urivf-backend|' + fontCommand),
+              invoke<ArrayBuffer | number[]>('plugin:urivf-platform|' + fontCommand),
             );
             const bytes = Array.isArray(data) ? Uint8Array.from(data) : new Uint8Array(data);
             if (bytes.length) return { family: fontFamily, bytes };
@@ -282,7 +282,7 @@ function createSafeArea(
     previous.channel.onmessage = () => {};
     void previous.ready
       .then(
-        () => invoke('plugin:urivf-backend|unwatch_safe_area', { subscription: previous.id }),
+        () => invoke('plugin:urivf-platform|unwatch_safe_area', { subscription: previous.id }),
         () => {},
       )
       .catch((error) => {
@@ -328,7 +328,7 @@ function createSafeArea(
           physical = value;
           for (const update of listeners) update();
         };
-        const ready = invoke<void>('plugin:urivf-backend|watch_safe_area', {
+        const ready = invoke<void>('plugin:urivf-platform|watch_safe_area', {
           subscription: id,
           onChange: channel,
         });

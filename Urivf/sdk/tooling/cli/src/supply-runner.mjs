@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { t as readTar } from 'tar';
 import { capture } from './commands.mjs';
 import { sha256 } from '@urivf/tooling-contracts/node-files';
+import { backendCrates } from '@urivf/tooling-contracts/backend-supply';
 import { defineConfig } from '@urivf/sdk/runtime/config';
 import { featureNames, foregroundName } from '@urivf/tooling-contracts/feature-packages';
 import { rustPackages, supplyRust } from './rust-supply.mjs';
@@ -20,10 +21,10 @@ const names = {
   cli: 'urivf-cli-',
   'tooling-contracts': 'urivf-tooling-contracts-',
 };
-const rustNames = ['backend-rust', 'backend-wasm', 'backend-tauri'];
+const rustNames = Object.keys(backendCrates);
 const rustArchives = Object.fromEntries(rustNames.map((name) => [name, 'urivf-' + name + '-']));
 const retired =
-  /^(?:react-native(?:-|$)|@react-native\/|@lucid-softworks\/react-native|metro(?:-|$)|hermes-compiler$|@urivf\/(?:metro|static-aot|skia-(?:native|rn))$)/;
+  /^(?:react-native(?:-|$)|@react-native\/|@lucid-softworks\/react-native|metro(?:-|$)|hermes-compiler$|@urivf\/(?:metro|static-aot|skia-(?:native|rn)|backend-(?:rust|wasm|tauri))$)/;
 function installationLock(runner) {
   const modules = path.join(runner, 'node_modules'),
     file = path.join(modules, '.package-lock.json');
@@ -167,7 +168,7 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
   ]);
   const archives = fs.readdirSync(packages);
   for (const name of pending) {
-    if (Object.hasOwn(inputs, name)) continue;
+    if (Object.hasOwn(inputs, name) || retired.test(name)) continue;
     const prefix = name.replace(/^@/, '').replace('/', '-') + '-';
     const matches = matchingArchives(archives, prefix);
     const existing = declared[name];

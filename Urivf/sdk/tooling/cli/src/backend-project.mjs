@@ -146,7 +146,7 @@ export function inspectBackend(value, target, { requireLock = true } = {}) {
     throw new Error('Declare targets.' + target + ' in package.json');
   const supply = inspectRustSupply(value.app, target);
   const adapter = supply[backendPackages[target]];
-  const core = supply['backend-rust'];
+  const core = supply['platform-core'];
   const appCrate = readAppCrate(value);
   const crates = readFeatures(value, target)
     .filter((feature) => feature.crate)
@@ -276,8 +276,8 @@ export function featureDependencies(host, crates) {
 
 export function registryPatch(app, host, crates) {
   return crates.some((crate) => crate.kind === 'registry')
-    ? '\n[patch.crates-io]\nurivf-backend-core = ' +
-        cargoDependency(host, cratePath(app, 'backend-rust')) +
+    ? '\n[patch.crates-io]\nurivf-platform-core = ' +
+        cargoDependency(host, cratePath(app, 'platform-core')) +
         '\n'
     : '';
 }
@@ -309,8 +309,8 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-${appCrate ? 'app_backend = ' + cargoDependency(host, appCrate.directory, appCrate.name) + '\n' : ''}${featureDependencies(host, crates)}urivf-backend-core = ${cargoDependency(host, cratePath(app, 'backend-rust'))}
-urivf-backend-wasm = ${cargoDependency(host, cratePath(app, 'backend-wasm'))}
+${appCrate ? 'app_backend = ' + cargoDependency(host, appCrate.directory, appCrate.name) + '\n' : ''}${featureDependencies(host, crates)}urivf-platform-core = ${cargoDependency(host, cratePath(app, 'platform-core'))}
+urivf-platform-web = ${cargoDependency(host, cratePath(app, 'platform-web'))}
 wasm-bindgen = "=${bindgenVersion}"
 ${registryPatch(app, host, crates)}
 [profile.release]
@@ -322,13 +322,13 @@ strip = true
   sourceFile(
     host,
     'src/lib.rs',
-    `use urivf_backend_core::{BackendKind, Identity, Registry};
+    `use urivf_platform_core::{BackendKind, Identity, Registry};
 
 fn register(_registry: &mut Registry) {
     ${registrationBody(project)}
 }
 
-urivf_backend_wasm::export_backend!(
+urivf_platform_web::export_backend!(
     Identity {
         backend_version: ${JSON.stringify(identity.backendVersion)},
         source_id: ${JSON.stringify(identity.sourceId)},
@@ -392,7 +392,7 @@ export async function runCargoBuild(args, options, stage = 'cargo') {
 
 export async function compileWasm(value, project, signal) {
   const { app } = value;
-  const adapter = project.supply['backend-wasm'];
+  const adapter = project.supply['platform-web'];
   const read = (directory) =>
     new Map(
       backendFiles.map((name) => [
@@ -487,7 +487,7 @@ export async function compileWasm(value, project, signal) {
     files = read(localFile(adapter.directory, 'default'));
   }
   files.set(
-    'licenses/urivf-backend-rust.txt',
+    'licenses/urivf-platform-core.txt',
     fs.readFileSync(localFile(adapter.directory, 'LICENSE.md')),
   );
   return { ...project, files, toolchain };

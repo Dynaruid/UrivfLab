@@ -5,9 +5,9 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 
 /** Commands */
 export const commands = {
-	describe: (options?: InvokeOptions) => __TAURI_INVOKE<Description_Serialize>("plugin:urivf-backend|describe", undefined, options),
-	clipboardPolicy: (input: ClipboardInput, options?: InvokeOptions) => __TAURI_INVOKE<ClipboardPolicy>("plugin:urivf-backend|clipboard_policy", { input }, options),
-	setWindowAcrylic: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("plugin:urivf-backend|set_window_acrylic", { enabled }, options),
+	describe: (options?: InvokeOptions) => __TAURI_INVOKE<Description_Serialize>("plugin:urivf-platform|describe", undefined, options),
+	clipboardPolicy: (input: ClipboardInput, options?: InvokeOptions) => __TAURI_INVOKE<ClipboardPolicy>("plugin:urivf-platform|clipboard_policy", { input }, options),
+	setWindowAcrylic: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("plugin:urivf-platform|set_window_acrylic", { enabled }, options),
 };
 
 /* Types */

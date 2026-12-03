@@ -31,7 +31,7 @@ fn allowed(webview: &Webview<Wry>) -> Result<(), String> {
     {
         return Err("Android platform views are disabled for this WebView".into());
     }
-    tauri_plugin_urivf_backend::verify_app_webview(webview).map_err(|error| error.message)
+    tauri_plugin_urivf_platform::verify_app_webview(webview).map_err(|error| error.message)
 }
 
 #[tauri::command]

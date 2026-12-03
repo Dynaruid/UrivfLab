@@ -20,7 +20,7 @@ import {
 const sdkVersion = '0.1.0';
 const projectionVersion = 2;
 export const rustPackages = (targets) => [
-  'backend-rust',
+  'platform-core',
   ...Object.entries(backendPackages)
     .filter(([target]) => targets[target])
     .map(([, name]) => name),
@@ -38,9 +38,9 @@ function selectedSupply(names, locate) {
     }),
   );
   if (
-    result['backend-wasm'] &&
-    result['backend-wasm'].data.defaultBuild.coreInputs !==
-      backendHash(result['backend-rust'].data.inputs)
+    result['platform-web'] &&
+    result['platform-web'].data.defaultBuild.coreInputs !==
+      backendHash(result['platform-core'].data.inputs)
   )
     throw new Error('Default backend Wasm was built from a different Rust core supply');
   return result;

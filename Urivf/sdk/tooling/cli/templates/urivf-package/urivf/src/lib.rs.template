@@ -1,4 +1,4 @@
-use urivf_backend_core::{json, BackendError, Registry};
+use urivf_platform_core::{json, BackendError, Registry};
 
 pub fn register(registry: &mut Registry) {
     registry.register("__COMMAND__", |input| {

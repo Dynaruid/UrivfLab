@@ -65,14 +65,14 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 name = "urivf-app-wasm"
 version = "0.1.0"
 dependencies = [
- "urivf-backend-core",
- "urivf-backend-wasm",
+ "urivf-platform-core",
+ "urivf-platform-web",
  "urivf-demo-app-backend",
  "wasm-bindgen",
 ]
 
 [[package]]
-name = "urivf-backend-core"
+name = "urivf-platform-core"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -80,11 +80,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "urivf-backend-wasm"
+name = "urivf-platform-web"
 version = "0.1.0"
 dependencies = [
  "js-sys",
- "urivf-backend-core",
+ "urivf-platform-core",
  "serde_json",
  "wasm-bindgen",
  "web-sys",
@@ -94,7 +94,7 @@ dependencies = [
 name = "urivf-demo-app-backend"
 version = "0.1.0"
 dependencies = [
- "urivf-backend-core",
+ "urivf-platform-core",
 ]
 
 [[package]]

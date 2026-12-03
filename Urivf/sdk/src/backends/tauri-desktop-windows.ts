@@ -5,7 +5,7 @@ import type { DeviceScope } from '../runtime/device-scope.ts';
 import { throwIfCancelled } from '../runtime/device-scope.ts';
 import { desktopDetach } from '../runtime/desktop-detach.ts';
 
-const backend = 'plugin:urivf-backend|';
+const backend = 'plugin:urivf-platform|';
 
 export function tauriDesktopWindows(
   scope: DeviceScope,
