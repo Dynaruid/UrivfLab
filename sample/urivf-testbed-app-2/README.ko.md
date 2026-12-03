@@ -38,4 +38,6 @@ npm run build "--" --target windows
 npm run run "--" --target windows
 ```
 
-`dev`는 Vite에 연결된 WebView를 엽니다. `build`는 Tauri용 프런트엔드와 네이티브 호스트를 생성합니다. 다른 OS에서 해당 도구를 준비해 플랫폼을 지정합니다. 앱 소스와 설정은 `src/`, `backend/`, 자산과 `platform/`에 둡니다. [CLI 명령](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
+`dev`는 Vite에 연결된 WebView를 엽니다. `build`는 Tauri용 프런트엔드와 네이티브 호스트를 생성합니다. 다른 OS에서 해당 도구를 준비해 플랫폼을 지정합니다. 앱 소스와 설정은 `src/`, `backend/`, 자산과 `web/`, `android/`, `ios/`, `windows/`, `macos/`, `linux/`에 둡니다. [CLI 명령](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
+
+선택한 플랫폼은 `package.json#urivf.platforms`에서 확인합니다. SDK 설치와 최초 `prepare` 후 Android Studio에서 `android/`, Xcode에서 `ios/App.xcodeproj`를 열 수 있습니다.

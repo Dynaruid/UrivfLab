@@ -5,7 +5,10 @@ import path from 'node:path';
 import { capture } from '../../Urivf/sdk/tooling/cli/src/commands.mjs';
 
 export function configuredIosDevelopmentTeam(app) {
-  const file = path.join(app, 'platform', 'ios', 'tauri.conf.json');
+  const v5 =
+    JSON.parse(fs.readFileSync(path.join(app, 'package.json'), 'utf8')).urivf?.schema ===
+    'urivf.app/v5';
+  const file = path.join(app, v5 ? '' : 'platform', 'ios', 'tauri.conf.json');
   try {
     const { bundle } = JSON.parse(fs.readFileSync(file, 'utf8'));
     const ios = bundle?.iOS ?? bundle?.ios;

@@ -6,6 +6,8 @@
 
 Urivf brings Flutter's widget and rendering model to TypeScript. React DOM hosts the shared widget tree and CanvasKit/Ganesh renders it. An app uses `src/index.ts` for its UI and `backend/src/lib.rs` for shared Rust commands. The Web target calls Rust through Wasm. The Tauri target links it into the generated native host.
 
+Select app platforms with `--platforms web,android,windows` at creation. See the [CLI guide](Urivf/sdk/tooling/cli/README.md) for v4 migration and IDE builds.
+
 ## Run Testbed or Demo
 
 Use Node.js 24.3 or later in the 24.x range and npm 11. `npm install` installs the pinned CanvasKit runtime. To build the SDK, install the Rust Wasm target and wasm-bindgen-cli 0.2.128. [CanvasKit runtime](Urivf/engine/skia-web/README.md)

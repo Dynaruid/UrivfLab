@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { frontendHtml } from '@urivf/vite/runner';
 import fs from 'node:fs';
 import { readFeatures } from '@urivf/tooling-contracts/feature-packages';
 import path from 'node:path';
@@ -15,9 +16,16 @@ export function frontendInputs(value, target, project, contract, environment) {
   const { app } = value;
   if (!defaultConfig.test(fs.readFileSync(path.join(app, 'vite.config.ts'), 'utf8'))) return;
   const files = [];
+  const htmlFile = frontendHtml(value, target);
+  const platformFolders = new Set(value.config.platforms ?? []);
+  if (target === 'web' || value.config.targets.native?.html?.startsWith('./web/'))
+    platformFolders.delete('web');
   function visit(directory) {
     for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
-      if (generated.has(item.name)) continue;
+      if (generated.has(item.name) || (directory === app && platformFolders.has(item.name)))
+        continue;
+      if (value.config.platforms && directory === path.join(app, 'assets') && item.name === 'icons')
+        continue;
       const file = path.join(directory, item.name);
       if (item.isSymbolicLink()) throw Error('External frontend input');
       if (item.isDirectory()) visit(file);
@@ -26,6 +34,7 @@ export function frontendInputs(value, target, project, contract, environment) {
   }
   try {
     visit(app);
+    files.push([unix(path.relative(app, htmlFile)), sha256(htmlFile)]);
   } catch {
     return;
   }

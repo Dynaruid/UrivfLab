@@ -5,7 +5,7 @@ import { readFeatures } from '@urivf/tooling-contracts/feature-packages';
 import { isBuiltin } from 'node:module';
 import { createHash } from 'node:crypto';
 import { mergeConfig } from 'vite';
-import { appFiles, inspectRunner, prepareRunnerFiles, readApp } from './runner.mjs';
+import { frontendHtml, appFiles, inspectRunner, prepareRunnerFiles, readApp } from './runner.mjs';
 import { mediaType } from './content.mjs';
 import { createDevUpdates } from './dev-updates.mjs';
 import { appLocalizationsPlugin } from './localizations.mjs';
@@ -61,9 +61,12 @@ export function defineAppConfig(directory, overrides = {}) {
         fs: { allow: [app, ...Object.values(roots)] },
         watch: {
           ignored: (file) =>
-            ['.urivf', 'backend', 'platform'].some((name) =>
-              within(path.join(app, name), path.resolve(file)),
-            ),
+            [
+              '.urivf',
+              'backend',
+              'platform',
+              ...(value.config.platforms ?? []).filter((os) => os !== 'web'),
+            ].some((name) => within(path.join(app, name), path.resolve(file))),
         },
       },
     },
@@ -150,6 +153,12 @@ export function frontendSession(initial, target, backend, { dev = false, onClose
           if (file === packageFile || assets.has(file) || pendingAssets.has(file)) return 'assets';
           if (file.endsWith('.css')) return 'vite';
           const name = path.relative(app, file).split(path.sep)[0];
+          if (
+            target === 'native' &&
+            name === 'web' &&
+            !value.config.targets.native.html?.startsWith('./web/')
+          )
+            return 'ignore';
           if (
             !within(app, file) ||
             ['node_modules', 'backend', 'platform', 'dist'].includes(name) ||
@@ -254,6 +263,33 @@ export function frontendSession(initial, target, backend, { dev = false, onClose
     },
     configureServer(instance) {
       server = instance;
+      if (value.config.platforms) {
+        instance.middlewares.use(async (req, res, next) => {
+          const url = new URL(req.url ?? '/', 'http://localhost');
+          if (!['GET', 'HEAD'].includes(req.method) || !['/', '/index.html'].includes(url.pathname))
+            return next();
+          try {
+            const file = frontendHtml(value, target);
+            const entry = '/' + path.relative(app, file).replaceAll('\\', '/');
+            // The document URL stays at the deployment root. Preserve the selected
+            // page's URL base for its own relative stylesheets, images and links.
+            let source = fs.readFileSync(file, 'utf8');
+            if (!/<base\b/i.test(source))
+              source = source.replace(
+                /<head(?:\s[^>]*)?>/i,
+                '$&<base href="' + path.posix.dirname(entry) + '/">',
+              );
+            const html = await instance.transformIndexHtml(entry, source, req.url);
+            res.writeHead(200, {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store',
+            });
+            res.end(req.method === 'HEAD' ? undefined : html);
+          } catch (error) {
+            next(error);
+          }
+        });
+      }
       instance.watcher.add([packageFile, path.join(app, 'src'), ...assets, ...pendingAssets]);
       const sdkWatchers = [];
       const pendingSdkFiles = new Set();
@@ -346,7 +382,9 @@ export function frontendSession(initial, target, backend, { dev = false, onClose
               ({ sizes, purpose }) => sizes === '192x192' && purpose !== 'maskable',
             );
             const extra =
-              (icon ? '<link rel="icon" type="image/png" href="' + icon.src + '">' : '') +
+              (icon
+                ? '<link rel="icon" type="image/png" href="' + (server ? '/' : '') + icon.src + '">'
+                : '') +
               (server
                 ? (updates?.html() ?? '')
                 : pwa()

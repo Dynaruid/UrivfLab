@@ -19,6 +19,10 @@ android {
 }
 
 kotlin {
+    // v4 apps can supply their own implementation of this mobile plugin.
+    if (!rootProject.file("app/src/main/java/dev/urivf/platformviews/PlatformViewsPlugin.kt").isFile) {
+        sourceSets.named("main") { kotlin.srcDir("views") }
+    }
     compilerOptions {
         jvmTarget = JvmTarget.JVM_1_8
     }

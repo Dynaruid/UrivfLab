@@ -258,7 +258,11 @@ export async function useCargoLock(
     else if (fs.existsSync(generated)) fs.unlinkSync(localFile(host, 'Cargo.lock'));
     await execute(
       'cargo',
-      ['generate-lockfile', '--manifest-path', path.join(host, 'Cargo.toml')],
+      [
+        ...(project.cargoLock ? ['tree', '--depth', '0'] : ['generate-lockfile']),
+        '--manifest-path',
+        path.join(host, 'Cargo.toml'),
+      ],
       { cwd: app, timeout, signal },
     );
     signal.throwIfAborted();
@@ -266,6 +270,56 @@ export async function useCargoLock(
   } else {
     if (!project.cargoLock) throw new Error('Prepare the backend Cargo.lock before building');
     sourceFile(host, 'Cargo.lock', fs.readFileSync(project.lock));
+  }
+  // Published v4 locks predate the optional SDK bridge. Resolve its local edge in
+  // the generated host only. All registry packages must keep their locked versions.
+  const appLock = fs.readFileSync(project.lock);
+  if (project.legacyNativeLock && !update) {
+    const old = parse(appLock.toString()).package;
+    if (!old.some((pkg) => pkg.name === 'urivf-platform-views')) {
+      await execute(
+        'cargo',
+        ['tree', '--offline', '--depth', '0', '--manifest-path', path.join(host, 'Cargo.toml')],
+        { cwd: app, signal, timeout },
+      );
+      const registry = (packages) =>
+        packages
+          .filter((pkg) => pkg.source)
+          .map((pkg) => [pkg.name, pkg.version, pkg.source, pkg.checksum].join(' '))
+          .sort();
+      const previous = new Set(registry(old));
+      const resolved = declaration(generated).package;
+      const hostPackage = declaration(path.join(host, 'Cargo.toml')).package.name;
+      const appDeps = (packages) =>
+        packages.filter(
+          (p) =>
+            !p.source &&
+            ![hostPackage, 'urivf-platform-views', 'tauri-plugin-urivf-platform'].includes(p.name),
+        );
+      if (
+        backendHash(appDeps(old)) !== backendHash(appDeps(resolved)) ||
+        !registry(resolved).every((pkg) => previous.has(pkg))
+      )
+        throw Error('Native dependencies changed. Run urivf prepare --target <os> --update-lock');
+      return sha256(generated);
+    }
+  }
+  if (prepare && !update && project.cargoLock) {
+    try {
+      await execute(
+        'cargo',
+        ['tree', '--locked', '--depth', '0', '--manifest-path', path.join(host, 'Cargo.toml')],
+        { cwd: app, signal, timeout },
+      );
+    } catch (error) {
+      if (/lock file|lockfile/i.test(error.output ?? ''))
+        throw Error(
+          'Native or Wasm dependencies changed. Run prepare --target ' +
+            (project.identity.kind === 'native' ? '<os>' : 'web') +
+            ' --update-lock',
+        );
+      throw error;
+    }
   }
   const lock = sha256(generated);
   if (lock !== sha256(project.lock)) throw new Error('App Cargo.lock changed while restoring it');

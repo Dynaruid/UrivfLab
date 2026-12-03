@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: BSD-3-Clause
+import { readApp } from '@urivf/vite/runner';
 import path from 'node:path';
 import { generateBindings } from '@urivf/sdk/bindings/generator';
 import { createApp } from './create-app.mjs';
@@ -10,11 +11,13 @@ import { buildWebApplication, devWeb, doctorWeb, prepareWeb, runWeb } from './we
 import { platforms } from './tauri-platforms.mjs';
 
 const usage = [
-  'Usage: urivf create <directory> [--name AppName] [--target web|windows|android|linux|macos|ios]',
+  'Usage: urivf create <directory> [--name AppName] [--platforms web,android,ios,windows,macos,linux | --target both|web|<os>]',
   '              [--designs none|material|cupertino|material,cupertino] [--packages <directory>]',
   '              [--static] [--no-backend]',
   '       urivf create-package <directory> [--name <npm-name>]',
   '       urivf bindings <crate-directory>',
+  '       urivf platform add <os> --app <app> [--packages <directory>]',
+  '       urivf platform migrate --app <app> [--platforms web,android,...] [--dry-run]',
   '       urivf supply --app <app> --packages <directory>',
   '       urivf doctor|prepare|dev|build|run --app <app> --target web',
   '       urivf doctor|prepare|dev|build|pack|run --app <app> --target ' + platforms.join('|'),
@@ -34,6 +37,7 @@ const web = {
   run: runWeb,
 };
 const switches = new Set([
+  'dry-run',
   'frontend-only',
   'update-lock',
   'static',
@@ -45,6 +49,8 @@ const switches = new Set([
 
 function parse(args) {
   const command = args.shift();
+  const operation = command === 'platform' ? args.shift() : undefined;
+  const platform = operation === 'add' ? args.shift() : undefined;
   const destination = ['create', 'create-package', 'bindings'].includes(command)
     ? args.shift()
     : undefined;
@@ -67,7 +73,7 @@ function parse(args) {
       throw new Error(usage);
     values[name] = value;
   }
-  return { command, destination, values, passthrough };
+  return { command, operation, platform, destination, values, passthrough };
 }
 
 function checkFlags(values, allowed) {
@@ -81,10 +87,37 @@ async function main() {
     console.log(usage);
     return;
   }
-  const { command, destination, values, passthrough } = parse(args);
+  const {
+    command,
+    operation,
+    platform: addPlatform,
+    destination,
+    values,
+    passthrough,
+  } = parse(args);
   const app = path.resolve(values.app ?? '.');
   const platform = values.target;
   const native = platforms.includes(platform);
+  if (command === 'platform') {
+    if (!['add', 'migrate'].includes(operation) || passthrough.length) throw Error(usage);
+    checkFlags(values, operation === 'add' ? ['app', 'packages'] : ['app', 'platforms', 'dry-run']);
+    const { changePlatforms } = await import('./platform-changes.mjs');
+    console.log(
+      JSON.stringify(
+        await changePlatforms({
+          app,
+          operation,
+          platform: addPlatform,
+          platforms: values.platforms?.split(','),
+          packages: values.packages && path.resolve(values.packages),
+          dryRun: values['dry-run'],
+        }),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
   if (command === 'bindings') {
     checkFlags(values, []);
     if (!destination || destination.startsWith('--') || passthrough.length) throw new Error(usage);
@@ -98,7 +131,15 @@ async function main() {
     return;
   }
   if (command === 'create') {
-    checkFlags(values, ['name', 'designs', 'target', 'packages', 'static', 'no-backend']);
+    checkFlags(values, [
+      'name',
+      'designs',
+      'target',
+      'platforms',
+      'packages',
+      'static',
+      'no-backend',
+    ]);
     if (!destination || destination.startsWith('--') || passthrough.length) throw new Error(usage);
     const designs = values.designs === 'none' ? [] : values.designs?.split(',');
     console.log(
@@ -106,6 +147,7 @@ async function main() {
         name: values.name,
         designs,
         target: platform,
+        platforms: values.platforms?.split(','),
         staticWeb: values.static,
         noBackend: values['no-backend'],
         packages: values.packages ? path.resolve(values.packages) : undefined,
@@ -125,6 +167,9 @@ async function main() {
   }
   if (!Object.hasOwn(web, command) && command !== 'pack') throw new Error(usage);
   if (platform !== 'web' && !native) throw new Error('Select --target web|' + platforms.join('|'));
+  const selected = readApp(app).config.platforms;
+  if (selected && !selected.includes(platform))
+    throw new Error('Platform is not selected: ' + platform);
   const frontendOnly = values['frontend-only'] === true;
   if (frontendOnly && (command !== 'build' || !native))
     throw new Error('--frontend-only requires a native build target');

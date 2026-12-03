@@ -39,7 +39,7 @@ npm run deploy "--" --target android --destination emulator --list
 
 ## iOS 실기기 서명
 
-아이폰을 선택하면 Mac 키체인에서 사용할 수 있는 개발 서명 팀을 찾습니다. 팀이 여러 개면 이름과 Team ID를 보고 선택합니다. 한 팀만 있으면 자동으로 선택합니다. `--development-team`, `APPLE_DEVELOPMENT_TEAM`, 앱의 `platform/ios/tauri.conf.json`에 설정한 `bundle.iOS.developmentTeam`을 이 순서로 우선 사용합니다. [Tauri iOS 서명 설정](https://v2.tauri.app/distribute/sign/ios/)
+아이폰을 선택하면 Mac 키체인에서 사용할 수 있는 개발 서명 팀을 찾습니다. 팀이 여러 개면 이름과 Team ID를 보고 선택합니다. 한 팀만 있으면 자동으로 선택합니다. `--development-team`, `APPLE_DEVELOPMENT_TEAM`, 앱의 `ios/tauri.conf.json`에 설정한 `bundle.iOS.developmentTeam`을 이 순서로 우선 사용합니다. [Tauri iOS 서명 설정](https://v2.tauri.app/distribute/sign/ios/)
 
 ```sh
 npm run deploy -- --target ios --app Testbed3 --destination device --development-team ABCDE12345

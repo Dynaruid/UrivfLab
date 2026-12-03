@@ -63,3 +63,5 @@ The native app uses an installed Korean fallback font on Windows, Android, Linux
 - The local sample photograph is by Mae Mu. [Unsplash photo](https://unsplash.com/photos/9002s2VnOAY)
 - The six theme images come from the Flutter API documentation. [Image source](https://github.com/flutter/assets-for-api-docs/tree/main/assets/material) · [Asset license](assets/theme/LICENSE.txt)
 - Roboto and the FFmpeg `testsrc2` video pattern come from the Doroti sample. [Roboto license](assets/fonts/LICENSE.roboto.txt)
+
+See `package.json#urivf.platforms` for selected platforms. After SDK installation and initial `prepare`, open `android/` in Android Studio or `ios/App.xcodeproj` in Xcode.

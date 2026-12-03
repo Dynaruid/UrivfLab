@@ -7,3 +7,5 @@ For a declared Web target use `npm run prepare:web`, `npm run dev:web`, `npm run
 The starter sets `urivf.targets.native.androidWebViewHaptics` to `false` in `package.json` to disable Android WebView's default long-press feedback. Set it to `true` and rebuild the Android app to enable that feedback.
 
 The starter enables native widget haptics on Android and iOS with `haptics: true` on the main window. Set this to `false` to mute widget feedback. To enable Android system Back handling, add `androidBack: true` to the same window. Update the Cargo lock with `npm run prepare:app "--" --target android --update-lock`. The starter's Copy and Paste buttons use the standard widget clipboard API. Set the window's `clipboard.read` or `clipboard.write` to `false` to disable that native action, or omit the clipboard setting to use the WebView clipboard.
+
+See `package.json#urivf.platforms` for selected platforms. After SDK installation and initial `prepare`, open `android/` in Android Studio or `ios/App.xcodeproj` in Xcode.

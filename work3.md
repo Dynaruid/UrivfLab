@@ -1,6 +1,26 @@
 # Urivf 앱 플랫폼 폴더와 SDK 호스트 개편 계획
 
-**상태** 계획 검토 완료 · 구현 대기 · 2026-12-03 · 검토 기준 `59fd4f9`
+**상태** PAUSED / PARTIAL · 2026-12-03 · 사용자 요청으로 중간 마무리 · 검토 기준 `59fd4f9`
+
+## 중간 인계
+
+v5 플랫폼 선언과 `create --platforms`, `platform add`, `platform migrate --dry-run`을 구현하고 네 샘플을 이관했다. Web과 네이티브의 HTML 선택, SDK 플랫폼 뷰 크레이트와 창별 등록, OS별 번들 입력 및 모바일 IDE 콜백을 연결했다. **현재 체크아웃의 Android 빌드는 Gradle 스크립트 컴파일 오류로 막혀 있다.**
+
+| 범위 | 확인 결과 |
+| --- | --- |
+| 생성·이관 | 플랫폼 선택과 템플릿, 충돌 시 파일 보존, 중단 복구, 단일 Activity 딥링크 회귀 테스트 4개 통과. 로컬 공급본이 부족한 Windows 추가가 설정과 폴더를 보존하는 것도 별도 앱에서 확인했다. |
+| 공통 Rust | Web 전용 v4 앱의 `./shared/Cargo.toml`과 로컬 계산 크레이트를 유지한 채 v5 이관 후 Windows를 추가했다. 기존 TS 호출이 Web과 Windows에서 모두 12를 반환했고 계산식을 수정한 뒤 양쪽 모두 18을 반환했다. |
+| Web·Windows | Testbed 3을 Edge에서 `/`와 `/demo/`에 각각 열어 canvas와 해당 scope의 서비스 워커를 확인했다. Windows EXE와 NSIS를 빌드했다. WebView2가 패키지 빌드 ID `54b70a8e12e7…`를 보고했고, tools 보조 창의 뷰 호출 거부와 주 창의 실제 Win32 EDIT 및 전경 창을 확인했다. |
+| Android | 산출물 수집 코드를 마지막으로 변경하기 전 Demo의 앱 소유 Gradle wrapper가 상위 Tauri CLI 없이 APK를 빌드했다. Testbed 3의 디버그 APK를 `emulator-5554`의 `x86_64`에 설치했다. 패키지는 `dev.urivf.urivftestbed3.tauri`, WebView가 보고한 빌드 ID는 `da1c373d448443967e608469ebdd30986bb4232cfa3c378a2802bea1e10c0bfa`였다. 실제 EditText의 입력, TextureView 전경, 화면 이동 후 편집기 해제를 확인했다. |
+| Linux | WSL Ubuntu에서 Testbed 3 바이너리와 DEB를 빌드했다. DEB를 풀어 지정한 리소스의 바이트를 대조했다. GTK 편집기 화면에서 AT-SPI가 실제 편집기를 찾고 텍스트 설정에 성공했다. 읽기 확인은 검증 코드의 `Atspi.Accessible.get_text` 인자 오류로 끝나 미확인이다. |
+
+### 재개 지점
+
+1. [android.gradle](Urivf/sdk/tooling/cli/src/android.gradle)의 `SingleArtifact` 참조부터 수정한다. 앱 모듈에서 적용하는 외부 Groovy 스크립트가 `com.android.build.api.artifact.SingleArtifact`를 import할 수 없어, 변경 후 첫 Gradle 구성에서 `unable to resolve class`가 발생한다. AGP API에 접근할 수 있는 앱 모듈이나 플러그인에서 variant의 산출물 provider를 SDK 쪽에 전달하도록 연결한다.
+2. 수정한 CLI를 Demo에 다시 공급·설치한다. 호스트 캐시가 없는 상태의 Gradle 단독 빌드, 앱 리소스 수정 후 CLI APK에 반영되는지, 일반 빌드의 Debug APK와 Release AAB를 순서대로 확인한다. 중간에 옮겼던 Demo 호스트는 원위치로 복원했다. 마지막 Apple Rust 소스 수정 후 갱신한 플랫폼 패키지도 Demo에 다시 공급해야 한다.
+3. Windows 아이콘만 바꾼 재패키징, v4 Android 사용자 Kotlin 덮어쓰기의 단독 컴파일, 모바일 dev 및 마지막 변경분의 회귀 검증이 남았다. Linux 읽기 확인은 AT-SPI의 Text 인터페이스로 재검증한다. macOS·iOS의 Xcode 빌드·실행 및 IPA 서명은 수행하지 않았다. 사용자가 확인한 검증 범위는 현재 호스트에서 가능한 작업까지다.
+
+아래 표와 체크리스트는 원래의 설계와 전체 완료 기준이다. 재개 시에는 위의 실측 결과와 미완료 항목을 기준으로 진행한다.
 
 앱 루트에 선택한 `web/`, `android/`, `ios/`, `windows/`, `macos/`, `linux/`를 제공한다. 앱 개발자는 그곳에서 시작 페이지, OS 진입점, 권한 설명, 번들 리소스를 편집한다. Urivf가 제공하는 WebView·CanvasKit 구동, OS 브리지, 플랫폼 뷰 수명 관리는 설치된 SDK가 한 번만 구현한다. 네이티브 공통 설정은 `package.json#urivf.targets.native`, 앱의 공통 Rust 명령은 사용자가 지정한 크레이트(기본 `backend/`)가 맡는다. 이 두 역할을 위해 별도 `native/`를 만들 필요는 없다.
 

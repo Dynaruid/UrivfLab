@@ -20,20 +20,20 @@
     "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-106fb0219a478833a1e38dbf3780bb77d12371084de13a5bcd3c8ae7ec202565.tgz",
     "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0-d0db8575030ddd700c514b7788ea65bfc4c5283b351d6d4ab35e61251f7a1357.tgz",
     "@urivf/material": "file:.urivf/supply/urivf-material-0.2.0-9b59d2ba75be397374a9e1896bdf3f1a380f09bd46f4ed6bc319323bdc2dd37b.tgz",
-    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-32147a66168bb9ada2df9d959002c22ce08fa16546ec4bdad289e3bc0c61af90.tgz",
+    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-00126eede78195553386e03d88aacaf66202a24e959ed575f92d2974a6304b2c.tgz",
     "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-6fdd2a2e9d0e4a027766552d5184f7176085e3dc4f8d00d6cfee8aa4917bcba9.tgz",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "@tauri-apps/api": "2.12.5",
     "@urivf/platform-core": "file:.urivf/supply/urivf-platform-core-0.1.0-cc721af94cecdf364aae1ba7c7f17416b448a8be7ed46626fecd3ee4919df439.tgz",
-    "@urivf/platform-web": "file:.urivf/supply/urivf-platform-web-0.1.0-4fa151fe2253d121566d5af0265715f1d6b6f86bd9b9f02dabff876581db98cb.tgz",
-    "@urivf/platform-tauri": "file:.urivf/supply/urivf-platform-tauri-0.1.0-bcc50ae0a6cb220c344583837a58a1ff7ccc76c056f65bb4e3ef4527f74d15c4.tgz"
+    "@urivf/platform-web": "file:.urivf/supply/urivf-platform-web-0.1.0-f115d7bc22902aaa48ae257d08e53761e16d48d4b9ae215742325c899c046e15.tgz",
+    "@urivf/platform-tauri": "file:.urivf/supply/urivf-platform-tauri-0.1.0-ef5e944f2b43a13e744b4dbf0851003ac1eb7ae4bad59aa90d8bcab2695b658c.tgz"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.6",
-    "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0-d9273c2fa58b964e64ba2f17b74cc52822c3a914e64f0db30e4d09e7587c8b82.tgz",
-    "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0-2cf871a3ba71f178b92a91534656c0783e781b27f1a8815c5daedcc0239bd254.tgz",
-    "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0-91e5f8cebb84a0d700f6164749b2eed745c6578b4bbcc571af6b772b77ff2534.tgz",
+    "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0-7648882d69347126c0749e228be88ad4dc1cf91350d92749b41840cc8a817b26.tgz",
+    "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0-3effedbfa4c5e3adb8c8d037b87bb85a5b55737bae020b7fcf5bfcaf109ba409.tgz",
+    "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0-dc9c00cf5839c13c26bfe4bdd7e6a707a9a433a4982d03ca99630abfc156d69d.tgz",
     "vite": "8.3.8",
     "typescript": "7.0.2",
     "@types/node": "24.10.1",
@@ -42,7 +42,7 @@
   },
   "type": "module",
   "urivf": {
-    "schema": "urivf.app/v4",
+    "schema": "urivf.app/v5",
     "packages": [
       "@urivf/material",
       "@urivf/cupertino"
@@ -130,8 +130,17 @@
             "width": 1200,
             "height": 800
           }
-        ]
+        ],
+        "html": "./web/index.html"
       }
-    }
+    },
+    "platforms": [
+      "web",
+      "android",
+      "ios",
+      "windows",
+      "macos",
+      "linux"
+    ]
   }
 }

@@ -402,3 +402,7 @@ pub fn export_bindings(
         .export(specta_typescript::Typescript::default(), path)?;
     Ok(())
 }
+
+#[cfg(all(windows, feature = "retained-viewport"))]
+#[path = "../windows/windows_viewport.rs"]
+pub mod windows_viewport;

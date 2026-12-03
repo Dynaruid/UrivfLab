@@ -89,7 +89,11 @@ export interface TauriWindowConfig {
   readonly applePlatformViews?: boolean;
   readonly commands?: readonly string[];
 }
+export const appPlatforms = ['web', 'android', 'ios', 'windows', 'macos', 'linux'] as const;
+export type AppPlatform = (typeof appPlatforms)[number];
+
 export interface UrivfTargetConfig {
+  readonly html?: string;
   readonly identifier: string;
   readonly productName?: string;
   /** Opt the bundled HTTPS app origin into Android WebView's cross-origin-isolated APIs. */
@@ -108,7 +112,8 @@ export interface UrivfTargetConfig {
   };
 }
 export interface UrivfConfig {
-  readonly schema: 'urivf.app/v4';
+  readonly schema: 'urivf.app/v4' | 'urivf.app/v5';
+  readonly platforms?: readonly AppPlatform[];
   readonly name: string;
   readonly displayName?: string;
   readonly appEntry: string;
@@ -254,7 +259,7 @@ export function defineConfig(configuration: unknown): UrivfConfig {
   if (!configuration || typeof configuration !== 'object' || Array.isArray(configuration))
     throw new Error('Application package.json requires an urivf configuration object');
   const value = configuration as UrivfConfig;
-  if (value.schema !== 'urivf.app/v4')
+  if (value.schema !== 'urivf.app/v4' && value.schema !== 'urivf.app/v5')
     throw new Error('Use urivf.app/v4 with appEntry and targets.web or targets.native');
   if (typeof value.name !== 'string' || !/^[A-Z][A-Za-z0-9]*$/.test(value.name))
     throw new Error('Invalid app schema/name');
@@ -320,9 +325,30 @@ export function defineConfig(configuration: unknown): UrivfConfig {
       Object.keys(targets.web).some((key) => key !== 'pwa'))
   )
     throw new Error('targets.web accepts an optional pwa object');
+  if (value.schema === 'urivf.app/v5') {
+    const selected = value.platforms;
+    if (
+      !Array.isArray(selected) ||
+      !selected.length ||
+      new Set(selected).size !== selected.length ||
+      selected.some((p) => !appPlatforms.includes(p)) ||
+      selected.includes('web') !== !!targets.web ||
+      selected.some((p) => p !== 'web') !== !!targets.native
+    )
+      throw new Error(
+        'urivf.platforms must list distinct supported platforms matching targets.web and targets.native',
+      );
+    if (targets.native?.html !== undefined) {
+      localPath(targets.native.html);
+      if (!targets.native.html.endsWith('.html'))
+        throw new Error('targets.native.html must name an HTML file');
+    }
+  } else if (targets.native?.html !== undefined)
+    throw new Error('targets.native.html requires urivf.app/v5');
   const { name, displayName, appEntry } = value;
   return Object.freeze({
-    schema: 'urivf.app/v4',
+    schema: value.schema,
+    ...(value.schema === 'urivf.app/v5' ? { platforms: Object.freeze([...value.platforms!]) } : {}),
     name,
     ...(displayName === undefined ? {} : { displayName }),
     appEntry,
@@ -445,6 +471,7 @@ function defineTauri(tauri: UrivfTargetConfig): UrivfTargetConfig {
       (key) =>
         ![
           'identifier',
+          'html',
           'productName',
           'windows',
           'webFontOrigins',

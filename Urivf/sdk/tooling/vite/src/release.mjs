@@ -16,7 +16,7 @@ import {
   sha256,
   verifyInventory,
 } from '@urivf/tooling-contracts/node-files';
-import { inspectRunner, profile, readJson, renderer, writeJson } from './runner.mjs';
+import { frontendHtml, inspectRunner, profile, readJson, renderer, writeJson } from './runner.mjs';
 import { serviceWorker } from './service-worker.mjs';
 import { frontendSession } from './config.mjs';
 
@@ -87,7 +87,7 @@ function inventory(directory) {
   });
 }
 
-function verifyReleaseEntries(output, manifest) {
+function verifyReleaseEntries(output, manifest, htmlEntry) {
   const visited = new Set();
   function visit(key) {
     if (visited.has(key)) return;
@@ -101,9 +101,8 @@ function verifyReleaseEntries(output, manifest) {
     for (const child of [...(chunk.imports ?? []), ...(chunk.dynamicImports ?? [])]) visit(child);
   }
   for (const key of Object.keys(manifest)) visit(key);
-  if (!manifest['index.html']?.isEntry)
-    throw new Error('Vite requires the index.html module entry');
-  return manifest['index.html'].file;
+  if (!manifest[htmlEntry]?.isEntry) throw new Error('Vite requires the index.html module entry');
+  return manifest[htmlEntry].file;
 }
 
 function writeAsset(directory, file, bytes) {
@@ -163,6 +162,8 @@ export async function buildFrontend(app, output, target, project, backend, obser
   const value = inspectRunner(app);
   const { config, version, runner, name } = value;
   const pwa = target === 'web' ? config.targets.web?.pwa : undefined;
+  const htmlFile = frontendHtml(value, target);
+  const htmlEntry = path.relative(runner, htmlFile).replaceAll('\\', '/');
   const session = frontendSession(value, target, project);
   const { files, icons } = session.deployment;
   const { build } = await value.vite();
@@ -189,8 +190,13 @@ export async function buildFrontend(app, output, target, project, backend, obser
     root: runner,
     configFile: path.join(runner, 'vite.config.ts'),
     base: './',
+    experimental: {
+      renderBuiltUrl: (file, context) =>
+        context.hostType === 'html' ? './' + file : { relative: true },
+    },
     publicDir: false,
     build: {
+      rolldownOptions: { input: htmlFile },
       outDir: output,
       emptyOutDir: false,
       assetsDir: 'chunks',
@@ -213,7 +219,16 @@ export async function buildFrontend(app, output, target, project, backend, obser
     },
   });
   const viteManifest = path.join(output, '.vite/manifest.json');
-  const entry = verifyReleaseEntries(output, readJson(viteManifest));
+  const entry = verifyReleaseEntries(output, readJson(viteManifest), htmlEntry);
+  if (htmlEntry !== 'index.html') {
+    const htmlOutput = localFile(output, htmlEntry);
+    fs.renameSync(htmlOutput, path.join(output, 'index.html'));
+    let folder = path.dirname(htmlOutput);
+    while (folder !== output && !fs.readdirSync(folder).length) {
+      fs.rmdirSync(folder);
+      folder = path.dirname(folder);
+    }
+  }
   fs.unlinkSync(viteManifest);
   fs.rmdirSync(path.dirname(viteManifest));
   const workers = fileTree(output).filter((name) => rendererWorkerPath.test(name));

@@ -117,7 +117,6 @@ export function supplyRust(app, names, archives) {
     }
   }
   const unpack = fs.mkdtempSync(path.join(parent, '.rust-unpack-'));
-  const stage = fs.mkdtempSync(path.join(parent, '.rust-'));
   try {
     const packages = selectedSupply(names, (name) => {
       const output = ensureDirectory(path.join(unpack, name));
@@ -146,7 +145,18 @@ export function supplyRust(app, names, archives) {
       });
       return output;
     });
-    const receipt = { projectionVersion, archives: archiveHashes };
+    publishCrates(directory, names, packages, archiveHashes);
+    return { extracts: names.length };
+  } finally {
+    removeDirectory(unpack, parent);
+  }
+}
+
+function publishCrates(directory, names, packages, archives) {
+  const parent = ensureDirectory(path.dirname(directory));
+  const stage = fs.mkdtempSync(path.join(parent, '.rust-'));
+  try {
+    const receipt = { projectionVersion, archives };
     const publishedAt = new Date();
     for (const [name, { directory: source, data, id }] of Object.entries(packages)) {
       receipt[name] = id;
@@ -172,9 +182,17 @@ export function supplyRust(app, names, archives) {
       fs.writeFileSync(path.join(stage, 'supply.json'), JSON.stringify(receipt, null, 2) + '\n');
       publishDirectory(stage, directory);
     }
-    return { extracts: names.length };
   } finally {
     removeDirectory(stage, parent);
-    removeDirectory(unpack, parent);
   }
+}
+
+/** A registry installation projects the same verified crate inventory as a tarball supply. */
+export function prepareInstalledRust({ app, config }) {
+  const manifest = JSON.parse(fs.readFileSync(localFile(app, 'package.json'), 'utf8'));
+  if (manifest.dependencies?.['@urivf/platform-core']?.startsWith('file:')) return;
+  const names = rustPackages(config.targets);
+  const packages = selectedSupply(names, (name) => localFile(app, 'node_modules/@urivf/' + name));
+  const directory = rustSupplyPath(app);
+  if (!matchesProjection(directory, packages)) publishCrates(directory, names, packages, {});
 }

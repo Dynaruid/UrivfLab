@@ -32,7 +32,7 @@ export function startLazyFrontend(loadComponent) {
 }
 
 function start(loadComponent, prepareGraphics) {
-  const root = new URL('./', document.baseURI);
+  const root = import.meta.hot ? new URL('/', location.href) : new URL('./', document.baseURI);
   const runtime = new URL('runtime/', root);
   const key = Symbol.for('urivf.frontend.reload');
   const lifetime = new AbortController();

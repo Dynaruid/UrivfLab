@@ -39,7 +39,7 @@ From another directory, run `node <path-to-UrivfLab>/helpers/deploy-helper/deplo
 
 ## Signing for physical iOS devices
 
-After you pick a physical device, the helper checks the Mac Keychain for development signing teams. It shows each team's name and Team ID when several are available and automatically selects a single team. To skip the menu, specify `--development-team`, set `APPLE_DEVELOPMENT_TEAM`, or set `bundle.iOS.developmentTeam` in the app's `platform/ios/tauri.conf.json`. The helper looks for those settings in that order. [Tauri iOS signing setup](https://v2.tauri.app/distribute/sign/ios/)
+After you pick a physical device, the helper checks the Mac Keychain for development signing teams. It shows each team's name and Team ID when several are available and automatically selects a single team. To skip the menu, specify `--development-team`, set `APPLE_DEVELOPMENT_TEAM`, or set `bundle.iOS.developmentTeam` in the app's `ios/tauri.conf.json`. The helper looks for those settings in that order. [Tauri iOS signing setup](https://v2.tauri.app/distribute/sign/ios/)
 
 ```sh
 npm run deploy -- --target ios --app Testbed3 --destination device --development-team ABCDE12345

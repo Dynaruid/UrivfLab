@@ -7,14 +7,15 @@ export const foregroundName = '@urivf/skia-foreground';
 
 export function featureNames(config, route) {
   const names = new Set(config.packages ?? []);
+  const supports = (os) => !config.platforms || config.platforms.includes(os);
   if (
     route !== 'web' &&
     config.targets.native?.windows?.some(
       (w) =>
-        w.windowsPlatformViews?.length ||
-        w.androidPlatformViews ||
-        w.linuxPlatformViews ||
-        w.applePlatformViews,
+        (supports('windows') && w.windowsPlatformViews?.length) ||
+        (supports('android') && w.androidPlatformViews) ||
+        (supports('linux') && w.linuxPlatformViews) ||
+        ((supports('ios') || supports('macos')) && w.applePlatformViews),
     )
   )
     names.add(foregroundName);

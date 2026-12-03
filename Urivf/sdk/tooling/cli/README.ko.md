@@ -10,7 +10,7 @@
 npm install
 npm run build:sdk
 npm run pack:sdk "--" C:/dev/urivf-packages
-node Urivf/sdk/tooling/cli/src/main.mjs create C:/dev/MyApp --name MyApp --packages C:/dev/urivf-packages
+node Urivf/sdk/tooling/cli/src/main.mjs create C:/dev/MyApp --name MyApp --platforms web,android,windows --packages C:/dev/urivf-packages
 Set-Location C:/dev/MyApp
 npm install --workspaces=false
 npx.cmd --no-install urivf prepare --app . --target web
@@ -18,7 +18,17 @@ npm run typecheck
 npx.cmd --no-install urivf dev --app . --target web
 ```
 
-`create`는 기본적으로 두 디자인 패키지와 두 타깃을 설정합니다. `--designs none`, `--designs material`, `--designs cupertino`로 필요한 디자인을 고릅니다. `--target web --static --no-backend --designs none`는 SDK 기본 Wasm을 쓰는 일반 정적 웹을 구성합니다. `--target windows`는 설치 앱을 구성합니다. Linux와 macOS에서는 `npm`과 `npx`를 사용합니다.
+`urivf create MyApp --platforms web,android,windows`로 필요한 플랫폼을 고릅니다. 옵션을 생략하면 여섯 플랫폼, 기존 `--target windows` 형식은 네이티브 다섯 플랫폼을 선택합니다. Windows 전용 앱에는 `--platforms windows`를 사용합니다.
+
+```sh
+npx --no-install urivf platform migrate --app . --dry-run
+npx --no-install urivf platform migrate --app .
+npx --no-install urivf platform add ios --app . --packages /path/to/sdk-packages
+```
+
+미리보기에서 이전할 파일과 충돌을 확인한 뒤 이관합니다. 패키지를 추가한 경우 `npm install --workspaces=false`와 `urivf prepare --target <os>`를 실행합니다. 모든 네이티브 타깃은 `backend/locks/native/Cargo.lock`을 공유합니다. 사용자 Rust 크레이트의 위치는 `urivf.backend.manifest`에 `./shared/Cargo.toml`처럼 지정합니다.
+
+SDK 설치와 최초 준비를 마치면 Android Studio에서 `android/`, Xcode에서 `ios/App.xcodeproj`를 엽니다. 두 IDE 모두 설치된 CLI를 호출해 호스트를 컴파일합니다. 브라우저 시작 페이지는 `web/index.html`에서 편집하고 네이티브 WebView 페이지는 `targets.native.html`에 앱 상대 경로로 지정합니다.
 
 SDK를 갱신할 때는 앱 루트에서 `urivf supply --app . --packages C:/dev/urivf-packages`와 `npm install --workspaces=false`를 순서대로 실행합니다. 앱의 npm 잠금 파일과 `prepare`가 만드는 `backend/locks/{web,native}/Cargo.lock`을 버전 관리합니다. Cargo 의존성을 변경하면 영향을 받는 타깃마다 `prepare --update-lock`을 실행합니다. 빌드는 타깃의 잠금 파일을 복원해 Cargo에 `--locked`를 전달합니다.
 
@@ -118,7 +128,7 @@ Urivf 캔버스가 문서를 채우는 Windows 창에 `windowsRetainedViewport: 
 
 `targets.native.windows[]`의 `deviceServices`에 `["location", "files", "store"]`처럼 기능을 지정합니다. CLI가 해당 WebView에 필요한 플러그인과 권한을 생성합니다. iOS용 `location`, `camera`·`barcode`, `nfc`, `biometrics`를 사용하면 `targets.native.deviceUsage`에 앱의 사용 목적을 작성합니다. 바코드는 `camera` 문구를 사용합니다. 링크를 수신하려면 창의 `deviceServices`에 `deepLinks`를 넣고 `targets.native.deepLinks.schemes`를 설정합니다. 선택적 `domains`는 `host`와 `pathPrefix`를 받습니다. HTTPS 연결에는 플랫폼 연결 파일과 서명 설정도 필요합니다. [Tauri 딥링크](https://v2.tauri.app/plugin/deep-linking/)
 
-앱 아이콘은 `platform/icons/`에 둡니다. Android와 Apple의 사용자 파일은 생성 프로젝트 기준 상대 경로로 각각 `platform/android/project/`와 `platform/ios/project/`에 둡니다. 선택적인 `platform/<os>/tauri.conf.json`은 번들 설정과 CSP를 받습니다. 서명 키는 플랫폼 도구나 빌드 환경에서 제공합니다.
+공통 번들 아이콘은 `assets/icons/`, 플랫폼별 설정은 `<os>/tauri.conf.json`에 둡니다. 번들 리소스 경로는 해당 OS 폴더를 기준으로 지정합니다.
 
 Android와 iOS에서 `run --no-launch`는 게시한 앱을 설치한 뒤 종료합니다.
 

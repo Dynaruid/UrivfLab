@@ -10,7 +10,7 @@ Build the SDK with the pinned CanvasKit and Wasm toolchains, then run these comm
 npm install
 npm run build:sdk
 npm run pack:sdk "--" C:/dev/urivf-packages
-node Urivf/sdk/tooling/cli/src/main.mjs create C:/dev/MyApp --name MyApp --packages C:/dev/urivf-packages
+node Urivf/sdk/tooling/cli/src/main.mjs create C:/dev/MyApp --name MyApp --platforms web,android,windows --packages C:/dev/urivf-packages
 Set-Location C:/dev/MyApp
 npm install --workspaces=false
 npx.cmd --no-install urivf prepare --app . --target web
@@ -18,7 +18,17 @@ npm run typecheck
 npx.cmd --no-install urivf dev --app . --target web
 ```
 
-`create` includes both design packages and both targets by default. Set `--designs none`, `--designs material` or `--designs cupertino` to choose a smaller starter. Choose `--target web --static --no-backend --designs none` for a regular website that uses the supplied default Wasm. Choose `--target windows` for an installed app. On Linux and macOS use `npm` and `npx`.
+Create an app with `urivf create MyApp --platforms web,android,windows`. The default selects all six platforms. The legacy `--target windows` form selects all five native platforms. Use `--platforms windows` for Windows alone.
+
+```sh
+npx --no-install urivf platform migrate --app . --dry-run
+npx --no-install urivf platform migrate --app .
+npx --no-install urivf platform add ios --app . --packages /path/to/sdk-packages
+```
+
+The preview lists files and conflicts. Resolve each conflict before applying the migration. After adding dependencies, run `npm install --workspaces=false` and `urivf prepare --target <os>`. Native targets share `backend/locks/native/Cargo.lock`. Set `urivf.backend.manifest` to keep a shared Rust crate at a custom location such as `./shared/Cargo.toml`.
+
+Open `android/` in Android Studio or `ios/App.xcodeproj` in Xcode after SDK installation and initial preparation. Both IDEs call the installed CLI to compile the host. Edit `web/index.html` for the browser. Set `targets.native.html` to an app-relative HTML path to customize the native WebView.
 
 Use `urivf supply --app . --packages C:/dev/urivf-packages` followed by `npm install --workspaces=false` to update the SDK. Commit the app's npm lock and the `backend/locks/{web,native}/Cargo.lock` files produced by `prepare`. When Cargo dependencies change, run `prepare --update-lock` for each affected target. The build restores the selected lock and invokes Cargo with `--locked`.
 
@@ -118,7 +128,7 @@ When the left border moves, the visible client can shift horizontally inside the
 
 Use `deviceServices` on each `targets.native.windows[]` entry to enable services, for example `["location", "files", "store"]`. The host adds the required plugins and permissions for those WebViews. For iOS add app-authored `targets.native.deviceUsage` descriptions for the selected `location`, `camera` or `barcode`, `nfc` and `biometrics` services. Use the `camera` description for barcode. For incoming links, enable `deepLinks` on the window and set `targets.native.deepLinks.schemes`. Optional `domains` entries have `host` and `pathPrefix` fields. Associated HTTPS domains need the platform association files and signing configuration. [Tauri Deep Linking](https://v2.tauri.app/plugin/deep-linking/)
 
-Place custom icons in `platform/icons/`. Place Android and Apple overrides relative to the generated project in `platform/android/project/` and `platform/ios/project/`. Optional `platform/<os>/tauri.conf.json` files accept bundle settings and CSP. Keep signing keys in the platform toolchain or build environment.
+Store shared bundle icons in `assets/icons/` and platform configuration in `<os>/tauri.conf.json`. Bundle resource paths are relative to that OS directory.
 
 For Android and iOS, `run --no-launch` installs the published app and exits.
 

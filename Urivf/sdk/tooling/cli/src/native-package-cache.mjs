@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { packagingInputs } from './platform-projects.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,8 +22,11 @@ const transient = new Set([
 
 /** Reuse the stock unsigned NSIS package when the local bundler is identifiable. */
 export function windowsPackageKey(app, tools, target, release, backend, cli, compiler, options) {
+  const config = path.join(app, 'windows', 'tauri.conf.json');
+  const custom = fs.existsSync(config) ? JSON.parse(fs.readFileSync(config, 'utf8')) : {};
   if (
     fs.existsSync(path.join(app, 'platform', 'windows', 'tauri.conf.json')) ||
+    Object.keys(custom.bundle ?? {}).some((key) => !['icon', 'resources'].includes(key)) ||
     Object.keys(process.env).some((name) =>
       /^(?:TAURI_(?:.*SIGN|CONFIG|BUNDLER|USE_LOCAL_TOOLS)|RUSTC(?:.*WRAPPER)?$|RUSTFLAGS$|CARGO_ENCODED_RUSTFLAGS$|CARGO_(?:BUILD|PROFILE|TARGET)_|CC$|CXX$|CL$|LINK$|LIB$|LIBPATH$)/i.test(
         name,
@@ -45,6 +49,7 @@ export function windowsPackageKey(app, tools, target, release, backend, cli, com
     return fingerprint([
       target,
       release.buildId,
+      packagingInputs(app, 'windows'),
       backend,
       cli.version,
       compiler,

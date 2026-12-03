@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: BSD-3-Clause
+import com.android.build.api.artifact.SingleArtifact
+import groovy.json.JsonOutput
+
+// Applied by the app module after the settings callback has resolved the Cargo plugins.
+def appRoot = rootProject.projectDir.parentFile
+def generated = new File(appRoot, '.urivf/mobile/android')
+apply from: new File(generated, 'app/tauri.build.gradle.kts')
+android.sourceSets.main.assets.srcDir(new File(generated, 'assets'))
+android.sourceSets.main.java.srcDir(new File(generated, 'kotlin'))
+android.sourceSets.main.manifest.srcFile(new File(generated, 'app/src/main/AndroidManifest.xml'))
+android.buildTypes.release.proguardFiles(new File(generated, 'app/proguard-tauri.pro'), new File(generated, 'kotlin/proguard-wry.pro'))
+def abi = providers.gradleProperty('urivfAbi').orElse(providers.gradleProperty('android.injected.build.abi')).getOrElse('arm64-v8a').split(',')[0]
+android.defaultConfig.ndk.abiFilters.add(abi)
+android.applicationVariants.all { variant ->
+    def conf = variant.buildType.name
+    def name = variant.name.capitalize()
+    android.sourceSets.getByName(conf).jniLibs.srcDir(new File(generated, "jni/$conf/$abi"))
+    def rust = tasks.register("urivfHost$name", Exec) {
+        workingDir(appRoot)
+        commandLine('node', 'node_modules/@urivf/cli/src/mobile-ide.mjs', 'android', 'build', conf, abi)
+    }
+    variant.preBuildProvider.configure { dependsOn(rust) }
+}
+
+
+// Use AGP's actual variant artifact provider. Build directories, output filenames
+// and signing settings belong to the app module.
+abstract class UrivfArtifactLocation extends DefaultTask {
+    @Input abstract Property<String> getVariantName()
+    @Input abstract Property<String> getAppId()
+    @InputFiles @PathSensitive(PathSensitivity.ABSOLUTE)
+    abstract ConfigurableFileCollection getArtifact()
+    @OutputFile abstract RegularFileProperty getReceipt()
+
+    @TaskAction void publish() {
+        def location = artifact.singleFile
+        receipt.get().asFile.text = JsonOutput.toJson([
+            variant: variantName.get(), identifier: appId.get(), path: location.absolutePath
+        ])
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    def debug = variant.buildType == 'debug'
+    if (!debug && variant.buildType != 'release') return
+    def selected = providers.gradleProperty(debug ? 'urivfDebugVariant' : 'urivfReleaseVariant')
+        .getOrElse(variant.buildType)
+    if (variant.name != selected) return
+    def format = debug ? 'apk' : 'aab'
+    def built = variant.artifacts.get(debug ? SingleArtifact.APK.INSTANCE : SingleArtifact.BUNDLE.INSTANCE)
+    tasks.register(debug ? 'urivfDebugApk' : 'urivfReleaseBundle', UrivfArtifactLocation) {
+        variantName.set(variant.name)
+        appId.set(variant.applicationId)
+        artifact.from(built)
+        receipt.set(new File(generated, format + '.json'))
+    }
+}

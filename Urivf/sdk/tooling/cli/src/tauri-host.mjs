@@ -38,7 +38,7 @@ const template = path.resolve(import.meta.dirname, '../templates/tauri');
 export const hostPath = (app) => path.join(app, '.urivf', 'tauri', 'host');
 export const tauriFrontend = (app) => path.join(app, '.urivf', 'tauri', 'frontend');
 export const mobileDirectory = (host, platform) =>
-  path.join(host.directory, 'gen', platform === 'ios' ? 'apple' : platform);
+  host.appProject ?? path.join(host.directory, 'gen', platform === 'ios' ? 'apple' : platform);
 const plugin = 'urivf-platform:allow-';
 const basePermissions = [
   plugin + 'describe',
@@ -50,8 +50,6 @@ const androidViewCommands = ['android_platform_view', 'android_platform_view_fra
 const linuxViewCommands = ['linux_platform_view', 'linux_platform_view_frame'];
 const appleViewCommands = ['apple_platform_view', 'apple_platform_view_frame'];
 const applePlatforms = ['ios', 'macos'];
-const androidPlatformViewsSource =
-  'app/src/main/java/dev/urivf/platformviews/PlatformViewsPlugin.kt';
 const tauriDependencies = {
   build: '2.7.6',
   runtime: '2.12.7',
@@ -77,14 +75,16 @@ const allowedPlatformKeys = new Set(['bundle', 'app']);
 export function inspectTauriBackend(value, options) {
   const project = inspectBackend(value, 'native', options);
   const folder = path.join(value.app, 'platform');
-  const inputs = fs.existsSync(folder)
-    ? rustInputFiles(folder).map((file) => [
-        path.relative(folder, file).replaceAll('\\', '/'),
-        sha256(file),
-      ])
-    : [];
+  const inputs =
+    !value.config.platforms && fs.existsSync(folder)
+      ? rustInputFiles(folder).map((file) => [
+          path.relative(folder, file).replaceAll('\\', '/'),
+          sha256(file),
+        ])
+      : [];
   return {
     ...project,
+    legacyNativeLock: !value.config.platforms,
     hostInputs: backendHash({
       tauri: value.config.targets.native,
       crossOriginIsolated: value.config.crossOriginIsolated,
@@ -97,7 +97,7 @@ export function inspectTauriBackend(value, options) {
       inputs,
       dependencies: tauriDependencies,
     }),
-    watch: [...project.watch, folder],
+    watch: [...project.watch, ...(value.config.platforms ? [] : [folder])],
   };
 }
 
@@ -180,7 +180,7 @@ function windowFeatures(value, base, platform, androidIsolation) {
     );
 }
 
-function cargoManifest({ app, version, name }, directory, project, features, plugins, platform) {
+function cargoManifest({ app, version, name, config }, directory, project, features, plugins) {
   const appCrate = project.appCrate;
   const foregroundCrate = project.crates.find(
     (crate) => crate.feature === foregroundName,
@@ -194,7 +194,6 @@ function cargoManifest({ app, version, name }, directory, project, features, plu
     ...(plugins.some(({ name }) => name === 'store') ? ['device-store'] : []),
     ...(plugins.some(({ name }) => name === 'fs') ? ['device-files'] : []),
   ];
-  const scopedJson = plugins.some(({ name }) => name === 'opener' || name === 'deep-link');
   const nativeViews = features.some(({ windowsPlatformViews }) => windowsPlatformViews.length);
   const androidViews = features.some(({ androidPlatformViews }) => androidPlatformViews);
   const linuxViews = features.some(({ linuxPlatformViews }) => linuxPlatformViews);
@@ -202,21 +201,30 @@ function cargoManifest({ app, version, name }, directory, project, features, plu
   const packageName = 'urivf-' + name.replace(/^@/, '').replace(/[^a-zA-Z0-9_-]+/g, '-') + '-host';
   // IPA distribution compresses the bundle. Serve its installed assets directly to WKWebView.
   const runtimeVersion = JSON.stringify('=' + tauriDependencies.runtime);
-  const runtime =
-    platform === 'ios'
-      ? `{ version = ${runtimeVersion}, default-features = false, features = ["wry", "dynamic-acl"] }`
-      : runtimeVersion;
-  // All platforms share the app's Tauri lockfile, including Windows-only dependencies.
-  const retainedViewportDependencies = features.some(
-    ({ windowsRetainedViewport }) => windowsRetainedViewport,
-  )
-    ? `[target.'cfg(windows)'.dependencies]
-tauri = { version = ${runtimeVersion}, features = ["unstable"] }
-webview2-com = "=${tauriDependencies.webview2}"
-windows = { version = "=${tauriDependencies.windows}", features = ["Win32_Graphics_Dwm", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
-
+  const selected = config.platforms ?? platforms;
+  const viewTargets = [
+    [nativeViews && selected.includes('windows'), 'all(windows, target_arch = "x86_64")'],
+    [androidViews && selected.includes('android'), 'target_os = "android"'],
+    [linuxViews && selected.includes('linux'), 'target_os = "linux"'],
+    [appleViews && selected.includes('macos'), 'target_os = "macos"'],
+    [appleViews && selected.includes('ios'), 'target_os = "ios"'],
+  ]
+    .filter(([enabled]) => enabled)
+    .map(([, condition]) => condition);
+  if (features.some((w) => w.windowsRetainedViewport) && selected.includes('windows'))
+    backendFeatures.push('retained-viewport');
+  const bridge = viewTargets.length
+    ? `[target.'cfg(any(${viewTargets.join(', ')}))'.dependencies]
+urivf-platform-views = ${cargoDependency(directory, path.join(cratePath(app, 'platform-tauri'), 'views'))}
 `
     : '';
+  let patch = registryPatch(app, directory, project.crates);
+  if (viewTargets.length)
+    patch =
+      (patch || '\n[patch.crates-io]\n') +
+      'urivf-skia-foreground = ' +
+      cargoDependency(directory, foregroundCrate) +
+      '\n';
   return `[package]
 name = ${JSON.stringify(packageName)}
 version = ${JSON.stringify(version)}
@@ -233,84 +241,17 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "=${tauriDependencies.build}", features = ["codegen"] }
 
 [dependencies]
-tauri = ${runtime}
-${scopedJson ? 'serde_json = "1"\n' : ''}urivf-platform-core = ${cargoDependency(directory, cratePath(app, 'platform-core'))}
+tauri = { version = ${runtimeVersion}, default-features = false, features = ["wry", "dynamic-acl"] }
+serde_json = "1"
+urivf-platform-core = ${cargoDependency(directory, cratePath(app, 'platform-core'))}
 tauri-plugin-urivf-platform = ${cargoDependency(directory, cratePath(app, 'platform-tauri'), undefined, backendFeatures)}
 ${featureDeps}${appCrate ? 'app_backend = ' + cargoDependency(directory, appCrate.directory, appCrate.name) + '\n' : ''}${clipboard ? 'tauri-plugin-clipboard-manager = "=' + tauriDependencies.clipboard + '"\n' : ''}${cargoPlugins(plugins)}
-${
-  platform === 'ios'
-    ? `[target.'cfg(not(target_os = "ios"))'.dependencies]
+[target.'cfg(not(target_os = "ios"))'.dependencies]
 tauri = ${runtimeVersion}
 
-`
-    : ''
-}${retainedViewportDependencies}${
-    nativeViews
-      ? `[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
-urivf-skia-foreground = ${cargoDependency(directory, foregroundCrate)}
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-webview2-com = "=${tauriDependencies.webview2}"
-windows = { version = "=${tauriDependencies.windows}", features = ["Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
-
-`
-      : ''
-  }${
-    androidViews
-      ? `[target.'cfg(target_os = "android")'.dependencies]
-urivf-skia-foreground = ${cargoDependency(directory, foregroundCrate)}
-jni = "=0.21.1"
-serde_json = "1"
-
-`
-      : ''
-  }${
-    linuxViews
-      ? `[target.'cfg(target_os = "linux")'.dependencies]
-gtk = "=${tauriDependencies.gtk}"
-urivf-skia-foreground = ${cargoDependency(directory, foregroundCrate)}
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-
-`
-      : ''
-  }${
-    appleViews
-      ? `[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
-urivf-skia-foreground = ${cargoDependency(directory, foregroundCrate)}
-objc2 = "=0.6.5"
-objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = [
-  "std", "NSArray", "NSDictionary", "NSNotification", "NSObject", "NSOperation", "NSRange",
-  "NSSet", "NSString", "NSValue",
-] }
-objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
-  "std", "CALayer", "CAMetalLayer",
-] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
-  "std", "NSEvent", "NSGraphics", "NSResponder", "NSScrollView", "NSText", "NSTextContainer",
-  "NSTextInputClient", "NSTextView", "NSTrackingArea", "NSView", "NSWindow",
-  "objc2-core-foundation", "objc2-quartz-core",
-] }
-
-[target.'cfg(target_os = "ios")'.dependencies]
-block2 = "=0.6.2"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["block2"] }
-objc2-ui-kit = { version = "=0.3.2", default-features = false, features = [
-  "std", "UIAccessibility", "UIColor", "UICommand", "UIEvent", "UIFont", "UIGeometry",
-  "UIInterface", "UIKeyCommand", "UIResponder", "UIScreen", "UIScrollView", "UITextInput", "UITextInputTraits",
-  "UITextView", "UITouch", "UIView", "UIWindow", "objc2-core-foundation", "objc2-quartz-core",
-] }
-
-`
-      : ''
-  }[features]
+${bridge}[features]
 custom-protocol = ["tauri/custom-protocol"]
-${registryPatch(app, directory, project.crates)}`;
+${patch}`;
 }
 
 function nativeSource(project, features, frontendBuildId, plugins, platform, androidIsolation) {
@@ -425,22 +366,11 @@ function nativeSource(project, features, frontendBuildId, plugins, platform, and
   return `// Generated by Urivf.
 use urivf_platform_core::{BackendKind, Identity};
 use tauri_plugin_urivf_platform::{DesktopWindowFeatures, ${features.some(({ menu }) => menu.length) ? 'MenuEntry, MenuGroup, ' : ''}ScrollEdgeEffect, ScrollEdgeEffects, WindowFeatures};
-${retainedWindows.length ? '\n#[cfg(windows)]\nmod windows_viewport;\n' : ''}
-${
-  nativeViews.length
-    ? '#[cfg(all(windows, target_arch = "x86_64"))]\nmod desktop_platform_view_wire;'
-    : linuxViews.length
-      ? '#[cfg(target_os = "linux")]\nmod desktop_platform_view_wire;'
-      : appleViews.length
-        ? '#[cfg(any(target_os = "macos", target_os = "ios"))]\nmod desktop_platform_view_wire;'
-        : ''
-}
+${retainedWindows.length ? '\n#[cfg(windows)]\nuse tauri_plugin_urivf_platform::windows_viewport;\n' : ''}
 ${
   nativeViews.length
     ? `#[cfg(all(windows, target_arch = "x86_64"))]
-mod windows_platform_views;
-#[cfg(all(windows, target_arch = "x86_64"))]
-mod windows_webview;
+use urivf_platform_views::windows_platform_views;
 #[cfg(all(windows, target_arch = "x86_64"))]
 const WINDOWS_PLATFORM_VIEWS: &[(&str, &[&str])] = &[
 ${nativeViewGrants}
@@ -450,7 +380,16 @@ ${nativeViewGrants}
 ${
   androidViews.length
     ? `#[cfg(target_os = "android")]
-mod android_platform_views;
+use urivf_platform_views::android_platform_views;
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_dev_urivf_platformviews_PlatformViewsPlugin_rasterize(
+    env: urivf_platform_views::jni::JNIEnv, object: urivf_platform_views::jni::objects::JObject,
+    packet: urivf_platform_views::jni::objects::JByteArray, expected: urivf_platform_views::jni::objects::JLongArray,
+    width: i32, height: i32, scale: f64,
+) -> urivf_platform_views::jni::sys::jbyteArray {
+    android_platform_views::rasterize(env, object, packet, expected, width, height, scale)
+}
 #[cfg(target_os = "android")]
 const ANDROID_PLATFORM_VIEWS: &[&str] = &${JSON.stringify(androidViews)};`
     : ''
@@ -458,7 +397,7 @@ const ANDROID_PLATFORM_VIEWS: &[&str] = &${JSON.stringify(androidViews)};`
 ${
   linuxViews.length
     ? `#[cfg(target_os = "linux")]
-mod linux_platform_views;
+use urivf_platform_views::linux_platform_views;
 #[cfg(target_os = "linux")]
 const LINUX_PLATFORM_VIEWS: &[&str] = &${JSON.stringify(linuxViews)};`
     : ''
@@ -466,7 +405,7 @@ const LINUX_PLATFORM_VIEWS: &[&str] = &${JSON.stringify(linuxViews)};`
 ${
   appleViews.length
     ? `#[cfg(any(target_os = "macos", target_os = "ios"))]
-mod apple_platform_views;
+use urivf_platform_views::apple_platform_views;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 const APPLE_PLATFORM_VIEWS: &[&str] = &${JSON.stringify(appleViews)};`
     : ''
@@ -527,25 +466,25 @@ ${
   }${
     nativeViews.length
       ? `    #[cfg(all(windows, target_arch = "x86_64"))]
-    let builder = windows_platform_views::register(builder);
+    let builder = windows_platform_views::register(builder, WINDOWS_PLATFORM_VIEWS);
 `
       : ''
   }${
     androidViews.length
       ? `    #[cfg(target_os = "android")]
-    let builder = android_platform_views::register(builder);
+    let builder = android_platform_views::register(builder, ANDROID_PLATFORM_VIEWS);
 `
       : ''
   }${
     linuxViews.length
       ? `    #[cfg(target_os = "linux")]
-    let builder = linux_platform_views::register(builder);
+    let builder = linux_platform_views::register(builder, LINUX_PLATFORM_VIEWS);
 `
       : ''
   }${
     appleViews.length
       ? `    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    let builder = apple_platform_views::register(builder);
+    let builder = apple_platform_views::register(builder, APPLE_PLATFORM_VIEWS);
 `
       : ''
   }    builder.run(tauri::tauri_build_context!())
@@ -558,10 +497,10 @@ function writeJson(directory, file, value) {
   return sourceFile(directory, file, JSON.stringify(value, null, 2) + '\n');
 }
 
-function iconFiles(app, directory, native) {
-  const folder = path.join(app, 'platform', 'icons');
+function iconFiles(app, directory, native, v5) {
+  const folder = path.join(app, v5 ? 'assets' : 'platform', 'icons');
   for (const file of native.bundle.icon) {
-    const custom = path.join(app, 'platform', file);
+    const custom = path.join(folder, path.basename(file));
     const original = localFile(template, file);
     const bytes = fs.existsSync(custom)
       ? fs.readFileSync(localFile(folder, path.basename(file)))
@@ -570,21 +509,99 @@ function iconFiles(app, directory, native) {
   }
 }
 
-function platformConfig(app, directory, platform) {
+function platformConfig(app, directory, platform, v5) {
   const name = 'tauri.' + platform + '.conf.json';
-  const override = path.join('platform', platform, 'tauri.conf.json').replaceAll('\\', '/');
-  if (!fs.existsSync(path.join(app, override))) {
+  const override = path
+    .join(v5 ? '' : 'platform', platform, 'tauri.conf.json')
+    .replaceAll('\\', '/');
+  const exists = fs.existsSync(path.join(app, override));
+  if (!exists && (!v5 || !fs.existsSync(path.join(app, platform)))) {
     const file = path.join(directory, name);
     if (fs.existsSync(file)) fs.unlinkSync(localFile(directory, name));
     return {};
   }
-  const custom = readJson(localFile(app, override));
+  const custom = exists ? readJson(localFile(app, override)) : {};
   if (
     Object.keys(custom).some((key) => !allowedPlatformKeys.has(key)) ||
     Object.keys(custom.app ?? {}).some((key) => key !== 'security') ||
     Object.keys(custom.app?.security ?? {}).some((key) => key !== 'csp' && key !== 'devCsp')
   )
     throw new Error(override + ' accepts bundle settings and app.security.csp/devCsp');
+  if (v5) {
+    const root = path.join(app, platform);
+    const file = (value) => {
+      const resolved = path.resolve(root, value);
+      const relative = relativeFile(path.relative(app, resolved).replaceAll('\\', '/'));
+      if (relative.startsWith('.urivf/'))
+        throw Error('Bundle resource references generated output: ' + value);
+      return resolved.replaceAll('\\', '/');
+    };
+    const bundle = (custom.bundle ??= {});
+    const mapFiles = (object, keys) => {
+      for (const key of keys)
+        if (typeof object?.[key] === 'string') object[key] = file(object[key]);
+    };
+    mapFiles(bundle, ['licenseFile']);
+    if (bundle.externalBin) bundle.externalBin = bundle.externalBin.map(file);
+    if (bundle.icon) bundle.icon = bundle.icon.map(file);
+    if (Array.isArray(bundle.resources))
+      bundle.resources = Object.fromEntries(
+        bundle.resources.map((src) => [file(src), src.includes('*') ? '' : src]),
+      );
+    else if (bundle.resources)
+      bundle.resources = Object.fromEntries(
+        Object.entries(bundle.resources).map(([src, dest]) => [file(src), dest]),
+      );
+    mapFiles(bundle.windows?.nsis, [
+      'template',
+      'installerIcon',
+      'uninstallerIcon',
+      'headerImage',
+      'sidebarImage',
+      'uninstallerHeaderImage',
+      'installerHooks',
+    ]);
+    mapFiles(bundle.windows?.wix, ['template', 'bannerPath', 'dialogImagePath']);
+    if (bundle.windows?.wix?.fragmentPaths)
+      bundle.windows.wix.fragmentPaths = bundle.windows.wix.fragmentPaths.map(file);
+    if (bundle.windows?.nsis?.customLanguageFiles)
+      for (const key of Object.keys(bundle.windows.nsis.customLanguageFiles))
+        bundle.windows.nsis.customLanguageFiles[key] = file(
+          bundle.windows.nsis.customLanguageFiles[key],
+        );
+    for (const kind of ['deb', 'rpm', 'appimage']) {
+      const linux = bundle.linux?.[kind];
+      mapFiles(linux, [
+        'desktopTemplate',
+        'preInstallScript',
+        'postInstallScript',
+        'preRemoveScript',
+        'postRemoveScript',
+      ]);
+      if (linux?.files)
+        for (const key of Object.keys(linux.files)) linux.files[key] = file(linux.files[key]);
+    }
+    if (platform === 'linux' && fs.existsSync(path.join(root, 'app.desktop'))) {
+      bundle.linux ??= {};
+      (bundle.linux.deb ??= {}).desktopTemplate ??= file('app.desktop');
+    }
+    if (platform === 'macos') {
+      const mac = (bundle.macOS ??= {});
+      for (const [key, local] of [
+        ['infoPlist', 'Info.plist'],
+        ['entitlements', 'App.entitlements'],
+      ])
+        if (!mac[key] && fs.existsSync(path.join(root, local))) mac[key] = local;
+      mapFiles(mac, ['infoPlist', 'entitlements']);
+      mapFiles(mac.dmg, ['background']);
+      if (mac.files)
+        for (const key of Object.keys(mac.files)) mac.files[key] = file(mac.files[key]);
+      if (mac.frameworks)
+        mac.frameworks = mac.frameworks.map((name) =>
+          name.includes('/') || fs.existsSync(path.join(root, name)) ? file(name) : name,
+        );
+    }
+  }
   writeJson(directory, name, custom);
   return custom;
 }
@@ -598,6 +615,7 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
   const androidIsolation =
     platform === 'android' && config.crossOriginIsolated && tauri.androidCrossOriginIsolated;
   const features = windowFeatures(value, base, platform, androidIsolation);
+  const allFeatures = windowFeatures(value, base, 'windows', false);
   const windowsViews =
     platform === 'windows' &&
     features.some(({ windowsPlatformViews }) => windowsPlatformViews.length);
@@ -764,29 +782,15 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
   };
   writeJson(directory, 'tauri.conf.json', native);
   let custom;
-  for (const os of platforms) {
-    const result = platformConfig(app, directory, os);
+  for (const os of config.platforms ? [platform] : platforms) {
+    const result = platformConfig(app, directory, os, !!config.platforms);
     if (os === platform) custom = result;
   }
-  iconFiles(app, directory, native);
+  iconFiles(app, directory, native, !!config.platforms);
   for (const file of [
     'src/main.rs',
-    'src/windows_viewport.rs',
-    'src/windows_viewport.js',
     'run-tauri.mjs',
-    ...(windowsViews || linuxViews || appleViews ? ['src/desktop_platform_view_wire.rs'] : []),
-    ...(windowsViews
-      ? [
-          'src/windows_platform_views.rs',
-          'src/windows_webview.rs',
-          'windows-platform-views.manifest',
-        ]
-      : []),
-    ...(androidViews ? ['src/android_platform_views.rs'] : []),
-    ...(linuxViews ? ['src/linux_platform_views.rs'] : []),
-    ...(appleViews
-      ? ['src/apple_platform_views.rs', `src/apple_platform_views_${platform}.rs`]
-      : []),
+    ...(windowsViews ? ['windows-platform-views.manifest'] : []),
   ])
     sourceFile(directory, file, fs.readFileSync(localFile(template, file)));
   const build = fs.readFileSync(localFile(template, 'build.rs'), 'utf8');
@@ -812,16 +816,26 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
   sourceFile(
     directory,
     'Cargo.toml',
-    cargoManifest(value, directory, project, features, plugins, platform),
+    cargoManifest(
+      value,
+      directory,
+      project,
+      allFeatures,
+      configuredDevicePlugins(allFeatures, tauriDependencies.haptics),
+    ),
   );
   sourceFile(
     directory,
     'src/lib.rs',
     nativeSource(project, features, frontendBuildId, plugins, platform, androidIsolation),
   );
-  writeDeviceIosInfo(directory, deviceServices, tauri.deviceUsage, platform);
+  if (!config.platforms) writeDeviceIosInfo(directory, deviceServices, tauri.deviceUsage, platform);
   return {
     directory,
+    appProject:
+      config.platforms && (platform === 'ios' || platform === 'android')
+        ? path.join(app, platform)
+        : undefined,
     windowsPlatformViews: windowsViews,
     androidPlatformViews: androidViews,
     linuxPlatformViews: linuxViews,
@@ -840,11 +854,6 @@ export function applyMobileInputs(app, host, platform, marker, desired, previous
   const project = mobileDirectory(host, platform);
   const source = path.join(app, 'platform', platform, 'project');
   const overlays = new Map();
-  if (platform === 'android' && host.androidPlatformViews)
-    overlays.set(
-      androidPlatformViewsSource,
-      fs.readFileSync(localFile(template, 'android/PlatformViewsPlugin.kt')),
-    );
   let androidOverlay;
   if (fs.existsSync(source)) {
     ownedDirectory(source);

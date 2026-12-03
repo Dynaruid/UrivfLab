@@ -2203,55 +2203,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "urivf-platform-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "urivf-urivf-testbed-3-host"
-version = "0.1.0"
-dependencies = [
- "block2",
- "gtk",
- "jni",
- "urivf-platform-core",
- "urivf-skia-foreground",
- "objc2",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-foundation",
- "objc2-quartz-core",
- "objc2-ui-kit",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-clipboard-manager",
- "tauri-plugin-dialog",
- "tauri-plugin-fs",
- "tauri-plugin-haptics",
- "tauri-plugin-urivf-platform",
- "webview2-com",
- "windows",
-]
-
-[[package]]
-name = "urivf-skia-foreground"
-version = "0.1.0"
-dependencies = [
- "objc2",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-metal",
- "objc2-quartz-core",
- "skia-safe",
- "windows",
-]
-
-[[package]]
 name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3927,7 +3878,6 @@ dependencies = [
  "block2",
  "glib",
  "muda",
- "urivf-platform-core",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
@@ -3939,6 +3889,7 @@ dependencies = [
  "tauri",
  "tauri-plugin",
  "tauri-plugin-fs",
+ "urivf-platform-core",
  "webview2-com",
  "windows",
 ]
@@ -4400,6 +4351,65 @@ name = "unicode-segmentation"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
+
+[[package]]
+name = "urivf-platform-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "urivf-platform-views"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "gtk",
+ "jni",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "objc2-ui-kit",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-urivf-platform",
+ "urivf-skia-foreground",
+ "webview2-com",
+ "windows",
+]
+
+[[package]]
+name = "urivf-skia-foreground"
+version = "0.1.0"
+dependencies = [
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-metal",
+ "objc2-quartz-core",
+ "skia-safe",
+ "windows",
+]
+
+[[package]]
+name = "urivf-urivf-testbed-3-host"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-clipboard-manager",
+ "tauri-plugin-dialog",
+ "tauri-plugin-fs",
+ "tauri-plugin-haptics",
+ "tauri-plugin-urivf-platform",
+ "urivf-platform-core",
+ "urivf-platform-views",
+]
 
 [[package]]
 name = "url"

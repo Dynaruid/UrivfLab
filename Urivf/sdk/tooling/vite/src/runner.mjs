@@ -40,11 +40,18 @@ export function readApp(app) {
   return { app, config, name, version };
 }
 
+export function frontendHtml(value, target) {
+  if (!value.config.platforms) return localFile(value.app, 'index.html');
+  if (target === 'web') return localFile(value.app, 'web/index.html');
+  const custom = value.config.targets.native?.html;
+  return custom ? appPath(value.app, custom) : path.join(defaults, 'webview.html');
+}
+
 export function inspectRunner(app) {
   const value = readApp(app);
   const runner = value.app;
   const file = localFile(runner, 'package.json');
-  for (const name of ['index.html', 'vite.config.ts']) localFile(runner, name);
+  localFile(runner, 'vite.config.ts');
   const load = createRequire(file);
   const declarations = readJson(file);
   const packages = { ...declarations.dependencies, ...declarations.devDependencies };

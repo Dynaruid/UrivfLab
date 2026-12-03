@@ -203,17 +203,41 @@ export function writeDeviceAndroidLinks(project, links, overlay) {
   const current = overlay ?? fs.readFileSync(localFile(project, androidManifest), 'utf8');
   let manifest = current.replace(androidLinkBlock, '');
   if (links?.length) {
-    const activityEnd = /^([ \t]*)<\/activity>/gm;
-    if (!activityEnd.test(manifest))
-      throw new Error('Could not add deep links to the Android manifest activity');
-    // Tauri updates this block when its build script runs. It can also be reused from Cargo's cache.
-    const filters = [linkMarker, ...links.flatMap(androidLinkFilter), linkMarker];
-    const newline = manifest.includes('\r\n') ? '\r\n' : '\n';
-    manifest = manifest.replace(
-      activityEnd,
-      (closing, indent) =>
-        filters.map((line) => indent + '    ' + line + newline).join('') + closing,
+    const markup = manifest.replace(/<!--[\s\S]*?-->/g, (comment) => ' '.repeat(comment.length));
+    const activities = [
+      ...markup.matchAll(/<activity(?=[\s>])[^>]*?(?:\/>|>[\s\S]*?<\/activity\s*>)/g),
+    ];
+    const main = activities.filter(([xml]) =>
+      /android:name\s*=\s*["'](?:[^"']*\.)?MainActivity["']/.test(xml.split('>')[0]),
     );
+    const launchers = activities.filter(
+      ([xml]) =>
+        xml.includes('android.intent.action.MAIN') &&
+        /android\.intent\.category\.(?:LEANBACK_)?LAUNCHER/.test(xml),
+    );
+    const selected =
+      launchers.length === 1
+        ? launchers[0]
+        : main.length === 1
+          ? main[0]
+          : activities.length === 1
+            ? activities[0]
+            : undefined;
+    if (!selected) throw Error('Cannot identify the deep-link Activity in ' + androidManifest);
+    const filters = [linkMarker, ...links.flatMap(androidLinkFilter), linkMarker];
+    const selfClosing = selected[0].endsWith('/>');
+    const end =
+      selected.index +
+      (selfClosing ? selected[0].length - 2 : selected[0].lastIndexOf('</activity'));
+    if (selfClosing) manifest = manifest.slice(0, end) + '></activity>' + manifest.slice(end + 2);
+    const insert = end + Number(selfClosing);
+    const newline = manifest.includes('\r\n') ? '\r\n' : '\n';
+    manifest =
+      manifest.slice(0, insert).trimEnd() +
+      newline +
+      filters.map((line) => '            ' + line + newline).join('') +
+      '        ' +
+      manifest.slice(insert);
   }
   if (overlay !== undefined || manifest !== current) sourceFile(project, androidManifest, manifest);
 }
@@ -221,15 +245,18 @@ export function writeDeviceAndroidLinks(project, links, overlay) {
 const plistEscape = (value) =>
   value.replace(/[&<>]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[character]);
 
-export function writeDeviceIosInfo(directory, enabled, usage, platform) {
-  const purposes = [
+export function iosPurposes(enabled) {
+  return [
     ['location', enabled.has('location'), 'NSLocationWhenInUseUsageDescription'],
     ['camera', enabled.has('camera') || enabled.has('barcode'), 'NSCameraUsageDescription'],
     ['nfc', enabled.has('nfc'), 'NFCReaderUsageDescription'],
     ['biometrics', enabled.has('biometrics'), 'NSFaceIDUsageDescription'],
   ];
+}
+
+export function writeDeviceIosInfo(directory, enabled, usage, platform) {
   const rows = [];
-  for (const [feature, active, key] of purposes) {
+  for (const [feature, active, key] of iosPurposes(enabled)) {
     if (!active) continue;
     const purpose = usage?.[feature];
     if (!purpose && platform === 'ios')
@@ -289,7 +316,8 @@ export function writeDeviceIosEntitlements(directory, enabled) {
             open + children.trimEnd() + '\n' + add('    <string>TAG</string>\n') + '  ' + close,
         );
     } else {
-      if (contents.includes(key)) throw new Error('The iOS NFC entitlement must be an array');
+      if (contents.includes(key))
+        throw new Error(name + ' conflicts with the NFC array required by targets.native.windows');
       if (!contents.includes('</dict>'))
         contents = contents.replace(/<dict\s*\/>/, '<dict>\n</dict>');
       const end = contents.lastIndexOf('</dict>');

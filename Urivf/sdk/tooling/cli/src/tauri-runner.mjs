@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { buildMobile, verifyIosApplication } from './mobile-build.mjs';
+import { packagingInputs, projectFiles, generatedPlatformFile } from './platform-projects.mjs';
 import { foregroundName } from '@urivf/tooling-contracts/feature-packages';
 import { cleanSkiaOverrides, foregroundBuildEnv } from './native-skia-supply.mjs';
 import fs from 'node:fs';
@@ -189,7 +191,8 @@ async function nativeHost(value, target, project, cli, signal, options = {}) {
   }
   await useCargoLock(project, host.directory, app, signal, options);
   let initialized = false;
-  if (mobile(platform)) {
+  if (host.appProject) requireMobileProject(host, platform);
+  else if (mobile(platform)) {
     const start = performance.now();
     const directory = mobileDirectory(host, platform);
     const parent = ensureDirectory(path.join(host.directory, 'gen'));
@@ -235,6 +238,16 @@ async function nativeHost(value, target, project, cli, signal, options = {}) {
         requireMobileProject(host, platform);
         applyMobileInputs(app, host, platform, marker, desired);
         configureMobileCallback(host, platform);
+        if (platform === 'ios') {
+          const state = readBuildState(marker);
+          state.projectInputs = Object.fromEntries(
+            projectFiles(
+              directory,
+              (file) => generatedPlatformFile(file) || /^(?:Externals|assets)\//.test(file),
+            ).map((file) => [file, sha256(localFile(directory, file))]),
+          );
+          writeJson(marker, state);
+        }
         initialized = true;
       } catch (error) {
         removeDirectory(directory, parent);
@@ -246,7 +259,14 @@ async function nativeHost(value, target, project, cli, signal, options = {}) {
       if (backup) removeDirectory(backup, parent);
     } else {
       requireMobileProject(host, platform);
-      applyMobileInputs(app, host, platform, marker, desired, current);
+      applyMobileInputs(
+        app,
+        host,
+        platform,
+        marker,
+        current?.projectInputs ? { ...desired, projectInputs: current.projectInputs } : desired,
+        current,
+      );
       configureMobileCallback(host, platform);
     }
     buildStage('mobile-project', start, {
@@ -336,7 +356,7 @@ async function pack(value, target, options, signal) {
         compiler,
         configOverride,
       );
-    if (apkOnly)
+    if (apkOnly && !host.appProject)
       return debugPackageKey(
         app,
         mobileDirectory(host, platform),
@@ -349,6 +369,8 @@ async function pack(value, target, options, signal) {
         configOverride,
       );
   };
+  const packageInputs = () => (value.config.platforms ? packagingInputs(app, platform) : undefined);
+  const sources = packageInputs();
   const before = cacheKey();
   const cached = verifyNativePackage(destination, before, release, target, host.identifier, tools);
   const summary = (metadata) => ({
@@ -412,7 +434,28 @@ async function pack(value, target, options, signal) {
   }
   const add = (file, format) => artifacts.push(stageArtifact(stage, file, format, tools));
   try {
-    if (platform === 'android') {
+    if (host.appProject) {
+      const built = await buildMobile(
+        app,
+        host,
+        target,
+        { ...options, buildId: release.buildId, config: configOverride },
+        signal,
+      );
+      for (const [format, file] of Object.entries(built)) {
+        add(file, format);
+        const artifact = artifacts.at(-1);
+        if (format === 'apk')
+          Object.assign(artifact, inspectApk(file, tools, architecture, host.identifier));
+        if (format === 'ipa')
+          artifact.signature = await withIpaApplication(file, stage, signal, (bundle) => {
+            verifyIosApplication(bundle, host.identifier, architecture);
+            const state = appleSignature(bundle);
+            if (state !== 'signed') throw Error('iOS device export requires a signed app');
+            return state;
+          });
+      }
+    } else if (platform === 'android') {
       const project = requireMobileProject(host, platform);
       if (!fs.existsSync(path.join(app, 'platform', 'android', 'project'))) {
         // Incremental ZIP updates can leave large gaps after replacing the native library.
@@ -487,6 +530,8 @@ async function pack(value, target, options, signal) {
       verifyFrontend(frontend, current, 'native', fresh).buildId !== release.buildId
     )
       throw new Error('Frontend or backend changed during Tauri packaging');
+    if (sources !== packageInputs())
+      throw Error('Platform inputs changed during packaging: ' + platform);
     const after = cacheKey();
     const reuseKey = after && (before === undefined || before === after) ? after : undefined;
     const metadata = {
@@ -667,7 +712,15 @@ async function dev(value, target, options, signal) {
   const tools = inspectPlatform(target);
   function developmentProject(input) {
     const project = inspectTauriBackend(input);
-    return { ...project, developmentBuildId: backendHash(backendContract(project)) };
+    if (input.config.platforms)
+      project.watch.push(path.join(app, platform), path.join(app, 'assets/icons'));
+    return {
+      ...project,
+      developmentBuildId: backendHash([
+        backendContract(project),
+        input.config.platforms && packagingInputs(app, platform),
+      ]),
+    };
   }
   const project = developmentProject(value);
   const host = await nativeHost(value, target, project, cli, signal, {
@@ -678,7 +731,9 @@ async function dev(value, target, options, signal) {
   const device = options.device;
   const physicalIos = platform === 'ios' && !architecture.endsWith('-sim');
   const devDevice = android
-    ? androidDevDevice(tools.adb, device)
+    ? host.appProject
+      ? device
+      : androidDevDevice(tools.adb, device)
     : platform === 'ios' && !physicalIos
       ? iosDevSimulator(device)
       : device;
@@ -811,33 +866,89 @@ async function dev(value, target, options, signal) {
           if (queued) continue;
           session.frontend.updateBackend(attempt.project, false);
           running = current;
-          await tauriCommand(
-            app,
-            host,
-            cli,
-            cache,
-            [
-              ...args,
-              '--no-watch',
-              '--exit-on-panic',
-              '--no-dev-server-wait',
-              '--config',
-              configOverride(host),
-              ...(devDevice ? [devDevice] : []),
-              '--',
-              '--locked',
-              '--target-dir',
-              cache,
-            ],
-            AbortSignal.any([devSignal, current.signal]),
-            {
-              limit: false,
-              vars: {
-                ...(advertisedHost ? { TAURI_DEV_HOST: advertisedHost } : {}),
-                ...(android ? { ANDROID_SERIAL: device } : {}),
+          if (host.appProject) {
+            const live = AbortSignal.any([devSignal, current.signal]);
+            const built = await buildMobile(
+              app,
+              host,
+              target,
+              {
+                apkOnly: true,
+                dev: true,
+                buildId: attempt.project.developmentBuildId,
+                config: JSON.parse(configOverride(host)),
               },
-            },
-          );
+              live,
+            );
+            if (android) {
+              inspectApk(built.apk, tools, architecture, host.identifier);
+              await execute(tools.adb, ['-s', device, 'install', '-r', built.apk], {
+                signal: live,
+              });
+              await execute(
+                tools.adb,
+                [
+                  '-s',
+                  device,
+                  'shell',
+                  'monkey',
+                  '-p',
+                  host.identifier,
+                  '-c',
+                  'android.intent.category.LAUNCHER',
+                  '1',
+                ],
+                { signal: live },
+              );
+            } else if (physicalIos) {
+              await withIpaApplication(built.ipa, path.dirname(built.ipa), live, async (bundle) => {
+                await execute(
+                  'xcrun',
+                  ['devicectl', 'device', 'install', 'app', '--device', device, bundle],
+                  { signal: live },
+                );
+                await execute(
+                  'xcrun',
+                  ['devicectl', 'device', 'process', 'launch', '--device', device, host.identifier],
+                  { signal: live },
+                );
+              });
+            } else {
+              await execute('xcrun', ['simctl', 'bootstatus', devDevice, '-b'], { signal: live });
+              await execute('xcrun', ['simctl', 'install', devDevice, built.app], { signal: live });
+              await execute('xcrun', ['simctl', 'launch', devDevice, host.identifier], {
+                signal: live,
+              });
+            }
+            await once(changes, 'change', { signal: live });
+          } else
+            await tauriCommand(
+              app,
+              host,
+              cli,
+              cache,
+              [
+                ...args,
+                '--no-watch',
+                '--exit-on-panic',
+                '--no-dev-server-wait',
+                '--config',
+                configOverride(host),
+                ...(devDevice ? [devDevice] : []),
+                '--',
+                '--locked',
+                '--target-dir',
+                cache,
+              ],
+              AbortSignal.any([devSignal, current.signal]),
+              {
+                limit: false,
+                vars: {
+                  ...(advertisedHost ? { TAURI_DEV_HOST: advertisedHost } : {}),
+                  ...(android ? { ANDROID_SERIAL: device } : {}),
+                },
+              },
+            );
           if (!queued) break;
         } catch (error) {
           devSignal.throwIfAborted();
@@ -873,8 +984,10 @@ async function dev(value, target, options, signal) {
 
 export async function tauriOperation(operation, options, signal) {
   const app = fs.realpathSync(options.app);
-  if (operation === 'doctor') return doctor({ ...options, app });
   const value = readApp(app);
+  if (value.config.platforms && !value.config.platforms.includes(options.platform))
+    throw new Error('Platform is not selected: ' + options.platform);
+  if (operation === 'doctor') return doctor({ ...options, app });
   if (!value.config.targets.native) throw new Error('Declare targets.native in package.json');
   if (options.frontendOnly)
     return withPublicationLock(app, () =>

@@ -40,7 +40,7 @@ npm run build "--" --target windows
 npm run run "--" --target windows
 ```
 
-`dev` runs the app in a WebView connected to Vite. `build` creates its own frontend and generates the native host. Use the corresponding OS and toolchain for other platforms. The app owns `src/`, `backend/`, assets and `platform/`. [CLI commands](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
+`dev` runs the app in a WebView connected to Vite. `build` creates its own frontend and generates the native host. Use the corresponding OS and toolchain for other platforms. The app owns `src/`, `backend/`, assets and `web/`, `android/`, `ios/`, `windows/`, `macos/`, `linux/`. [CLI commands](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
 
 ## Run on Android
 
@@ -61,3 +61,5 @@ npm run run "--" --target android --device emulator-5554
 On an ARM64 phone use `rustup target add aarch64-linux-android`, change `x64` to `arm64` and pass the phone's serial from `adb devices -l`. USB uses the phone's USB debugging prompt. Wi-Fi pairing is available from Android Studio. [Android wireless debugging](https://developer.android.com/studio/run/device#wireless)
 
 `run` installs and launches the published debug APK. The architecture-specific directory contains the APK, AAB and signing status.
+
+See `package.json#urivf.platforms` for selected platforms. After SDK installation and initial `prepare`, open `android/` in Android Studio or `ios/App.xcodeproj` in Xcode.

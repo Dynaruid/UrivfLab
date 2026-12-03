@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["views"]
 members = ["core", "web", "web/default"]
 default-members = [".", "core", "web", "web/default"]
 
@@ -20,6 +21,7 @@ links = "tauri-plugin-urivf-platform"
 path = "tauri/lib.rs"
 
 [features]
+retained-viewport = ["tauri/unstable", "windows/Win32_UI_Shell"]
 device-files = ["dep:tauri-plugin-fs"]
 device-store = ["dep:tauri-plugin-store"]
 generate-bindings = [

@@ -38,4 +38,6 @@ npm run build "--" --target windows
 npm run run "--" --target windows
 ```
 
-`dev` runs the app in a WebView connected to Vite. `build` creates its own frontend and generates the native host. Use the corresponding OS and toolchain for other platforms. The app owns `src/`, `backend/`, assets and `platform/`. [CLI commands](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
+`dev` runs the app in a WebView connected to Vite. `build` creates its own frontend and generates the native host. Use the corresponding OS and toolchain for other platforms. The app owns `src/`, `backend/`, assets and `web/`, `android/`, `ios/`, `windows/`, `macos/`, `linux/`. [CLI commands](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
+
+See `package.json#urivf.platforms` for selected platforms. After SDK installation and initial `prepare`, open `android/` in Android Studio or `ios/App.xcodeproj` in Xcode.

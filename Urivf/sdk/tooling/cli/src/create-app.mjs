@@ -1,4 +1,4 @@
-import { platforms } from './tauri-platforms.mjs';
+import { platformFiles, selectPlatforms } from './platform-projects.mjs';
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +18,8 @@ export function createApp(
     name = 'UrivfApp',
     designs = ['material', 'cupertino'],
     packages,
-    target: buildTarget = 'both',
+    target,
+    platforms,
     staticWeb = false,
     noBackend = false,
   } = {},
@@ -31,20 +32,18 @@ export function createApp(
     designs.some((name) => !['material', 'cupertino'].includes(name))
   )
     throw new Error('Designs must select material, cupertino, both, or none');
+  const selected = selectPlatforms(platforms, target);
   if (
-    !['web', ...platforms, 'both'].includes(buildTarget) ||
-    (staticWeb && !['web', 'both'].includes(buildTarget)) ||
-    (noBackend && buildTarget !== 'web')
+    (staticWeb && !selected.includes('web')) ||
+    (noBackend && (selected.length !== 1 || selected[0] !== 'web'))
   )
-    throw new Error(
-      'Select a Web or native host. --no-backend requires web and --static requires a web target',
-    );
+    throw new Error('--no-backend requires Web alone and --static requires a Web target');
   return createFromTemplate(destination, (stage) =>
-    populateApp(stage, name, designs, packages, { target: buildTarget, staticWeb, noBackend }),
+    populateApp(stage, name, designs, packages, { selected, staticWeb, noBackend }),
   );
 }
 
-function populateApp(destination, name, designs, packages, { target, staticWeb, noBackend }) {
+function populateApp(destination, name, designs, packages, { selected, staticWeb, noBackend }) {
   fs.cpSync(template, destination, {
     recursive: true,
     filter(source) {
@@ -59,7 +58,6 @@ function populateApp(destination, name, designs, packages, { target, staticWeb, 
           'README.md',
           'README.ko.md',
           'tsconfig.json',
-          'index.html',
           'vite.config.ts',
           'gitignore.template',
         ].includes(top)
@@ -70,6 +68,7 @@ function populateApp(destination, name, designs, packages, { target, staticWeb, 
         ['package.json.template', 'assets/manifest.json'].includes(relative.replaceAll('\\', '/'))
       )
         return false;
+      if (relative.replaceAll('\\', '/').startsWith('assets/pwa')) return false;
       if (noBackend && top === 'backend') return false;
       if (designs.length < 2 && relative.startsWith('src' + path.sep))
         return ['index.ts', 'app-surface.tsx', 'style.css'].includes(path.basename(relative));
@@ -85,19 +84,31 @@ function populateApp(destination, name, designs, packages, { target, staticWeb, 
   const { pwa } = manifest.urivf.targets.web;
   const { native: tauri } = manifest.urivf.targets;
   manifest.name = name.toLowerCase();
-  const web = target === 'web' || target === 'both';
-  const native = target !== 'web';
+  const web = selected.includes('web');
+  const native = selected.some((os) => os !== 'web');
   if (noBackend) delete manifest.urivf.backend;
   manifest.urivf = defineConfig({
     ...manifest.urivf,
     name,
     displayName: name,
+    schema: 'urivf.app/v5',
+    platforms: selected,
     targets: {
       ...(web
         ? {
             web: staticWeb
               ? {}
-              : { pwa: { ...pwa, id: '/apps/' + manifest.name, shortName: name } },
+              : {
+                  pwa: {
+                    ...pwa,
+                    icons: pwa.icons.map((icon) => ({
+                      ...icon,
+                      src: icon.src.replace('assets/pwa/', 'web/icons/'),
+                    })),
+                    id: '/apps/' + manifest.name,
+                    shortName: name,
+                  },
+                },
           }
         : {}),
       ...(native
@@ -105,6 +116,13 @@ function populateApp(destination, name, designs, packages, { target, staticWeb, 
         : {}),
     },
   });
+  for (const platform of selected) {
+    for (const [relative, bytes] of platformFiles(platform, manifest)) {
+      const file = path.join(destination, relative);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, bytes, { mode: relative.endsWith('/gradlew') ? 0o755 : 0o644 });
+    }
+  }
   if (!web) delete manifest.dependencies['@urivf/platform-web'];
   if (!native) {
     delete manifest.dependencies['@urivf/platform-tauri'];

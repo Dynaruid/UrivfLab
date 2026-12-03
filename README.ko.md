@@ -6,6 +6,8 @@
 
 Urivf는 Flutter의 위젯과 렌더링 모델을 TypeScript로 구현한 SDK입니다. React DOM이 공용 위젯 트리의 화면을 관리하고 CanvasKit/Ganesh가 그립니다. `src/index.ts`는 화면 진입점이고 `backend/src/lib.rs`는 공용 Rust 명령을 등록합니다. 웹은 Wasm으로 Rust를 호출하고 Tauri는 생성한 네이티브 호스트에 같은 Rust 라이브러리를 링크합니다.
 
+앱 생성 시 `--platforms web,android,windows`로 플랫폼을 고릅니다. 기존 앱의 이관과 IDE 빌드 방법은 [CLI 사용법](Urivf/sdk/tooling/cli/README.ko.md)을 참고하세요.
+
 ## Testbed와 Demo 실행
 
 Node.js 24.3 이상 24.x와 npm 11을 사용합니다. `npm install`가 고정된 CanvasKit 런타임을 설치합니다. SDK를 빌드하려면 Rust Wasm 타깃과 wasm-bindgen-cli 0.2.128을 설치합니다. [CanvasKit 런타임](Urivf/engine/skia-web/README.ko.md)

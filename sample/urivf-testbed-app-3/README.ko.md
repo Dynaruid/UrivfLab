@@ -63,3 +63,5 @@ Windows, Android, Linux, iOS, macOS 앱은 시스템에 설치된 한글 글꼴�
 - 로컬 사진은 Mae Mu의 Unsplash 사진입니다. [원본 사진](https://unsplash.com/photos/9002s2VnOAY)
 - 테마 이미지 여섯 장은 Flutter API 문서의 에셋입니다. [이미지 출처](https://github.com/flutter/assets-for-api-docs/tree/main/assets/material) · [에셋 라이선스](assets/theme/LICENSE.txt)
 - Roboto는 Doroti 샘플에 포함된 글꼴을 사용합니다. Texture 테스트 영상도 Doroti 샘플에서 가져왔으며, FFmpeg의 `testsrc2`로 생성한 테스트 패턴입니다. [Roboto 라이선스](assets/fonts/LICENSE.roboto.txt)
+
+선택한 플랫폼은 `package.json#urivf.platforms`에서 확인합니다. SDK 설치와 최초 `prepare` 후 Android Studio에서 `android/`, Xcode에서 `ios/App.xcodeproj`를 열 수 있습니다.

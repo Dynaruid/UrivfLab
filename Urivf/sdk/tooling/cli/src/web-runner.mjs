@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { prepareInstalledRust } from './rust-supply.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import {
+  frontendHtml,
   appFiles,
   generateAppLocalizations,
   inspectRunner,
@@ -46,6 +48,7 @@ export function doctorFrontend(app, target) {
     const value = inspectRunner(app);
     if (!value.config.targets[target])
       throw new Error('Declare targets.' + target + ' in package.json');
+    frontendHtml(value, target);
     appFiles(value, false, target);
     return {
       ...result,
@@ -79,6 +82,8 @@ export function prepareFrontend(app, target) {
   const value = inspectRunner(app);
   if (!value.config.targets[target])
     throw new Error('Declare targets.' + target + ' in package.json');
+  frontendHtml(value, target);
+  prepareInstalledRust(value);
   prepareRunnerFiles(value, target);
   return {
     schema: 'urivf.prepare/v4',

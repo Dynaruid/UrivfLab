@@ -2420,48 +2420,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "urivf-platform-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "urivf-demo-app-backend"
-version = "0.1.0"
-dependencies = [
- "urivf-platform-core",
-]
-
-[[package]]
-name = "urivf-urivf-demo-host"
-version = "0.1.0"
-dependencies = [
- "urivf-platform-core",
- "urivf-demo-app-backend",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-barcode-scanner",
- "tauri-plugin-biometric",
- "tauri-plugin-clipboard-manager",
- "tauri-plugin-deep-link",
- "tauri-plugin-dialog",
- "tauri-plugin-fs",
- "tauri-plugin-geolocation",
- "tauri-plugin-haptics",
- "tauri-plugin-urivf-platform",
- "tauri-plugin-nfc",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "tauri-plugin-store",
- "webview2-com",
- "windows",
-]
-
-[[package]]
 name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4246,30 +4204,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tauri-plugin-urivf-platform"
-version = "0.1.0"
-dependencies = [
- "block2",
- "glib",
- "muda",
- "urivf-platform-core",
- "objc2",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-foundation",
- "objc2-quartz-core",
- "objc2-ui-kit",
- "serde",
- "serde_json",
- "tauri",
- "tauri-plugin",
- "tauri-plugin-fs",
- "tauri-plugin-store",
- "webview2-com",
- "windows",
-]
-
-[[package]]
 name = "tauri-plugin-nfc"
 version = "2.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4357,6 +4291,30 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "tauri-plugin-urivf-platform"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "glib",
+ "muda",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "objc2-ui-kit",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+ "tauri-plugin-fs",
+ "tauri-plugin-store",
+ "urivf-platform-core",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]
@@ -4884,6 +4842,46 @@ name = "unicode-segmentation"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
+
+[[package]]
+name = "urivf-demo-app-backend"
+version = "0.1.0"
+dependencies = [
+ "urivf-platform-core",
+]
+
+[[package]]
+name = "urivf-platform-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "urivf-urivf-demo-host"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-barcode-scanner",
+ "tauri-plugin-biometric",
+ "tauri-plugin-clipboard-manager",
+ "tauri-plugin-deep-link",
+ "tauri-plugin-dialog",
+ "tauri-plugin-fs",
+ "tauri-plugin-geolocation",
+ "tauri-plugin-haptics",
+ "tauri-plugin-nfc",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-store",
+ "tauri-plugin-urivf-platform",
+ "urivf-demo-app-backend",
+ "urivf-platform-core",
+]
 
 [[package]]
 name = "url"
