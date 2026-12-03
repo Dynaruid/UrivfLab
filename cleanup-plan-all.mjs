@@ -160,9 +160,7 @@ function collectProjectTargets(workspaces, includeDependencies, add, covered) {
     add(path.join(directory, '.cache'));
   }
 
-  const excluded = new Set(
-    ['reference', 'Urivf/upstream', 'Urivf/skia/vendor/inputs'].map(pathKey),
-  );
+  const excluded = new Set(['reference', 'Urivf/upstream'].map(pathKey));
   const apps = [];
   const pending = [''];
   while (pending.length) {

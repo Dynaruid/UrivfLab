@@ -101,7 +101,7 @@ For low-level scene consumers, `FrameworkRoot.build(scene)` returns a `FrameReco
 From the repository root, after `npm install`:
 
 ```powershell
-npm run build:core
+npm run build --workspace @urivf/core
 ```
 
 Use `npm run build:sdk` to build the complete package set. When consuming locally packed packages, supply and reinstall the runner after changes; see the [CLI guide](sdk/tooling/cli/README.md#generate-and-supply).

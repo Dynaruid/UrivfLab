@@ -14,7 +14,7 @@
 
 디바이스 바인딩은 백엔드 프로토콜 3을 사용합니다. SDK 공급본과 앱의 플랫폼별 잠금 파일을 함께 갱신합니다. SDK를 개발할 때 `npm run generate:backend-bindings`로 wasm-bindgen 선언과 Specta 바인딩을 갱신합니다. Wasm 공급 빌드와 `npm run check:backend-bindings`는 각각 생성 결과가 소스와 일치하는지 검사합니다.
 
-앱의 package.json에 `urivf.app/v4`, `appEntry`, 선택적인 `backend.manifest`와 `targets.web` 또는 `targets.native`를 선언합니다. 번들 폰트와 이미지에는 앱 상대 경로를 사용합니다. CLI가 자산을 검증하고 선언된 고지를 포함합니다. [CLI 가이드](tooling/cli/README.ko.md) · [Core](../README.ko.md) · [렌더러](../skia/README.ko.md)
+앱의 package.json에 `urivf.app/v4`, `appEntry`, 선택적인 `backend.manifest`와 `targets.web` 또는 `targets.native`를 선언합니다. 번들 폰트와 이미지에는 앱 상대 경로를 사용합니다. CLI가 자산을 검증하고 선언된 고지를 포함합니다. [CLI 가이드](tooling/cli/README.ko.md) · [Core](../README.ko.md) · [렌더러](../engine/skia-web/README.ko.md)
 
 ## 스타일시트로 웹 폰트 사용
 

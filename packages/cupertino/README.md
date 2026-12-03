@@ -80,10 +80,10 @@ The package includes [CupertinoIcons.ttf](assets/CupertinoIcons.ttf) and [its li
 From the repository root, after `npm install`:
 
 ```powershell
-npm run build:designs
+npm run build:sdk
 ```
 
-Use `npm run build:sdk` for the full package set. Supply and reinstall the selected runner after changing local packages. The [Testbed](../../sample/urivf-testbed-app-2/README.md) consumes the public components and routes.
+Supply and reinstall the selected runner after changing local packages. The [Testbed](../../sample/urivf-testbed-app-2/README.md) consumes the public components and routes.
 
 ## License
 

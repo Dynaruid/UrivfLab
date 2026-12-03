@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
 import path from 'node:path';
-import { execute } from '../../sdk/tooling/cli/src/commands.mjs';
+import { execute } from '../../../Urivf/sdk/tooling/cli/src/commands.mjs';
 import {
   cleanSkiaOverrides,
   foregroundBuildEnv,
-} from '../../sdk/tooling/cli/src/native-skia-supply.mjs';
-import { withSignals } from '../../sdk/tooling/cli/src/publication.mjs';
+} from '../../../Urivf/sdk/tooling/cli/src/native-skia-supply.mjs';
+import { withSignals } from '../../../Urivf/sdk/tooling/cli/src/publication.mjs';
 
-const foregroundCrate = path.resolve(
-  import.meta.dirname,
-  '../../../packages/skia-foreground/urivf',
-);
+const foregroundCrate = path.resolve(import.meta.dirname, '../urivf');
 const foregroundSupply = JSON.parse(
   fs.readFileSync(path.join(foregroundCrate, 'supply.json'), 'utf8'),
 );

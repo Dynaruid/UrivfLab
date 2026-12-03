@@ -65,7 +65,7 @@ Testbed 3의 Linux 플랫폼 뷰 검사는 빌드한 앱의 패키지 매니페�
 
 ## 공급 경계
 
-제품 전경의 타깃별 바이너리와 해시는 [전경 공급 매니페스트](../../packages/skia-foreground/urivf/supply.json)가 관리한다. 당시 독립 문단 검사에는 같은 리비전의 textlayout·ICU를 사용했다. 구형 장치의 Graphite 심볼 조사 명령은 제거했다. 구형 포크의 [파일 해시 목록](../skia/fork-files.json)과 패치는 당시 소스 이력을 보존한다.
+제품 전경의 타깃별 바이너리와 해시는 [전경 공급 매니페스트](../../packages/skia-foreground/urivf/supply.json)가 관리한다. 당시 독립 문단 검사에는 같은 리비전의 textlayout·ICU를 사용했다. 구형 장치의 Graphite 심볼 조사 명령은 제거했다.
 
 ## 정리 후 검증 (2026-12-02)
 

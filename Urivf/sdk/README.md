@@ -14,7 +14,7 @@ A selected file handle exposes its name and byte-reading method. Camera streams 
 
 Device bindings use backend protocol 3. Refresh the SDK supply and regenerate the app's platform locks together. SDK contributors can run `npm run generate:backend-bindings` to refresh the wasm-bindgen and Specta declarations. The Wasm supply build and `npm run check:backend-bindings` compare the generated contracts.
 
-Declare `urivf.app/v4` in the app's package.json with `appEntry`, optional `backend.manifest`, `targets.web` and/or `targets.native`. Bundled font and image references are app-relative. The CLI verifies the bytes and includes declared notices. [CLI guide](tooling/cli/README.md) · [Core](../README.md) · [Renderer](../skia/README.md)
+Declare `urivf.app/v4` in the app's package.json with `appEntry`, optional `backend.manifest`, `targets.web` and/or `targets.native`. Bundled font and image references are app-relative. The CLI verifies the bytes and includes declared notices. [CLI guide](tooling/cli/README.md) · [Core](../README.md) · [Renderer](../engine/skia-web/README.md)
 
 ## Linked web fonts
 

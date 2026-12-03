@@ -21,17 +21,12 @@
   ],
   "scripts": {
     "build:sdk": "node Urivf/eng/build-sdk.mjs",
-    "build:backend": "node Urivf/backend/eng/build-supply.mjs",
     "generate:backend-bindings": "npm run build --workspace @urivf/tooling-contracts && node Urivf/backend/eng/specta-bindings.mjs --write && node Urivf/backend/eng/build-supply.mjs --write-wasm-bindings",
     "check:backend-bindings": "node Urivf/backend/eng/specta-bindings.mjs",
-    "build:core": "npm run build --workspace @urivf/core",
-    "build:skia": "npm run build --workspace @urivf/skia-web",
-    "build:web": "node Urivf/eng/build-sample.mjs --target web",
     "build": "node Urivf/eng/build-sample.mjs",
     "deploy": "node helpers/deploy-helper/deploy.mjs",
     "prepare:sample": "node Urivf/eng/prepare-sample.mjs",
     "pack:sdk": "node Urivf/eng/prepare-sample.mjs --packages",
-    "build:designs": "npm run build --workspace @urivf/cupertino && npm run build --workspace @urivf/material && npm run build --workspace @urivf/tooling-contracts",
     "wgsl": "node tools/Urivf.Wgsl/cli.ts",
     "cleanup": "node cleanup-plan-all.mjs",
     "format": "oxfmt --write \"**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}\" .oxlintrc.json .oxfmtrc.json"

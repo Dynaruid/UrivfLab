@@ -122,10 +122,10 @@ The package includes [MaterialIcons.otf](assets/MaterialIcons.otf) and [its lice
 From the repository root, after `npm install`:
 
 ```powershell
-npm run build:designs
+npm run build:sdk
 ```
 
-Use `npm run build:sdk` for the full package set. Supply and reinstall the selected runner after changing local packages. The Testbed demonstrates components through their public APIs.
+Supply and reinstall the selected runner after changing local packages. The Testbed demonstrates components through their public APIs.
 
 ## License
 

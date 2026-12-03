@@ -8,15 +8,15 @@ Urivf brings Flutter's widget and rendering model to TypeScript. React DOM hosts
 
 ## Run Testbed or Demo
 
-Use Node.js 24.3 or later in the 24.x range and npm 11. `npm install` installs the pinned CanvasKit runtime. To build the SDK, install the Rust Wasm target and wasm-bindgen-cli 0.2.128. [CanvasKit runtime](Urivf/skia/README.md)
+Use Node.js 24.3 or later in the 24.x range and npm 11. `npm install` installs the pinned CanvasKit runtime. To build the SDK, install the Rust Wasm target and wasm-bindgen-cli 0.2.128. [CanvasKit runtime](Urivf/engine/skia-web/README.md)
 
-From the repository root in PowerShell, build and supply either sample. The root build commands supply the SDK and reuse the app's installed dependencies when they match. They run `npm install` in the app directory when an update is needed.
+From the repository root in PowerShell, select the sample with `--app` and the platform with `--target`. The build supplies the SDK and reuses the app's installed dependencies when they match. It runs `npm install` in the app directory when an update is needed.
 
 ```powershell
 npm.cmd install
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.128 --locked
-npm.cmd run build:web -- --app sample/urivf-demo-app
+npm.cmd run build -- --app sample/urivf-demo-app --target web
 npm.cmd run build -- --app sample/urivf-demo-app --target windows
 ```
 
@@ -58,11 +58,11 @@ For SDK workspaces with a `public-entries.json`, add each public TypeScript file
 | [Urivf/sdk](Urivf/sdk/README.md)                                                                                                                                                                         | DOM frontend, host services and assets         |
 | [Urivf/backend](Urivf/backend/)                                                                                                                                                                          | Common Rust API, Wasm adapter and Tauri plugin |
 | [Urivf/engine](Urivf/engine/) and [Urivf/eng](Urivf/eng/)                                                                                                                                               | Shared CanvasKit renderer for browsers and Tauri WebViews, and SDK and sample build scripts |
-| [Urivf/skia](Urivf/skia/README.md)                                                                                                                                                                       | Pinned CanvasKit supply and rendering          |
+| [Urivf/engine/skia-web](Urivf/engine/skia-web/README.md)                                                                                                                                                 | Pinned CanvasKit supply and rendering          |
 | [CLI](Urivf/sdk/tooling/cli/README.md)                                                                                                                                                                   | Starter, supply and platform commands          |
 | [Material](packages/material/README.md) and [Cupertino](packages/cupertino/README.md)                                                                                                                    | Design packages                                |
 | [Demo](sample/urivf-demo-app/README.md), [Testbed 2](sample/urivf-testbed-app-2/README.md), [Testbed 3](sample/urivf-testbed-app-3/README.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.md) | Sample applications                            |
 | [Web and Tauri build migration](history/26/11/23/work-summary.md)                                                                                                                                        | Build changes and platform results             |
 | [Development history](history/README.md)                                                                                                                                                                 | Previous changes                               |
 
-Urivf code uses BSD 3-Clause. Imported code retains its notices. [License](Urivf/LICENSE.md) · [Skia notices](Urivf/skia/THIRD_PARTY_NOTICES.md)
+Urivf code uses BSD 3-Clause. Imported code retains its notices. [License](Urivf/LICENSE.md) · [Skia notices](Urivf/engine/skia-web/licenses/THIRD_PARTY_NOTICES.md)

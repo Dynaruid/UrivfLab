@@ -8,15 +8,15 @@ Urivf는 Flutter의 위젯과 렌더링 모델을 TypeScript로 구현한 SDK입
 
 ## Testbed와 Demo 실행
 
-Node.js 24.3 이상 24.x와 npm 11을 사용합니다. `npm install`가 고정된 CanvasKit 런타임을 설치합니다. SDK를 빌드하려면 Rust Wasm 타깃과 wasm-bindgen-cli 0.2.128을 설치합니다. [CanvasKit 런타임](Urivf/skia/README.ko.md)
+Node.js 24.3 이상 24.x와 npm 11을 사용합니다. `npm install`가 고정된 CanvasKit 런타임을 설치합니다. SDK를 빌드하려면 Rust Wasm 타깃과 wasm-bindgen-cli 0.2.128을 설치합니다. [CanvasKit 런타임](Urivf/engine/skia-web/README.ko.md)
 
-저장소 루트에서 PowerShell로 실행합니다. 루트 빌드 명령은 SDK를 공급한 뒤 현재 공급과 일치하는 앱 의존성을 재사용합니다. 설치나 갱신이 필요하면 앱 디렉터리에서 `npm install`을 실행합니다. 경로를 바꿔 Testbed에도 적용할 수 있습니다.
+저장소 루트에서 PowerShell로 실행합니다. `--app`으로 샘플 경로를, `--target`으로 플랫폼을 선택합니다. 빌드 명령은 SDK를 공급한 뒤 현재 공급과 일치하는 앱 의존성을 재사용합니다. 설치나 갱신이 필요하면 앱 디렉터리에서 `npm install`을 실행합니다.
 
 ```powershell
 npm.cmd install
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.128 --locked
-npm.cmd run build:web -- --app sample/urivf-demo-app
+npm.cmd run build -- --app sample/urivf-demo-app --target web
 npm.cmd run build -- --app sample/urivf-demo-app --target windows
 ```
 
@@ -58,10 +58,10 @@ npx.cmd --no-install urivf create-package packages/greetings --name @demo/greeti
 | [SDK](Urivf/sdk/README.ko.md) | 공용 DOM 화면, 호스트 서비스와 자산 |
 | [Rust 백엔드](Urivf/backend/) | 공통 API, Wasm 어댑터와 Tauri 플러그인 |
 | [렌더링 엔진](Urivf/engine/) · [빌드 도구](Urivf/eng/) | Web·Tauri WebView 공용 CanvasKit 렌더러와 SDK·샘플 빌드 스크립트 |
-| [Skia](Urivf/skia/README.ko.md) | CanvasKit 공급과 렌더링 |
+| [Skia](Urivf/engine/skia-web/README.ko.md) | CanvasKit 공급과 렌더링 |
 | [CLI](Urivf/sdk/tooling/cli/README.ko.md) | 앱 생성, SDK 공급과 타깃별 명령 |
 | [Demo](sample/urivf-demo-app/README.ko.md), [Testbed 2](sample/urivf-testbed-app-2/README.ko.md), [Testbed 3](sample/urivf-testbed-app-3/README.ko.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.ko.md) | 샘플 앱 |
 | [Web·Tauri 빌드 개편](history/26/11/23/work-summary.md) | 빌드 개편과 플랫폼 결과 |
 | [작업 이력](history/README.md) | 이전 작업 |
 
-Urivf 코드는 BSD 3-Clause를 사용합니다. 이식한 코드에는 각 원본의 라이선스가 적용됩니다. [라이선스](Urivf/LICENSE.md) · [Skia 고지](Urivf/skia/THIRD_PARTY_NOTICES.md)
+Urivf 코드는 BSD 3-Clause를 사용합니다. 이식한 코드에는 각 원본의 라이선스가 적용됩니다. [라이선스](Urivf/LICENSE.md) · [Skia 고지](Urivf/engine/skia-web/licenses/THIRD_PARTY_NOTICES.md)

@@ -44,9 +44,6 @@
 # NuGet package lock files are generated per restore target and build mode.
 *.lock.json
 !/sample/*/package-lock.json
-!/Urivf/skia/vendor/*.lock.json
-!/Urivf/skia/eng/source-build/libwebp.lock.json
-!/Urivf/skia/eng/source-build/canvaskit.lock.json
 
 # Coverage and test-run output
 **/[Cc]overage/
@@ -210,6 +207,4 @@ $RECYCLE.BIN/
 **/windows/Directory.Build.targets
 **/.kotlin/
 
-# Explicit local supplier inputs are pinned by vendor locks and retained separately from cache.
-/Urivf/skia/vendor/inputs/
 /Urivf/upstream

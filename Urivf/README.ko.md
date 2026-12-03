@@ -101,7 +101,7 @@ export function main() {
 저장소 루트에서 `npm install` 후 실행합니다.
 
 ```powershell
-npm run build:core
+npm run build --workspace @urivf/core
 ```
 
 전체 패키지 빌드는 `npm run build:sdk`를 사용합니다. 로컬 archive로 소비할 때는 변경 후 runner에 다시 공급하고 설치하세요. [CLI 가이드](sdk/tooling/cli/README.ko.md#앱-생성과-공급)에 절차가 있습니다.

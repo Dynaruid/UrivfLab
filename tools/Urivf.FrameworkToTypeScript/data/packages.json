@@ -14,12 +14,6 @@
       "config": "tsconfig.build.json"
     },
     {
-      "name": "@urivf/skia-rn",
-      "directory": "Urivf/skia/packages/rn",
-      "sourceRoot": "src",
-      "config": "tsconfig.build.json"
-    },
-    {
       "name": "@urivf/skia-web",
       "directory": "Urivf/engine/skia-web",
       "sourceRoot": "src",

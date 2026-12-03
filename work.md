@@ -6,9 +6,9 @@
 
 | 기능 | 제품에서 호출하는 코드 | 정리할 때 지킬 동작 |
 | --- | --- | --- |
-| 화면과 문단 | Web 및 Tauri의 WebView는 [DOM 앱 진입점](Urivf/sdk/src/frontend/dom/application.ts)에서 [CanvasKit](Urivf/sdk/src/backends/browser/canvaskit.ts)을 로드한다. [WebSkiaLibrary](Urivf/skia/packages/web/src/library.ts)가 문단을 생성·조판하고 범위 상자와 좌표에 해당하는 글자 위치를 조회한다. | 그린 문단과 질의하는 문단의 일치, UTF-16 위치, 재조판·해제 후 이전 리소스 처리 |
+| 화면과 문단 | Web 및 Tauri의 WebView는 [DOM 앱 진입점](Urivf/sdk/src/frontend/dom/application.ts)에서 [CanvasKit](Urivf/sdk/src/backends/browser/canvaskit.ts)을 로드한다. [WebSkiaLibrary](Urivf/engine/skia-web/src/library.ts)가 문단을 생성·조판하고 범위 상자와 좌표에 해당하는 글자 위치를 조회한다. | 그린 문단과 질의하는 문단의 일치, UTF-16 위치, 재조판·해제 후 이전 리소스 처리 |
 | 일반 텍스트 입력과 접근성 | 브라우저 백엔드가 [텍스트 입력](Urivf/sdk/src/backends/browser/edit-context.ts)과 [DOM 접근성 트리](Urivf/sdk/src/backends/browser/interaction.ts)를 Core에 연결한다. | 한글 조합, 선택과 포커스, 접근성 액션, 뷰 해제 |
-| 네이티브 플랫폼 뷰 | [Tauri 호스트 생성기](Urivf/sdk/tooling/cli/src/tauri-host.mjs)가 앱 선언과 타깃에 따라 OS 편집기와 CPU Skia 전경을 연결한다. [전경 크레이트](Urivf/sdk/tooling/cli/templates/tauri/skia-foreground/src/lib.rs)는 플랫폼 뷰 위의 도형 명령을 재생한다. | Win32 EDIT, Android EditText, Linux GTK, Apple 시스템 편집기의 입력과 수명, 플랫폼 뷰 위 전경의 위치와 합성 순서 |
+| 네이티브 플랫폼 뷰 | [Tauri 호스트 생성기](Urivf/sdk/tooling/cli/src/tauri-host.mjs)가 앱 선언과 타깃에 따라 OS 편집기와 CPU Skia 전경을 연결한다. [전경 크레이트](packages/skia-foreground/urivf/src/lib.rs)는 플랫폼 뷰 위의 도형 명령을 재생한다. | Win32 EDIT, Android EditText, Linux GTK, Apple 시스템 편집기의 입력과 수명, 플랫폼 뷰 위 전경의 위치와 합성 순서 |
 
 기준 커밋 `108de1c`의 자체 C++ 원본 26개 가운데 5개는 이전 작업에서 정리했다. 이번에 정리한 21개는 Windows 상호운용 11개, 네이티브 문단 질의 2개, Vulkan·Graphite 8개다. [대응표](Urivf/engine/coverage.md)에 각 파일의 이전 호출자와 현재 제품 경로를 기록했다. 구형 Hermes용 TSF·UIA, 별도 SkParagraph·ICU 공급, Graphite/Vulkan 장치·공유 텍스처·DMA-BUF 이식과 빌드는 이번 제품 작업 범위에서 제외했다. 외부 Skia와 CanvasKit 빌드 소스는 유지했다. 후속 정리에서 구형 Android 입력 Java 2개와 그 투영 목록을 제거했다.
 
