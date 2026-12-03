@@ -20,8 +20,10 @@
     "adapter.js",
     "urivf/Cargo.toml",
     "urivf/src",
+    "urivf/bindings",
     "LICENSE.md"
   ],
+  "scripts": { "prepack": "urivf bindings urivf" },
   "urivf": {
     "schema": "urivf.package/v1",
     "shared": {

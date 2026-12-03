@@ -1,12 +1,11 @@
 # __PACKAGE__
 
-Run `npm install` and `npm pack` in this directory. The archive contains the compiled TypeScript API and the Rust source. Install it in the app with `npm install <path-to-tgz> --workspaces=false` and add `__PACKAGE__` to `urivf.packages`.
+Edit the public functions in `urivf/src/urivf_commands.rs`. Run `urivf bindings ./urivf` with the CLI that created the package after changing a signature. Run `npm install` and `npm pack` in this directory. The archive contains the typed client, Rust source and generated registry. Install it in the app with `npm install <path-to-tgz> --workspaces=false` and add `__PACKAGE__` to `urivf.packages`.
 
 Run `npx --no-install urivf prepare --target web --update-lock` before the first Web build. For native, use the OS target and allow `__COMMAND__` in each calling window's `commands`.
 
 ```ts
-import { invokeAppBackend } from '@urivf/sdk/frontend/dom/environment';
 import { greet } from '__PACKAGE__';
 
-const greeting = await greet('Urivf', invokeAppBackend);
+const greeting = await greet('Urivf');
 ```

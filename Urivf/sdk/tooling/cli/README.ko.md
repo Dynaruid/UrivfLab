@@ -28,7 +28,7 @@ SDK를 갱신할 때는 앱 루트에서 `urivf supply --app . --packages C:/dev
 
 빌드·실행 명령은 `--target web|windows|linux|macos|android|ios`로 산출물을 선택합니다. 앱은 `urivf.targets.web`과 `urivf.targets.native`에서 브라우저와 네이티브 호스트를 설정합니다. 기존 앱을 옮길 때는 `urivf.targets.tauri`를 `native`로 바꾸고 `backend/locks/tauri/Cargo.lock`을 `backend/locks/native/Cargo.lock`으로 이동합니다. 설치된 앱의 식별자는 그대로 사용합니다.
 
-`urivf create-package ./greetings --name @demo/greetings`는 TypeScript API(`src/index.ts`)와 그 API가 호출하는 Rust 명령(`urivf/src/lib.rs`)을 한 패키지에 생성합니다. `--name`을 생략하면 디렉터리 이름을 npm 이름으로 사용합니다. 생성된 README에 패키징과 앱 사용 예제가 있습니다.
+`urivf create-package ./greetings --name @demo/greetings`는 Rust 함수(`urivf/src/urivf_commands.rs`)와 생성한 클라이언트를 공개하는 TypeScript 진입점(`src/index.ts`)을 만듭니다. 시그니처를 바꾸면 패키지에서 `urivf bindings ./urivf`를 실행합니다. `--name`을 생략하면 디렉터리 이름을 npm 이름으로 사용합니다. [바인딩 작성과 호출](../../README.ko.md#rust-명령-바인딩)
 
 앱의 `urivf.packages`에 설치한 패키지 이름을 지정합니다. Material과 Cupertino 같은 TypeScript 라이브러리는 `package.json`에 `"urivf": { "schema": "urivf.package/v1" }`를 선언하고, 표준 npm `exports`로 JavaScript 모듈과 타입을 공개합니다. Web과 네이티브에서 동일한 경로(예: `@urivf/material/widgets`)로 import하면 Vite가 각 프런트엔드에 번들합니다. 같은 패키지에 공통 Rust 구현도 선언할 수 있습니다.
 

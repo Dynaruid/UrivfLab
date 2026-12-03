@@ -28,7 +28,7 @@ The platform SDK ships as `@urivf/platform-core`, `@urivf/platform-web` and `@ur
 
 Build and run commands take one destination through `--target web|windows|linux|macos|android|ios`. The app configures its browser and native host through `urivf.targets.web` and `urivf.targets.native`. When updating an existing app, rename `urivf.targets.tauri` to `native` and move `backend/locks/tauri/Cargo.lock` to `backend/locks/native/Cargo.lock`. Keep the installed application identifier.
 
-`urivf create-package ./greetings --name @demo/greetings` creates a TypeScript API in `src/index.ts` and the Rust command it calls in `urivf/src/lib.rs`. Omitting `--name` uses the directory name as the npm package name. The generated README covers packaging and app usage.
+`urivf create-package ./greetings --name @demo/greetings` creates a Rust function in `urivf/src/urivf_commands.rs` and exposes its generated client through `src/index.ts`. Run `urivf bindings ./urivf` in the package after changing a signature. Omitting `--name` uses the directory name as the npm package name. [Writing and calling bindings](../../README.md#rust-command-bindings)
 
 List installed package names in the app's `urivf.packages`. TypeScript libraries such as Material and Cupertino declare `"urivf": { "schema": "urivf.package/v1" }` alongside standard npm `exports` for JavaScript and type declarations. Import the same subpaths on Web and native, for example `@urivf/material/widgets`. Vite bundles the imported modules in each frontend. A package can also declare a shared Rust implementation in its `package.json`.
 

@@ -47,7 +47,7 @@ Install the Android prerequisites. Use `--architecture x64` for an x86_64 emulat
 npx.cmd --no-install urivf create-package packages/greetings --name @demo/greetings
 ```
 
-The new package exposes a TypeScript API in `src/index.ts` and implements its shared Web and native command in `urivf/src/lib.rs`. To distribute the package independently, follow the generated README's `npm pack` instructions. To include it in the repository SDK supply, add its directory to the root `package.json` workspaces and run `npm install`. Register its name in the consuming app's `urivf.packages`. [Package format](Urivf/sdk/tooling/cli/README.md#urivf-feature-packages)
+Write shared Rust functions in the new package's `urivf/src/urivf_commands.rs`. Urivf generates registration code and a typed client that `src/index.ts` exposes to apps. To distribute the package independently, follow the generated README's `npm pack` instructions. To include it in the repository SDK supply, add its directory to the root `package.json` workspaces and run `npm install`. Register its name in the consuming app's `urivf.packages`. [Rust command bindings](Urivf/sdk/README.md#rust-command-bindings)
 
 For SDK workspaces with a `public-entries.json`, add each public TypeScript file once to `modules`, relative to `src/`. For example, `"filled-button.ts"` exposes `@urivf/material/filled-button`. An alias such as `{ "./desktop-text-selection": "text-selection.ts" }` gives the same source a second import path. List assets such as JSON and fonts under `exports` in the same file. The workspace build and `npm pack` generate the Node `exports` in `package.json`. Commit the updated manifest with the source list. [Material public entries](packages/material/public-entries.json)
 

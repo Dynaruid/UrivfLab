@@ -2,7 +2,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildPackage } from './build-packages.mjs';
-import { workspaceDependencies, workspacePackages } from './workspace-packages.mjs';
+import { buildBindingParser } from './build-bindings.mjs';
+import {
+  workspaceBindings,
+  workspaceDependencies,
+  workspacePackages,
+} from './workspace-packages.mjs';
 import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
 import { buildRustSupply } from './build-supply.mjs';
 import { sha256 } from '../sdk/tooling/contracts/src/node-files.mjs';
@@ -18,6 +23,8 @@ import {
 
 /** Called while the workspace SDK publication lock is held. */
 export async function buildSdk(signal) {
+  await buildBindingParser(signal);
+  for (const workspace of workspacePackages.values()) workspaceBindings(workspace);
   const inputs = [...workspacePackages].filter(
     ([, pkg]) =>
       fs.existsSync(path.join(pkg.directory, 'tsconfig.build.json')) &&

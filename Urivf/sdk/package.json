@@ -25,6 +25,10 @@
     "@tauri-apps/api": "2.12.5"
   },
   "files": [
+    "bindings/client.js",
+    "bindings/client.d.ts",
+    "bindings/generate.mjs",
+    "bindings/dist",
     "dist",
     "providers",
     "licenses/Flutter-LICENSE.md",
@@ -65,12 +69,17 @@
     "./backends/web-wasm": "./dist/backends/web-wasm.js",
     "./backends/tauri": "./dist/backends/tauri.js",
     "./backends/backend-contract": "./dist/backends/backend-contract.js",
+    "./bindings": {
+      "types": "./bindings/client.d.ts",
+      "default": "./bindings/client.js"
+    },
+    "./bindings/generator": "./bindings/generate.mjs",
     "./providers/web.json": "./providers/web.json",
     "./providers/schema.json": "./providers/schema.json",
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "node ../eng/build-packages.mjs sdk",
+    "build": "node ../eng/build-bindings.mjs && node ../eng/build-packages.mjs sdk",
     "prepack": "npm run build"
   },
   "license": "BSD-3-Clause"

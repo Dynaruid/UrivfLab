@@ -47,7 +47,7 @@ Android 도구를 준비한 뒤 x86_64 에뮬레이터에는 `--architecture x64
 npx.cmd --no-install urivf create-package packages/greetings --name @demo/greetings
 ```
 
-새 패키지의 `src/index.ts`는 TypeScript API를 제공하고, `urivf/src/lib.rs`는 Web과 네이티브가 공유하는 Rust 명령을 구현합니다. 독립적으로 배포하려면 생성된 README의 `npm pack` 절차를 따릅니다. 저장소의 SDK 공급에 포함하려면 루트 `package.json`의 `workspaces`에 디렉터리를 추가하고 `npm install`을 실행합니다. 앱에서는 `urivf.packages`에 패키지 이름을 등록합니다. [패키지 형식](Urivf/sdk/tooling/cli/README.ko.md#urivf-기능-패키지)
+새 패키지의 `urivf/src/urivf_commands.rs`에 공통 Rust 함수를 작성하면 Urivf가 등록 코드와 타입이 있는 클라이언트를 생성합니다. `src/index.ts`가 앱에서 호출할 API를 공개합니다. 독립 배포는 생성된 README의 `npm pack` 절차를 따릅니다. 저장소의 SDK 공급에 포함하려면 루트 `package.json`의 `workspaces`에 디렉터리를 추가하고 `npm install`을 실행합니다. 앱에서는 `urivf.packages`에 패키지 이름을 등록합니다. [Rust 명령 바인딩](Urivf/sdk/README.ko.md#rust-명령-바인딩)
 
 `public-entries.json`이 있는 SDK 워크스페이스에서는 공개할 파일을 `src/` 기준으로 `modules`에 한 번 등록합니다. 예를 들어 Material에 `"filled-button.ts"`를 등록하면 앱에서 `@urivf/material/filled-button`으로 가져올 수 있습니다. 같은 소스에 별칭을 주려면 `{ "./desktop-text-selection": "text-selection.ts" }`처럼 적습니다. JSON이나 폰트 파일은 같은 목록의 `exports`에 지정합니다. 워크스페이스 빌드와 `npm pack`이 `package.json`의 Node용 `exports`를 생성합니다. 소스 목록과 함께 갱신된 `package.json`을 커밋합니다. [Material 공개 모듈 목록](packages/material/public-entries.json)
 

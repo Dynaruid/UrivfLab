@@ -33,6 +33,8 @@
     "backends/backend-contract.ts"
   ],
   "exports": {
+    "./bindings": { "types": "./bindings/client.d.ts", "default": "./bindings/client.js" },
+    "./bindings/generator": "./bindings/generate.mjs",
     "./providers/web.json": "./providers/web.json",
     "./providers/schema.json": "./providers/schema.json",
     "./package.json": "./package.json"

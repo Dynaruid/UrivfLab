@@ -5,6 +5,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { createHash } from 'node:crypto';
 import { parse } from 'smol-toml';
+import { generateBindings } from '@urivf/sdk/bindings/generator';
 import { readFeatures } from '@urivf/tooling-contracts/feature-packages';
 import {
   backendCrates,
@@ -54,7 +55,9 @@ function readAppCrate(value) {
   const { app, config } = value;
   const manifest = config.backend?.manifest ?? './backend/Cargo.toml';
   if (!config.backend && !fs.existsSync(path.join(app, manifest))) return;
-  return inspectCrate(app, localFile(app, manifest.slice(2)));
+  const file = localFile(app, manifest.slice(2));
+  generateBindings(path.dirname(file), { optional: true });
+  return inspectCrate(app, file);
 }
 
 function inspectCrate(app, file) {
@@ -152,6 +155,7 @@ export function inspectBackend(value, target, { requireLock = true } = {}) {
     .filter((feature) => feature.crate)
     .map((feature, index) => {
       const { kind, directory } = feature.crate;
+      if (kind === 'registry') generateBindings(directory, { optional: true, check: true });
       const crate = inspectCrate(value.app, path.join(directory, 'Cargo.toml'));
       return {
         ...crate,

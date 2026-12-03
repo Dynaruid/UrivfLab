@@ -2,6 +2,7 @@ import { platforms } from './tauri-platforms.mjs';
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
 import path from 'node:path';
+import { generateBindings } from '@urivf/sdk/bindings/generator';
 import { verifyAppAssets } from '@urivf/tooling-contracts/app-assets';
 import { defineConfig } from '@urivf/sdk/runtime/config';
 import { supplyRunner } from './supply-runner.mjs';
@@ -126,6 +127,7 @@ function populateApp(destination, name, designs, packages, { target, staticWeb, 
     const locks = path.join(destination, 'backend/locks');
     // prepare writes each enabled target's final host lock here.
     fs.mkdirSync(locks);
+    generateBindings(path.join(destination, 'backend'));
   }
   const sourceRoot = path.join(destination, 'src');
   if (designs.length < 2) {

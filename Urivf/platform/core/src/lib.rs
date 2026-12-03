@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 pub use serde_json::{json, Value};
+mod binding_value;
+pub use binding_value::BindingValue;
 
 pub const PROTOCOL_VERSION: u32 = 3;
 
@@ -100,6 +102,36 @@ type Handler = Box<dyn Fn(Value) -> BackendResult + Send + Sync>;
 pub struct Registry(BTreeMap<&'static str, Handler>);
 
 impl Registry {
+    /// Register a command with JSON input and output inferred from its Rust signature.
+    pub fn register_typed<I, O>(
+        &mut self,
+        name: &'static str,
+        handler: impl Fn(I) -> Result<O, BackendError> + Send + Sync + 'static,
+    ) where
+        I: serde::de::DeserializeOwned + BindingValue,
+        O: Serialize + BindingValue,
+    {
+        self.register(name, move |value| {
+            let input: I = serde_json::from_value(value)
+                .map_err(|err| BackendError::new("invalid-arguments", err.to_string()))?;
+            if !input.fits_json() {
+                return Err(BackendError::new(
+                    "invalid-arguments",
+                    "Input exceeds the JSON binding range",
+                ));
+            }
+            let result = handler(input)?;
+            if !result.fits_json() {
+                return Err(BackendError::new(
+                    "invalid-result",
+                    "Result exceeds the JSON binding range",
+                ));
+            }
+            serde_json::to_value(result)
+                .map_err(|err| BackendError::new("invalid-result", err.to_string()))
+        });
+    }
+
     pub fn register(
         &mut self,
         name: &'static str,
@@ -191,6 +223,28 @@ pub fn clipboard_policy(input: ClipboardInput) -> ClipboardPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_commands_reject_lossy_nested_values_before_serializing() {
+        let mut registry = Registry::default();
+        registry.register_typed("echo", |input: Vec<Option<u64>>| Ok(input));
+        registry.register_typed("nonfinite", |()| Ok(Some(f64::NAN)));
+        assert_eq!(
+            registry.invoke("echo", json!([null, 42])).unwrap(),
+            json!([null, 42])
+        );
+        assert_eq!(
+            registry
+                .invoke("echo", json!([1u64 << 53]))
+                .unwrap_err()
+                .code,
+            "invalid-arguments"
+        );
+        assert_eq!(
+            registry.invoke("nonfinite", Value::Null).unwrap_err().code,
+            "invalid-result"
+        );
+    }
 
     #[test]
     fn clipboard_preflight_preserves_permissions_and_mobile_activation() {

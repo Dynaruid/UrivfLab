@@ -1,6 +1,6 @@
 # Urivf application
 
-Run `npm install --workspaces=false` in this directory after supplying the SDK. The UI entry is `src/index.ts`. Register shared Rust commands in `backend/src/lib.rs` when the app has a backend directory.
+Run `npm install --workspaces=false` in this directory after supplying the SDK. The UI entry is `src/index.ts`. If the app has a backend, define shared Rust functions in `backend/src/urivf_commands.rs` and import `commands` from `../backend/bindings/index.js` in the UI. Web and native builds regenerate the client.
 
 For a declared Web target use `npm run prepare:web`, `npm run dev:web`, `npm run build:web` and `npm run run:web`. For a declared Tauri target on Windows use `npm run prepare:app "--" --target windows`, `npm run build "--" --target windows` and `npm run run "--" --target windows`. Select the platform that matches your toolchain. Commit the generated Cargo locks in `backend/locks/`.
 

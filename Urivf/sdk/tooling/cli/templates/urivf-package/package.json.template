@@ -3,12 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "files": ["NOTICE.txt", "src", "dist", "urivf/Cargo.toml", "urivf/src"],
+  "files": ["NOTICE.txt", "src", "dist", "urivf/Cargo.toml", "urivf/src", "urivf/bindings"],
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
   },
   "scripts": { "build": "tsc -p tsconfig.build.json", "prepack": "npm run build" },
   "devDependencies": { "typescript": "7.0.2" },
+  "peerDependencies": { "@urivf/sdk": "0.21.0" },
+  "peerDependenciesMeta": { "@urivf/sdk": { "optional": true } },
   "urivf": {
     "schema": "urivf.package/v1",
     "shared": { "crate": { "manifest": "./urivf/Cargo.toml", "kind": "registry" } }

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: BSD-3-Clause
 import path from 'node:path';
+import { generateBindings } from '@urivf/sdk/bindings/generator';
 import { createApp } from './create-app.mjs';
 import { createPackage } from './create-package.mjs';
 import { supplyRunner } from './supply-runner.mjs';
@@ -13,6 +14,7 @@ const usage = [
   '              [--designs none|material|cupertino|material,cupertino] [--packages <directory>]',
   '              [--static] [--no-backend]',
   '       urivf create-package <directory> [--name <npm-name>]',
+  '       urivf bindings <crate-directory>',
   '       urivf supply --app <app> --packages <directory>',
   '       urivf doctor|prepare|dev|build|run --app <app> --target web',
   '       urivf doctor|prepare|dev|build|pack|run --app <app> --target ' + platforms.join('|'),
@@ -43,7 +45,9 @@ const switches = new Set([
 
 function parse(args) {
   const command = args.shift();
-  const destination = ['create', 'create-package'].includes(command) ? args.shift() : undefined;
+  const destination = ['create', 'create-package', 'bindings'].includes(command)
+    ? args.shift()
+    : undefined;
   const values = Object.create(null);
   const passthrough = [];
   while (args.length) {
@@ -81,6 +85,12 @@ async function main() {
   const app = path.resolve(values.app ?? '.');
   const platform = values.target;
   const native = platforms.includes(platform);
+  if (command === 'bindings') {
+    checkFlags(values, []);
+    if (!destination || destination.startsWith('--') || passthrough.length) throw new Error(usage);
+    console.error(generateBindings(path.resolve(destination)));
+    return;
+  }
   if (command === 'create-package') {
     checkFlags(values, ['name']);
     if (!destination || destination.startsWith('--') || passthrough.length) throw new Error(usage);

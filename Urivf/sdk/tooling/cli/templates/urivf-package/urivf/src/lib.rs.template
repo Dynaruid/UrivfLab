@@ -1,10 +1,2 @@
-use urivf_platform_core::{json, BackendError, Registry};
-
-pub fn register(registry: &mut Registry) {
-    registry.register("__COMMAND__", |input| {
-        let name = input
-            .as_str()
-            .ok_or_else(|| BackendError::new("invalid-arguments", "Expected a name"))?;
-        Ok(json!(format!("Hello, {name}!")))
-    });
-}
+mod urivf_commands;
+include!("../bindings/registry.rs");

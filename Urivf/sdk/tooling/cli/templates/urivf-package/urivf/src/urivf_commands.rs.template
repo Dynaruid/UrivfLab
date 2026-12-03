@@ -1,0 +1,7 @@
+use urivf_platform_core::BackendError;
+
+pub const NAMESPACE: &str = "__NAMESPACE__";
+
+pub fn greet(name: String) -> Result<String, BackendError> {
+    Ok(format!("Hello, {name}!"))
+}

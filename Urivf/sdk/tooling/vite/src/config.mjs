@@ -310,6 +310,10 @@ export function frontendSession(initial, target, backend, { dev = false, onClose
       return deployment;
     },
     updateBackend(next, notify = true) {
+      // Vite ignores Rust crate directories. Refresh their generated JS with the backend.
+      for (const crate of [next.appCrate, ...(next.crates ?? [])]) {
+        if (crate) invalidate(path.join(crate.directory, 'bindings/index.js'));
+      }
       backend = next;
       invalidate();
       if (target === 'native')

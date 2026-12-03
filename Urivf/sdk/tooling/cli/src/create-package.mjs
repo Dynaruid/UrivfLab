@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
 import path from 'node:path';
+import { generateBindings } from '@urivf/sdk/bindings/generator';
 import { createFromTemplate } from './template-inputs.mjs';
 
 const templates = path.resolve(import.meta.dirname, '../templates/urivf-package');
@@ -15,7 +16,7 @@ export function createPackage(
     ['node_modules', 'favicon.ico'].includes(name)
   )
     throw new Error('Choose a lowercase npm package name, optionally with a scope');
-  const command = 'pkg.' + name.replace(/^@/, '').replace('/', '.') + '.greet';
+  const namespace = 'pkg.' + name.replace(/^@/, '').replace('/', '.');
   const crate = 'urivf-' + name.replace(/^@/, '').replace(/[/.]/g, '-');
   return createFromTemplate(destination, (stage) => {
     for (const output of [
@@ -24,17 +25,20 @@ export function createPackage(
       'src/index.ts',
       'urivf/Cargo.toml',
       'urivf/src/lib.rs',
+      'urivf/src/urivf_commands.rs',
       'README.md',
     ]) {
       const contents = fs
         .readFileSync(path.join(templates, output + '.template'), 'utf8')
         .replaceAll('__PACKAGE__', name)
         .replaceAll('__CRATE__', crate)
-        .replaceAll('__COMMAND__', command);
+        .replaceAll('__NAMESPACE__', namespace)
+        .replaceAll('__COMMAND__', namespace + '.greet');
       const target = path.join(stage, output);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, contents);
     }
+    generateBindings(path.join(stage, 'urivf'));
     const license = fs.readFileSync(path.resolve(templates, '../../LICENSE.md'), 'utf8');
     fs.writeFileSync(path.join(stage, 'NOTICE.txt'), 'Urivf CLI starter code\n\n' + license);
     fs.writeFileSync(path.join(stage, '.gitignore'), 'node_modules/\ndist/\n*.tgz\ntarget/\n');

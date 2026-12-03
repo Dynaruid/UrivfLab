@@ -16,6 +16,31 @@
 
 앱의 package.json에 `urivf.app/v4`, `appEntry`, 선택적인 `backend.manifest`와 `targets.web` 또는 `targets.native`를 선언합니다. 번들 폰트와 이미지에는 앱 상대 경로를 사용합니다. CLI가 자산을 검증하고 선언된 고지를 포함합니다. [CLI 가이드](tooling/cli/README.ko.md) · [Core](../README.ko.md) · [렌더러](../engine/skia-web/README.ko.md)
 
+## Rust 명령 바인딩
+
+앱의 `backend/src/urivf_commands.rs` 또는 기능 패키지의 `urivf/src/urivf_commands.rs`에 네임스페이스와 공개 함수를 작성합니다. 다음 예시는 웹과 네이티브에 같은 `app.notes.greet` 명령을 등록합니다.
+
+```rust
+use urivf_platform_core::BackendError;
+
+pub const NAMESPACE: &str = "app.notes";
+
+pub fn greet(name: String) -> Result<String, BackendError> {
+    Ok(format!("Hello, {name}!"))
+}
+```
+
+크레이트의 `src/lib.rs`에 `mod urivf_commands;`와 `include!("../bindings/registry.rs");`를 넣습니다. 앱에서 `urivf prepare --target web` 또는 `urivf prepare --target windows`를 실행하면 CLI가 `bindings/`에 Rust 등록 함수와 JS 클라이언트, TS 타입 선언을 생성합니다. 이후 앱 빌드에서 자동 갱신합니다. 앱의 `src/`에서는 다음처럼 호출합니다.
+
+```ts
+import { commands } from '../backend/bindings/index.js';
+const greeting = await commands.greet('Urivf');
+```
+
+공개 함수는 인수를 0개 또는 1개 받고 `Result<T, BackendError>`를 반환합니다. 지원 타입은 `String`, `bool`, `()`, `i8/i16/i32/i64`, `u8/u16/u32/u64`, 유한한 `f64`, 이들을 감싸는 `Option<T>`와 `Vec<T>`입니다. JS에서 64비트 정수는 안전한 정수 범위, 빈 값은 `null`, 백엔드 오류는 코드와 메시지를 가진 Promise 거부로 전달됩니다.
+
+`urivf create-package`는 이 구조를 생성합니다. 독립 패키지의 함수 시그니처를 바꾸면 `urivf bindings ./urivf`로 갱신한 뒤 `npm pack`을 실행합니다. 앱 빌드는 설치한 패키지의 바인딩이 Rust 선언과 일치하는지 검사합니다. 네이티브 창의 `commands`를 지정했다면 호출할 명령의 전체 이름을 추가합니다. [카운터 Rust 선언](../../packages/example-counter/urivf/src/urivf_commands.rs)
+
 ## 스타일시트로 웹 폰트 사용
 
 `index.html`에 스타일시트 `<link>`를 추가하고 위젯의 `TextStyle`에서 `@font-face`의 글꼴 이름을 사용합니다. DOM 프런트엔드는 시작할 때 해당 URL의 폰트를 CanvasKit에 등록합니다. CDN은 스타일시트와 폰트 파일에 CORS를 허용해야 합니다. 앱에서 `defaultFont`를 생략하면 로드에 성공한 첫 번째 스타일시트 폰트가 기본이 됩니다. 스타일시트 폰트를 불러오지 못하면 첫 번째 번들 폰트를 사용합니다.

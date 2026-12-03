@@ -16,6 +16,31 @@ Device bindings use backend protocol 3. Refresh the SDK supply and regenerate th
 
 Declare `urivf.app/v4` in the app's package.json with `appEntry`, optional `backend.manifest`, `targets.web` and/or `targets.native`. Bundled font and image references are app-relative. The CLI verifies the bytes and includes declared notices. [CLI guide](tooling/cli/README.md) · [Core](../README.md) · [Renderer](../engine/skia-web/README.md)
 
+## Rust command bindings
+
+Declare a namespace and public Rust functions in the app's `backend/src/urivf_commands.rs` or a feature package's `urivf/src/urivf_commands.rs`. This example registers the same `app.notes.greet` command on Web and native.
+
+```rust
+use urivf_platform_core::BackendError;
+
+pub const NAMESPACE: &str = "app.notes";
+
+pub fn greet(name: String) -> Result<String, BackendError> {
+    Ok(format!("Hello, {name}!"))
+}
+```
+
+Add `mod urivf_commands;` and `include!("../bindings/registry.rs");` to the crate's `src/lib.rs`. Run `urivf prepare --target web` or `urivf prepare --target windows` in the app. The CLI generates the Rust registry, JS client and TS declarations in `bindings/` and refreshes them during subsequent app builds. Call the client from the app's `src/` directory.
+
+```ts
+import { commands } from '../backend/bindings/index.js';
+const greeting = await commands.greet('Urivf');
+```
+
+Public functions take zero or one input and return `Result<T, BackendError>`. Supported types are `String`, `bool`, `()`, `i8/i16/i32/i64`, `u8/u16/u32/u64`, finite `f64`, and nested `Option<T>` and `Vec<T>`. JavaScript uses safe integers for 64-bit values and `null` for empty values. Backend errors reject the promise with their code and message.
+
+`urivf create-package` scaffolds this layout. After changing a standalone feature's signatures, run `urivf bindings ./urivf` before `npm pack`. The app build checks the installed bindings against the package's Rust declarations. Include each full command name in the calling native window's `commands` list when configured. [Counter declaration](../../packages/example-counter/urivf/src/urivf_commands.rs)
+
 ## Linked web fonts
 
 Add a stylesheet `<link>` in `index.html` and use its `@font-face` family in a widget's `TextStyle`. The DOM frontend loads font URLs into CanvasKit at startup. The CDN must allow CORS for the stylesheet and font files. When the app omits `defaultFont`, the first linked face that loads becomes the default. The first bundled font serves as the fallback.

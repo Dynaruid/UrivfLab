@@ -17,8 +17,13 @@ import {
   writeBuildState,
 } from '../sdk/tooling/cli/src/build-cache.mjs';
 import { buildSdk } from './build-sdk.mjs';
+import { bindingParserCurrent } from './build-bindings.mjs';
 import { withSdkLock } from './sdk-lock.mjs';
-import { workspaceDependencies, workspacePackages } from './workspace-packages.mjs';
+import {
+  workspaceBindings,
+  workspaceDependencies,
+  workspacePackages,
+} from './workspace-packages.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const featureWorkspaces = [...workspacePackages]
@@ -75,10 +80,15 @@ function pack(directory, names = supply) {
 }
 
 function verifySource(names) {
+  if (!bindingParserCurrent())
+    throw new Error('Run npm run build:sdk to build the Rust binding parser');
   readWebRuntime(root);
   checkRustPackages();
-  for (const name of names.filter((name) => !Object.hasOwn(backendCrates, name)))
-    verifyPackageSourceInputs(workspacePackages.get(fullName(name)).directory);
+  for (const name of names.filter((name) => !Object.hasOwn(backendCrates, name))) {
+    const workspace = workspacePackages.get(fullName(name));
+    workspaceBindings(workspace, true);
+    verifyPackageSourceInputs(workspace.directory);
+  }
 }
 
 const generated = new Set([
