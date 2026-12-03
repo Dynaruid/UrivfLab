@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
+import { connect, createServer, isIPv6 } from 'node:net';
+import { once } from 'node:events';
+import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { capture, execute } from './commands.mjs';
@@ -188,6 +191,61 @@ export function iosDevSimulator(requested) {
   )
     return selection[0].name;
   throw new Error('Choose a uniquely named iOS simulator with --device, or boot one in Xcode');
+}
+
+// CoreDevice reports the phone end. Look up the Mac end of the same tunnel.
+export function iosWiredConnection(device) {
+  const { result } = JSON.parse(
+    capture('xcrun', [
+      'devicectl',
+      'device',
+      'info',
+      'details',
+      '--device',
+      device,
+      '--quiet',
+      '--json-output',
+      '-',
+    ]),
+  );
+  const { transportType, tunnelState, tunnelIPAddress } = result.connectionProperties;
+  if (transportType !== 'wired' || tunnelState !== 'connected' || !isIPv6(tunnelIPAddress))
+    throw Error('Connect the iPhone by USB in Xcode, or specify a trusted HTTPS --host');
+  const route = capture('/sbin/route', ['-n', 'get', '-inet6', tunnelIPAddress]);
+  const name = /^\s*interface:\s*(utun\d+)\s*$/m.exec(route)?.[1];
+  const addresses = networkInterfaces()[name]?.filter(
+    ({ family, address }) => family === 'IPv6' && /^(fc|fd)/i.test(address),
+  );
+  if (addresses?.length !== 1)
+    throw Error('Cannot identify the Mac address of the Xcode device tunnel');
+  return { host: addresses[0].address, peer: tunnelIPAddress };
+}
+
+export async function forwardIosDevPort({ host, peer }, port) {
+  // Keep the Vite listener on Mac loopback. HTTP and the HMR WebSocket use
+  // the same private port on the wired interface.
+  const clients = new Set();
+  const server = createServer((phone) => {
+    if (phone.remoteAddress !== peer) return phone.destroy();
+    const vite = connect(port, '127.0.0.1');
+    clients.add(phone);
+    const close = () => {
+      clients.delete(phone);
+      phone.destroy();
+      vite.destroy();
+    };
+    phone.on('error', close).on('close', close);
+    vite.on('error', close).on('close', close);
+    phone.pipe(vite).pipe(phone);
+  });
+  server.listen(port, host);
+  await once(server, 'listening');
+  return async () => {
+    const closed = once(server, 'close');
+    server.close();
+    for (const client of clients) client.destroy();
+    await closed;
+  };
 }
 
 export async function reversePort(adb, device, port, signal) {

@@ -593,6 +593,8 @@ function platformConfig(app, directory, platform, v5) {
       ])
         if (!mac[key] && fs.existsSync(path.join(root, local))) mac[key] = local;
       mapFiles(mac, ['infoPlist', 'entitlements']);
+      // codesign embeds entitlements in the app signature, including for local builds.
+      if (mac.entitlements && !process.env.APPLE_SIGNING_IDENTITY) mac.signingIdentity ??= '-';
       mapFiles(mac.dmg, ['background']);
       if (mac.files)
         for (const key of Object.keys(mac.files)) mac.files[key] = file(mac.files[key]);

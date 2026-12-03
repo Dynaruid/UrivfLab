@@ -1,6 +1,6 @@
 # Urivf 앱 플랫폼 폴더와 SDK 호스트 개편 계획
 
-**상태** PAUSED / PARTIAL · 2026-12-03 · 사용자 요청으로 중간 마무리 · 검토 기준 `59fd4f9`
+**상태** 부분 완료 · 2026-12-03 · macOS 및 iPhone 실기기 검증 반영 · Apple 검증 기준 `b206cbe`와 이 작업의 변경분
 
 ## 중간 인계
 
@@ -13,12 +13,18 @@ v5 플랫폼 선언과 `create --platforms`, `platform add`, `platform migrate -
 | Web·Windows | Testbed 3을 Edge에서 `/`와 `/demo/`에 각각 열어 canvas와 해당 scope의 서비스 워커를 확인했다. Windows EXE와 NSIS를 빌드했다. WebView2가 패키지 빌드 ID `54b70a8e12e7…`를 보고했고, tools 보조 창의 뷰 호출 거부와 주 창의 실제 Win32 EDIT 및 전경 창을 확인했다. |
 | Android | 산출물 수집 코드를 마지막으로 변경하기 전 Demo의 앱 소유 Gradle wrapper가 상위 Tauri CLI 없이 APK를 빌드했다. Testbed 3의 디버그 APK를 `emulator-5554`의 `x86_64`에 설치했다. 패키지는 `dev.urivf.urivftestbed3.tauri`, WebView가 보고한 빌드 ID는 `da1c373d448443967e608469ebdd30986bb4232cfa3c378a2802bea1e10c0bfa`였다. 실제 EditText의 입력, TextureView 전경, 화면 이동 후 편집기 해제를 확인했다. |
 | Linux | WSL Ubuntu에서 Testbed 3 바이너리와 DEB를 빌드했다. DEB를 풀어 지정한 리소스의 바이트를 대조했다. GTK 편집기 화면에서 AT-SPI가 실제 편집기를 찾고 텍스트 설정에 성공했다. 읽기 확인은 검증 코드의 `Atspi.Accessible.get_text` 인자 오류로 끝나 미확인이다. |
+| macOS | Xcode 27.2가 설치된 Apple Silicon Mac에서 Testbed 3의 arm64 앱과 DMG를 빌드했다. 검증 복사본의 `macos/Info.plist` 값과 `macos/App.entitlements`의 네트워크 클라이언트 권한이 앱 번들과 ad hoc 서명에 각각 들어갔다. `codesign --verify --deep --strict`를 통과했고 XCTest가 실제 AppKit 편집기를 찾아 입력한 `3794`를 다시 읽었다. |
+| iOS · Xcode | 생성 호스트와 이전 Xcode 출력을 치운 Demo 복사본에서 `ios/App.xcodeproj`의 `App` scheme만으로 기기용 Debug 앱을 빌드했다. iPhone 12(iOS 27.2.1)에 설치·실행했다. 완성된 plist에서 위치·카메라·NFC·Face ID 문구와 `urivf-demo` URL scheme을 대조했다. 개발 서명에서 NFC `TAG` entitlement를 확인했다. |
+| iOS · CLI | 같은 iPhone에 Testbed 3의 개발 서명 Release IPA를 `urivf run`으로 설치·실행했다. 편집기 화면을 바로 여는 검증 복사본에서 XCTest가 실제 UIKit 편집기에 `3794`를 입력한 뒤 값을 읽었다. 기본 진입점으로 다시 빌드한 앱의 ID는 `dev.urivf.urivftestbed3.tauri`, 패키지 메타데이터의 프런트엔드 빌드 ID는 `c90a5220a781…`다. |
+| iOS · USB 개발 | Demo에서 Mac의 Vite는 `127.0.0.1`에 바인딩하고 선택한 iPhone의 Xcode CoreDevice 유선 인터페이스로 HTTP와 HMR WebSocket을 전달했다. Vite 캐시가 없는 상태에서 iPhone이 `tauri://localhost`로 열리고 백엔드가 ready를 보고했다. 폭 1170픽셀의 canvas에서 CSS와 TypeScript 수정에 따른 값을 재설치 없이 각각 확인했다. |
+
+iOS 프로젝트의 기본 최소 배포 버전은 15.0이다. Xcode scheme은 서명 계획을 세우기 전에 앱 소유 plist와 SDK 기능을 병합한다. 빌드 단계는 설치된 CLI를 호출하고 Xcode는 생성된 정적 라이브러리와 리소스 폴더를 입력으로 쓴다. USB 포트 종료를 포함한 CLI 회귀 테스트 5개를 통과했다. 네 샘플의 공급본을 갱신했고 Demo와 Testbed 3에서 일반 빌드 전후 `ios/` 원본의 내용이 일치했다. [Xcode 진입점](Urivf/sdk/tooling/cli/src/xcode-build.sh) · [모바일 빌드](Urivf/sdk/tooling/cli/src/mobile-build.mjs)
 
 ### 재개 지점
 
 1. [android.gradle](Urivf/sdk/tooling/cli/src/android.gradle)의 `SingleArtifact` 참조부터 수정한다. 앱 모듈에서 적용하는 외부 Groovy 스크립트가 `com.android.build.api.artifact.SingleArtifact`를 import할 수 없어, 변경 후 첫 Gradle 구성에서 `unable to resolve class`가 발생한다. AGP API에 접근할 수 있는 앱 모듈이나 플러그인에서 variant의 산출물 provider를 SDK 쪽에 전달하도록 연결한다.
-2. 수정한 CLI를 Demo에 다시 공급·설치한다. 호스트 캐시가 없는 상태의 Gradle 단독 빌드, 앱 리소스 수정 후 CLI APK에 반영되는지, 일반 빌드의 Debug APK와 Release AAB를 순서대로 확인한다. 중간에 옮겼던 Demo 호스트는 원위치로 복원했다. 마지막 Apple Rust 소스 수정 후 갱신한 플랫폼 패키지도 Demo에 다시 공급해야 한다.
-3. Windows 아이콘만 바꾼 재패키징, v4 Android 사용자 Kotlin 덮어쓰기의 단독 컴파일, 모바일 dev 및 마지막 변경분의 회귀 검증이 남았다. Linux 읽기 확인은 AT-SPI의 Text 인터페이스로 재검증한다. macOS·iOS의 Xcode 빌드·실행 및 IPA 서명은 수행하지 않았다. 사용자가 확인한 검증 범위는 현재 호스트에서 가능한 작업까지다.
+2. 수정한 CLI를 Demo에 다시 공급·설치한다. 호스트 캐시가 없는 상태의 Gradle 단독 빌드, 앱 리소스 수정 후 CLI APK에 반영되는지, 일반 빌드의 Debug APK와 Release AAB를 순서대로 확인한다. 중간에 옮겼던 Demo 호스트는 원위치로 복원했다. Apple 작업에서 갱신한 플랫폼 패키지는 Demo에 다시 공급·설치했다.
+3. Windows 아이콘만 바꾼 재패키징, v4 Android 사용자 Kotlin 덮어쓰기의 단독 컴파일, Android dev 및 해당 플랫폼의 마지막 변경분에 대한 회귀 검증이 남았다. Linux 읽기 확인은 AT-SPI의 Text 인터페이스로 재검증한다. Apple 검증은 사용자 요청에 따라 연결된 iPhone과 현재 Mac에서 수행했다. 시뮬레이터 실행과 App Store 배포는 미검증이다.
 
 아래 표와 체크리스트는 원래의 설계와 전체 완료 기준이다. 재개 시에는 위의 실측 결과와 미완료 항목을 기준으로 진행한다.
 

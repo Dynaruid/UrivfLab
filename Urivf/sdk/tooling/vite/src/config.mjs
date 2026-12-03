@@ -20,6 +20,7 @@ const within = (directory, file) => {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 };
 const backendId = 'virtual:urivf-backend';
+const designPackages = ['@urivf/material', '@urivf/cupertino'];
 
 export const crossOriginIsolationHeaders = Object.freeze({
   'Cross-Origin-Opener-Policy': 'same-origin',
@@ -46,7 +47,9 @@ export function defineAppConfig(directory, overrides = {}) {
           'react-dom/client',
         ],
         exclude: packages.filter(
-          (name) => name.startsWith('@urivf/') || value.config.packages?.includes(name),
+          (name) =>
+            !designPackages.includes(name) &&
+            (name.startsWith('@urivf/') || value.config.packages?.includes(name)),
         ),
       },
       build: {
@@ -119,7 +122,7 @@ function verifyModules(value, target) {
   };
 }
 
-export function frontendSession(initial, target, backend, { dev = false, onClosed } = {}) {
+export function frontendSession(initial, target, backend, { dev = false, os, onClosed } = {}) {
   let value = initial;
   let deployment = prepareRunnerFiles(value, target);
   let server;
@@ -240,6 +243,17 @@ export function frontendSession(initial, target, backend, { dev = false, onClose
   }
   const plugin = {
     name: 'urivf:frontend',
+    config() {
+      const designs = designPackages.filter((name) => value.roots[name]);
+      if (!designs.length) return;
+      // Pre-bundle imported design modules for iOS's WebView protocol proxy.
+      // Keep core and the runtime external so all widgets share one instance.
+      const optimizeDeps =
+        dev && target === 'native' && os === 'ios'
+          ? { entries: [value.config.appEntry, 'node_modules/@urivf/vite/src/client.mjs'] }
+          : { exclude: designs };
+      return { optimizeDeps };
+    },
     resolveId(id) {
       if (id === backendId) return '\0' + id;
     },

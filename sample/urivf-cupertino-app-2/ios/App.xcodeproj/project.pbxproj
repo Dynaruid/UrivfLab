@@ -43,16 +43,16 @@
 		};
 		4813494D137E1631BBA301D5 = {
 			isa = PBXGroup;
-			children = (104AE1C1A9F106370B169F51, 795A02A63DC9C1E86758E98F, 3EEDD63E9B2EA829C0B60076, 9AC3B5AD93CBC0305C62F78F, DAFE7D2F629ABB9EF3B73E87, A8792157CB4F27FB949C035F);
+			children = (104AE1C1A9F106370B169F51, 795A02A63DC9C1E86758E98F, 3EEDD63E9B2EA829C0B60076, 9AC3B5AD93CBC0305C62F78F, DAFE7D2F629ABB9EF3B73E87, 092FBAA64C514B5D80A61014, A8792157CB4F27FB949C035F);
 			sourceTree = "<group>";
 		};
 		521FE5C9ECE1AA1F8B662281 = {
 			isa = PBXShellScriptBuildPhase;
 			name = "Build Urivf host";
 			shellPath = "/bin/sh";
-			shellScript = "set -eu\ncd \"$SRCROOT/..\"\nnode node_modules/@urivf/cli/src/mobile-ide.mjs ios build \"$CONFIGURATION\" \"$PLATFORM_NAME\" $ARCHS\nmkdir -p \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/assets\"\nditto \"$URIVF_DERIVED/assets\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/assets\"\n";
+			shellScript = "/bin/sh \"$SRCROOT/../node_modules/@urivf/cli/src/xcode-build.sh\" build\n";
 			inputPaths = ();
-			outputPaths = ("$(URIVF_DERIVED)/liburivf_tauri_runtime.a", "$(URIVF_DERIVED)/Info.plist", "$(URIVF_DERIVED)/App.entitlements");
+			outputPaths = ("$(URIVF_DERIVED)/liburivf_tauri_runtime.a", "$(URIVF_DERIVED)/assets");
 			alwaysOutOfDate = 1;
 			files = ();
 			buildActionMask = 2147483647;
@@ -76,9 +76,19 @@
 			isa = PBXBuildFile;
 			fileRef = 3EEDD63E9B2EA829C0B60076;
 		};
+		092FBAA64C514B5D80A61014 = {
+			isa = PBXFileReference;
+			path = assets;
+			lastKnownFileType = folder;
+			sourceTree = URIVF_DERIVED;
+		};
+		9714E97467D4422A86575480 = {
+			isa = PBXBuildFile;
+			fileRef = 092FBAA64C514B5D80A61014;
+		};
 		6EEB55F76600D4AD08BE72AD = {
 			isa = PBXResourcesBuildPhase;
-			files = (31B8A20700AA5318C4395873, EE936E081008D70C3A53A53E);
+			files = (31B8A20700AA5318C4395873, EE936E081008D70C3A53A53E, 9714E97467D4422A86575480);
 			buildActionMask = 2147483647;
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -141,7 +151,7 @@
 			name = Debug;
 			buildSettings = {
 				SDKROOT = iphoneos;
-				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				CLANG_ENABLE_MODULES = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -152,7 +162,7 @@
 			name = Release;
 			buildSettings = {
 				SDKROOT = iphoneos;
-				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				CLANG_ENABLE_MODULES = YES;
 			};

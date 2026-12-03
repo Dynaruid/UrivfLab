@@ -30,6 +30,8 @@ npx --no-install urivf platform add ios --app . --packages /path/to/sdk-packages
 
 SDK 설치와 최초 준비를 마치면 Android Studio에서 `android/`, Xcode에서 `ios/App.xcodeproj`를 엽니다. 두 IDE 모두 설치된 CLI를 호출해 호스트를 컴파일합니다. 브라우저 시작 페이지는 `web/index.html`에서 편집하고 네이티브 WebView 페이지는 `targets.native.html`에 앱 상대 경로로 지정합니다.
 
+iPhone에서는 `urivf prepare --app . --target ios --architecture arm64`를 실행한 뒤 Xcode에서 `App` scheme과 연결된 기기를 선택합니다. 기본 프로젝트의 최소 배포 버전은 iOS 15입니다. Xcode는 빌드 전에 `ios/Info.plist`와 `ios/App.entitlements`에 선언된 값과 앱의 기기 기능을 병합합니다. NFC를 사용하는 앱은 해당 앱 ID의 NFC Tag Reading 프로필이 필요합니다. macOS 로컬 빌드에서는 `macos/App.entitlements`를 제공하면 서명 ID를 지정하지 않아도 ad hoc 서명에 해당 권한이 포함됩니다.
+
 SDK를 갱신할 때는 앱 루트에서 `urivf supply --app . --packages C:/dev/urivf-packages`와 `npm install --workspaces=false`를 순서대로 실행합니다. 앱의 npm 잠금 파일과 `prepare`가 만드는 `backend/locks/{web,native}/Cargo.lock`을 버전 관리합니다. Cargo 의존성을 변경하면 영향을 받는 타깃마다 `prepare --update-lock`을 실행합니다. 빌드는 타깃의 잠금 파일을 복원해 Cargo에 `--locked`를 전달합니다.
 
 플랫폼 SDK의 npm 패키지는 `@urivf/platform-core`, `@urivf/platform-web`, `@urivf/platform-tauri`입니다. 새 CLI로 `supply`를 실행하면 앱이 선언한 타깃에 맞춰 이전 패키지를 교체합니다. 자체 Rust 명령이 있는 앱이나 기능 패키지는 `Cargo.toml`의 `urivf-backend-core` 의존성과 해당 경로를 `urivf-platform-core`로, Rust의 `urivf_backend_core` import를 `urivf_platform_core`로 갱신한 뒤 타깃 잠금 파일을 갱신합니다. Tauri 명령이나 권한을 직접 선언했다면 플러그인 ID로 `urivf-platform`을 사용합니다.
@@ -134,4 +136,4 @@ Android와 iOS에서 `run --no-launch`는 게시한 앱을 설치한 뒤 종료�
 
 Android 기기에서 반복 테스트할 때는 빌드와 실행에 모두 `--apk-only`를 붙입니다. CLI가 `.urivf/tauri/android-<아키텍처>-debug/`에 Debug APK를 게시하고 파일과 서명을 확인해 설치합니다. 일반 Android 빌드와 `pack`은 APK와 AAB를 함께 게시합니다.
 
-Android x86_64 에뮬레이터는 `--architecture x64`, ARM64 기기는 `arm64`를 사용합니다. `dev`와 `run`의 `--device`에는 ADB 시리얼을 입력합니다. Android dev의 기기 이름은 연결 목록에서 고유해야 합니다. iOS 시뮬레이터는 `arm64-sim` 또는 `x64-sim`을 사용합니다. iOS 실기기 dev는 기기 이름과 신뢰된 HTTPS로 접근할 수 있는 `--host`가 필요합니다. 실기기 run은 기기 식별자를 받습니다. [Tauri 플랫폼 준비](https://v2.tauri.app/start/prerequisites/)
+Android x86_64 에뮬레이터는 `--architecture x64`, ARM64 기기는 `arm64`를 사용합니다. `dev`와 `run`의 `--device`에는 ADB 시리얼을 입력합니다. Android dev의 기기 이름은 연결 목록에서 고유해야 합니다. iOS 시뮬레이터는 `arm64-sim` 또는 `x64-sim`을 사용합니다. v5 앱에서 USB로 연결한 iPhone은 Xcode가 페어링한 기기 식별자를 `--device`에 지정합니다. `urivf dev --app . --target ios --architecture arm64 --device <기기-ID>`는 Mac의 루프백에 Vite를 띄우고 해당 기기의 CoreDevice 연결로 화면과 HMR을 전달합니다. 무선 개발에서는 신뢰된 HTTPS 주소의 호스트 이름을 `--host`에 지정합니다. [Tauri 플랫폼 준비](https://v2.tauri.app/start/prerequisites/)

@@ -211,6 +211,7 @@ export async function openVite(
   const serverClosed = new AbortController();
   const frontend = frontendSession(value, target, backend, {
     dev: true,
+    os,
     onClosed: () => serverClosed.abort(),
   });
   const { createServer } = await value.vite();

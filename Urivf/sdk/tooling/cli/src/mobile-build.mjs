@@ -14,6 +14,10 @@ export function verifyIosApplication(bundle, identifier, architecture) {
   const arch = architecture.startsWith('x64') ? 'x86_64' : 'arm64';
   if (!capture('xcrun', ['lipo', '-archs', executable]).trim().split(/\s+/).includes(arch))
     throw Error('Missing iOS architecture ' + arch);
+  const platform = architecture.endsWith('-sim') ? 'IOSSIMULATOR' : 'IOS';
+  const loadCommands = capture('xcrun', ['vtool', '-arch', arch, '-show-build', executable]);
+  if (!loadCommands.split(/\r?\n/).some((line) => line.trim() === 'platform ' + platform))
+    throw Error('Expected ' + platform + ' executable in ' + bundle);
 }
 
 export async function buildMobile(app, host, target, options, signal) {
@@ -102,6 +106,13 @@ export async function buildMobile(app, host, target, options, signal) {
     '-derivedDataPath',
     output,
     'ARCHS=' + (architecture.startsWith('x64') ? 'x86_64' : 'arm64'),
+    // Xcode only exports build settings to scheme actions and target scripts.
+    ...[
+      'URIVF_MOBILE_PARENT',
+      'URIVF_MOBILE_BUILD_ID',
+      'URIVF_MOBILE_CONFIG',
+      'URIVF_MOBILE_DEV',
+    ].map((name) => name + '=' + env[name]),
   ];
   const iosConfig = path.join(directory, 'tauri.conf.json');
   const team =

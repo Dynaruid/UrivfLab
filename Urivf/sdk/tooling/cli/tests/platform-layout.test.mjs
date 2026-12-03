@@ -5,6 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer, connect } from 'node:net';
+import { forwardIosDevPort } from '../src/tauri-platforms.mjs';
 import { appPlatforms, defineConfig } from '@urivf/sdk/runtime/config';
 import { changePlatforms } from '../src/platform-changes.mjs';
 import { platformFiles, selectPlatforms } from '../src/platform-projects.mjs';
@@ -12,6 +15,30 @@ import { androidManifest, writeDeviceAndroidLinks } from '../src/tauri-device-ho
 import { removeDirectory } from '../src/publication.mjs';
 
 const timeout = 1_200_000;
+test(
+  'the iOS wired relay forwards a stream and closes active clients on shutdown',
+  { timeout, skip: process.platform !== 'darwin' },
+  async (t) => {
+    const vite = createServer((socket) => socket.pipe(socket));
+    vite.listen(0, '127.0.0.1');
+    await once(vite, 'listening');
+    t.after(() => vite.close());
+    const port = vite.address().port;
+    const stop = await forwardIosDevPort({ host: '::1', peer: '::1' }, port);
+    const phone = connect(port, '::1');
+    try {
+      await once(phone, 'connect');
+      phone.write('HMR');
+      const [reply] = await once(phone, 'data');
+      assert.equal(reply.toString(), 'HMR');
+    } finally {
+      const closed = once(phone, 'close');
+      await stop();
+      await closed;
+    }
+  },
+);
+
 function fixture(t) {
   const parent = fs.realpathSync(os.tmpdir());
   const app = fs.mkdtempSync(path.join(parent, 'urivf-platforms-'));
@@ -51,8 +78,12 @@ test('v5 selection, legacy target expansion and platform archives', { timeout },
   assert(
     platformFiles('android', m).get('android/gradle/wrapper/gradle-wrapper.jar').length > 10000,
   );
+  const ios = platformFiles('ios', m);
+  assert(ios.get('ios/App.xcodeproj/project.pbxproj').includes('xcode-build.sh'));
   assert(
-    platformFiles('ios', m).get('ios/App.xcodeproj/project.pbxproj').includes('mobile-ide.mjs'),
+    ios
+      .get('ios/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme')
+      .includes('xcode-build.sh&quot; sync'),
   );
   assert(
     ![...platformFiles('android', m).keys()].some((file) =>

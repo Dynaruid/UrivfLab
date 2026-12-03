@@ -7,7 +7,12 @@ import { readApp } from '@urivf/vite/runner';
 import { foregroundName } from '@urivf/tooling-contracts/feature-packages';
 import { cargoCache, runCargoBuild, sourceFile, useCargoLock } from './backend-project.mjs';
 import { generateTauriHost, hostPath, inspectTauriBackend, tauriFrontend } from './tauri-host.mjs';
-import { androidManifest, writeDeviceAndroidLinks, iosPurposes } from './tauri-device-host.mjs';
+import {
+  androidManifest,
+  deepLinkPluginConfig,
+  writeDeviceAndroidLinks,
+  iosPurposes,
+} from './tauri-device-host.mjs';
 import { foregroundBuildEnv, cleanSkiaOverrides } from './native-skia-supply.mjs';
 import { ensureDirectory, withPublicationLock, withSignals } from './publication.mjs';
 import { capture } from './commands.mjs';
@@ -161,12 +166,13 @@ function androidEnvironment(env, target, generated, id) {
   });
 }
 
-function appleInputs(value, host, derived) {
-  const usage = value.config.targets.native.deviceUsage;
+function appleInputs(value, derived) {
+  const { deviceUsage, windows = [], deepLinks } = value.config.targets.native;
+  const services = new Set(windows.filter((w) => !w.owner).flatMap((w) => w.deviceServices ?? []));
   const purposes = Object.fromEntries(
-    iosPurposes(host.deviceServices)
+    iosPurposes(services)
       .filter(([, active]) => active)
-      .map(([feature, , key]) => [key, usage?.[feature] ?? null]),
+      .map(([feature, , key]) => [key, deviceUsage?.[feature] ?? null]),
   );
   capture('python3', [
     path.join(import.meta.dirname, 'merge-apple.py'),
@@ -174,8 +180,8 @@ function appleInputs(value, host, derived) {
     derived,
     JSON.stringify({
       purposes,
-      links: host.androidLinks ?? [],
-      nfc: host.deviceServices.has('nfc'),
+      links: services.has('deepLinks') ? deepLinkPluginConfig(deepLinks).mobile : [],
+      nfc: services.has('nfc'),
     }),
   ]);
 }
@@ -184,9 +190,19 @@ async function callback(value, platform, action, args, signal) {
   const { app } = value;
   if (!value.config.platforms?.includes(platform))
     throw Error('Platform is not selected: ' + platform);
+  const [config, sdk, ...architectures] = args;
+  const ios = platform === 'ios';
+  const generated = ensureDirectory(path.join(app, '.urivf/mobile', platform));
+  if (
+    ios &&
+    (!['iphoneos', 'iphonesimulator'].includes(sdk) || !/^(?:release|debug)$/i.test(config))
+  )
+    throw Error('Unknown Xcode platform or configuration');
+  const derived = ios ? path.join(generated, sdk, config) : generated;
+  // The scheme pre-action must produce signing inputs before Xcode plans the target.
+  if (ios && action === 'sync') return appleInputs(value, derived);
   const project = inspectTauriBackend(value);
   const parent = process.env.URIVF_MOBILE_PARENT === app;
-  const generated = ensureDirectory(path.join(app, '.urivf/mobile', platform));
   let buildId = parent ? process.env.URIVF_MOBILE_BUILD_ID : undefined;
   if (!parent && action === 'build') {
     const frontend = await publishFrontend(
@@ -204,22 +220,15 @@ async function callback(value, platform, action, args, signal) {
   if (action === 'sync' && platform === 'android')
     return androidSync(app, host, generated, value.version);
   if (action !== 'build') throw Error('Expected the mobile IDE sync or build action');
-  const [config, sdk, ...architectures] = args;
   if (!/^(?:release|debug)$/i.test(config))
     throw Error('Unknown IDE build configuration: ' + config);
   const release = config.toLowerCase() === 'release';
   const cache = cargoCache(app, 'tauri');
   const env = { ...process.env, CARGO_TARGET_DIR: cache };
-  const ios = platform === 'ios';
-  const derived = ios ? ensureDirectory(path.join(generated, sdk, config)) : generated;
   if (ios) {
-    if (
-      !['iphoneos', 'iphonesimulator'].includes(sdk) ||
-      !architectures.length ||
-      architectures.some((a) => !['arm64', 'x86_64'].includes(a))
-    )
+    if (!architectures.length || architectures.some((a) => !['arm64', 'x86_64'].includes(a)))
       throw Error('Invalid Xcode architectures');
-    appleInputs(value, host, derived);
+    appleInputs(value, derived);
     bundleAssets(app, 'ios', host, path.join(derived, 'assets'));
     // The SDK merges plugin contributions with the original app plists on every build.
     delete env.TAURI_IOS_PROJECT_PATH;

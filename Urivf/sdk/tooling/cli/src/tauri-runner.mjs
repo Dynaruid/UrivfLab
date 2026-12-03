@@ -18,6 +18,7 @@ import {
   backendContract,
   cargoBuildEnvironment,
   cargoCache,
+  sourceFile,
   useCargoLock,
 } from './backend-project.mjs';
 import {
@@ -46,6 +47,8 @@ import {
   inspectRust,
   inspectTauriCli,
   iosDevSimulator,
+  iosWiredConnection,
+  forwardIosDevPort,
   mobile,
   platformTarget,
   reversePort,
@@ -77,7 +80,12 @@ function requireMobileProject(host, platform) {
     fs.existsSync(project) &&
     (platform === 'android'
       ? fs.existsSync(path.join(project, 'gradlew'))
-      : fs.readdirSync(project).some((file) => file.endsWith('.xcodeproj')));
+      : fs
+          .readdirSync(project)
+          .some(
+            (file) =>
+              file.endsWith('.xcodeproj') || (host.appProject && file.endsWith('.xcworkspace')),
+          ));
   if (!ready)
     throw new Error('Initialize the Tauri mobile project with urivf prepare --target ' + platform);
   return project;
@@ -292,6 +300,12 @@ async function prepare(value, target, options, signal) {
     prepare: true,
     update: options.updateLock,
   });
+  if (platform === 'ios' && host.appProject)
+    sourceFile(
+      app,
+      '.urivf/mobile/ios/tool-path',
+      [path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
+    );
   return {
     ...frontend,
     ...route,
@@ -738,11 +752,13 @@ async function dev(value, target, options, signal) {
       ? iosDevSimulator(device)
       : device;
   const advertisedHost = physicalIos ? (options.host ?? process.env.TAURI_DEV_HOST) : undefined;
-  if (physicalIos && (!device || !advertisedHost)) {
+  if (physicalIos && !device) throw Error('Choose an iPhone with --device <identifier>');
+  if (physicalIos && !host.appProject && !advertisedHost) {
     throw new Error(
       'iOS device dev requires --device and a device-reachable --host or TAURI_DEV_HOST with trusted HTTPS',
     );
   }
+  const wired = physicalIos && !advertisedHost ? iosWiredConnection(device) : undefined;
   const configured = new URL(host.build.devUrl ?? 'http://127.0.0.1:1420/');
   const port =
     options.port ?? Number(configured.port || (configured.protocol === 'https:' ? '443' : '80'));
@@ -751,7 +767,7 @@ async function dev(value, target, options, signal) {
       app,
       port,
       host: advertisedHost ? '0.0.0.0' : '127.0.0.1',
-      advertisedHost,
+      advertisedHost: wired ? '[' + wired.host + ']' : advertisedHost,
       target: 'native',
       backend: project,
       os: platform,
@@ -764,12 +780,28 @@ async function dev(value, target, options, signal) {
   let unmap;
   try {
     const url = new URL(session.event.url);
-    if (physicalIos && url.protocol !== 'https:')
+    if (wired) {
+      unmap = await forwardIosDevPort(wired, port);
+      process.stderr.write(
+        JSON.stringify({
+          event: 'urivf.dev.ios.transport',
+          transport: 'usb',
+          device,
+          session: session.event.session,
+          localUrl: session.healthUrl,
+          deviceUrl: url.href,
+        }) + '\n',
+      );
+    }
+    if (physicalIos && !wired && url.protocol !== 'https:')
       throw new Error('Enable trusted HTTPS in the iOS Vite configuration');
-    const status = await fetch(new URL('__urivf/status', physicalIos ? url : session.healthUrl), {
-      redirect: 'error',
-      signal: AbortSignal.any([devSignal, AbortSignal.timeout(10_000)]),
-    });
+    const status = await fetch(
+      new URL('__urivf/status', advertisedHost ? url : session.healthUrl),
+      {
+        redirect: 'error',
+        signal: AbortSignal.any([devSignal, AbortSignal.timeout(10_000)]),
+      },
+    );
     const event = await status.json();
     if (
       !status.ok ||
@@ -975,7 +1007,7 @@ async function dev(value, target, options, signal) {
     };
   } finally {
     try {
-      unmap?.();
+      await unmap?.();
     } finally {
       await session.server.close();
     }
