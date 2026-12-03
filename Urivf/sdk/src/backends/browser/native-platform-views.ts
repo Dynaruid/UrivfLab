@@ -405,7 +405,7 @@ export class NativePlatformViews {
     }
   }
 
-  /** WebKit paints the background. UIKit samples it together with the live editor.
+  /** WebKit paints the background. The Apple host samples it together with the live editor.
    * Each later drawing is split between the two hosts so tint and children are
    * painted once, above the effect, including across the editor's edge. */
   private liveBackdropPlane(

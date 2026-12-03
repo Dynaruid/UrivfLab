@@ -13,11 +13,11 @@ import {
   mobile,
   platformTarget,
 } from '../../Urivf/sdk/tooling/cli/src/tauri-platforms.mjs';
-import { androidTargets, iosTargets, iosSimulatorArchitecture } from './devices.mjs';
+import { androidTargets, iosTargets, macArchitecture } from './devices.mjs';
 import { configuredIosDevelopmentTeam, iosSigningTeams } from './ios-signing.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const platforms = ['web', 'windows', 'android', 'ios'];
+const platforms = ['web', 'windows', 'android', 'ios', 'macos'];
 const apps = {
   Demo: 'sample/urivf-demo-app',
   Testbed: 'sample/urivf-testbed-app-2',
@@ -50,7 +50,7 @@ const usage = `Usage: npm run deploy -- [--target ${platforms.join('|')}] [--app
   --architecture <arch>                  Tauri architecture (Android matches the device ABI)
   --port <0..65535>                       Web preview port (0 selects a free port)
   --base </path/>                         Web preview path (default /)
-  --no-launch                            Serve Web and print its URL, package Windows,
+  --no-launch                            Serve Web and print its URL, package Windows or macOS,
                                          or build and install the app on mobile
   --list                                 List apps and destinations for the selected platform
   --dry-run                              Print the build and run commands
@@ -137,11 +137,12 @@ function openPreview(url) {
 
 async function deploy(platform, app, device, options, signal) {
   let architecture = options.architecture?.toLowerCase();
+  if (platform === 'macos' && process.platform === 'darwin') architecture ??= macArchitecture();
   if (platform === 'android')
     architecture = androidDeviceArchitecture(androidAdb(), device.id, architecture);
   const simulator = device?.kind === 'simulator';
   if (platform === 'ios') {
-    architecture ??= simulator ? iosSimulatorArchitecture() : 'arm64';
+    architecture ??= simulator ? macArchitecture() + '-sim' : 'arm64';
     if (architecture.endsWith('-sim') !== simulator)
       throw new Error('Choose arm64 for an iOS device or arm64-sim/x64-sim for a simulator');
   }
@@ -188,7 +189,7 @@ async function deploy(platform, app, device, options, signal) {
   const boot = simulator && ['simctl', 'bootstatus', device.id, '-b'];
   const show = simulator &&
     !noLaunch && ['-a', 'Simulator', '--args', '-CurrentDeviceUDID', device.id];
-  const buildOnly = platform === 'windows' && noLaunch;
+  const buildOnly = noLaunch && !web && !mobile(platform);
 
   if (device) console.log(`Destination ${deviceLabel(device)}`);
   let developmentTeam;

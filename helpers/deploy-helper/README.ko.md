@@ -4,6 +4,12 @@
 
 저장소 루트에서 `npm run deploy`를 실행해 플랫폼을 선택하고 Demo, Testbed, Testbed3, Cupertino2 중 하나를 고릅니다. 빌드에 필요한 워크스페이스 패키지가 없으면 루트에서 `npm ci`를 실행합니다. 이어서 SDK를 빌드하고, 앱 의존성을 설치하거나 갱신해야 할 때는 앱 디렉터리에서 `npm install`을 실행합니다. [저장소 준비 절차](../../README.ko.md#testbed와-demo-실행)
 
+Xcode가 설치된 Mac에서 macOS 데스크톱 앱을 빌드하고 실행하려면 다음 명령을 사용합니다.
+
+```sh
+npm run deploy -- --target macos --app Testbed3
+```
+
 아이폰에 설치하려면 Xcode가 설치된 Mac에 아이폰을 연결하고 저장소 루트에서 실행합니다.
 
 ```sh
@@ -29,11 +35,13 @@ npm run deploy "--" --target android --destination emulator --list
 | --- | --- | --- |
 | Web | `.urivf/web/`에 게시한 뒤 `127.0.0.1`에서 제공하고 기본 브라우저를 엽니다. | 서버를 시작하고 직접 열 수 있는 URL을 출력합니다. |
 | Windows | `.urivf/tauri/windows-x64/`에 Tauri x64 EXE와 NSIS 설치 파일을 생성하고, 실행한 앱 창을 닫을 때까지 기다립니다. | 패키지 생성 후 종료합니다. |
+| macOS | `.urivf/tauri/macos-<아키텍처>/`에 `.app`과 `.dmg`를 생성하고 앱을 실행합니다. | 패키지 생성 후 종료합니다. |
 | Android | `.urivf/tauri/android-<아키텍처>-debug/`에 Debug APK를 게시합니다. ABI와 서명을 확인한 APK를 선택한 기기에 설치해 실행합니다. | APK를 빌드해 설치합니다. |
 | iOS | macOS에서 `.urivf/tauri/ios-<아키텍처>/`에 시뮬레이터 앱 또는 기기용 서명 IPA를 생성합니다. 선택한 시뮬레이터를 필요한 경우 부팅한 뒤 앱을 설치하고 실행합니다. | 앱을 빌드하고 설치합니다. |
 
 - **Web.** 기본으로 빈 포트를 배정합니다. `--port 4173`으로 포트를 고정하고 `--base /demo/`로 하위 경로에서 열 수 있습니다. Ctrl+C로 서버를 종료합니다.
 - **Windows.** Visual Studio C++ x64 빌드 도구, Windows SDK, Rust MSVC 타깃과 WebView2를 준비합니다. [Tauri 준비](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
+- **macOS.** Apple Silicon에서는 `arm64`, Intel Mac에서는 `x64`를 기본으로 사용합니다. `--architecture`로 아키텍처를 지정할 수 있으며, 해당 Rust 타깃(`aarch64-apple-darwin` 또는 `x86_64-apple-darwin`)이 필요합니다.
 - **Android.** 패키징에 `JAVA_HOME`, `ANDROID_HOME`, `NDK_HOME`을 설정합니다. 목록 조회에는 `ANDROID_HOME` 또는 `ANDROID_SDK_ROOT`를 사용하고, 둘 다 비어 있으면 `PATH`에서 `adb`를 찾습니다. 기기 ABI를 읽어 `arm64` 또는 `x64`를 고릅니다. `--destination device`나 `--destination emulator`로 목록을 좁힐 수 있습니다. [Android 준비](../../sample/urivf-demo-app/README.ko.md#android에서-실행)
 - **iOS.** Xcode와 해당 Rust 타깃을 준비합니다. 시뮬레이터에는 iOS 런타임이 필요합니다. 실기기에는 `rustup target add aarch64-apple-ios`로 Rust 타깃을 추가하고 아이폰의 개발자 모드를 켭니다. `--destination simulator`나 `--destination device`로 목록을 좁힐 수 있습니다. 실기기에는 `arm64`를 사용하고 시뮬레이터는 Mac CPU에 따라 `arm64-sim` 또는 `x64-sim`을 선택합니다. [Tauri 준비](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행) · [Apple 개발자 모드](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
 

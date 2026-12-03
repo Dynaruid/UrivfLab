@@ -233,8 +233,16 @@ impl Drop for Foreground {
 
 enum Overlay {
     Draw(Foreground),
-    #[cfg(target_os = "ios")]
     Blur(native::Backdrop),
+}
+
+impl Overlay {
+    fn view(&self) -> &View {
+        match self {
+            Self::Draw(foreground) => &foreground.view,
+            Self::Blur(backdrop) => backdrop.view(),
+        }
+    }
 }
 
 struct Session {
@@ -421,6 +429,25 @@ impl Session {
         Ok(())
     }
 
+    fn push_overlay(&mut self, parent: &View, overlay: Overlay) {
+        #[cfg(target_os = "macos")]
+        {
+            let anchor = self
+                .overlays
+                .last()
+                .map(Overlay::view)
+                .unwrap_or(&self.root);
+            parent.addSubview_positioned_relativeTo(
+                overlay.view(),
+                objc2_app_kit::NSWindowOrderingMode::Above,
+                Some(anchor),
+            );
+        }
+        #[cfg(target_os = "ios")]
+        parent.addSubview(overlay.view());
+        self.overlays.push(overlay);
+    }
+
     fn present_overlays(
         &mut self,
         frame: &Frame,
@@ -431,10 +458,25 @@ impl Session {
         origin: [i32; 2],
         backing: f64,
     ) -> Result<(), String> {
+        // AppKit background filters sample siblings in the same backing-layer tree.
+        // Place both blur and foreground views beside the WebView and editor root.
+        #[cfg(target_os = "macos")]
+        let parent = unsafe { self.root.superview() }.ok_or("Detached AppKit overlay parent")?;
+        #[cfg(target_os = "macos")]
+        if self.overlays.first().is_some_and(|first| {
+            !unsafe { first.view().superview() }
+                .is_some_and(|current| std::ptr::eq(&*current, &*parent))
+        }) {
+            self.overlays.clear();
+        }
+        #[cfg(target_os = "ios")]
+        let parent = self.root.clone();
+        let root = self.root.clone();
+        let overlay_frame =
+            |rect: Rect| root.convertRect_toView(rect.points([0, 0], backing), Some(&parent));
         let single = Layer::Draw {
             after: frame.placements.len(),
             bytes: commands.len(),
-            #[cfg(target_os = "ios")]
             pixels: None,
         };
         let layers = if commands.is_empty() {
@@ -442,28 +484,24 @@ impl Session {
         } else {
             std::slice::from_ref(&single)
         };
-        #[cfg(target_os = "ios")]
         let layers = if frame.layers.is_empty() {
             layers
         } else {
-            // UIKit currently presents a single live control and up to four
+            // The Apple host currently presents a single live control and up to four
             // backdrops, with a drawing on either side of each effect.
             if frame.placements.len() != 1 || frame.layers.len() > 9 {
-                return Err("Invalid UIKit overlay count".into());
+                return Err("Invalid Apple overlay count".into());
             }
             frame.layers.as_slice()
         };
-        #[cfg(target_os = "ios")]
         let mut crop = crop;
-        #[cfg(not(target_os = "ios"))]
-        let _ = viewport;
+
         let mut index = 0;
         for layer in layers {
             match *layer {
                 Layer::Draw {
                     after,
                     bytes,
-                    #[cfg(target_os = "ios")]
                     pixels,
                 } => {
                     if after != frame.placements.len() || bytes > commands.len() {
@@ -475,12 +513,9 @@ impl Session {
                         self.overlays.truncate(index);
                         let (view, layer) = native::foreground(self.main_thread)?;
                         let metal = MetalForeground::new(layer, self.main_thread)?;
-                        self.root.addSubview(&view);
-                        self.overlays
-                            .push(Overlay::Draw(Foreground { view, metal }));
+                        self.push_overlay(&parent, Overlay::Draw(Foreground { view, metal }));
                     }
                     if let Some(Overlay::Draw(foreground)) = self.overlays.get_mut(index) {
-                        #[cfg(target_os = "ios")]
                         if let Some([left, top, right, bottom]) = pixels {
                             if left < 0
                                 || top < 0
@@ -489,7 +524,7 @@ impl Session {
                                 || right > frame.width
                                 || bottom > frame.height
                             {
-                                return Err("Invalid UIKit raster bounds".into());
+                                return Err("Invalid Apple raster bounds".into());
                             }
                             let rect = Rect {
                                 left: left + origin[0],
@@ -497,7 +532,7 @@ impl Session {
                                 right: right + origin[0],
                                 bottom: bottom + origin[1],
                             };
-                            foreground.view.setFrame(rect.points([0, 0], backing));
+                            foreground.view.setFrame(overlay_frame(rect));
                             foreground.metal.present_rgba(wire, rect.size(), backing)?;
                             index += 1;
                             continue;
@@ -508,7 +543,7 @@ impl Session {
                         if !drawing.matches_dimensions(frame.width, frame.height, frame.scale) {
                             return Err("The Apple foreground and placement sizes differ".into());
                         }
-                        foreground.view.setFrame(crop.points([0, 0], backing));
+                        foreground.view.setFrame(overlay_frame(crop));
                         foreground.metal.present(
                             &drawing,
                             (crop.left - origin[0], crop.top - origin[1]),
@@ -517,7 +552,6 @@ impl Session {
                         )?;
                     }
                 }
-                #[cfg(target_os = "ios")]
                 Layer::Backdrop {
                     after,
                     bounds,
@@ -528,7 +562,7 @@ impl Session {
                         || !(0.0..=16.0).contains(&sigma)
                         || !(0.0..=2.0).contains(&saturation)
                     {
-                        return Err("Invalid UIKit backdrop settings".into());
+                        return Err("Invalid Apple backdrop settings".into());
                     }
                     let rect = bounds.apple_rect(origin, frame.scale)?.intersect(viewport);
                     if !rect.visible() || sigma == 0.0 {
@@ -542,16 +576,16 @@ impl Session {
                         height: bounds.height + 2.0 * padding,
                     };
                     crop = crop.union(input.apple_rect(origin, frame.scale)?.intersect(viewport));
-                    let bounds = rect.points([0, 0], backing);
+                    let bounds = overlay_frame(rect);
                     if !matches!(self.overlays.get(index), Some(Overlay::Blur(_))) {
                         self.overlays.truncate(index);
-                        self.overlays.push(Overlay::Blur(native::Backdrop::new(
-                            &self.root,
-                            self.main_thread,
-                        )));
+                        self.push_overlay(
+                            &parent,
+                            Overlay::Blur(native::Backdrop::new(self.main_thread)),
+                        );
                     }
-                    if let Overlay::Blur(blur) = &self.overlays[index] {
-                        blur.place(bounds, sigma * frame.scale / backing);
+                    if let Overlay::Blur(blur) = &mut self.overlays[index] {
+                        blur.place(bounds, sigma * frame.scale / backing, saturation)?;
                     }
                 }
             }
@@ -628,7 +662,7 @@ async fn apple_platform_view(
         if matches!(request, Command::Probe) {
             let skia: Value = serde_json::from_str(SUPPLY_MANIFEST).map_err(text_error)?;
             return Ok(
-                json!({ "wireVersion": HOST_WIRE_VERSION, "types": [EDITOR], "skia": skia, "nativeBackdrop": cfg!(target_os = "ios") }),
+                json!({ "wireVersion": HOST_WIRE_VERSION, "types": [EDITOR], "skia": skia, "nativeBackdrop": true }),
             );
         }
         let label = webview.label();
@@ -653,7 +687,7 @@ async fn apple_platform_view(
                         main_thread,
                     )?,
                 );
-                return Ok(json!({ "nativeBackdrop": cfg!(target_os = "ios") }));
+                return Ok(json!({ "nativeBackdrop": true }));
             }
             let owner = request.owner()?;
             let session = sessions
@@ -752,26 +786,17 @@ async fn apple_platform_view_frame(
     let bytes = match request.body() {
         InvokeBody::Raw(bytes) => Cow::Borrowed(bytes.as_slice()),
         // WKWebView's postMessage IPC fallback serializes a Uint8Array as JSON.
-        InvokeBody::Json(Value::Array(values))
-            if values.len()
-                <= if cfg!(target_os = "ios") {
-                    8 * 1024 * 1024
-                } else {
-                    384 * 1024
-                } =>
-        {
-            Cow::Owned(
-                values
-                    .iter()
-                    .map(|value| {
-                        value
-                            .as_u64()
-                            .and_then(|byte| u8::try_from(byte).ok())
-                            .ok_or("Invalid native frame byte")
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-        }
+        InvokeBody::Json(Value::Array(values)) if values.len() <= 8 * 1024 * 1024 => Cow::Owned(
+            values
+                .iter()
+                .map(|value| {
+                    value
+                        .as_u64()
+                        .and_then(|byte| u8::try_from(byte).ok())
+                        .ok_or("Invalid native frame byte")
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         _ => return Err("Expected a native frame packet".into()),
     };
     let (frame, commands) = parse_frame(&bytes)?;

@@ -331,9 +331,7 @@ class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
           [
             new Text('Platform views', { style: M.Theme.of(context).textTheme.titleLarge! }),
             new Text(
-              this.widget.nativeHost &&
-                this.widget.nativeHost !== 'windows' &&
-                this.widget.nativeHost !== 'iOS'
+              this.widget.nativeHost === 'android' || this.widget.nativeHost === 'linux'
                 ? 'Compare the checkerboard with blur on and off. Native controls use tint.'
                 : 'Compare the checkerboard and controls with blur on and off.',
             ),

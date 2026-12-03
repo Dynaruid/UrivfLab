@@ -13,7 +13,11 @@ use objc2_app_kit::{
     NSView, NSWindowOrderingMode,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSIntersectionRect, NSNotification, NSObjectProtocol, NSString};
+use objc2_core_image::{kCIInputRadiusKey, kCIInputSaturationKey, CIFilter};
+use objc2_foundation::{
+    NSArray, NSIntersectionRect, NSNotification, NSNumber, NSObjectNSKeyValueCoding,
+    NSObjectProtocol, NSString,
+};
 use objc2_quartz_core::CAMetalLayer;
 
 use super::{clamp_selection, EditEvents, PointerInput};
@@ -84,6 +88,68 @@ pub(super) fn foreground(
     let layer = CAMetalLayer::new();
     view.setLayer(Some(&layer));
     Ok((view, layer))
+}
+
+pub(super) struct Backdrop {
+    view: Retained<View>,
+    parameters: Option<(f64, f64)>,
+}
+
+impl Backdrop {
+    pub(super) fn new(main_thread: MainThreadMarker) -> Self {
+        let view = container(main_thread);
+        Self {
+            view,
+            parameters: None,
+        }
+    }
+
+    pub(super) fn view(&self) -> &View {
+        &self.view
+    }
+
+    pub(super) fn place(
+        &mut self,
+        frame: CGRect,
+        sigma_points: f64,
+        saturation: f64,
+    ) -> Result<(), String> {
+        if self.view.frame() != frame {
+            self.view.setFrame(frame);
+        }
+        if self.parameters == Some((sigma_points, saturation)) {
+            return Ok(());
+        }
+        // Configure fresh filters before AppKit attaches them to its backing layer.
+        let filters = unsafe {
+            let blur = CIFilter::filterWithName(&NSString::from_str("CIGaussianBlur"))
+                .ok_or("Gaussian blur is unavailable")?;
+            blur.setValue_forKey(
+                Some(&NSNumber::numberWithDouble(sigma_points)),
+                kCIInputRadiusKey,
+            );
+            let mut filters = vec![blur];
+            if saturation != 1.0 {
+                let colors = CIFilter::filterWithName(&NSString::from_str("CIColorControls"))
+                    .ok_or("Color controls are unavailable")?;
+                colors.setValue_forKey(
+                    Some(&NSNumber::numberWithDouble(saturation)),
+                    kCIInputSaturationKey,
+                );
+                filters.push(colors);
+            }
+            NSArray::from_retained_slice(&filters)
+        };
+        self.view.setBackgroundFilters(&filters);
+        self.parameters = Some((sigma_points, saturation));
+        Ok(())
+    }
+}
+
+impl Drop for Backdrop {
+    fn drop(&mut self) {
+        self.view.removeFromSuperview();
+    }
 }
 
 define_class!(

@@ -67,7 +67,6 @@ impl MetalForeground {
         self.upload_pixels(bytes, pixels.row_bytes(), size, scale, false)
     }
 
-    #[cfg(target_os = "ios")]
     pub fn present_rgba(
         &mut self,
         bytes: &[u8],

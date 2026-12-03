@@ -96,10 +96,10 @@ export function iosTargets(target) {
   return devices;
 }
 
-export function iosSimulatorArchitecture() {
+export function macArchitecture() {
   try {
-    return capture('sysctl', ['-n', 'hw.optional.arm64']).trim() === '1' ? 'arm64-sim' : 'x64-sim';
+    return capture('sysctl', ['-n', 'hw.optional.arm64']).trim() === '1' ? 'arm64' : 'x64';
   } catch {
-    return process.arch + '-sim';
+    return process.arch;
   }
 }

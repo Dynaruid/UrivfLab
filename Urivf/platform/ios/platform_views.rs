@@ -110,7 +110,7 @@ pub(super) struct Backdrop {
 }
 
 impl Backdrop {
-    pub(super) fn new(parent: &UIView, main_thread: MainThreadMarker) -> Self {
+    pub(super) fn new(main_thread: MainThreadMarker) -> Self {
         let material =
             UIBlurEffect::effectWithStyle(UIBlurEffectStyle::SystemThinMaterial, main_thread);
         let view = UIVisualEffectView::initWithEffect(
@@ -118,11 +118,19 @@ impl Backdrop {
             Some(&material),
         );
         view.setUserInteractionEnabled(false);
-        parent.addSubview(&view);
         Self { view }
     }
 
-    pub(super) fn place(&self, frame: CGRect, sigma_points: f64) {
+    pub(super) fn view(&self) -> &View {
+        &self.view
+    }
+
+    pub(super) fn place(
+        &self,
+        frame: CGRect,
+        sigma_points: f64,
+        _saturation: f64,
+    ) -> Result<(), String> {
         // UIKit samples in the material's local coordinates. Scale the material
         // and inversely size its bounds to vary the on-screen blur continuously
         // while preserving the exact panel rectangle and leaving UIKit idle.
@@ -143,6 +151,7 @@ impl Backdrop {
             frame.origin.x + frame.size.width * 0.5,
             frame.origin.y + frame.size.height * 0.5,
         ));
+        Ok(())
     }
 }
 
