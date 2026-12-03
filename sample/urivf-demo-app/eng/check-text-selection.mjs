@@ -1693,7 +1693,7 @@ async function checkAndroidDevices(page) {
 
 async function androidDevicePlugins(page, permissions, features) {
   const settings = JSON.parse(await readFile(join(app, 'package.json'), 'utf8'));
-  const { deviceServices, label } = settings.urivf.targets.tauri.windows[0];
+  const { deviceServices, label } = settings.urivf.targets.native.windows[0];
   assert.equal(label, 'main');
   assert.deepEqual(features.deviceServices, deviceServices);
   const startupLinks = await page.evaluate(() => window.__TAURI__.core.invoke('plugin:deep-link|get_current'));

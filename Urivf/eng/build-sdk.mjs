@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildPackage } from './build-packages.mjs';
+import { workspaceDependencies, workspacePackages } from './workspace-packages.mjs';
 import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
 import { buildRustSupply } from '../backend/eng/build-supply.mjs';
 import { sha256 } from '../sdk/tooling/contracts/src/node-files.mjs';
@@ -17,8 +18,17 @@ import {
 
 /** Called while the workspace SDK publication lock is held. */
 export async function buildSdk(signal) {
-  for (const name of ['core', 'cupertino', 'material', 'tooling-contracts', 'skia-web', 'sdk'])
-    buildPackage(name, signal);
+  const inputs = [...workspacePackages].filter(
+    ([, pkg]) =>
+      fs.existsSync(path.join(pkg.directory, 'tsconfig.build.json')) &&
+      (pkg.manifest.urivf?.schema === 'urivf.package/v1' ||
+        ['@urivf/core', '@urivf/sdk', '@urivf/tooling-contracts', '@urivf/skia-web'].includes(
+          pkg.manifest.name,
+        )),
+  );
+  const typescript = new Set(inputs.map(([name]) => name));
+  for (const name of workspaceDependencies(typescript))
+    if (typescript.has(name)) buildPackage(name.replace(/^@urivf\//, ''), signal);
   const start = performance.now();
   const generator = path.join(import.meta.dirname, 'generate-providers.mjs');
   const sdk = path.join(root, 'Urivf', 'sdk');

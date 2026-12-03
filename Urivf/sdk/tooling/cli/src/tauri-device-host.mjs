@@ -233,7 +233,7 @@ export function writeDeviceIosInfo(directory, enabled, usage, platform) {
     if (!active) continue;
     const purpose = usage?.[feature];
     if (!purpose && platform === 'ios')
-      throw new Error('targets.tauri.deviceUsage.' + feature + ' is required for this iOS build');
+      throw new Error('targets.native.deviceUsage.' + feature + ' is required for this iOS build');
     if (purpose)
       rows.push('  <key>' + key + '</key>\n  <string>' + plistEscape(purpose) + '</string>');
   }

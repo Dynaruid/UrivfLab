@@ -4,15 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ensureDirectory } from './publication.mjs';
 
-export const foregroundCrate = path.resolve(
-  import.meta.dirname,
-  '../templates/tauri/skia-foreground',
-);
-export const foregroundSupply = JSON.parse(
-  fs.readFileSync(path.join(foregroundCrate, 'supply.json'), 'utf8'),
-);
-
-export async function foregroundBuildEnv(directory, target, signal) {
+export async function foregroundBuildEnv(foregroundSupply, directory, target, signal) {
   const selected = foregroundSupply.targets[target];
   if (!selected) throw new Error('No native Skia foreground supply for ' + target);
   ensureDirectory(directory);

@@ -24,7 +24,7 @@ function initialMode(frontend: FrontendProps['options']): WebRenderMode {
   if (frontend.renderMode) return frontend.renderMode;
   const { target, os } = getFrontendHost();
   const defaultMode =
-    target === 'tauri' && os === 'iOS' && window.isSecureContext && window.crossOriginIsolated
+    target === 'native' && os === 'iOS' && window.isSecureContext && window.crossOriginIsolated
       ? 'auto'
       : 'direct';
   try {

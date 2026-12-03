@@ -1,0 +1,8 @@
+[package]
+name = "__CRATE__"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+urivf-backend-core = "=0.1.0"

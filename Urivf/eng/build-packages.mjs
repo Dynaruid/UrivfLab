@@ -11,20 +11,13 @@ import {
 } from '../sdk/tooling/cli/src/build-cache.mjs';
 import { packageBuildInputs } from './package-build-inputs.mjs';
 import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
+import { workspacePackages } from './workspace-packages.mjs';
 // Package ownership comes from workspace manifests, not a fixed core/SDK list.
-const workspace = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const directories = Object.fromEntries(
-  workspace.workspaces.map((directory) => {
-    const manifest = JSON.parse(
-      fs.readFileSync(path.join(root, directory, 'package.json'), 'utf8'),
-    );
-    return [manifest.name.replace(/^@urivf\//, ''), directory];
-  }),
-);
 export function buildPackage(name, signal) {
-  if (!directories[name]) throw new Error('Unknown workspace package: ' + name);
+  const workspace = workspacePackages.get(name) ?? workspacePackages.get('@urivf/' + name);
+  if (!workspace) throw new Error('Unknown workspace package: ' + name);
   const start = performance.now();
-  const sdk = path.join(root, directories[name]),
+  const sdk = workspace.directory,
     cache = path.join(sdk, '.cache');
   const output = path.join(sdk, 'dist'),
     state = path.join(cache, 'typescript-build.json');

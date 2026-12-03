@@ -13,6 +13,7 @@ import {
 } from '@urivf/vite/runner';
 import { buildFrontend, verifyFrontend } from '@urivf/vite/release';
 import { crossOriginIsolationHeaders, frontendSession } from '@urivf/vite/frontend-session';
+import { resolveAppAssetManifest } from '@urivf/tooling-contracts/app-assets';
 import { backendHash } from '@urivf/tooling-contracts/backend-supply';
 import {
   backendContract,
@@ -67,7 +68,7 @@ export function doctorWeb({ app }) {
     return {
       ...result,
       backend: backendContract(backend),
-      ...(backend.appCrate ? { tools: inspectWasmTools(app) } : {}),
+      ...(backend.lock ? { tools: inspectWasmTools(app) } : {}),
     };
   } catch (error) {
     return { ...result, ready: false, error: error.message, exitCode: 1 };
@@ -111,6 +112,9 @@ export async function publishFrontend(value, target, project, destination, verif
   const contract = backendContract(project);
   const stateFile = path.join(value.app, '.urivf', 'frontend-' + target + '-inputs.json');
   const previous = readBuildState(stateFile);
+  // Package-provided assets become app-local files and must exist before hashing the app.
+  if (value.config.assets.some((asset) => asset.packageSource))
+    resolveAppAssetManifest(value.app, value.config.assets);
   const inputs = frontendInputs(value, target, project, contract);
   const summary = ({ files: _inventory, ...rest }) => ({ ...rest, directory: destination });
   let reason = inputs ? 'frontend inputs changed' : 'Vite inputs cannot be tracked';
@@ -208,7 +212,7 @@ export async function openVite(
   const event = {
     event: 'urivf.dev.ready',
     ...route,
-    ...(target === 'tauri' ? { host: 'tauri' } : {}),
+    ...(target === 'native' ? { host: 'tauri' } : {}),
     os,
     target,
     format: target === 'web' && value.config.targets.web.pwa ? 'pwa' : target,
@@ -233,7 +237,11 @@ export async function openVite(
       {
         name: 'urivf:dev-session',
         config(config) {
-          if (target !== 'tauri' || !['android', 'ios'].includes(os) || config.server?.ws === false)
+          if (
+            target !== 'native' ||
+            !['android', 'ios'].includes(os) ||
+            config.server?.ws === false
+          )
             return;
           // Tauri can serve mobile development modules from the embedded protocol.
           // The HMR socket connects directly to the Vite endpoint, including via adb reverse.

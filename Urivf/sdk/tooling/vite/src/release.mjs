@@ -292,7 +292,11 @@ export function verifyFrontend(
   directory = path.resolve(directory);
   if (!fs.existsSync(directory))
     throw new Error(
-      'Frontend input missing at ' + directory + '. Run urivf build --target ' + target + ' first.',
+      'Frontend input missing at ' +
+        directory +
+        '. Run urivf build --target ' +
+        (target === 'web' ? 'web' : '<os>') +
+        ' first.',
     );
   if (
     path.relative(directory, fs.realpathSync(directory)) ||

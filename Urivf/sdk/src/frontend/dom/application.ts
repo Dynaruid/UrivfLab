@@ -16,7 +16,7 @@ import type { BackendConnection } from '../../backends/backend-contract.ts';
 import type { WebSafeAreaSource } from '../../backends/browser/environment.ts';
 import { loadCanvasKit } from '../../backends/browser/canvaskit.ts';
 import { createBrowserPlatformMessages } from '../../backends/browser/platform-messages.ts';
-import { installAppPlugins } from '../../platform-plugin.ts';
+import { installAppPlugins, type AppPlugin } from '../../platform-plugin.ts';
 import { webDialogWindows } from './dialog-windows.ts';
 import { browserDeviceServices } from '../../backends/browser/devices.ts';
 import { DeviceScope } from '../../runtime/device-scope.ts';
@@ -225,6 +225,7 @@ export interface WebApplicationOptions extends Omit<
 > {
   /** The SDK entry point owns the document when it hosts a single view. */
   readonly ownsDocument?: boolean;
+  readonly featurePlugins?: readonly AppPlugin[];
   /** A DOM boundary owned solely by this view. Defaults to its canvas. */
   readonly localeBoundary?: HTMLElement;
   /** Enable separately owned dialog surfaces when the browser admits a popup. */
@@ -437,7 +438,7 @@ async function openWebApplication(
     };
     deviceServices =
       options.backend?.devices?.(view, deviceOptions) ??
-      (options.backend?.host.target === 'tauri' ? {} : browserDeviceServices(view, deviceOptions));
+      (options.backend?.host.target === 'native' ? {} : browserDeviceServices(view, deviceOptions));
     if (options.platformMessages) platformMessages = options.platformMessages;
     else {
       const port = createBrowserPlatformMessages(
@@ -461,20 +462,30 @@ async function openWebApplication(
           systemChrome: options.backend?.systemChrome?.(view),
           preferredLocales: options.backend?.preferredLocales,
           mobileLifecycle:
-            options.backend?.host.target === 'tauri' &&
+            options.backend?.host.target === 'native' &&
             (options.backend.host.os === 'android' || options.backend.host.os === 'iOS'),
         },
       );
       platformMessages = port;
       try {
         const backend = options.backend;
-        installAppPlugins(definition, port, {
-          target: backend?.host.target ?? 'web',
-          async invokeNative(command, input) {
-            if (backend?.host.target !== 'tauri') throw new Error('Tauri backend is unavailable');
-            return backend.invoke(command, input);
+        installAppPlugins(
+          definition,
+          port,
+          {
+            target: backend?.host.target ?? 'web',
+            async invokeBackend(command, input) {
+              if (!backend) throw new Error('Urivf backend is unavailable');
+              return backend.invoke(command, input);
+            },
+            async invokeNative(command, input) {
+              if (backend?.host.target !== 'native')
+                throw new Error('Tauri backend is unavailable');
+              return backend.invoke(command, input);
+            },
           },
-        });
+          options.featurePlugins,
+        );
       } catch (error) {
         await port.dispose();
         throw error;

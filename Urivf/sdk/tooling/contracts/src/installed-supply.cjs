@@ -13,7 +13,7 @@ function assertInstalledSupply(runnerRoot) {
     ...manifest.optionalDependencies,
   }).filter(
     ([name, spec]) =>
-      name.startsWith('@urivf/') &&
+      (name.startsWith('@urivf/') || manifest.urivf?.packages?.includes(name)) &&
       typeof spec === 'string' &&
       spec.startsWith('file:') &&
       spec.endsWith('.tgz'),

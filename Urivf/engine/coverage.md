@@ -6,7 +6,7 @@
 
 - Web과 Tauri WebView는 같은 프런트엔드에서 CanvasKit을 로드한다. `WebSkiaLibrary.layout`이 문단을 생성·조판하고 리소스 레지스트리에 등록한다. 재생기는 등록된 문단을 그리며 `range`와 `hit`는 같은 문단에 질의한다. `entry`는 레이아웃 객체와 리소스 소유 상태를 검사하고, 해제 콜백이 캐시와 문단 맵에서 항목을 제거한다. [앱 진입점](../sdk/src/frontend/dom/application.ts) · [문단 소유·질의](skia-web/src/library.ts) · [화면 재생](skia-web/src/replay.ts)
 - 일반 텍스트 필드는 `createDomInteraction`에서 EditContext 또는 DOM 입력 요소에 연결한다. 같은 모듈의 `publish`, `applyContent`, `applyGeometry`가 Core의 시맨틱스 트리를 DOM 역할·속성·좌표로 반영한다. 접근성 안내 방송은 별도 브라우저 서비스가 담당한다. [입력과 시맨틱스](../sdk/src/backends/browser/interaction.ts) · [EditContext](../sdk/src/backends/browser/edit-context.ts) · [안내 방송](../sdk/src/backends/browser/accessibility.ts)
-- 플랫폼 뷰를 선언한 앱은 OS 편집기를 생성하고 그 위의 도형은 `urivf-skia-foreground`가 CPU로 래스터화한다. Windows는 D3D11·DirectComposition, Linux는 GTK·Cairo로 전경을 합성한다. Android는 래스터 픽셀을 전달하고 Apple은 Metal로 복사한다. [호스트와 Cargo 의존성 생성](../sdk/tooling/cli/src/tauri-host.mjs) · [도형 재생](../sdk/tooling/cli/templates/tauri/skia-foreground/src/lib.rs) · [Windows 합성](../sdk/tooling/cli/templates/tauri/skia-foreground/src/win32.rs) · [Linux 합성](../sdk/tooling/cli/templates/tauri/src/linux_platform_views.rs) · [Android 플랫폼 뷰](../sdk/tooling/cli/templates/tauri/android/PlatformViewsPlugin.kt) · [Apple 전경](../sdk/tooling/cli/templates/tauri/skia-foreground/src/metal.rs)
+- 플랫폼 뷰를 선언한 앱은 OS 편집기를 생성하고 그 위의 도형은 `urivf-skia-foreground`가 CPU로 래스터화한다. Windows는 D3D11·DirectComposition, Linux는 GTK·Cairo로 전경을 합성한다. Android는 래스터 픽셀을 전달하고 Apple은 Metal로 복사한다. [호스트와 Cargo 의존성 생성](../sdk/tooling/cli/src/tauri-host.mjs) · [도형 재생](../../packages/skia-foreground/urivf/src/lib.rs) · [Windows 합성](../../packages/skia-foreground/urivf/src/win32.rs) · [Linux 합성](../sdk/tooling/cli/templates/tauri/src/linux_platform_views.rs) · [Android 플랫폼 뷰](../sdk/tooling/cli/templates/tauri/android/PlatformViewsPlugin.kt) · [Apple 전경](../../packages/skia-foreground/urivf/src/metal.rs)
 
 ## 이번에 정리한 원본 21개
 
@@ -59,13 +59,13 @@
 | `../eng/engine-contracts/tests/text_geometry.rs`, `semantics_text` 단위 테스트 | 문서 선택, UTF-16 범위 수명, 문단 좌표와 화면 변환 |
 | `check-native.py paragraph`가 실행하는 [네이티브 문단 검사](../eng/engine-contracts/tests/native_paragraph.rs) | 선택 기능 `native-paragraph`의 Skia 질의와 Windows의 ICU·DirectWrite 초기화 |
 
-현재 [urivf-engine-contracts](../eng/engine-contracts/Cargo.toml)는 독립 검증에서 사용하는 문서, 문단, 좌표, 트랙패드 상태를 제공한다. [정밀 트랙패드 프로브](../eng/precision-probe/Cargo.toml)는 이 크레이트의 트랙패드 로직을 사용한다. SDK는 [Web 렌더러](skia-web/package.json)를 로드하고, Tauri 호스트 생성기는 [네이티브 전경 렌더러](../sdk/tooling/cli/templates/tauri/skia-foreground/Cargo.toml)를 플랫폼 뷰의 빌드 의존성으로 선언한다.
+현재 [urivf-engine-contracts](../eng/engine-contracts/Cargo.toml)는 독립 검증에서 사용하는 문서, 문단, 좌표, 트랙패드 상태를 제공한다. [정밀 트랙패드 프로브](../eng/precision-probe/Cargo.toml)는 이 크레이트의 트랙패드 로직을 사용한다. SDK는 [Web 렌더러](skia-web/package.json)를 로드하고, Tauri 호스트 생성기는 [네이티브 전경 렌더러](../../packages/skia-foreground/urivf/Cargo.toml)를 플랫폼 뷰의 빌드 의존성으로 선언한다.
 
 Testbed 3의 [Linux 플랫폼 뷰 검사](../eng/check-tauri-linux-platform-views.py)는 빌드한 앱의 패키지 매니페스트를 인수로 받아 GTK 편집기의 표시·크기 변경·해제·재생성을 확인한다.
 
 ## 공급 경계
 
-제품 전경의 타깃별 바이너리와 해시는 [전경 공급 매니페스트](../sdk/tooling/cli/templates/tauri/skia-foreground/supply.json)가 관리한다. 독립 문단 검사에는 같은 리비전의 textlayout·ICU를 사용한다. 구형 장치의 Graphite 심볼 조사 명령은 제거했다. 구형 포크의 [파일 해시 목록](../skia/fork-files.json)과 패치는 당시 소스 이력을 보존한다.
+제품 전경의 타깃별 바이너리와 해시는 [전경 공급 매니페스트](../../packages/skia-foreground/urivf/supply.json)가 관리한다. 독립 문단 검사에는 같은 리비전의 textlayout·ICU를 사용한다. 구형 장치의 Graphite 심볼 조사 명령은 제거했다. 구형 포크의 [파일 해시 목록](../skia/fork-files.json)과 패치는 당시 소스 이력을 보존한다.
 
 ## 정리 후 검증 (2026-12-02)
 

@@ -400,12 +400,12 @@ const configWithEffects = (scrollEdgeEffects) =>
     name: 'EdgeEffects',
     appEntry: './src/index.ts',
     targets: {
-      tauri: {
+      native: {
         identifier: 'dev.urivf.edges',
         windows: [{ label: 'main', scrollEdgeEffects }],
       },
     },
-  }).targets.tauri.windows[0].scrollEdgeEffects;
+  }).targets.native.windows[0].scrollEdgeEffects;
 const settings = { top: 'automatic', right: 'hard', bottom: 'soft', left: 'hidden' };
 assert.equal(configWithEffects(undefined), undefined);
 assert.deepEqual(configWithEffects(settings), settings);

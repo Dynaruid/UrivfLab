@@ -8,29 +8,29 @@
     "dev:web": "urivf dev --app . --target web",
     "build:web": "urivf build --app . --target web",
     "run:web": "urivf run --app . --target web",
-    "prepare:tauri": "urivf prepare --app . --target tauri",
-    "dev:tauri": "urivf dev --app . --target tauri",
-    "build:tauri": "urivf build --app . --target tauri",
-    "pack:tauri": "urivf pack --app . --target tauri",
-    "run:tauri": "urivf run --app . --target tauri",
+    "prepare:app": "urivf prepare --app .",
+    "dev": "urivf dev --app .",
+    "build": "urivf build --app .",
+    "pack": "urivf pack --app .",
+    "run": "urivf run --app .",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-f85ed504a2783f35b535292ba72ab841ee9b0f8c8d1d078e3af8f69e102cd66a.tgz",
-    "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0-f0a3384f88059118708e8d015255da5e143d96bae628af3c94400694b66e1edf.tgz",
-    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-b2605ab0596186aea0d4352f4ddd88e3ab1d95d97c838dddb01a74f0cb184366.tgz",
-    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-0a4c88774a2ab64d7e6bea0275520e7382fd6a3418261e7a3b80ab19b8abba57.tgz",
+    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0-650985823a7f09ed62ec8fcb5fde9522ef0fafe85d6609464b787705eac32054.tgz",
+    "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0-869ab275ceb5795c2fe2eeb56f4d3dd4f641771c2b52f49164a0e0bb81dcb2b2.tgz",
+    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0-02f59bd526ebf905ba44409ee8e8c4cc4007815e50066e98bd92579d8ceab562.tgz",
+    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0-e390efacf8d994c1c366feaac1d1eb8ccdac22110d7d1b086ecd3009e716d3f2.tgz",
     "@urivf/backend-rust": "file:.urivf/supply/urivf-backend-rust-0.1.0-e7678877d24e1383163f137fba98093a304eaa98d187a426eaee317652480366.tgz",
-    "@urivf/backend-wasm": "file:.urivf/supply/urivf-backend-wasm-0.1.0-e1e157857cae9fbbb5e1f1b59ceddf24b22352f8e41d9b580c355dd8d8e322fd.tgz",
-    "@urivf/backend-tauri": "file:.urivf/supply/urivf-backend-tauri-0.1.0-5cfdaf50b3b64da92e1f32a232a9fb6e5dcafb0b66cf8612740a5e075ae52484.tgz",
+    "@urivf/backend-wasm": "file:.urivf/supply/urivf-backend-wasm-0.1.0-4085a9cecee3e7aed54ad0ee95c3743d6b91c3fcc4a11c20ebd99749d597ea97.tgz",
+    "@urivf/backend-tauri": "file:.urivf/supply/urivf-backend-tauri-0.1.0-649a9bbbcf03599e861c04d74337243f9d84c3a292631987c9e073c7cf3b1950.tgz",
     "@tauri-apps/api": "2.12.5",
     "react": "19.2.0",
     "react-dom": "19.2.0"
   },
   "devDependencies": {
-    "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0-462c6359a587cf94ab462a6875d30f161623e62fbafffe73bbea03366909d0cc.tgz",
-    "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0-d2975627bd74bb73ea1175b39514b5a34ec1b1a34ad735fa1a8e8e03266537cd.tgz",
-    "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0-86a999f120c082af85516b1e0c562992ea0065f06fb869753e0e779ab2ab7b8d.tgz",
+    "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0-8cca212c24d002eaf016136210f288dc8a7a8e06711bbf699df4be2adea859ed.tgz",
+    "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0-a60309c805ae498847ee96986e6114597234b6a60be5e5c8a79b39e7b81e907a.tgz",
+    "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0-b791ede0a67037e4375592f75576121f838d3f4f64ea8bd7c822ddf767f133e4.tgz",
     "@tauri-apps/cli": "2.12.6",
     "@types/node": "24.10.1",
     "@types/react": "19.2.2",
@@ -40,6 +40,9 @@
   },
   "urivf": {
     "schema": "urivf.app/v4",
+    "packages": [
+      "@urivf/cupertino"
+    ],
     "name": "UrivfCupertinoApp2",
     "displayName": "Urivf Cupertino App 2",
     "appEntry": "./src/index.ts",
@@ -106,7 +109,7 @@
     ],
     "targets": {
       "web": {},
-      "tauri": {
+      "native": {
         "identifier": "dev.urivf.cupertinoapp2",
         "productName": "Urivf Cupertino App 2",
         "webFontOrigins": [

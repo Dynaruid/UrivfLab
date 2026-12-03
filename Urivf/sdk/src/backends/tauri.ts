@@ -59,7 +59,7 @@ export async function openTauriBackend(
     const response = await fetch(new URL('build.json', root), { signal, redirect: 'error' });
     if (!response.ok) throw new Error('Tauri frontend build.json HTTP ' + response.status);
     const { buildId, target } = await response.json();
-    if (target !== 'tauri' || !buildId || backend.frontendBuildId !== buildId)
+    if (target !== 'native' || !buildId || backend.frontendBuildId !== buildId)
       throw new Error(
         `Tauri frontend build ID: expected ${backend.frontendBuildId}, received ${buildId} (${target})`,
       );
@@ -161,7 +161,7 @@ export async function openTauriBackend(
       ? 'read_system_fallback_font'
       : undefined;
   return {
-    host: { target: 'tauri', os, backend },
+    host: { target: 'native', os, backend },
     restoration(id, perWindow) {
       const checkpoint = (
         operation: { kind: 'read' } | { kind: 'write'; revision: number; data: string },

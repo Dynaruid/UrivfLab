@@ -109,7 +109,7 @@ export function createWebServices(
   const retainedViewport =
     canvasViewport !== undefined && readRetainedViewportLeft(document) !== undefined;
   const host = getFrontendHost(window);
-  const nativeIosViewport = host.target === 'tauri' && host.os === 'iOS';
+  const nativeIosViewport = host.target === 'native' && host.os === 'iOS';
   const centerCanvas =
     canvasViewport !== undefined &&
     !retainedViewport &&

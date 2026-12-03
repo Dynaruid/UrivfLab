@@ -17,7 +17,7 @@ npm.cmd install
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.128 --locked
 npm.cmd run build:web -- --app sample/urivf-demo-app
-npm.cmd run build:tauri -- --app sample/urivf-demo-app --platform windows
+npm.cmd run build -- --app sample/urivf-demo-app --target windows
 ```
 
 The app root owns the development commands. Run the one for the target you want to open.
@@ -25,9 +25,9 @@ The app root owns the development commands. Run the one for the target you want 
 ```powershell
 Set-Location sample/urivf-demo-app
 npm.cmd run dev:web
-npm.cmd run dev:tauri -- --platform windows
+npm.cmd run dev -- --target windows
 npm.cmd run run:web -- --base /demo/
-npm.cmd run run:tauri -- --platform windows
+npm.cmd run run -- --target windows
 ```
 
 Compatible `build()` edits in app-owned TypeScript widgets reload in the current Web or Tauri view. The CLI reports the reason for a document or host restart and records which build stages ran or reused verified output. [Urivf CLI development guide](Urivf/sdk/tooling/cli/README.md#develop-the-app)
@@ -38,7 +38,15 @@ Run `npm run deploy` to choose Demo, Testbed, Testbed3, or Cupertino2 and deploy
 
 ### Run Demo on Android
 
-Install the Android prerequisites. Use `--architecture x64` for an x86_64 emulator and `arm64` for an ARM64 phone. Pass the ADB serial to `run:tauri`. [Demo Android setup](sample/urivf-demo-app/README.md#run-on-android)
+Install the Android prerequisites. Use `--architecture x64` for an x86_64 emulator and `arm64` for an ARM64 phone. Pass the ADB serial to `run`. [Demo Android setup](sample/urivf-demo-app/README.md#run-on-android)
+
+## Create a package
+
+```powershell
+npx.cmd --no-install urivf create-package packages/greetings --name @demo/greetings
+```
+
+The new package exposes a TypeScript API in `src/index.ts` and implements its shared Web and native command in `urivf/src/lib.rs`. To distribute the package independently, follow the generated README's `npm pack` instructions. To include it in the repository SDK supply, add its directory to the root `package.json` workspaces and run `npm install`. Register its name in the consuming app's `urivf.packages`. [Package format](Urivf/sdk/tooling/cli/README.md#urivf-feature-packages)
 
 ## Project layout
 

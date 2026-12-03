@@ -16,7 +16,7 @@ export const backendFiles = [
   'backend.d.ts',
   'backend_bg.wasm.d.ts',
 ];
-export const backendPackages = { web: 'backend-wasm', tauri: 'backend-tauri' };
+export const backendPackages = { web: 'backend-wasm', native: 'backend-tauri' };
 export const backendCrates = {
   'backend-rust': 'urivf-backend-core',
   'backend-wasm': 'urivf-backend-wasm',

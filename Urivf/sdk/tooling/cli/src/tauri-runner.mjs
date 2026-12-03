@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import { cleanSkiaOverrides, foregroundBuildEnv, foregroundSupply } from './native-skia-supply.mjs';
+import { foregroundName } from '@urivf/tooling-contracts/feature-packages';
+import { cleanSkiaOverrides, foregroundBuildEnv } from './native-skia-supply.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -62,7 +63,7 @@ import {
   windowsPackageKey,
 } from './native-package-cache.mjs';
 
-const route = { provider: 'web', format: 'tauri', target: 'tauri', host: 'tauri' };
+const route = { provider: 'web', format: 'native', host: 'tauri' };
 const timeout = 1_200_000;
 const outputPath = (app, { platform, architecture }, apkOnly) =>
   path.join(app, '.urivf', 'tauri', `${platform}-${architecture}${apkOnly ? '-debug' : ''}`);
@@ -76,10 +77,7 @@ function requireMobileProject(host, platform) {
       ? fs.existsSync(path.join(project, 'gradlew'))
       : fs.readdirSync(project).some((file) => file.endsWith('.xcodeproj')));
   if (!ready)
-    throw new Error(
-      'Initialize the Tauri mobile project with urivf prepare --target tauri --platform ' +
-        platform,
-    );
+    throw new Error('Initialize the Tauri mobile project with urivf prepare --target ' + platform);
   return project;
 }
 
@@ -110,6 +108,7 @@ async function tauriCommand(
     Object.assign(
       env,
       await foregroundBuildEnv(
+        host.foregroundSupply,
         path.join(path.dirname(cache), 'skia-supply'),
         host.nativeForegroundTarget,
         bounded,
@@ -143,7 +142,7 @@ async function doctor(options) {
     }
   }
   check('frontend', () => {
-    const result = doctorFrontend(app, 'tauri');
+    const result = doctorFrontend(app, 'native');
     if (!result.ready) throw new Error(result.error);
     return { runner: result.runner, cohort: result.cohort };
   });
@@ -161,6 +160,7 @@ async function doctor(options) {
   return {
     schema: 'urivf.doctor/v4',
     ...route,
+    target: platform,
     app,
     os: platform,
     architecture: target?.architecture,
@@ -176,13 +176,17 @@ async function nativeHost(value, target, project, cli, signal, options = {}) {
   const created = !fs.existsSync(path.join(hostPath(app), 'Cargo.toml'));
   const host = generateTauriHost(value, project, platform, options.frontendBuildId);
   if (
-    (host.windowsPlatformViews ||
-      host.androidPlatformViews ||
-      host.linuxPlatformViews ||
-      host.applePlatformViews) &&
-    foregroundSupply.targets[target.rust]
-  )
-    host.nativeForegroundTarget = target.rust;
+    host.windowsPlatformViews ||
+    host.androidPlatformViews ||
+    host.linuxPlatformViews ||
+    host.applePlatformViews
+  ) {
+    const crate = project.crates.find((crate) => crate.feature === foregroundName);
+    host.foregroundSupply = JSON.parse(
+      fs.readFileSync(path.join(crate.directory, 'supply.json'), 'utf8'),
+    );
+    if (host.foregroundSupply.targets[target.rust]) host.nativeForegroundTarget = target.rust;
+  }
   await useCargoLock(project, host.directory, app, signal, options);
   let initialized = false;
   if (mobile(platform)) {
@@ -262,7 +266,7 @@ async function prepare(value, target, options, signal) {
   const cli = inspectTauriCli(app);
   inspectRust(app, target.rust);
   inspectPlatform(target);
-  const frontend = prepareFrontend(app, 'tauri');
+  const frontend = prepareFrontend(app, 'native');
   const project = inspectTauriBackend(value, { requireLock: false });
   const host = await nativeHost(value, target, project, cli, signal, {
     prepare: true,
@@ -271,6 +275,7 @@ async function prepare(value, target, options, signal) {
   return {
     ...frontend,
     ...route,
+    target: platform,
     os: platform,
     architecture,
     backend: backendContract(inspectTauriBackend(value)),
@@ -302,7 +307,7 @@ async function pack(value, target, options, signal) {
   const frontend = path.resolve(options.directory ?? tauriFrontend(app));
   const project = inspectTauriBackend(value);
   const contract = backendContract(project);
-  const release = verifyFrontend(frontend, inspectRunner(app), 'tauri', contract);
+  const release = verifyFrontend(frontend, inspectRunner(app), 'native', contract);
   const cli = inspectTauriCli(app);
   const compiler = inspectRust(app, rust);
   const tools = inspectPlatform(target);
@@ -319,7 +324,7 @@ async function pack(value, target, options, signal) {
       : {}),
   };
   const cacheKey = () => {
-    if (project.appCrate?.customBuild) return;
+    if (project.appCrate?.customBuild || project.crates.some((crate) => crate.customBuild)) return;
     if (platform === 'windows')
       return windowsPackageKey(
         app,
@@ -479,7 +484,7 @@ async function pack(value, target, options, signal) {
     const fresh = backendContract(inspectTauriBackend(current));
     if (
       backendHash(contract) !== backendHash(fresh) ||
-      verifyFrontend(frontend, current, 'tauri', fresh).buildId !== release.buildId
+      verifyFrontend(frontend, current, 'native', fresh).buildId !== release.buildId
     )
       throw new Error('Frontend or backend changed during Tauri packaging');
     const after = cacheKey();
@@ -487,6 +492,7 @@ async function pack(value, target, options, signal) {
     const metadata = {
       schema: 'urivf.tauri-package/v2',
       ...route,
+      target: platform,
       os: platform,
       architecture,
       rustTarget: rust,
@@ -537,7 +543,7 @@ async function run(value, target, options, signal) {
   const directory = outputPath(app, target, options.apkOnly);
   if (!fs.existsSync(directory))
     throw new Error(
-      `Run urivf build --target tauri --platform ${platform} --architecture ${architecture}${options.apkOnly ? ' --apk-only' : ''} first`,
+      `Run urivf build --target ${platform} --architecture ${architecture}${options.apkOnly ? ' --apk-only' : ''} first`,
     );
   ownedDirectory(directory);
   const result = readJson(localFile(directory, 'package.json'));
@@ -546,7 +552,7 @@ async function run(value, target, options, signal) {
     result.os !== platform ||
     result.architecture !== architecture ||
     result.appId !== name ||
-    result.identifier !== config.targets.tauri.identifier
+    result.identifier !== config.targets.native.identifier
   )
     throw new Error('The published Tauri package differs from the requested app or platform');
   function artifact(format) {
@@ -576,6 +582,7 @@ async function run(value, target, options, signal) {
     if (done.error) throw new Error(done.error);
     return {
       ...route,
+      target: platform,
       os: platform,
       architecture,
       executable: file,
@@ -642,6 +649,7 @@ async function run(value, target, options, signal) {
   }
   return {
     ...route,
+    target: platform,
     os: platform,
     architecture,
     ...(installedSha256 ? { installedSha256 } : {}),
@@ -689,7 +697,7 @@ async function dev(value, target, options, signal) {
       port,
       host: advertisedHost ? '0.0.0.0' : '127.0.0.1',
       advertisedHost,
-      target: 'tauri',
+      target: 'native',
       backend: project,
       os: platform,
       // The mobile asset protocol already adds these headers when it proxies Vite.
@@ -848,6 +856,7 @@ async function dev(value, target, options, signal) {
     return {
       ...session.event,
       ...route,
+      target: platform,
       os: platform,
       architecture,
       ...(device ? { device } : {}),
@@ -866,12 +875,12 @@ export async function tauriOperation(operation, options, signal) {
   const app = fs.realpathSync(options.app);
   if (operation === 'doctor') return doctor({ ...options, app });
   const value = readApp(app);
-  if (!value.config.targets.tauri) throw new Error('Declare targets.tauri in package.json');
+  if (!value.config.targets.native) throw new Error('Declare targets.native in package.json');
   if (options.frontendOnly)
     return withPublicationLock(app, () =>
       publishFrontend(
         value,
-        'tauri',
+        'native',
         inspectTauriBackend(value),
         tauriFrontend(app),
         inspectTauriBackend,
@@ -895,7 +904,7 @@ export async function tauriOperation(operation, options, signal) {
       if (operation === 'build') {
         await publishFrontend(
           value,
-          'tauri',
+          'native',
           inspectTauriBackend(value),
           tauriFrontend(app),
           inspectTauriBackend,

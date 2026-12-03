@@ -27,9 +27,9 @@ const apps = {
 const targetKinds = { android: ['device', 'emulator'], ios: ['device', 'simulator'] };
 const appleTeamId = /^[A-Z0-9]{10}$/i;
 const cliOptions = {
-  platform: { type: 'string' },
+  target: { type: 'string' },
   app: { type: 'string' },
-  target: { type: 'string', default: 'auto' },
+  destination: { type: 'string', default: 'auto' },
   device: { type: 'string' },
   'development-team': { type: 'string' },
   architecture: { type: 'string' },
@@ -41,10 +41,10 @@ const cliOptions = {
   help: { type: 'boolean', short: 'h' },
 };
 
-const usage = `Usage: npm run deploy -- [--platform ${platforms.join('|')}] [--app ${Object.keys(apps).join('|')}]
+const usage = `Usage: npm run deploy -- [--target ${platforms.join('|')}] [--app ${Object.keys(apps).join('|')}]
        node helpers/deploy-helper/deploy.mjs [options]
 
-  --target auto|device|emulator|simulator  Filter Android or iOS destinations
+  --destination auto|device|emulator|simulator  Filter Android or iOS destinations
   --device <id>                          ADB serial, iOS device ID, or simulator UDID
   --development-team <id>                Apple Team ID for physical iOS deployment
   --architecture <arch>                  Tauri architecture (Android matches the device ABI)
@@ -92,14 +92,14 @@ async function select(items, title, flag, signal, label = String) {
 
 function validateOptions(platform, options) {
   const kinds = targetKinds[platform] ?? [];
-  if (!['auto', ...kinds].includes(options.target))
+  if (!['auto', ...kinds].includes(options.destination))
     throw new Error(
-      `Choose --target ${['auto', ...kinds].join('|')} for ${platform ?? 'the platform'}`,
+      `Choose --destination ${['auto', ...kinds].join('|')} for ${platform ?? 'the platform'}`,
     );
   if (options.device !== undefined && (!mobile(platform) || !options.device.trim()))
     throw new Error('--device requires a mobile platform and a device ID');
   if (options['development-team'] !== undefined) {
-    if (platform !== 'ios' || options.target === 'simulator')
+    if (platform !== 'ios' || options.destination === 'simulator')
       throw new Error('--development-team requires a physical iOS device');
     if (!appleTeamId.test(options['development-team']))
       throw new Error('--development-team requires a 10-character Apple Team ID');
@@ -110,7 +110,7 @@ function validateOptions(platform, options) {
   )
     throw new Error('--architecture requires a Tauri platform and an architecture');
   if (platform !== 'web' && (options.port !== undefined || options.base !== undefined))
-    throw new Error('--port and --base require --platform web');
+    throw new Error('--port and --base require --target web');
   if (options.port !== undefined && (!/^\d+$/.test(options.port) || Number(options.port) > 65535))
     throw new Error('--port requires an integer from 0 to 65535');
   if (options.base !== undefined && !/^\/(?:[\w-]+\/)*$/.test(options.base))
@@ -147,17 +147,21 @@ async function deploy(platform, app, device, options, signal) {
   }
   const web = platform === 'web';
   const nativeTarget = web ? undefined : platformTarget(platform, architecture);
-  const target = web ? 'web' : 'tauri';
   const nativeArgs = nativeTarget
     ? [
-        '--platform',
-        platform,
         '--architecture',
         nativeTarget.architecture,
         ...(platform === 'android' ? ['--apk-only'] : []),
       ]
     : [];
-  const buildArgs = ['Urivf/eng/build-sample.mjs', target, '--app', app, ...nativeArgs];
+  const buildArgs = [
+    'Urivf/eng/build-sample.mjs',
+    '--target',
+    platform,
+    '--app',
+    app,
+    ...nativeArgs,
+  ];
   const output = web
     ? `${app}/.urivf/web`
     : `${app}/.urivf/tauri/${platform}-${nativeTarget.architecture}${platform === 'android' ? '-debug' : ''}`;
@@ -168,7 +172,7 @@ async function deploy(platform, app, device, options, signal) {
     '--app',
     app,
     '--target',
-    target,
+    platform,
     ...nativeArgs,
   ];
   if (web)
@@ -265,19 +269,19 @@ async function main(signal) {
   if (options.list && options['dry-run']) throw new Error('Choose either --list or --dry-run');
   const names = Object.keys(apps);
   const platform =
-    optionName(options.platform, platforms, '--platform') ??
-    (options.list ? undefined : await select(platforms, 'Platforms', '--platform', signal));
+    optionName(options.target, platforms, '--target') ??
+    (options.list ? undefined : await select(platforms, 'Platforms', '--target', signal));
   const app =
     optionName(options.app, names, '--app') ??
     (options.list ? undefined : await select(names, 'Apps', '--app', signal));
-  options.target = options.target.toLowerCase();
+  options.destination = options.destination.toLowerCase();
   validateOptions(platform, options);
-  if (options['development-team']) options.target = 'device';
+  if (options['development-team']) options.destination = 'device';
   const devices =
     platform === 'android'
-      ? androidTargets(options.target)
+      ? androidTargets(options.destination)
       : platform === 'ios'
-        ? iosTargets(options.target)
+        ? iosTargets(options.destination)
         : [];
   const candidates =
     options.device === undefined
@@ -303,7 +307,7 @@ async function main(signal) {
     const available = candidates.filter(({ available }) => available);
     if (options.device && available.length !== 1)
       throw new Error(
-        `Device ${options.device} is unavailable for ${options.target}. Check --list.`,
+        `Device ${options.device} is unavailable for ${options.destination}. Check --list.`,
       );
     device = await select(available, 'Destinations', '--device', signal, deviceLabel);
   }

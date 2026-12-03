@@ -7,7 +7,7 @@ import { installSample } from './install-sample.mjs';
 import { buildStage } from '../sdk/tooling/cli/src/build-cache.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const [target, ...args] = process.argv.slice(2);
+const args = process.argv.slice(2);
 const option = args.indexOf('--app');
 if (option !== -1 && (!args[option + 1] || args[option + 1].startsWith('--')))
   throw new Error('--app requires a sample path');
@@ -34,11 +34,9 @@ await withSignals(async (signal) => {
       'build',
       '--app',
       '.',
-      '--target',
-      target,
       ...args,
     ],
     { cwd: app, signal },
   );
-  buildStage('sample-build', started, { target });
+  buildStage('sample-build', started, { target: args[args.indexOf('--target') + 1] });
 });

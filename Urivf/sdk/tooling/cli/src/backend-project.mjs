@@ -5,6 +5,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { createHash } from 'node:crypto';
 import { parse } from 'smol-toml';
+import { readFeatures } from '@urivf/tooling-contracts/feature-packages';
 import {
   backendCrates,
   backendFiles,
@@ -53,7 +54,10 @@ function readAppCrate(value) {
   const { app, config } = value;
   const manifest = config.backend?.manifest ?? './backend/Cargo.toml';
   if (!config.backend && !fs.existsSync(path.join(app, manifest))) return;
-  const file = localFile(app, manifest.slice(2));
+  return inspectCrate(app, localFile(app, manifest.slice(2)));
+}
+
+function inspectCrate(app, file) {
   const content = declaration(file);
   const pkg = content.package;
   if (
@@ -61,7 +65,7 @@ function readAppCrate(value) {
     !/^[A-Za-z][\w-]*$/.test(pkg.name) ||
     typeof pkg.version !== 'string'
   )
-    throw new Error('App backend Cargo.toml requires a package name and version');
+    throw new Error(file + ' requires a package name and version');
   const directory = path.dirname(file);
   const folders = new Set();
   const files = new Set();
@@ -144,16 +148,29 @@ export function inspectBackend(value, target, { requireLock = true } = {}) {
   const adapter = supply[backendPackages[target]];
   const core = supply['backend-rust'];
   const appCrate = readAppCrate(value);
+  const crates = readFeatures(value, target)
+    .filter((feature) => feature.crate)
+    .map((feature, index) => {
+      const { kind, directory } = feature.crate;
+      const crate = inspectCrate(value.app, path.join(directory, 'Cargo.toml'));
+      return {
+        ...crate,
+        feature: feature.name,
+        kind,
+        alias: kind === 'registry' ? 'urivf_feature_' + index : crate.name,
+      };
+    });
   const kind = target === 'web' ? 'wasm' : 'native';
   const packages = { core: core.id, adapter: adapter.id };
   const watch = [
     ...(appCrate?.watch ?? []),
+    ...crates.flatMap((crate) => crate.watch),
     path.join(value.app, 'backend'),
     path.resolve(value.app, value.config.backend?.manifest ?? './backend/Cargo.toml'),
     path.join(value.app, 'package.json'),
     rustSupplyPath(value.app),
   ];
-  if (target === 'web' && !appCrate) {
+  if (target === 'web' && !appCrate && !crates.length) {
     return {
       supply,
       packages,
@@ -169,20 +186,27 @@ export function inspectBackend(value, target, { requireLock = true } = {}) {
       'Missing backend/locks/' +
         target +
         '/Cargo.lock. Run urivf prepare --target ' +
-        target +
+        (target === 'web' ? 'web' : '<os>') +
         ' first',
     );
   return {
     supply,
     packages,
     appCrate,
+    crates,
     lock,
     cargoLock: hasLock ? sha256(localFile(value.app, unix(path.relative(value.app, lock)))) : null,
     identity: {
       kind,
       protocolVersion: backendProtocol,
       backendVersion: appCrate?.version ?? core.data.version,
-      sourceId: backendHash([appCrate?.manifest, appCrate?.inputs, core.id, backendProtocol]),
+      sourceId: backendHash([
+        appCrate?.manifest,
+        appCrate?.inputs,
+        core.id,
+        backendProtocol,
+        ...crates.map((crate) => [crate.feature, crate.kind, crate.manifest, crate.inputs]),
+      ]),
     },
     watch,
   };
@@ -244,10 +268,32 @@ export async function useCargoLock(
   return lock;
 }
 
+export function featureDependencies(host, crates) {
+  return crates
+    .map((crate) => crate.alias + ' = ' + cargoDependency(host, crate.directory, crate.name) + '\n')
+    .join('');
+}
+
+export function registryPatch(app, host, crates) {
+  return crates.some((crate) => crate.kind === 'registry')
+    ? '\n[patch.crates-io]\nurivf-backend-core = ' +
+        cargoDependency(host, cratePath(app, 'backend-rust')) +
+        '\n'
+    : '';
+}
+
+export function registrationBody({ appCrate, crates }) {
+  const registries = crates
+    .filter((crate) => crate.kind === 'registry')
+    .map((crate) => crate.alias);
+  if (appCrate) registries.unshift('app_backend');
+  return registries.map((alias) => alias + '::register(_registry);').join(' ');
+}
+
 function wasmHost(value, project) {
   const { app } = value;
   const host = ensureDirectory(path.join(app, '.urivf', 'wasm', 'host'));
-  const { appCrate, identity } = project;
+  const { appCrate, crates, identity } = project;
   sourceFile(
     host,
     'Cargo.toml',
@@ -263,11 +309,10 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-app_backend = ${cargoDependency(host, appCrate.directory, appCrate.name)}
-urivf-backend-core = ${cargoDependency(host, cratePath(app, 'backend-rust'))}
+${appCrate ? 'app_backend = ' + cargoDependency(host, appCrate.directory, appCrate.name) + '\n' : ''}${featureDependencies(host, crates)}urivf-backend-core = ${cargoDependency(host, cratePath(app, 'backend-rust'))}
 urivf-backend-wasm = ${cargoDependency(host, cratePath(app, 'backend-wasm'))}
 wasm-bindgen = "=${bindgenVersion}"
-
+${registryPatch(app, host, crates)}
 [profile.release]
 opt-level = "s"
 lto = true
@@ -277,7 +322,11 @@ strip = true
   sourceFile(
     host,
     'src/lib.rs',
-    `use urivf_backend_core::{BackendKind, Identity};
+    `use urivf_backend_core::{BackendKind, Identity, Registry};
+
+fn register(_registry: &mut Registry) {
+    ${registrationBody(project)}
+}
 
 urivf_backend_wasm::export_backend!(
     Identity {
@@ -285,7 +334,7 @@ urivf_backend_wasm::export_backend!(
         source_id: ${JSON.stringify(identity.sourceId)},
         kind: BackendKind::Wasm,
     },
-    app_backend::register
+    register
 );
 `,
   );
@@ -301,7 +350,7 @@ export function inspectWasmTools(app) {
 }
 
 export async function prepareWasm(value, project, update, signal) {
-  if (!project.appCrate) return;
+  if (!project.lock) return;
   inspectWasmTools(value.app);
   await useCargoLock(project, wasmHost(value, project), value.app, signal, {
     prepare: true,
@@ -353,7 +402,7 @@ export async function compileWasm(value, project, signal) {
     );
   let files;
   let toolchain = project.toolchain;
-  if (project.appCrate) {
+  if (project.lock) {
     const host = wasmHost(value, project);
     const tools = inspectWasmTools(app);
     const parent = path.dirname(host);
@@ -462,9 +511,7 @@ export function backendBuildMessage(error, target) {
     .slice(-14)
     .join('\n');
   const help = /lock(?:file| file|\.lock)/i.test(error.message + '\n' + output)
-    ? '. Refresh the Cargo.lock with urivf prepare --app . --target ' +
-      (target === 'web' ? 'web' : 'tauri --platform ' + target) +
-      ' --update-lock.'
+    ? '. Refresh the Cargo.lock with urivf prepare --app . --target ' + target + ' --update-lock.'
     : '';
   return error.message + help + (detail ? '\n' + detail : '');
 }

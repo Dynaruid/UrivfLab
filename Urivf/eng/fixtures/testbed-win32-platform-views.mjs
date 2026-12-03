@@ -13,7 +13,7 @@ import {
 export async function checkWin32PlatformViews(page, pid) {
   const manifest = JSON.parse(
     readFileSync(
-      new URL('../../sdk/tooling/cli/templates/tauri/skia-foreground/supply.json', import.meta.url),
+      new URL('../../../packages/skia-foreground/urivf/supply.json', import.meta.url),
       'utf8',
     ),
   );

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
 import path from 'node:path';
+import { readFeatures } from '@urivf/tooling-contracts/feature-packages';
 import { isBuiltin } from 'node:module';
 import { createHash } from 'node:crypto';
 import { mergeConfig } from 'vite';
@@ -44,7 +45,9 @@ export function defineAppConfig(directory, overrides = {}) {
           'react-dom',
           'react-dom/client',
         ],
-        exclude: packages.filter((name) => name.startsWith('@urivf/')),
+        exclude: packages.filter(
+          (name) => name.startsWith('@urivf/') || value.config.packages?.includes(name),
+        ),
       },
       build: {
         assetsDir: 'chunks',
@@ -174,7 +177,7 @@ export function frontendSession(initial, target, backend, { dev = false, onClose
         },
       })
     : undefined;
-  if (dev && target === 'tauri')
+  if (dev && target === 'native')
     updates.backend({
       state: 'pending',
       sourceId: backend.identity.sourceId,
@@ -190,9 +193,18 @@ export function frontendSession(initial, target, backend, { dev = false, onClose
       pwa: pwa(),
       assets: deployment.metadata.assets,
     });
+    const adapters = readFeatures(value, target).filter((feature) => feature.adapter);
+    const plugins = adapters.map(
+      ({ adapter }, i) =>
+        'import feature' + i + ' from ' + JSON.stringify(adapter.replaceAll('\\', '/')) + ';',
+    );
+    plugins.push(
+      'export const featurePlugins = [' + adapters.map((_, i) => 'feature' + i).join(',') + '];',
+    );
     const expected = JSON.stringify(backend.identity);
-    if (target === 'tauri')
+    if (target === 'native')
       return [
+        ...plugins,
         'import { openTauriBackend } from "@urivf/sdk/backends/tauri";',
         'export const frontend = ' + frontend + ';',
         'export const openBackend = (root, signal) => openTauriBackend(root, ' +
@@ -207,6 +219,7 @@ export function frontendSession(initial, target, backend, { dev = false, onClose
       .update(backend.files.get('runtime/backend/backend_bg.wasm'))
       .digest('hex');
     return [
+      ...plugins,
       'import { openWasmBackend } from "@urivf/sdk/backends/web-wasm";',
       'export const frontend = ' + frontend + ';',
       'export const openBackend = (root, signal) => openWasmBackend(root, ' +
@@ -299,7 +312,7 @@ export function frontendSession(initial, target, backend, { dev = false, onClose
     updateBackend(next, notify = true) {
       backend = next;
       invalidate();
-      if (target === 'tauri')
+      if (target === 'native')
         updates?.backend({
           state: 'pending',
           sourceId: next.identity.sourceId,

@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { t as readTar } from 'tar';
 import { capture } from './commands.mjs';
 import { sha256 } from '@urivf/tooling-contracts/node-files';
 import { defineConfig } from '@urivf/sdk/runtime/config';
+import { featureNames, foregroundName } from '@urivf/tooling-contracts/feature-packages';
 import { rustPackages, supplyRust } from './rust-supply.mjs';
 import { ensureDirectory } from './publication.mjs';
 import { buildStage } from './build-cache.mjs';
@@ -61,14 +63,20 @@ function pruneSupplyArchives(supply, runner, manifest) {
     if (!current.has(file)) fs.unlinkSync(file);
   }
 }
+function matchingArchives(files, prefix) {
+  return files.filter(
+    (file) =>
+      file.startsWith(prefix) &&
+      /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?\.tgz$/.test(file.slice(prefix.length)),
+  );
+}
 function references(directory, required = Object.keys(names), fallback = {}) {
   directory = fs.realpathSync(directory);
-  const references = Object.fromEntries(
+  const archives = fs.readdirSync(directory);
+  return Object.fromEntries(
     Object.entries({ ...names, ...rustArchives }).flatMap(([name, prefix]) => {
       if (rustNames.includes(name) && !required.includes(name)) return [];
-      const files = fs
-        .readdirSync(directory)
-        .filter((file) => file.startsWith(prefix) && file.endsWith('.tgz'));
+      const files = matchingArchives(archives, prefix);
       if (files.length > 1 || (!files.length && required.includes(name) && !fallback[name]))
         throw new Error(`Supply directory requires one ${prefix} archive`);
       return files.length
@@ -78,18 +86,31 @@ function references(directory, required = Object.keys(names), fallback = {}) {
           : [];
     }),
   );
-  for (const name of ['material', 'cupertino', 'localizations']) {
-    const archives = fs
-      .readdirSync(directory)
-      .filter((file) => file.startsWith('urivf-' + name + '-') && file.endsWith('.tgz'));
-    if (archives.length > 1) throw new Error('Ambiguous optional package archives: ' + name);
-    if (archives.length === 1) references[name] = 'file:' + path.join(directory, archives[0]);
-    else if (fallback[name]) references[name] = fallback[name];
-  }
-  return references;
 }
 export function packageReferences(directory) {
-  return references(directory);
+  const result = references(directory);
+  const files = fs.readdirSync(directory);
+  for (const name of ['material', 'cupertino', 'localizations']) {
+    const archives = matchingArchives(files, 'urivf-' + name + '-');
+    if (archives.length > 1) throw new Error('Ambiguous optional package archives: ' + name);
+    if (archives.length === 1) result[name] = 'file:' + path.resolve(directory, archives[0]);
+  }
+  return result;
+}
+function archiveManifest(archive, name) {
+  const chunks = [];
+  readTar({
+    file: archive,
+    sync: true,
+    strict: true,
+    filter: (file) => file === 'package/package.json',
+    onReadEntry(entry) {
+      entry.on('data', (chunk) => chunks.push(chunk));
+    },
+  });
+  const manifest = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (manifest.name !== name) throw new Error('Unexpected package name in ' + archive);
+  return manifest;
 }
 /** Copy explicitly supplied archives into the consuming app before installation. */
 export function supplyRunner({ app, packages, reuseCurrent = false }) {
@@ -107,13 +128,7 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
   const selectedRust = rustPackages(config.targets);
   const supply = ensureDirectory(path.join(app, '.urivf', 'supply'));
   if (reuseCurrent) {
-    for (const name of [
-      ...Object.keys(names),
-      ...selectedRust,
-      'material',
-      'cupertino',
-      'localizations',
-    ]) {
+    for (const name of [...Object.keys(names), ...selectedRust]) {
       const packageName = '@urivf/' + (name === 'web' ? 'skia-web' : name),
         reference = manifest.dependencies?.[packageName] ?? manifest.devDependencies?.[packageName];
       if (!reference?.startsWith('file:')) continue;
@@ -139,19 +154,59 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
     '@urivf/tooling-contracts': refs['tooling-contracts'],
     ...Object.fromEntries(selectedRust.map((name) => ['@urivf/' + name, refs[name]])),
   };
-  // Optional design packages are supplied only when this app declares them.
-  for (const name of ['material', 'cupertino', 'localizations'])
-    if (manifest.dependencies?.['@urivf/' + name]) {
-      if (!refs[name]) throw new Error('Selected design package requires one archive: ' + name);
-      inputs['@urivf/' + name] = refs[name];
-    }
+  const declared = { ...manifest.devDependencies, ...manifest.dependencies };
+  const required = new Set(featureNames(config));
+  const pending = new Set([
+    ...required,
+    ...Object.keys(declared).filter(
+      (name) =>
+        (name.startsWith('@urivf/') || declared[name]?.startsWith('file:.urivf/supply/')) &&
+        name !== foregroundName &&
+        !rustNames.includes(name.slice('@urivf/'.length)),
+    ),
+  ]);
+  const archives = fs.readdirSync(packages);
+  for (const name of pending) {
+    if (Object.hasOwn(inputs, name)) continue;
+    const prefix = name.replace(/^@/, '').replace('/', '-') + '-';
+    const matches = matchingArchives(archives, prefix);
+    const existing = declared[name];
+    if (matches.length > 1) throw new Error('Ambiguous feature package archives: ' + name);
+    if (matches.length) inputs[name] = 'file:' + path.resolve(packages, matches[0]);
+    else if (existing?.startsWith('file:.urivf/supply/')) {
+      const archive = path.resolve(app, existing.slice(5));
+      if (
+        path.dirname(archive) !== supply ||
+        !fs.lstatSync(archive, { throwIfNoEntry: false })?.isFile() ||
+        fs.realpathSync(archive) !== archive ||
+        !archive.endsWith('-' + sha256(archive) + '.tgz')
+      )
+        throw new Error('Missing or changed feature archive: ' + name);
+      inputs[name] = 'file:' + archive;
+    } else if (!existing && required.has(name))
+      throw new Error('Declare or supply feature package ' + name);
+    if (!inputs[name]) continue;
+    const metadata = archiveManifest(inputs[name].slice(5), name);
+    // Resolve local feature dependencies using npm metadata, including unpublished TS libraries.
+    // npm resolves dependencies for which this supply has no archive.
+    for (const dependency of Object.keys({
+      ...metadata.peerDependencies,
+      ...metadata.dependencies,
+    }))
+      if (
+        !metadata.peerDependenciesMeta?.[dependency]?.optional ||
+        metadata.dependencies?.[dependency]
+      )
+        pending.add(dependency);
+  }
   const removed = [];
   for (const section of ['dependencies', 'devDependencies', 'optionalDependencies']) {
     for (const name of Object.keys(manifest[section] ?? {})) {
       if (
         !retired.test(name) &&
+        !(name === foregroundName && !inputs[name] && !config.packages?.includes(name)) &&
         !(rustNames.some((rust) => name === '@urivf/' + rust) && !inputs[name]) &&
-        !((name === '@tauri-apps/cli' || name === '@tauri-apps/api') && !config.targets.tauri)
+        !((name === '@tauri-apps/cli' || name === '@tauri-apps/api') && !config.targets.native)
       )
         continue;
       delete manifest[section][name];
@@ -160,7 +215,7 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
   }
   manifest.dependencies = { ...manifest.dependencies, react: '19.2.0', 'react-dom': '19.2.0' };
   manifest.devDependencies = { ...manifest.devDependencies, vite: '8.3.8' };
-  if (config.targets.tauri) {
+  if (config.targets.native) {
     manifest.dependencies['@tauri-apps/api'] = '2.12.5';
     manifest.devDependencies['@tauri-apps/cli'] = '2.12.6';
   }

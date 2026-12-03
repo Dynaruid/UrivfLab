@@ -35,12 +35,12 @@ npm.cmd run run:web -- --base /demo/
 웹은 `.urivf/web/`에 게시합니다. `targets.web.pwa` 설정에 따라 설치와 오프라인 실행을 지원합니다.
 
 ```powershell
-npm.cmd run prepare:tauri -- --platform windows
-npm.cmd run build:tauri -- --platform windows
-npm.cmd run run:tauri -- --platform windows
+npm.cmd run prepare:app -- --target windows
+npm.cmd run build -- --target windows
+npm.cmd run run -- --target windows
 ```
 
-`dev:tauri`는 Vite에 연결된 WebView를 엽니다. `build:tauri`는 Tauri용 프런트엔드와 네이티브 호스트를 생성합니다. 다른 OS에서 해당 도구를 준비해 플랫폼을 지정합니다. 앱 소스와 설정은 `src/`, `backend/`, 자산과 `platform/`에 둡니다. [CLI 명령](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
+`dev`는 Vite에 연결된 WebView를 엽니다. `build`는 Tauri용 프런트엔드와 네이티브 호스트를 생성합니다. 다른 OS에서 해당 도구를 준비해 플랫폼을 지정합니다. 앱 소스와 설정은 `src/`, `backend/`, 자산과 `platform/`에 둡니다. [CLI 명령](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
 
 ## Android에서 실행
 
@@ -53,11 +53,11 @@ $env:NDK_HOME = Join-Path $env:ANDROID_HOME 'ndk\30.0.14904198'
 $env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
 adb devices -l
 rustup target add x86_64-linux-android
-npm.cmd run prepare:tauri -- --platform android --architecture x64
-npm.cmd run build:tauri -- --platform android --architecture x64
-npm.cmd run run:tauri -- --platform android --device emulator-5554
+npm.cmd run prepare:app -- --target android --architecture x64
+npm.cmd run build -- --target android --architecture x64
+npm.cmd run run -- --target android --device emulator-5554
 ```
 
 ARM64 휴대폰은 `rustup target add aarch64-linux-android`를 실행한 뒤 `x64`를 `arm64`로 바꿉니다. `adb devices -l`에 표시된 휴대폰 시리얼을 전달합니다. USB 디버깅 요청은 휴대폰에서 승인합니다. Wi-Fi 연결은 Android Studio에서 페어링할 수 있습니다. [Android 무선 디버깅](https://developer.android.com/studio/run/device?hl=ko#wireless)
 
-`run:tauri`는 게시된 디버그 APK를 설치하고 시작합니다. CPU별 산출물 디렉터리에 APK, AAB와 서명 상태가 기록됩니다.
+`run`는 게시된 디버그 APK를 설치하고 시작합니다. CPU별 산출물 디렉터리에 APK, AAB와 서명 상태가 기록됩니다.

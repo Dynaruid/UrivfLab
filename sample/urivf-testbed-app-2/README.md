@@ -33,9 +33,9 @@ npm.cmd run run:web -- --base /demo/
 The browser release is published under `.urivf/web/` with installation and offline support configured by `targets.web.pwa`.
 
 ```powershell
-npm.cmd run prepare:tauri -- --platform windows
-npm.cmd run build:tauri -- --platform windows
-npm.cmd run run:tauri -- --platform windows
+npm.cmd run prepare:app -- --target windows
+npm.cmd run build -- --target windows
+npm.cmd run run -- --target windows
 ```
 
-`dev:tauri` runs the app in a WebView connected to Vite. `build:tauri` creates its own frontend and generates the native host. Use the corresponding OS and toolchain for other platforms. The app owns `src/`, `backend/`, assets and `platform/`. [CLI commands](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
+`dev` runs the app in a WebView connected to Vite. `build` creates its own frontend and generates the native host. Use the corresponding OS and toolchain for other platforms. The app owns `src/`, `backend/`, assets and `platform/`. [CLI commands](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)

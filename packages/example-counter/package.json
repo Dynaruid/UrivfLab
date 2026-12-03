@@ -1,0 +1,35 @@
+{
+  "name": "@urivf/example-counter",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "BSD-3-Clause",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "peerDependencies": {
+    "@urivf/sdk": "0.21.0",
+    "@urivf/core": "0.17.0"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "adapter.js",
+    "urivf/Cargo.toml",
+    "urivf/src",
+    "LICENSE.md"
+  ],
+  "urivf": {
+    "schema": "urivf.package/v1",
+    "shared": {
+      "adapter": "./adapter.js",
+      "crate": {
+        "manifest": "./urivf/Cargo.toml",
+        "kind": "registry"
+      }
+    }
+  }
+}

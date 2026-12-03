@@ -19,7 +19,7 @@ interface BrowserResult {
 }
 export interface FrontendPreparation {
   readonly schema: 'urivf.prepare/v4';
-  readonly target: 'web' | 'tauri';
+  readonly target: 'web' | 'native';
   readonly app: string;
   readonly runner: string;
   readonly cohort: ProviderCohort;
@@ -28,11 +28,11 @@ export type WebPreparation = FrontendPreparation &
   BrowserResult & { readonly backend: BackendIdentity };
 interface WebDevEvent {
   readonly event: 'urivf.dev.ready';
-  readonly format: 'web' | 'pwa' | 'tauri';
+  readonly format: 'web' | 'pwa' | 'native';
   readonly provider: 'web';
   readonly host: 'browser' | 'tauri';
   readonly os: string;
-  readonly target: 'web' | 'tauri';
+  readonly target: 'web' | 'native';
   readonly app: string;
   readonly runner: string;
   readonly session: string;
@@ -45,7 +45,7 @@ export function doctorWeb(options: Pick<WebRunnerOptions, 'app'>): BrowserResult
     | { ready: true; exitCode: 0; runner: string; cohort: ProviderCohort; backend: BackendIdentity }
     | { ready: false; exitCode: 1; error: string }
   );
-export function prepareFrontend(app: string, target: 'web' | 'tauri'): FrontendPreparation;
+export function prepareFrontend(app: string, target: 'web' | 'native'): FrontendPreparation;
 export function prepareWeb(
   options: Pick<WebRunnerOptions, 'app' | 'updateLock'>,
   signal: AbortSignal,
@@ -67,7 +67,7 @@ export function buildWebApplication(
 export function openVite(
   options: WebRunnerOptions & {
     advertisedHost?: string;
-    target?: 'web' | 'tauri';
+    target?: 'web' | 'native';
     os?: string;
     backend: { identity: BackendIdentity; files?: ReadonlyMap<string, Uint8Array> };
   },

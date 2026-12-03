@@ -8,6 +8,7 @@ import { defineAssetManifest, defineConfig } from '@urivf/sdk/runtime/config';
 import { createProviderRegistry } from '@urivf/sdk/runtime/providers';
 import { resolveAppAssetManifest, verifyAppAssets } from '@urivf/tooling-contracts/app-assets';
 import { assertInstalledSupply } from '@urivf/tooling-contracts/installed-supply';
+import { featureNames } from '@urivf/tooling-contracts/feature-packages';
 import { readWebRuntime } from '@urivf/tooling-contracts/web-runtime';
 import { fileTree, localFile } from '@urivf/tooling-contracts/node-files';
 import { generateAppLocalizations } from './localizations.mjs';
@@ -49,7 +50,7 @@ export function inspectRunner(app) {
   const packages = { ...declarations.dependencies, ...declarations.devDependencies };
   const nodeModules = path.join(runner, 'node_modules');
   const roots = {};
-  for (const name of [
+  for (const name of new Set([
     'react',
     'react-dom',
     'vite',
@@ -58,11 +59,17 @@ export function inspectRunner(app) {
     '@urivf/sdk',
     '@urivf/skia-web',
     '@urivf/tooling-contracts',
-    ...(value.config.targets.tauri ? ['@tauri-apps/api'] : []),
-    ...['@urivf/material', '@urivf/cupertino', '@urivf/localizations'].filter(
-      (name) => packages[name],
-    ),
-  ]) {
+    ...(value.config.targets.native ? ['@tauri-apps/api'] : []),
+    ...featureNames(value.config),
+    ...Object.keys(packages).filter((name) => {
+      if (!name.startsWith('@urivf/')) return false;
+      const file = path.join(nodeModules, name, 'package.json');
+      return (
+        name === '@urivf/localizations' ||
+        (fs.existsSync(file) && readJson(file).urivf?.schema === 'urivf.package/v1')
+      );
+    }),
+  ])) {
     const own = path.join(nodeModules, name);
     const manifest = path.join(own, 'package.json');
     if (!fs.existsSync(manifest) || readJson(manifest).name !== name)
@@ -183,8 +190,8 @@ export function appFiles(value, prepare, target) {
     assets.push({ ...storeAsset(asset), ...(notice ? { notice: storeAsset(notice) } : {}) });
   }
   if (
-    target === 'tauri' &&
-    config.targets.tauri?.windows?.some((window) =>
+    target === 'native' &&
+    config.targets.native?.windows?.some((window) =>
       window.windowsPlatformViews?.includes('urivf.win32.webview'),
     )
   ) {
@@ -237,10 +244,11 @@ export function prepareRunnerFiles(value, target) {
     name: string;
     displayName: string;
     appVersion: string;
-    target: 'web' | 'tauri';
+    target: 'web' | 'native';
     pwa: boolean;
     assets: readonly import('@urivf/sdk/runtime/config').ResolvedAppAsset[];
   };
+  export const featurePlugins: readonly import('@urivf/sdk/platform-plugin').AppPlugin[];
   export function openBackend(root: URL, signal: AbortSignal):
     Promise<import('@urivf/sdk/backends/backend-contract').BackendConnection>;
 }

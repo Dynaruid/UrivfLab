@@ -17,7 +17,7 @@ npm.cmd install
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.128 --locked
 npm.cmd run build:web -- --app sample/urivf-demo-app
-npm.cmd run build:tauri -- --app sample/urivf-demo-app --platform windows
+npm.cmd run build -- --app sample/urivf-demo-app --target windows
 ```
 
 앱 디렉터리에서 필요한 개발 또는 실행 명령을 사용합니다.
@@ -25,9 +25,9 @@ npm.cmd run build:tauri -- --app sample/urivf-demo-app --platform windows
 ```powershell
 Set-Location sample/urivf-demo-app
 npm.cmd run dev:web
-npm.cmd run dev:tauri -- --platform windows
+npm.cmd run dev -- --target windows
 npm.cmd run run:web -- --base /demo/
-npm.cmd run run:tauri -- --platform windows
+npm.cmd run run -- --target windows
 ```
 
 앱 TypeScript 위젯의 호환되는 `build()` 수정은 웹과 Tauri에서 현재 화면에 적용됩니다. CLI에서 문서나 호스트의 재시작 사유와 빌드 단계별 산출물 재사용 여부를 확인할 수 있습니다. [Urivf CLI 개발 안내](Urivf/sdk/tooling/cli/README.ko.md#앱-개발)
@@ -38,7 +38,15 @@ npm.cmd run run:tauri -- --platform windows
 
 ### Android에서 Demo 실행
 
-Android 도구를 준비한 뒤 x86_64 에뮬레이터에는 `--architecture x64`, ARM64 휴대폰에는 `arm64`를 사용합니다. `run:tauri`에 ADB 시리얼을 전달합니다. [Demo Android 준비 및 연결](sample/urivf-demo-app/README.ko.md#android에서-실행)
+Android 도구를 준비한 뒤 x86_64 에뮬레이터에는 `--architecture x64`, ARM64 휴대폰에는 `arm64`를 사용합니다. `run`에 ADB 시리얼을 전달합니다. [Demo Android 준비 및 연결](sample/urivf-demo-app/README.ko.md#android에서-실행)
+
+## 패키지 만들기
+
+```powershell
+npx.cmd --no-install urivf create-package packages/greetings --name @demo/greetings
+```
+
+새 패키지의 `src/index.ts`는 TypeScript API를 제공하고, `urivf/src/lib.rs`는 Web과 네이티브가 공유하는 Rust 명령을 구현합니다. 독립적으로 배포하려면 생성된 README의 `npm pack` 절차를 따릅니다. 저장소의 SDK 공급에 포함하려면 루트 `package.json`의 `workspaces`에 디렉터리를 추가하고 `npm install`을 실행합니다. 앱에서는 `urivf.packages`에 패키지 이름을 등록합니다. [패키지 형식](Urivf/sdk/tooling/cli/README.ko.md#urivf-기능-패키지)
 
 ## 문서
 

@@ -31,8 +31,8 @@ Texture는 Canvas에 실시간 프레임을 표시합니다. 카메라와 WebCod
 저장소 루트에서 실행합니다. [SDK 준비](../../README.ko.md#testbed와-demo-실행)
 
 ```powershell
-npm.cmd run deploy -- --platform web --app Testbed3
-npm.cmd run deploy -- --platform windows --app Testbed3
+npm.cmd run deploy -- --target web --app Testbed3
+npm.cmd run deploy -- --target windows --app Testbed3
 ```
 
 앱 디렉터리에서 개발 모드로 실행하려면 SDK를 먼저 공급합니다.
@@ -47,12 +47,12 @@ npm.cmd run typecheck
 npm.cmd run dev:web
 ```
 
-Windows에서는 같은 앱 디렉터리에서 `npm.cmd run dev:tauri -- --platform windows`를 실행할 수 있습니다. GTK 3와 WebKitGTK 4.1 개발 패키지가 설치된 Linux에서는 SDK를 공급한 앱 디렉터리에서 다음 명령을 실행합니다.
+Windows에서는 같은 앱 디렉터리에서 `npm.cmd run dev -- --target windows`를 실행할 수 있습니다. GTK 3와 WebKitGTK 4.1 개발 패키지가 설치된 Linux에서는 SDK를 공급한 앱 디렉터리에서 다음 명령을 실행합니다.
 
 ```sh
-npm run prepare:tauri -- --platform linux
-npm run build:tauri -- --platform linux
-npm run run:tauri -- --platform linux
+npm run prepare:app -- --target linux
+npm run build -- --target linux
+npm run run -- --target linux
 ```
 
 Windows, Android, Linux, iOS, macOS 앱은 시스템에 설치된 한글 글꼴을 폴백으로 사용합니다. Windows에서는 맑은 고딕을 사용합니다. Web에서 한글 글리프가 처음 필요해지면 Google Fonts에서 Noto Sans KR을 자동으로 내려받습니다. 첫 다운로드에는 네트워크 연결이 필요합니다.

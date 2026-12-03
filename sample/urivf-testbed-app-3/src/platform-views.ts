@@ -432,7 +432,7 @@ class PlatformViewsState extends State<PlatformViewsScreen> {
           }),
     );
     const host = getFrontendHost();
-    const nativeHost = host.target === 'tauri' ? nativeEditorHost(host.os) : undefined;
+    const nativeHost = host.target === 'native' ? nativeEditorHost(host.os) : undefined;
     return new SingleBoxScrollView({
       child: new Padding(
         EdgeInsets.all(24),

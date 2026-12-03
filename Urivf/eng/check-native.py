@@ -15,7 +15,7 @@ import urllib.request
 URIVF = Path(__file__).resolve().parents[1]
 ROOT = URIVF.parent
 CRATE = URIVF / "eng" / "engine-contracts"
-SUPPLY = json.loads((URIVF / "sdk/tooling/cli/templates/tauri/skia-foreground/supply.json").read_text())
+SUPPLY = json.loads((ROOT / "packages/skia-foreground/urivf/supply.json").read_text())
 WINDOWS = "x86_64-pc-windows-msvc"
 TIMEOUT = 20 * 60
 PARAGRAPH_BYTES = 20906470

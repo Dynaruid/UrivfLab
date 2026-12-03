@@ -2,26 +2,27 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import path from 'node:path';
 import { createApp } from './create-app.mjs';
+import { createPackage } from './create-package.mjs';
 import { supplyRunner } from './supply-runner.mjs';
 import { withPublicationLock, withSignals } from './publication.mjs';
 import { buildWebApplication, devWeb, doctorWeb, prepareWeb, runWeb } from './web-runner.mjs';
 import { platforms } from './tauri-platforms.mjs';
 
 const usage = [
-  'Usage: urivf create <directory> [--name AppName] [--target web|tauri|both]',
+  'Usage: urivf create <directory> [--name AppName] [--target web|windows|android|linux|macos|ios]',
   '              [--designs none|material|cupertino|material,cupertino] [--packages <directory>]',
   '              [--static] [--no-backend]',
+  '       urivf create-package <directory> [--name <npm-name>]',
   '       urivf supply --app <app> --packages <directory>',
   '       urivf doctor|prepare|dev|build|run --app <app> --target web',
-  '       urivf doctor|prepare|dev|build|pack|run --app <app> --target tauri --platform ' +
-    platforms.join('|'),
-  '       urivf build --app <app> --target tauri --frontend-only',
-  '       urivf pack --app <app> --target tauri --platform <os> --frontend <directory>',
-  '       urivf prepare --app <app> --target <target> [--platform <os>] [--update-lock]',
+  '       urivf doctor|prepare|dev|build|pack|run --app <app> --target ' + platforms.join('|'),
+  '       urivf build --app <app> --target <os> --frontend-only',
+  '       urivf pack --app <app> --target <os> --frontend <directory>',
+  '       urivf prepare --app <app> --target <target> [--update-lock]',
   '       urivf run --app <app> --target web --base /demo/ --port 0',
   '       urivf dev|run --app <app> --target web [--cross-origin-isolated]',
-  '       urivf run --app <app> --target tauri --platform android|ios [--no-launch]',
-  '       urivf build|run --app <app> --target tauri --platform android [--apk-only]',
+  '       urivf run --app <app> --target android|ios [--no-launch]',
+  '       urivf build|run --app <app> --target android [--apk-only]',
 ].join('\n');
 const web = {
   doctor: doctorWeb,
@@ -42,7 +43,7 @@ const switches = new Set([
 
 function parse(args) {
   const command = args.shift();
-  const destination = command === 'create' ? args.shift() : undefined;
+  const destination = ['create', 'create-package'].includes(command) ? args.shift() : undefined;
   const values = Object.create(null);
   const passthrough = [];
   while (args.length) {
@@ -78,7 +79,14 @@ async function main() {
   }
   const { command, destination, values, passthrough } = parse(args);
   const app = path.resolve(values.app ?? '.');
-  const { target, platform } = values;
+  const platform = values.target;
+  const native = platforms.includes(platform);
+  if (command === 'create-package') {
+    checkFlags(values, ['name']);
+    if (!destination || destination.startsWith('--') || passthrough.length) throw new Error(usage);
+    console.log(createPackage(destination, values));
+    return;
+  }
   if (command === 'create') {
     checkFlags(values, ['name', 'designs', 'target', 'packages', 'static', 'no-backend']);
     if (!destination || destination.startsWith('--') || passthrough.length) throw new Error(usage);
@@ -87,7 +95,7 @@ async function main() {
       createApp(destination, {
         name: values.name,
         designs,
-        target,
+        target: platform,
         staticWeb: values.static,
         noBackend: values['no-backend'],
         packages: values.packages ? path.resolve(values.packages) : undefined,
@@ -106,26 +114,23 @@ async function main() {
     return;
   }
   if (!Object.hasOwn(web, command) && command !== 'pack') throw new Error(usage);
-  if (target !== 'web' && target !== 'tauri')
-    throw new Error('Select --target web or --target tauri');
+  if (platform !== 'web' && !native) throw new Error('Select --target web|' + platforms.join('|'));
   const frontendOnly = values['frontend-only'] === true;
-  if (frontendOnly && (command !== 'build' || target !== 'tauri' || platform))
-    throw new Error('--frontend-only requires build --target tauri without --platform');
-  if (target === 'tauri' && !frontendOnly && !platforms.includes(platform))
-    throw new Error('Select a Tauri --platform: ' + platforms.join(', '));
-  if (command === 'pack' && target !== 'tauri') throw new Error('Pack requires --target tauri');
+  if (frontendOnly && (command !== 'build' || !native))
+    throw new Error('--frontend-only requires a native build target');
+  if (command === 'pack' && !native) throw new Error('Pack requires a native build target');
   const allowed = ['app', 'target'];
-  if (target === 'tauri' && !frontendOnly) allowed.push('platform', 'architecture');
-  if (command === 'build' && target === 'tauri') allowed.push('frontend-only');
+  if (native && !frontendOnly) allowed.push('architecture');
+  if (command === 'build' && native) allowed.push('frontend-only');
   if (command === 'prepare') allowed.push('update-lock');
-  if (command === 'dev' || (command === 'run' && target === 'web')) allowed.push('port', 'host');
-  if (command === 'pack' || (command === 'run' && target === 'web')) allowed.push('frontend');
-  if (command === 'run' && target === 'web') allowed.push('base');
-  if (target === 'web' && ['dev', 'run'].includes(command)) allowed.push('cross-origin-isolated');
+  if (command === 'dev' || (command === 'run' && platform === 'web')) allowed.push('port', 'host');
+  if (command === 'pack' || (command === 'run' && platform === 'web')) allowed.push('frontend');
+  if (command === 'run' && platform === 'web') allowed.push('base');
+  if (platform === 'web' && ['dev', 'run'].includes(command)) allowed.push('cross-origin-isolated');
   if (['dev', 'run'].includes(command) && ['android', 'ios'].includes(platform))
     allowed.push('device');
   if (command === 'run' && ['android', 'ios'].includes(platform)) allowed.push('no-launch');
-  if (target === 'tauri' && platform === 'android' && ['build', 'run'].includes(command))
+  if (native && platform === 'android' && ['build', 'run'].includes(command))
     allowed.push('apk-only');
   if (['build', 'pack'].includes(command) && platform === 'ios') allowed.push('export-method');
   checkFlags(values, allowed);
@@ -134,7 +139,7 @@ async function main() {
     (command !== 'run' || !['windows', 'linux', 'macos'].includes(platform))
   )
     throw new Error('Executable arguments require a desktop Tauri run command');
-  const minimumPort = command === 'run' && target === 'web' ? 0 : 1;
+  const minimumPort = command === 'run' && platform === 'web' ? 0 : 1;
   if (
     values.port !== undefined &&
     (!/^\d+$/.test(values.port) || Number(values.port) < minimumPort || Number(values.port) > 65535)
@@ -164,7 +169,7 @@ async function main() {
     exportMethod: values['export-method'],
   };
   const result = await withSignals(async (signal) => {
-    if (target === 'tauri') {
+    if (native) {
       const { tauriOperation } = await import('./tauri-runner.mjs');
       return tauriOperation(command, options, signal);
     }

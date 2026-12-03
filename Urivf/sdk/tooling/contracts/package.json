@@ -24,6 +24,7 @@
     "./installed-supply": "./src/installed-supply.cjs",
     "./web-runtime": "./src/web-runtime.mjs",
     "./node-files": "./src/node-files.mjs",
+    "./feature-packages": "./src/feature-packages.mjs",
     "./backend-supply": "./src/backend-supply.mjs"
   },
   "scripts": {

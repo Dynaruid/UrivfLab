@@ -18,9 +18,35 @@ npm.cmd run typecheck
 npx.cmd --no-install urivf dev --app . --target web
 ```
 
-`create`는 기본적으로 두 디자인 패키지와 두 타깃을 설정합니다. `--designs none`, `--designs material`, `--designs cupertino`로 필요한 디자인을 고릅니다. `--target web --static --no-backend`는 SDK 기본 Wasm을 쓰는 일반 정적 웹을 구성합니다. `--target tauri`는 설치 앱을 구성합니다. Linux와 macOS에서는 `npm`과 `npx`를 사용합니다.
+`create`는 기본적으로 두 디자인 패키지와 두 타깃을 설정합니다. `--designs none`, `--designs material`, `--designs cupertino`로 필요한 디자인을 고릅니다. `--target web --static --no-backend --designs none`는 SDK 기본 Wasm을 쓰는 일반 정적 웹을 구성합니다. `--target windows`는 설치 앱을 구성합니다. Linux와 macOS에서는 `npm`과 `npx`를 사용합니다.
 
-SDK를 갱신할 때는 앱 루트에서 `urivf supply --app . --packages C:/dev/urivf-packages`와 `npm.cmd install --workspaces=false`를 순서대로 실행합니다. 앱의 npm 잠금 파일과 `prepare`가 만드는 `backend/locks/<target>/Cargo.lock`을 버전 관리합니다. Cargo 의존성을 변경하면 영향을 받는 타깃마다 `prepare --update-lock`을 실행합니다. 빌드는 타깃의 잠금 파일을 복원해 Cargo에 `--locked`를 전달합니다.
+SDK를 갱신할 때는 앱 루트에서 `urivf supply --app . --packages C:/dev/urivf-packages`와 `npm.cmd install --workspaces=false`를 순서대로 실행합니다. 앱의 npm 잠금 파일과 `prepare`가 만드는 `backend/locks/{web,native}/Cargo.lock`을 버전 관리합니다. Cargo 의존성을 변경하면 영향을 받는 타깃마다 `prepare --update-lock`을 실행합니다. 빌드는 타깃의 잠금 파일을 복원해 Cargo에 `--locked`를 전달합니다.
+
+## Urivf 기능 패키지
+
+빌드·실행 명령은 `--target web|windows|linux|macos|android|ios`로 산출물을 선택합니다. 앱은 `urivf.targets.web`과 `urivf.targets.native`에서 브라우저와 네이티브 호스트를 설정합니다. 기존 앱을 옮길 때는 `urivf.targets.tauri`를 `native`로 바꾸고 `backend/locks/tauri/Cargo.lock`을 `backend/locks/native/Cargo.lock`으로 이동합니다. 설치된 앱의 식별자는 그대로 사용합니다.
+
+`urivf create-package ./greetings --name @demo/greetings`는 TypeScript API(`src/index.ts`)와 그 API가 호출하는 Rust 명령(`urivf/src/lib.rs`)을 한 패키지에 생성합니다. `--name`을 생략하면 디렉터리 이름을 npm 이름으로 사용합니다. 생성된 README에 패키징과 앱 사용 예제가 있습니다.
+
+앱의 `urivf.packages`에 설치한 패키지 이름을 지정합니다. Material과 Cupertino 같은 TypeScript 라이브러리는 `package.json`에 `"urivf": { "schema": "urivf.package/v1" }`를 선언하고, 표준 npm `exports`로 JavaScript 모듈과 타입을 공개합니다. Web과 네이티브에서 동일한 경로(예: `@urivf/material/widgets`)로 import하면 Vite가 각 프런트엔드에 번들합니다. 같은 패키지에 공통 Rust 구현도 선언할 수 있습니다.
+
+```json
+{
+  "urivf": {
+    "schema": "urivf.package/v1",
+    "shared": {
+      "adapter": "./adapter.js",
+      "crate": { "manifest": "./urivf/Cargo.toml", "kind": "registry" }
+    }
+  }
+}
+```
+
+CLI는 같은 크레이트의 `register(&mut Registry)`를 Web에서는 앱의 `backend_bg.wasm`에, 네이티브에서는 호스트 바이너리에 연결합니다. 앱 자체의 Rust 크레이트가 없어도 기능 패키지를 빌드합니다. `adapter`는 `AppPlugin`을 기본 내보내기로 제공하는 ES 모듈이며, 두 환경 모두 `host.invokeBackend(command, input)`로 같은 Rust 명령을 호출합니다.
+
+특정 타깃에서 다른 구현이 필요하면 `urivf.targets.web` 또는 `urivf.targets.native`에 해당 `adapter`나 `crate`를 선언해 공통 설정을 덮어씁니다. 네이티브 전용 전경 렌더러처럼 호스트가 직접 호출하는 크레이트는 `targets.native.crate.kind`에 `library`를 지정합니다. 선언한 파일은 npm 패키지에 포함해야 하며, 네이티브 창별 권한은 앱 설정이 결정합니다.
+
+[카운터 예제 패키지](../../../../packages/example-counter/package.json) · [네이티브 플랫폼 뷰 전경](../../../../packages/skia-foreground/package.json)
 
 ## 앱 개발
 
@@ -47,7 +73,7 @@ npx.cmd --no-install urivf run --app . --target web --base /demo/
 
 앱의 `package.json`에서 `urivf.crossOriginIsolated`를 설정합니다. 기본값인 `true`는 웹 개발·미리보기 서버와 Tauri 앱에 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp` 응답 헤더를 추가합니다. 격리를 끄려면 `false`를 지정한 뒤 서버를 다시 시작하거나 Tauri 앱을 다시 빌드합니다. 웹에서 잠시 켜려면 `urivf dev` 또는 `urivf run`에 `--cross-origin-isolated`를 추가합니다. 실행 환경에 따라 격리된 문서에서도 공유 버퍼를 사용할 수 있는지 별도로 검사합니다.
 
-Android Tauri에서 번들 앱의 공유 메모리를 사용하려면 `urivf.targets.tauri.androidCrossOriginIsolated`를 `true`로 설정하고 다시 빌드합니다. 이 옵션은 `urivf.crossOriginIsolated`가 켜져 있을 때 앱 응답에 `Document-Isolation-Policy: isolate-and-require-corp`를 추가합니다. 지원되는 WebView 프로필은 번들 앱의 `https://tauri.localhost` 출처에 격리 API를 허용합니다. Android WebView는 렌더러 프로세스를 다른 출처와 공유할 수 있습니다. [Android WebView 프로필 API](https://developer.android.com/reference/androidx/webkit/Profile#setCrossOriginIsolatedAllowlist(java.util.Set))
+Android Tauri에서 번들 앱의 공유 메모리를 사용하려면 `urivf.targets.native.androidCrossOriginIsolated`를 `true`로 설정하고 다시 빌드합니다. 이 옵션은 `urivf.crossOriginIsolated`가 켜져 있을 때 앱 응답에 `Document-Isolation-Policy: isolate-and-require-corp`를 추가합니다. 지원되는 WebView 프로필은 번들 앱의 `https://tauri.localhost` 출처에 격리 API를 허용합니다. Android WebView는 렌더러 프로세스를 다른 출처와 공유할 수 있습니다. [Android WebView 프로필 API](https://developer.android.com/reference/androidx/webkit/Profile#setCrossOriginIsolatedAllowlist(java.util.Set))
 
 정적 웹 배포는 HTTPS 서버에서 문서와 워커 스크립트에 해당 헤더를 설정합니다. 다른 출처의 자산에는 요청 방식에 맞는 CORS 또는 CORP가 필요합니다. iframe은 상위 문서와 권한 정책도 확인합니다. COOP `same-origin`은 다른 출처 팝업과의 `window.opener` 연결을 끊습니다. [출처 간 격리 배포](https://web.dev/articles/coop-coep)
 
@@ -58,15 +84,15 @@ CSP를 사용한다면 앱과 같은 출처의 렌더 워커와 CanvasKit 초기
 ## Tauri 빌드와 실행
 
 ```powershell
-npx.cmd --no-install urivf prepare --app . --target tauri --platform windows
-npx.cmd --no-install urivf doctor --app . --target tauri --platform windows
-npx.cmd --no-install urivf build --app . --target tauri --platform windows
-npx.cmd --no-install urivf run --app . --target tauri --platform windows
+npx.cmd --no-install urivf prepare --app . --target windows
+npx.cmd --no-install urivf doctor --app . --target windows
+npx.cmd --no-install urivf build --app . --target windows
+npx.cmd --no-install urivf run --app . --target windows
 ```
 
-`dev --target tauri --platform windows`는 Vite에 연결한 WebView를 엽니다. CI에서는 `build --target tauri --frontend-only`로 `.urivf/tauri/frontend/`를 게시한 뒤, 같은 앱 소스와 SDK 공급본으로 `pack --target tauri --platform <os> --frontend <directory>`를 실행합니다. CLI가 `.urivf/tauri/host/`를 생성하고 Cargo.lock을 복원해 앱에 설치한 Tauri CLI를 실행합니다. 패키지는 `.urivf/tauri/<os>-<architecture>/`에 게시하며 내장한 프런트엔드 빌드 ID와 Rust 타깃을 기록합니다.
+`dev --target windows`는 Vite에 연결한 WebView를 엽니다. CI에서는 `build --target windows --frontend-only`로 `.urivf/tauri/frontend/`를 게시한 뒤, 같은 앱 소스와 SDK 공급본으로 `pack --target <os> --frontend <directory>`를 실행합니다. CLI가 `.urivf/tauri/host/`를 생성하고 Cargo.lock을 복원해 앱에 설치한 Tauri CLI를 실행합니다. 패키지는 `.urivf/tauri/<os>-<architecture>/`에 게시하며 내장한 프런트엔드 빌드 ID와 Rust 타깃을 기록합니다.
 
-앱 식별자, 창 크기와 권한은 `targets.tauri`에 선언합니다. 아래 항목을 `targets.tauri.windows`에 추가하면 `main` WebView에서 텍스트 클립보드, Android 화면 여백, 모바일 햅틱, Android 시스템 뒤로 가기를 사용할 수 있습니다.
+앱 식별자, 창 크기와 권한은 `targets.native`에 선언합니다. 아래 항목을 `targets.native.windows`에 추가하면 `main` WebView에서 텍스트 클립보드, Android 화면 여백, 모바일 햅틱, Android 시스템 뒤로 가기를 사용할 수 있습니다.
 
 ```json
 {
@@ -78,15 +104,15 @@ npx.cmd --no-install urivf run --app . --target tauri --platform windows
 }
 ```
 
-`clipboard`를 생략하면 WebView 클립보드를 사용합니다. 읽기·쓰기에 명시한 `false`는 해당 작업을 끕니다. `haptics`를 생략하면 WebView 진동을 사용하고 `false`는 햅틱을 끕니다. `haptics: true`이면 Android·iOS에서 네이티브 플러그인을 사용하고 데스크톱 호출은 조용히 완료됩니다. Android는 뒤로 가기를 요청한 프레임워크 소유자가 있는 동안 시스템 리스너를 등록합니다. 생성한 권한은 지정된 WebView 라벨에만 적용됩니다. 플러그인을 도입할 때 `prepare --target tauri --platform <os> --update-lock`을 실행합니다.
+`clipboard`를 생략하면 WebView 클립보드를 사용합니다. 읽기·쓰기에 명시한 `false`는 해당 작업을 끕니다. `haptics`를 생략하면 WebView 진동을 사용하고 `false`는 햅틱을 끕니다. `haptics: true`이면 Android·iOS에서 네이티브 플러그인을 사용하고 데스크톱 호출은 조용히 완료됩니다. Android는 뒤로 가기를 요청한 프레임워크 소유자가 있는 동안 시스템 리스너를 등록합니다. 생성한 권한은 지정된 WebView 라벨에만 적용됩니다. 플러그인을 도입할 때 `prepare --target <os> --update-lock`을 실행합니다.
 
-Urivf 캔버스가 문서를 채우는 Windows 창에 `windowsRetainedViewport: true`를 지정할 수 있습니다. 호스트는 모니터 작업 영역을 담을 크기의 WebView2 표면을 유지하고 문서 루트를 현재 클라이언트 크기에 맞춥니다. 반응형 레이아웃에는 앱 컨테이너의 크기를 사용합니다. `window.innerWidth`, `window.innerHeight`, CSS 뷰포트 단위는 유지한 WebView2 표면 크기를 기준으로 합니다. 이 옵션을 변경하면 `prepare --target tauri --platform windows --update-lock`을 다시 실행합니다.
+Urivf 캔버스가 문서를 채우는 Windows 창에 `windowsRetainedViewport: true`를 지정할 수 있습니다. 호스트는 모니터 작업 영역을 담을 크기의 WebView2 표면을 유지하고 문서 루트를 현재 클라이언트 크기에 맞춥니다. 반응형 레이아웃에는 앱 컨테이너의 크기를 사용합니다. `window.innerWidth`, `window.innerHeight`, CSS 뷰포트 단위는 유지한 WebView2 표면 크기를 기준으로 합니다. 이 옵션을 변경하면 `prepare --target windows --update-lock`을 다시 실행합니다.
 
 창에 `windowsMenu: false`를 지정하면 Windows에서 해당 창의 네이티브 메뉴와 단축키를 제외합니다. Linux와 macOS에서는 창의 `menu` 선언을 사용합니다.
 
 왼쪽 테두리를 드래그하면 유지한 표면 안에서 클라이언트의 가로 위치가 바뀔 수 있습니다. 앱 컨테이너의 WebView 좌표는 `getBoundingClientRect()`로 읽습니다. 최상위 레이어 다이얼로그를 클라이언트 기준으로 배치할 때는 가로 오프셋 `var(--urivf-viewport-left, 0px)`를 사용할 수 있습니다.
 
-`targets.tauri.windows[]`의 `deviceServices`에 `["location", "files", "store"]`처럼 기능을 지정합니다. CLI가 해당 WebView에 필요한 플러그인과 권한을 생성합니다. iOS용 `location`, `camera`·`barcode`, `nfc`, `biometrics`를 사용하면 `targets.tauri.deviceUsage`에 앱의 사용 목적을 작성합니다. 바코드는 `camera` 문구를 사용합니다. 링크를 수신하려면 창의 `deviceServices`에 `deepLinks`를 넣고 `targets.tauri.deepLinks.schemes`를 설정합니다. 선택적 `domains`는 `host`와 `pathPrefix`를 받습니다. HTTPS 연결에는 플랫폼 연결 파일과 서명 설정도 필요합니다. [Tauri 딥링크](https://v2.tauri.app/plugin/deep-linking/)
+`targets.native.windows[]`의 `deviceServices`에 `["location", "files", "store"]`처럼 기능을 지정합니다. CLI가 해당 WebView에 필요한 플러그인과 권한을 생성합니다. iOS용 `location`, `camera`·`barcode`, `nfc`, `biometrics`를 사용하면 `targets.native.deviceUsage`에 앱의 사용 목적을 작성합니다. 바코드는 `camera` 문구를 사용합니다. 링크를 수신하려면 창의 `deviceServices`에 `deepLinks`를 넣고 `targets.native.deepLinks.schemes`를 설정합니다. 선택적 `domains`는 `host`와 `pathPrefix`를 받습니다. HTTPS 연결에는 플랫폼 연결 파일과 서명 설정도 필요합니다. [Tauri 딥링크](https://v2.tauri.app/plugin/deep-linking/)
 
 앱 아이콘은 `platform/icons/`에 둡니다. Android와 Apple의 사용자 파일은 생성 프로젝트 기준 상대 경로로 각각 `platform/android/project/`와 `platform/ios/project/`에 둡니다. 선택적인 `platform/<os>/tauri.conf.json`은 번들 설정과 CSP를 받습니다. 서명 키는 플랫폼 도구나 빌드 환경에서 제공합니다.
 

@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "sideEffects": false,
+  "urivf": {
+    "schema": "urivf.package/v1"
+  },
   "license": "BSD-3-Clause",
   "files": [
     "src",

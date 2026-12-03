@@ -38,7 +38,7 @@ export interface BackendDescription extends BackendIdentity {
 }
 
 export interface FrontendHost {
-  readonly target: 'web' | 'tauri';
+  readonly target: 'web' | 'native';
   readonly os: BrowserOperatingSystem;
   readonly backend?: BackendDescription;
 }

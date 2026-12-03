@@ -14,10 +14,10 @@ A selected file handle exposes its name and byte-reading method. Camera streams 
 
 Device bindings use backend protocol 3. Refresh the SDK supply and regenerate the app's platform locks together. SDK contributors can run `npm run generate:backend-bindings` to refresh the wasm-bindgen and Specta declarations. The Wasm supply build and `npm run check:backend-bindings` compare the generated contracts.
 
-Declare `urivf.app/v4` in the app's package.json with `appEntry`, optional `backend.manifest`, `targets.web` and/or `targets.tauri`. Bundled font and image references are app-relative. The CLI verifies the bytes and includes declared notices. [CLI guide](tooling/cli/README.md) · [Core](../README.md) · [Renderer](../skia/README.md)
+Declare `urivf.app/v4` in the app's package.json with `appEntry`, optional `backend.manifest`, `targets.web` and/or `targets.native`. Bundled font and image references are app-relative. The CLI verifies the bytes and includes declared notices. [CLI guide](tooling/cli/README.md) · [Core](../README.md) · [Renderer](../skia/README.md)
 
 ## Linked web fonts
 
 Add a stylesheet `<link>` in `index.html` and use its `@font-face` family in a widget's `TextStyle`. The DOM frontend loads font URLs into CanvasKit at startup. The CDN must allow CORS for the stylesheet and font files. When the app omits `defaultFont`, the first linked face that loads becomes the default. The first bundled font serves as the fallback.
 
-For Tauri, list the HTTPS origins serving the stylesheets and font files in `urivf.targets.tauri.webFontOrigins`. This adds those origins to the generated style, font, and connection policies. [Cupertino App 2 example](../../sample/urivf-cupertino-app-2)
+For Tauri, list the HTTPS origins serving the stylesheets and font files in `urivf.targets.native.webFontOrigins`. This adds those origins to the generated style, font, and connection policies. [Cupertino App 2 example](../../sample/urivf-cupertino-app-2)

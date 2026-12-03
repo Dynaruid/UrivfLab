@@ -73,6 +73,7 @@ const [appDirectory, backendExample = '21'] = args.filter(
       '--webview-drop',
       '--menu-shortcut',
       '--plugin-example',
+      '--package-template',
       modeOption,
     ].includes(argument),
 );
@@ -82,13 +83,13 @@ const release = JSON.parse(
   fs.readFileSync(path.join(app, '.urivf/tauri/frontend/build.json'), 'utf8'),
 );
 const config = JSON.parse(fs.readFileSync(path.join(app, 'package.json'), 'utf8'));
-const windows = config.urivf.targets.tauri.windows ?? [{ label: 'main' }];
+const windows = config.urivf.targets.native.windows ?? [{ label: 'main' }];
 const hasWindowsMenu = (window) => window.windowsMenu !== false && !!window.menu?.length;
 const startupWindows = windows.filter((window) => !window.owner);
 const pkg = path.join(app, '.urivf/tauri/windows-x64');
 const packaged = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8'));
 assert.equal(packaged.frontendBuildId, release.buildId);
-assert.equal(release.target, 'tauri');
+assert.equal(release.target, 'native');
 assert.deepEqual(packaged.backend, release.backend);
 const representative = release.files.find(
   ({ path }) => path.startsWith('assets/') && path.endsWith('.ttf'),
@@ -104,7 +105,7 @@ await once(reservation, 'listening');
 const { port } = reservation.address();
 await new Promise((resolve) => reservation.close(resolve));
 const endpoint = `http://127.0.0.1:${port}`;
-const scheme = config.urivf.targets.tauri.deepLinks?.schemes[0];
+const scheme = config.urivf.targets.native.deepLinks?.schemes[0];
 const initialLink = scheme ? scheme + '://startup-verification' : null;
 const activeLink = scheme ? scheme + '://running-verification' : null;
 const signal = AbortSignal.timeout(1_200_000);
@@ -122,7 +123,11 @@ try {
       "[Environment]::GetFolderPath('ApplicationData')",
     ]).trim();
     assert(path.isAbsolute(appData));
-    checkpointRoot = path.join(appData, config.urivf.targets.tauri.identifier, 'urivf-restoration');
+    checkpointRoot = path.join(
+      appData,
+      config.urivf.targets.native.identifier,
+      'urivf-restoration',
+    );
   }
   const name = packaged.artifacts.find(({ format }) => format === 'exe')?.file;
   assert(name, 'Windows EXE is missing');
@@ -491,6 +496,15 @@ try {
     await verifySceneTextureRecovery(page, recover);
   } else if (args.includes('--work-effects')) await verifySceneEffects(page);
   if (args.includes('--plugin-example')) {
+    const result = await page.evaluate(() =>
+      window.__TAURI__.core.invoke('plugin:urivf-backend|invoke', {
+        command: 'example.counter.increment',
+        input: 10,
+      }),
+    );
+    assert.equal(result, 21);
+    if (args.includes('--package-template'))
+      assert.equal(await page.evaluate(() => window.packageGreeting()), 'Hello, Urivf!');
     await clickCanvasControl(
       page,
       page.getByRole('button', { name: 'Run plugin example', exact: true }),

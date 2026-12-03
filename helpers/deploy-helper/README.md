@@ -7,23 +7,23 @@ Run `npm run deploy` from the repository root to choose a platform and one of De
 To install on an iPhone, connect it to a Mac with Xcode and run the following command from the repository root. Run `npm ci` first if you still need to install the repository dependencies.
 
 ```sh
-npm run deploy -- --platform ios --app Testbed3 --target device
+npm run deploy -- --target ios --app Testbed3 --destination device
 ```
 
-Use `--target simulator` to run in the iOS Simulator.
+Use `--destination simulator` to run in the iOS Simulator.
 
 Use `npm.cmd` for npm commands in Windows PowerShell.
 
 ```powershell
 npm.cmd run deploy
 npm.cmd run deploy -- --list
-npm.cmd run deploy -- --platform web --app Demo
-npm.cmd run deploy -- --platform windows --app Testbed --no-launch
-npm.cmd run deploy -- --platform web --app Testbed3
-npm.cmd run deploy -- --platform android --target emulator --list
+npm.cmd run deploy -- --target web --app Demo
+npm.cmd run deploy -- --target windows --app Testbed --no-launch
+npm.cmd run deploy -- --target web --app Testbed3
+npm.cmd run deploy -- --target android --destination emulator --list
 ```
 
-From another directory, run `node <path-to-UrivfLab>/helpers/deploy-helper/deploy.mjs` with the same options. Use `--platform` and `--app` to skip their menus. A single available mobile destination is selected automatically. For several destinations, use the menu or pass the ID from `--list` to `--device`. Use `q` or Ctrl+C to cancel, and `--dry-run` to print the commands and output location. Mobile dry runs read the destination list before printing the plan.
+From another directory, run `node <path-to-UrivfLab>/helpers/deploy-helper/deploy.mjs` with the same options. Use `--target` and `--app` to skip their menus. A single available mobile destination is selected automatically. For several destinations, use the menu or pass the ID from `--list` to `--device`. Use `q` or Ctrl+C to cancel, and `--dry-run` to print the commands and output location. Mobile dry runs read the destination list before printing the plan.
 
 | Platform | Build and run | `--no-launch` |
 | --- | --- | --- |
@@ -34,13 +34,13 @@ From another directory, run `node <path-to-UrivfLab>/helpers/deploy-helper/deplo
 
 - **Web.** The server chooses a free port by default. Pass `--port 4173` for a stable URL and `--base /demo/` for a subpath. Ctrl+C stops the preview.
 - **Windows.** Install Visual Studio C++ x64 build tools, a Windows SDK, the Rust MSVC target, and WebView2. [Tauri platform setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
-- **Android.** Set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` for packaging. `--list` uses `ANDROID_HOME` or `ANDROID_SDK_ROOT`, with `adb` on `PATH` as a fallback. The helper reads the device ABI to choose `arm64` or `x64`. Use `--target device` or `--target emulator` to filter the list. Use `build:tauri -- --platform android` to publish an APK and AAB for distribution. [Android setup](../../sample/urivf-demo-app/README.md#run-on-android)
-- **iOS.** Install Xcode and the matching Rust target. Set up an iOS runtime for the simulator. For a physical iPhone, run `rustup target add aarch64-apple-ios` and enable Developer Mode on the device. Use `--target simulator` or `--target device` to filter the list. The helper picks `arm64` for a device and `arm64-sim` or `x64-sim` for a simulator according to the Mac CPU. [Tauri platform setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri) · [Apple Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
+- **Android.** Set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` for packaging. `--list` uses `ANDROID_HOME` or `ANDROID_SDK_ROOT`, with `adb` on `PATH` as a fallback. The helper reads the device ABI to choose `arm64` or `x64`. Use `--destination device` or `--destination emulator` to filter the list. Use `build -- --target android` to publish an APK and AAB for distribution. [Android setup](../../sample/urivf-demo-app/README.md#run-on-android)
+- **iOS.** Install Xcode and the matching Rust target. Set up an iOS runtime for the simulator. For a physical iPhone, run `rustup target add aarch64-apple-ios` and enable Developer Mode on the device. Use `--destination simulator` or `--destination device` to filter the list. The helper picks `arm64` for a device and `arm64-sim` or `x64-sim` for a simulator according to the Mac CPU. [Tauri platform setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri) · [Apple Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
 
 ## Signing for physical iOS devices
 
 After you pick a physical device, the helper checks the Mac Keychain for development signing teams. It shows each team's name and Team ID when several are available and automatically selects a single team. To skip the menu, specify `--development-team`, set `APPLE_DEVELOPMENT_TEAM`, or set `bundle.iOS.developmentTeam` in the app's `platform/ios/tauri.conf.json`. The helper looks for those settings in that order. [Tauri iOS signing setup](https://v2.tauri.app/distribute/sign/ios/)
 
 ```sh
-npm run deploy -- --platform ios --app Testbed3 --target device --development-team ABCDE12345
+npm run deploy -- --target ios --app Testbed3 --destination device --development-team ABCDE12345
 ```

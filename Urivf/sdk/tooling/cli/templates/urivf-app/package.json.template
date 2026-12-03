@@ -8,15 +8,16 @@
     "dev:web": "urivf dev --app . --target web",
     "build:web": "urivf build --app . --target web",
     "run:web": "urivf run --app . --target web",
-    "doctor:tauri": "urivf doctor --app . --target tauri",
-    "prepare:tauri": "urivf prepare --app . --target tauri",
-    "dev:tauri": "urivf dev --app . --target tauri",
-    "build:tauri": "urivf build --app . --target tauri",
-    "pack:tauri": "urivf pack --app . --target tauri",
-    "run:tauri": "urivf run --app . --target tauri",
+    "doctor": "urivf doctor --app .",
+    "prepare:app": "urivf prepare --app .",
+    "dev": "urivf dev --app .",
+    "build": "urivf build --app .",
+    "pack": "urivf pack --app .",
+    "run": "urivf run --app .",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@urivf/example-counter": "1.0.0",
     "@urivf/core": "0.17.0",
     "@urivf/sdk": "0.21.0",
     "@urivf/skia-web": "0.6.0",
@@ -43,6 +44,7 @@
   "type": "module",
   "urivf": {
     "schema": "urivf.app/v4",
+    "packages": ["@urivf/material", "@urivf/cupertino", "@urivf/example-counter"],
     "name": "UrivfTestbed",
     "appEntry": "./src/index.ts",
     "assets": [
@@ -126,7 +128,7 @@
           ]
         }
       },
-      "tauri": {
+      "native": {
         "identifier": "dev.urivf.app.tauri",
         "windows": [
           {

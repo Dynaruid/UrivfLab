@@ -34,7 +34,7 @@ class NativeWebViewState extends State<NativeWebViewScreen> {
 
   override build(): Widget {
     const host = getFrontendHost();
-    const nativeOverlap = host.target === 'tauri' && host.os === 'windows';
+    const nativeOverlap = host.target === 'native' && host.os === 'windows';
     const button = (label: string, action: () => void) =>
       new M.TextButton({ child: new Text(label), onPressed: this.controller ? action : null });
     const document = this.failed

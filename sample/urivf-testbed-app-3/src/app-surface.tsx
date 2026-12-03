@@ -55,8 +55,8 @@ export function App({ options }: FrontendProps) {
   const host = options.backend?.host;
   const webTarget = host?.target === 'web';
   const managedWindow =
-    host?.target === 'tauri' && new URL(location.href).searchParams.has('urivfWindow');
-  const nativeHost = host?.target === 'tauri' ? nativeEditorHost(host.os) : undefined;
+    host?.target === 'native' && new URL(location.href).searchParams.has('urivfWindow');
+  const nativeHost = host?.target === 'native' ? nativeEditorHost(host.os) : undefined;
   const nativeEditor =
     nativeHost && new URL(location.href).searchParams.has(nativeEditorDemos[nativeHost].query)
       ? nativeHost
@@ -101,7 +101,7 @@ export function App({ options }: FrontendProps) {
         id: 'urivf.testbed-3',
         restoration: {
           id: window.urivfTestbedCheckpointProbe?.('testbed-3') ?? 'testbed-3',
-          scope: host?.target === 'tauri' ? 'window' : 'application',
+          scope: host?.target === 'native' ? 'window' : 'application',
         },
         defaultFont: 'roboto-regular',
         accessibilityEnabled: true,

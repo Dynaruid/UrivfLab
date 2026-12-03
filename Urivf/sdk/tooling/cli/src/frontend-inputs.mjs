@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
+import { readFeatures } from '@urivf/tooling-contracts/feature-packages';
 import path from 'node:path';
 import { fingerprint } from './build-cache.mjs';
 import { sha256 } from '@urivf/tooling-contracts/node-files';
@@ -36,6 +37,10 @@ export function frontendInputs(value, target, project, contract, environment) {
     value,
     target,
     contract,
+    readFeatures(value, target).map(({ name, directory }) => [
+      name,
+      sha256(path.join(directory, 'package.json')),
+    ]),
     project.toolchain,
     [...(project.files ?? [])].map(([name, bytes]) => [
       name,

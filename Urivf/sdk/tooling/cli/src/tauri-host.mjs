@@ -9,11 +9,19 @@ import {
 import { localFile, relativeFile, sha256 } from '@urivf/tooling-contracts/node-files';
 import { readJson } from '@urivf/vite/runner';
 import { crossOriginIsolationHeaders } from '@urivf/vite/frontend-session';
-import { cargoDependency, cratePath, inspectBackend, sourceFile } from './backend-project.mjs';
+import {
+  cargoDependency,
+  cratePath,
+  featureDependencies,
+  inspectBackend,
+  registrationBody,
+  registryPatch,
+  sourceFile,
+} from './backend-project.mjs';
 import { ensureDirectory, ownedDirectory } from './publication.mjs';
 import { writeBuildState } from './build-cache.mjs';
 import { platforms } from './tauri-platforms.mjs';
-import { foregroundCrate } from './native-skia-supply.mjs';
+import { foregroundName } from '@urivf/tooling-contracts/feature-packages';
 import {
   androidManifest,
   cargoPlugins,
@@ -67,7 +75,7 @@ const backPermissions = [
 const allowedPlatformKeys = new Set(['bundle', 'app']);
 
 export function inspectTauriBackend(value, options) {
-  const project = inspectBackend(value, 'tauri', options);
+  const project = inspectBackend(value, 'native', options);
   const folder = path.join(value.app, 'platform');
   const inputs = fs.existsSync(folder)
     ? rustInputFiles(folder).map((file) => [
@@ -78,7 +86,7 @@ export function inspectTauriBackend(value, options) {
   return {
     ...project,
     hostInputs: backendHash({
-      tauri: value.config.targets.tauri,
+      tauri: value.config.targets.native,
       crossOriginIsolated: value.config.crossOriginIsolated,
       template: backendInventory(template),
       generator: [
@@ -89,14 +97,14 @@ export function inspectTauriBackend(value, options) {
       inputs,
       dependencies: tauriDependencies,
     }),
-    watch: [...project.watch, folder, path.join(value.app, 'package.json')],
+    watch: [...project.watch, folder],
   };
 }
 
 function windowFeatures(value, base, platform, androidIsolation) {
   const title = value.config.displayName ?? value.config.name;
   const desktop = ['windows', 'macos', 'linux'].includes(platform);
-  const declarations = value.config.targets.tauri.windows ?? [{ label: 'main', safeArea: true }];
+  const declarations = value.config.targets.native.windows ?? [{ label: 'main', safeArea: true }];
   return declarations
     .filter((window) => desktop || !window.owner)
     .map(
@@ -174,6 +182,13 @@ function windowFeatures(value, base, platform, androidIsolation) {
 
 function cargoManifest({ app, version, name }, directory, project, features, plugins, platform) {
   const appCrate = project.appCrate;
+  const foregroundCrate = project.crates.find(
+    (crate) => crate.feature === foregroundName,
+  )?.directory;
+  const featureDeps = featureDependencies(
+    directory,
+    project.crates.filter((crate) => crate.feature !== foregroundName),
+  );
   const clipboard = features.some(({ clipboard }) => clipboard?.read || clipboard?.write);
   const backendFeatures = [
     ...(plugins.some(({ name }) => name === 'store') ? ['device-store'] : []),
@@ -221,7 +236,7 @@ tauri-build = { version = "=${tauriDependencies.build}", features = ["codegen"] 
 tauri = ${runtime}
 ${scopedJson ? 'serde_json = "1"\n' : ''}urivf-backend-core = ${cargoDependency(directory, cratePath(app, 'backend-rust'))}
 tauri-plugin-urivf-backend = ${cargoDependency(directory, cratePath(app, 'backend-tauri'), undefined, backendFeatures)}
-${appCrate ? 'app_backend = ' + cargoDependency(directory, appCrate.directory, appCrate.name) + '\n' : ''}${clipboard ? 'tauri-plugin-clipboard-manager = "=' + tauriDependencies.clipboard + '"\n' : ''}${cargoPlugins(plugins)}
+${featureDeps}${appCrate ? 'app_backend = ' + cargoDependency(directory, appCrate.directory, appCrate.name) + '\n' : ''}${clipboard ? 'tauri-plugin-clipboard-manager = "=' + tauriDependencies.clipboard + '"\n' : ''}${cargoPlugins(plugins)}
 ${
   platform === 'ios'
     ? `[target.'cfg(not(target_os = "ios"))'.dependencies]
@@ -295,11 +310,11 @@ objc2-ui-kit = { version = "=0.3.2", default-features = false, features = [
       : ''
   }[features]
 custom-protocol = ["tauri/custom-protocol"]
-`;
+${registryPatch(app, directory, project.crates)}`;
 }
 
 function nativeSource(project, features, frontendBuildId, plugins, platform, androidIsolation) {
-  const { identity, appCrate } = project;
+  const { identity } = project;
   const clipboard = features.some(({ clipboard }) => clipboard?.read || clipboard?.write);
   const nativeViews =
     platform === 'windows'
@@ -468,7 +483,7 @@ ${registerDevicePlugins(plugins, true)}    let builder = builder.plugin(tauri_pl
                 source_id: ${JSON.stringify(identity.sourceId)},
                 kind: BackendKind::Native,
             },
-            ${appCrate ? 'app_backend::register' : '|_| {}'},
+            |_registry| { ${registrationBody(project)} },
             WINDOWS,
             ${frontendBuildId ? 'Some(' + JSON.stringify(frontendBuildId) + ')' : 'None'},
         ))
@@ -578,7 +593,7 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
   const { app, config, version } = value;
   const directory = ensureDirectory(hostPath(app));
   const base = readJson(localFile(template, 'tauri.conf.json'));
-  const tauri = config.targets.tauri;
+  const tauri = config.targets.native;
   const display = config.displayName ?? config.name;
   const androidIsolation =
     platform === 'android' && config.crossOriginIsolated && tauri.androidCrossOriginIsolated;

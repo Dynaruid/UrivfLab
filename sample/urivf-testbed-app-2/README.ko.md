@@ -33,9 +33,9 @@ npm.cmd run run:web -- --base /demo/
 웹은 `.urivf/web/`에 게시합니다. `targets.web.pwa` 설정에 따라 설치와 오프라인 실행을 지원합니다.
 
 ```powershell
-npm.cmd run prepare:tauri -- --platform windows
-npm.cmd run build:tauri -- --platform windows
-npm.cmd run run:tauri -- --platform windows
+npm.cmd run prepare:app -- --target windows
+npm.cmd run build -- --target windows
+npm.cmd run run -- --target windows
 ```
 
-`dev:tauri`는 Vite에 연결된 WebView를 엽니다. `build:tauri`는 Tauri용 프런트엔드와 네이티브 호스트를 생성합니다. 다른 OS에서 해당 도구를 준비해 플랫폼을 지정합니다. 앱 소스와 설정은 `src/`, `backend/`, 자산과 `platform/`에 둡니다. [CLI 명령](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
+`dev`는 Vite에 연결된 WebView를 엽니다. `build`는 Tauri용 프런트엔드와 네이티브 호스트를 생성합니다. 다른 OS에서 해당 도구를 준비해 플랫폼을 지정합니다. 앱 소스와 설정은 `src/`, `backend/`, 자산과 `platform/`에 둡니다. [CLI 명령](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)

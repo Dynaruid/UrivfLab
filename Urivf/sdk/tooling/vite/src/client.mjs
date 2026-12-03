@@ -8,7 +8,7 @@ import {
 } from '@urivf/sdk/frontend/dom/application';
 import { bindFrontendBackend } from '@urivf/sdk/frontend/dom/environment';
 import { defineAssetManifest } from '@urivf/sdk/runtime/config';
-import { frontend, openBackend } from 'virtual:urivf-backend';
+import { featurePlugins, frontend, openBackend } from 'virtual:urivf-backend';
 
 function showError(error) {
   document.body.dataset.error = String(error);
@@ -77,7 +77,7 @@ function start(loadComponent, prepareGraphics) {
     signal.throwIfAborted();
     if (import.meta.hot && window[key]?.reloading) return;
     const { target, os, backend: description } = backend.host;
-    if (import.meta.hot && target === 'tauri') {
+    if (import.meta.hot && target === 'native') {
       const development = window[key];
       development.description = {
         sourceId: description.sourceId,
@@ -98,14 +98,14 @@ function start(loadComponent, prepareGraphics) {
     Object.assign(document.documentElement.dataset, {
       urivfFormat: frontend.pwa ? 'pwa' : target,
       urivfTarget: target,
-      urivfHost: target === 'tauri' ? 'tauri' : 'browser',
+      urivfHost: target === 'native' ? 'tauri' : 'browser',
       urivfOs: os,
       urivfAppVersion: frontend.appVersion,
       urivfBackendMs: String(Math.round(elapsed)),
       urivfBackendVersion: description.backendVersion,
       urivfBackendSourceId: description.sourceId,
       urivfBackendProtocol: String(description.protocolVersion),
-      ...(target === 'tauri'
+      ...(target === 'native'
         ? {
             tauriOs: description.os,
             tauriVersion: frontend.appVersion,
@@ -122,6 +122,7 @@ function start(loadComponent, prepareGraphics) {
     const options = {
       backend,
       ownsDocument: true,
+      featurePlugins,
       manifest: defineAssetManifest(frontend.assets),
       assetsRoot: root,
       canvasKitRoot: runtime,

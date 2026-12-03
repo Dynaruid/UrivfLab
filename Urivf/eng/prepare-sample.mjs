@@ -6,6 +6,7 @@ import { withPublicationLock, removeDirectory } from '../sdk/tooling/cli/src/pub
 import { readWebRuntime } from '../sdk/tooling/contracts/src/web-runtime.mjs';
 import { verifyPackageSourceInputs } from './package-source-inputs.mjs';
 import { checkRustPackages } from '../backend/eng/build-supply.mjs';
+import { featureNames, foregroundName } from '../sdk/tooling/contracts/src/feature-packages.mjs';
 import { rustPackages } from '../sdk/tooling/cli/src/rust-supply.mjs';
 import { sha256 } from '../sdk/tooling/contracts/src/node-files.mjs';
 import {
@@ -16,25 +17,21 @@ import {
 } from '../sdk/tooling/cli/src/build-cache.mjs';
 import { buildSdk } from './build-sdk.mjs';
 import { withSdkLock } from './sdk-lock.mjs';
+import { workspaceDependencies, workspacePackages } from './workspace-packages.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const workspace = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const packages = new Map(
-  workspace.workspaces.map((relative) => {
-    const directory = path.join(root, relative);
-    const { name } = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
-    return [name, directory];
-  }),
-);
+const featureWorkspaces = [...workspacePackages]
+  .filter(([, pkg]) => pkg.manifest.urivf?.schema === 'urivf.package/v1')
+  .map(([name]) => name);
+const fullName = (name) => (featureWorkspaces.includes(name) ? name : '@urivf/' + name);
 const supply = [
   'core',
   'sdk',
   'skia-web',
+  ...featureWorkspaces,
   'vite',
   'cli',
   'tooling-contracts',
-  'material',
-  'cupertino',
   'backend-rust',
   'backend-wasm',
   'backend-tauri',
@@ -54,7 +51,7 @@ function pack(directory, names = supply) {
   fs.mkdirSync(directory, { recursive: true });
   const args = [
     'pack',
-    ...names.flatMap((name) => ['--workspace', '@urivf/' + name]),
+    ...names.flatMap((name) => ['--workspace', fullName(name)]),
     '--pack-destination',
     directory,
     '--ignore-scripts',
@@ -82,7 +79,7 @@ function verifySource(names) {
   readWebRuntime(root);
   checkRustPackages();
   for (const name of names.filter((name) => !name.startsWith('backend-')))
-    verifyPackageSourceInputs(packages.get('@urivf/' + name));
+    verifyPackageSourceInputs(workspacePackages.get(fullName(name)).directory);
 }
 
 const generated = new Set([
@@ -98,7 +95,7 @@ const generated = new Set([
   'DerivedData',
 ]);
 function archiveInput(name) {
-  const directory = packages.get('@urivf/' + name);
+  const { directory } = workspacePackages.get(fullName(name));
   const metadata = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
   const positives = metadata.files.filter((file) => !file.startsWith('!'));
   const negatives = metadata.files
@@ -148,7 +145,7 @@ function archiveInput(name) {
 
 function currentArchive(app, manifest, name) {
   const reference =
-    manifest.dependencies?.['@urivf/' + name] ?? manifest.devDependencies?.['@urivf/' + name];
+    manifest.dependencies?.[fullName(name)] ?? manifest.devDependencies?.[fullName(name)];
   if (!reference?.startsWith('file:')) return;
   const archive = path.resolve(app, reference.slice(5));
   if (
@@ -173,11 +170,16 @@ export function prepareSample(app, install, buildSignal) {
     return withPublicationLock(app, async () => {
       const manifestPath = path.join(app, 'package.json');
       const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-      const selected = new Set(rustPackages(readApp(app).config.targets));
+      const { config } = readApp(app);
+      const features = workspaceDependencies([
+        ...featureNames(config),
+        ...featureWorkspaces.filter(
+          (name) => manifest.dependencies?.[name] && name !== foregroundName,
+        ),
+      ]);
+      const selected = new Set([...rustPackages(config.targets), ...features]);
       const names = supply.filter((name) =>
-        name.startsWith('backend-')
-          ? selected.has(name)
-          : !['material', 'cupertino'].includes(name) || manifest.dependencies?.['@urivf/' + name],
+        name.startsWith('backend-') || featureWorkspaces.includes(name) ? selected.has(name) : true,
       );
       if (!buildSignal) verifySource(names);
       const state = path.join(app, '.urivf', 'sdk-archive-inputs.json');

@@ -12,9 +12,10 @@ import type { Disposable } from '@urivf/core/foundation/disposable';
 import type { ApplicationDefinition } from '@urivf/core/hosting/runtime';
 import type { PluginPlatformMessagePort } from './runtime/plugin-port.ts';
 
-type Target = 'web' | 'tauri';
+type Target = 'web' | 'native';
 export interface PluginEnvironment {
   readonly target: Target;
+  invokeBackend(command: string, input: unknown): Promise<unknown>;
   invokeNative(command: string, input: unknown): Promise<unknown>;
 }
 export interface PluginMethod<A, R> {
@@ -66,14 +67,14 @@ export function definePlatformPlugin<M extends Methods, E>(
     new Set(targets).size !== targets.length ||
     targets.some(
       (target) =>
-        (target !== 'web' && target !== 'tauri') || typeof adapters[target] !== 'function',
+        (target !== 'web' && target !== 'native') || typeof adapters[target] !== 'function',
     )
   )
     throw new Error('Invalid application plugin declaration');
   const manifest = Object.freeze({ id, version, targets: Object.freeze([...targets]) });
   const methods = 'urivf/plugins/' + id + '/methods';
   const events = 'urivf/plugins/' + id + '/events';
-  const clients = new WeakMap<BinaryMessenger, PluginClient<M, E>>();
+
   const plugin: AppPlugin & {
     connect(context: { readonly binaryMessenger?: BinaryMessenger }): PluginClient<M, E>;
   } = {
@@ -147,6 +148,21 @@ export function definePlatformPlugin<M extends Methods, E>(
         },
       });
     },
+    ...createPlatformPluginClient<M, E>({ id, version }),
+  };
+  return Object.freeze(plugin);
+}
+
+export function createPlatformPluginClient<M extends Methods, E>({
+  id,
+  version,
+}: Pick<PluginManifest, 'id' | 'version'>): {
+  connect(context: { readonly binaryMessenger?: BinaryMessenger }): PluginClient<M, E>;
+} {
+  const methods = 'urivf/plugins/' + id + '/methods';
+  const events = 'urivf/plugins/' + id + '/events';
+  const clients = new WeakMap<BinaryMessenger, PluginClient<M, E>>();
+  return {
     connect(context) {
       const messenger = context.binaryMessenger;
       if (!messenger)
@@ -170,7 +186,6 @@ export function definePlatformPlugin<M extends Methods, E>(
       return client;
     },
   };
-  return Object.freeze(plugin);
 }
 
 const appPlugins = new WeakMap<ApplicationDefinition, readonly AppPlugin[]>();
@@ -189,6 +204,10 @@ export function installAppPlugins(
   definition: ApplicationDefinition,
   port: PluginPlatformMessagePort,
   environment: PluginEnvironment,
+  features: readonly AppPlugin[] = [],
 ): void {
-  for (const plugin of appPlugins.get(definition) ?? []) plugin.install(port, environment);
+  const all = [...(appPlugins.get(definition) ?? []), ...features];
+  if (new Set(all.map((plugin) => plugin.manifest.id)).size !== all.length)
+    throw new Error('Duplicate application plugin ID');
+  for (const plugin of all) plugin.install(port, environment);
 }

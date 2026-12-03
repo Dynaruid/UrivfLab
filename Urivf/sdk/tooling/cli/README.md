@@ -18,9 +18,35 @@ npm.cmd run typecheck
 npx.cmd --no-install urivf dev --app . --target web
 ```
 
-`create` includes both design packages and both targets by default. Set `--designs none`, `--designs material` or `--designs cupertino` to choose a smaller starter. Choose `--target web --static --no-backend` for a regular website that uses the supplied default Wasm. Choose `--target tauri` for an installed app. On Linux and macOS use `npm` and `npx`.
+`create` includes both design packages and both targets by default. Set `--designs none`, `--designs material` or `--designs cupertino` to choose a smaller starter. Choose `--target web --static --no-backend --designs none` for a regular website that uses the supplied default Wasm. Choose `--target windows` for an installed app. On Linux and macOS use `npm` and `npx`.
 
-Use `urivf supply --app . --packages C:/dev/urivf-packages` followed by `npm.cmd install --workspaces=false` to update the SDK. Commit the app's npm lock and the `backend/locks/<target>/Cargo.lock` files produced by `prepare`. When Cargo dependencies change, run `prepare --update-lock` for each affected target. The build restores the selected lock and invokes Cargo with `--locked`.
+Use `urivf supply --app . --packages C:/dev/urivf-packages` followed by `npm.cmd install --workspaces=false` to update the SDK. Commit the app's npm lock and the `backend/locks/{web,native}/Cargo.lock` files produced by `prepare`. When Cargo dependencies change, run `prepare --update-lock` for each affected target. The build restores the selected lock and invokes Cargo with `--locked`.
+
+## Urivf feature packages
+
+Build and run commands take one destination through `--target web|windows|linux|macos|android|ios`. The app configures its browser and native host through `urivf.targets.web` and `urivf.targets.native`. When updating an existing app, rename `urivf.targets.tauri` to `native` and move `backend/locks/tauri/Cargo.lock` to `backend/locks/native/Cargo.lock`. Keep the installed application identifier.
+
+`urivf create-package ./greetings --name @demo/greetings` creates a TypeScript API in `src/index.ts` and the Rust command it calls in `urivf/src/lib.rs`. Omitting `--name` uses the directory name as the npm package name. The generated README covers packaging and app usage.
+
+List installed package names in the app's `urivf.packages`. TypeScript libraries such as Material and Cupertino declare `"urivf": { "schema": "urivf.package/v1" }` alongside standard npm `exports` for JavaScript and type declarations. Import the same subpaths on Web and native, for example `@urivf/material/widgets`. Vite bundles the imported modules in each frontend. A package can also declare a shared Rust implementation in its `package.json`.
+
+```json
+{
+  "urivf": {
+    "schema": "urivf.package/v1",
+    "shared": {
+      "adapter": "./adapter.js",
+      "crate": { "manifest": "./urivf/Cargo.toml", "kind": "registry" }
+    }
+  }
+}
+```
+
+The CLI links the same crate's `register(&mut Registry)` into the app's `backend_bg.wasm` on Web and the host binary on native targets. Features also build in apps without an app-owned Rust crate. The adapter is an ES module with an `AppPlugin` default export. It can call the same Rust command on both targets through `host.invokeBackend(command, input)`.
+
+A target can override the shared adapter or crate in `urivf.targets.web` or `urivf.targets.native`. A native-only library used directly by its host, such as the platform-view foreground, declares `targets.native.crate.kind` as `library`. Ship the declared files in the npm package. Window permissions remain under app control.
+
+[Example counter package](../../../../packages/example-counter/package.json) · [Native platform-view foreground](../../../../packages/skia-foreground/package.json)
 
 ## Develop the app
 
@@ -47,7 +73,7 @@ Web rendering defaults to `direct`. Add `?renderMode=auto` to the app URL or set
 
 Set `urivf.crossOriginIsolated` in the app's `package.json`. The default, `true`, adds `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` to web development and preview responses and to the Tauri app. Set it to `false` and restart the server or rebuild Tauri to disable the policy. With the setting disabled, pass `--cross-origin-isolated` to `urivf dev` or `urivf run` for a web session to enable it. The renderer checks shared-memory support separately at runtime.
 
-For shared memory in a bundled Android Tauri app, set `urivf.targets.tauri.androidCrossOriginIsolated` to `true` and rebuild. With `urivf.crossOriginIsolated` enabled, the host sends `Document-Isolation-Policy: isolate-and-require-corp` on app responses. On supported WebView profiles it allows isolated APIs for the bundled `https://tauri.localhost` origin. Android WebView can still share a renderer process with other origins. [Android WebView profile API](https://developer.android.com/reference/androidx/webkit/Profile#setCrossOriginIsolatedAllowlist(java.util.Set))
+For shared memory in a bundled Android Tauri app, set `urivf.targets.native.androidCrossOriginIsolated` to `true` and rebuild. With `urivf.crossOriginIsolated` enabled, the host sends `Document-Isolation-Policy: isolate-and-require-corp` on app responses. On supported WebView profiles it allows isolated APIs for the bundled `https://tauri.localhost` origin. Android WebView can still share a renderer process with other origins. [Android WebView profile API](https://developer.android.com/reference/androidx/webkit/Profile#setCrossOriginIsolatedAllowlist(java.util.Set))
 
 For static web deployment, serve these headers on documents and worker scripts over HTTPS. Cross-origin assets need CORS or CORP according to how they are requested. Check embedding documents and iframe permissions. COOP `same-origin` severs the `window.opener` relationship with popups on other origins. [Cross-origin isolation deployment](https://web.dev/articles/coop-coep)
 
@@ -58,15 +84,15 @@ In isolated WebViews that hide the global `SharedArrayBuffer` constructor, the S
 ## Build and run Tauri
 
 ```powershell
-npx.cmd --no-install urivf prepare --app . --target tauri --platform windows
-npx.cmd --no-install urivf doctor --app . --target tauri --platform windows
-npx.cmd --no-install urivf build --app . --target tauri --platform windows
-npx.cmd --no-install urivf run --app . --target tauri --platform windows
+npx.cmd --no-install urivf prepare --app . --target windows
+npx.cmd --no-install urivf doctor --app . --target windows
+npx.cmd --no-install urivf build --app . --target windows
+npx.cmd --no-install urivf run --app . --target windows
 ```
 
-Use `dev --target tauri --platform windows` for a WebView attached to Vite. For CI, use `build --target tauri --frontend-only` to publish `.urivf/tauri/frontend/` and `pack --target tauri --platform <os> --frontend <directory>` from the same app source and SDK supply. The CLI generates `.urivf/tauri/host/`, restores Cargo.lock, invokes the app's installed Tauri CLI and publishes packages under `.urivf/tauri/<os>-<architecture>/`. The package metadata records the embedded frontend build ID and Rust target.
+Use `dev --target windows` for a WebView attached to Vite. For CI, use `build --target windows --frontend-only` to publish `.urivf/tauri/frontend/` and `pack --target <os> --frontend <directory>` from the same app source and SDK supply. The CLI generates `.urivf/tauri/host/`, restores Cargo.lock, invokes the app's installed Tauri CLI and publishes packages under `.urivf/tauri/<os>-<architecture>/`. The package metadata records the embedded frontend build ID and Rust target.
 
-Set the identifier, window sizes and app capabilities in `targets.tauri`. This entry in `targets.tauri.windows` enables text clipboard, Android safe area, mobile haptics and Android system Back for the `main` WebView.
+Set the identifier, window sizes and app capabilities in `targets.native`. This entry in `targets.native.windows` enables text clipboard, Android safe area, mobile haptics and Android system Back for the `main` WebView.
 
 ```json
 {
@@ -78,15 +104,15 @@ Set the identifier, window sizes and app capabilities in `targets.tauri`. This e
 }
 ```
 
-Omit `clipboard` to use the WebView clipboard. Each explicit `false` disables that action. Omit `haptics` to use WebView vibration, or set it to `false` to disable feedback. With `haptics: true`, Android and iOS use the native plugin and desktop calls complete quietly. Android registers a system Back listener while a framework owner requests it. The generated ACL is scoped to the declared WebView labels. Re-run `prepare --target tauri --platform <os> --update-lock` when adopting the plugin.
+Omit `clipboard` to use the WebView clipboard. Each explicit `false` disables that action. Omit `haptics` to use WebView vibration, or set it to `false` to disable feedback. With `haptics: true`, Android and iOS use the native plugin and desktop calls complete quietly. Android registers a system Back listener while a framework owner requests it. The generated ACL is scoped to the declared WebView labels. Re-run `prepare --target <os> --update-lock` when adopting the plugin.
 
-Set `windowsRetainedViewport: true` on a Windows window whose Urivf canvas fills the document. The host keeps a WebView2 surface large enough for the monitor work area and updates the document root to the current client size. Use the app container's dimensions for responsive layout. `window.innerWidth`, `window.innerHeight`, and CSS viewport units use the retained WebView2 size. Re-run `prepare --target tauri --platform windows --update-lock` when changing this option.
+Set `windowsRetainedViewport: true` on a Windows window whose Urivf canvas fills the document. The host keeps a WebView2 surface large enough for the monitor work area and updates the document root to the current client size. Use the app container's dimensions for responsive layout. `window.innerWidth`, `window.innerHeight`, and CSS viewport units use the retained WebView2 size. Re-run `prepare --target windows --update-lock` when changing this option.
 
 Set `windowsMenu: false` on a window to omit its declared native menu and accelerators on Windows. Linux and macOS use the window's `menu` declaration.
 
 When the left border moves, the visible client can shift horizontally inside the retained surface. Use `getBoundingClientRect()` for the app container's position within the WebView. To position a top-layer dialog relative to the client, include the horizontal offset `var(--urivf-viewport-left, 0px)`.
 
-Use `deviceServices` on each `targets.tauri.windows[]` entry to enable services, for example `["location", "files", "store"]`. The host adds the required plugins and permissions for those WebViews. For iOS add app-authored `targets.tauri.deviceUsage` descriptions for the selected `location`, `camera` or `barcode`, `nfc` and `biometrics` services. Use the `camera` description for barcode. For incoming links, enable `deepLinks` on the window and set `targets.tauri.deepLinks.schemes`. Optional `domains` entries have `host` and `pathPrefix` fields. Associated HTTPS domains need the platform association files and signing configuration. [Tauri Deep Linking](https://v2.tauri.app/plugin/deep-linking/)
+Use `deviceServices` on each `targets.native.windows[]` entry to enable services, for example `["location", "files", "store"]`. The host adds the required plugins and permissions for those WebViews. For iOS add app-authored `targets.native.deviceUsage` descriptions for the selected `location`, `camera` or `barcode`, `nfc` and `biometrics` services. Use the `camera` description for barcode. For incoming links, enable `deepLinks` on the window and set `targets.native.deepLinks.schemes`. Optional `domains` entries have `host` and `pathPrefix` fields. Associated HTTPS domains need the platform association files and signing configuration. [Tauri Deep Linking](https://v2.tauri.app/plugin/deep-linking/)
 
 Place custom icons in `platform/icons/`. Place Android and Apple overrides relative to the generated project in `platform/android/project/` and `platform/ios/project/`. Optional `platform/<os>/tauri.conf.json` files accept bundle settings and CSP. Keep signing keys in the platform toolchain or build environment.
 

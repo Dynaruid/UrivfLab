@@ -1,11 +1,11 @@
+import { platforms } from './tauri-platforms.mjs';
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
 import path from 'node:path';
 import { verifyAppAssets } from '@urivf/tooling-contracts/app-assets';
 import { defineConfig } from '@urivf/sdk/runtime/config';
 import { supplyRunner } from './supply-runner.mjs';
-import { isTemplateInput } from './template-inputs.mjs';
-import { ensureDirectory, removeDirectory } from './publication.mjs';
+import { createFromTemplate, isTemplateInput } from './template-inputs.mjs';
 
 const template = path.resolve(import.meta.dirname, '../templates/urivf-app');
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -31,32 +31,16 @@ export function createApp(
   )
     throw new Error('Designs must select material, cupertino, both, or none');
   if (
-    !['web', 'tauri', 'both'].includes(buildTarget) ||
-    (staticWeb && buildTarget === 'tauri') ||
+    !['web', ...platforms, 'both'].includes(buildTarget) ||
+    (staticWeb && !['web', 'both'].includes(buildTarget)) ||
     (noBackend && buildTarget !== 'web')
   )
     throw new Error(
-      'Select web, tauri or both. --no-backend requires web and --static requires a web target',
+      'Select a Web or native host. --no-backend requires web and --static requires a web target',
     );
-  const target = path.resolve(destination);
-  const existing = fs.lstatSync(target, { throwIfNoEntry: false });
-  if (existing && (!existing.isDirectory() || fs.readdirSync(target).length))
-    throw new Error('Destination must be an empty ordinary directory');
-  const parent = ensureDirectory(path.dirname(target));
-  const stage = fs.mkdtempSync(path.join(parent, '.urivf-create-'));
-  try {
-    populateApp(stage, name, designs, packages, { target: buildTarget, staticWeb, noBackend });
-    if (existing) fs.rmdirSync(target);
-    try {
-      fs.renameSync(stage, target);
-    } catch (error) {
-      if (existing && !fs.existsSync(target)) fs.mkdirSync(target);
-      throw error;
-    }
-    return target;
-  } finally {
-    removeDirectory(stage, parent);
-  }
+  return createFromTemplate(destination, (stage) =>
+    populateApp(stage, name, designs, packages, { target: buildTarget, staticWeb, noBackend }),
+  );
 }
 
 function populateApp(destination, name, designs, packages, { target, staticWeb, noBackend }) {
@@ -92,10 +76,15 @@ function populateApp(destination, name, designs, packages, { target, staticWeb, 
     },
   });
   const manifest = read(path.join(template, 'package.json.template'));
+  if (designs.length < 2) delete manifest.dependencies['@urivf/example-counter'];
+  for (const design of ['material', 'cupertino']) {
+    if (!designs.includes(design)) delete manifest.dependencies['@urivf/' + design];
+  }
+  manifest.urivf.packages = manifest.urivf.packages.filter((name) => manifest.dependencies[name]);
   const { pwa } = manifest.urivf.targets.web;
-  const { tauri } = manifest.urivf.targets;
+  const { native: tauri } = manifest.urivf.targets;
   manifest.name = name.toLowerCase();
-  const web = target !== 'tauri';
+  const web = target === 'web' || target === 'both';
   const native = target !== 'web';
   if (noBackend) delete manifest.urivf.backend;
   manifest.urivf = defineConfig({
@@ -111,7 +100,7 @@ function populateApp(destination, name, designs, packages, { target, staticWeb, 
           }
         : {}),
       ...(native
-        ? { tauri: { ...tauri, identifier: 'dev.urivf.' + manifest.name + '.tauri' } }
+        ? { native: { ...tauri, identifier: 'dev.urivf.' + manifest.name + '.tauri' } }
         : {}),
     },
   });
@@ -122,11 +111,8 @@ function populateApp(destination, name, designs, packages, { target, staticWeb, 
     delete manifest.devDependencies['@tauri-apps/cli'];
   }
   for (const script of Object.keys(manifest.scripts)) {
-    if ((!web && script.endsWith(':web')) || (!native && script.endsWith(':tauri')))
+    if ((!web && script.endsWith(':web')) || (!native && script === 'pack'))
       delete manifest.scripts[script];
-  }
-  for (const design of ['material', 'cupertino']) {
-    if (!designs.includes(design)) delete manifest.dependencies['@urivf/' + design];
   }
   verifyAppAssets(destination, manifest.urivf.assets);
   write(path.join(destination, 'package.json'), manifest);

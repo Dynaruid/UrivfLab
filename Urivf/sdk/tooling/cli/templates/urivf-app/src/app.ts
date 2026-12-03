@@ -113,7 +113,7 @@ import { GlobalKey } from '@urivf/core/framework/widgets/global-key';
 import type { Disposable } from '@urivf/core/foundation/disposable';
 import { DrawingLab } from './drawing.ts';
 import { TextLab } from './text-lab.ts';
-import { examplePlugin } from './example-plugin.ts';
+import { examplePlugin } from '@urivf/example-counter';
 import type { StreamSubscription } from '@urivf/core/services/event-stream';
 export interface ApplicationState {
   readonly initialText: string;
@@ -125,7 +125,6 @@ export function defineApplication(state: ApplicationState): ApplicationDefinitio
   return defineApp({
     id: 'urivf.sample',
     defaultFont: 'sample-font',
-    plugins: [examplePlugin],
     createRoot: (context, scheduler) => new SampleApp(state.initialText, context, scheduler),
   });
 }

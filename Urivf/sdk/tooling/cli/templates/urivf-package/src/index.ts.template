@@ -1,0 +1,7 @@
+type Invoke = (command: string, input: unknown) => Promise<unknown>;
+
+export async function greet(name: string, invoke: Invoke): Promise<string> {
+  const result = await invoke('__COMMAND__', name);
+  if (typeof result !== 'string') throw new TypeError('Expected a greeting from the backend');
+  return result;
+}

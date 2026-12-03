@@ -29,7 +29,7 @@ const built = path.resolve(`sample/urivf-testbed-app-3/.urivf/tauri/android-${ar
 const release = JSON.parse(readFileSync(path.join(built, 'package.json'), 'utf8'));
 const supply = JSON.parse(
   readFileSync(
-    new URL('../sdk/tooling/cli/templates/tauri/skia-foreground/supply.json', import.meta.url),
+    new URL('../../packages/skia-foreground/urivf/supply.json', import.meta.url),
     'utf8',
   ),
 );

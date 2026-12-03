@@ -80,7 +80,7 @@ function suppliedFiles(app, previous) {
     Object.entries({ ...manifest.dependencies, ...manifest.devDependencies })
       .filter(
         ([name, spec]) =>
-          /^@urivf\/[a-z0-9-]+$/.test(name) &&
+          (/^@urivf\/[a-z0-9-]+$/.test(name) || manifest.urivf?.packages?.includes(name)) &&
           typeof spec === 'string' &&
           spec.startsWith('file:.urivf/supply/') &&
           spec.endsWith('.tgz'),

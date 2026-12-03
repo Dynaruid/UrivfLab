@@ -89,7 +89,7 @@ export interface TauriWindowConfig {
   readonly applePlatformViews?: boolean;
   readonly commands?: readonly string[];
 }
-export interface TauriTargetConfig {
+export interface UrivfTargetConfig {
   readonly identifier: string;
   readonly productName?: string;
   /** Opt the bundled HTTPS app origin into Android WebView's cross-origin-isolated APIs. */
@@ -110,6 +110,7 @@ export interface UrivfConfig {
   readonly name: string;
   readonly displayName?: string;
   readonly appEntry: string;
+  readonly packages?: readonly string[];
   readonly assets: readonly AppAsset[];
   readonly crossOriginIsolated?: boolean;
   readonly localizations?: {
@@ -120,7 +121,7 @@ export interface UrivfConfig {
   readonly backend?: { readonly manifest: string };
   readonly targets: {
     readonly web?: { readonly pwa?: PwaConfig };
-    readonly tauri?: TauriTargetConfig;
+    readonly native?: UrivfTargetConfig;
   };
 }
 function localPath(value: string): void {
@@ -252,7 +253,7 @@ export function defineConfig(configuration: unknown): UrivfConfig {
     throw new Error('Application package.json requires an urivf configuration object');
   const value = configuration as UrivfConfig;
   if (value.schema !== 'urivf.app/v4')
-    throw new Error('Use urivf.app/v4 with appEntry and targets.web or targets.tauri');
+    throw new Error('Use urivf.app/v4 with appEntry and targets.web or targets.native');
   if (typeof value.name !== 'string' || !/^[A-Z][A-Za-z0-9]*$/.test(value.name))
     throw new Error('Invalid app schema/name');
   /* oxlint-disable no-control-regex -- Control code points are deliberately matched for input validation or normalization. */
@@ -265,6 +266,17 @@ export function defineConfig(configuration: unknown): UrivfConfig {
     throw new Error('Invalid app displayName');
   /* oxlint-enable no-control-regex */
   localPath(value.appEntry);
+  if (
+    value.packages !== undefined &&
+    (!Array.isArray(value.packages) ||
+      value.packages.some(
+        (name) =>
+          typeof name !== 'string' ||
+          !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name),
+      ) ||
+      new Set(value.packages).size !== value.packages.length)
+  )
+    throw new Error('urivf.packages must list distinct npm package names');
   const assets = defineAssets(value.assets === undefined ? [] : value.assets);
   if (value.crossOriginIsolated !== undefined && typeof value.crossOriginIsolated !== 'boolean')
     throw new Error('crossOriginIsolated must be a boolean');
@@ -294,10 +306,10 @@ export function defineConfig(configuration: unknown): UrivfConfig {
     !targets ||
     typeof targets !== 'object' ||
     Array.isArray(targets) ||
-    Object.keys(targets).some((key) => key !== 'web' && key !== 'tauri') ||
-    (targets.web === undefined && targets.tauri === undefined)
+    Object.keys(targets).some((key) => key !== 'web' && key !== 'native') ||
+    (targets.web === undefined && targets.native === undefined)
   )
-    throw new Error('Declare targets.web or targets.tauri');
+    throw new Error('Declare targets.web or targets.native');
   if (
     targets.web !== undefined &&
     (!targets.web ||
@@ -312,6 +324,7 @@ export function defineConfig(configuration: unknown): UrivfConfig {
     name,
     ...(displayName === undefined ? {} : { displayName }),
     appEntry,
+    ...(value.packages ? { packages: Object.freeze([...value.packages]) } : {}),
     assets,
     crossOriginIsolated: value.crossOriginIsolated ?? true,
     ...(value.localizations ? { localizations: Object.freeze({ ...value.localizations }) } : {}),
@@ -324,7 +337,7 @@ export function defineConfig(configuration: unknown): UrivfConfig {
             ),
           }
         : {}),
-      ...(targets.tauri === undefined ? {} : { tauri: defineTauri(targets.tauri) }),
+      ...(targets.native === undefined ? {} : { native: defineTauri(targets.native) }),
     }),
   });
 }
@@ -385,7 +398,7 @@ export function validDeviceFeatures(value: unknown): value is readonly DeviceFea
   );
 }
 
-function defineDeepLinks(value: NonNullable<TauriTargetConfig['deepLinks']>) {
+function defineDeepLinks(value: NonNullable<UrivfTargetConfig['deepLinks']>) {
   if (
     !value ||
     Object.keys(value).some((key) => !['schemes', 'domains'].includes(key)) ||
@@ -412,7 +425,7 @@ function defineDeepLinks(value: NonNullable<TauriTargetConfig['deepLinks']>) {
               (typeof entry.pathPrefix !== 'string' || !/^\/[^?#\s"<>&]*$/.test(entry.pathPrefix))),
         )))
   )
-    throw new Error('Invalid targets.tauri.deepLinks schemes or domains');
+    throw new Error('Invalid targets.native.deepLinks schemes or domains');
   return Object.freeze({
     schemes: Object.freeze([...value.schemes]),
     ...(value.domains
@@ -421,7 +434,7 @@ function defineDeepLinks(value: NonNullable<TauriTargetConfig['deepLinks']>) {
   });
 }
 
-function defineTauri(tauri: TauriTargetConfig): TauriTargetConfig {
+function defineTauri(tauri: UrivfTargetConfig): UrivfTargetConfig {
   if (
     !tauri ||
     typeof tauri !== 'object' ||
@@ -441,19 +454,19 @@ function defineTauri(tauri: TauriTargetConfig): TauriTargetConfig {
     typeof tauri.identifier !== 'string' ||
     !/^[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)+$/.test(tauri.identifier)
   )
-    throw new Error('targets.tauri requires a reverse-DNS identifier');
+    throw new Error('targets.native requires a reverse-DNS identifier');
   if (
     tauri.productName !== undefined &&
     (typeof tauri.productName !== 'string' ||
       !tauri.productName.trim() ||
       /[<>:"/\\|?*]/.test(tauri.productName))
   )
-    throw new Error('Invalid targets.tauri.productName');
+    throw new Error('Invalid targets.native.productName');
   if (
     tauri.androidCrossOriginIsolated !== undefined &&
     typeof tauri.androidCrossOriginIsolated !== 'boolean'
   )
-    throw new Error('targets.tauri.androidCrossOriginIsolated must be a boolean');
+    throw new Error('targets.native.androidCrossOriginIsolated must be a boolean');
   const fontOrigins = tauri.webFontOrigins;
   if (
     fontOrigins !== undefined &&
@@ -466,7 +479,7 @@ function defineTauri(tauri: TauriTargetConfig): TauriTargetConfig {
           new URL(origin).origin !== origin,
       ))
   )
-    throw new Error('targets.tauri.webFontOrigins requires HTTPS origins');
+    throw new Error('targets.native.webFontOrigins requires HTTPS origins');
   const usage = tauri.deviceUsage;
   if (
     usage !== undefined &&
@@ -481,7 +494,7 @@ function defineTauri(tauri: TauriTargetConfig): TauriTargetConfig {
           /[\0\u0001-\u0008\u000B\u000C\u000E-\u001F]/.test(text),
       ))
   )
-    throw new Error('Invalid targets.tauri.deviceUsage purpose text');
+    throw new Error('Invalid targets.native.deviceUsage purpose text');
   const links = tauri.deepLinks === undefined ? undefined : defineDeepLinks(tauri.deepLinks);
   const base = {
     ...tauri,
@@ -491,7 +504,7 @@ function defineTauri(tauri: TauriTargetConfig): TauriTargetConfig {
   };
   if (tauri.windows === undefined) return Object.freeze(base);
   if (!Array.isArray(tauri.windows) || !tauri.windows.length)
-    throw new Error('targets.tauri.windows requires at least one window');
+    throw new Error('targets.native.windows requires at least one window');
   const labels = new Set<string>();
   const windows = (tauri.windows as readonly TauriWindowConfig[]).map((window) => {
     if (
