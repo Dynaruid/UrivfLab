@@ -15,8 +15,8 @@
     "**/.metadata/**",
     "**/archetype-resources/**",
     "**/META-INF/maven/**",
-    "**/Urivf/backend/packages/tauri",
-    "**/Urivf/backend/packages/tauri/**",
+    "**/Urivf/backend/tauri-plugin-urivf-backend/npm",
+    "**/Urivf/backend/tauri-plugin-urivf-backend/npm/**",
     "**/sample/*/.urivf",
     "**/sample/*/.urivf/**",
     "**/reference/flutter-master/**"

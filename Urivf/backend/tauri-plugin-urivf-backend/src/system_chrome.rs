@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
+use crate::{allowed, Backend};
 use serde::{Deserialize, Serialize};
+use tauri::{Runtime, State, Webview};
+use urivf_backend_core::BackendError;
 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "method", content = "arguments")]
@@ -67,4 +70,32 @@ pub(crate) struct OverlayStyle {
     system_navigation_bar_divider_color: Option<u32>,
     system_navigation_bar_icon_brightness: Option<Brightness>,
     system_navigation_bar_contrast_enforced: Option<bool>,
+}
+
+#[tauri::command]
+pub(super) async fn system_chrome<R: Runtime>(
+    webview: Webview<R>,
+    backend: State<'_, Backend>,
+    request: SystemChromeRequest,
+) -> Result<(), BackendError> {
+    let features = allowed(&backend, &webview)?;
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    if features.system_chrome {
+        #[cfg(target_os = "ios")]
+        return crate::system_chrome_ios::apply(&webview, request).await;
+        #[cfg(target_os = "android")]
+        return crate::android::call(
+            &webview,
+            "systemChrome",
+            serde_json::to_value(request)
+                .map_err(|error| BackendError::new("invalid-arguments", error.to_string()))?,
+        )
+        .await;
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let _ = (features, request);
+    Err(BackendError::new(
+        "unsupported",
+        "SystemChrome is unavailable",
+    ))
 }

@@ -3,6 +3,7 @@ name = "urivf-backend-wasm"
 version = "0.1.0"
 edition = "2021"
 license = "BSD-3-Clause"
+exclude = ["/npm/"]
 
 [dependencies]
 urivf-backend-core = { path = "../urivf-backend-core", version = "=0.1.0" }

@@ -1,6 +1,23 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "default"]
+members = ["urivf-backend-core", "urivf-backend-wasm", "tauri-plugin-urivf-backend"]
+default-members = [".", "urivf-backend-core", "urivf-backend-wasm", "tauri-plugin-urivf-backend"]
+
+[package]
+name = "urivf-default-backend"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+publish = false
+
+[lib]
+path = "default.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+urivf-backend-core = { path = "urivf-backend-core", version = "=0.1.0" }
+urivf-backend-wasm = { path = "urivf-backend-wasm", version = "=0.1.0" }
+wasm-bindgen = "=0.2.128"
 
 [profile.release]
 opt-level = "s"

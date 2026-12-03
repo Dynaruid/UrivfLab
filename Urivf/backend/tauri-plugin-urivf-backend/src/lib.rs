@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: BSD-3-Clause
+use tauri::{
+    plugin::{Builder, TauriPlugin},
+    Manager, Runtime, State, Url, Webview,
+};
 use urivf_backend_core::{
     BackendError, BackendResult, ClipboardGrants, ClipboardInput, ClipboardPolicy, Description,
     Identity, Registry, Value,
 };
-use tauri::{
-    ipc::Channel,
-    plugin::{Builder, TauriPlugin},
-    Manager, Runtime, State, Url, Webview,
-};
-mod scroll_edge_effects;
+mod android;
+mod desktop_windows;
+mod device_store;
 mod file_drops;
 #[cfg(target_os = "ios")]
 mod ios_viewport;
-#[cfg(feature = "device-files")]
-mod picked_files;
-mod desktop_windows;
 mod locale_preferences;
 #[cfg(target_os = "macos")]
 mod macos;
 mod os_drag;
+mod picked_files;
 mod restoration;
+mod scroll_edge_effects;
 mod system_chrome;
 #[cfg(target_os = "ios")]
 mod system_chrome_ios;
@@ -30,9 +30,8 @@ mod window_acrylic;
 #[cfg(windows)]
 mod windows_fonts;
 
-use system_chrome::SystemChromeRequest;
-pub use scroll_edge_effects::{ScrollEdgeEffect, ScrollEdgeEffects};
 pub use desktop_windows::{DesktopWindowFeatures, MenuEntry, MenuGroup};
+pub use scroll_edge_effects::{ScrollEdgeEffect, ScrollEdgeEffects};
 
 #[derive(Clone, Copy)]
 pub struct WindowFeatures {
@@ -136,22 +135,6 @@ pub fn verify_app_webview<R: Runtime>(webview: &Webview<R>) -> Result<(), Backen
 }
 
 #[tauri::command]
-async fn preferred_locales<R: Runtime>(webview: Webview<R>) -> Result<Vec<String>, BackendError> {
-    verify_app_webview(&webview)?;
-    #[cfg(target_os = "android")]
-    {
-        #[derive(serde::Deserialize)]
-        struct Preferences {
-            locales: Vec<String>,
-        }
-        let result: Preferences = android_call(&webview, "preferredLocales", Value::Null).await?;
-        Ok(locale_preferences::bounded(result.locales))
-    }
-    #[cfg(not(target_os = "android"))]
-    locale_preferences::read().map(locale_preferences::bounded)
-}
-
-#[tauri::command]
 #[cfg_attr(feature = "generate-bindings", specta::specta)]
 async fn describe<R: Runtime>(
     webview: Webview<R>,
@@ -225,176 +208,6 @@ async fn clipboard_policy<R: Runtime>(
     Ok(urivf_backend_core::clipboard_policy(input))
 }
 
-#[derive(serde::Deserialize)]
-#[serde(tag = "operation", rename_all = "lowercase")]
-enum StoreInput {
-    Get { key: String },
-    Set { key: String, value: Value },
-    Remove { key: String },
-}
-
-#[tauri::command]
-async fn device_store<R: Runtime>(
-    webview: Webview<R>,
-    backend: State<'_, Backend>,
-    input: StoreInput,
-) -> BackendResult {
-    if !allowed(&backend, &webview)?
-        .device_services
-        .contains(&"store")
-    {
-        return Err(BackendError::new(
-            "permission-denied",
-            "Device store is disabled for this WebView",
-        ));
-    }
-    let key = match &input {
-        StoreInput::Get { key } | StoreInput::Set { key, .. } | StoreInput::Remove { key } => key,
-    };
-    if key.trim().is_empty() || key.contains('\0') || key.encode_utf16().count() > 200 {
-        return Err(BackendError::new(
-            "invalid-arguments",
-            "Invalid device store key",
-        ));
-    }
-    #[cfg(feature = "device-store")]
-    {
-        use tauri_plugin_store::StoreExt;
-        let map_error = |error: tauri_plugin_store::Error| {
-            BackendError::new("storage-error", error.to_string())
-        };
-        let store = webview
-            .store_builder("urivf-device-store.json")
-            .disable_auto_save()
-            .build()
-            .map_err(map_error)?;
-        match input {
-            StoreInput::Get { key } => {
-                let value = store.get(&key);
-                return Ok(urivf_backend_core::json!({ "found": value.is_some(), "value": value }));
-            }
-            StoreInput::Set { key, value } => store.set(key, value),
-            StoreInput::Remove { key } => {
-                store.delete(key);
-            }
-        }
-        store.save().map_err(map_error)?;
-        Ok(Value::Null)
-    }
-    #[cfg(not(feature = "device-store"))]
-    {
-        if let StoreInput::Set { value, .. } = input {
-            drop(value);
-        }
-        Err(BackendError::new(
-            "unsupported",
-            "Device store plugin is unavailable",
-        ))
-    }
-}
-
-#[derive(serde::Serialize)]
-struct SafeAreaInsets {
-    top: u32,
-    right: u32,
-    bottom: u32,
-    left: u32,
-}
-
-#[tauri::command]
-async fn watch_safe_area<R: Runtime>(
-    webview: Webview<R>,
-    backend: State<'_, Backend>,
-    subscription: String,
-    on_change: Channel<SafeAreaInsets>,
-) -> Result<(), BackendError> {
-    if !allowed(&backend, &webview)?.safe_area || !cfg!(target_os = "android") {
-        return Err(BackendError::new(
-            "unsupported",
-            "Native safe area is unavailable",
-        ));
-    }
-    #[cfg(target_os = "android")]
-    return android_call(
-        &webview,
-        "watchSafeArea",
-        serde_json::json!({
-            "view": webview.label(), "subscription": subscription, "onChange": on_change,
-        }),
-    )
-    .await;
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = (subscription, on_change);
-        Ok(())
-    }
-}
-
-#[tauri::command]
-async fn unwatch_safe_area<R: Runtime>(
-    webview: Webview<R>,
-    backend: State<'_, Backend>,
-    subscription: String,
-) -> Result<(), BackendError> {
-    allowed(&backend, &webview)?;
-    #[cfg(target_os = "android")]
-    return android_call(
-        &webview,
-        "unwatchSafeArea",
-        serde_json::json!({
-            "view": webview.label(), "subscription": subscription,
-        }),
-    )
-    .await;
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = subscription;
-        Ok(())
-    }
-}
-
-#[tauri::command]
-async fn dispatch_default_back<R: Runtime>(
-    webview: Webview<R>,
-    backend: State<'_, Backend>,
-) -> Result<(), BackendError> {
-    if allowed(&backend, &webview)?.android_back != Some(true) || !cfg!(target_os = "android") {
-        return Err(BackendError::new(
-            "unsupported",
-            "Android back is unavailable",
-        ));
-    }
-    #[cfg(target_os = "android")]
-    return android_call(&webview, "dispatchDefaultBack", Value::Null).await;
-    #[cfg(not(target_os = "android"))]
-    Ok(())
-}
-
-#[tauri::command]
-async fn system_chrome<R: Runtime>(
-    webview: Webview<R>,
-    backend: State<'_, Backend>,
-    request: SystemChromeRequest,
-) -> Result<(), BackendError> {
-    if !allowed(&backend, &webview)?.system_chrome || !cfg!(any(target_os = "android", target_os = "ios")) {
-        return Err(BackendError::new("unsupported", "SystemChrome is unavailable"));
-    }
-    #[cfg(target_os = "ios")]
-    return system_chrome_ios::apply(&webview, request).await;
-    #[cfg(target_os = "android")]
-    return android_call(
-        &webview,
-        "systemChrome",
-        serde_json::to_value(request).map_err(|error| BackendError::new("invalid-arguments", error.to_string()))?,
-    )
-    .await;
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        let _ = request;
-        Ok(())
-    }
-}
-
 #[tauri::command]
 async fn scroll_edge_effects<R: Runtime>(
     webview: Webview<R>,
@@ -407,7 +220,10 @@ async fn scroll_edge_effects<R: Runtime>(
     #[cfg(not(target_os = "ios"))]
     {
         let _ = effects;
-        Err(BackendError::new("unsupported", "Scroll edge effects require iOS 26"))
+        Err(BackendError::new(
+            "unsupported",
+            "Scroll edge effects require iOS 26",
+        ))
     }
 }
 
@@ -431,7 +247,10 @@ async fn set_window_acrylic<R: Runtime>(
     #[cfg(not(windows))]
     {
         let _ = enabled;
-        Err(BackendError::new("unsupported", "Desktop Acrylic requires Windows 11"))
+        Err(BackendError::new(
+            "unsupported",
+            "Desktop Acrylic requires Windows 11",
+        ))
     }
 }
 
@@ -440,9 +259,14 @@ async fn read_windows_fallback_font<R: Runtime>(
     webview: Webview<R>,
     backend: State<'_, Backend>,
 ) -> Result<tauri::ipc::Response, BackendError> {
-    let family = allowed(&backend, &webview)?.windows_fallback_font.ok_or_else(|| {
-        BackendError::new("permission-denied", "No system fallback font is configured for this WebView")
-    })?;
+    let family = allowed(&backend, &webview)?
+        .windows_fallback_font
+        .ok_or_else(|| {
+            BackendError::new(
+                "permission-denied",
+                "No system fallback font is configured for this WebView",
+            )
+        })?;
     #[cfg(windows)]
     {
         let error = |message: String| BackendError::new("platform-error", message);
@@ -455,7 +279,10 @@ async fn read_windows_fallback_font<R: Runtime>(
     #[cfg(not(windows))]
     {
         let _ = family;
-        Err(BackendError::new("unsupported", "Windows system fonts are unavailable"))
+        Err(BackendError::new(
+            "unsupported",
+            "Windows system fonts are unavailable",
+        ))
     }
 }
 
@@ -478,92 +305,10 @@ async fn read_system_fallback_font<R: Runtime>(
         Ok(tauri::ipc::Response::new(bytes))
     }
     #[cfg(not(any(target_os = "android", target_os = "linux", target_vendor = "apple")))]
-    Err(BackendError::new("unsupported", "System font matching is unavailable"))
-}
-
-#[tauri::command]
-async fn device_file_name<R: Runtime>(
-    webview: Webview<R>,
-    backend: State<'_, Backend>,
-    uri: String,
-) -> Result<Option<String>, BackendError> {
-    if !allowed(&backend, &webview)?
-        .device_services
-        .contains(&"files")
-    {
-        return Err(BackendError::new(
-            "permission-denied",
-            "File metadata is disabled for this WebView",
-        ));
-    }
-    if !Url::parse(&uri).is_ok_and(|url| url.scheme() == "content") {
-        return Err(BackendError::new(
-            "invalid-arguments",
-            "Expected an Android content URI",
-        ));
-    }
-    #[cfg(target_os = "android")]
-    {
-        #[derive(serde::Deserialize)]
-        struct Name {
-            name: Option<String>,
-        }
-        let selected: Name = android_call(
-            &webview,
-            "deviceFileName",
-            urivf_backend_core::json!({ "uri": uri }),
-        )
-        .await?;
-        Ok(selected.name)
-    }
-    #[cfg(not(target_os = "android"))]
     Err(BackendError::new(
         "unsupported",
-        "Android file metadata is unavailable",
+        "System font matching is unavailable",
     ))
-}
-
-#[tauri::command]
-async fn read_picked_file_range<R: Runtime>(
-    webview: Webview<R>,
-    backend: State<'_, Backend>,
-    path: String,
-    offset: u64,
-    length: usize,
-) -> Result<tauri::ipc::Response, BackendError> {
-    if !allowed(&backend, &webview)?.device_services.contains(&"files") {
-        return Err(BackendError::new("permission-denied", "File reading is disabled for this WebView"));
-    }
-    #[cfg(feature = "device-files")]
-    {
-        if length > 1024 * 1024 || offset > 9_007_199_254_740_991 {
-            return Err(BackendError::new("invalid-arguments", "A file read range must be within 1 MiB"));
-        }
-        let bytes = tauri::async_runtime::spawn_blocking(move || {
-            picked_files::read_range(&webview, &path, offset, length)
-        })
-        .await
-        .map_err(|error| BackendError::new("platform-error", error.to_string()))??;
-        Ok(tauri::ipc::Response::new(bytes))
-    }
-    #[cfg(not(feature = "device-files"))]
-    {
-        let _ = (path, offset, length);
-        Err(BackendError::new("unsupported", "File reading is unavailable"))
-    }
-}
-
-#[cfg(target_os = "android")]
-async fn android_call<R: Runtime, T: serde::de::DeserializeOwned>(
-    webview: &Webview<R>,
-    command: &str,
-    input: Value,
-) -> Result<T, BackendError> {
-    webview
-        .state::<tauri::plugin::PluginHandle<R>>()
-        .run_mobile_plugin_async(command, input)
-        .await
-        .map_err(|error| BackendError::new("platform-error", error.to_string()))
 }
 
 pub fn init<R: Runtime>(
@@ -575,7 +320,10 @@ pub fn init<R: Runtime>(
     let builder = Builder::new("urivf-backend");
     #[cfg(target_os = "ios")]
     let builder = builder.on_webview_ready(move |webview| {
-        if let Some(window) = windows.iter().find(|window| window.label == webview.label()) {
+        if let Some(window) = windows
+            .iter()
+            .find(|window| window.label == webview.label())
+        {
             ios_viewport::initialize(&webview);
             scroll_edge_effects::ios::initialize(&webview, window.scroll_edge_effects);
         }
@@ -605,20 +353,20 @@ pub fn init<R: Runtime>(
         })
         .invoke_handler(tauri::generate_handler![
             describe,
-            preferred_locales,
+            locale_preferences::preferred_locales,
             invoke,
             clipboard_policy,
-            watch_safe_area,
-            unwatch_safe_area,
-            dispatch_default_back,
-            system_chrome,
+            android::watch_safe_area,
+            android::unwatch_safe_area,
+            android::dispatch_default_back,
+            system_chrome::system_chrome,
             scroll_edge_effects,
             set_window_acrylic,
             read_windows_fallback_font,
             read_system_fallback_font,
-            device_store,
-            device_file_name,
-            read_picked_file_range,
+            device_store::device_store,
+            picked_files::device_file_name,
+            picked_files::read_picked_file_range,
             file_drops::watch_file_drops,
             file_drops::unwatch_file_drops,
             file_drops::read_dropped_file,

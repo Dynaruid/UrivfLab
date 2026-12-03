@@ -43,7 +43,7 @@
 | 원본 | 이전 사용처와 현재 대응 |
 | --- | --- |
 | `render/skia/font_services.h` | Windows 문단용 폰트 관리자 인터페이스였다. 당시 독립 문단 검사는 자체 테스트 코드에서 폰트를 초기화했다. |
-| `platform/windows/font_services.cpp` | 별도 네이티브 문단용 ICU와 DirectWrite 초기화였다. 실제 앱의 시스템 폰트 바이트 조회는 [Tauri 플러그인](../backend/crates/tauri-plugin-urivf-backend/src/windows_fonts.rs)이 담당한다. |
+| `platform/windows/font_services.cpp` | 별도 네이티브 문단용 ICU와 DirectWrite 초기화였다. 실제 앱의 시스템 폰트 바이트 조회는 [Tauri 플러그인](../backend/tauri-plugin-urivf-backend/src/windows_fonts.rs)이 담당한다. |
 | `platform/windows/input/WindowsMonotonic.h` | 입력 추적에 쓰던 QPC 시간축은 Rust의 `win32_input::monotonic_milliseconds`에서 검사했다. |
 | `platform/windows/input/WindowsInputTrace.h` | 트랙패드 추적용 매핑과 링 버퍼는 독립 Rust `input_trace` 모듈에 있었다. |
 | `platform/windows/input/WindowsPrecisionTrackpad.h` | 직접 조작 뷰포트는 독립 Windows 프로브의 `PrecisionTrackpad`가 사용했다. 실제 WebView는 브라우저가 전달하는 입력을 받는다. |

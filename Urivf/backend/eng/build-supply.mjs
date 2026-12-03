@@ -32,7 +32,6 @@ import {
 } from '../../sdk/tooling/cli/src/publication.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
-const packages = path.join(root, 'packages');
 const manifest = path.join(root, 'Cargo.toml');
 const lock = path.join(root, 'Cargo.lock');
 const options = ['build', '--locked', '--release', '--lib', '--target', wasmTarget];
@@ -54,10 +53,15 @@ function inputsForDefault() {
   return rustInputs([
     manifest,
     lock,
-    ...['default', 'crates/urivf-backend-core', 'crates/urivf-backend-wasm'].flatMap((folder) =>
-      rustInputFiles(path.join(root, folder)),
-    ),
+    path.join(root, 'default.rs'),
+    ...crateFiles(backendCrates['backend-rust']),
+    ...crateFiles(backendCrates['backend-wasm']),
   ]);
+}
+
+function crateFiles(crate) {
+  // The npm workspace owns the publication, including dist and its staging directories.
+  return rustInputFiles(path.join(root, crate), { excludeRoot: ['npm'] });
 }
 
 export function checkRustPackages() {
@@ -68,8 +72,7 @@ export function checkRustPackages() {
     } = installedSupply(name);
     if (
       files.find(({ path }) => path === 'LICENSE.md')?.sha256 !== sha256(license) ||
-      JSON.stringify(inputs) !==
-        JSON.stringify(rustInputs(rustInputFiles(path.join(root, 'crates', crate)))) ||
+      JSON.stringify(inputs) !== JSON.stringify(rustInputs(crateFiles(crate))) ||
       (name === 'backend-wasm' && defaultBuild?.inputs !== expected)
     )
       throw new Error('Rebuild @urivf/' + name + ' before packing SDK');
@@ -77,7 +80,7 @@ export function checkRustPackages() {
 }
 
 function installedSupply(name) {
-  const directory = path.join(packages, name.slice('backend-'.length));
+  const directory = path.join(root, backendCrates[name], 'npm');
   const { version } = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
   return verifyBackendSupply(directory, name, version);
 }
@@ -149,9 +152,7 @@ export async function buildRustSupply(signal, writeBindings = false) {
     .map((file) => [file, sha256(file)]);
   const defaultBuild = {
     inputs: sourceId,
-    coreInputs: backendHash(
-      rustInputs(rustInputFiles(path.join(root, 'crates/urivf-backend-core'))),
-    ),
+    coreInputs: backendHash(rustInputs(crateFiles(backendCrates['backend-rust']))),
     cargoLock: sha256(lock),
     cargo: version('cargo'),
     rustc: version('rustc'),
@@ -164,10 +165,10 @@ export async function buildRustSupply(signal, writeBindings = false) {
   };
   for (const [name, crate] of Object.entries(backendCrates)) {
     const start = performance.now();
-    const directory = path.join(packages, name.slice('backend-'.length));
+    const source = path.join(root, crate);
+    const directory = path.join(source, 'npm');
     const { version } = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
-    const source = path.join(root, 'crates', crate);
-    const files = rustInputFiles(source);
+    const files = crateFiles(crate);
     const isWasm = name === 'backend-wasm';
     let previous;
     try {
@@ -258,7 +259,7 @@ export async function buildRustSupply(signal, writeBindings = false) {
       }
       if (
         sourceId !== backendHash(inputsForDefault()) ||
-        JSON.stringify(supply.inputs) !== JSON.stringify(rustInputs(rustInputFiles(source)))
+        JSON.stringify(supply.inputs) !== JSON.stringify(rustInputs(crateFiles(crate)))
       )
         throw new Error('Rust SDK inputs changed during build');
       fs.writeFileSync(

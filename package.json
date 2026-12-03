@@ -14,9 +14,9 @@
     "packages/example-counter",
     "packages/skia-foreground",
     "Urivf/sdk/tooling/contracts",
-    "Urivf/backend/packages/rust",
-    "Urivf/backend/packages/wasm",
-    "Urivf/backend/packages/tauri",
+    "Urivf/backend/urivf-backend-core/npm",
+    "Urivf/backend/urivf-backend-wasm/npm",
+    "Urivf/backend/tauri-plugin-urivf-backend/npm",
     "tools/Urivf.Wgsl"
   ],
   "scripts": {

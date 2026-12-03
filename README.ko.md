@@ -56,7 +56,7 @@ npx.cmd --no-install urivf create-package packages/greetings --name @demo/greeti
 | --- | --- |
 | [Core](Urivf/README.ko.md) | 위젯과 프레임워크 |
 | [SDK](Urivf/sdk/README.ko.md) | 공용 DOM 화면, 호스트 서비스와 자산 |
-| [Rust 백엔드](Urivf/backend/) | 공통 API, Wasm 어댑터와 Tauri 플러그인 |
+| [Rust 백엔드](Urivf/backend/) | [공통 Rust API](Urivf/backend/urivf-backend-core/), [Wasm 어댑터](Urivf/backend/urivf-backend-wasm/), [Tauri 플러그인](Urivf/backend/tauri-plugin-urivf-backend/). 각 크레이트의 `npm/`에서 SDK 패키지를 배포합니다. |
 | [렌더링 엔진](Urivf/engine/) · [빌드 도구](Urivf/eng/) | Web·Tauri WebView 공용 CanvasKit 렌더러와 SDK·샘플 빌드 스크립트 |
 | [Skia](Urivf/engine/skia-web/README.ko.md) | CanvasKit 공급과 렌더링 |
 | [CLI](Urivf/sdk/tooling/cli/README.ko.md) | 앱 생성, SDK 공급과 타깃별 명령 |

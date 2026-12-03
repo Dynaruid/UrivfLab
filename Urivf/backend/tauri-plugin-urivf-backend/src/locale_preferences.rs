@@ -1,8 +1,31 @@
 // SPDX-License-Identifier: BSD-3-Clause
-#[cfg(not(target_os = "android"))]
+use tauri::{Runtime, Webview};
 use urivf_backend_core::BackendError;
 
-pub(super) fn bounded(tags: Vec<String>) -> Vec<String> {
+#[tauri::command]
+pub(super) async fn preferred_locales<R: Runtime>(
+    webview: Webview<R>,
+) -> Result<Vec<String>, BackendError> {
+    crate::verify_app_webview(&webview)?;
+    #[cfg(target_os = "android")]
+    {
+        #[derive(serde::Deserialize)]
+        struct Preferences {
+            locales: Vec<String>,
+        }
+        let result: Preferences = crate::android::call(
+            &webview,
+            "preferredLocales",
+            urivf_backend_core::Value::Null,
+        )
+        .await?;
+        Ok(bounded(result.locales))
+    }
+    #[cfg(not(target_os = "android"))]
+    read().map(bounded)
+}
+
+fn bounded(tags: Vec<String>) -> Vec<String> {
     let mut result = Vec::new();
     for tag in tags {
         if !tag.is_empty() && tag.len() <= 128 && !result.contains(&tag) {
@@ -16,7 +39,7 @@ pub(super) fn bounded(tags: Vec<String>) -> Vec<String> {
 }
 
 #[cfg(windows)]
-pub(super) fn read() -> Result<Vec<String>, BackendError> {
+fn read() -> Result<Vec<String>, BackendError> {
     use windows::{
         core::PWSTR,
         Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME},
@@ -48,7 +71,7 @@ pub(super) fn read() -> Result<Vec<String>, BackendError> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn read() -> Result<Vec<String>, BackendError> {
+fn read() -> Result<Vec<String>, BackendError> {
     Ok(glib::language_names()
         .iter()
         .filter_map(|name| posix_tag(name.as_str()))
@@ -74,7 +97,7 @@ fn posix_tag(name: &str) -> Option<String> {
 }
 
 #[cfg(target_vendor = "apple")]
-pub(super) fn read() -> Result<Vec<String>, BackendError> {
+fn read() -> Result<Vec<String>, BackendError> {
     Ok(objc2::rc::autoreleasepool(|_| {
         objc2_foundation::NSLocale::preferredLanguages()
             .to_vec()
@@ -90,7 +113,7 @@ pub(super) fn read() -> Result<Vec<String>, BackendError> {
     target_os = "android",
     target_vendor = "apple"
 )))]
-pub(super) fn read() -> Result<Vec<String>, BackendError> {
+fn read() -> Result<Vec<String>, BackendError> {
     Ok(Vec::new())
 }
 

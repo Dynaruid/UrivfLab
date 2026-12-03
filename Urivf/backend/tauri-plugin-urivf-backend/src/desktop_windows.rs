@@ -62,6 +62,7 @@ struct Watch {
 pub enum DesktopEvent {
     CloseRequested { request: String },
     Focus { focused: bool },
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     Menu { id: String },
     Closed { label: String },
 }

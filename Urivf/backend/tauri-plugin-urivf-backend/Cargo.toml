@@ -3,6 +3,7 @@ name = "tauri-plugin-urivf-backend"
 version = "0.1.0"
 edition = "2021"
 license = "BSD-3-Clause"
+exclude = ["/npm/"]
 links = "tauri-plugin-urivf-backend"
 
 [features]
