@@ -192,6 +192,7 @@ $RECYCLE.BIN/
 **/macos/generated-codegen/
 
 # Generated CLI supply assets; canonical inputs live in Urivf/upstream.
+/Urivf/backend/target/
 /Urivf/platform/target/
 /packages/*/urivf/target/
 /Urivf/platform/.cache/
