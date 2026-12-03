@@ -16,7 +16,7 @@ Texture는 Canvas에 실시간 프레임을 표시합니다. 카메라와 WebCod
 
 **Platform views**에서 호스트 버튼과 편집기 위에 Urivf 레이어를 겹쳐 볼 수 있습니다. **Next overlap case**로 전체 가림, 레이어 교차 배치, 포인터 통과, 순서 반전, 편집기 이동 등 10개 사례를 전환합니다. **Dispose controls**와 **Create controls**로 컨트롤을 제거하고 다시 생성합니다. **Open modal**과 **Urivf IME / native focus return** 입력란에서 포커스와 키보드 동작을 확인할 수 있습니다. 좁은 창에서는 장면을 가로로 스크롤할 수 있습니다.
 
-**Platform views**의 첫 장면은 패널 아래 체크무늬와 편집기 글자를 흐립니다. **Disable backdrop blur**와 **Enable backdrop blur**로 같은 위치에서 비교할 수 있습니다. 웹은 DOM 컨트롤 위에 HTML 요소의 `backdrop-filter`를 사용합니다. Windows Tauri에서는 패널 안에서 Win32 편집기의 아래쪽 경계도 체크무늬와 함께 흐려집니다. Android, Linux, iOS, macOS Tauri의 별도 표면에 있는 편집기에는 틴트를 적용합니다. [장면 코드](src/platform-views-gallery.ts)
+**Platform views**의 첫 장면은 패널 아래 체크무늬와 편집기 글자를 흐립니다. **Disable backdrop blur**와 **Enable backdrop blur**로 같은 위치에서 비교할 수 있습니다. 웹은 DOM 컨트롤 위에 HTML 요소의 `backdrop-filter`를 사용합니다. Windows Tauri에서는 패널 안에서 Win32 편집기의 아래쪽 경계도 체크무늬와 함께 흐려집니다. iOS에서는 패널 아래 편집기 배경과 바깥 체크무늬가 경계를 가로질러 함께 흐려집니다. **Blur strength** 슬라이더로 강도를 0~100% 사이에서 조절할 수 있습니다. Android, Linux, macOS Tauri의 별도 표면에 있는 편집기에는 틴트를 적용합니다. [장면 코드](src/platform-views-gallery.ts)
 
 **Open editor and iframe demo**에서 기존 `+` 오버레이, 블러 전환, 순서 변경, 모달을 시험할 수 있습니다. Web의 `platformFrame` 쿼리 매개변수는 검증 가능한 준비 메시지를 보내는 HTTP(S) 문서를 받습니다. Tauri는 앱에 포함된 iframe 문서를 사용합니다. 네이티브 호스트에서는 이 화면에서 전용 OS 편집기 데모도 열 수 있습니다. **Open Host services**에서 창, 파일, 복원, 장면 예제를 실행합니다. [편집기와 iframe 코드](src/platform-views.ts)
 

@@ -307,6 +307,8 @@ export interface PlatformViewDrawRange {
   readonly end: number;
   readonly prefix: readonly number[];
   readonly restoreCount: number;
+  /** Portions of a browser drawing range composited above the live native view instead. */
+  readonly exclude?: readonly Rect[];
 }
 
 export type PlatformViewScenePart =

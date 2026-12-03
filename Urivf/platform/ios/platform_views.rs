@@ -12,17 +12,17 @@ use objc2::{
     runtime::{AnyClass, ProtocolObject},
     sel, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly,
 };
-use objc2_core_foundation::{CGPoint, CGRect};
+use objc2_core_foundation::{CGAffineTransform, CGPoint, CGRect, CGSize};
 use objc2_foundation::{
     NSArray, NSNotification, NSNotificationCenter, NSObjectProtocol, NSOperationQueue, NSSet,
     NSString, NSValue,
 };
 use objc2_quartz_core::CAMetalLayer;
 use objc2_ui_kit::{
-    NSObjectUIAccessibility, NSValueUIGeometryExtensions, UIColor, UIEdgeInsets, UIEvent, UIFont,
-    UIKeyCommand, UIKeyModifierFlags, UIKeyboardFrameEndUserInfoKey,
+    NSObjectUIAccessibility, NSValueUIGeometryExtensions, UIBlurEffect, UIBlurEffectStyle, UIColor,
+    UIEdgeInsets, UIEvent, UIFont, UIKeyCommand, UIKeyModifierFlags, UIKeyboardFrameEndUserInfoKey,
     UIKeyboardWillChangeFrameNotification, UIScreen, UIScrollViewDelegate, UITextInput, UITextView,
-    UITextViewDelegate, UITouch, UITouchType, UIView,
+    UITextViewDelegate, UITouch, UITouchType, UIView, UIVisualEffectView,
 };
 
 use super::{clamp_selection, ControlEvent, EditEvents, Event, PointerInput};
@@ -103,6 +103,53 @@ pub(super) fn foreground(
         .downcast::<CAMetalLayer>()
         .map_err(|_| "UIKit could not create its Metal layer")?;
     Ok((view.into_super(), layer))
+}
+
+pub(super) struct Backdrop {
+    view: Retained<UIVisualEffectView>,
+}
+
+impl Backdrop {
+    pub(super) fn new(parent: &UIView, main_thread: MainThreadMarker) -> Self {
+        let material =
+            UIBlurEffect::effectWithStyle(UIBlurEffectStyle::SystemThinMaterial, main_thread);
+        let view = UIVisualEffectView::initWithEffect(
+            UIVisualEffectView::alloc(main_thread),
+            Some(&material),
+        );
+        view.setUserInteractionEnabled(false);
+        parent.addSubview(&view);
+        Self { view }
+    }
+
+    pub(super) fn place(&self, frame: CGRect, sigma_points: f64) {
+        // UIKit samples in the material's local coordinates. Scale the material
+        // and inversely size its bounds to vary the on-screen blur continuously
+        // while preserving the exact panel rectangle and leaving UIKit idle.
+        let scale = (sigma_points / 30.0).clamp(1.0 / 64.0, 4.0);
+        self.view.setBounds(CGRect::new(
+            CGPoint::ZERO,
+            CGSize::new(frame.size.width / scale, frame.size.height / scale),
+        ));
+        self.view.setTransform(CGAffineTransform {
+            a: scale,
+            b: 0.0,
+            c: 0.0,
+            d: scale,
+            tx: 0.0,
+            ty: 0.0,
+        });
+        self.view.setCenter(CGPoint::new(
+            frame.origin.x + frame.size.width * 0.5,
+            frame.origin.y + frame.size.height * 0.5,
+        ));
+    }
+}
+
+impl Drop for Backdrop {
+    fn drop(&mut self) {
+        self.view.removeFromSuperview();
+    }
 }
 
 define_class!(
@@ -334,6 +381,14 @@ impl Editor {
             self.text.resignFirstResponder();
         }
         self.keyboard.state.update(0.0);
+    }
+
+    pub(super) fn clip_focused_editor(&self) -> bool {
+        if self.text.isFirstResponder() && self.keyboard.state.points.get() > 0.0 {
+            self.clip.setFrame(CGRect::ZERO);
+            return true;
+        }
+        false
     }
 
     pub(super) fn hide(&self) {

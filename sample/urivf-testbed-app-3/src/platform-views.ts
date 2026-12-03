@@ -7,6 +7,8 @@ import {
   ClipRect,
   ColoredBox,
   Column,
+  Expanded,
+  Row,
   Padding,
   Positioned,
   SizedBox,
@@ -38,6 +40,20 @@ import * as M from '@urivf/material/widgets';
 import type { DomPlatformViewFactories } from '@urivf/sdk/frontend/dom/application';
 import { getFrontendHost } from '@urivf/sdk/frontend/dom/environment';
 import readyScript from './platform-frame-document.js?url&no-inline';
+
+export function blurStrengthSlider(value: number, onChanged: (value: number) => void): Widget {
+  return new ClipRect(
+    new Row([
+      new SizedBox(132, undefined, new Text(`Blur strength ${Math.round(value * 100)}%`)),
+      new Expanded(
+        new Semantics({
+          label: 'Backdrop blur strength',
+          child: new M.Slider({ value, onChanged }),
+        }),
+      ),
+    ]),
+  );
+}
 
 export const editorType = 'testbed.composited-editor';
 export const buttonType = 'testbed.composited-button';
@@ -201,6 +217,7 @@ class PlatformViewsState extends State<PlatformViewsScreen> {
   private readonly nativeButtonFocus = new FocusNode();
   private overlay = true;
   private effectEnabled = false;
+  private blurStrength = 0.75;
   private reversed = false;
   private clicks = 0;
   private nativeClicks = 0;
@@ -252,7 +269,7 @@ class PlatformViewsState extends State<PlatformViewsScreen> {
             new IgnorePointer(
               new PlatformEffect({
                 style: {
-                  strength: this.effectEnabled ? 0.75 : 0,
+                  strength: this.effectEnabled ? this.blurStrength : 0,
                   saturation: this.effectEnabled ? 0.7 : 1,
                   tint: 0x517c64c4,
                 },
@@ -352,7 +369,18 @@ class PlatformViewsState extends State<PlatformViewsScreen> {
         this.effectEnabled = !this.effectEnabled;
       }),
     );
-    const overlayActions = new Wrap([toggle, effectToggle], { spacing: 8 });
+    const overlayActions = new Column(
+      [
+        new Wrap([toggle, effectToggle], { spacing: 8 }),
+        blurStrengthSlider(this.effectEnabled ? this.blurStrength : 0, (value) =>
+          this.setState(() => {
+            this.effectEnabled = value > 0;
+            if (this.effectEnabled) this.blurStrength = value;
+          }),
+        ),
+      ],
+      { crossAlign: 'stretch', mainSize: 'min' },
+    );
     if (demo) {
       const theme = M.Theme.of(context);
       const content = new DefaultTextStyle(

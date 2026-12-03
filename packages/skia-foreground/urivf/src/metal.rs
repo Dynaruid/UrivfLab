@@ -64,15 +64,46 @@ impl MetalForeground {
         let bytes = pixels
             .bytes()
             .ok_or("Skia foreground pixels are unavailable")?;
+        self.upload_pixels(bytes, pixels.row_bytes(), size, scale, false)
+    }
+
+    #[cfg(target_os = "ios")]
+    pub fn present_rgba(
+        &mut self,
+        bytes: &[u8],
+        size: (i32, i32),
+        scale: f64,
+    ) -> Result<(), String> {
+        let stride = size.0 as usize * 4;
+        if bytes.len() != stride * size.1 as usize {
+            return Err("The live foreground raster size differs from its bounds".into());
+        }
+        self.upload_pixels(bytes, stride, size, scale, true)
+    }
+
+    fn upload_pixels(
+        &mut self,
+        bytes: &[u8],
+        source_stride: usize,
+        size: (i32, i32),
+        scale: f64,
+        rgba: bool,
+    ) -> Result<(), String> {
         let (width, height) = (size.0 as usize, size.1 as usize);
         let row = width * 4;
         let stride = row.next_multiple_of(256);
         self.upload.resize(stride * height, 0);
         for (source, destination) in bytes
-            .chunks(pixels.row_bytes())
+            .chunks(source_stride)
             .zip(self.upload.chunks_exact_mut(stride))
         {
-            destination[..row].copy_from_slice(&source[..row]);
+            let destination = &mut destination[..row];
+            destination.copy_from_slice(&source[..row]);
+            if rgba {
+                for pixel in destination.chunks_exact_mut(4) {
+                    pixel.swap(0, 2);
+                }
+            }
         }
         let drawable_size = CGSize::new(width as f64, height as f64);
         if self.layer.contentsScale() != scale {

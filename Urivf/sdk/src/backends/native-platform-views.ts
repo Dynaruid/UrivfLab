@@ -41,7 +41,7 @@ export async function openNativePlatformViewSession(
     throw error;
   }
   return {
-    nativeBackdrop: platform === 'windows' && opened?.nativeBackdrop === true,
+    nativeBackdrop: opened?.nativeBackdrop === true,
     backdropScene: platform === 'windows' && opened?.backdropScene === true,
     create: (instanceId, viewType, text) =>
       command({ action: 'create', instanceId, viewType, text }),

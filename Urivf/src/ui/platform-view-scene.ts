@@ -350,6 +350,11 @@ export function platformViewDrawCommands(
     throw new Error('Invalid platform view drawing range');
 
   const values: PaintCommand[] = start === 0 ? [] : [clearTransparent];
+  if (range.exclude?.length) {
+    values.push({ op: 'save' });
+    for (const rect of range.exclude)
+      values.push({ op: 'clipRect', rect, clipOp: 'difference', doAntiAlias: false });
+  }
   let depth = 0;
   let last = -1;
   for (const index of prefix) {
@@ -387,6 +392,7 @@ export function platformViewDrawCommands(
   }
   if (depth !== restoreCount) throw new Error('Unbalanced platform view drawing range');
   for (let index = 0; index < restoreCount; index++) values.push(restore);
+  if (range.exclude?.length) values.push(restore);
   return values;
 }
 

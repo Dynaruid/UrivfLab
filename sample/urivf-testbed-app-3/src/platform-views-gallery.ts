@@ -4,6 +4,7 @@ import { ValueKey } from '@urivf/core/foundation/key';
 import { Axis } from '@urivf/core/framework/painting/basic-types';
 import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import { CustomPainter } from '@urivf/core/framework/rendering/custom-paint';
+import { RenderBox } from '@urivf/core/framework/rendering/object';
 import { HitTestBehavior } from '@urivf/core/framework/rendering/pointer-listener';
 import {
   ClipRect,
@@ -24,6 +25,8 @@ import {
   type Widget,
 } from '@urivf/core/framework/widgets/framework';
 import { TextEditingController } from '@urivf/core/framework/widgets/editable-text';
+import { GlobalKey } from '@urivf/core/framework/widgets/global-key';
+import { Scrollable } from '@urivf/core/framework/widgets/scrollable';
 import { GestureDetector } from '@urivf/core/framework/widgets/gesture-detector';
 import { Navigator } from '@urivf/core/framework/widgets/navigation';
 import { PlatformEffect } from '@urivf/core/framework/widgets/platform-effect';
@@ -40,7 +43,7 @@ import type { Canvas } from '@urivf/core/ui/canvas';
 import type { Size } from '@urivf/core/ui/geometry';
 import { Paint } from '@urivf/core/ui/paint';
 import * as M from '@urivf/material/widgets';
-import { buttonType, editorType, nativeEditorDemos } from './platform-views.ts';
+import { blurStrengthSlider, buttonType, editorType, nativeEditorDemos } from './platform-views.ts';
 
 const scenarios = [
   'Host controls',
@@ -102,6 +105,8 @@ export class PlatformViewsGallery extends StatefulWidget {
 class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
   private stage = scenarios.indexOf('Interleaved layers');
   private blur = true;
+  private blurStrength = 0.625;
+  private readonly stageKey = new GlobalKey();
   private controlsMounted = true;
   private foregroundTaps = 0;
   private hostTaps = 0;
@@ -122,6 +127,27 @@ class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
       Number.isFinite(event.bottom)
     ) {
       const bottom = Math.max(0, event.bottom);
+      if (this.widget.nativeHost === 'iOS' && bottom > 0 && this.keyboardInset === 0) {
+        const stage = this.stageKey.currentContext;
+        const box = stage?.findRenderObject();
+        const gallery = this.context.findRenderObject();
+        const position = stage && Scrollable.maybeOf(stage, { axis: Axis.vertical })?.position;
+        if (
+          box instanceof RenderBox &&
+          gallery instanceof RenderBox &&
+          position?.hasContentDimensions
+        ) {
+          // Scroll only the hidden part of the stage into the remaining gallery.
+          // The editor is nested in a separate horizontal scroll view.
+          const top = box.localToGlobal({ x: 0, y: 0 }, { ancestor: gallery }).y;
+          const shift = Math.min(
+            top,
+            top + box.size.height - Math.max(0, gallery.size.height - bottom),
+          );
+          if (shift > 0)
+            position.jumpTo(Math.min(position.maxScrollExtent, position.pixels + shift));
+        }
+      }
       if (this.keyboardInset !== bottom)
         this.setState(() => {
           this.keyboardInset = bottom;
@@ -204,7 +230,7 @@ class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
       container: true,
       child: new PlatformEffect({
         style: {
-          strength: !opaque && this.blur ? 0.625 : 0,
+          strength: !opaque && this.blur ? this.blurStrength : 0,
           tint: opaque ? 0xffff5500 : 0x38ff5500,
         },
       }),
@@ -246,6 +272,7 @@ class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
       ...(covered && !behind ? [foreground] : []),
     ];
     return new SingleBoxScrollView({
+      key: this.stageKey,
       scrollDirection: Axis.horizontal,
       scrollBehavior: ScrollConfiguration.of(context).copyWith({ overscroll: false }),
       physics: new ClampingScrollPhysics(),
@@ -290,19 +317,23 @@ class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
 
   override build(context: BuildContext): Widget {
     const scenario = scenarios[this.stage]!;
+    const keyboard = Math.max(0, this.keyboardInset - MediaQuery.viewInsetsOf(context).bottom);
+    const ios = this.widget.nativeHost === 'iOS';
     return new Padding(
-      EdgeInsets.only({
-        bottom: Math.max(0, this.keyboardInset - MediaQuery.viewInsetsOf(context).bottom),
-      }),
+      EdgeInsets.only({ bottom: ios ? 0 : keyboard }),
       new SingleBoxScrollView({
         scrollBehavior: ScrollConfiguration.of(context).copyWith({ overscroll: false }),
         physics: new ClampingScrollPhysics(),
-        padding: EdgeInsets.all(16),
+        // UIKit already covers the app with its keyboard. Reserve scrolling room
+        // below the content without clipping the first responder out of the scene.
+        padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + (ios ? keyboard : 0)),
         child: new Column(
           [
             new Text('Platform views', { style: M.Theme.of(context).textTheme.titleLarge! }),
             new Text(
-              this.widget.nativeHost && this.widget.nativeHost !== 'windows'
+              this.widget.nativeHost &&
+                this.widget.nativeHost !== 'windows' &&
+                this.widget.nativeHost !== 'iOS'
                 ? 'Compare the checkerboard with blur on and off. Native controls use tint.'
                 : 'Compare the checkerboard and controls with blur on and off.',
             ),
@@ -340,6 +371,13 @@ class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
               { spacing: 8 },
             ),
             this.scene(context, scenario),
+            blurStrengthSlider(this.blur ? this.blurStrength : 0, (value) =>
+              this.setState(() => {
+                this.blur = value > 0;
+                if (this.blur) this.blurStrength = value;
+              }),
+            ),
+
             new ClipRect(
               new RepaintBoundary(
                 new M.TextField({

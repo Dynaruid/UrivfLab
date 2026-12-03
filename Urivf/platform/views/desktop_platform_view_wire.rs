@@ -96,14 +96,17 @@ pub struct Bounds {
     pub height: f64,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "ios", target_os = "macos"))]
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Layer {
     Draw {
         after: usize,
         bytes: usize,
+        #[cfg(target_os = "ios")]
+        pixels: Option<[i32; 4]>,
     },
+    #[cfg(any(windows, target_os = "ios"))]
     Backdrop {
         after: usize,
         bounds: Bounds,
@@ -127,7 +130,7 @@ pub struct Frame {
     pub height: i32,
     pub placements: Vec<Placement>,
     pub input: Vec<Hit>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "ios"))]
     #[serde(default)]
     pub layers: Vec<Layer>,
     #[cfg(windows)]
@@ -231,7 +234,7 @@ pub fn pixel(value: f64) -> Result<i32, String> {
 
 pub fn parse_frame(bytes: &[u8]) -> Result<(Frame, &[u8]), String> {
     let shape_limit = 384 * 1024;
-    let limit = if cfg!(windows) {
+    let limit = if cfg!(any(windows, target_os = "ios")) {
         8 * 1024 * 1024
     } else {
         shape_limit
@@ -249,6 +252,20 @@ pub fn parse_frame(bytes: &[u8]) -> Result<(Frame, &[u8]), String> {
     #[cfg(windows)]
     if bytes.len() > shape_limit && frame.raster_bounds.is_none() {
         return Err("Invalid native shape frame packet size".into());
+    }
+    #[cfg(target_os = "ios")]
+    if bytes.len() > shape_limit
+        && !frame.layers.iter().any(|layer| {
+            matches!(
+                layer,
+                Layer::Draw {
+                    pixels: Some(_),
+                    ..
+                }
+            )
+        })
+    {
+        return Err("Invalid UIKit shape frame packet size".into());
     }
     Ok((frame, commands))
 }

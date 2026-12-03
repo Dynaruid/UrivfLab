@@ -215,10 +215,10 @@ export class DomPlatformViews {
   inputMatchesPresentation = (): boolean => this.registry.matchesInput(this.presentedInput);
 
   prepare(frame: PaintFrame, rasterize?: RasterPlatformView): DomViewFrame | undefined {
-    const scene = frame.platformViews;
-    if (this.closed || !scene || this.failure) return;
+    if (this.closed || !frame.platformViews || this.failure) return;
     const native = this.native?.prepare(frame, rasterize);
-    if (native) {
+    const scene = native?.browserScene ?? frame.platformViews;
+    if (native && !native.browserScene) {
       const domViews = scene.parts.flatMap((part) =>
         'view' in part && this.slots.has(part.view.instanceId) ? [part] : [],
       );

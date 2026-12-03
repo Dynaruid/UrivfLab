@@ -6,6 +6,7 @@ import type {
   PlatformViewPlacement,
   PlatformViewRegistry,
   PlatformViewScene,
+  PlatformViewScenePart,
 } from '@urivf/core/hosting/platform-views';
 import { maxPlatformViewForegrounds } from '@urivf/core/hosting/platform-views';
 import type { ViewRuntime } from '@urivf/core/hosting/runtime';
@@ -70,15 +71,21 @@ export interface NativeViewFrame {
   readonly placements: readonly PlatformViewPlacement[];
   readonly input: readonly PlatformViewHitRegion[];
   readonly packet?: Uint8Array<ArrayBuffer>;
+  readonly browserScene?: PlatformViewScene;
 }
 
 type NativeDraw = { range: PlatformViewDrawRange; clips: readonly Rect[] };
-type WindowsLayer =
-  | { kind: 'draw'; after: number; bytes: number }
+type NativeLayer =
+  | {
+      kind: 'draw';
+      after: number;
+      bytes: number;
+      pixels?: readonly [number, number, number, number];
+    }
   | ({ kind: 'backdrop'; after: number } & PlatformBackdrop);
 type NativePlane = {
   wires: Uint8Array[];
-  layers: WindowsLayer[];
+  layers: NativeLayer[];
   rasterBounds?: readonly [number, number, number, number];
 };
 export type RasterPlatformView = (range: PlatformViewDrawRange, bounds: Rect) => Uint8Array;
@@ -145,6 +152,7 @@ export class NativePlatformViews {
   private readonly placementFailures = new Map<number, string>();
   private session: Promise<NativePlatformViewSession> | undefined;
   private nativeBackdrop = false;
+  private keyboardEditor: number | undefined;
   private backdropScene = false;
   private queued: NativeViewFrame | undefined;
   private submitted: NativeViewFrame | undefined;
@@ -172,7 +180,7 @@ export class NativePlatformViews {
           const session = await (this.session ??= this.open!(registry.owner, this.onEvent));
           const id = request.instanceId;
           if (this.closed || request.signal.aborted) return { dispose() {} };
-          this.nativeBackdrop = this.windowsComposition && session.nativeBackdrop === true;
+          this.nativeBackdrop = session.nativeBackdrop === true;
           this.backdropScene = this.nativeBackdrop && session.backdropScene === true;
           this.instances.set(id, {
             emit: request.emit,
@@ -261,13 +269,25 @@ export class NativePlatformViews {
           (candidates.includes(view) ? topologyReason : undefined),
       );
     const shown = candidates.filter((view) => view.visible);
-    if (topologyReason || !shown.length) return blank;
+    // A keyboard resize can clip the active editor for one frame. Send its
+    // geometry so UIKit can keep the input session while removing its pixels.
+    const clippedEditor =
+      !shown.length &&
+      native.find(
+        (view) =>
+          view.instanceId === this.keyboardEditor &&
+          !view.unsupportedReason &&
+          !this.placementFailures.has(view.instanceId) &&
+          (!view.clip.width || !view.clip.height),
+      );
+    const placed = clippedEditor ? [clippedEditor] : shown;
+    if (topologyReason || !placed.length) return blank;
     const afterSlot = scene.parts.slice(
-      scene.parts.findIndex((part) => 'view' in part && part.view === shown[0]) + 1,
+      scene.parts.findIndex((part) => 'view' in part && part.view === placed[0]) + 1,
     );
     if (afterSlot.some((part) => 'barrier' in part)) return blank;
     const drawCount = afterSlot.filter((part) => 'draw' in part).length;
-    if (!this.windowsComposition && drawCount > 1) {
+    if (!this.windowsComposition && !this.nativeBackdrop && drawCount > 1) {
       this.reject(shown, 'The native foreground requires one topmost drawing range');
       return blank;
     }
@@ -310,7 +330,7 @@ export class NativePlatformViews {
         scale: metrics.scale,
         width: metrics.physicalWidth,
         height: metrics.physicalHeight,
-        placements: shown.map(({ instanceId, bounds, clip }) => ({ instanceId, bounds, clip })),
+        placements: placed.map(({ instanceId, bounds, clip }) => ({ instanceId, bounds, clip })),
         input,
       };
       const packetFor = ({ wires, layers, rasterBounds }: NativePlane) => {
@@ -325,7 +345,10 @@ export class NativePlatformViews {
         const packetBytes = prefixBytes + wires.reduce((sum, wire) => sum + wire.length, 0);
         if (
           prefixBytes > 64 * 1024 ||
-          packetBytes > (rasterBounds ? rasterPacketBytes : shapePacketBytes)
+          packetBytes >
+            (rasterBounds || layers.some((layer) => layer.kind === 'draw' && layer.pixels)
+              ? rasterPacketBytes
+              : shapePacketBytes)
         )
           throw new Error('The native view scene exceeds the frame packet limit');
         const packet = new Uint8Array(packetBytes);
@@ -340,6 +363,18 @@ export class NativePlatformViews {
         }
         return packet;
       };
+      if (clippedEditor) return { ...blank, packet: packetFor({ wires: [], layers: [] }) };
+      if (!this.windowsComposition && this.nativeBackdrop) {
+        const live = this.liveBackdropPlane(frame, scene, shown[0]!, afterSlot, rasterize);
+        if (live)
+          return {
+            token: frame.token,
+            placements: shown,
+            input: scene.input,
+            packet: packetFor(live.plane),
+            browserScene: live.browserScene,
+          };
+      }
       let packet: Uint8Array<ArrayBuffer>;
       if (backdrops && this.backdropScene && rasterize) {
         try {
@@ -368,6 +403,102 @@ export class NativePlatformViews {
       this.reject(shown, String(error));
       return blank;
     }
+  }
+
+  /** WebKit paints the background. UIKit samples it together with the live editor.
+   * Each later drawing is split between the two hosts so tint and children are
+   * painted once, above the effect, including across the editor's edge. */
+  private liveBackdropPlane(
+    frame: PaintFrame,
+    scene: PlatformViewScene,
+    view: PlatformViewPlacement,
+    afterSlot: readonly PlatformViewScenePart[],
+    rasterize?: RasterPlatformView,
+  ): { plane: NativePlane; browserScene: PlatformViewScene } | undefined {
+    if (
+      !afterSlot.some(
+        (part) =>
+          'effect' in part &&
+          part.effect.sigma > 0 &&
+          overlaps(view.clip, backdropInput(part.effect)),
+      )
+    )
+      return;
+    const browser = scene.parts.slice(0, scene.parts.length - afterSlot.length);
+    const wires: Uint8Array[] = [];
+    const layers: NativeLayer[] = [];
+    let clips: readonly Rect[] = [view.clip];
+    let effects = 0;
+    for (const part of afterSlot) {
+      if (
+        'effect' in part &&
+        part.effect.sigma > 0 &&
+        clips.some((clip) => overlaps(clip, backdropInput(part.effect)))
+      ) {
+        if (++effects > maxPlatformViewForegrounds) throw new Error('Too many live backdrops');
+        layers.push({ kind: 'backdrop', after: 1, ...part.effect });
+        // Later WebKit drawings must also stay out of the blur's sampling margin.
+        let added: readonly Rect[] = [backdropInput(part.effect)];
+        for (const clip of clips) added = added.flatMap((rect) => subtract(rect, clip));
+        clips = [...clips, ...added];
+      } else if ('draw' in part) {
+        try {
+          const wire = encodePlatformViewForegrounds(
+            frame,
+            [{ range: part.draw, clips }],
+            this.picture,
+          );
+          wires.push(wire);
+          layers.push({ kind: 'draw', after: 1, bytes: wire.length });
+        } catch (error) {
+          if (!rasterize) throw error;
+          const raster = this.rasterLiveDraw(frame.token.metrics, part.draw, clips, rasterize);
+          if (raster) {
+            wires.push(raster.bytes);
+            layers.push({
+              kind: 'draw',
+              after: 1,
+              bytes: raster.bytes.length,
+              pixels: raster.bounds,
+            });
+          }
+        }
+        browser.push({ draw: { ...part.draw, exclude: clips } });
+      } else {
+        browser.push(part);
+      }
+    }
+    return { plane: { wires, layers }, browserScene: { ...scene, parts: browser } };
+  }
+
+  private rasterLiveDraw(
+    { scale, physicalWidth, physicalHeight }: FrameBuildToken['metrics'],
+    range: PlatformViewDrawRange,
+    clips: readonly Rect[],
+    rasterize: RasterPlatformView,
+  ) {
+    const x = Math.max(0, Math.floor(Math.min(...clips.map((r) => r.x)) * scale));
+    const y = Math.max(0, Math.floor(Math.min(...clips.map((r) => r.y)) * scale));
+    const right = Math.min(
+      physicalWidth,
+      Math.ceil(Math.max(...clips.map((r) => r.x + r.width)) * scale),
+    );
+    const bottom = Math.min(
+      physicalHeight,
+      Math.ceil(Math.max(...clips.map((r) => r.y + r.height)) * scale),
+    );
+    const width = right - x,
+      height = bottom - y;
+    if (width <= 0 || height <= 0) return;
+    if (width * height * 4 > rasterPacketBytes - 64 * 1024)
+      throw new Error('Live foreground exceeds the raster budget');
+    let outside: readonly Rect[] = [
+      { x: x / scale, y: y / scale, width: width / scale, height: height / scale },
+    ];
+    for (const clip of clips) outside = outside.flatMap((rect) => subtract(rect, clip));
+    const bytes = rasterize({ ...range, exclude: outside }, { x, y, width, height });
+    if (bytes.length !== width * height * 4) throw new Error('Invalid live foreground raster');
+    return { bounds: [x, y, right, bottom] as const, bytes };
   }
 
   private encodeBackdropScene(
@@ -421,7 +552,7 @@ export class NativePlatformViews {
     // native target places each slice between the same live views.
     let after = 0;
     const wires: Uint8Array[] = [];
-    const layers: WindowsLayer[] = [];
+    const layers: NativeLayer[] = [];
     for (const part of scene.parts) {
       if ('view' in part && visible.has(part.view)) {
         after++;
@@ -448,7 +579,7 @@ export class NativePlatformViews {
     ordered: boolean,
   ): NativePlane {
     const wires: Uint8Array[] = [];
-    const layers: WindowsLayer[] = [];
+    const layers: NativeLayer[] = [];
     let draws: NativeDraw[] = [];
     let after = 0;
     const flush = () => {
@@ -574,6 +705,10 @@ export class NativePlatformViews {
   private onEvent = (event: NativeViewEvent): void => {
     if (this.closed) return;
     if ('instanceId' in event) {
+      if (event.kind === 'keyboard' && this.nativeBackdrop && !this.windowsComposition) {
+        if (event.bottom > 0) this.keyboardEditor = event.instanceId;
+        else if (this.keyboardEditor === event.instanceId) this.keyboardEditor = undefined;
+      }
       if (event.kind === 'tab') {
         if (this.isPresented(event.instanceId))
           this.tabFromControl(event.instanceId, event.backwards);

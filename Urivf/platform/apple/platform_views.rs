@@ -6,7 +6,6 @@ use std::{
     rc::Rc,
 };
 
-use urivf_skia_foreground::{metal::MetalForeground, ForegroundFrame, FrameKey, SUPPLY_MANIFEST};
 use objc2::{rc::Retained, MainThreadMarker};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSRange, NSString};
@@ -15,9 +14,10 @@ use tauri::{
     ipc::{Channel, InvokeBody, JavaScriptChannelId, Request},
     Builder, Manager, Webview, WindowEvent, Wry,
 };
+use urivf_skia_foreground::{metal::MetalForeground, ForegroundFrame, FrameKey, SUPPLY_MANIFEST};
 
 use crate::desktop_platform_view_wire::{
-    id, parse_frame, pixel, Bounds, Command, ControlEvent, Event, Frame, Owner, Pointer,
+    id, parse_frame, pixel, Bounds, Command, ControlEvent, Event, Frame, Layer, Owner, Pointer,
     HOST_WIRE_VERSION, MAX_ID, MAX_REGIONS, MAX_VIEWS,
 };
 
@@ -231,6 +231,12 @@ impl Drop for Foreground {
     }
 }
 
+enum Overlay {
+    Draw(Foreground),
+    #[cfg(target_os = "ios")]
+    Blur(native::Backdrop),
+}
+
 struct Session {
     owner: Owner,
     webview: Retained<View>,
@@ -238,7 +244,7 @@ struct Session {
     editors: Retained<View>,
     hits: Vec<HitWindow>,
     controls: HashMap<u64, Editor>,
-    foreground: Option<Foreground>,
+    overlays: Vec<Overlay>,
     channel: Channel<Event>,
     submitted: Option<FrameKey>,
     hidden_through: u64,
@@ -266,7 +272,7 @@ impl Session {
             main_thread,
             controls: HashMap::new(),
             hits: Vec::new(),
-            foreground: None,
+            overlays: Vec::new(),
             submitted: None,
             hidden_through: 0,
         })
@@ -274,7 +280,7 @@ impl Session {
 
     fn hide(&mut self) {
         self.hits.clear();
-        self.foreground = None;
+        self.overlays.clear();
         for control in self.controls.values() {
             control.hide();
         }
@@ -324,7 +330,7 @@ impl Session {
         )
         .intersect(frame_rect);
         let mut placements = Vec::with_capacity(frame.placements.len());
-        for item in frame.placements {
+        for item in &frame.placements {
             if !self.controls.contains_key(&item.instance_id)
                 || placements.iter().any(|(id, _, _)| *id == item.instance_id)
             {
@@ -339,7 +345,7 @@ impl Session {
             placements.push((item.instance_id, bounds, clip));
         }
         let mut regions = Vec::with_capacity(frame.input.len());
-        for hit in frame.input {
+        for hit in &frame.input {
             let (_, _, clip) = placements
                 .iter()
                 .find(|(id, _, _)| *id == hit.instance_id)
@@ -354,17 +360,20 @@ impl Session {
             .map(|(_, _, clip)| *clip)
             .filter(|clip| clip.visible())
             .reduce(Rect::union);
-        let drawing = if commands.is_empty() {
-            None
-        } else {
-            let decoded = ForegroundFrame::decode(commands, key)
-                .map_err(|error| format!("Unsupported Apple foreground drawing: {error:?}"))?;
-            if !decoded.matches_dimensions(frame.width, frame.height, scale) {
-                return Err("The Apple foreground and placement sizes differ".into());
-            }
-            Some(decoded)
-        };
         let Some(crop) = crop else {
+            #[cfg(target_os = "ios")]
+            if let [(id, _, _)] = placements.as_slice() {
+                if self.controls[id].clip_focused_editor() {
+                    self.hits.clear();
+                    self.overlays.clear();
+                    for (other, editor) in &self.controls {
+                        if other != id {
+                            editor.hide();
+                        }
+                    }
+                    return Ok(());
+                }
+            }
             self.hide();
             return Ok(());
         };
@@ -383,24 +392,7 @@ impl Session {
                 editor.hide();
             }
         }
-        if let Some(drawing) = drawing {
-            if self.foreground.is_none() {
-                let (view, layer) = native::foreground(self.main_thread)?;
-                let metal = MetalForeground::new(layer, self.main_thread)?;
-                self.root.addSubview(&view);
-                self.foreground = Some(Foreground { view, metal });
-            }
-            let foreground = self.foreground.as_mut().unwrap();
-            foreground.view.setFrame(crop.points([0, 0], backing));
-            foreground.metal.present(
-                &drawing,
-                (crop.left - origin[0], crop.top - origin[1]),
-                crop.size(),
-                backing,
-            )?;
-        } else {
-            self.foreground = None;
-        }
+        self.present_overlays(&frame, key, commands, crop, viewport, origin, backing)?;
         self.hits.truncate(regions.len());
         for (index, rect) in regions.into_iter().enumerate() {
             let coordinates = PointerCoordinates {
@@ -426,6 +418,149 @@ impl Session {
                 self.hits.push(HitWindow { view, input });
             }
         }
+        Ok(())
+    }
+
+    fn present_overlays(
+        &mut self,
+        frame: &Frame,
+        key: FrameKey,
+        mut commands: &[u8],
+        crop: Rect,
+        viewport: Rect,
+        origin: [i32; 2],
+        backing: f64,
+    ) -> Result<(), String> {
+        let single = Layer::Draw {
+            after: frame.placements.len(),
+            bytes: commands.len(),
+            #[cfg(target_os = "ios")]
+            pixels: None,
+        };
+        let layers = if commands.is_empty() {
+            &[][..]
+        } else {
+            std::slice::from_ref(&single)
+        };
+        #[cfg(target_os = "ios")]
+        let layers = if frame.layers.is_empty() {
+            layers
+        } else {
+            // UIKit currently presents a single live control and up to four
+            // backdrops, with a drawing on either side of each effect.
+            if frame.placements.len() != 1 || frame.layers.len() > 9 {
+                return Err("Invalid UIKit overlay count".into());
+            }
+            frame.layers.as_slice()
+        };
+        #[cfg(target_os = "ios")]
+        let mut crop = crop;
+        #[cfg(not(target_os = "ios"))]
+        let _ = viewport;
+        let mut index = 0;
+        for layer in layers {
+            match *layer {
+                Layer::Draw {
+                    after,
+                    bytes,
+                    #[cfg(target_os = "ios")]
+                    pixels,
+                } => {
+                    if after != frame.placements.len() || bytes > commands.len() {
+                        return Err("Invalid Apple foreground drawing range".into());
+                    }
+                    let (wire, rest) = commands.split_at(bytes);
+                    commands = rest;
+                    if !matches!(self.overlays.get(index), Some(Overlay::Draw(_))) {
+                        self.overlays.truncate(index);
+                        let (view, layer) = native::foreground(self.main_thread)?;
+                        let metal = MetalForeground::new(layer, self.main_thread)?;
+                        self.root.addSubview(&view);
+                        self.overlays
+                            .push(Overlay::Draw(Foreground { view, metal }));
+                    }
+                    if let Some(Overlay::Draw(foreground)) = self.overlays.get_mut(index) {
+                        #[cfg(target_os = "ios")]
+                        if let Some([left, top, right, bottom]) = pixels {
+                            if left < 0
+                                || top < 0
+                                || right <= left
+                                || bottom <= top
+                                || right > frame.width
+                                || bottom > frame.height
+                            {
+                                return Err("Invalid UIKit raster bounds".into());
+                            }
+                            let rect = Rect {
+                                left: left + origin[0],
+                                top: top + origin[1],
+                                right: right + origin[0],
+                                bottom: bottom + origin[1],
+                            };
+                            foreground.view.setFrame(rect.points([0, 0], backing));
+                            foreground.metal.present_rgba(wire, rect.size(), backing)?;
+                            index += 1;
+                            continue;
+                        }
+                        let drawing = ForegroundFrame::decode(wire, key).map_err(|error| {
+                            format!("Unsupported Apple foreground drawing: {error:?}")
+                        })?;
+                        if !drawing.matches_dimensions(frame.width, frame.height, frame.scale) {
+                            return Err("The Apple foreground and placement sizes differ".into());
+                        }
+                        foreground.view.setFrame(crop.points([0, 0], backing));
+                        foreground.metal.present(
+                            &drawing,
+                            (crop.left - origin[0], crop.top - origin[1]),
+                            crop.size(),
+                            backing,
+                        )?;
+                    }
+                }
+                #[cfg(target_os = "ios")]
+                Layer::Backdrop {
+                    after,
+                    bounds,
+                    sigma,
+                    saturation,
+                } => {
+                    if after != 1
+                        || !(0.0..=16.0).contains(&sigma)
+                        || !(0.0..=2.0).contains(&saturation)
+                    {
+                        return Err("Invalid UIKit backdrop settings".into());
+                    }
+                    let rect = bounds.apple_rect(origin, frame.scale)?.intersect(viewport);
+                    if !rect.visible() || sigma == 0.0 {
+                        continue;
+                    }
+                    let padding = (sigma * 3.0).ceil() + 1.0;
+                    let input = Bounds {
+                        x: bounds.x - padding,
+                        y: bounds.y - padding,
+                        width: bounds.width + 2.0 * padding,
+                        height: bounds.height + 2.0 * padding,
+                    };
+                    crop = crop.union(input.apple_rect(origin, frame.scale)?.intersect(viewport));
+                    let bounds = rect.points([0, 0], backing);
+                    if !matches!(self.overlays.get(index), Some(Overlay::Blur(_))) {
+                        self.overlays.truncate(index);
+                        self.overlays.push(Overlay::Blur(native::Backdrop::new(
+                            &self.root,
+                            self.main_thread,
+                        )));
+                    }
+                    if let Overlay::Blur(blur) = &self.overlays[index] {
+                        blur.place(bounds, sigma * frame.scale / backing);
+                    }
+                }
+            }
+            index += 1;
+        }
+        if !commands.is_empty() {
+            return Err("Unclaimed Apple foreground bytes".into());
+        }
+        self.overlays.truncate(index);
         Ok(())
     }
 }
@@ -493,7 +628,7 @@ async fn apple_platform_view(
         if matches!(request, Command::Probe) {
             let skia: Value = serde_json::from_str(SUPPLY_MANIFEST).map_err(text_error)?;
             return Ok(
-                json!({ "wireVersion": HOST_WIRE_VERSION, "types": [EDITOR], "skia": skia }),
+                json!({ "wireVersion": HOST_WIRE_VERSION, "types": [EDITOR], "skia": skia, "nativeBackdrop": cfg!(target_os = "ios") }),
             );
         }
         let label = webview.label();
@@ -518,7 +653,7 @@ async fn apple_platform_view(
                         main_thread,
                     )?,
                 );
-                return Ok(Value::Null);
+                return Ok(json!({ "nativeBackdrop": cfg!(target_os = "ios") }));
             }
             let owner = request.owner()?;
             let session = sessions
@@ -617,17 +752,26 @@ async fn apple_platform_view_frame(
     let bytes = match request.body() {
         InvokeBody::Raw(bytes) => Cow::Borrowed(bytes.as_slice()),
         // WKWebView's postMessage IPC fallback serializes a Uint8Array as JSON.
-        InvokeBody::Json(Value::Array(values)) if values.len() <= 384 * 1024 => Cow::Owned(
-            values
-                .iter()
-                .map(|value| {
-                    value
-                        .as_u64()
-                        .and_then(|byte| u8::try_from(byte).ok())
-                        .ok_or("Invalid native frame byte")
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
+        InvokeBody::Json(Value::Array(values))
+            if values.len()
+                <= if cfg!(target_os = "ios") {
+                    8 * 1024 * 1024
+                } else {
+                    384 * 1024
+                } =>
+        {
+            Cow::Owned(
+                values
+                    .iter()
+                    .map(|value| {
+                        value
+                            .as_u64()
+                            .and_then(|byte| u8::try_from(byte).ok())
+                            .ok_or("Invalid native frame byte")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        }
         _ => return Err("Expected a native frame packet".into()),
     };
     let (frame, commands) = parse_frame(&bytes)?;
@@ -647,7 +791,8 @@ async fn apple_platform_view_frame(
 struct Grants(&'static [&'static str]);
 
 pub fn register(builder: Builder<Wry>, grants: &'static [&'static str]) -> Builder<Wry> {
-    builder.manage(Grants(grants))
+    builder
+        .manage(Grants(grants))
         .invoke_handler(tauri::generate_handler![
             apple_platform_view,
             apple_platform_view_frame

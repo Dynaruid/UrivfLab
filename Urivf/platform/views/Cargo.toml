@@ -53,5 +53,6 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = ["
 objc2-ui-kit = { version = "=0.3.2", default-features = false, features = [
   "std", "UIAccessibility", "UIColor", "UICommand", "UIEvent", "UIFont", "UIGeometry",
   "UIInterface", "UIKeyCommand", "UIResponder", "UIScreen", "UIScrollView", "UITextInput", "UITextInputTraits",
-  "UITextView", "UITouch", "UIView", "UIWindow", "objc2-core-foundation", "objc2-quartz-core",
+  "UITextView", "UITouch", "UIView", "UIWindow", "UIBlurEffect", "UIVisualEffect", "UIVisualEffectView",
+  "objc2-core-foundation", "objc2-quartz-core",
 ] }
