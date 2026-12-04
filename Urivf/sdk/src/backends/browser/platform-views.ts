@@ -166,7 +166,7 @@ export class DomPlatformViews {
           container.dataset.urivfPlatformView = viewType;
           container.id = 'urivf-platform-view-' + this.surfaceId + '-' + request.instanceId;
           container.style.cssText =
-            'position:absolute;visibility:hidden;pointer-events:auto;user-select:text;overflow:hidden';
+            'position:absolute;visibility:hidden;pointer-events:auto;user-select:text;-webkit-user-select:text;-webkit-touch-callout:default;overflow:hidden';
           container.inert = true;
           container.setAttribute('aria-hidden', 'true');
           element.style.width ||= '100%';

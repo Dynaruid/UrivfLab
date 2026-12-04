@@ -502,6 +502,8 @@ class CupertinoTextFieldState extends RestorationMixin<CupertinoTextField> {
           o.contextMenuBuilder === undefined
             ? CupertinoTextField.defaultContextMenuBuilder
             : o.contextMenuBuilder,
+        preferNativeTouchSelection:
+          o.contextMenuBuilder === undefined && !o.selectionControls && !o.magnifierConfiguration,
         spellCheckConfiguration: CupertinoTextField.inferIOSSpellCheckConfiguration(
           o.spellCheckConfiguration,
           context,

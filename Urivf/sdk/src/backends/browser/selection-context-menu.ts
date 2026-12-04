@@ -158,7 +158,10 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
       event.preventDefault();
   };
   get nativeMenuEnabled(): boolean {
-    return !this.stopped && this.desktopBrowser && this.enabled;
+    return this.desktopBrowser && this.editingMenuEnabled;
+  }
+  get editingMenuEnabled(): boolean {
+    return !this.stopped && this.enabled;
   }
   observeMenuPolicy(listener: () => void) {
     this.policyListeners.add(listener);

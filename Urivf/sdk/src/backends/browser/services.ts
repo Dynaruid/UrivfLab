@@ -148,8 +148,8 @@ export function createWebServices(
         };
       },
       definition.accessibilityEnabled !== false,
-      supportsNativeBrowserContextMenu(window)
-        ? () => nativeSelectionContextMenu?.nativeMenuEnabled === true
+      host.os === 'iOS' || supportsNativeBrowserContextMenu(window)
+        ? () => nativeSelectionContextMenu?.editingMenuEnabled === true
         : undefined,
       platformViews,
     ),
@@ -329,6 +329,8 @@ export function createWebServices(
         ownsEditingTarget: interaction.ownsEditingTarget,
         ownsNativeSelectionTarget: (target) => selectionContextMenu.ownsTarget(target),
         usesNativeEditingMenu: interaction.usesNativeEditingMenu,
+        beginNativeTouchSelection: interaction.beginNativeTouchSelection,
+        hitsNativeSelectionHandle: interaction.hitsNativeSelectionHandle,
         ...(platformViews
           ? {
               ownsPlatformViewHitTarget: platformViews.ownsHitTarget,

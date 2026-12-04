@@ -22,6 +22,11 @@ export function bindCanvasInput(
     readonly ownsSemanticsAdjustmentTarget?: (target: EventTarget | null) => boolean;
     readonly ownsNativeSelectionTarget?: (target: EventTarget | null) => boolean;
     readonly usesNativeEditingMenu?: (target: EventTarget | null) => boolean;
+    readonly beginNativeTouchSelection?: (
+      target: EventTarget | null,
+      position: { x: number; y: number },
+    ) => boolean;
+    readonly hitsNativeSelectionHandle?: (position: { x: number; y: number }) => boolean;
     readonly ownsPlatformViewHitTarget?: (target: EventTarget | null) => boolean;
     readonly ownsPlatformViewNativeTarget?: (target: EventTarget | null) => boolean;
     readonly handlePlatformViewTab?: (event: KeyboardEvent) => boolean;
@@ -31,10 +36,13 @@ export function bindCanvasInput(
 ): (replacing?: boolean) => void {
   const window = canvas.ownerDocument.defaultView!;
   const { HTMLElement, HTMLButtonElement, HTMLInputElement, HTMLTextAreaElement } = window;
-  const macOS = getFrontendHost(window).os === 'macOS';
+  const { os } = getFrontendHost(window);
+  const macOS = os === 'macOS';
   const viewport = options.viewport ?? canvas;
   let live = true;
+  let handleTouchTarget: EventTarget | null = null;
   const pointers = new Set<number>(),
+    handlePointers = new Set<number>(),
     platformPointers = new Set<number>(),
     keySurface = options.keySurface ?? canvas;
   const selectionStyles = ['user-select', '-webkit-user-select', '-webkit-touch-callout'];
@@ -54,19 +62,48 @@ export function bindCanvasInput(
     const rect = viewport.getBoundingClientRect(),
       metrics = view.currentMetrics;
     if (!rect.width || !rect.height) return;
+    const x = ((event.clientX - rect.left) * metrics.logicalWidth) / rect.width,
+      y = ((event.clientY - rect.top) * metrics.logicalHeight) / rect.height;
+    if (kind === 'down' && os === 'iOS') {
+      handlePointers.delete(event.pointerId);
+      handleTouchTarget = null;
+      if (
+        event.pointerType === 'touch' &&
+        (event.target === canvas || options.usesNativeEditingMenu?.(event.target)) &&
+        options.hitsNativeSelectionHandle?.({ x, y })
+      ) {
+        handlePointers.add(event.pointerId);
+        handleTouchTarget = event.target;
+      }
+    }
+    if (handlePointers.has(event.pointerId)) {
+      if (kind === 'up' || kind === 'cancel') handlePointers.delete(event.pointerId);
+      return;
+    }
     if (kind === 'down') {
+      const nativeTouch =
+        os === 'iOS' &&
+        options.beginNativeTouchSelection?.(event.pointerType === 'touch' ? event.target : null, {
+          x,
+          y,
+        });
       const keepInput =
         !(event.target === canvas && canvas.draggable) &&
         !options.ownsNativeSelectionTarget?.(event.target) &&
         options.ownsEditingTarget?.(canvas.ownerDocument.activeElement);
       // On touch WebViews the compatibility mouse-down can focus the canvas after pointer-up.
       // The widget may have focused its native editor during pointer-up.
-      if (keepInput || (event.pointerType === 'touch' && event.target === canvas))
-        event.preventDefault();
-      if (!keepInput) canvas.focus({ preventScroll: true });
+      if (!nativeTouch) {
+        if (keepInput || (event.pointerType === 'touch' && event.target === canvas))
+          event.preventDefault();
+        if (!keepInput) canvas.focus({ preventScroll: true });
+      }
       if (!live) return;
       pointers.add(event.pointerId);
-      if (!options.ownsNativeSelectionTarget?.(event.target) || event.button === 0)
+      if (
+        !nativeTouch &&
+        (!options.ownsNativeSelectionTarget?.(event.target) || event.button === 0)
+      )
         canvas.setPointerCapture(event.pointerId);
       if (!live) return;
     }
@@ -84,8 +121,8 @@ export function bindCanvasInput(
           ? event.pointerType
           : 'unknown',
       buttons: event.buttons,
-      x: ((event.clientX - rect.left) * metrics.logicalWidth) / rect.width,
-      y: ((event.clientY - rect.top) * metrics.logicalHeight) / rect.height,
+      x,
+      y,
       timestamp: event.timeStamp,
       ...(samples && samples.length > 1
         ? {
@@ -114,12 +151,27 @@ export function bindCanvasInput(
     if (pointers.has(event.pointerId)) cancel(event);
   };
   const mouseDown = (event: MouseEvent) => {
+    if (os === 'iOS' && options.usesNativeEditingMenu?.(event.target)) return;
     // iOS WebKit can still run mouse focus handling after a canceled touch pointer-down.
     if (
       options.ownsEditingTarget?.(event.target) ||
       (event.target === canvas &&
         !canvas.draggable &&
         options.ownsEditingTarget?.(canvas.ownerDocument.activeElement))
+    )
+      event.preventDefault();
+  };
+  // WebKit's selection gesture also observes touchstart on a focusable canvas.
+  // Cancel it on framework hit surfaces while preserving their Pointer Events.
+  const canvasTouchStart = (event: TouchEvent) => {
+    if (handleTouchTarget === event.target) {
+      handleTouchTarget = null;
+      return;
+    }
+    if (
+      event.target === canvas ||
+      options.ownsPlatformViewHitTarget?.(event.target) ||
+      options.ownsNativeSelectionTarget?.(event.target)
     )
       event.preventDefault();
   };
@@ -155,6 +207,7 @@ export function bindCanvasInput(
     // A captured secondary click would send the contextmenu back to the canvas.
     if (
       event.pointerType === 'mouse' &&
+      os !== 'iOS' &&
       !pointers.has(event.pointerId) &&
       isContextMenuClick(event, macOS) &&
       options.usesNativeEditingMenu?.(event.target)
@@ -323,6 +376,8 @@ export function bindCanvasInput(
   canvas.addEventListener('lostpointercapture', lostCapture);
   canvas.addEventListener('wheel', wheel, { passive: false });
   keySurface.addEventListener('mousedown', mouseDown, true);
+  if (os === 'iOS')
+    keySurface.addEventListener('touchstart', canvasTouchStart, { capture: true, passive: false });
   keySurface.addEventListener('keydown', key, true);
   keySurface.addEventListener('keyup', key, true);
   keySurface.addEventListener('selectstart', selectStart, true);
@@ -377,6 +432,7 @@ export function bindCanvasInput(
     canvas.removeEventListener('lostpointercapture', lostCapture);
     canvas.removeEventListener('wheel', wheel);
     keySurface.removeEventListener('mousedown', mouseDown, true);
+    if (os === 'iOS') keySurface.removeEventListener('touchstart', canvasTouchStart, true);
     keySurface.removeEventListener('keydown', key, true);
     keySurface.removeEventListener('keyup', key, true);
     keySurface.removeEventListener('selectstart', selectStart, true);

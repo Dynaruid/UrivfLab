@@ -665,6 +665,8 @@ export interface EditableTextOptions {
   readonly selectionControls?: TextSelectionControls | null;
   readonly showCollapsedSelectionHandles?: boolean;
   readonly enableInteractiveSelection?: boolean;
+  /** Design widgets enable this for their default selection UI. */
+  readonly preferNativeTouchSelection?: boolean;
   readonly onSelectionChanged?:
     | ((selection: SourceSelection, cause: SelectionChangedCause | null) => void)
     | null;
@@ -1465,7 +1467,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     this.selectionScrollTicker.start();
   }
   private beginTextDrag(global: SourceOffset): void {
-    if (!this.selectionEnabled) return;
+    if (!this.selectionEnabled || this.binding?.nativeTouchSelectionActive) return;
     this.stopSelectionDrag();
     this.hideToolbar(false);
     const render = this.editableRender();
@@ -1514,7 +1516,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       if (!this.mounted || this.widget.inputOptions?.enabled === false) return;
       if (!this.selectionEnabled) {
         this.requestKeyboard();
-      } else {
+      } else if (!this.binding?.nativeTouchSelectionActive) {
         const render = this.editableRender();
         if (!render?.hasSize || render.needsLayout) return;
         const at = tryUnprojectMatrix4Point(
@@ -1639,13 +1641,13 @@ export class EditableTextState extends State<EditableText> implements TextSelect
           () => new ForcePressGestureRecognizer(options),
           (recognizer) => {
             recognizer.onStart = (details) => {
-              if (!this.selectionEnabled) return;
+              if (!this.selectionEnabled || this.binding?.nativeTouchSelectionActive) return;
               this.stopSelectionDrag();
               this.focus?.requestFocus();
               this.selectAt(details.localPosition, false, true, SelectionChangedCause.forcePress);
             };
             recognizer.onEnd = () => {
-              this.showToolbar();
+              if (!this.binding?.nativeTouchSelectionActive) this.showToolbar();
             };
           },
         ),
@@ -1731,6 +1733,12 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     if (!this.selectionMenuAllowed || !isCurrentRoute(this.context)) return false;
     if (this.widget.inputOptions?.contextMenuBuilder === null) return false;
     if (position === null) return this.focus?.hasPrimaryFocus === true;
+    return (
+      this.hitsEditor(position) &&
+      this.prepareSecondarySelection(new SourceOffset(position.x, position.y))
+    );
+  }
+  private hitsEditor(position: Offset): boolean {
     const render = this.editableRender();
     if (!render?.attached || !render.hasSize || render.needsLayout) return false;
     const global = new SourceOffset(position.x, position.y);
@@ -1741,7 +1749,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     if (!(root instanceof RenderBox) || !root.hasSize || root.needsLayout) return false;
     const hits: HitTestEntry[] = [];
     root.hitTest(root.globalToLocal(global), hits);
-    return hits.some((hit) => hit.target === render) && this.prepareSecondarySelection(global);
+    return hits.some((hit) => hit.target === render);
   }
   private get selectionEnabled(): boolean {
     return this.widget.selectionEnabled;
@@ -2388,7 +2396,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
   }
 
   private beginLongPress(global: SourceOffset): void {
-    if (!this.selectionMenuAllowed) return;
+    if (!this.selectionMenuAllowed || this.binding?.nativeTouchSelectionActive) return;
     this.stopSelectionDrag();
     this.hideToolbar(false);
     const render = this.editableRender();
@@ -3922,6 +3930,24 @@ export class EditableTextState extends State<EditableText> implements TextSelect
             connection === this.connection ? this.readTextPosition(point, options, expected) : null,
           prepareContextMenu: (position) =>
             connection === this.connection && this.prepareNativeContextMenu(position),
+          canStartNativeTouchSelection: (position) => {
+            const options = this.widget.inputOptions;
+            const useNativeSelection =
+              options?.preferNativeTouchSelection ?? options?.contextMenuBuilder === undefined;
+            if (
+              !inputState.enabled ||
+              !inputState.focusable ||
+              !useNativeSelection ||
+              !this.selectionEnabled ||
+              this.cancellationPending ||
+              !isCurrentRoute(this.context) ||
+              !this.hitsEditor(position)
+            )
+              return false;
+            this.stopSelectionDrag();
+            this.hideToolbar();
+            return true;
+          },
           configuration: this.boundConfiguration,
           onUndo: () =>
             connection === this.connection &&
@@ -4432,16 +4458,20 @@ export class EditableTextState extends State<EditableText> implements TextSelect
         composing: this.widget.controller.composing,
         affinity: this.selectionAffinity,
         focused,
-        cursorVisible: this.cursorVisible && options?.showCursor !== false,
+        cursorVisible:
+          !this.binding?.nativeTouchSelectionActive &&
+          this.cursorVisible &&
+          options?.showCursor !== false,
         cursorColor:
           options?.cursorColor ?? selection.cursorColor ?? resolved?.style.color ?? 0xff000000,
-        selectionColor:
-          (this.spellToolbar
-            ? options?.spellCheckConfiguration?.misspelledSelectionColor?.toARGB32()
-            : undefined) ??
-          options?.selectionColor ??
-          selection.selectionColor ??
-          DefaultSelectionStyle.defaultColor,
+        selectionColor: this.binding?.nativeTouchSelectionActive
+          ? 0
+          : ((this.spellToolbar
+              ? options?.spellCheckConfiguration?.misspelledSelectionColor?.toARGB32()
+              : undefined) ??
+            options?.selectionColor ??
+            selection.selectionColor ??
+            DefaultSelectionStyle.defaultColor),
         ...(options?.cursorWidth !== undefined ? { cursorWidth: options.cursorWidth } : {}),
         ...(options?.cursorHeight !== undefined ? { cursorHeight: options.cursorHeight } : {}),
         ...(options?.cursorOffset !== undefined ? { cursorOffset: options.cursorOffset } : {}),

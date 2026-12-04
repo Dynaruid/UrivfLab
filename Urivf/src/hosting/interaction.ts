@@ -73,6 +73,8 @@ export interface EditingOptions {
   readonly focusChanged?: (focused: boolean) => void;
   /** Prepare the Core selection before a native text menu. Null denotes a keyboard invocation. */
   readonly prepareContextMenu?: (position: Offset | null) => boolean;
+  /** Check the live widget hit before letting a DOM editor handle a touch. */
+  readonly canStartNativeTouchSelection?: (position: Offset) => boolean;
   readonly action?: TextInputAction;
   readonly onAction?: (value: TextEditingValue) => void;
   readonly onUndo?: () => boolean;
@@ -83,6 +85,8 @@ export interface EditingBinding extends Disposable {
   readonly isComposing?: boolean;
   /** The focused DOM editor can handle the browser's context-menu key. */
   readonly nativeContextMenuEnabled?: boolean;
+  /** The host owns the current touch selection, including its handles and menu. */
+  readonly nativeTouchSelectionActive?: boolean;
   read(): TextEditingValue;
   replace(value: TextEditingValue, request?: number): void;
   /** Cancel native composition and replace its value atomically. The host must

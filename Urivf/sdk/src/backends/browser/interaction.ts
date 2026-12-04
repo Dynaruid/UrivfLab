@@ -7,6 +7,7 @@ import type {
   SemanticsHost,
   EditingConfiguration,
   EditingMetadata,
+  EditingOptions,
   SemanticsGeometryUpdate,
   SemanticsRevision,
 } from '@urivf/core/hosting/interaction';
@@ -243,6 +244,15 @@ export function createDomInteraction(
   const controlIds = new WeakMap<HTMLElement, string>();
   const nativeSelectionObservers = new WeakMap<Element, () => void>();
   const nativeContextMenuTargets = new WeakSet<HTMLElement>();
+  const touchSelectionEditors = new WeakMap<HTMLElement, EditingOptions>();
+  let touchSelectionEditor: HTMLElement | null = null;
+  function setTouchSelectionEditor(next: HTMLElement | null): void {
+    if (next === touchSelectionEditor) return;
+    if (touchSelectionEditor && document.activeElement === touchSelectionEditor)
+      touchSelectionEditor.style.opacity = '0';
+    touchSelectionEditor = next;
+    if (next) next.style.opacity = '1';
+  }
   const selectionChanged = (event: Event) => {
     const active = document.activeElement;
     if (active && (event.target === active || event.target === document))
@@ -367,6 +377,8 @@ export function createDomInteraction(
         readViewport &&
         prepareContextMenu
       );
+      const canStartTouchSelection =
+        nativeTextMenu && isIOS ? options?.canStartNativeTouchSelection : undefined;
       if (configuration.obscureText && /[\r\n]/.test(initial.text))
         throw new Error('Browser password editors cannot represent CR/LF');
       const editor = field(options?.id ?? 'editor');
@@ -462,9 +474,20 @@ export function createDomInteraction(
       const nativeCaretHitTest = isIOS && !configuration.readOnly;
       element.style.setProperty('user-select', 'text');
       element.style.setProperty('-webkit-user-select', 'text');
-      element.style.setProperty('-webkit-touch-callout', nativeCaretHitTest ? 'none' : 'default');
+      element.style.setProperty(
+        '-webkit-touch-callout',
+        nativeCaretHitTest && !canStartTouchSelection ? 'none' : 'default',
+      );
+      if (canStartTouchSelection) {
+        // WebKit checks visibility before sending the first touch to the page.
+        // Keep the text transparent, but give the native control a visible box.
+        element.style.opacity = '1';
+        element.style.padding = '0';
+        element.style.margin = '0';
+        element.style.caretColor = '-apple-system-blue';
+      }
       if (nativeCaretHitTest || nativeTextMenu) {
-        element.style.touchAction = 'none';
+        element.style.touchAction = canStartTouchSelection ? 'manipulation' : 'none';
         element.style.setProperty('-webkit-tap-highlight-color', 'transparent');
       }
       if (!accessibilityEnabled) element.setAttribute('aria-hidden', 'true');
@@ -600,6 +623,11 @@ export function createDomInteraction(
       };
       const contextMenu: EventListener = (event) => {
         if (event.defaultPrevented) return;
+        if (canStartTouchSelection) {
+          if (element !== touchSelectionEditor || !nativeContextMenuEnabled?.() || !admitsInput())
+            event.preventDefault();
+          return;
+        }
         if (
           !nativeContextMenuEnabled?.() ||
           !admitsInput() ||
@@ -640,21 +668,31 @@ export function createDomInteraction(
           () => {
             // WebKit locates the floating cursor by hit-testing the focused control.
             if (nativeCaretHitTest) element.style.pointerEvents = 'auto';
+            if (canStartTouchSelection && element !== touchSelectionEditor)
+              element.style.opacity = '0';
             if (!moving && !canceling && admitsInput()) options?.focusChanged?.(true);
           },
         ],
         [
           'blur',
           () => {
-            if (nativeCaretHitTest) element.style.pointerEvents = 'none';
+            if (element === touchSelectionEditor) setTouchSelectionEditor(null);
+            if (canStartTouchSelection) element.style.opacity = '1';
+            if (nativeCaretHitTest && !nativeTextMenu) element.style.pointerEvents = 'none';
             if (!moving && !canceling) options?.focusChanged?.(false);
           },
         ],
       ];
-      // Keep the control available to the keyboard's floating cursor and give
-      // direct touch selection to the canvas gesture recognizers.
+      // Only a live hit on an eligible iOS editor gets WebKit's default touch behavior.
       if (nativeCaretHitTest || nativeTextMenu)
-        listeners.push(['touchstart', (event) => event.preventDefault(), { passive: false }]);
+        listeners.push([
+          'touchstart',
+          (event) => {
+            if (element !== touchSelectionEditor) event.preventDefault();
+          },
+          { passive: false },
+        ]);
+      if (canStartTouchSelection) touchSelectionEditors.set(element, options!);
       if (nativeTextMenu) {
         listeners.push(['contextmenu', contextMenu]);
         nativeContextMenuTargets.add(element);
@@ -689,6 +727,11 @@ export function createDomInteraction(
         });
         for (const [name, listener] of listeners) previous.removeEventListener(name, listener);
         nativeSelectionObservers.delete(previous);
+        if (canStartTouchSelection) {
+          touchSelectionEditors.delete(previous);
+          touchSelectionEditors.set(next, options!);
+          if (touchSelectionEditor === previous) setTouchSelectionEditor(next);
+        }
         if (nativeContextMenuTargets.delete(previous)) nativeContextMenuTargets.add(next);
         cursor?.remove(previous);
         previous.parentElement!.insertBefore(next, previous);
@@ -754,7 +797,14 @@ export function createDomInteraction(
           return editor.composing;
         },
         get nativeContextMenuEnabled() {
-          return nativeTextMenu && nativeContextMenuEnabled?.() === true;
+          return (
+            nativeTextMenu &&
+            (!isIOS || touchSelectionEditor === element) &&
+            nativeContextMenuEnabled?.() === true
+          );
+        },
+        get nativeTouchSelectionActive() {
+          return touchSelectionEditor === element && nativeContextMenuEnabled?.() === true;
         },
         read: current,
         replace,
@@ -782,7 +832,11 @@ export function createDomInteraction(
         },
         focus() {
           current();
-          if (admitsInput()) element.focus({ preventScroll: true });
+          if (
+            admitsInput() &&
+            (element !== touchSelectionEditor || document.activeElement !== element)
+          )
+            element.focus({ preventScroll: true });
         },
         blur() {
           current();
@@ -799,6 +853,8 @@ export function createDomInteraction(
           restoreAfterCancellation = false;
           for (const [name, listener] of listeners) element.removeEventListener(name, listener);
           nativeSelectionObservers.delete(element);
+          touchSelectionEditors.delete(element);
+          if (element === touchSelectionEditor) setTouchSelectionEditor(null);
           nativeContextMenuTargets.delete(element);
           delete editor.binding;
           delete editor.metadata;
@@ -1102,7 +1158,29 @@ export function createDomInteraction(
       const retained = previousElements.has(element),
         previous = retained ? previousNodes.get(node.id) : undefined;
       writes += applyGeometry(node, element, retained);
+      if (
+        isIOS &&
+        touchSelectionEditors.has(element) &&
+        node.editorStyle &&
+        previous?.editorStyle !== node.editorStyle
+      ) {
+        const s = node.editorStyle;
+        Object.assign(element.style, {
+          fontFamily:
+            s.fontFamilies.map((family) => window.CSS.escape(family)).join(', ') || 'sans-serif',
+          fontSize: s.fontSize + 'px',
+          fontWeight: String(s.fontWeight),
+          fontStyle: s.fontStyle,
+          letterSpacing: s.letterSpacing + 'px',
+          wordSpacing: s.wordSpacing + 'px',
+          lineHeight: s.lineHeight + 'px',
+          textAlign: s.textAlign,
+          direction: s.textDirection,
+        });
+      }
       if (!previous || !sameContent(previous, node)) applyContent(node, element);
+      if (touchSelectionEditors.has(element) && previous?.enabled !== node.enabled)
+        element.style.pointerEvents = node.enabled ? 'auto' : 'none';
       if (
         tabOrigin &&
         element !== tabOrigin &&
@@ -1274,9 +1352,42 @@ export function createDomInteraction(
   return {
     editing,
     semantics,
+    beginNativeTouchSelection: (target: EventTarget | null, position: { x: number; y: number }) => {
+      const next =
+        target instanceof HTMLElement &&
+        nativeContextMenuEnabled?.() &&
+        touchSelectionEditors.get(target)?.canStartNativeTouchSelection?.(position)
+          ? target
+          : null;
+      setTouchSelectionEditor(next);
+      return next !== null;
+    },
+    hitsNativeSelectionHandle: (position: { x: number; y: number }) => {
+      const field = touchSelectionEditor;
+      if (
+        !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ||
+        document.activeElement !== field ||
+        !nativeContextMenuEnabled?.()
+      )
+        return false;
+      const start = field.selectionStart,
+        end = field.selectionEnd;
+      if (start === null || end === null || start === end) return false;
+      const options = touchSelectionEditors.get(field);
+      // UIKit places the knobs just outside the first and last lines. The web
+      // hit at a knob can therefore be the canvas underneath the editor.
+      return [start, end].some((offset) => {
+        const caret = options?.readRangeBounds?.(offset, offset)?.rect;
+        if (!caret) return false;
+        const x = caret.x + caret.width / 2;
+        const y = offset === start ? caret.y - 4 : caret.y + caret.height + 4;
+        return Math.hypot(position.x - x, position.y - y) <= 18;
+      });
+    },
     usesNativeEditingMenu: (target: EventTarget | null) =>
       target instanceof HTMLElement &&
       nativeContextMenuTargets.has(target) &&
+      (!isIOS || touchSelectionEditor === target) &&
       nativeContextMenuEnabled?.() === true,
     ownsEditingTarget: (target: EventTarget | null) =>
       !closed &&

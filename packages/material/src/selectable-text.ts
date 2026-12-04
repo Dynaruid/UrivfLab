@@ -274,6 +274,10 @@ class SelectableTextState extends State<SelectableText> {
         onSelectionChanged: this.handleSelection,
         contextMenuBuilder:
           options.contextMenuBuilder === undefined ? this.contextMenu : options.contextMenuBuilder,
+        preferNativeTouchSelection:
+          options.contextMenuBuilder === undefined &&
+          !options.selectionControls &&
+          !options.magnifierConfiguration,
       },
     );
     return new Semantics({

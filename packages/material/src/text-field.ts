@@ -497,6 +497,10 @@ class TextFieldState extends RestorationMixin<TextField> {
               o.contextMenuBuilder === undefined
                 ? TextField.defaultContextMenuBuilder
                 : o.contextMenuBuilder,
+            preferNativeTouchSelection:
+              o.contextMenuBuilder === undefined &&
+              !o.selectionControls &&
+              !o.magnifierConfiguration,
             spellCheckConfiguration: ['iOS', 'macOS'].includes(
               FoundationPlatform.defaultTargetPlatform,
             )
