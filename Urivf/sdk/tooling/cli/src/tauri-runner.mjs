@@ -62,6 +62,7 @@ import {
   validateExecutable,
 } from './tauri-artifacts.mjs';
 import { buildStage, readBuildState } from './build-cache.mjs';
+import { buildOutput } from './build-mode.mjs';
 import {
   debugPackageKey,
   verifyNativePackage,
@@ -70,8 +71,6 @@ import {
 
 const route = { provider: 'web', format: 'native', host: 'tauri' };
 const timeout = 1_200_000;
-const outputPath = (app, { platform, architecture }, apkOnly) =>
-  path.join(app, '.urivf', 'tauri', `${platform}-${architecture}${apkOnly ? '-debug' : ''}`);
 
 function requireMobileProject(host, platform) {
   localFile(host.directory, 'src/lib.rs');
@@ -337,11 +336,14 @@ async function pack(value, target, options, signal) {
   const started = performance.now();
   const { app, name, version } = value;
   const { platform, architecture, cli: cliTarget, rust } = target;
-  const { apkOnly } = options;
-  const frontend = path.resolve(options.directory ?? tauriFrontend(app));
+  const { apkOnly, mode } = options;
+  const nativeMode = mode ?? (platform === 'android' ? 'debug' : 'release');
+  const frontend = path.resolve(options.directory ?? tauriFrontend(app, mode));
   const project = inspectTauriBackend(value);
   const contract = backendContract(project);
   const release = verifyFrontend(frontend, inspectRunner(app), 'native', contract);
+  if (mode && (release.mode ?? 'release') !== mode)
+    throw Error('Native frontend build mode differs from --mode ' + mode);
   const cli = inspectTauriCli(app);
   const compiler = inspectRust(app, rust);
   const tools = inspectPlatform(target);
@@ -349,7 +351,7 @@ async function pack(value, target, options, signal) {
     frontendBuildId: release.buildId,
   });
   const cache = cargoCache(app, 'tauri');
-  const destination = outputPath(app, target, apkOnly);
+  const destination = buildOutput(app, platform, architecture, mode, apkOnly);
   const configOverride = {
     version,
     ...(!mobile(platform) ? { bundle: { active: true } } : {}),
@@ -360,17 +362,11 @@ async function pack(value, target, options, signal) {
   const cacheKey = () => {
     if (project.appCrate?.customBuild || project.crates.some((crate) => crate.customBuild)) return;
     if (platform === 'windows')
-      return windowsPackageKey(
-        app,
-        tools,
-        target,
-        release,
-        contract,
-        cli,
-        compiler,
+      return windowsPackageKey(app, tools, target, release, contract, cli, compiler, {
         configOverride,
-      );
-    if (apkOnly && !host.appProject)
+        nativeMode,
+      });
+    if (apkOnly && nativeMode === 'debug' && !host.appProject)
       return debugPackageKey(
         app,
         mobileDirectory(host, platform),
@@ -420,13 +416,14 @@ async function pack(value, target, options, signal) {
     cache,
   ];
   const artifacts = [];
-  async function command(args, format = platform) {
+  async function command(args, format = platform, vars) {
     const start = performance.now();
     const lines = [];
     let upToDate = 0,
       fromCache = 0,
       configurationCache = false;
     await tauriCommand(app, host, cli, cache, args, signal, {
+      vars,
       observe(line) {
         const text = stripVTControlCharacters(line).trim();
         if (text.endsWith(' UP-TO-DATE')) upToDate++;
@@ -460,7 +457,7 @@ async function pack(value, target, options, signal) {
         add(file, format);
         const artifact = artifacts.at(-1);
         if (format === 'apk')
-          Object.assign(artifact, inspectApk(file, tools, architecture, host.identifier));
+          Object.assign(artifact, inspectApk(file, tools, architecture, host.identifier, mode));
         if (format === 'ipa')
           artifact.signature = await withIpaApplication(file, stage, signal, (bundle) => {
             verifyIosApplication(bundle, host.identifier, architecture);
@@ -471,19 +468,30 @@ async function pack(value, target, options, signal) {
       }
     } else if (platform === 'android') {
       const project = requireMobileProject(host, platform);
-      if (!fs.existsSync(path.join(app, 'platform', 'android', 'project'))) {
+      if (
+        nativeMode === 'debug' &&
+        !fs.existsSync(path.join(app, 'platform', 'android', 'project'))
+      ) {
         // Incremental ZIP updates can leave large gaps after replacing the native library.
         const debugApk = 'app/build/outputs/apk/universal/debug/app-universal-debug.apk';
         if (fs.existsSync(path.join(project, debugApk)))
           fs.unlinkSync(localFile(project, debugApk));
       }
       const apkLog = await command(
-        ['android', 'build', '--ci', '--debug', '--apk', ...buildArgs],
-        'debug-apk',
+        [
+          'android',
+          'build',
+          '--ci',
+          ...(nativeMode === 'debug' ? ['--debug'] : []),
+          '--apk',
+          ...buildArgs,
+        ],
+        nativeMode + '-apk',
+        nativeMode === 'release' ? { URIVF_LOCAL_RELEASE_APK: '1' } : undefined,
       );
       const apk = reportedArtifacts(apkLog, project, '.apk');
       add(apk, 'apk');
-      Object.assign(artifacts[0], inspectApk(apk, tools, architecture, host.identifier));
+      Object.assign(artifacts[0], inspectApk(apk, tools, architecture, host.identifier, mode));
       if (!apkOnly) {
         const aab = await command(
           ['android', 'build', '--ci', '--aab', ...buildArgs],
@@ -498,6 +506,7 @@ async function pack(value, target, options, signal) {
         'ios',
         'build',
         '--ci',
+        ...(nativeMode === 'debug' ? ['--debug'] : []),
         ...(sim ? ['--no-sign'] : ['--export-method', options.exportMethod ?? 'debugging']),
         ...buildArgs,
       ]);
@@ -513,8 +522,15 @@ async function pack(value, target, options, signal) {
       }
     } else {
       const bundles = { windows: 'nsis', linux: 'deb', macos: 'app,dmg' }[platform];
-      const results = await command(['build', '--ci', '--bundles', bundles, ...buildArgs]);
-      const output = path.join(cache, rust, 'release');
+      const results = await command([
+        'build',
+        '--ci',
+        ...(nativeMode === 'debug' ? ['--debug'] : []),
+        '--bundles',
+        bundles,
+        ...buildArgs,
+      ]);
+      const output = path.join(cache, rust, nativeMode);
       if (platform !== 'macos') {
         const binary = reportedArtifacts(
           results.filter((line) => line.includes('Built application at:')),
@@ -568,9 +584,9 @@ async function pack(value, target, options, signal) {
         profiles:
           platform === 'android'
             ? apkOnly
-              ? ['debug-apk']
+              ? [nativeMode + '-apk']
               : ['debug-apk', 'release-aab']
-            : ['release'],
+            : [nativeMode],
         ...(reuseKey ? { reuseKey } : {}),
         ...(platform === 'ios' ? { exportMethod: options.exportMethod ?? 'debugging' } : {}),
       },
@@ -587,7 +603,7 @@ async function pack(value, target, options, signal) {
       releaseAabCalls: platform === 'android' && !apkOnly ? 1 : 0,
       reason:
         apkOnly && !after
-          ? 'Debug packaging inputs are not fully tracked'
+          ? 'APK packaging inputs are not fully tracked'
           : 'package inputs or output changed',
     });
     return summary(metadata);
@@ -599,10 +615,10 @@ async function pack(value, target, options, signal) {
 async function run(value, target, options, signal) {
   const { app, config, name } = value;
   const { platform, architecture } = target;
-  const directory = outputPath(app, target, options.apkOnly);
+  const directory = buildOutput(app, platform, architecture, options.mode, options.apkOnly);
   if (!fs.existsSync(directory))
     throw new Error(
-      `Run urivf build --target ${platform} --architecture ${architecture}${options.apkOnly ? ' --apk-only' : ''} first`,
+      `Run urivf build --target ${platform} --architecture ${architecture}${options.apkOnly ? ' --apk-only' : ''}${options.mode ? ' --mode ' + options.mode : ''} first`,
     );
   ownedDirectory(directory);
   const result = readJson(localFile(directory, 'package.json'));
@@ -610,6 +626,10 @@ async function run(value, target, options, signal) {
     result.schema !== 'urivf.tauri-package/v2' ||
     result.os !== platform ||
     result.architecture !== architecture ||
+    (options.mode &&
+      !result.compilation?.profiles?.includes(
+        options.mode + (platform === 'android' ? '-apk' : ''),
+      )) ||
     result.appId !== name ||
     result.identifier !== config.targets.native.identifier
   )
@@ -654,7 +674,7 @@ async function run(value, target, options, signal) {
   if (platform === 'android') {
     const tools = androidTools();
     const apk = artifact('apk');
-    const { packageName } = inspectApk(apk, tools, architecture, result.identifier);
+    const { packageName } = inspectApk(apk, tools, architecture, result.identifier, options.mode);
     const adb = (args) => execute(tools.adb, ['-s', device, ...args], { signal, timeout });
     await adb(['install', '-r', apk]);
     if (options.apkOnly) {
@@ -1027,9 +1047,10 @@ export async function tauriOperation(operation, options, signal) {
         value,
         'native',
         inspectTauriBackend(value),
-        tauriFrontend(app),
+        tauriFrontend(app, options.mode),
         inspectTauriBackend,
         signal,
+        options.mode,
       ),
     );
   let { architecture, platform } = options;
@@ -1051,9 +1072,10 @@ export async function tauriOperation(operation, options, signal) {
           value,
           'native',
           inspectTauriBackend(value),
-          tauriFrontend(app),
+          tauriFrontend(app, options.mode),
           inspectTauriBackend,
           signal,
+          options.mode,
         );
       }
       return pack(value, target, options, signal);

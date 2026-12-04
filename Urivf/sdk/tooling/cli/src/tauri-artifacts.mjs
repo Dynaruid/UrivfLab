@@ -43,7 +43,7 @@ export function androidBuildTool(tools, name) {
   throw new Error('Android SDK build-tools is missing ' + name);
 }
 
-export function inspectApk(file, tools, architecture, identifier) {
+export function inspectApk(file, tools, architecture, identifier, mode) {
   const [tool, ...parameters] = androidBuildTool(tools, 'aapt');
   const badging = capture(tool, [...parameters, 'dump', 'badging', file]);
   const packageName = /^package: name='([\w.]+)'/m.exec(badging)?.[1];
@@ -53,8 +53,9 @@ export function inspectApk(file, tools, architecture, identifier) {
     throw Error(
       `APK identity mismatch. Expected ${identifier} and ${abi}, received ${packageName} and ${native}`,
     );
-  if (signing('apk', file, tools) !== 'signed')
-    throw Error('Debug APK signature verification failed');
+  if (mode && /^application-debuggable\s*$/m.test(badging) !== (mode === 'debug'))
+    throw Error('APK debuggable flag differs from --mode ' + mode);
+  if (signing('apk', file, tools) !== 'signed') throw Error('APK signature verification failed');
   return { packageName, abi };
 }
 

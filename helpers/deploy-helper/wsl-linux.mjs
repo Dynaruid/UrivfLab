@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { buildOutput } from '../../Urivf/sdk/tooling/cli/src/build-mode.mjs';
 import { capture, execute, startOwnedCommand } from '../../Urivf/sdk/tooling/cli/src/commands.mjs';
 import { withPublicationLock, withSignals } from '../../Urivf/sdk/tooling/cli/src/publication.mjs';
 
@@ -31,6 +32,8 @@ export async function deployWsl(root, app, options, signal) {
     '--app',
     app,
     '--frontend-only',
+    '--mode',
+    options.mode,
   ];
   const command = (operation) => [
     ...args,
@@ -39,6 +42,7 @@ export async function deployWsl(root, app, options, signal) {
     operation,
     app,
     architecture,
+    options.mode,
   ];
   const runWsl = (operation) =>
     new Promise((resolve, reject) => {
@@ -58,7 +62,7 @@ export async function deployWsl(root, app, options, signal) {
         else resolve();
       });
     });
-  console.log('Output ' + app + '/.urivf/tauri/linux-' + architecture);
+  console.log('Output ' + buildOutput(app, 'linux', architecture, options.mode));
   console.log('> node ' + build.join(' '));
   for (const operation of options['no-launch'] ? ['pack'] : ['pack', 'run']) {
     const printable = command(operation).map((arg) =>
@@ -111,7 +115,7 @@ async function installBindings(app, cache, libc, signal) {
 }
 
 async function main(signal) {
-  const [operation, directory, architecture] = process.argv.slice(2);
+  const [operation, directory, architecture, mode = 'release'] = process.argv.slice(2);
   if (process.platform !== 'linux' || !['pack', 'run'].includes(operation))
     throw Error('Use the deployment helper with --target linux.');
   const app = path.resolve(directory);
@@ -131,6 +135,8 @@ async function main(signal) {
       'linux',
       '--architecture',
       architecture,
+      '--mode',
+      mode,
     ],
     {
       cwd: app,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { readApp } from '@urivf/vite/runner';
 import path from 'node:path';
+import { buildModes } from './build-mode.mjs';
 import { generateBindings } from '@urivf/sdk/bindings/generator';
 import { createApp } from './create-app.mjs';
 import { createPackage } from './create-package.mjs';
@@ -28,6 +29,7 @@ const usage = [
   '       urivf dev|run --app <app> --target web [--cross-origin-isolated]',
   '       urivf run --app <app> --target android|ios [--no-launch]',
   '       urivf build|run --app <app> --target android [--apk-only]',
+  '       urivf build|pack|run --app <app> --target <target> [--mode debug|release] (Android mode selects an installable APK)',
 ].join('\n');
 const web = {
   doctor: doctorWeb,
@@ -175,6 +177,7 @@ async function main() {
     throw new Error('--frontend-only requires a native build target');
   if (command === 'pack' && !native) throw new Error('Pack requires a native build target');
   const allowed = ['app', 'target'];
+  if (['build', 'pack', 'run'].includes(command)) allowed.push('mode');
   if (native && !frontendOnly) allowed.push('architecture');
   if (command === 'build' && native) allowed.push('frontend-only');
   if (command === 'prepare') allowed.push('update-lock');
@@ -189,6 +192,8 @@ async function main() {
     allowed.push('apk-only');
   if (['build', 'pack'].includes(command) && platform === 'ios') allowed.push('export-method');
   checkFlags(values, allowed);
+  if (values.mode && !buildModes.includes(values.mode))
+    throw new Error('Choose --mode ' + buildModes.join('|'));
   if (
     passthrough.length &&
     (command !== 'run' || !['windows', 'linux', 'macos'].includes(platform))
@@ -210,7 +215,8 @@ async function main() {
     app,
     platform,
     frontendOnly,
-    apkOnly: values['apk-only'] === true,
+    mode: values.mode,
+    apkOnly: values['apk-only'] === true || (platform === 'android' && !!values.mode),
     updateLock: values['update-lock'] === true,
     architecture: values.architecture,
     device: values.device,

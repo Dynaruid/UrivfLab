@@ -9,6 +9,12 @@ android.sourceSets.main.assets.srcDir(new File(generated, 'assets'))
 android.sourceSets.main.java.srcDir(new File(generated, 'kotlin'))
 android.sourceSets.main.manifest.srcFile(new File(generated, 'app/src/main/AndroidManifest.xml'))
 android.buildTypes.release.proguardFiles(new File(generated, 'app/proguard-tauri.pro'), new File(generated, 'kotlin/proguard-wry.pro'))
+// Use Android's local signing key only for an otherwise unsigned device deployment.
+if (providers.gradleProperty('urivfLocalReleaseApk').getOrElse('false') == 'true' &&
+        !android.buildTypes.release.signingConfig && !android.defaultConfig.signingConfig &&
+        !android.productFlavors.any { it.signingConfig }) {
+    android.buildTypes.release.signingConfig = android.signingConfigs.debug
+}
 def abi = providers.gradleProperty('urivfAbi').orElse(providers.gradleProperty('android.injected.build.abi')).getOrElse('arm64-v8a').split(',')[0]
 android.defaultConfig.ndk.abiFilters.add(abi)
 android.applicationVariants.all { variant ->
@@ -46,15 +52,22 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
     def selected = providers.gradleProperty(debug ? 'urivfDebugVariant' : 'urivfReleaseVariant')
         .getOrElse(variant.buildType)
     if (variant.name != selected) return
-    def format = debug ? 'apk' : 'aab'
     // Applied scripts do not inherit the app plugin's compilation classpath.
     def agp = plugins.getPlugin('com.android.application').class.classLoader
-    def artifactType = agp.loadClass('com.android.build.api.artifact.SingleArtifact$' + (debug ? 'APK' : 'BUNDLE'))
-    def built = variant.artifacts.get(artifactType.INSTANCE)
-    tasks.register(debug ? 'urivfDebugApk' : 'urivfReleaseBundle', UrivfArtifactLocation) {
-        variantName.set(variant.name)
-        appId.set(variant.applicationId)
-        artifact.from(built)
-        receipt.set(new File(generated, format + '.json'))
+    def registerArtifact = { name, type, record ->
+        def artifactType = agp.loadClass('com.android.build.api.artifact.SingleArtifact$' + type)
+        def built = variant.artifacts.get(artifactType.INSTANCE)
+        tasks.register(name, UrivfArtifactLocation) {
+            variantName.set(variant.name)
+            appId.set(variant.applicationId)
+            artifact.from(built)
+            receipt.set(new File(generated, record + '.json'))
+        }
+    }
+    if (debug) {
+        registerArtifact('urivfDebugApk', 'APK', 'apk')
+    } else {
+        registerArtifact('urivfReleaseApk', 'APK', 'release-apk')
+        registerArtifact('urivfReleaseBundle', 'BUNDLE', 'aab')
     }
 }

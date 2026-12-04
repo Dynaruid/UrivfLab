@@ -4,15 +4,22 @@
 export const precisionErrorTolerance = 1e-10;
 /** Explicit host configuration for source debug/profile/release diagnostic policies. */
 export type BuildMode = 'debug' | 'profile' | 'release';
+declare const __URIVF_BUILD_MODE__: BuildMode;
+const compiledMode = typeof __URIVF_BUILD_MODE__ === 'undefined' ? undefined : __URIVF_BUILD_MODE__;
+/** Immutable build flags for tree-shakable application and package code. */
+export const kDebugMode = compiledMode === 'debug';
+export const kProfileMode = compiledMode === 'profile';
+export const kReleaseMode = !kDebugMode && !kProfileMode;
+
 export class FoundationBuildMode {
-  private static current: BuildMode = 'release';
+  private static current: BuildMode = compiledMode ?? 'release';
   static get mode(): BuildMode {
     return this.current;
   }
   static set mode(mode: BuildMode) {
     if (mode !== 'debug' && mode !== 'profile' && mode !== 'release')
       throw new TypeError('Unknown foundation build mode');
-    this.current = mode;
+    if (compiledMode !== 'release') this.current = mode;
   }
   static get debug(): boolean {
     return this.current === 'debug';

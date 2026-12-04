@@ -36,7 +36,8 @@ import {
 
 const template = path.resolve(import.meta.dirname, '../templates/tauri');
 export const hostPath = (app) => path.join(app, '.urivf', 'tauri', 'host');
-export const tauriFrontend = (app) => path.join(app, '.urivf', 'tauri', 'frontend');
+export const tauriFrontend = (app, mode) =>
+  path.join(app, '.urivf', 'tauri', mode === 'debug' ? 'frontend-debug' : 'frontend');
 export const mobileDirectory = (host, platform) =>
   host.appProject ?? path.join(host.directory, 'gen', platform === 'ios' ? 'apple' : platform);
 const plugin = 'urivf-platform:allow-';
@@ -234,6 +235,10 @@ edition = "2021"
 publish = false
 
 [workspace]
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
 
 [lib]
 name = "urivf_tauri_runtime"
@@ -931,6 +936,24 @@ export function configureMobileCallback(host, platform) {
     if (!updated.includes('"""node"""') || !updated.includes('"run-tauri.mjs"'))
       throw new Error('Tauri Android Gradle callback differs from the pinned template');
     sourceFile(path.dirname(task), path.basename(task), updated);
+    const moduleFile = localFile(project, 'app/build.gradle.kts');
+    const module = fs.readFileSync(moduleFile, 'utf8');
+    if (!module.includes('URIVF_LOCAL_RELEASE_APK')) {
+      sourceFile(
+        path.dirname(moduleFile),
+        path.basename(moduleFile),
+        module +
+          `
+android {
+    if (providers.environmentVariable("URIVF_LOCAL_RELEASE_APK").orNull == "1" &&
+        buildTypes.getByName("release").signingConfig == null && defaultConfig.signingConfig == null &&
+        productFlavors.none { it.signingConfig != null }) {
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("debug")
+    }
+}
+`,
+      );
+    }
     return;
   }
   const xcode = fs.readdirSync(project).find((name) => name.endsWith('.xcodeproj'));

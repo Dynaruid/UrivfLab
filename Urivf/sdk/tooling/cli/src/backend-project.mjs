@@ -448,7 +448,7 @@ export async function runCargoBuild(args, options, stage = 'cargo') {
   buildStage(stage, start, { artifacts, fresh, compiled: artifacts - fresh });
 }
 
-export async function compileWasm(value, project, signal) {
+export async function compileWasm(value, project, signal, mode = 'release') {
   const { app } = value;
   const adapter = project.supply['platform-web'];
   const read = (directory) =>
@@ -466,7 +466,14 @@ export async function compileWasm(value, project, signal) {
     const parent = path.dirname(host);
     const bindings = path.join(parent, 'bindings');
     const cache = cargoCache(app, 'wasm');
-    const options = ['build', '--locked', '--release', '--lib', '--target', wasmTarget];
+    const options = [
+      'build',
+      '--locked',
+      ...(mode === 'release' ? ['--release'] : []),
+      '--lib',
+      '--target',
+      wasmTarget,
+    ];
     const binding = ['--target', 'web', '--out-name', 'backend'];
     const env = { ...process.env, CARGO_TARGET_DIR: cache };
     const cargoLock = await useCargoLock(project, host, app, signal);
@@ -481,7 +488,7 @@ export async function compileWasm(value, project, signal) {
       'app-wasm-cargo',
     );
     const start = performance.now();
-    const wasm = path.join(cache, wasmTarget, 'release/urivf_app_wasm.wasm');
+    const wasm = path.join(cache, wasmTarget, mode, 'urivf_app_wasm.wasm');
     const expected = fs.readFileSync(localFile(adapter.directory, 'default/backend.d.ts'), 'utf8');
     const key = backendHash([
       sha256(wasm),

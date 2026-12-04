@@ -34,8 +34,10 @@ export async function buildMobile(app, host, target, options, signal) {
     execute(cmd, args, { cwd: directory, env, signal, timeout: 1_200_000 });
   if (platform === 'android') {
     const abi = { arm64: 'arm64-v8a', x64: 'x86_64' }[architecture];
+    const releaseApk = options.mode === 'release';
     const tasks = [
-      ':app:urivfDebugApk',
+      releaseApk ? ':app:urivfReleaseApk' : ':app:urivfDebugApk',
+      ...(releaseApk ? ['-PurivfLocalReleaseApk=true'] : []),
       ...(options.apkOnly ? [] : [':app:urivfReleaseBundle']),
       '-PurivfAbi=' + abi,
     ];
@@ -49,17 +51,17 @@ export async function buildMobile(app, host, target, options, signal) {
         throw Error('Unexpected Gradle variant identity');
       return record;
     };
-    const debug = artifact('apk');
+    const apkRecord = artifact(releaseApk ? 'release-apk' : 'apk');
     const metadata = JSON.parse(
-      fs.readFileSync(localFile(debug.path, 'output-metadata.json'), 'utf8'),
+      fs.readFileSync(localFile(apkRecord.path, 'output-metadata.json'), 'utf8'),
     );
     if (
-      metadata.variantName !== debug.variant ||
+      metadata.variantName !== apkRecord.variant ||
       metadata.applicationId !== host.identifier ||
       metadata.elements.length !== 1
     )
-      throw Error('Unexpected debug APK metadata for ' + debug.variant);
-    const apk = localFile(debug.path, metadata.elements[0].outputFile);
+      throw Error('Unexpected APK metadata for ' + apkRecord.variant);
+    const apk = localFile(apkRecord.path, metadata.elements[0].outputFile);
     if (options.apkOnly) return { apk };
     const aab = artifact('aab').path;
     if (!aab.endsWith('.aab') || !fs.statSync(aab).isFile())
@@ -78,7 +80,7 @@ export async function buildMobile(app, host, target, options, signal) {
     return { apk, aab };
   }
   const simulator = architecture.endsWith('-sim');
-  const config = options.dev ? 'Debug' : 'Release';
+  const config = options.dev || options.mode === 'debug' ? 'Debug' : 'Release';
   const entries = fs.readdirSync(directory);
   const workspaces = entries.filter((name) => name.endsWith('.xcworkspace'));
   const projects = workspaces.length

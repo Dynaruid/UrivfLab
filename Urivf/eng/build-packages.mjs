@@ -2,6 +2,7 @@ import ts from 'typescript';
 import fs from 'node:fs';
 import path from 'node:path';
 import { shaderAssetImports } from './shader-assets.mjs';
+import { buildModeReads } from './build-mode-reads.mjs';
 import { runTypeScriptCompiler } from '../sdk/tooling/contracts/src/typescript-compiler.cjs';
 import {
   buildStage,
@@ -28,6 +29,7 @@ export function buildPackage(name, signal) {
       path.join(import.meta.dirname, 'package-build-inputs.mjs'),
       path.join(import.meta.dirname, 'public-entries.mjs'),
       path.join(import.meta.dirname, 'shader-assets.mjs'),
+      path.join(import.meta.dirname, 'build-mode-reads.mjs'),
       path.join(root, 'Urivf/sdk/tooling/contracts/src/typescript-compiler.cjs'),
     ]);
   const project = inputs();
@@ -194,7 +196,11 @@ export function buildPackage(name, signal) {
         }),
       );
     const emitted = program.emit(undefined, undefined, undefined, false, {
-      before: [shaderAssetImports(sdk), declarationImportPaths],
+      before: [
+        buildModeReads(program, path.join(root, 'Urivf')),
+        shaderAssetImports(sdk),
+        declarationImportPaths,
+      ],
       afterDeclarations: [declarationImportPaths],
     });
     if (emitted.emitSkipped) throw new Error('SDK emit skipped');

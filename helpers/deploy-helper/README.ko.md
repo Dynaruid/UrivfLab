@@ -28,9 +28,12 @@ npm run deploy "--" --target windows --app Testbed --no-launch
 npm run deploy "--" --target linux --app Testbed3
 npm run deploy "--" --target web --app Testbed3
 npm run deploy "--" --target android --destination emulator --list
+npm run deploy "--" --target android --app Demo --mode release
 ```
 
 다른 작업 폴더에서는 `node <UrivfLab 경로>/helpers/deploy-helper/deploy.mjs`에 같은 옵션을 넘깁니다. `--target`과 `--app`을 지정하면 해당 선택 메뉴를 건너뜁니다. 사용할 수 있는 모바일 기기가 하나면 자동으로 선택합니다. 여러 대가 연결됐으면 메뉴에서 선택하거나 `--list`에 나온 ID를 `--device`에 넘깁니다. `q` 또는 Ctrl+C로 취소할 수 있습니다. `--dry-run`은 명령과 산출물 경로를 출력하며, 모바일에서는 먼저 기기 목록을 조회합니다.
+
+앱을 고른 다음 **Debug** 또는 **Release**를 선택합니다. `--mode debug` 또는 `--mode release`로 메뉴를 건너뜁니다. 비대화형 실행에서 모드를 생략하면 Android는 Debug, 나머지 플랫폼은 Release입니다. Web과 네이티브 Debug 빌드는 소스 맵을 포함하며 출력 디렉터리에 `-debug`가 붙습니다. 아래 경로는 Android를 제외하면 Release 기준입니다.
 
 | 플랫폼 | 빌드와 실행 | `--no-launch` 사용 시 |
 | --- | --- | --- |
@@ -38,7 +41,7 @@ npm run deploy "--" --target android --destination emulator --list
 | Windows | `.urivf/tauri/windows-x64/`에 Tauri x64 EXE와 NSIS 설치 파일을 생성하고, 실행한 앱 창을 닫을 때까지 기다립니다. | 패키지 생성 후 종료합니다. |
 | Linux | 앱의 `.urivf/tauri/linux-<아키텍처>/`에 GTK 실행 파일과 Debian 패키지를 만들고 GTK 창을 엽니다. Windows에서는 WSLg로 창이 열립니다. | 두 파일을 빌드하고 종료합니다. |
 | macOS | `.urivf/tauri/macos-<아키텍처>/`에 `.app`과 `.dmg`를 생성하고 앱을 실행합니다. | 패키지 생성 후 종료합니다. |
-| Android | `.urivf/tauri/android-<아키텍처>-debug/`에 Debug APK를 게시합니다. ABI와 서명을 확인한 APK를 선택한 기기에 설치해 실행합니다. | APK를 빌드해 설치합니다. |
+| Android | `.urivf/tauri/android-<아키텍처>-<모드>/`에 APK를 게시합니다. 빌드 모드, ABI, 서명을 확인하고 선택한 기기에 설치해 실행합니다. Release APK는 앱의 서명 설정을 사용하며, 설정이 없는 샘플은 로컬 설치용으로 Android 개발 키를 사용합니다. | APK를 빌드해 설치합니다. |
 | iOS | macOS에서 `.urivf/tauri/ios-<아키텍처>/`에 시뮬레이터 앱 또는 기기용 서명 IPA를 생성합니다. 선택한 시뮬레이터를 필요한 경우 부팅한 뒤 앱을 설치하고 실행합니다. | 앱을 빌드하고 설치합니다. |
 
 - **Web.** 기본으로 빈 포트를 배정합니다. `--port 4173`으로 포트를 고정하고 `--base /demo/`로 하위 경로에서 열 수 있습니다. Ctrl+C로 서버를 종료합니다.

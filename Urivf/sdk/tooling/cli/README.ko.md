@@ -134,6 +134,16 @@ Urivf 캔버스가 문서를 채우는 Windows 창에 `windowsRetainedViewport: 
 
 Android와 iOS에서 `run --no-launch`는 게시한 앱을 설치한 뒤 종료합니다.
 
-Android 기기에서 반복 테스트할 때는 빌드와 실행에 모두 `--apk-only`를 붙입니다. CLI가 `.urivf/tauri/android-<아키텍처>-debug/`에 Debug APK를 게시하고 파일과 서명을 확인해 설치합니다. 일반 Android 빌드와 `pack`은 APK와 AAB를 함께 게시합니다.
+`build`, `pack`, `run`에 같은 `--mode debug` 또는 `--mode release`를 지정합니다. Android에서 모드를 선택하면 `.urivf/tauri/android-<아키텍처>-<모드>/`에 기기에 설치할 수 있는 APK를 게시합니다. 모드를 생략하면 `--apk-only`는 Debug APK를 선택하고, 일반 Android 빌드와 `pack`은 Debug APK와 Release AAB를 함께 게시합니다.
+
+Debug 빌드와 개발 서버는 Urivf 프레임워크 진단을 활성화합니다. Release에서는 앱과 렌더러 워커를 번들링할 때 디버그 전용 분기와 사용하지 않는 ESM 코드를 제거하고 JavaScript와 CSS를 압축합니다. 앱이나 기능 패키지에서도 `@urivf/core/foundation/constants`의 `kDebugMode`를 사용하면 디버깅 코드와 그 코드에서만 쓰는 import를 Release 번들에서 제거할 수 있습니다. 항상 실행해야 하는 유효성 검사는 조건 밖에 둡니다.
+
+```ts
+import { kDebugMode } from '@urivf/core/foundation/constants';
+
+if (kDebugMode) console.debug('Widget tree', root.toStringDeep());
+```
+
+Release 앱의 프레임워크 모드는 실행 중에도 Release로 고정됩니다. 네이티브 Rust 호스트는 Release에서 ThinLTO로 크레이트를 함께 최적화하고 디버그 정보를 제거합니다.
 
 Android x86_64 에뮬레이터는 `--architecture x64`, ARM64 기기는 `arm64`를 사용합니다. `dev`와 `run`의 `--device`에는 ADB 시리얼을 입력합니다. Android dev의 기기 이름은 연결 목록에서 고유해야 합니다. iOS 시뮬레이터는 `arm64-sim` 또는 `x64-sim`을 사용합니다. v5 앱에서 USB로 연결한 iPhone은 Xcode가 페어링한 기기 식별자를 `--device`에 지정합니다. `urivf dev --app . --target ios --architecture arm64 --device <기기-ID>`는 Mac의 루프백에 Vite를 띄우고 해당 기기의 CoreDevice 연결로 화면과 HMR을 전달합니다. 무선 개발에서는 신뢰된 HTTPS 주소의 호스트 이름을 `--host`에 지정합니다. [Tauri 플랫폼 준비](https://v2.tauri.app/start/prerequisites/)

@@ -4,6 +4,7 @@ import type { ViteDevServer } from 'vite';
 
 export interface WebRunnerOptions {
   readonly app: string;
+  readonly mode?: 'debug' | 'release';
   readonly directory?: string;
   readonly host?: string;
   readonly port?: number;
@@ -51,7 +52,7 @@ export function prepareWeb(
   signal: AbortSignal,
 ): Promise<WebPreparation>;
 export function buildWebApplication(
-  options: Pick<WebRunnerOptions, 'app'>,
+  options: Pick<WebRunnerOptions, 'app' | 'mode'>,
   signal: AbortSignal,
 ): Promise<
   BrowserResult & {
@@ -100,5 +101,5 @@ export function runWeb(
     exitCode: 0;
   }
 >;
-export function webDirectory(app: string): string;
+export function webDirectory(app: string, mode?: WebRunnerOptions['mode']): string;
 export function hostOs(): string;

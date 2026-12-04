@@ -28,9 +28,12 @@ npm run deploy "--" --target windows --app Testbed --no-launch
 npm run deploy "--" --target linux --app Testbed3
 npm run deploy "--" --target web --app Testbed3
 npm run deploy "--" --target android --destination emulator --list
+npm run deploy "--" --target android --app Demo --mode release
 ```
 
 From another directory, run `node <path-to-UrivfLab>/helpers/deploy-helper/deploy.mjs` with the same options. Use `--target` and `--app` to skip their menus. A single available mobile destination is selected automatically. For several destinations, use the menu or pass the ID from `--list` to `--device`. Use `q` or Ctrl+C to cancel, and `--dry-run` to print the commands and output location. Mobile dry runs read the destination list before printing the plan.
+
+After choosing an app, select **Debug** or **Release**. Pass `--mode debug` or `--mode release` to skip the menu. In non-interactive terminals, the default is Debug for Android and Release elsewhere. Debug builds include frontend source maps and use an output directory ending in `-debug`. The paths below show Release output except where both modes are indicated.
 
 | Platform | Build and run | `--no-launch` |
 | --- | --- | --- |
@@ -38,7 +41,7 @@ From another directory, run `node <path-to-UrivfLab>/helpers/deploy-helper/deplo
 | Windows | Builds the Tauri x64 EXE and NSIS installer under `.urivf/tauri/windows-x64/`. Runs the EXE and waits for its window to close. | Builds the packages and exits. |
 | Linux | Builds the GTK executable and Debian package under the app's `.urivf/tauri/linux-<architecture>/` and opens the GTK window. On Windows the window opens through WSLg. | Builds both artifacts and exits. |
 | macOS | Builds an `.app` and a `.dmg` under `.urivf/tauri/macos-<architecture>/` and launches the app. | Builds the packages and exits. |
-| Android | Publishes a debug APK in `.urivf/tauri/android-<architecture>-debug/`. Verifies its ABI and signature, then installs the exact APK and launches it on the selected device. | Builds and installs the APK. |
+| Android | Publishes an APK in `.urivf/tauri/android-<architecture>-<mode>/`. Verifies its build mode, ABI and signature, then installs and launches it on the selected device. Release APKs use the app's signing configuration, with the local Android debug key used for samples without signing configured. | Builds and installs the APK. |
 | iOS | On macOS, builds the simulator app or signed device IPA under `.urivf/tauri/ios-<architecture>/`. Boots the selected simulator when needed, then installs and launches the app. | Builds and installs the app. |
 
 - **Web.** The server chooses a free port by default. Pass `--port 4173` for a stable URL and `--base /demo/` for a subpath. Ctrl+C stops the preview.

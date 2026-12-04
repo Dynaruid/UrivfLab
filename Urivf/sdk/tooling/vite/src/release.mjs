@@ -42,6 +42,7 @@ function identity(data) {
   const {
     target,
     format,
+    mode,
     appId,
     name,
     version,
@@ -58,6 +59,7 @@ function identity(data) {
     ...profileValues,
     target,
     format,
+    ...(mode ? { mode } : {}),
     appId,
     name,
     version,
@@ -158,7 +160,15 @@ function writeLicenses(directory, value, modules) {
 }
 
 /** Build into a disposable directory. The CLI owns the publication lock and promotion. */
-export async function buildFrontend(app, output, target, project, backend, observeInputs) {
+export async function buildFrontend(
+  app,
+  output,
+  target,
+  project,
+  backend,
+  observeInputs,
+  mode = 'release',
+) {
   const value = inspectRunner(app);
   const { config, version, runner, name } = value;
   const pwa = target === 'web' ? config.targets.web?.pwa : undefined;
@@ -167,6 +177,9 @@ export async function buildFrontend(app, output, target, project, backend, obser
   const session = frontendSession(value, target, project);
   const { files, icons } = session.deployment;
   const { build } = await value.vite();
+  const debug = mode === 'debug';
+  // Merge with the app's Rolldown options, including its module side-effect rules.
+  const optimization = debug ? {} : { treeshake: {} };
   const modules = new Set();
   const inputs = new Set();
   const sdkBrowser = path
@@ -188,6 +201,13 @@ export async function buildFrontend(app, output, target, project, backend, obser
   });
   await build({
     root: runner,
+    mode: debug ? 'development' : 'production',
+    define: {
+      __URIVF_BUILD_MODE__: JSON.stringify(mode),
+      'process.env.NODE_ENV': JSON.stringify(debug ? 'development' : 'production'),
+      'import.meta.env.DEV': JSON.stringify(debug),
+      'import.meta.env.PROD': JSON.stringify(!debug),
+    },
     configFile: path.join(runner, 'vite.config.ts'),
     base: './',
     experimental: {
@@ -196,18 +216,21 @@ export async function buildFrontend(app, output, target, project, backend, obser
     },
     publicDir: false,
     build: {
-      rolldownOptions: { input: htmlFile },
+      rolldownOptions: { ...optimization, input: htmlFile },
       outDir: output,
       emptyOutDir: false,
       assetsDir: 'chunks',
       manifest: true,
-      sourcemap: false,
+      sourcemap: debug,
+      minify: debug ? false : 'oxc',
+      cssMinify: debug ? false : 'lightningcss',
     },
     plugins: [...session.plugins, collectLicenses()],
     worker: {
       format: 'es',
       plugins: () => [...session.workerPlugins(), collectLicenses()],
       rolldownOptions: {
+        ...optimization,
         output: {
           entryFileNames({ facadeModuleId }) {
             return sdkModule(facadeModuleId, 'renderer-worker.js')
@@ -255,6 +278,7 @@ export async function buildFrontend(app, output, target, project, backend, obser
   }
   const data = identity({
     target,
+    mode,
     format: pwa ? 'pwa' : target,
     appId: name,
     name: config.name,

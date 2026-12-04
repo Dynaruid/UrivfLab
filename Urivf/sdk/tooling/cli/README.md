@@ -134,6 +134,16 @@ Store shared bundle icons in `assets/icons/` and platform configuration in `<os>
 
 For Android and iOS, `run --no-launch` installs the published app and exits.
 
-For Android device iteration, add `--apk-only` to both the build and run commands. The CLI publishes and verifies the Debug APK under `.urivf/tauri/android-<architecture>-debug/`. The regular Android build and pack commands publish the APK and AAB together.
+Use the same `--mode debug` or `--mode release` for build, pack and run. On Android, selecting a mode builds an installable APK under `.urivf/tauri/android-<architecture>-<mode>/`. With no mode, `--apk-only` selects a Debug APK, and the regular Android build and pack commands publish the Debug APK and Release AAB together.
+
+Debug builds and the development server enable Urivf framework diagnostics. Release bundles strip debug-only branches and unused ESM code from the app and renderer worker, and minify JavaScript and CSS. Apps and feature packages can use `kDebugMode` from `@urivf/core/foundation/constants` to let the bundler drop diagnostics and imports used only by those diagnostics. Keep required validation outside the guard.
+
+```ts
+import { kDebugMode } from '@urivf/core/foundation/constants';
+
+if (kDebugMode) console.debug('Widget tree', root.toStringDeep());
+```
+
+The framework mode stays fixed when a Release app runs. Native Release hosts use ThinLTO across Rust crates and strip debug information.
 
 Use `--architecture x64` for an Android x86_64 emulator and `arm64` for a physical ARM64 device. For `dev` and `run`, pass the ADB serial in `--device`. Android dev also uses the unique AVD or phone name to select a device. For iOS use `arm64-sim` or `x64-sim` on a simulator. For a v5 app on a USB-connected iPhone, use the identifier of the device paired in Xcode. Run `urivf dev --app . --target ios --architecture arm64 --device <device-id>` to serve Vite on Mac loopback and forward the page and HMR over that device’s CoreDevice connection. For wireless development, pass a reachable hostname with trusted HTTPS via `--host`. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
+import { buildModes, buildOutput } from '../../Urivf/sdk/tooling/cli/src/build-mode.mjs';
 import { execute, startOwnedCommand } from '../../Urivf/sdk/tooling/cli/src/commands.mjs';
 import { withPublicationLock, withSignals } from '../../Urivf/sdk/tooling/cli/src/publication.mjs';
 import {
@@ -30,6 +31,7 @@ const appleTeamId = /^[A-Z0-9]{10}$/i;
 const cliOptions = {
   target: { type: 'string' },
   app: { type: 'string' },
+  mode: { type: 'string' },
   destination: { type: 'string', default: 'auto' },
   device: { type: 'string' },
   'development-team': { type: 'string' },
@@ -46,6 +48,7 @@ const cliOptions = {
 const usage = `Usage: npm run deploy -- [--target ${platforms.join('|')}] [--app ${Object.keys(apps).join('|')}]
        node helpers/deploy-helper/deploy.mjs [options]
 
+  --mode debug|release                     Select the build mode (interactive menu if omitted)
   --destination auto|device|emulator|simulator  Filter Android or iOS destinations
   --device <id>                          ADB serial, iOS device ID, or simulator UDID
   --development-team <id>                Apple Team ID for physical iOS deployment
@@ -168,11 +171,17 @@ async function deploy(platform, app, device, options, signal) {
     platform,
     '--app',
     app,
+    '--mode',
+    options.mode,
     ...nativeArgs,
   ];
-  const output = web
-    ? `${app}/.urivf/web`
-    : `${app}/.urivf/tauri/${platform}-${nativeTarget.architecture}${platform === 'android' ? '-debug' : ''}`;
+  const output = buildOutput(
+    app,
+    platform,
+    nativeTarget?.architecture,
+    options.mode,
+    platform === 'android',
+  );
   const noLaunch = options['no-launch'];
   const runArgs = [
     `${app}/node_modules/@urivf/cli/src/main.mjs`,
@@ -181,6 +190,8 @@ async function deploy(platform, app, device, options, signal) {
     app,
     '--target',
     platform,
+    '--mode',
+    options.mode,
     ...nativeArgs,
   ];
   if (web)
@@ -277,6 +288,7 @@ async function main(signal) {
   if (options.list && options['dry-run']) throw new Error('Choose either --list or --dry-run');
   const names = Object.keys(apps);
   const requested = optionName(options.target, platforms, '--target');
+  options.mode = optionName(options.mode, buildModes, '--mode');
   const distros =
     process.platform === 'win32' && (!requested || requested === 'linux') ? wslDistributions() : [];
   const availablePlatforms = platforms.filter(
@@ -319,6 +331,7 @@ async function main(signal) {
       `Platforms  ${platform ? platformLabel(platform) : availablePlatforms.map(platformLabel).join(', ')}`,
     );
     console.log(`Apps       ${app ?? names.join(', ')}`);
+    console.log('Build modes  ' + buildModes.join(', '));
     if (platform === 'linux' && distros.length)
       console.log('WSL distributions  ' + distros.join(', '));
     if (mobile(platform)) {
@@ -329,6 +342,13 @@ async function main(signal) {
     return 0;
   }
   let device;
+  options.mode ??= process.stdin.isTTY
+    ? await select(buildModes, 'Build mode', '--mode', signal, (mode) =>
+        mode === 'debug' ? 'Debug' : 'Release',
+      )
+    : platform === 'android'
+      ? 'debug'
+      : 'release';
   if (mobile(platform)) {
     const available = candidates.filter(({ available }) => available);
     if (options.device && available.length !== 1)

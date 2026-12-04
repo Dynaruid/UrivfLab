@@ -37,8 +37,10 @@ import {
   withPublicationLock,
 } from './publication.mjs';
 
+import { buildOutput } from './build-mode.mjs';
+
 const route = { provider: 'web', host: 'browser', target: 'web' };
-export const webDirectory = (app) => path.join(app, '.urivf', 'web');
+export const webDirectory = (app, mode) => buildOutput(app, 'web', undefined, mode);
 export const hostOs = () =>
   ({ win32: 'windows', darwin: 'macos', linux: 'linux' })[process.platform] ?? process.platform;
 
@@ -110,12 +112,24 @@ export function prepareWeb({ app, updateLock }, signal) {
   });
 }
 
-export async function publishFrontend(value, target, project, destination, verifyInputs, signal) {
+export async function publishFrontend(
+  value,
+  target,
+  project,
+  destination,
+  verifyInputs,
+  signal,
+  mode = 'release',
+) {
   signal.throwIfAborted();
   if (value.config.localizations) generateAppLocalizations(value.app, value.config.localizations);
   const started = performance.now();
   const contract = backendContract(project);
-  const stateFile = path.join(value.app, '.urivf', 'frontend-' + target + '-inputs.json');
+  const stateFile = path.join(
+    value.app,
+    '.urivf',
+    'frontend-' + target + (mode === 'debug' ? '-debug' : '') + '-inputs.json',
+  );
   const previous = readBuildState(stateFile);
   // Package-provided assets become app-local files and must exist before hashing the app.
   if (value.config.assets.some((asset) => asset.packageSource))
@@ -126,12 +140,13 @@ export async function publishFrontend(value, target, project, destination, verif
   if (previous?.key && inputs?.key(previous.dependencies) === previous.key) {
     try {
       const release = verifyFrontend(destination, inspectRunner(value.app), target, contract);
-      if (release.buildId !== previous.buildId) throw Error('Unexpected release build ID');
+      if (release.buildId !== previous.buildId || (release.mode ?? 'release') !== mode)
+        throw Error('Unexpected frontend build');
       buildStage('vite', started, {
         target,
         calls: 0,
         buildId: release.buildId,
-        reason: 'verified release reused',
+        reason: 'verified ' + mode + ' frontend reused',
       });
       return summary(release);
     } catch {
@@ -142,9 +157,17 @@ export async function publishFrontend(value, target, project, destination, verif
   const stage = fs.mkdtempSync(path.join(parent, '.frontend-'));
   try {
     let dependencies;
-    const release = await buildFrontend(value.app, stage, target, project, contract, (entries) => {
-      dependencies = inputs?.ownedDependencies(entries);
-    });
+    const release = await buildFrontend(
+      value.app,
+      stage,
+      target,
+      project,
+      contract,
+      (entries) => {
+        dependencies = inputs?.ownedDependencies(entries);
+      },
+      mode,
+    );
     signal.throwIfAborted();
     const current = readApp(value.app);
     if (
@@ -175,19 +198,20 @@ export async function publishFrontend(value, target, project, destination, verif
   }
 }
 
-export function buildWebApplication({ app }, signal) {
+export function buildWebApplication({ app, mode }, signal) {
   app = fs.realpathSync(app);
   return withPublicationLock(app, async () => {
     const value = readApp(app);
     const backend = (value) => inspectBackend(value, 'web');
-    const project = await compileWasm(value, backend(value), signal);
+    const project = await compileWasm(value, backend(value), signal, mode);
     const summary = await publishFrontend(
       value,
       'web',
       project,
-      webDirectory(app),
+      webDirectory(app, mode),
       backend,
       signal,
+      mode,
     );
     return { ...summary, ...route, os: hostOs() };
   });
@@ -228,6 +252,7 @@ export async function openVite(
   };
   const server = await createServer({
     root: runner,
+    define: { __URIVF_BUILD_MODE__: JSON.stringify('debug') },
     configFile: path.join(runner, 'vite.config.ts'),
     server: {
       host,
@@ -304,7 +329,7 @@ export async function devWeb(options, signal) {
   const app = fs.realpathSync(options.app);
   let project = await withPublicationLock(app, () => {
     const value = readApp(app);
-    return compileWasm(value, inspectBackend(value, 'web'), signal);
+    return compileWasm(value, inspectBackend(value, 'web'), signal, 'debug');
   });
   const { server, event, frontend, closed } = await openVite(
     { ...options, app, backend: project },
@@ -329,7 +354,7 @@ export async function devWeb(options, signal) {
           const next = inspectBackend(value, 'web');
           watcher.update(next.watch);
           if (backendHash(backendContract(next)) === backendHash(backendContract(project))) return;
-          return compileWasm(value, next, lifetime);
+          return compileWasm(value, next, lifetime, 'debug');
         });
         lifetime.throwIfAborted();
         if (revision !== requested) continue;
@@ -364,14 +389,20 @@ export async function devWeb(options, signal) {
 }
 
 export async function runWeb(
-  { app, directory, port = 4173, host = '127.0.0.1', base = '/', crossOriginIsolated },
+  { app, directory, mode, port = 4173, host = '127.0.0.1', base = '/', crossOriginIsolated },
   signal,
 ) {
   const value = readApp(app);
   const headers =
     (crossOriginIsolated ?? value.config.crossOriginIsolated) ? crossOriginIsolationHeaders : {};
-  directory = path.resolve(directory ?? webDirectory(value.app));
-  let release = verifyFrontend(directory, value, 'web');
+  directory = path.resolve(directory ?? webDirectory(value.app, mode));
+  const readFrontend = () => {
+    const frontend = verifyFrontend(directory, value, 'web');
+    if (mode && (frontend.mode ?? 'release') !== mode)
+      throw Error('Web frontend build mode differs from --mode ' + mode);
+    return frontend;
+  };
+  let release = readFrontend();
   let names = new Set(release.files.map(({ path }) => path));
   if (!/^\/(?:[\w-]+\/)*$/.test(base))
     throw new Error('--base requires / or a path such as /demo/');
@@ -384,7 +415,7 @@ export async function runWeb(
     try {
       const manifest = JSON.parse(fs.readFileSync(localFile(directory, 'build.json'), 'utf8'));
       if (manifest.buildId !== release.buildId) {
-        release = verifyFrontend(directory, value, 'web');
+        release = readFrontend();
         names = new Set(release.files.map(({ path }) => path));
       }
       const request = decodeURIComponent(url.pathname.slice(base.length));
