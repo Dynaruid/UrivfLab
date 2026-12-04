@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { buildModes, buildOutput } from '../../Urivf/sdk/tooling/cli/src/build-mode.mjs';
@@ -164,7 +165,7 @@ function openPreview(url) {
 
 async function deployTunnel(app, options, signal) {
   const script = 'helpers/deploy-helper/cloudflared/tunnel.ps1';
-  const args = ['-NoProfile', '-File', script, 'start', '-App', app];
+  const args = ['-NoProfile', '-File', script, 'run', '-App', app];
   const port = options.port === undefined ? undefined : String(Number(options.port));
   const noLaunch = options['no-launch'];
   if (options['dry-run']) {
@@ -179,28 +180,41 @@ async function deployTunnel(app, options, signal) {
   }
 
   let url;
-  const result = await withPublicationLock(root, () => {
+  const { completed } = await withPublicationLock(root, async () => {
     signal.throwIfAborted();
-    // The tunnel script manages startup and cleanup of the detached Compose project.
-    return startOwnedCommand('pwsh', args, {
+    // Close the input pipe on interruption so PowerShell can finish Docker cleanup.
+    const child = spawn('pwsh', args, {
       cwd: root,
       env: port === undefined ? undefined : { ...process.env, URIVF_PREVIEW_PORT: port },
-      onStdoutLine(line) {
-        const value = line.trim();
-        if (/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(value)) url = value;
-      },
-    }).completed;
+      detached: process.platform !== 'win32',
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    const stop = () => child.stdin.destroy();
+    signal.addEventListener('abort', stop, { once: true });
+    const completed = once(child, 'close').finally(() => signal.removeEventListener('abort', stop));
+    const ready = Promise.withResolvers();
+    child.stderr.pipe(process.stderr, { end: false });
+    createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (line) => {
+      const value = line.trim();
+      if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(value)) {
+        process.stderr.write(line + '\n');
+        return;
+      }
+      if (url) return;
+      url = value;
+      ready.resolve();
+      if (signal.aborted) return;
+      console.log(`Preview ${url} (Ctrl+C to stop)`);
+      if (!noLaunch) openPreview(url);
+    });
+    await Promise.race([ready.promise, completed]);
+    return { completed };
   });
-  if (result.error) throw new Error(result.error);
-  if (result.exitCode !== 0) {
-    signal.throwIfAborted();
-    return result.exitCode ?? 1;
-  }
-  if (!url) throw new Error('The Quick Tunnel tool did not report a public URL');
-  console.log(`Preview ${url}`);
-  console.log(`Stop the Quick Tunnel with pwsh -NoProfile -File "${path.join(root, script)}" stop`);
-  if (!noLaunch && !signal.aborted) openPreview(url);
+  const [exitCode] = await completed;
+  if (exitCode !== 0) return exitCode ?? 1;
   signal.throwIfAborted();
+  if (!url) throw new Error('The Quick Tunnel tool did not report a public URL');
   return 0;
 }
 

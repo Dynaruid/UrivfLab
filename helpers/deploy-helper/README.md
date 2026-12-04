@@ -70,10 +70,9 @@ Choose **Cloudflare Quick Tunnel** in the menu or pass `--tunnel`. The tunnel to
 
 ```powershell
 npm run deploy "--" web --app Testbed3 --tunnel
-pwsh -NoProfile -File ./helpers/deploy-helper/cloudflared/tunnel.ps1 stop
 ```
 
-The tunnel runs in Docker after the helper exits. Run the `stop` command to take it down. Anyone with the HTTPS URL can access the sample while the tunnel runs. Use `--port` to set the Nginx port on `127.0.0.1`.
+The helper stays in the terminal while the tunnel runs. Press Ctrl+C in that terminal to remove the containers, network, and URL file. Anyone with the HTTPS URL can access the sample while the tunnel runs. Use `--port` to set the Nginx port on `127.0.0.1`.
 
 ## Signing for physical iOS devices
 

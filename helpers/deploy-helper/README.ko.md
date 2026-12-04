@@ -70,10 +70,9 @@ npm run deploy "--" web --app Testbed3 --mode release --build-only
 
 ```powershell
 npm run deploy "--" web --app Testbed3 --tunnel
-pwsh -NoProfile -File ./helpers/deploy-helper/cloudflared/tunnel.ps1 stop
 ```
 
-헬퍼가 끝난 뒤에도 Docker에서 터널이 실행됩니다. 종료할 때는 `stop` 명령을 사용합니다. 터널이 열려 있는 동안 주소를 아는 사람이 샘플에 접속할 수 있습니다. `--port`는 `127.0.0.1`에 바인딩하는 Nginx 포트를 지정합니다.
+터널이 실행되는 동안 헬퍼가 터미널에서 대기합니다. 같은 터미널에서 Ctrl+C를 누르면 컨테이너, 네트워크, 주소 파일을 정리하고 종료합니다. 터널이 열려 있는 동안 주소를 아는 사람이 샘플에 접속할 수 있습니다. `--port`는 `127.0.0.1`에 바인딩하는 Nginx 포트를 지정합니다.
 
 ## iOS 실기기 서명
 

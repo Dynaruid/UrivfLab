@@ -8,12 +8,15 @@ PowerShell 7, Linux 컨테이너 모드의 Docker, Urivf 웹 빌드 도구가 �
 
 ```powershell
 npm run deploy "--" web --app Testbed --tunnel
-pwsh -NoProfile -File ./helpers/deploy-helper/cloudflared/tunnel.ps1 stop
 ```
 
-터널 도구의 `start` 명령은 기본으로 `sample/urivf-testbed-app-2`를 사용합니다. 선택한 앱을 기존 Urivf 빌드 명령으로 게시하고, `.urivf/web`을 읽기 전용으로 마운트합니다. 공개 HTTPS에서 빌드 ID, COOP/COEP 헤더, JS·워커·Wasm의 MIME 타입을 확인한 뒤 주소를 출력하고 이 폴더의 `generated-url.txt`에 저장합니다.
+배포 헬퍼는 HTTPS 주소를 출력한 뒤 터널이 실행되는 동안 대기합니다. 같은 터미널에서 Ctrl+C를 누르면 터널 컨테이너, 네트워크, 주소 파일을 정리하고 종료합니다.
 
-다른 샘플을 사용하거나 기존 빌드를 재사용할 수 있습니다. `-App`과 `-PublishRoot`의 상대 경로는 저장소 루트를 기준으로 해석합니다.
+터널 도구는 선택한 앱을 기존 Urivf 빌드 명령으로 게시하고, `.urivf/web`을 읽기 전용으로 마운트합니다. 공개 HTTPS에서 빌드 ID, COOP/COEP 헤더, JS·워커·Wasm의 MIME 타입을 확인한 뒤 주소를 출력하고 이 폴더의 `generated-url.txt`에 저장합니다.
+
+## 독립 실행
+
+`start`를 직접 실행하면 주소를 출력한 뒤 터널을 Docker에서 계속 실행합니다. 기본 앱은 `sample/urivf-testbed-app-2`입니다. 다른 샘플을 사용하거나 기존 빌드를 재사용할 수 있습니다. `-App`과 `-PublishRoot`의 상대 경로는 저장소 루트를 기준으로 해석합니다.
 
 ```powershell
 pwsh -NoProfile -File ./helpers/deploy-helper/cloudflared/tunnel.ps1 start -App sample/urivf-testbed-app-3
@@ -31,7 +34,8 @@ Docker 전용 네트워크의 기본 서브넷은 `172.16.245.0/28`입니다. �
 pwsh -NoProfile -File ./helpers/deploy-helper/cloudflared/tunnel.ps1 url
 pwsh -NoProfile -File ./helpers/deploy-helper/cloudflared/tunnel.ps1 status
 pwsh -NoProfile -File ./helpers/deploy-helper/cloudflared/tunnel.ps1 logs
+pwsh -NoProfile -File ./helpers/deploy-helper/cloudflared/tunnel.ps1 stop
 pwsh -NoProfile -File ./helpers/deploy-helper/cloudflared/tunnel.ps1 validate -App sample/urivf-testbed-app-3
 ```
 
-`validate`는 Docker를 시작하지 않고 게시된 웹 빌드와 필수 파일을 검사합니다. `-PublishRoot`로 별도 게시 폴더를 지정할 수 있습니다. `stop`은 컨테이너와 전용 네트워크, 주소 파일을 정리합니다.
+`validate`는 게시된 웹 빌드와 필수 파일을 검사합니다. `-PublishRoot`로 별도 게시 폴더를 지정할 수 있습니다. `stop`은 `start`로 실행한 터널의 컨테이너, 전용 네트워크, 주소 파일을 정리합니다.
