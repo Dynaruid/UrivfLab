@@ -83,15 +83,17 @@ function suppliedFiles(app, previous) {
           spec.startsWith('file:.urivf/supply/') &&
           spec.endsWith('.tgz'),
       )
-      .map(([name, spec]) => [
-        name,
-        previous?.[name]?.spec === spec
-          ? previous[name]
-          : {
-              spec,
-              files: archiveInventory(localFile(app, spec.slice(5))),
-            },
-      ]),
+      .map(([name, spec]) => {
+        const archive = localFile(app, spec.slice(5));
+        const hash = sha256(archive);
+        const cached = previous?.[name];
+        return [
+          name,
+          cached?.spec === spec && cached.hash === hash
+            ? cached
+            : { spec, hash, files: archiveInventory(archive) },
+        ];
+      }),
   );
 }
 
@@ -136,6 +138,7 @@ export async function installSample(app, npm) {
       const record = hidden?.packages?.['node_modules/' + name];
       return (
         record?.resolved?.startsWith('file:') &&
+        record.integrity === expected?.packages?.['node_modules/' + name]?.integrity &&
         path.resolve(app, spec.slice(5)) === path.resolve(app, record.resolved.slice(5))
       );
     }),

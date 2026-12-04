@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { t as readTar } from 'tar';
 import { capture } from './commands.mjs';
-import { sha256 } from '@urivf/tooling-contracts/node-files';
+import { archiveIntegrity, currentArchiveIntegrity, legacyPackName } from './supply-archives.mjs';
 import { backendCrates } from '@urivf/tooling-contracts/backend-supply';
 import { defineConfig } from '@urivf/sdk/runtime/config';
 import { featureNames, foregroundName } from '@urivf/tooling-contracts/feature-packages';
 import { rustPackages, supplyRust } from './rust-supply.mjs';
-import { ensureDirectory } from './publication.mjs';
+import { ensureDirectory, removeDirectory } from './publication.mjs';
 import { buildStage } from './build-cache.mjs';
 
 const names = {
@@ -47,22 +46,20 @@ function installationLock(runner) {
     throw new Error('Runner hidden npm lock must be a plain file');
   return file;
 }
-function pruneSupplyArchives(supply, runner, manifest) {
-  if (fs.realpathSync(supply) !== supply) throw new Error('Supply cleanup symlink rejected');
-  const current = new Set();
+function declaredArchives(supply, manifest) {
+  const files = new Set();
   for (const section of ['dependencies', 'devDependencies', 'optionalDependencies'])
     for (const reference of Object.values(manifest[section] ?? {})) {
-      if (typeof reference === 'string' && reference.startsWith('file:'))
-        current.add(path.resolve(runner, reference.slice(5)));
+      if (
+        typeof reference !== 'string' ||
+        !reference.startsWith('file:.urivf/supply/') ||
+        !reference.endsWith('.tgz')
+      )
+        continue;
+      const file = path.join(supply, reference.slice('file:.urivf/supply/'.length));
+      if (path.dirname(file) === supply) files.add(file);
     }
-  for (const entry of fs.readdirSync(supply, { withFileTypes: true })) {
-    // Only content-addressed files written by supplyRunner belong to this owner.
-    if (!/-[a-f0-9]{64}\.tgz$/.test(entry.name)) continue;
-    const file = path.join(supply, entry.name);
-    if (path.dirname(file) !== supply || !entry.isFile() || entry.isSymbolicLink())
-      throw new Error('Supply cleanup requires an owned plain archive');
-    if (!current.has(file)) fs.unlinkSync(file);
-  }
+  return files;
 }
 function matchingArchives(files, prefix) {
   return files.filter(
@@ -128,24 +125,19 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
   const config = defineConfig(manifest.urivf);
   const selectedRust = rustPackages(config.targets);
   const supply = ensureDirectory(path.join(app, '.urivf', 'supply'));
+  const previousArchives = declaredArchives(supply, manifest);
+  const lockFile = path.join(runner, 'package-lock.json'),
+    originalLock = fs.existsSync(lockFile) ? fs.readFileSync(lockFile) : null;
+  const lock = originalLock ? JSON.parse(originalLock) : undefined;
   if (reuseCurrent) {
     for (const name of [...Object.keys(names), ...selectedRust]) {
       const packageName = '@urivf/' + (name === 'web' ? 'skia-web' : name),
         reference = manifest.dependencies?.[packageName] ?? manifest.devDependencies?.[packageName];
-      if (!reference?.startsWith('file:')) continue;
-      const archive = path.resolve(runner, reference.slice(5));
-      if (
-        path.dirname(archive) === supply &&
-        fs.lstatSync(archive, { throwIfNoEntry: false })?.isFile() &&
-        fs.realpathSync(archive) === archive &&
-        path.basename(archive).endsWith('-' + sha256(archive) + '.tgz')
-      )
-        fallback[name] = 'file:' + archive;
+      if (currentArchiveIntegrity(app, packageName, reference, lock))
+        fallback[name] = 'file:' + path.resolve(app, reference.slice(5));
     }
   }
   const refs = references(packages, [...Object.keys(names), ...selectedRust], fallback);
-  const lockFile = path.join(runner, 'package-lock.json'),
-    originalLock = fs.existsSync(lockFile) ? fs.readFileSync(lockFile) : null;
   const inputs = {
     '@urivf/core': refs.core,
     '@urivf/sdk': refs.sdk,
@@ -175,15 +167,9 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
     if (matches.length > 1) throw new Error('Ambiguous feature package archives: ' + name);
     if (matches.length) inputs[name] = 'file:' + path.resolve(packages, matches[0]);
     else if (existing?.startsWith('file:.urivf/supply/')) {
-      const archive = path.resolve(app, existing.slice(5));
-      if (
-        path.dirname(archive) !== supply ||
-        !fs.lstatSync(archive, { throwIfNoEntry: false })?.isFile() ||
-        fs.realpathSync(archive) !== archive ||
-        !archive.endsWith('-' + sha256(archive) + '.tgz')
-      )
+      if (!currentArchiveIntegrity(app, name, existing, lock))
         throw new Error('Missing or changed feature archive: ' + name);
-      inputs[name] = 'file:' + archive;
+      inputs[name] = 'file:' + path.resolve(app, existing.slice(5));
     } else if (!existing && required.has(name))
       throw new Error('Declare or supply feature package ' + name);
     if (!inputs[name]) continue;
@@ -224,27 +210,31 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
   let lockUpdated = false;
   let extracts = 0;
   const rust = {};
+  const integrities = new Map();
+  const replaced = new Map();
+  const stage = fs.mkdtempSync(path.join(supply, '.supply-'));
   try {
     for (const [name, reference] of Object.entries(inputs)) {
       if (!reference.startsWith('file:'))
         throw new Error('Supply archives require explicit local files');
-      const source = fs.realpathSync(reference.slice(5)),
-        bytes = fs.readFileSync(source),
-        hash = createHash('sha256').update(bytes).digest('hex');
-      // Re-supplying an owned archive must retain its content-addressed name.
-      // Appending its hash again eventually exceeds the filesystem name limit.
-      const archiveName = path.basename(source),
-        alreadyOwned = path.dirname(source) === supply && archiveName.endsWith(`-${hash}.tgz`);
+      const source = fs.realpathSync(reference.slice(5));
+      const bytes = fs.readFileSync(source);
+      integrities.set(name, archiveIntegrity(bytes));
+      const archiveName = legacyPackName(path.basename(source), bytes) ?? path.basename(source);
       if (!archiveName.endsWith('.tgz')) throw new Error('Supply requires .tgz archives');
-      const destination = alreadyOwned
-        ? source
-        : path.join(supply, archiveName.replace(/\.tgz$/, `-${hash}.tgz`));
-      if (!fs.existsSync(destination)) fs.writeFileSync(destination, bytes, { flag: 'wx' });
-      const stat = fs.lstatSync(destination);
-      if (!stat.isFile() || stat.isSymbolicLink())
-        throw new Error('Owned supply archive must be a plain file');
-      if (createHash('sha256').update(fs.readFileSync(destination)).digest('hex') !== hash)
-        throw new Error('Owned supply archive changed');
+      const destination = path.join(supply, archiveName);
+      const stat = fs.lstatSync(destination, { throwIfNoEntry: false });
+      if (stat && !stat.isFile()) throw new Error('Owned supply archive must be a plain file');
+      if (source !== destination && (!stat || !fs.readFileSync(destination).equals(bytes))) {
+        if (stat && !previousArchives.has(destination))
+          throw new Error('Supply archive already exists: ' + destination);
+        const backup = stat ? path.join(stage, archiveName) : null;
+        if (backup) fs.copyFileSync(destination, backup);
+        const temporary = path.join(stage, 'incoming');
+        fs.writeFileSync(temporary, bytes);
+        fs.renameSync(temporary, destination);
+        replaced.set(destination, backup);
+      }
       const section = ['@urivf/cli', '@urivf/vite', '@urivf/tooling-contracts'].includes(name)
         ? 'devDependencies'
         : 'dependencies';
@@ -258,8 +248,15 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
     }
     const updatedManifest = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
     if (!updatedManifest.equals(originalManifest)) fs.writeFileSync(file, updatedManifest);
-    const lock = originalLock ? JSON.parse(originalLock) : undefined;
     const declared = lock?.packages?.[''];
+    const matchesLock = (name) => {
+      const record = lock?.packages?.['node_modules/' + name];
+      const reference = manifest.dependencies?.[name] ?? manifest.devDependencies?.[name];
+      return (
+        record?.resolved === reference &&
+        record.integrity?.split(/\s+/).includes(integrities.get(name))
+      );
+    };
     const needsResolution =
       !declared ||
       declared.name !== manifest.name ||
@@ -267,36 +264,10 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
       ['dependencies', 'devDependencies', 'optionalDependencies'].some(
         (section) => !isDeepStrictEqual(declared[section] ?? {}, manifest[section] ?? {}),
       ) ||
-      Object.keys(inputs).some((name) => {
-        const entry = lock.packages['node_modules/' + name];
-        const reference = manifest.dependencies?.[name] ?? manifest.devDependencies?.[name];
-        if (entry?.resolved !== reference || !entry.integrity) return true;
-        const archive = fs.readFileSync(path.resolve(app, reference.slice(5)));
-        return !entry.integrity
-          .split(/\s+/)
-          .includes('sha512-' + createHash('sha512').update(archive).digest('base64'));
-      });
+      Object.keys(inputs).some((name) => !matchesLock(name));
     if (needsResolution && lock?.packages) {
-      for (const name of Object.keys(inputs)) {
-        const key = 'node_modules/' + name,
-          entry = lock.packages[key],
-          reference = manifest.dependencies?.[name] ?? manifest.devDependencies?.[name];
-        // Equal-version replacements need fresh resolution, but reusing an
-        // unchanged content-addressed archive must retain its dependency tree.
-        if (
-          !entry?.resolved?.startsWith('file:') ||
-          !reference?.startsWith('file:') ||
-          path.resolve(runner, entry.resolved.slice(5)) !==
-            path.resolve(runner, reference.slice(5)) ||
-          !entry.integrity?.split(/\s+/).includes(
-            'sha512-' +
-              createHash('sha512')
-                .update(fs.readFileSync(path.resolve(app, reference.slice(5))))
-                .digest('base64'),
-          )
-        )
-          delete lock.packages[key];
-      }
+      for (const name of Object.keys(inputs))
+        if (!matchesLock(name)) delete lock.packages['node_modules/' + name];
       for (const name of removed) delete lock.packages['node_modules/' + name];
       fs.writeFileSync(lockFile, JSON.stringify(lock, null, 2) + '\n');
     }
@@ -321,6 +292,10 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
   } finally {
     try {
       if (!committed) {
+        for (const [destination, backup] of replaced) {
+          if (backup) fs.renameSync(backup, destination);
+          else fs.unlinkSync(destination);
+        }
         fs.writeFileSync(file, originalManifest);
         if (originalLock !== null) fs.writeFileSync(lockFile, originalLock);
         else if (fs.existsSync(lockFile)) fs.unlinkSync(lockFile);
@@ -334,7 +309,20 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
         else if (fs.existsSync(hiddenLock)) fs.unlinkSync(hiddenLock);
       }
     } finally {
-      pruneSupplyArchives(supply, runner, committed ? manifest : JSON.parse(originalManifest));
+      removeDirectory(stage, supply);
+      if (committed) {
+        const current = declaredArchives(supply, manifest);
+        for (const entry of fs.readdirSync(supply, { withFileTypes: true })) {
+          const archive = path.join(supply, entry.name);
+          if (!entry.isFile() || current.has(archive)) continue;
+          if (
+            previousArchives.has(archive) ||
+            (/-[a-f0-9]{64}\.tgz$/.test(entry.name) &&
+              legacyPackName(entry.name, fs.readFileSync(archive)))
+          )
+            fs.unlinkSync(archive);
+        }
+      }
     }
   }
   buildStage('sdk-supply', start, {

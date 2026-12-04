@@ -376,7 +376,7 @@ export async function changePlatforms({
         const found = local.length ? local : candidates(packages);
         if (found.length !== 1)
           throw Error('Supply a single archive for ' + name + ' using --packages');
-        extras.set(found[0].replace(/-[a-f0-9]{64}\.tgz$/, '.tgz'), localFile(source, found[0]));
+        extras.set(found[0], localFile(source, found[0]));
       }
     }
     const stage = ensureDirectory(path.join(app, journalName));
@@ -384,6 +384,7 @@ export async function changePlatforms({
       if (localSupply) {
         const temp = ensureDirectory(path.join(stage, 'runner'));
         const archives = ensureDirectory(path.join(temp, '.urivf/supply'));
+        const stagedArchives = [];
         for (const ref of Object.values({
           ...manifest.dependencies,
           ...manifest.devDependencies,
@@ -392,6 +393,7 @@ export async function changePlatforms({
           const relative = ref.slice(5),
             input = localFile(app, relative);
           fs.linkSync(input, path.join(archives, path.basename(input)));
+          stagedArchives.push(relative);
         }
         fs.writeFileSync(path.join(temp, 'package.json'), bytes(manifest));
         const lock = get('package-lock.json');
@@ -400,6 +402,8 @@ export async function changePlatforms({
         // Offer only missing archives so an existing supply cannot be silently upgraded.
         for (const [name, source] of extras) fs.copyFileSync(source, path.join(available, name));
         supplyRunner({ app: temp, packages: available, reuseCurrent: true });
+        for (const relative of stagedArchives)
+          if (!fs.existsSync(path.join(temp, relative))) set(relative, null, false);
         for (const name of projectFiles(temp)) {
           if (name.startsWith('node_modules/')) continue;
           const src = read(temp, name);

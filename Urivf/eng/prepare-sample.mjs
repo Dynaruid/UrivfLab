@@ -10,6 +10,7 @@ import { backendCrates } from '../sdk/tooling/contracts/src/backend-supply.mjs';
 import { featureNames, foregroundName } from '../sdk/tooling/contracts/src/feature-packages.mjs';
 import { rustPackages } from '../sdk/tooling/cli/src/rust-supply.mjs';
 import { sha256 } from '../sdk/tooling/contracts/src/node-files.mjs';
+import { currentArchiveIntegrity } from '../sdk/tooling/cli/src/supply-archives.mjs';
 import {
   buildStage,
   fingerprint,
@@ -153,19 +154,14 @@ function archiveInput(name) {
   ]);
 }
 
-function currentArchive(app, manifest, name) {
-  const reference =
-    manifest.dependencies?.[fullName(name)] ?? manifest.devDependencies?.[fullName(name)];
-  if (!reference?.startsWith('file:')) return;
-  const archive = path.resolve(app, reference.slice(5));
-  if (
-    path.dirname(archive) !== path.join(app, '.urivf', 'supply') ||
-    !fs.lstatSync(archive, { throwIfNoEntry: false })?.isFile() ||
-    fs.realpathSync(archive) !== archive ||
-    !archive.endsWith('-' + sha256(archive) + '.tgz')
-  )
-    return;
-  return reference;
+function currentArchive(app, manifest, name, lock) {
+  const pkg = fullName(name);
+  return currentArchiveIntegrity(
+    app,
+    pkg,
+    manifest.dependencies?.[pkg] ?? manifest.devDependencies?.[pkg],
+    lock,
+  );
 }
 
 export function prepareSample(app, install, buildSignal) {
@@ -196,12 +192,14 @@ export function prepareSample(app, install, buildSignal) {
       if (!buildSignal) verifySource(names);
       const state = path.join(app, '.urivf', 'sdk-archive-inputs.json');
       const previous = readBuildState(state);
+      const lockPath = path.join(app, 'package-lock.json');
+      const lock = readBuildState(lockPath);
       const keys = Object.fromEntries(names.map((name) => [name, archiveInput(name)]));
       const changed = names.filter(
         (name) =>
-          !previous?.[name] ||
+          !previous?.[name]?.integrity ||
           keys[name] !== previous[name].key ||
-          currentArchive(app, manifest, name) !== previous[name].reference,
+          currentArchive(app, manifest, name, lock) !== previous[name].integrity,
       );
       const cache = path.join(root, 'Urivf/.cache');
       fs.mkdirSync(cache, { recursive: true });
@@ -214,12 +212,13 @@ export function prepareSample(app, install, buildSignal) {
         buildSignal?.throwIfAborted();
         supplyRunner({ app, packages: temporary, reuseCurrent: true });
         const supplied = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        const suppliedLock = readBuildState(lockPath);
         writeBuildState(
           state,
           Object.fromEntries(
             names.map((name) => [
               name,
-              { key: keys[name], reference: currentArchive(app, supplied, name) },
+              { key: keys[name], integrity: currentArchive(app, supplied, name, suppliedLock) },
             ]),
           ),
         );
