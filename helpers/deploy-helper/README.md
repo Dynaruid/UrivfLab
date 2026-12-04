@@ -44,12 +44,24 @@ After choosing an app, select **Debug** or **Release**. Pass `--mode debug` or `
 | Android | Publishes an APK in `.urivf/tauri/android-<architecture>-<mode>/`. Verifies its build mode, ABI and signature, then installs and launches it on the selected device. Release APKs use the app's signing configuration, with the local Android debug key used for samples without signing configured. | Builds and installs the APK. |
 | iOS | On macOS, builds the simulator app or signed device IPA under `.urivf/tauri/ios-<architecture>/`. Boots the selected simulator when needed, then installs and launches the app. | Builds and installs the app. |
 
-- **Web.** The server chooses a free port by default. Pass `--port 4173` for a stable URL and `--base /demo/` for a subpath. Ctrl+C stops the preview.
+- **Web.** See [Web preview](#web-preview) for the `web` shortcut and preview options.
 - **Windows.** Install Visual Studio C++ x64 build tools, a Windows SDK, the Rust MSVC target, and WebView2. [Tauri platform setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
 - **Linux and WSL.** On Windows, the platform menu shows `linux (WSL)` when a Linux distribution is installed. The helper builds the frontend on Windows, then packages and runs the app in the default WSL distribution. Use `--target linux --list` to see distributions and `--wsl-distro Ubuntu` to select one. Install Linux Node.js 24.3 or later, npm, Rust, a C/C++ toolchain, GTK 3 and WebKitGTK 4.1 development packages, and Debian packaging tools in the distribution. WSLg or another Linux display is needed to open the window. Close the GTK window before redeploying the same app from a Windows drive. On a Linux host, the same `--target linux` command builds and runs locally.
 - **macOS.** The helper defaults to `arm64` on Apple Silicon and `x64` on Intel. Use `--architecture` to override the default. Install the matching Rust target (`aarch64-apple-darwin` or `x86_64-apple-darwin`).
 - **Android.** Set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` for packaging. `--list` uses `ANDROID_HOME` or `ANDROID_SDK_ROOT`, with `adb` on `PATH` as a fallback. The helper reads the device ABI to choose `arm64` or `x64`. Use `--destination device` or `--destination emulator` to filter the list. Use `build -- --target android` to publish an APK and AAB for distribution. [Android setup](../../sample/urivf-demo-app/README.md#run-on-android)
 - **iOS.** Install Xcode and the matching Rust target. Set up an iOS runtime for the simulator. For a physical iPhone, run `rustup target add aarch64-apple-ios` and enable Developer Mode on the device. Use `--destination simulator` or `--destination device` to filter the list. The helper picks `arm64` for a device and `arm64-sim` or `x64-sim` for a simulator according to the Mac CPU. [Tauri platform setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri) · [Apple Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
+
+## Web preview
+
+Pass `web` to go directly to Web deployment. Choose a sample and build mode in the menus or pass `--app` and `--mode`. The helper serves the published build on `127.0.0.1` and opens the default browser. Use `--no-launch` to print the URL and keep serving for manual access. Ctrl+C stops the server and the helper.
+
+```powershell
+npm run deploy "--" web
+npm run deploy "--" web --app Demo --mode release
+npm run deploy "--" web --app Testbed3 --mode debug --port 4173 --base /demo/ --no-launch
+```
+
+The default port is `0`, which chooses a free port. The default path is `/`. Use `web --list` to see the sample names and `web --dry-run` to print the build and preview commands for a selected sample. You can also pass `web` to `node helpers/deploy-helper/deploy.mjs`.
 
 ## Signing for physical iOS devices
 

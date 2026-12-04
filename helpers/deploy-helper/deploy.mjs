@@ -46,7 +46,8 @@ const cliOptions = {
 };
 
 const usage = `Usage: npm run deploy -- [--target ${platforms.join('|')}] [--app ${Object.keys(apps).join('|')}]
-       node helpers/deploy-helper/deploy.mjs [options]
+       npm run deploy -- web [options]
+       node helpers/deploy-helper/deploy.mjs [web] [options]
 
   --mode debug|release                     Select the build mode (interactive menu if omitted)
   --destination auto|device|emulator|simulator  Filter Android or iOS destinations
@@ -280,14 +281,22 @@ async function deploy(platform, app, device, options, signal) {
 }
 
 async function main(signal) {
-  const { values: options } = parseArgs({ args: process.argv.slice(2), options: cliOptions });
+  const args = process.argv.slice(2);
+  const webShortcut = args[0] === 'web';
+  const { values: options } = parseArgs({
+    args: webShortcut ? args.slice(1) : args,
+    options: cliOptions,
+  });
   if (options.help) {
     console.log(usage);
     return 0;
   }
   if (options.list && options['dry-run']) throw new Error('Choose either --list or --dry-run');
   const names = Object.keys(apps);
-  const requested = optionName(options.target, platforms, '--target');
+  const target = optionName(options.target, platforms, '--target');
+  if (webShortcut && target && target !== 'web')
+    throw new Error('The web shortcut cannot be used with --target ' + target);
+  const requested = webShortcut ? 'web' : target;
   options.mode = optionName(options.mode, buildModes, '--mode');
   const distros =
     process.platform === 'win32' && (!requested || requested === 'linux') ? wslDistributions() : [];
