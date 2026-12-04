@@ -8,20 +8,26 @@ import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.PorterDuff
+import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
 import android.graphics.SurfaceTexture
 import android.os.Build
+import android.net.Uri
 import android.util.Base64
 import android.view.KeyEvent
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
 import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
@@ -60,6 +66,7 @@ class NativeViewControlArgs {
     var through: Long = 0
     var window: String = ""
     var events: Channel? = null
+    var geometryPort: String? = null
 }
 
 @InvokeArg
@@ -71,13 +78,16 @@ class NativeViewFrameArgs {
 // Device-pixel slices of the same scene, including the real interactive view.
 private sealed interface SceneLayer {
     data class Draw(val bitmap: Bitmap) : SceneLayer
+    data class Fill(val bounds: RectF, val color: Int) : SceneLayer
     object Controls : SceneLayer
     data class Filter(val bounds: Rect, val sigma: Float, val saturation: Float) : SceneLayer
 }
 
 @RequiresApi(31)
-private class BackdropOverlay(activity: Activity) : FrameLayout(activity) {
-    private class Pass(val filter: SceneLayer.Filter) {
+private class BackdropHost(activity: Activity, val web: WebView) : FrameLayout(activity) {
+    val controls = FrameLayout(activity)
+    private val previousWebLayer = web.layerType
+    private class Pass(filter: SceneLayer.Filter) {
         val input = RenderNode("Urivf backdrop input")
         val filtered = RenderNode("Urivf backdrop filter")
         val output = RenderNode("Urivf clipped backdrop")
@@ -102,17 +112,33 @@ private class BackdropOverlay(activity: Activity) : FrameLayout(activity) {
     private var passes = emptyList<Pass>()
     private var layers = emptyList<SceneLayer>()
     private var crop = Rect()
+    private var live = false
+    // HWUI retains the common input while both the clipped output and blur sample it.
+    private val base = RenderNode("Urivf WebView and controls").apply {
+        setUseCompositingLayer(true, null)
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    fun present(bounds: Rect?, next: List<SceneLayer>) {
+    fun present(bounds: Rect?, next: List<SceneLayer>, renderNode: Boolean = false) {
         if (layers.isEmpty() && next.isEmpty()) return
         val filters = next.filterIsInstance<SceneLayer.Filter>()
-        if (filters != passes.map { it.filter }) {
+        if (filters.map { it.sigma to it.saturation } !=
+            layers.filterIsInstance<SceneLayer.Filter>().map { it.sigma to it.saturation }) {
             passes.forEach { it.release() }
             passes = filters.map { Pass(it) }
         }
+        // Keep the same hardware-backed WebView texture across blur toggles.
+        if (renderNode && web.layerType != View.LAYER_TYPE_HARDWARE)
+            web.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        if (live && !renderNode) base.discardDisplayList()
+        live = renderNode
         crop = bounds ?: Rect()
         layers = next
         invalidate()
+    }
+
+    fun releaseWebLayer() {
+        if (web.layerType != previousWebLayer) web.setLayerType(previousWebLayer, null)
     }
 
     private inline fun record(node: RenderNode, draw: (Canvas) -> Unit) {
@@ -125,10 +151,15 @@ private class BackdropOverlay(activity: Activity) : FrameLayout(activity) {
         for (i in start until end) {
             when (val layer = layers[i]) {
                 is SceneLayer.Draw -> canvas.drawBitmap(layer.bitmap, 0f, 0f, null)
+                is SceneLayer.Fill -> {
+                    fillPaint.color = layer.color
+                    canvas.drawRect(layer.bounds, fillPaint)
+                }
                 SceneLayer.Controls -> {
                     val saved = canvas.save()
                     canvas.translate(-crop.left.toFloat(), -crop.top.toFloat())
-                    super.dispatchDraw(canvas)
+                    if (live) canvas.drawRenderNode(base)
+                    else drawChild(canvas, controls, drawingTime)
                     canvas.restoreToCount(saved)
                 }
                 is SceneLayer.Filter -> error("Unexpected backdrop in drawing range")
@@ -141,6 +172,17 @@ private class BackdropOverlay(activity: Activity) : FrameLayout(activity) {
             super.dispatchDraw(canvas)
             return
         }
+        if (live) {
+            // Normal child traversal records the hardware-backed WebView and the live EditText,
+            // in paint order. Every effect below samples this one composited input.
+            base.setPosition(0, 0, width, height)
+            val recording = base.beginRecording()
+            try { super.dispatchDraw(recording) } finally { base.endRecording() }
+            val saved = canvas.save()
+            canvas.clipOutRect(crop)
+            canvas.drawRenderNode(base)
+            canvas.restoreToCount(saved)
+        } else drawChild(canvas, web, drawingTime)
         var start = 0
         var previous: RenderNode? = null
         var passIndex = 0
@@ -166,6 +208,7 @@ private class BackdropOverlay(activity: Activity) : FrameLayout(activity) {
             start = i + 1
         }
         val saved = canvas.save()
+        canvas.clipRect(crop)
         canvas.translate(crop.left.toFloat(), crop.top.toFloat())
         previous?.let { canvas.drawRenderNode(it) }
         drawRange(canvas, start, layers.size)
@@ -182,8 +225,7 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
     private data class Input(val id: Long, val bounds: Rect)
     private sealed interface WireLayer {
         data class Draw(val offset: Int, val bytes: Int) : WireLayer
-        object Controls : WireLayer
-        data class Filter(val effect: SceneLayer.Filter) : WireLayer
+        data class Ready(val layer: SceneLayer) : WireLayer
     }
     private data class Scene(
         val token: LongArray,
@@ -193,6 +235,7 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         val wire: ByteArray,
         val layers: List<WireLayer>,
         val crop: Rect?,
+        val renderNode: Boolean,
     ) {
         val sequence get() = token[1]
         val viewport get() = token[2]
@@ -207,6 +250,7 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         var pending: Pending? = null
         var submitted: LongArray? = null
         var through: Long = 0
+        var geometryPort: WebMessagePort? = null
 
         fun send(event: JSObject) {
             events.send(JSObject().apply {
@@ -247,8 +291,11 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 handle(args)
                 if (args.action == "open") invoke.resolve(JSObject().apply {
-                    put("nativeBackdrop", supportsBackdrop())
-                    put("backdropScene", supportsBackdrop())
+                    val backdrop = Build.VERSION.SDK_INT >= 31 && active?.overlay?.parent is BackdropHost
+                    put("nativeBackdrop", backdrop)
+                    put("backdropScene", backdrop)
+                    put("renderNodeBackdrop", backdrop)
+                    put("geometryPort", active?.geometryPort != null)
                 })
                 else invoke.resolve()
             } catch (error: Exception) {
@@ -261,7 +308,6 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun handle(args: NativeViewControlArgs) {
         val view = webView ?: error("Android WebView is unavailable")
-        val parent = view.parent as? ViewGroup ?: error("Android WebView has no ViewGroup parent")
         val owner = Owner(args.owner.id, args.owner.generation)
         require(owner.id.isNotEmpty() && owner.id.length <= 80 && owner.generation in 1..MAX_ID) { "Invalid native view owner" }
         val action = args.action
@@ -270,13 +316,26 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             require(args.window.isNotEmpty()) { "Native view window is required" }
             if (active?.owner == owner) error("The native view session already exists")
             close()
-            val overlay = if (Build.VERSION.SDK_INT >= 31 && supportsBackdrop()) BackdropOverlay(activity) else FrameLayout(activity)
+            val parent = view.parent as? ViewGroup ?: error("Android WebView has no ViewGroup parent")
+            val overlay = if (Build.VERSION.SDK_INT >= 31 && supportsBackdrop()) {
+                val host = BackdropHost(activity, view)
+                val index = parent.indexOfChild(view)
+                val params = view.layoutParams
+                val focused = view.hasFocus()
+                parent.removeView(view)
+                parent.addView(host, index, params)
+                host.addView(view, FrameLayout.LayoutParams(-1, -1))
+                host.addView(host.controls, FrameLayout.LayoutParams(-1, -1))
+                if (focused) view.requestFocus()
+                host.controls
+            } else FrameLayout(activity).also { parent.addView(it, ViewGroup.LayoutParams(-1, -1)) }
             overlay.apply {
                 clipChildren = true
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
-            parent.addView(overlay, ViewGroup.LayoutParams(-1, -1))
-            active = Session(owner, args.window, events, overlay)
+            val session = Session(owner, args.window, events, overlay)
+            active = session
+            args.geometryPort?.let { openGeometryPort(view, session, it) }
             return
         }
         val session = active?.takeIf { it.owner == owner } ?: error("Stale native view owner")
@@ -348,6 +407,46 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    private fun openGeometryPort(view: WebView, session: Session, token: String) {
+        // The normal Tauri open command has already authorized this window and owner.
+        // Transfer exclusively to the embedded app's main document. Development origins
+        // continue to use the authenticated command transport.
+        val document = view.url?.substringBefore('#')?.substringBefore('?') ?: return
+        val page = Uri.parse(document)
+        if (page.scheme !in listOf("https", "http") || page.encodedAuthority != "tauri.localhost" ||
+            !token.matches(Regex("[0-9a-fA-F-]{36}"))) return
+        val ports = try { view.createWebMessageChannel() } catch (_: RuntimeException) { return }
+        try {
+            ports[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+                override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                    if (active !== session || session.geometryPort == null) return
+                    val applied = try {
+                        val data = message.data
+                        require(view.url?.substringBefore('#')?.substringBefore('?') == document &&
+                            data != null && data.length in 1..65_528)
+                        applyReady(session, decodeScene(session, JSONObject(data), ByteArray(0), 0))
+                    } catch (_: Exception) { false }
+                    port.postMessage(WebMessage(if (applied) "applied" else "fallback"))
+                }
+            })
+            view.postWebMessage(WebMessage(token, arrayOf(ports[1])),
+                Uri.parse("${page.scheme}://${page.encodedAuthority}"))
+            session.geometryPort = ports[0]
+        } catch (_: RuntimeException) {
+            ports[0].close()
+            ports[1].close()
+        }
+    }
+
+    private fun applyReady(session: Session, scene: Scene): Boolean {
+        if (paused || stale(session, scene)) return true
+        if (!(scene.wire.isEmpty() && scene.layers.isEmpty()) &&
+            !(scene.renderNode && scene.layers.all { it is WireLayer.Ready })) return false
+        retireForeground(session)
+        place(session, scene, scene.layers.map { (it as WireLayer.Ready).layer })
+        return true
+    }
+
     @Command
     fun frame(invoke: Invoke) {
         val args = invoke.parseArgs(NativeViewFrameArgs::class.java)
@@ -369,11 +468,7 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 val session = active ?: error("Native view session is closed")
                 val scene = decode(session, packet)
-                if (paused || stale(session, scene)) {
-                    invoke.resolve()
-                } else if (scene.wire.isEmpty() && scene.layers.isEmpty()) {
-                    retireForeground(session)
-                    place(session, scene)
+                if (applyReady(session, scene)) {
                     invoke.resolve()
                 } else {
                     skia.execute { render(session, scene, invoke) }
@@ -390,7 +485,10 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         require(header.int == 1) { "Unsupported Android platform view wire" }
         val metadataLength = header.int
         require(metadataLength in 1..minOf(packet.size - 8, 65_528)) { "Invalid Android geometry packet length" }
-        val meta = JSONObject(String(packet, 8, metadataLength, Charsets.UTF_8))
+        return decodeScene(session, JSONObject(String(packet, 8, metadataLength, Charsets.UTF_8)), packet, 8 + metadataLength)
+    }
+
+    private fun decodeScene(session: Session, meta: JSONObject, packet: ByteArray, payloadStart: Int): Scene {
         val owner = meta.getJSONObject("owner")
         require(Owner(owner.getString("id"), owner.getLong("generation")) == session.owner) { "Stale native frame owner" }
         val key = longArrayOf(session.owner.generation, meta.getLong("sequence"), meta.getLong("viewportGeneration"),
@@ -425,20 +523,21 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             val clip = placements.firstOrNull { it.id == id }?.clip ?: error("Unknown Android hit target")
             Input(id, clipping(rectangle(row.getJSONObject("rect"), geometry), clip))
         }.filter { !it.bounds.isEmpty }.distinct()
-        val payloadStart = 8 + metadataLength
         val raster = meta.optJSONArray("rasterBounds")
         if (raster == null) {
             require(!meta.has("layers") && packet.size <= 384 * 1024)
-            return Scene(key, geometry, placements, input, packet.copyOfRange(payloadStart, packet.size), emptyList(), null)
+            return Scene(key, geometry, placements, input, packet.copyOfRange(payloadStart, packet.size), emptyList(), null, renderNode = false)
         }
         require(supportsBackdrop() && raster.length() == 4 && placements.size == 1)
         val crop = Rect(raster.getInt(0), raster.getInt(1), raster.getInt(2), raster.getInt(3))
         require(!crop.isEmpty && Rect(0, 0, width, height).contains(crop))
         val bytesPerSlice = crop.width() * crop.height() * 4
+        val live = meta.optBoolean("renderNode")
+        require(!live || (Build.VERSION.SDK_INT >= 31 && session.overlay.parent is BackdropHost))
         crop.offset(geometry.x, geometry.y)
         require(crop.contains(placements.single().clip))
         val rows = meta.getJSONArray("layers")
-        require(rows.length() in 2..16)
+        require(rows.length() in (if (live) 1 else 2)..16)
         val layers = mutableListOf<WireLayer>()
         var offset = payloadStart
         var after = 0
@@ -446,8 +545,8 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         for (index in 0 until rows.length()) {
             val row = rows.getJSONObject(index)
             val position = row.getInt("after")
-            require(position in after..1 && (index > 0 || position == 0))
-            if (position > after) layers.add(WireLayer.Controls)
+            require(position in after..1 && (if (live) position == 1 else index > 0 || position == 0))
+            if (position > after) layers.add(WireLayer.Ready(SceneLayer.Controls))
             after = position
             when (row.getString("kind")) {
                 "draw" -> {
@@ -456,19 +555,37 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
                     offset += bytesPerSlice
                 }
                 "backdrop" -> {
-                    require(index > 0 && ++filters <= 4)
+                    require((live || index > 0) && ++filters <= 4)
                     val bounds = clipping(rectangle(row.getJSONObject("bounds"), geometry), crop)
                     bounds.offset(-crop.left, -crop.top)
                     val sigma = row.getDouble("sigma")
                     val saturation = row.getDouble("saturation")
                     require(sigma in 0.0..16.0 && saturation in 0.0..2.0)
-                    layers.add(WireLayer.Filter(SceneLayer.Filter(bounds, (sigma * scale).toFloat(), saturation.toFloat())))
+                    layers.add(WireLayer.Ready(SceneLayer.Filter(bounds, (sigma * scale).toFloat(), saturation.toFloat())))
+                }
+                "fills" -> {
+                    val fills = row.getJSONArray("fills")
+                    require(live && fills.length() in 1..128)
+                    for (i in 0 until fills.length()) {
+                        val fill = fills.getJSONObject(i)
+                        val rect = fill.getJSONObject("bounds")
+                        val x = rect.getDouble("x") * scale + geometry.x - crop.left
+                        val y = rect.getDouble("y") * scale + geometry.y - crop.top
+                        val w = rect.getDouble("width") * scale
+                        val h = rect.getDouble("height") * scale
+                        require(x.isFinite() && y.isFinite() && w >= 0 && h >= 0 &&
+                            x >= -1 && y >= -1 && x + w <= crop.width() + 1 && y + h <= crop.height() + 1)
+                        val color = fill.getLong("color")
+                        require(color in 0..0xffffffffL)
+                        layers.add(WireLayer.Ready(SceneLayer.Fill(RectF(x.toFloat(), y.toFloat(),
+                            (x + w).toFloat(), (y + h).toFloat()), color.toInt())))
+                    }
                 }
                 else -> error("Unknown Android backdrop layer")
             }
         }
         require(filters > 0 && after == 1 && offset == packet.size)
-        return Scene(key, geometry, placements, input, packet, layers, crop)
+        return Scene(key, geometry, placements, input, packet, layers, crop, renderNode = live)
     }
 
     private fun pixel(value: Double): Int {
@@ -515,8 +632,7 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
                     when (layer) {
                         is WireLayer.Draw -> SceneLayer.Draw(makeBitmap(crop.width(), crop.height(),
                             ByteBuffer.wrap(scene.wire, layer.offset, layer.bytes).slice()))
-                        WireLayer.Controls -> SceneLayer.Controls
-                        is WireLayer.Filter -> layer.effect
+                        is WireLayer.Ready -> layer.layer
                     }
                 }
             }
@@ -591,36 +707,55 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun place(session: Session, scene: Scene, layers: List<SceneLayer> = emptyList()) {
-        if (Build.VERSION.SDK_INT >= 31) (session.overlay as? BackdropOverlay)?.present(scene.crop, layers)
+        if (Build.VERSION.SDK_INT >= 31) (session.overlay.parent as? BackdropHost)?.present(scene.crop, layers, scene.renderNode)
+        val front = mutableListOf<View>()
         for ((id, control) in session.controls) {
             val placement = scene.placements.firstOrNull { it.id == id }
             if (placement == null || placement.clip.isEmpty) {
                 hideControl(control)
             } else {
                 val bounds = placement.bounds
-                control.frame.layoutParams = layout(placement.clip)
-                control.editor.layoutParams = layout(Rect(bounds).apply { offset(-placement.clip.left, -placement.clip.top) })
+                position(control.frame, placement.clip)
+                position(control.editor, bounds, placement.clip.left, placement.clip.top)
                 // The clip may crop the visible edges while the editor keeps its original layout.
                 control.frame.visibility = View.VISIBLE
-                control.frame.bringToFront()
+                front.add(control.frame)
             }
         }
-        session.foreground?.bringToFront()
-        if (session.hitRegions.map { it.input } != scene.input) {
+        session.foreground?.let { front.add(it) }
+        if (session.hitRegions.size != scene.input.size || session.hitRegions.indices.any {
+                session.hitRegions[it].input.id != scene.input[it].id || session.hitRegions[it].scene.viewport != scene.viewport
+            }) {
             clearHits(session)
             for (region in scene.input) {
                 val hit = HitRegion(activity, session, region, scene)
-                session.overlay.addView(hit, layout(region.bounds))
+                session.overlay.addView(hit, FrameLayout.LayoutParams(0, 0))
                 session.hitRegions.add(hit)
             }
         }
-        for (hit in session.hitRegions) { hit.scene = scene; hit.bringToFront() }
+        for ((index, hit) in session.hitRegions.withIndex()) {
+            hit.input = scene.input[index]
+            hit.scene = scene
+            position(hit, hit.input.bounds)
+            front.add(hit)
+        }
+        val first = session.overlay.childCount - front.size
+        if (front.indices.any { session.overlay.getChildAt(first + it) !== front[it] })
+            for (child in front) child.bringToFront()
         session.submitted = scene.token
     }
 
-    private fun layout(bounds: Rect) = FrameLayout.LayoutParams(bounds.width(), bounds.height()).apply {
-        leftMargin = bounds.left
-        topMargin = bounds.top
+    private fun position(view: View, bounds: Rect, originX: Int = 0, originY: Int = 0) {
+        val params = view.layoutParams as FrameLayout.LayoutParams
+        val gravity = Gravity.TOP or Gravity.LEFT
+        if (params.width != bounds.width() || params.height != bounds.height() || params.gravity != gravity) {
+            params.width = bounds.width()
+            params.height = bounds.height()
+            params.gravity = gravity
+            view.layoutParams = params
+        }
+        view.translationX = (bounds.left - originX).toFloat()
+        view.translationY = (bounds.top - originY).toFloat()
     }
 
     private fun clearHits(session: Session) {
@@ -654,7 +789,7 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun hide(session: Session, reason: String? = null) {
-        if (Build.VERSION.SDK_INT >= 31) (session.overlay as? BackdropOverlay)?.present(null, emptyList())
+        if (Build.VERSION.SDK_INT >= 31) (session.overlay.parent as? BackdropHost)?.present(null, emptyList())
         clearHits(session)
         for (control in session.controls.values) hideControl(control)
         retireForeground(session, reason)
@@ -663,11 +798,25 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
     private fun close() {
         val session = active ?: return
         active = null
+        session.geometryPort?.close()
+        session.geometryPort = null
         hide(session)
-        (session.overlay.parent as? ViewGroup)?.removeView(session.overlay)
+        val holder = session.overlay.parent as? ViewGroup ?: return
+        holder.removeView(session.overlay)
+        if (Build.VERSION.SDK_INT >= 31 && holder is BackdropHost && holder.web.parent === holder) {
+            holder.releaseWebLayer()
+            val parent = holder.parent as? ViewGroup ?: return
+            val index = parent.indexOfChild(holder)
+            val params = holder.layoutParams
+            val focused = holder.web.hasFocus()
+            holder.removeView(holder.web)
+            parent.removeView(holder)
+            parent.addView(holder.web, index, params)
+            if (focused) holder.web.requestFocus()
+        }
     }
 
-    private class HitRegion(activity: Activity, private val session: Session, val input: Input, var scene: Scene) : View(activity) {
+    private class HitRegion(activity: Activity, private val session: Session, var input: Input, var scene: Scene) : View(activity) {
         private var pointer: Int? = null
         private var x = 0f
         private var y = 0f

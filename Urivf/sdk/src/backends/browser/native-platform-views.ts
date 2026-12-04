@@ -10,7 +10,10 @@ import type {
 } from '@urivf/core/hosting/platform-views';
 import { maxPlatformViewForegrounds } from '@urivf/core/hosting/platform-views';
 import type { ViewRuntime } from '@urivf/core/hosting/runtime';
-import { encodePlatformViewForegrounds } from '@urivf/core/ui/platform-view-scene';
+import {
+  encodePlatformViewForegrounds,
+  platformViewForegroundCommands,
+} from '@urivf/core/ui/platform-view-scene';
 import { intersect } from '@urivf/core/ui/geometry';
 import type {
   FrameBuildToken,
@@ -52,11 +55,14 @@ export type NativeViewEvent =
 export interface NativePlatformViewSession {
   readonly nativeBackdrop?: boolean;
   readonly backdropScene?: boolean;
+  readonly renderNodeBackdrop?: boolean;
   create(instanceId: number, viewType: NativePlatformViewType, text: string): Promise<void>;
   update(instanceId: number, text: string): Promise<void>;
   remove(instanceId: number): Promise<void>;
   focus(instanceId?: number): Promise<void>;
   hide(through: number): Promise<void>;
+  /** Returns undefined for frames requiring the serialized raster/command path. */
+  presentGeometry?(packet: Uint8Array<ArrayBuffer>): Promise<boolean> | undefined;
   present(packet: Uint8Array<ArrayBuffer>): Promise<void>;
   close(): Promise<void>;
 }
@@ -76,6 +82,7 @@ export interface NativeViewFrame {
 
 type NativeDraw = { range: PlatformViewDrawRange; clips: readonly Rect[] };
 type NativeLayer =
+  | { kind: 'fills'; after: number; fills: { bounds: Rect; color: number }[] }
   | {
       kind: 'draw';
       after: number;
@@ -87,6 +94,7 @@ type NativePlane = {
   wires: Uint8Array[];
   layers: NativeLayer[];
   rasterBounds?: readonly [number, number, number, number];
+  renderNode?: boolean;
 };
 export type RasterPlatformView = (range: PlatformViewDrawRange, bounds: Rect) => Uint8Array;
 type NativePlanePart = { after: number } & (
@@ -144,6 +152,45 @@ function backdropInput({ bounds, sigma }: PlatformBackdrop): Rect {
   };
 }
 
+/** Solid tints above the blur can be replayed directly on Android's hardware canvas. */
+function foregroundFills(commands: readonly PaintCommand[], clip: Rect) {
+  const fills: { bounds: Rect; color: number }[] = [];
+  const stack = [{ x: 0, y: 0, clip }];
+  for (const cmd of commands.slice(1)) {
+    // The leading transparent clear belongs to the isolated range.
+    const state = stack.at(-1)!;
+    if (cmd.op === 'save') stack.push({ ...state });
+    else if (cmd.op === 'restore') stack.pop();
+    else if (cmd.op === 'transform') {
+      // platformViewForegroundCommands normalizes translation-only matrices.
+      state.x += cmd.matrix[4]!;
+      state.y += cmd.matrix[5]!;
+    } else if (
+      cmd.op === 'clip' ||
+      (cmd.op === 'clipRect' && cmd.clipOp === 'intersect' && !cmd.doAntiAlias) ||
+      cmd.op === 'rect' ||
+      (cmd.op === 'drawRect' &&
+        cmd.paint.style === 'fill' &&
+        !cmd.paint.imageFilter &&
+        !cmd.paint.maskFilter)
+    ) {
+      const bounds = intersect(state.clip, {
+        ...cmd.rect,
+        x: cmd.rect.x + state.x,
+        y: cmd.rect.y + state.y,
+      });
+      if (cmd.op === 'clip' || cmd.op === 'clipRect') state.clip = bounds;
+      else if (bounds.width > 0 && bounds.height > 0) {
+        if (cmd.op === 'drawRect') return; // Keep the original Skia paint for overlapping styled rectangles.
+        if (!(cmd.color >>> 24)) continue;
+        if (fills.length >= 128) return;
+        fills.push({ bounds, color: cmd.color });
+      }
+    } else return;
+  }
+  return fills;
+}
+
 export class NativePlatformViews {
   private readonly instances = new Map<
     number,
@@ -151,12 +198,15 @@ export class NativePlatformViews {
   >();
   private readonly placementFailures = new Map<number, string>();
   private session: Promise<NativePlatformViewSession> | undefined;
+  private readySession: NativePlatformViewSession | undefined;
   private nativeBackdrop = false;
   private keyboardEditor: number | undefined;
   private backdropScene = false;
+  private renderNodeBackdrop = false;
   private queued: NativeViewFrame | undefined;
   private submitted: NativeViewFrame | undefined;
-  private drain: Promise<void> | undefined;
+  private readonly inFlight = new Set<Promise<void>>();
+  private serialFrame = false;
   private closed = false;
   private enabledThrough = 0;
   private hiddenThrough = 0;
@@ -180,8 +230,10 @@ export class NativePlatformViews {
           const session = await (this.session ??= this.open!(registry.owner, this.onEvent));
           const id = request.instanceId;
           if (this.closed || request.signal.aborted) return { dispose() {} };
+          this.readySession = session;
           this.nativeBackdrop = session.nativeBackdrop === true;
           this.backdropScene = this.nativeBackdrop && session.backdropScene === true;
+          this.renderNodeBackdrop = this.backdropScene && session.renderNodeBackdrop === true;
           this.instances.set(id, {
             emit: request.emit,
             projected:
@@ -337,12 +389,13 @@ export class NativePlatformViews {
         placements: placed.map(({ instanceId, bounds, clip }) => ({ instanceId, bounds, clip })),
         input,
       };
-      const packetFor = ({ wires, layers, rasterBounds }: NativePlane) => {
+      const packetFor = ({ wires, layers, rasterBounds, renderNode }: NativePlane) => {
         const headerBytes = new TextEncoder().encode(
           JSON.stringify({
             ...metadata,
             ...(layers.length ? { layers } : {}),
             ...(rasterBounds ? { rasterBounds } : {}),
+            ...(renderNode ? { renderNode } : {}),
           }),
         );
         const prefixBytes = 8 + headerBytes.length;
@@ -382,13 +435,14 @@ export class NativePlatformViews {
       let packet: Uint8Array<ArrayBuffer>;
       if (backdrops && this.backdropScene && rasterize) {
         try {
-          const plane = this.encodeBackdropScene(scene, shown, metrics, rasterize);
-          if (plane)
+          const backdrop = this.encodeBackdropScene(frame, scene, shown, rasterize);
+          if (backdrop)
             return {
               token: frame.token,
               placements: shown,
               input: scene.input,
-              packet: packetFor(plane),
+              packet: packetFor(backdrop.plane),
+              ...(backdrop.browserScene ? { browserScene: backdrop.browserScene } : {}),
             };
         } catch {
           // Preserve the projection and shape foreground if the GPU copy is unavailable.
@@ -508,11 +562,12 @@ export class NativePlatformViews {
   }
 
   private encodeBackdropScene(
+    frame: PaintFrame,
     scene: PlatformViewScene,
     views: readonly PlatformViewPlacement[],
-    { scale, physicalWidth, physicalHeight }: FrameBuildToken['metrics'],
     rasterize: RasterPlatformView,
-  ): NativePlane | undefined {
+  ): { plane: NativePlane; browserScene?: PlatformViewScene } | undefined {
+    const { scale, physicalWidth, physicalHeight } = frame.token.metrics;
     if (views.some((view) => !this.instances.get(view.instanceId)?.projected)) return;
     const effects = scene.parts.flatMap((part) => ('effect' in part ? [part.effect] : []));
     const draws = scene.parts.flatMap((part) => ('draw' in part ? [part.draw] : []));
@@ -536,7 +591,18 @@ export class NativePlatformViews {
     const width = right - left;
     const height = bottom - top;
     const bytes = width * height * 4;
-    if (width < 1 || height < 1 || bytes * draws.length > rasterPacketBytes - 64 * 1024) return;
+    const firstView = scene.parts.findIndex((part) => 'view' in part && views.includes(part.view));
+    const renderNode =
+      this.renderNodeBackdrop &&
+      views.length === 1 &&
+      draws.length <= maxPlatformViewForegrounds + 1 &&
+      !scene.parts.slice(0, firstView).some((part) => 'effect' in part);
+    if (
+      width < 1 ||
+      height < 1 ||
+      (!renderNode && bytes * draws.length > rasterPacketBytes - 64 * 1024)
+    )
+      return;
     const logical = {
       x: left / scale,
       y: top / scale,
@@ -559,12 +625,43 @@ export class NativePlatformViews {
     let after = 0;
     const wires: Uint8Array[] = [];
     const layers: NativeLayer[] = [];
+    const browser: PlatformViewScenePart[] = [];
+    const webDraws: PlatformViewDrawRange[] = [];
+    let rasterBytes = 0;
     for (const part of scene.parts) {
       if ('view' in part && visible.has(part.view)) {
         after++;
       } else if ('draw' in part) {
+        if (renderNode) {
+          if (!after) {
+            // The native host samples the live WebView layer beneath the editor.
+            // Leave this range intact and hand every crossing effect to that host.
+            webDraws.push(part.draw);
+            continue;
+          }
+          webDraws.push({ ...part.draw, exclude: [logical] });
+          let fills;
+          try {
+            fills = foregroundFills(
+              platformViewForegroundCommands(
+                frame,
+                [{ range: part.draw, clips: [logical] }],
+                this.picture,
+              ),
+              logical,
+            );
+          } catch {
+            /* A complex foreground can still use a bounded raster slice. */
+          }
+          if (fills) {
+            if (fills.length) layers.push({ kind: 'fills', after, fills });
+            continue;
+          }
+        }
+        rasterBytes += bytes;
+        if (rasterBytes > rasterPacketBytes - 64 * 1024) return;
         const pixels = rasterize(part.draw, { x: left, y: top, width, height });
-        if (!wires.length) {
+        if (!renderNode && !wires.length) {
           // A complete backdrop replaces the browser pixels beneath its clip.
           if (after !== 0) return;
           for (let alpha = 3; alpha < pixels.length; alpha += 4) if (pixels[alpha] !== 255) return;
@@ -573,9 +670,16 @@ export class NativePlatformViews {
         layers.push({ kind: 'draw', after, bytes });
       } else if ('effect' in part) {
         layers.push({ kind: 'backdrop', after, ...part.effect });
-      }
+      } else if (renderNode) browser.push(part);
     }
-    return { wires, layers, rasterBounds: [left, top, right, bottom] };
+    // This native plane sits above the entire WebView. All remaining web draws
+    // share its original canvas, including when the blur is toggled off again.
+    if (renderNode)
+      browser.unshift({ draw: { ...webDraws[0]!, continuations: webDraws.slice(1) } });
+    return {
+      plane: { wires, layers, rasterBounds: [left, top, right, bottom], renderNode },
+      ...(renderNode ? { browserScene: { ...scene, parts: browser } } : {}),
+    };
   }
 
   private encodePlane(
@@ -648,9 +752,7 @@ export class NativePlatformViews {
     }
     this.enabledThrough = token.sequence;
     this.queued = frame;
-    this.drain ??= this.flush(this.session).finally(() => {
-      this.drain = undefined;
-    });
+    this.sendQueued();
   }
 
   invalidate(rendererReplaced: boolean): void {
@@ -664,30 +766,60 @@ export class NativePlatformViews {
     this.cancelPointer();
     this.view = undefined;
     this.queued = undefined;
-    await this.drain;
+    await Promise.all(this.inFlight);
     const session = await this.session?.catch(() => undefined);
     if (session) await session.close();
   }
 
-  private async flush(session: Promise<NativePlatformViewSession>): Promise<void> {
-    const native = await session.catch(() => undefined);
-    if (!native) return;
-    while (!this.closed && this.queued) {
-      const frame = this.queued;
+  private sendQueued(): void {
+    const native = this.readySession,
+      frame = this.queued;
+    if (!native || !frame || this.closed || this.serialFrame || this.inFlight.size >= 2) return;
+    if (
+      frame.token.sequence <= this.hiddenThrough ||
+      frame.placements.some((slot) => !this.instances.has(slot.instanceId))
+    ) {
       this.queued = undefined;
+      return;
+    }
+    // The UI can already have applied the previous position while its ACK is
+    // still crossing back to JS. Keep one further position in flight. Pixel
+    // frames must finish in isolation because their renderer retains a surface.
+    const geometry = native.presentGeometry?.(frame.packet!);
+    if (!geometry && this.inFlight.size) return;
+    this.queued = undefined;
+    this.serialFrame = !geometry;
+    const pending = this.present(native, frame, geometry).finally(() => {
+      this.inFlight.delete(pending);
+      if (!geometry) this.serialFrame = false;
+      this.sendQueued();
+    });
+    this.inFlight.add(pending);
+  }
+
+  private async present(
+    native: NativePlatformViewSession,
+    frame: NativeViewFrame,
+    geometry?: Promise<boolean>,
+  ): Promise<void> {
+    const sequence = frame.token.sequence;
+    try {
+      if (!geometry || !(await geometry)) await native.present(frame.packet!);
       if (
-        frame.token.sequence <= this.hiddenThrough ||
-        frame.placements.some((slot) => !this.instances.has(slot.instanceId))
+        !this.closed &&
+        sequence > this.hiddenThrough &&
+        sequence > (this.submitted?.token.sequence ?? 0)
       )
-        continue;
-      try {
-        await native.present(frame.packet!);
-        if (frame.token.sequence > this.hiddenThrough) this.submitted = frame;
-      } catch (error) {
-        if (this.closed || frame.token.sequence <= this.hiddenThrough) continue;
-        this.hide(frame.token.sequence);
-        this.reject(frame.placements, String(error));
-      }
+        this.submitted = frame;
+    } catch (error) {
+      if (
+        this.closed ||
+        sequence <= this.hiddenThrough ||
+        (geometry && sequence < this.enabledThrough)
+      )
+        return;
+      this.hide(sequence);
+      this.reject(frame.placements, String(error));
     }
   }
 

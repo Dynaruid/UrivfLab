@@ -7,6 +7,54 @@ import type {
   NativeViewEvent,
 } from './browser/native-platform-views.ts';
 
+/** The native UI thread applies geometry messages and acknowledges them in port order. */
+class AndroidGeometryPort {
+  readonly token = crypto.randomUUID();
+  private port: MessagePort | undefined;
+  private readonly acknowledgements: ((applied: boolean) => void)[] = [];
+  private readonly decoder = new TextDecoder();
+
+  constructor() {
+    window.addEventListener('message', this.connect);
+  }
+
+  private connect = (event: MessageEvent) => {
+    if (!event.isTrusted || event.data !== this.token || event.ports.length !== 1) return;
+    window.removeEventListener('message', this.connect);
+    this.port = event.ports[0]!;
+    this.port.onmessage = ({ data }) => this.acknowledgements.shift()?.(data === 'applied');
+    this.port.onmessageerror = () => this.close();
+  };
+
+  present(packet: Uint8Array<ArrayBuffer>): Promise<boolean> | undefined {
+    const port = this.port;
+    if (!port || packet.length < 8) return;
+    const header = new DataView(packet.buffer, packet.byteOffset, 8);
+    if (header.getUint32(0, true) !== 1 || header.getUint32(4, true) !== packet.length - 8) return;
+    return new Promise((resolve) => {
+      // A disappearing document can drop the acknowledgement. Replaying the same
+      // sequence through the command path is idempotent.
+      const timeout = setTimeout(() => this.close(), 500);
+      this.acknowledgements.push((applied) => {
+        clearTimeout(timeout);
+        resolve(applied);
+      });
+      try {
+        port.postMessage(this.decoder.decode(packet.subarray(8)));
+      } catch {
+        this.close();
+      }
+    });
+  }
+
+  close(): void {
+    window.removeEventListener('message', this.connect);
+    this.port?.close();
+    this.port = undefined;
+    for (const finish of this.acknowledgements.splice(0)) finish(false);
+  }
+}
+
 export async function openNativePlatformViewSession(
   platform: 'windows' | 'android' | 'linux' | 'apple',
   owner: ViewOwner,
@@ -23,32 +71,47 @@ export async function openNativePlatformViewSession(
         },
       )
     : undefined;
+  const geometry =
+    platform === 'android' && typeof crypto.randomUUID === 'function'
+      ? new AndroidGeometryPort()
+      : undefined;
   const release = () => {
+    geometry?.close();
     if (events) releaseCallback(events.id);
     unlisten?.();
   };
   const control = platform + '_platform_view';
   const command = (request: Record<string, unknown>) =>
     invoke<void>(control, { request: { owner, ...request } });
-  let opened: { nativeBackdrop?: boolean; backdropScene?: boolean } | null;
+  let opened: {
+    nativeBackdrop?: boolean;
+    backdropScene?: boolean;
+    renderNodeBackdrop?: boolean;
+    geometryPort?: boolean;
+  } | null;
   try {
     opened = await invoke(control, {
-      request: { action: 'open', owner },
+      request: { action: 'open', owner, ...(geometry ? { geometryPort: geometry.token } : {}) },
       ...(events ? { events } : {}),
     });
   } catch (error) {
     release();
     throw error;
   }
+  if (!opened?.geometryPort) geometry?.close();
   return {
     nativeBackdrop: opened?.nativeBackdrop === true,
     backdropScene: opened?.backdropScene === true,
+    renderNodeBackdrop: opened?.renderNodeBackdrop === true,
     create: (instanceId, viewType, text) =>
       command({ action: 'create', instanceId, viewType, text }),
     update: (instanceId, text) => command({ action: 'update', instanceId, text }),
     remove: (instanceId) => command({ action: 'remove', instanceId }),
     focus: (instanceId) => command({ action: 'focus', instanceId }),
     hide: (through) => command({ action: 'hide', through }),
+    ...(geometry && opened?.geometryPort
+      ? { presentGeometry: (packet: Uint8Array<ArrayBuffer>) => geometry.present(packet) }
+      : {}),
     present: async (packet) => {
       if (platform !== 'android') return invoke<void>(control + '_frame', packet);
       // Cropped RGBA scene slices can be several MiB before mobile IPC encoding.

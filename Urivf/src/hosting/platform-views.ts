@@ -302,13 +302,18 @@ export interface PlatformViewPlacement {
 
 /** A range in the original immutable command stream. Prefix entries restore
  * active transform/clip/save state at the beginning of a new drawing surface. */
-export interface PlatformViewDrawRange {
+export interface PlatformViewDrawSegment {
   readonly start: number;
   readonly end: number;
   readonly prefix: readonly number[];
   readonly restoreCount: number;
   /** Portions of a browser drawing range composited above the live native view instead. */
   readonly exclude?: readonly Rect[];
+}
+
+export interface PlatformViewDrawRange extends PlatformViewDrawSegment {
+  /** Later balanced segments composited onto the same surface without clearing it. */
+  readonly continuations?: readonly PlatformViewDrawSegment[];
 }
 
 export type PlatformViewScenePart =

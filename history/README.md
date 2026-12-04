@@ -4,6 +4,10 @@
 
 이력의 PASS·PARTIAL·NO_ADOPTION·notVerified·공급 식별은 **당시 범위**이며 현재 제품의 재검증 결과가 아니다. 같은 `workN.md` 이름을 재사용한 문서도 날짜와 주제로 구분한다.
 
+## 2026-12-04 Android 플랫폼뷰
+
+[WebView와 네이티브 편집기의 단일 블러 및 스크롤 위치 동기화](26/12/04/android-platform-view-backdrop.md) · Android 에뮬레이터 확인, 갤럭시 S25 재검증 대기
+
 ## 2026-12-02 보관한 Urivf 후속 작업과 Record Box 최적화
 
 | 원문 | 작성·갱신 (KST) | 요약 | 당시 판정 |

@@ -5,6 +5,74 @@ import { PlatformViewRegistry } from '@urivf/core/hosting/platform-views';
 import { platformViewDrawCommands } from '@urivf/core/ui/platform-view-scene';
 import { NativePlatformViews } from '../dist/backends/browser/native-platform-views.js';
 
+test('geometry can pass a pending acknowledgement while raster frames remain serialized', async () => {
+  const owner = { id: 'main', generation: 1 };
+  const registry = new PlatformViewRegistry(owner);
+  const pending = new Map();
+  const sent = [];
+  const record = (bytes) => {
+    const id = bytes[0];
+    const job = Promise.withResolvers();
+    sent.push(id);
+    pending.set(id, job);
+    return job.promise;
+  };
+  const native = new NativePlatformViews(
+    {},
+    registry,
+    async () => ({
+      create() {},
+      close() {},
+      remove() {},
+      hide() {},
+      presentGeometry: (bytes) => (bytes[1] ? record(bytes) : undefined),
+      present: record,
+    }),
+    ['urivf.android.edit'],
+    () => {},
+  );
+  const ready = Promise.withResolvers();
+  const editor = registry.reserve('urivf.android.edit', '', ready.resolve);
+  editor.start();
+  await ready.promise;
+  function commit(sequence, geometry = true) {
+    const token = { owner, sequence };
+    native.commit(token, {
+      token,
+      packet: Uint8Array.of(sequence, Number(geometry)),
+      placements: [],
+      input: [],
+    });
+  }
+  const settle = async (id) => {
+    pending.get(id).resolve(true);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  commit(1);
+  commit(2);
+  commit(3);
+  commit(4);
+  assert.deepEqual(sent, [1, 2]);
+  await settle(1);
+  assert.deepEqual(sent, [1, 2, 4]);
+  commit(5, false);
+  await settle(2);
+  assert.deepEqual(sent, [1, 2, 4]);
+  await settle(4);
+  assert.deepEqual(sent, [1, 2, 4, 5]);
+  commit(6);
+  assert.deepEqual(sent, [1, 2, 4, 5]);
+  await settle(5);
+  assert.deepEqual(sent, [1, 2, 4, 5, 6]);
+  commit(7);
+  commit(8);
+  const closing = native.dispose();
+  await settle(6);
+  await settle(7);
+  await closing;
+  assert.deepEqual(sent, [1, 2, 4, 5, 6, 7]);
+});
+
 test('a live backdrop crossing the editor edge owns the whole effect and its tint', async () => {
   const owner = { id: 'main', generation: 1 };
   const registry = new PlatformViewRegistry(owner);
@@ -111,15 +179,25 @@ test('a live backdrop crossing the editor edge owns the whole effect and its tin
   await native.dispose();
 });
 
-for (const platform of ['android', 'gtk']) {
-  test(`${platform} samples the app and the live editor in paint order before applying tint`, async () => {
+for (const [platform, renderNode] of [
+  ['android', true],
+  ['android', false],
+  ['gtk', false],
+]) {
+  test(`${platform} ${renderNode ? 'display list' : 'raster'} backdrop preserves editor and tint order`, async () => {
     const owner = { id: 'main', generation: 1 };
     const registry = new PlatformViewRegistry(owner);
     const type = `urivf.${platform}.edit`;
     const native = new NativePlatformViews(
       { getBoundingClientRect: () => ({ x: 0, y: 0 }) },
       registry,
-      async () => ({ nativeBackdrop: true, backdropScene: true, create() {}, close() {} }),
+      async () => ({
+        nativeBackdrop: true,
+        backdropScene: true,
+        renderNodeBackdrop: renderNode,
+        create() {},
+        close() {},
+      }),
       [type],
       () => {},
     );
@@ -160,23 +238,62 @@ for (const platform of ['android', 'gtk']) {
         calls.push(range.start);
         return new Uint8Array(crop.width * crop.height * 4).fill(range.start === 0 ? 255 : 0);
       };
-      const header = (parts) => {
-        const { packet } = native.prepare(frame(parts), raster);
+      const header = (parts, commands) => {
+        const source = frame(parts);
+        if (commands) source.commands = commands;
+        const { packet, browserScene } = native.prepare(source, raster);
         assert.ok(packet, JSON.stringify(editor.status));
         const length = new DataView(packet.buffer).getUint32(4, true);
-        return JSON.parse(new TextDecoder().decode(packet.subarray(8, 8 + length)));
+        return {
+          ...JSON.parse(new TextDecoder().decode(packet.subarray(8, 8 + length))),
+          browserScene,
+          payloadBytes: packet.length - 8 - length,
+        };
       };
       const ordered = header([draw(0), view, effect, draw(1)]);
-      assert.deepEqual(calls, [0, 1]);
+      assert.deepEqual(calls, renderNode ? [] : [0, 1]);
       assert.deepEqual(
         ordered.layers.map(({ kind, after }) => [kind, after]),
-        [
-          ['draw', 0],
-          ['backdrop', 1],
-          ['draw', 1],
-        ],
+        renderNode
+          ? [
+              ['backdrop', 1],
+              ['fills', 1],
+            ]
+          : [
+              ['draw', 0],
+              ['backdrop', 1],
+              ['draw', 1],
+            ],
       );
       assert.ok(ordered.rasterBounds[3] > bounds.y + bounds.height);
+      if (renderNode) {
+        assert.equal(ordered.payloadBytes, 0);
+        assert.deepEqual(ordered.layers[1].fills, [{ bounds, color: 0x38ff5500 }]);
+        assert.equal(ordered.browserScene.parts.length, 1);
+        const { continuations, ...background } = ordered.browserScene.parts[0].draw;
+        assert.deepEqual(background, draw(0).draw);
+        assert.equal(continuations.length, 1);
+        assert.ok(continuations[0].exclude.length);
+        const commands = platformViewDrawCommands(
+          frame([]).commands,
+          ordered.browserScene.parts[0].draw,
+        );
+        assert.deepEqual(
+          commands.map((c) => c.op),
+          ['save', 'clear', 'restore', 'save', 'save', 'clipRect', 'rect', 'restore', 'restore'],
+        );
+        assert.ok(ordered.browserScene.parts.every((part) => !('effect' in part)));
+        const complex = header(
+          [draw(0), view, effect, draw(1)],
+          [
+            { op: 'clear', color: 0xffffffff },
+            { op: 'image', resource: { id: 1, generation: 1 }, rect: bounds },
+          ],
+        );
+        assert.deepEqual(calls, [1]);
+        assert.ok(complex.payloadBytes > 0);
+        assert.equal(complex.renderNode, true);
+      }
       assert.equal(header([draw(0), effect, view, draw(1)]).rasterBounds, undefined);
       assert.equal(header([draw(0), view, draw(1)]).layers, undefined);
     } finally {

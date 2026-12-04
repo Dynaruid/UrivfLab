@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import type {
   PlatformViewDrawRange,
+  PlatformViewDrawSegment,
   PlatformViewPlacement,
   PlatformViewScenePart,
   RecordedPlatformView,
 } from '../hosting/platform-views.ts';
+import { maxPlatformViewForegrounds } from '../hosting/platform-views.ts';
 import { bounds, captureTransform, identity, intersect, multiply, translate } from './geometry.ts';
 import type { TransformMatrix } from './geometry.ts';
 import type { PaintCommand, PaintFrame, Rect, ResourceId } from './types.ts';
@@ -325,6 +327,7 @@ function touchesPlatformViews(
 }
 
 const clearTransparent = Object.freeze({ op: 'clear', color: 0 } as const);
+const save = Object.freeze({ op: 'save' } as const);
 const restore = Object.freeze({ op: 'restore' } as const);
 
 /** The worker receives only indices alongside the existing frame wire. Check
@@ -333,6 +336,31 @@ export function platformViewDrawCommands(
   commands: readonly PaintCommand[],
   range: PlatformViewDrawRange,
 ): readonly PaintCommand[] {
+  const values: PaintCommand[] = range.start === 0 ? [] : [clearTransparent];
+  if (!range.continuations?.length) {
+    appendDrawSegment(commands, range, values);
+    return values;
+  }
+  if (range.start !== 0 || range.continuations.length > maxPlatformViewForegrounds)
+    throw new Error('Invalid platform view drawing segments');
+  let end = 0;
+  for (const segment of [range, ...range.continuations]) {
+    if (segment.start < end || (segment !== range && segment.start === 0))
+      throw new Error('Overlapping platform view drawing segments');
+    // Each prefix restores its own transform and clip from the original canvas.
+    values.push(save);
+    appendDrawSegment(commands, segment, values);
+    values.push(restore);
+    end = segment.end;
+  }
+  return values;
+}
+
+function appendDrawSegment(
+  commands: readonly PaintCommand[],
+  range: PlatformViewDrawSegment,
+  values: PaintCommand[],
+): void {
   const { start, end, prefix, restoreCount } = range;
   if (
     !(
@@ -349,7 +377,6 @@ export function platformViewDrawCommands(
   )
     throw new Error('Invalid platform view drawing range');
 
-  const values: PaintCommand[] = start === 0 ? [] : [clearTransparent];
   if (range.exclude?.length) {
     values.push({ op: 'save' });
     for (const rect of range.exclude)
@@ -393,7 +420,6 @@ export function platformViewDrawCommands(
   if (depth !== restoreCount) throw new Error('Unbalanced platform view drawing range');
   for (let index = 0; index < restoreCount; index++) values.push(restore);
   if (range.exclude?.length) values.push(restore);
-  return values;
 }
 
 /** Produce the initial shape-only native foreground in the existing Web wire.
@@ -418,8 +444,29 @@ export function encodePlatformViewForegrounds(
   ranges: readonly { readonly range: PlatformViewDrawRange; readonly clips?: readonly Rect[] }[],
   picture: (resource: ResourceId) => readonly PaintCommand[] | undefined,
 ): Uint8Array {
+  const expanded = captureBorrowedFrame(
+    frame.token,
+    platformViewForegroundCommands(frame, ranges, picture),
+  );
+  try {
+    return encodeFrame(
+      expanded,
+      () => {
+        throw new Error('The native shape foreground does not accept external drawing resources');
+      },
+      { format: 'web' },
+    );
+  } finally {
+    disposeFrame(expanded);
+  }
+}
+
+export function platformViewForegroundCommands(
+  frame: PaintFrame,
+  ranges: readonly { readonly range: PlatformViewDrawRange; readonly clips?: readonly Rect[] }[],
+  picture: (resource: ResourceId) => readonly PaintCommand[] | undefined,
+): readonly PaintCommand[] {
   const values: PaintCommand[] = [];
-  const save = { op: 'save' } as const;
   type ClipState = { x: number; y: number; clip?: Rect };
   const append = (commands: readonly PaintCommand[], depth: number, initial: ClipState): void => {
     if (depth > paintFrameLimits.layers) throw new Error('Platform view picture nesting exceeded');
@@ -481,16 +528,5 @@ export function encodePlatformViewForegrounds(
         values.push(restore);
       }
   }
-  const expanded = captureBorrowedFrame(frame.token, values);
-  try {
-    return encodeFrame(
-      expanded,
-      () => {
-        throw new Error('The native shape foreground does not accept external drawing resources');
-      },
-      { format: 'web' },
-    );
-  } finally {
-    disposeFrame(expanded);
-  }
+  return values;
 }
