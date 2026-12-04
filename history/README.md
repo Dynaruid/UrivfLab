@@ -4,6 +4,18 @@
 
 이력의 PASS·PARTIAL·NO_ADOPTION·notVerified·공급 식별은 **당시 범위**이며 현재 제품의 재검증 결과가 아니다. 같은 `workN.md` 이름을 재사용한 문서도 날짜와 주제로 구분한다.
 
+## 2026-12-05 보관한 WebView·SDK·텍스트 선택 작업
+
+12월 2~4일에 작성한 작업 문서 다섯 개를 작성일 폴더에 보관했다. 원문은 Git 리비전 `2fac5c38`에서 조회할 수 있다.
+
+| 원문 | 작성·갱신 (KST) | 요약 | 당시 판정 |
+| --- | --- | --- | --- |
+| `work.md` | 12-02 작성 / 12-03 갱신 | [WebView·CanvasKit 제품 경로 정리](26/12/02/work-summary.md) | 구형 C++ 정리 완료, 제품 실행은 타깃별 검증 기록 참조 |
+| `work2.md` | 12-03 작성 | [Rust·TypeScript 공통 바인딩](26/12/03/work2-summary.md) | 완료, 설치 SDK로 Web·Windows의 앱 명령과 클립보드 정책 확인 |
+| `work3.md` | 12-03 작성 | [앱 플랫폼 폴더와 SDK 호스트](26/12/03/work3-summary.md) | 부분 완료, macOS·iPhone 실행 확인과 Android 빌드 오류의 후속 수정 기록 |
+| `work4.md` | 12-04 작성 / 12-05 갱신 | [텍스트 선택 기본값과 HTML 선택](26/12/04/work4-summary.md) | CanvasKit 선택을 기본값으로 채택, HTML 선택과 호스트별 검증 기록 |
+| `work5.md` | 12-04 작성 / 12-05 갱신 | [Android·iPhone·Mac 텍스트 선택 메뉴](26/12/04/work5-summary.md) | Android 에뮬레이터·macOS·iPhone 확인, iOS 15 실화면 미검증 |
+
 ## 2026-12-04 Android 플랫폼뷰
 
 [WebView와 네이티브 편집기의 단일 블러 및 스크롤 위치 동기화](26/12/04/android-platform-view-backdrop.md) · Android 에뮬레이터 확인, 갤럭시 S25 재검증 대기
