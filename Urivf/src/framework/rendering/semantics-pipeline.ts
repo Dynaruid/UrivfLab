@@ -1506,6 +1506,11 @@ export class RenderSemanticsPipeline {
         }
         for (const target of targets) assemble(target);
       }
+      // Updating a descendant's bounds can invalidate its scroll ancestor's
+      // child list. The descendant can already have clean geometry by the
+      // time it is assembled, so also finish the ancestor selected above.
+      for (const target of ensure)
+        if (!target.built) assemble(target);
       // Geometry is current even when membership and configuration can be reused.
       for (const target of moved)
         if (!offsetOnly || !target.hasRetainedGeometryAssembly()) assemble(target);

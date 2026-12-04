@@ -133,6 +133,26 @@ export function createBrowserPlatformMessages(
       if (!signal.aborted) selectionContextMenu.setEnabled(call.method === 'enableContextMenu');
       return null;
     });
+  const processText = selectionContextMenu?.textSelectionUi?.processText;
+  if (processText)
+    port.registerMethod('flutter/processtext', new StandardMethodCodec(), async (call) => {
+      if (call.method === 'ProcessText.queryTextActions')
+        return new Map((await processText.queryTextActions()).map(({ id, label }) => [id, label]));
+      if (call.method !== 'ProcessText.processTextAction') throw new MissingPluginException();
+      const args = call.arguments;
+      if (
+        !Array.isArray(args) ||
+        args.length !== 3 ||
+        typeof args[0] !== 'string' ||
+        typeof args[1] !== 'string' ||
+        typeof args[2] !== 'boolean'
+      )
+        throw new PlatformException({
+          code: 'invalid-arguments',
+          message: 'Expected a processor ID, text and read-only state',
+        });
+      return processText.processTextAction(args[0], args[1], args[2]);
+    });
   const owner = 'urivf-history-' + Math.random().toString(36).slice(2);
   let singleEntry = false;
   port.own(clipboard);

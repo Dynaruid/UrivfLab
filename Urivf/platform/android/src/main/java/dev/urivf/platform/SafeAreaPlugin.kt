@@ -3,7 +3,9 @@ package dev.urivf.platform
 
 import android.app.Activity
 import android.webkit.WebView
+import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AppCompatActivity
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
@@ -16,7 +18,10 @@ import org.json.JSONArray
 class SafeAreaPlugin(private val activity: Activity) : Plugin(activity) {
     private val safeArea = SafeAreaObserver(activity)
     private val backDispatcher = DefaultBackDispatcher(activity)
-    private val selection = TextSelectionController(activity)
+    private val processors = ProcessTextController(activity)
+    private val selection = TextSelectionController(activity, processors) { invoke, intent ->
+        startActivityForResult(invoke, intent, "processedText")
+    }
     private val chrome = SystemChromeController(activity)
     private val fileNames = DeviceFileNameResolver(activity)
 
@@ -28,6 +33,9 @@ class SafeAreaPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun textSelection(invoke: Invoke) = selection.apply(invoke)
+
+    @ActivityCallback
+    fun processedText(invoke: Invoke, result: ActivityResult) = processors.result(invoke, result)
 
     @Command
     fun watchSafeArea(invoke: Invoke) = safeArea.watch(invoke)

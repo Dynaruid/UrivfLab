@@ -48,7 +48,7 @@ import { TextSelection } from '../../services/text-editing.ts';
 import { Clipboard, ClipboardData } from '../../services/clipboard.ts';
 import { SystemChannels, SystemChannelSet } from '../../services/system-channels.ts';
 import { DefaultProcessTextService } from '../../services/process-text.ts';
-import type { ProcessTextService, ProcessTextAction } from '../../services/process-text.ts';
+import type { ProcessTextService } from '../../services/process-text.ts';
 import { BrowserContextMenu } from '../../services/browser-context-menu.ts';
 import { TextSelectionControls } from './text-selection.ts';
 import { SelectionOverlay, observeSelectionFrames } from './selection-overlay.ts';
@@ -331,7 +331,6 @@ export class SelectableRegionState
   private readonly status = new SelectableRegionSelectionStatusNotifier();
   private readonly statusKey = new GlobalKey('selectionStatusScopeKey');
   private processService!: ProcessTextService;
-  private readonly processActions: ProcessTextAction[] = [];
   private actions!: ReadonlyMap<IntentType, ActionHandle>;
   private gestures!: GestureRecognizerFactories;
   private shiftPressed = false;
@@ -353,7 +352,6 @@ export class SelectableRegionState
   private adjustingEnd: boolean | null = null;
   private horizontalBaseline: number | null = null;
   private retired = false;
-  private generation = 0;
   textEditingValue = new TextEditingValue({ text: '_' });
   private get focusNode(): FocusNode {
     return (
@@ -411,18 +409,7 @@ export class SelectableRegionState
       });
     this.actions = this.makeActions();
     this.gestures = this.makeGestures();
-    this.processService =
-      this.widget.processTextService ??
-      new DefaultProcessTextService(this.context.services.binaryMessenger);
-    const generation = this.generation;
-    this.observe(
-      this.processService.queryTextActions().then((actions) => {
-        if (!this.retired && generation === this.generation) {
-          this.processActions.length = 0;
-          this.processActions.push(...actions);
-        }
-      }),
-    );
+    this.processService = new DefaultProcessTextService(this.context.services.binaryMessenger);
   }
   override didChangeDependencies(): void {
     super.didChangeDependencies();
@@ -1203,29 +1190,15 @@ export class SelectableRegionState
             this.hideToolbar();
           }
         },
-        onShare: () => {
-          this.observe(this.share());
-          afterCopyOrShare();
-        },
+        onShare: this.context.services.nativeSelectionContextMenu?.textSelectionUi?.textActions
+          ?.share
+          ? null
+          : () => {
+              this.observe(this.share());
+              afterCopyOrShare();
+            },
       }),
       content = this.selectable?.getSelectedContent();
-    if (content != null)
-      for (const action of this.processActions)
-        items.push(
-          new ContextMenuButtonItem({
-            label: action.label,
-            onPressed: () => {
-              if (content.plainText.length !== 0)
-                this.observe(
-                  this.processService
-                    .processTextAction(action.id, content.plainText, true)
-                    .then(() => {
-                      if (!this.retired) this.hideToolbar();
-                    }),
-                );
-            },
-          }),
-        );
     const text = content?.plainText ?? '';
     return items.concat(
       this.textActions.items(
@@ -1239,6 +1212,8 @@ export class SelectableRegionState
         () => this.contextMenuAnchors.globalPrimaryAnchor(this.context),
         () => this.hideToolbar(false),
         () => this.overlay?.markNeedsBuild(),
+        undefined,
+        this.widget.processTextService ?? this.processService,
       ),
     );
   }
@@ -1321,7 +1296,6 @@ export class SelectableRegionState
   override dispose(): void {
     if (this.retired) return;
     this.retired = true;
-    this.generation++;
     this.scheduledStart = this.scheduledEnd = false;
     const errors: unknown[] = [];
     for (const close of [

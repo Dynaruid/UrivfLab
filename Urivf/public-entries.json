@@ -172,6 +172,7 @@
     "services/binary-messenger.ts",
     "hosting/platform-messages.ts",
     "services/platform-channel.ts",
+    "services/process-text.ts",
     "services/channel-binding.ts",
     "services/event-stream.ts",
     "services/system-channels.ts",

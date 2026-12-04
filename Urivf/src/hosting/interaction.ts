@@ -236,6 +236,7 @@ export interface NativeTextSelectionUi extends Disposable {
   readonly systemMenu?: boolean;
   /** Use the system menu for the standard button-item toolbar on this host. */
   readonly prefersSystemMenu?: boolean;
+  readonly processText?: import('../services/process-text.ts').ProcessTextService;
   readonly textActions?: {
     readonly share: boolean;
     hasDefinition(text: string): Promise<boolean>;

@@ -67,6 +67,71 @@ test('a host without a system menu keeps the supplied framework toolbar', () => 
   );
 });
 
+test(
+  'Android processors use component IDs and only replace a still-current editable range',
+  { timeout: 1_200_000 },
+  async () => {
+    let finish,
+      queries = 0,
+      revision = 1;
+    const edits = [],
+      calls = [];
+    const processText = {
+      async queryTextActions() {
+        queries++;
+        return [
+          { id: 'app/A', label: 'Translate' },
+          { id: 'other/B', label: 'Translate' },
+        ];
+      },
+      processTextAction(...args) {
+        calls.push(args);
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      },
+    };
+    const owner = new SelectionTextActions();
+    const context = {
+      services: { nativeSelectionContextMenu: { textSelectionUi: { processText } } },
+    };
+    const buttons = (text, readOnly) => {
+      const initial = revision;
+      return owner.items(
+        context,
+        text,
+        () => initial === revision,
+        () => ({}),
+        () => owner.clear(),
+        () => {},
+        readOnly ? undefined : (value) => edits.push(value),
+      );
+    };
+    assert.deepEqual(buttons('', false), []);
+    assert.equal(queries, 0);
+    for (const [readOnly, stale, result] of [
+      [false, true, 'old'],
+      [true, false, 'ignored'],
+      [false, false, null],
+      [false, false, ''],
+    ]) {
+      assert.deepEqual(buttons('한👋', readOnly), []);
+      await Promise.resolve();
+      const actions = buttons('한👋', readOnly);
+      assert.deepEqual(
+        actions.map((item) => item.label),
+        ['Translate', 'Translate'],
+      );
+      actions[1].onPressed();
+      assert.deepEqual(calls.at(-1), ['other/B', '한👋', readOnly]);
+      if (stale) revision++;
+      finish(result);
+      await Promise.resolve();
+    }
+    assert.deepEqual(edits, ['']);
+  },
+);
+
 test('default menus follow the host preference and explicit system menus use any supported host', () => {
   const anchors = {};
   const host = { systemMenu: true, prefersSystemMenu: true };

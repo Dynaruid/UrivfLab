@@ -1,6 +1,28 @@
 # 네이티브 앱의 텍스트 선택 메뉴 조회와 구성
 
-**상태** 2026-12-05. 이 문서의 설계 기준은 Urivf `5d9eb59`와 Flutter `71e4717a`다. Apple 앱용 시스템 메뉴 빌더와 iPhone의 선택 텍스트 서비스·공유를 구현했다. Android는 아래 구현 계획을 따른다.
+**상태** 2026-12-05. 이 문서의 설계 기준은 Urivf `5d9eb59`와 Flutter `71e4717a`다. Android와 iPhone 네이티브 앱은 기본 빌더에서 Urivf가 선택을 처리하고 OS가 메뉴를 표시한다. Mac은 앱에서 시스템 메뉴 빌더를 지정할 수 있다.
+
+## Android에서 사용하기
+
+Material·Cupertino 입력란과 읽기 전용 선택 위젯에서 텍스트를 길게 누르면 Android의 플로팅 메뉴가 열린다. 짧은 메뉴에 모두 표시되지 않는 작업은 더보기에서 찾을 수 있다. 복사·잘라내기·붙여넣기·전체 선택은 현재 Urivf 위젯의 편집 상태를 따른다. [Android 메뉴 구현](Urivf/platform/android/src/main/java/dev/urivf/platform/TextSelectionController.kt)
+
+- **공유**를 누르면 선택한 원문을 담은 Android 공유 시트가 열린다.
+- **번역·읽어주기 등**은 기기에 설치된 앱이 `ACTION_PROCESS_TEXT` 처리기로 등록한 이름으로 표시된다. 편집 필드가 처리 결과를 받으면 기존 필드와 선택 범위가 유효한 경우에만 치환한다. 읽기 전용 본문에서는 원문을 전달하고 결과를 적용하지 않는다. [처리 앱 조회와 실행](Urivf/platform/android/src/main/java/dev/urivf/platform/ProcessTextController.kt)
+- 기본 메뉴는 Android 9(API 28) 이상에서 선택 문자열을 시스템 `TextClassifier`에 전달한다. 전화번호·주소 등으로 인식한 경우 분류기가 돌려준 작업을 추가한다. 표시되는 작업은 기기, 언어, 선택 내용에 따라 달라진다. 비밀번호와 빈 선택은 처리 앱이나 분류기에 보내지 않는다. [Android 텍스트 분류](https://developer.android.com/reference/android/view/textclassifier/TextClassification#getActions())
+- 맞춤 빌더는 `state.contextMenuButtonItems`에서 처리 앱을 포함한 버튼을 필터링하거나 재정렬할 수 있다. `contextMenuBuilder: null`은 메뉴를 끈다. [선택 작업 구성](Urivf/src/framework/widgets/selection-text-actions.ts)
+
+### Android 검증 기록
+
+Android 13(API 33) x86_64 에뮬레이터에 패키징한 Demo를 설치하고 `Text selection` 화면에서 확인했다.
+
+| 선택 대상 | 실행 결과 |
+| --- | --- |
+| Cupertino 필드의 `안녕하세요 Urivf 👋` | Urivf 손잡이로 이모지까지 선택하고 Android 더보기의 **Translate**를 눌렀다. Google 앱이 선택 문구의 영어 번역을 표시했다. 같은 범위를 테스트용 텍스트 처리기에 보내자 선택한 부분만 `REPLACED`로 바뀌고 뒤의 히브리어가 유지됐다. |
+| Material 필드의 전화번호 | 분류기가 **Call**, **Add**, **Message**를 제안했다. **Add**가 Android 연락처 선택 화면을 열었다. 이 화면에서 돌아와 키보드가 닫히면서 스크롤 영역의 접근성 노드 갱신이 누락되던 오류도 수정하고 같은 전환을 다시 확인했다. |
+| 읽기 전용 필드의 `Urivf` | Android 접근성 앱의 **Read aloud**가 선택한 단어를 열었고, 공유 시트에도 같은 단어가 표시됐다. 테스트 처리기는 읽기 전용 플래그를 받았고 반환값이 본문을 바꾸지 않았다. |
+| 여러 문단과 비밀번호 | `SelectionArea`에서 전체 선택 후 공유 시트에 여러 문단이 전달됐다. 비밀번호 필드에서는 붙여넣기·전체 선택만 표시됐다. |
+
+자동 테스트에서는 선택 변경 후 도착한 처리 결과, 읽기 전용 응답, 취소와 빈 문자열 치환을 구분했다. 시스템 메뉴를 열 수 없는 경우의 CanvasKit 대체 경로도 확인했다. 제조사별 추가 메뉴는 기기에서 제공하는 텍스트 처리기와 분류 결과에 따라 달라진다.
 
 ## iPhone과 Mac에서 사용하기
 
@@ -34,7 +56,7 @@ iPhone 12의 `Read-only field`에서 `Urivf`를 길게 눌러 화면을 비교�
 
 iOS 앱 바이너리의 최소 버전은 15.0이다. 시스템 메뉴를 지원하지 않는 호스트의 CanvasKit 대체 경로는 자동 테스트로 확인했다. iOS 15 런타임에서 화면을 직접 확인하지는 못했다.
 
-## 가능한 범위
+## 설계 당시 검토한 범위
 
 **Android에서는 설치된 텍스트 처리 앱을 조회해 지금 쓰는 CanvasKit 메뉴에 넣을 수 있다. iOS에서는 UIKit이 실제 편집 메뉴를 구성하는 순간에 제안 항목을 받아 그 메뉴 안에서 조합할 수 있다.** 앱이 선택한 한글을 번역한다는 같은 기능도 Android에서는 설치된 처리 앱이 버튼으로 나타날 수 있고, iOS에서는 현재 입력 뷰와 OS가 제공하는 메뉴에 따라 달라진다. [Android 텍스트 처리 인텐트](https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT) · [Apple 편집 메뉴 델리게이트](https://developer.apple.com/documentation/uikit/uieditmenuinteractiondelegate/editmenuinteraction%28_%3Amenufor%3Asuggestedactions%3A%29)
 
@@ -62,7 +84,7 @@ Flutter 앱에서 **iOS 시스템 메뉴를 직접 구성**하는 진입점은 `
 3. **위젯별로 채울 곳이 다르다.** `SelectableRegionState`에는 조회 결과를 읽기 전용 버튼으로 붙이는 코드가 있지만, 비동기 조회 완료 시 열린 툴바를 갱신하지 않는다. `EditableTextState`는 처리 앱을 조회하지 않고 사전·웹 검색·공유·Live Text 콜백도 `null`이다. Material `SelectableText`는 읽기 전용 `EditableText`를 쓰고 Core `SelectableText`는 복사·전체 선택을 직접 구성한다. 영역의 Android 공유 버튼은 `Share.invoke`를 호출하지만 현재 SDK에 대응 핸들러가 없다. [EditableText](Urivf/src/framework/widgets/editable-text.ts) · [SelectableRegion](Urivf/src/framework/widgets/selectable-region-state.ts) · [Material SelectableText](packages/material/src/selectable-text.ts) · [Core SelectableText](Urivf/src/framework/widgets/selectable-text.ts) · [호스트 명령 처리](Urivf/sdk/src/runtime/os-services.ts)
 4. **iOS의 편집기 소유권.** 일반 입력란의 입력·IME는 WKWebView의 DOM 편집기가 맡는다. 플랫폼 뷰에서 쓰는 UIKit 편집기는 별개다. 현재 Tauri 어댑터는 Android에서만 네이티브 선택 UI를 연결하고, iOS 앱 템플릿의 최소 버전은 15.0이다. Flutter 엔진처럼 앱이 활성 네이티브 텍스트 입력 뷰를 소유한다고 가정하면 안 된다. [DOM 편집기](Urivf/sdk/src/backends/browser/interaction.ts) · [Tauri 연결](Urivf/sdk/src/backends/tauri.ts) · [iOS 플랫폼 뷰](Urivf/platform/ios/platform_views.rs) · [Xcode 템플릿](Urivf/sdk/tooling/cli/templates/platforms/ios/App.xcodeproj/project.pbxproj)
 
-## 구현 순서
+## 최초 구현 계획
 
 ### 1. Android 처리 앱을 기본 메뉴와 맞춤 빌더에 제공
 

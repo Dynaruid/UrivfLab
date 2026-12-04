@@ -1912,9 +1912,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       onShare: null,
       onLiveTextInput: null,
     });
-    if (!this.context.services.nativeSelectionContextMenu?.textSelectionUi?.textActions)
-      return items;
-    const text = this.boundConfiguration.obscureText ? '' : this.selectedText;
+    const text = this.contextMenuSelectedText ?? '';
     return items.concat(
       this.textActions.items(
         this.context,
@@ -1925,10 +1923,25 @@ export class EditableTextState extends State<EditableText> implements TextSelect
           controller.revision === revision &&
           !!this.focus?.hasPrimaryFocus &&
           this.selectionMenuAllowed &&
+          isCurrentRoute(this.context) &&
+          !this.widget.controller.isComposing &&
+          !this.binding?.isComposing &&
           !this.desiredConfiguration().obscureText,
         () => this.contextMenuAnchors.globalPrimaryAnchor(this.context),
         () => this.hideToolbar(false),
         () => this.selectionOverlay?.markNeedsBuild(),
+        this.boundConfiguration.readOnly
+          ? undefined
+          : (replacement) => {
+              if (!this.canFinishClipboardEdit(identity, revision)) return;
+              const value = this.textEditingValue,
+                range = value.selection;
+              const collapsed = value.copyWith({ selection: SourceSelection.collapsed(range.end) });
+              this.userUpdateTextEditingValue(
+                collapsed.replaced(range, replacement),
+                SelectionChangedCause.toolbar,
+              );
+            },
       ),
     );
   }

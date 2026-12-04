@@ -183,6 +183,7 @@
     "./services/binary-messenger": "./dist/services/binary-messenger.js",
     "./hosting/platform-messages": "./dist/hosting/platform-messages.js",
     "./services/platform-channel": "./dist/services/platform-channel.js",
+    "./services/process-text": "./dist/services/process-text.js",
     "./services/channel-binding": "./dist/services/channel-binding.js",
     "./services/event-stream": "./dist/services/event-stream.js",
     "./services/system-channels": "./dist/services/system-channels.js",
