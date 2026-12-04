@@ -1,0 +1,37 @@
+name: urivf-web-tunnel
+
+services:
+  web:
+    image: nginx:1.30-alpine
+    ports:
+      - "127.0.0.1:${URIVF_PREVIEW_PORT:-5090}:80"
+    volumes:
+      - type: bind
+        source: ${URIVF_PREVIEW_WEBROOT:-../../sample/urivf-testbed-app-2/.urivf/web}
+        target: /usr/share/nginx/html
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./nginx.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1/build.json"]
+      interval: 5s
+      timeout: 3s
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://web:80"]
+    depends_on:
+      web:
+        condition: service_healthy
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${URIVF_PREVIEW_SUBNET:-172.16.245.0/28}

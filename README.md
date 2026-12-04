@@ -41,6 +41,8 @@ Run `npm run deploy` to choose a platform (Web, Windows, Linux, macOS, Android, 
 
 Both modes consume the same Urivf ESM packages. When bundling the app, Debug keeps framework diagnostics and Release tree-shakes debug-only branches and unused exports. Apps can use `kDebugMode` to apply the same optimization to their own code. [Build modes](Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
 
+To open a Web Release build on another device over HTTPS, use the Cloudflare Quick Tunnel tool. [Urivf Web Quick Tunnel](tools/urivf-cloudflared/README.md)
+
 ### Run Demo on Android
 
 Install the Android prerequisites. Use `--architecture x64` for an x86_64 emulator and `arm64` for an ARM64 phone. Pass the ADB serial to `run`. [Demo Android setup](sample/urivf-demo-app/README.md#run-on-android)

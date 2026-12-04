@@ -41,6 +41,8 @@ npm run run "--" --target windows
 
 두 모드는 같은 Urivf ESM 패키지를 사용합니다. 앱을 번들링할 때 Debug는 프레임워크 진단을 유지하고, Release는 디버그 전용 분기와 사용하지 않는 export를 트리 셰이킹합니다. 앱 코드에서도 `kDebugMode`로 같은 최적화를 적용할 수 있습니다. [빌드 모드 사용법](Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
 
+다른 기기에서 웹 Release 빌드를 HTTPS로 열려면 Cloudflare Quick Tunnel 도구를 사용합니다. [Urivf 웹 Quick Tunnel](tools/urivf-cloudflared/README.md)
+
 ### Android에서 Demo 실행
 
 Android 도구를 준비한 뒤 x86_64 에뮬레이터에는 `--architecture x64`, ARM64 휴대폰에는 `arm64`를 사용합니다. `run`에 ADB 시리얼을 전달합니다. [Demo Android 준비 및 연결](sample/urivf-demo-app/README.ko.md#android에서-실행)
