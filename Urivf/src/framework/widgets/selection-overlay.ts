@@ -133,6 +133,7 @@ export class SelectionOverlay {
   private readonly contextMenu: ContextMenuController;
   private readonly spellCheckMenu: ContextMenuController;
   private magnifierRequested = false;
+  private nativeMagnifier: (Disposable & { update(point: Offset): void }) | null = null;
   private readonly magnifierInfo = new ValueNotifier(MagnifierInfo.empty, (a, b) => a.equals(b));
   private readonly magnifier = new MagnifierController();
   constructor(private readonly options: SelectionOverlayOptions) {
@@ -169,10 +170,10 @@ export class SelectionOverlay {
     return this.contextMenu.isShown || this.spellCheckMenu.isShown;
   }
   get magnifierIsVisible(): boolean {
-    return this.magnifier.shown;
+    return this.nativeMagnifier !== null || this.magnifier.shown;
   }
   get magnifierExists(): boolean {
-    return this.magnifier.overlayEntry !== null;
+    return this.nativeMagnifier !== null || this.magnifier.overlayEntry !== null;
   }
   showMagnifier(initial: MagnifierInfo): void {
     this.ensureAlive();
@@ -183,6 +184,15 @@ export class SelectionOverlay {
       return;
     this.magnifierRequested = true;
     if (this.toolbarIsVisible) this.hideToolbar();
+    if (this.magnifierConfiguration.preferNative) {
+      this.nativeMagnifier =
+        this.context.services.nativeSelectionContextMenu?.textSelectionUi?.createMagnifier?.() ??
+        null;
+      if (this.nativeMagnifier) {
+        this.updateMagnifier(initial);
+        return;
+      }
+    }
     this.magnifierInfo.value = initial;
     const built = this.magnifierConfiguration.magnifierBuilder(
       this.context,
@@ -202,11 +212,22 @@ export class SelectionOverlay {
   }
   hideMagnifier({ animate = false }: { readonly animate?: boolean } = {}): void {
     this.magnifierRequested = false;
+    this.nativeMagnifier?.dispose();
+    this.nativeMagnifier = null;
     if (animate) this.observe(this.magnifier.hide());
     else this.magnifier.removeFromOverlay();
   }
   updateMagnifier(info: MagnifierInfo): void {
-    if (!this.retired && this.magnifier.overlayEntry !== null) this.magnifierInfo.value = info;
+    if (this.retired) return;
+    if (this.nativeMagnifier) {
+      const line = info.currentLineBoundaries;
+      this.nativeMagnifier.update(
+        new Offset(
+          Math.max(line.left, Math.min(line.right, info.globalGesturePosition.dx)),
+          Math.max(line.top, Math.min(line.bottom, info.caretRect.center.dy)),
+        ),
+      );
+    } else if (this.magnifier.overlayEntry !== null) this.magnifierInfo.value = info;
   }
   get startHandleType(): TextSelectionHandleType {
     return this.startType;
@@ -454,7 +475,7 @@ export class SelectionOverlay {
     for (const close of [
       () => this.hideHandles(),
       () => this.hideToolbar(),
-      () => this.magnifier.removeFromOverlay(),
+      () => this.hideMagnifier(),
       () => this.magnifierInfo.dispose(),
     ])
       try {

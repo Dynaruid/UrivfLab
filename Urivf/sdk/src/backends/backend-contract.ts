@@ -2,6 +2,8 @@
 import { PlatformException } from '@urivf/core/services/message-codec';
 import type { BrowserOperatingSystem } from '@urivf/core/foundation/platform';
 import type { WebSafeAreaSource } from './browser/environment.ts';
+import type { NativeTextSelectionUi } from '@urivf/core/hosting/interaction';
+import type { Offset } from '@urivf/core/ui/geometry';
 import type { ClipboardBinding } from './browser/clipboard.ts';
 import type { HapticRequest } from './browser/haptics.ts';
 import type { DeviceServices } from '../devices.ts';
@@ -49,6 +51,10 @@ export interface BackendConnection {
   invoke(command: string, input?: unknown): Promise<unknown>;
   clipboard(view: Window): ClipboardBinding;
   haptics?(view: Window): ((request: HapticRequest) => Promise<void> | void) | undefined;
+  textSelectionUi?(
+    view: Window,
+    toPhysical: (point: Offset) => Offset,
+  ): NativeTextSelectionUi | undefined;
   androidBack?(view: Window): AndroidBackSource | undefined;
   systemChrome?(view: Window): SystemChromeHost | undefined;
   readonly preferredLocales?: {

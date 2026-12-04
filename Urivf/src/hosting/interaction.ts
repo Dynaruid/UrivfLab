@@ -174,7 +174,20 @@ export interface NativeSelectionContextMenuRegistration {
   readonly registerOverride: RegisterSelectionViewFactory | null;
   readonly selectWord: (localOffset: { readonly x: number; readonly y: number }) => string | null;
 }
+export interface NativeSelectionMenuItem {
+  readonly label: string;
+  readonly onPressed: (() => void) | null;
+}
+export interface NativeSelectionMenu extends Disposable {
+  update(above: Offset, below: Offset, items: readonly NativeSelectionMenuItem[]): void;
+}
+export interface NativeTextSelectionUi extends Disposable {
+  createMenu(onDismiss: () => void): NativeSelectionMenu;
+  createMagnifier?(): Disposable & { update(point: Offset): void };
+}
+
 export interface NativeSelectionContextMenuHost extends Disposable {
+  readonly textSelectionUi?: NativeTextSelectionUi | undefined;
   /** Whether a bound DOM selection region can show the browser's menu. */
   readonly nativeMenuEnabled?: boolean;
   observeMenuPolicy?(listener: () => void): Disposable;

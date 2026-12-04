@@ -7,7 +7,14 @@ import { Element, InheritedWidget, State, StatefulWidget } from './framework.ts'
 import type { BuildContext, Widget } from './framework.ts';
 import { Overlay, OverlayEntry } from './overlay.ts';
 import { InheritedTheme } from './inherited-theme.ts';
-import { Builder, ColoredBox } from './basic.ts';
+import { Builder, ColoredBox, SizedBox } from './basic.ts';
+import type {
+  NativeSelectionMenu,
+  NativeSelectionMenuItem,
+  NativeTextSelectionUi,
+} from '../../hosting/interaction.ts';
+import { RenderBox } from '../rendering/object.ts';
+import type { TextSelectionToolbarAnchors } from './text-selection-toolbar-anchors.ts';
 import { Directionality, Localizations } from './app-data.ts';
 import { ExcludeFocus } from './focus-scope.ts';
 import type { FocusNode, KeyEventResult } from './focus.ts';
@@ -192,6 +199,41 @@ export class ContextMenuController {
     this.activeItem = next;
     next.highlight(true);
     return 'handled';
+  }
+}
+
+/** Present standard selection actions through the current View's platform toolbar. */
+export class NativeTextSelectionToolbar extends StatefulWidget {
+  constructor(
+    readonly host: NativeTextSelectionUi,
+    readonly anchors: TextSelectionToolbarAnchors,
+    readonly items: readonly NativeSelectionMenuItem[],
+  ) {
+    super();
+  }
+  createState(): State<NativeTextSelectionToolbar> {
+    return new NativeTextSelectionToolbarState();
+  }
+}
+class NativeTextSelectionToolbarState extends State<NativeTextSelectionToolbar> {
+  private menu: NativeSelectionMenu | null = null;
+  build(context: BuildContext): Widget {
+    const controller = context.maybeDependOn(ContextMenuScope)?.controller;
+    this.menu ??= this.widget.host.createMenu(() => controller?.remove());
+    const root = Overlay.maybeOf(context, { rootOverlay: true })?.context.findRenderObject();
+    const { primaryAnchor, secondaryAnchor } = this.widget.anchors;
+    const global = (point: typeof primaryAnchor) =>
+      root instanceof RenderBox && root.hasSize ? root.localToGlobal(point) : point;
+    this.menu.update(
+      global(primaryAnchor),
+      global(secondaryAnchor ?? primaryAnchor),
+      this.widget.items,
+    );
+    return SizedBox.shrink();
+  }
+  override dispose(): void {
+    this.menu?.dispose();
+    super.dispose();
   }
 }
 

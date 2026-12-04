@@ -172,6 +172,24 @@ export function createWebServices(
       owner,
       cursor,
       canvasViewport !== undefined,
+      options?.backend?.textSelectionUi?.(window, (point) => {
+        const element = readViewport();
+        const rect = element.getBoundingClientRect();
+        const visual = window.visualViewport;
+        const scale = window.devicePixelRatio * (visual?.scale ?? 1);
+        return {
+          x:
+            (rect.left +
+              (point.x * rect.width) / (element.clientWidth || 1) -
+              (visual?.offsetLeft ?? 0)) *
+            scale,
+          y:
+            (rect.top +
+              (point.y * rect.height) / (element.clientHeight || 1) -
+              (visual?.offsetTop ?? 0)) *
+            scale,
+        };
+      }),
     );
     nativeSelectionContextMenu = selectionContextMenu;
     const frames = new BrowserFrameClock(

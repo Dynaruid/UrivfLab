@@ -33,7 +33,11 @@ import { TextSelection as SourceSelection } from '../../services/text-editing.ts
 import { TextSelectionPoint } from '../rendering/editable.ts';
 import { TextSelectionHandleType } from '../rendering/selection.ts';
 import { LayerLink } from '../rendering/layer.ts';
-import { ContextMenuButtonFocus, isContextMenuKey } from './context-menu-controller.ts';
+import {
+  NativeTextSelectionToolbar,
+  ContextMenuButtonFocus,
+  isContextMenuKey,
+} from './context-menu-controller.ts';
 import { ContextMenuButtonItem, ContextMenuButtonType } from './context-menu-button-item.ts';
 import { SelectionOverlay, observeSelectionFrames } from './selection-overlay.ts';
 import {
@@ -588,6 +592,7 @@ export class SelectableTextState extends State<SelectableText> {
   }
 }
 const defaultMagnifier = new TextMagnifierConfiguration({
+  preferNative: true,
   magnifierBuilder: (_context, _controller, info) =>
     new ListenableBuilder(info, (context) => {
       const { currentLineBoundaries: line, globalGesturePosition, caretRect } = info.value,
@@ -617,20 +622,28 @@ function defaultContextMenu(context: BuildContext, state: SelectableTextState): 
   const items = state.contextMenuButtonItems;
   if (!items.length) return SizedBox.shrink();
   const ko = context.maybeDependOn(Localizations)?.locale.split('-')[0] === 'ko';
+  const labelFor = (item: ContextMenuButtonItem) =>
+    item.type === ContextMenuButtonType.copy
+      ? ko
+        ? '복사'
+        : 'Copy'
+      : ko
+        ? '모두 선택'
+        : 'Select all';
+  const native = context.services.nativeSelectionContextMenu?.textSelectionUi;
+  if (native)
+    return new NativeTextSelectionToolbar(
+      native,
+      state.contextMenuAnchors,
+      items.map((item) => ({ label: labelFor(item), onPressed: item.onPressed })),
+    );
   const { primaryAnchor, secondaryAnchor } = state.contextMenuAnchors;
   return new CustomSingleChildLayout(
     new ColoredBox({
       color: 0xfff1f3f4,
       child: new Row(
         items.map((item) => {
-          const label =
-            item.type === ContextMenuButtonType.copy
-              ? ko
-                ? '복사'
-                : 'Copy'
-              : ko
-                ? '모두 선택'
-                : 'Select all';
+          const label = labelFor(item);
           return new ContextMenuButtonFocus(
             new Semantics({
               label,

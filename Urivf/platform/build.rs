@@ -5,6 +5,7 @@ fn main() {
         "preferred_locales",
         "invoke",
         "clipboard_policy",
+        "text_selection",
         "watch_safe_area",
         "unwatch_safe_area",
         "dispatch_default_back",

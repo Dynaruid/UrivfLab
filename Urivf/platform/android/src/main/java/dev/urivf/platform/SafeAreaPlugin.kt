@@ -16,13 +16,18 @@ import org.json.JSONArray
 class SafeAreaPlugin(private val activity: Activity) : Plugin(activity) {
     private val safeArea = SafeAreaObserver(activity)
     private val backDispatcher = DefaultBackDispatcher(activity)
+    private val selection = TextSelectionController(activity)
     private val chrome = SystemChromeController(activity)
     private val fileNames = DeviceFileNameResolver(activity)
 
     override fun load(webView: WebView) {
         configureWebView(webView, getConfig(JsonNode::class.java))
+        selection.attach(webView)
         safeArea.attach(webView)
     }
+
+    @Command
+    fun textSelection(invoke: Invoke) = selection.apply(invoke)
 
     @Command
     fun watchSafeArea(invoke: Invoke) = safeArea.watch(invoke)
@@ -48,8 +53,13 @@ class SafeAreaPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun deviceFileName(invoke: Invoke) = fileNames.resolve(invoke)
 
+    override fun onPause(activity: AppCompatActivity) {
+        if (activity == this.activity) selection.dismiss()
+    }
+
     override fun onDestroy(activity: AppCompatActivity) {
         if (activity != this.activity) return
+        selection.close()
         fileNames.close()
         safeArea.close()
     }

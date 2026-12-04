@@ -372,6 +372,7 @@ pub fn init<R: Runtime>(
             locale_preferences::preferred_locales,
             invoke,
             clipboard_policy,
+            android::text_selection,
             android::watch_safe_area,
             android::unwatch_safe_area,
             android::dispatch_default_back,

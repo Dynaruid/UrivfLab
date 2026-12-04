@@ -340,17 +340,21 @@ export function magnifierViewportBounds(context: BuildContext): Rect {
 }
 export class TextMagnifierConfiguration {
   private readonly builder: MagnifierBuilder | null;
+  readonly preferNative: boolean;
   readonly shouldDisplayHandlesInMagnifier: boolean;
   constructor({
     magnifierBuilder = null,
+    preferNative = false,
     shouldDisplayHandlesInMagnifier = true,
   }: {
     readonly magnifierBuilder?: MagnifierBuilder | null;
+    readonly preferNative?: boolean;
     readonly shouldDisplayHandlesInMagnifier?: boolean;
   } = {}) {
     this.builder = magnifierBuilder;
     this.shouldDisplayHandlesInMagnifier = shouldDisplayHandlesInMagnifier;
-    protect(this, ['shouldDisplayHandlesInMagnifier']);
+    this.preferNative = preferNative;
+    protect(this, ['shouldDisplayHandlesInMagnifier', 'preferNative']);
   }
   get magnifierBuilder(): MagnifierBuilder {
     return this.builder ?? TextMagnifierConfiguration.none;

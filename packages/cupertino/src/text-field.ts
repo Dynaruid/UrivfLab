@@ -193,6 +193,7 @@ export interface CupertinoTextFieldOptions extends WidgetOptions {
   readonly onTap?: () => void;
 }
 const defaultMagnifier = new TextMagnifierConfiguration({
+  preferNative: true,
   magnifierBuilder: (_context, controller, magnifierInfo) =>
     ['android', 'iOS', 'fuchsia'].includes(FoundationPlatform.defaultTargetPlatform)
       ? new CupertinoTextMagnifier({ controller, magnifierInfo })

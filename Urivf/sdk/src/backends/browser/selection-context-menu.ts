@@ -2,6 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // DOM policy from the pinned _platform_selectable_region_context_menu_web.dart.
 import type {
+  NativeTextSelectionUi,
   NativeSelectionContextMenuHost,
   NativeSelectionContextMenuGeometry,
   NativeSelectionContextMenuRegistration,
@@ -119,6 +120,7 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
     readonly owner: ViewOwner,
     private readonly cursor?: BrowserMouseCursor,
     private readonly usesCanvasViewport = false,
+    readonly textSelectionUi?: NativeTextSelectionUi,
   ) {
     this.doc = canvas.ownerDocument;
     this.desktopBrowser = supportsNativeBrowserContextMenu(this.doc.defaultView!);
@@ -351,6 +353,7 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
+    this.textSelectionUi?.dispose();
     this.policyListeners.clear();
     // Retain DOM/ranges until drain finishes, but make them inert immediately.
     this.parent.removeEventListener('contextmenu', this.contextMenu, true);

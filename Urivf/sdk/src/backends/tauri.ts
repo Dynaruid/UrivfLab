@@ -10,6 +10,7 @@ import { createClipboard } from './browser/clipboard.ts';
 import type { ClipboardIO } from './browser/clipboard.ts';
 import type { HapticRequest } from './browser/haptics.ts';
 import type { WebSafeAreaSource } from './browser/environment.ts';
+import { androidTextSelection } from './tauri-text-selection.ts';
 import { createAndroidBack } from './tauri-android-back.ts';
 import { tauriDeviceServices } from './tauri-devices.ts';
 import { tauriBuiltins } from './generated/builtins.ts';
@@ -102,6 +103,14 @@ export async function openTauriBackend(
     : undefined;
   const nativeHaptics = (feedback: HapticRequest) =>
     request(() => invokeHaptics(feedback), deviceFailure);
+  const selection =
+    os === 'android'
+      ? await androidTextSelection(releaseCallback, signal).catch((error) => {
+          signal.throwIfAborted();
+          console.warn('Android native text selection is unavailable', error);
+          return undefined;
+        })
+      : undefined;
   const safeArea = backend.safeArea ? createSafeArea(view, releaseCallback, signal) : undefined;
   let chromeUpdates = Promise.resolve();
   const systemChrome: SystemChromeHost = (method, args) => {
@@ -200,6 +209,12 @@ export async function openTauriBackend(
       if (owner !== view || backend.haptics === null) return;
       return backend.haptics ? nativeHaptics : () => {};
     },
+    ...(selection
+      ? {
+          textSelectionUi: (owner, toPhysical) =>
+            owner === view ? selection(toPhysical) : undefined,
+        }
+      : {}),
     ...(back ? { androidBack: (owner) => (owner === view ? back : undefined) } : {}),
     ...(backend.systemChrome
       ? { systemChrome: (owner) => (owner === view ? systemChrome : undefined) }

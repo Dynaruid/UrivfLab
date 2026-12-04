@@ -108,6 +108,7 @@ declare global {
 
 const nullMagnifier = new TextMagnifierConfiguration({ magnifierBuilder: () => null });
 const cupertinoMagnifier = new TextMagnifierConfiguration({
+  preferNative: true,
   magnifierBuilder: (_context, controller, magnifierInfo) =>
     new CupertinoTextMagnifier({ controller, magnifierInfo }),
 });
@@ -150,6 +151,7 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
     let observed = this.observedMagnifiers.get(id);
     if (!observed) {
       observed = new TextMagnifierConfiguration({
+        preferNative: configuration.preferNative,
         shouldDisplayHandlesInMagnifier: configuration.shouldDisplayHandlesInMagnifier,
         magnifierBuilder: (context, controller, info) => {
           probe(id, () => ({

@@ -670,6 +670,8 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
       ...(clipboard?.read ? ['clipboard-manager:allow-read-text'] : []),
       ...(clipboard?.write ? ['clipboard-manager:allow-write-text'] : []),
     ]);
+    if (platform === 'android')
+      capability('text-selection', [plugin + 'text-selection'], ['android']);
     if (safeArea)
       capability(
         'safe-area',
