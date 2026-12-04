@@ -202,6 +202,13 @@ export class ContextMenuController {
   }
 }
 
+/** WebViews use the DOM for system selection. Their framework overlays paint in the scene. */
+export function frameworkSelectionPlatformUi(
+  context: BuildContext,
+): NativeTextSelectionUi | undefined {
+  const host = context.services.nativeSelectionContextMenu;
+  return host?.bindReadOnly ? undefined : host?.textSelectionUi;
+}
 /** Present standard selection actions through the current View's platform toolbar. */
 export class NativeTextSelectionToolbar extends StatefulWidget {
   constructor(

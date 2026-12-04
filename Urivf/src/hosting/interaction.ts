@@ -41,7 +41,35 @@ export type {
   EditingCapitalization,
 } from './editing-configuration.ts';
 export { freezeEditingConfiguration, editingConfigurationKey } from './editing-configuration.ts';
+export type SelectionInteractionMode = 'auto' | 'framework';
+
+export function prefersDomSelection(options?: {
+  readonly selectionInteractionMode?: SelectionInteractionMode | undefined;
+  readonly contextMenuBuilder?: unknown;
+  readonly selectionControls?: unknown;
+  readonly magnifierConfiguration?: unknown;
+}): boolean {
+  return (
+    options?.selectionInteractionMode !== 'framework' &&
+    options?.contextMenuBuilder === undefined &&
+    options?.selectionControls == null &&
+    options?.magnifierConfiguration == null
+  );
+}
+export interface DomEditorPresentation {
+  readonly bounds: import('../ui/types.ts').Rect;
+  readonly visible: import('../ui/types.ts').Rect;
+  readonly width: number;
+  readonly height: number;
+  readonly scroll: Offset;
+  readonly textTop: number;
+  readonly style?: import('./editor-style.ts').EditorStyle | undefined;
+}
 export interface EditingOptions {
+  readonly preferDomSelection?: boolean;
+  readonly readPresentation?: () => DomEditorPresentation | null;
+  readonly scrollChanged?: (offset: Offset) => void;
+  readonly selectionPolicyChanged?: () => void;
   /** Live Core availability; hosts must recheck before input/query admission. */
   readonly readInputState?: () => EditingInputState;
   /** The owning Core document; this is distinct from the OS input buffer. */
@@ -186,10 +214,51 @@ export interface NativeTextSelectionUi extends Disposable {
   createMagnifier?(): Disposable & { update(point: Offset): void };
 }
 
+export interface DomSelectionRun {
+  readonly clusters: readonly { start: number; end: number; left: number; right: number }[];
+  readonly start: number;
+  readonly end: number;
+  readonly left: number;
+  readonly width: number;
+  readonly baseline: number;
+  readonly height: number;
+  readonly direction: 'ltr' | 'rtl';
+  readonly style: import('../ui/text-styles.ts').TextRunStyle;
+}
+export interface DomSelectionParagraph {
+  readonly selectionColor: number | null;
+  readonly id: string;
+  readonly text: string;
+  readonly runs: readonly DomSelectionRun[];
+  readonly width: number;
+  readonly height: number;
+  readonly transform: readonly number[];
+  readonly clip: import('../ui/types.ts').Rect;
+  readonly offset: Offset;
+}
+export interface DomSelectionRange {
+  readonly anchor: number;
+  readonly focus: number;
+}
+export interface DomSelectionClient {
+  readParagraphs(): readonly DomSelectionParagraph[] | null;
+  hit(id: string, position: Offset): boolean;
+  focus(): void;
+  tap?(): void;
+  readSelection?(): DomSelectionRange | null;
+  readRegionSelection?(): {
+    anchor: { id: string; offset: number };
+    focus: { id: string; offset: number };
+  } | null;
+  hasFocus?(): boolean;
+  change(ranges: ReadonlyMap<string, DomSelectionRange>, text: string, backward: boolean): void;
+}
 export interface NativeSelectionContextMenuHost extends Disposable {
+  bindReadOnly?(owner: ViewOwner, client: DomSelectionClient): Disposable;
   readonly textSelectionUi?: NativeTextSelectionUi | undefined;
   /** Whether a bound DOM selection region can show the browser's menu. */
   readonly nativeMenuEnabled?: boolean;
+  readonly domSelectionEnabled?: boolean;
   observeMenuPolicy?(listener: () => void): Disposable;
   /** Synchronously reject new bindings and callbacks before asynchronous View drain. */
   stop(): void;

@@ -1,6 +1,6 @@
 # 전 플랫폼의 기본 텍스트 선택·컨텍스트 메뉴·확대경을 HTML에 맡기는 계획
 
-**상태** 2026-12-04 계획 개정 · 제품 구현 대기
+**상태** 2026-12-04 제품 구현 및 Demo 검증. 사용자 요청에 따라 Apple 플랫폼 실행 검증은 생략했다.
 
 **코드 기준** `8b408a9`
 
@@ -46,7 +46,7 @@ new TextField({
 1. **공개 옵션을 기본 빌더 적용 전에 해석한다.** Material·Cupertino가 내부 메뉴·컨트롤·확대경을 채우기 전에 1절의 규칙으로 처리 주체를 정해 `EditableText` 또는 읽기 전용 영역에 전달한다. 기존 `preferNativeTouchSelection`을 쓰는 호출도 호환되게 연결한다. 현재 iOS 또는 데스크톱 웹에 묶인 서비스 판정과 iOS 전용 `beginNativeTouchSelection` 분기를 웹·Tauri 공용 입력 경로에 연결한다. 웹의 `BrowserContextMenu`와 현재 View의 정책을 반영한다. [서비스 구성](Urivf/sdk/src/backends/browser/services.ts) · [메뉴 정책](Urivf/src/services/browser-context-menu.ts) · [편집 연결 계약](Urivf/src/hosting/interaction.ts)
 2. **첫 포인터 입력 전에 대상을 정한다.** DOM이 맡는 필드는 포커스 전부터 보이는 범위와 클리핑을 HTML에 반영한다. 해당 요소의 터치·마우스 입력은 캔버스의 `preventDefault()`, 포커스 이동, 포인터 캡처를 건너뛴다. Urivf가 맡는 필드는 선택용 DOM을 포인터 대상에서 빼고 해당 영역의 기본 `contextmenu`를 억제한다. 길게 누르기·드래그·우클릭을 위젯에 전달해 한 제스처를 한 곳에서 처리한다. 현재 라우트와 실제 히트 영역을 기준으로 라우팅하고, 인접 필드·버튼·스크롤과 위젯 탭·포커스 콜백을 보존한다. [입력 라우팅](Urivf/sdk/src/backends/browser/input.ts)
 3. **선택 제스처와 텍스트 입력을 분리한다.** DOM이 선택을 맡는 필드는 실제 `input`·`textarea`를 쓰도록 `EditContext` 선택 조건을 조정하고, 글꼴·줄바꿈·내부 스크롤을 CanvasKit과 맞춘다. Urivf가 선택을 맡아도 편집 연결을 유지해 포커스·가상 키보드·한글 IME 입력이 이어지게 한다. 두 경로 모두 키보드나 앱에서 바뀐 선택의 UTF-16 범위와 방향을 DOM과 컨트롤러에 한 번씩 반영한다. 조합 중 불필요한 값 재설정을 피하고 접근성 트리에는 편집기를 한 번만 노출한다. 편집기 생성과 위치 갱신은 접근성 트리 발행 여부와 독립적으로 동작해야 한다. [DOM 편집기](Urivf/sdk/src/backends/browser/interaction.ts) · [Core 편집기](Urivf/src/framework/widgets/editable-text.ts)
-4. **한 선택에 UI가 하나만 열리게 한다.** DOM이 선택을 맡으면 Core의 캐럿·선택 강조·손잡이·툴바·확대경과 Android 브리지의 `ActionMode`·`Magnifier` 세션을 열지 않는다. Urivf가 맡으면 위젯의 빌더와 컨트롤이 표시를 결정한다. 기존 `TextMagnifierConfiguration.preferNative`는 Urivf가 확대경을 그릴 때의 구현 선택에만 쓰며 웹뷰에 제스처를 넘기는 조건으로 쓰지 않는다. 선택 중 모드나 옵션이 바뀌면 진행 중인 제스처와 이전 UI를 정리하고 유효한 선택 범위를 보존한 뒤 다음 제스처부터 새 정책을 적용한다. 포커스 이동, 편집 요소 교체, 라우트 종료 시 소유한 세션과 리스너를 해제한다. [선택 오버레이](Urivf/src/framework/widgets/selection-overlay.ts) · [Android 선택 브리지](Urivf/sdk/src/backends/tauri-text-selection.ts)
+4. **한 선택에 UI가 하나만 열리게 한다.** DOM이 선택을 맡으면 Core의 캐럿·선택 강조·손잡이·툴바·확대경과 Android 브리지의 `ActionMode`·`Magnifier` 세션을 열지 않는다. Urivf가 맡으면 위젯의 빌더와 컨트롤이 표시를 결정한다. DOM 선택을 제공하는 호스트에서는 맞춤 모드의 확대경과 적응형 메뉴도 CanvasKit으로 그린다. 다른 호스트에서는 기존 확대경 구현 선택을 따른다. 선택 중 모드나 옵션이 바뀌면 진행 중인 제스처와 이전 UI를 정리하고 유효한 선택 범위를 보존한 뒤 다음 제스처부터 새 정책을 적용한다. 포커스 이동, 편집 요소 교체, 라우트 종료 시 소유한 세션과 리스너를 해제한다. [선택 오버레이](Urivf/src/framework/widgets/selection-overlay.ts) · [Android 선택 브리지](Urivf/sdk/src/backends/tauri-text-selection.ts)
 
 ### 2단계 · 읽기 전용 본문과 여러 문단
 
@@ -101,6 +101,24 @@ npm run deploy "--" --target web --app Demo --port 4173 --no-launch
 | 정책과 수명 | 메뉴 해제 시 선택·복사가 가능하고 확대경 비활성화 시 나머지 UI가 동작한다. 선택 비활성화·비밀번호 제한은 두 모드에서 동일하다. 선택 중 `auto`와 `framework`를 전환한 뒤 다음 제스처에서 새 UI만 열린다. 필드·라우트 이동 후 이전 UI가 다시 열리지 않고 인접 버튼·스크롤·선택 영역이 정상 작동한다. |
 
 각 호스트의 OS·브라우저 또는 WebView 버전, 실제 입력 방식, 확인한 범위와 복사 결과를 기록한다. 메뉴·손잡이·확대경은 실제 화면에서 판정한다. 같은 환경의 일반 HTML에서 제공하지 않는 제스처와 아직 실행하지 못한 타깃은 각각 표시한다. 자동 검사의 타임아웃은 20분이며 확인 후 임시 서버와 포트 연결을 정리한다.
+
+### 제품 실행 결과 · 2026-12-04
+
+기본 모드에서는 브라우저의 실제 선택에 CSS `::selection`을 적용한다. Material·Cupertino 입력란과 독립 본문은 위젯과 테마에서 결정한 선택 색을 쓰고, `SelectionArea`는 문단별 색을 쓴다. 서식 구간별 글자색과 선택 배경의 알파값을 CSS에 전달한다. 불투명하거나 불투명에 가까운 배경에서 원래 글자색의 대비가 낮으면 선택된 글자를 흰색 또는 검은색으로 표시한다. 시스템 강제 색상 모드에서는 시스템 선택 색을 따른다.
+
+메뉴·컨트롤·확대경을 지정하거나 `framework`를 선택한 위젯은 CanvasKit에서 강조, 손잡이, 툴바, 확대경을 표시한다. 입력란은 이때도 호스트의 텍스트 편집 연결을 유지한다. Demo의 **Read-only field**는 어두운 선택색을, **Core SelectableText.rich**는 밝은 선택색을 사용한다. **Selection mode** 아래의 버튼은 같은 필드에서 모드를 바꾼다.
+
+| 실제 호스트 | 입력과 확인 결과 |
+| --- | --- |
+| Windows 11 Pro 빌드 26300 · Edge 158.0.4370.45, Firefox 159.0 | 마우스 첫 드래그·역방향 드래그·Shift 선택, 한글·가족 이모지·RTL 텍스트 복사/붙여넣기, 잘라내기·실행 취소·다시 실행을 확인했다. 어두운 입력란 선택은 `#29465c` 위에 흰 글자, 밝은 Core 본문 선택은 `#ffd980` 위에 `#1d1b20` 글자로 표시됐다. 두 브라우저의 실제 선택 화면에서 글자를 확인했다. 세 번째 문단에서 첫 문단까지 역방향으로 복사해 HTML textarea에 붙였을 때 원문의 개행만 들어갔다. Edge에서는 내부 목록 하단에 마우스를 유지해 처음에 보이지 않던 마지막 문단까지 선택했다. 별도의 창 크기 변경에서도 선택이 유지됐다. View의 메뉴 정책을 전환하고 한글 입력 도중 필드를 auto와 framework 사이에서 바꾼 뒤에도 확정한 원문이 유지됐다. |
+| Windows Demo · WebView2 158.0.4370.45 | 마우스와 키보드로 기본 입력란을 양방향 선택했고, Material에서 복사한 문자열을 Cupertino에 붙여넣었다. 독립 Material·Core 본문의 서식 경계와 여러 문단을 가로지르는 범위가 콜백 원문과 일치했다. 실제 앱 입력란에서 마우스 보조 클릭으로 WebView2 텍스트 메뉴가 열린 화면을 확인했다. |
+| Android 13 에뮬레이터 · Chrome 109.0.5414.123 | ADB 터치로 첫 문단의 `Select`를 길게 누르고 오른쪽 손잡이를 둘째 문단까지 끌었다. 드래그 중 확대경, 드래그 종료 후 메뉴 복귀를 실제 화면에서 확인했다. 메뉴의 Copy를 눌러 Demo 입력란에 붙여넣은 결과는 `Select across lines 👋Second paragraph — `였고 copy와 paste 이벤트는 각각 1회였다. 최종 빌드에서는 색을 지정한 기본 필드의 CSS와 맞춤 필드의 확대경 빌더 호출도 확인했다. |
+| Android Demo · System WebView 109.0.5414.123 | 기본 본문의 시스템 메뉴·손잡이·확대경과 여러 문단 선택을 확인했다. 어두운 색의 읽기 전용 입력란에서 첫 길게 누르기로 `안녕하세요`가 선택됐다. 맞춤 확대경 필드에서는 위젯의 빌더가 호출되고 CanvasKit 확대경과 편집 메뉴가 표시됐다. 같은 필드에서 실제 한글 키보드로 `ㅎ → 하 → 한 → 한그 → 한글` 조합 및 확정을 확인했다. |
+| Ubuntu 26.04 LTS · WSLg/X11 · WebKitGTK 2.52.6 | 설치용 패키지와 함께 빌드한 Linux 실행 파일의 창에서 X11 마우스와 키보드 입력을 사용했다. Material에서 복사한 `안녕하세요 Ur`가 Cupertino에 붙었고, 보조 클릭으로 GTK의 Cut·Copy·Paste 메뉴가 열렸다. 두 문단을 정방향과 역방향으로 선택해 GTK 클립보드에서 `단 Select across lines 👋Second paragraph — שלום`을 확인했다. |
+
+가족 이모지·아랍어 결합 부호·태국어를 가로지르는 드래그에서 DOM Range 원문과 Core 콜백이 일치했다. Edge에서 Demo의 접근성 발행 옵션을 끈 별도 실행도 확인했다. 접근성 트리에서 숨긴 편집기가 첫 드래그로 포커스를 받고 UTF-16 범위 0~7을 선택했다. Android Chrome과 설치 앱의 같은 WebView에서 일반 HTML 원문의 Alpha를 길게 누르고 textarea에 붙여넣어 호스트 동작과 대조했다. Demo 타입 검사와 Node 테스트 14개가 통과했다. macOS에서만 실행하는 iOS 릴레이 테스트 1개는 생략됐다.
+
+Firefox는 번들의 비트맵 이모지 폰트를 DOM용 폰트로 로드할 때 거부했다. 해당 환경에서는 브라우저 대체 글꼴을 쓰며 가족 이모지의 원문 복사 결과는 보존됐다. Safari와 Apple 앱은 이번 실행 범위에서 제외했다.
 
 ## 4. 기존 독립 HTML 실험 · Edge와 Android Chrome
 

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Selected read-only body/selection intent from pinned material/selectable_text.dart.
+import { DefaultSelectionStyle } from './default-selection-style.ts';
+import { bindSingleDomSelection } from './dom-selection-paragraph.ts';
+import { prefersDomSelection } from '../../hosting/interaction.ts';
 import {
   StatefulWidget,
   State,
@@ -34,6 +37,7 @@ import { TextSelectionPoint } from '../rendering/editable.ts';
 import { TextSelectionHandleType } from '../rendering/selection.ts';
 import { LayerLink } from '../rendering/layer.ts';
 import {
+  frameworkSelectionPlatformUi,
   NativeTextSelectionToolbar,
   ContextMenuButtonFocus,
   isContextMenuKey,
@@ -73,6 +77,7 @@ export type SelectableTextContextMenuBuilder = (
   state: SelectableTextState,
 ) => Widget;
 export interface SelectableTextOptions extends TextOptions {
+  readonly selectionInteractionMode?: import('../../hosting/interaction.ts').SelectionInteractionMode;
   readonly controller?: TextSelectionController;
   readonly focusNode?: FocusNode;
   readonly selectionColor?: number;
@@ -113,6 +118,44 @@ export class SelectableText extends StatefulWidget {
 }
 export class SelectableTextState extends State<SelectableText> {
   private controller!: TextSelectionController;
+  private domBinding: Disposable | undefined;
+  private domActive = false;
+  private bindDom(): void {
+    this.domBinding?.dispose();
+    this.domBinding = undefined;
+    if (!prefersDomSelection(this.widget.options)) return;
+    this.domBinding = bindSingleDomSelection(this.context, {
+      id: 'selectable-text',
+      read: () => {
+        if (
+          !(this.context instanceof Element) ||
+          !this.context.active ||
+          !isCurrentRoute(this.context)
+        )
+          return null;
+        const box = this.render;
+        return box
+          ? { box, painter: box.selectionPainter, selectionColor: box.selectionColor }
+          : null;
+      },
+      hasFocus: () => this.focus.hasPrimaryFocus,
+      readSelection: () => this.controller.selection,
+      change: (range) => {
+        this.controller.selection = range;
+      },
+      focus: () => this.focus.requestFocus(),
+      ownership: (active) => {
+        const render = this.render;
+        if (active === this.domActive && (!render || render.domSelection === active)) return;
+        this.domActive = active;
+        if (render) {
+          render.domSelection = active;
+          render.markNeedsPaint();
+        }
+        if (active) this.closeSelectionUI();
+      },
+    });
+  }
   private ownController = false;
   private focus!: FocusNode;
   private ownFocus = false;
@@ -137,6 +180,7 @@ export class SelectableTextState extends State<SelectableText> {
   };
   override initState(): void {
     this.connect();
+    this.bindDom();
     this.visibility = maybeTickerScheduler(this.context)?.observeVisibility((visible) => {
       if (!visible) this.closeSelectionUI();
     });
@@ -178,6 +222,8 @@ export class SelectableTextState extends State<SelectableText> {
     if (this.ownFocus) this.focus.dispose();
   }
   override didUpdateWidget(old: SelectableText): void {
+    if (prefersDomSelection(old.options) !== prefersDomSelection(this.widget.options))
+      this.bindDom();
     if (
       old.options.selectionControls !== this.widget.options.selectionControls ||
       old.options.magnifierConfiguration !== this.widget.options.magnifierConfiguration ||
@@ -214,6 +260,7 @@ export class SelectableTextState extends State<SelectableText> {
     } else if (old.text !== this.widget.text) this.controller.text = this.widget.text;
   }
   override dispose(): void {
+    this.domBinding?.dispose();
     this.closeSelectionUI();
     this.visibility?.dispose();
     this.disconnect();
@@ -630,7 +677,7 @@ function defaultContextMenu(context: BuildContext, state: SelectableTextState): 
       : ko
         ? '모두 선택'
         : 'Select all';
-  const native = context.services.nativeSelectionContextMenu?.textSelectionUi;
+  const native = frameworkSelectionPlatformUi(context);
   if (native)
     return new NativeTextSelectionToolbar(
       native,
@@ -735,7 +782,8 @@ class SelectableParagraphWidget extends RenderObjectWidget {
     const render = object as RenderSelectableParagraph;
     render.config = this.configuration(context);
     render.devicePixelRatio = render.config.scale;
-    render.selectionColor = this.options.selectionColor ?? 0x667aaaff;
+    render.selectionColor =
+      this.options.selectionColor ?? DefaultSelectionStyle.of(context).selectionColor ?? 0x667aaaff;
     render.requestFocus = this.focus;
     render.setHandleLinks(this.handleLinks);
     render.semantics = {

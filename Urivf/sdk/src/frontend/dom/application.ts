@@ -544,7 +544,7 @@ async function openWebApplication(
           signal.throwIfAborted();
           const font = await fallback.load(signal);
           if (signal.aborted || application.view.status !== 'open') return;
-          const registered = library.registerFallbackFont(font.family, font.bytes);
+          const registered = await binding.registerFallbackFont(font.family, font.bytes);
           library.onMissingGlyphs = undefined;
           if (registered)
             await application.platformServices?.handleSystemMessage(

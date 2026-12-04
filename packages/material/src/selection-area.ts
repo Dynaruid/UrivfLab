@@ -2,6 +2,10 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // SelectionArea's stable Region key and callback forwarding from the pinned
 // material/selection_area.dart, including the default adaptive magnifier.
+import {
+  prefersDomSelection,
+  type SelectionInteractionMode,
+} from '@urivf/core/hosting/interaction';
 import { StatefulWidget, State } from '@urivf/core/framework/widgets/framework';
 import type { BuildContext, Widget, WidgetOptions } from '@urivf/core/framework/widgets/framework';
 import { GlobalKey } from '@urivf/core/framework/widgets/global-key';
@@ -27,6 +31,7 @@ import {
 } from './text-selection.ts';
 import { AdaptiveTextSelectionToolbar } from './adaptive-text-selection-toolbar.ts';
 export interface SelectionAreaOptions extends WidgetOptions {
+  readonly selectionInteractionMode?: SelectionInteractionMode;
   readonly child: Widget;
   readonly focusNode?: FocusNode | null;
   readonly selectionControls?: TextSelectionControls | null;
@@ -41,16 +46,19 @@ export class SelectionArea extends StatefulWidget {
   readonly contextMenuBuilder: SelectableRegionContextMenuBuilder | null;
   readonly magnifierConfiguration: TextMagnifierConfiguration | null;
   readonly onSelectionChanged: ((content: SelectedContent | null) => void) | null;
-  constructor({
-    child,
-    focusNode = null,
-    selectionControls = null,
-    contextMenuBuilder = SelectionArea.defaultContextMenuBuilder,
-    magnifierConfiguration = null,
-    onSelectionChanged = null,
-    key = null,
-  }: SelectionAreaOptions) {
+  readonly preferDomSelection: boolean;
+  constructor(options: SelectionAreaOptions) {
+    const {
+      child,
+      focusNode = null,
+      selectionControls = null,
+      contextMenuBuilder = SelectionArea.defaultContextMenuBuilder,
+      magnifierConfiguration = null,
+      onSelectionChanged = null,
+      key = null,
+    } = options;
     super(key);
+    this.preferDomSelection = prefersDomSelection(options);
     this.child = child;
     this.focusNode = focusNode;
     this.selectionControls = selectionControls;
@@ -88,6 +96,7 @@ export class SelectionAreaState extends State<SelectionArea> {
             : desktopTextSelectionHandleControls);
     return new SelectableRegion({
       key: this.regionKey,
+      preferDomSelection: this.widget.preferDomSelection,
       child: this.widget.child,
       focusNode: this.widget.focusNode,
       selectionControls: controls,

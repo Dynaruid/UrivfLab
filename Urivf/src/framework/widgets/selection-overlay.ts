@@ -32,7 +32,7 @@ import { Overlay, OverlayEntry } from './overlay.ts';
 import { InheritedTheme } from './inherited-theme.ts';
 import { TextSelectionControls } from './text-selection.ts';
 import { MagnifierController, MagnifierInfo, TextMagnifierConfiguration } from './magnifier.ts';
-import { ContextMenuController } from './context-menu-controller.ts';
+import { ContextMenuController, frameworkSelectionPlatformUi } from './context-menu-controller.ts';
 import { SizedBox, Padding, Align } from './basic.ts';
 import { TapRegion, TextFieldTapRegion } from './tap-region.ts';
 import { ExcludeSemantics } from './semantics.ts';
@@ -186,8 +186,7 @@ export class SelectionOverlay {
     if (this.toolbarIsVisible) this.hideToolbar();
     if (this.magnifierConfiguration.preferNative) {
       this.nativeMagnifier =
-        this.context.services.nativeSelectionContextMenu?.textSelectionUi?.createMagnifier?.() ??
-        null;
+        frameworkSelectionPlatformUi(this.context)?.createMagnifier?.() ?? null;
       if (this.nativeMagnifier) {
         this.updateMagnifier(initial);
         return;

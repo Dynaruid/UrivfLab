@@ -16,10 +16,7 @@ import type { ResolvedAppAsset as AppAsset } from '../../runtime/config.ts';
 import { createDomInteraction } from './interaction.ts';
 import { BrowserFrameClock } from './frame-clock.ts';
 import { BrowserMouseCursor } from './mouse-cursor.ts';
-import {
-  BrowserSelectionContextMenu,
-  supportsNativeBrowserContextMenu,
-} from './selection-context-menu.ts';
+import { BrowserSelectionContextMenu } from './selection-context-menu.ts';
 import { sha256 } from './canvaskit.ts';
 import { isAppUrl } from './local-url.ts';
 import { bindCanvasInput } from './input.ts';
@@ -94,6 +91,7 @@ export function createWebServices(
   services: BackendServices & {
     readDefaultFont(assets: ReadonlyMap<string, ResourceId>): ResourceId | undefined;
   };
+  registerFallbackFont(family: string | undefined, bytes: Uint8Array): Promise<boolean>;
   cursor: BrowserMouseCursor;
   selectionContextMenu: BrowserSelectionContextMenu;
   definition: ResolvedWebDefinition;
@@ -148,9 +146,7 @@ export function createWebServices(
         };
       },
       definition.accessibilityEnabled !== false,
-      host.os === 'iOS' || supportsNativeBrowserContextMenu(window)
-        ? () => nativeSelectionContextMenu?.editingMenuEnabled === true
-        : undefined,
+      () => nativeSelectionContextMenu?.editingMenuEnabled === true,
       platformViews,
     ),
     cssFonts = new Set<FontFace>(),
@@ -164,6 +160,24 @@ export function createWebServices(
     renderer = 1,
     surface = 1,
     context = 1;
+  async function registerFallbackFont(
+    family: string | undefined,
+    bytes: Uint8Array,
+  ): Promise<boolean> {
+    if (!library.registerFallbackFont(family, bytes)) return false;
+    try {
+      const cssFamily = family ?? 'UrivfSystemFallback';
+      const face = await new window.FontFace(cssFamily, new Uint8Array(bytes)).load();
+      if (!closed) {
+        fontSet.add(face);
+        cssFonts.add(face);
+        inputHost!.style.setProperty('--urivf-selection-fallback', window.CSS.escape(cssFamily));
+      }
+    } catch (error) {
+      if (!(error instanceof window.DOMException) || error.name !== 'SyntaxError') throw error;
+    }
+    return true;
+  }
   const environment = createBrowserEnvironment(readViewport, safeArea);
   let viewLocale: ReturnType<typeof bindViewLocale> | undefined;
   try {
@@ -202,6 +216,7 @@ export function createWebServices(
             if (current.scale !== (window.devicePixelRatio || 1)) resize();
             if (!closed) callback();
           } finally {
+            interaction.refreshEditors();
             selectionContextMenu.refresh();
           }
         },
@@ -345,6 +360,10 @@ export function createWebServices(
         semanticsTabHandled: interaction.semanticsTabHandled,
         ownsSemanticsAdjustmentTarget: interaction.ownsSemanticsAdjustmentTarget,
         ownsEditingTarget: interaction.ownsEditingTarget,
+        ownsReadOnlyTarget: (target) => !!selectionContextMenu.readOnlyTarget(target),
+        beginReadOnlySelection: (target, point) =>
+          !!target &&
+          (selectionContextMenu.readOnlyTarget(target)?.begin(target as Node, point) ?? false),
         ownsNativeSelectionTarget: (target) => selectionContextMenu.ownsTarget(target),
         usesNativeEditingMenu: interaction.usesNativeEditingMenu,
         beginNativeTouchSelection: interaction.beginNativeTouchSelection,
@@ -578,7 +597,7 @@ export function createWebServices(
           if (options?.backend?.readFallbackFont) {
             try {
               const font = await options.backend.readFallbackFont(window);
-              if (font) library.registerFallbackFont(font.family, font.bytes);
+              if (font) await registerFallbackFont(font.family, font.bytes);
             } catch (error) {
               window.console.warn('Could not load the configured system fallback font', error);
             }
@@ -637,6 +656,7 @@ export function createWebServices(
           assets.dispose();
           for (const face of cssFonts) fontSet.delete(face);
           cssFonts.clear();
+          inputHost.style.removeProperty('--urivf-selection-fallback');
           try {
             await platformViews?.native?.dispose();
           } finally {
@@ -649,6 +669,7 @@ export function createWebServices(
     listenForContext();
     return {
       services,
+      registerFallbackFont,
       cursor,
       selectionContextMenu,
       definition: {

@@ -78,6 +78,20 @@ export class SelectableParagraphFragment
   readonly range: TextRange;
   readonly paragraph: RenderParagraph;
   readonly fullText: string;
+  private domOwned = false;
+  setDomOwned(value: boolean): void {
+    if (this.domOwned === value) return;
+    this.domOwned = value;
+    if (this.paragraph.attached && !this.paragraph.debugDisposed) this.paragraph.markNeedsPaint();
+  }
+  applyDomSelection(value?: { anchor: number; focus: number }): void {
+    const start = value ? pos(value.anchor) : null,
+      end = value ? pos(value.focus) : null;
+    if (same(this.start, start) && same(this.end, end)) return;
+    this.start = start;
+    this.end = end;
+    this.didChangeSelection();
+  }
   private start: TextPosition | null = null;
   private end: TextPosition | null = null;
   /** @internal Used by nested paragraph boundary traversal. */
@@ -1089,12 +1103,14 @@ export class SelectableParagraphFragment
     return this.rect.size;
   }
   paintSelection(context: PaintingContext, offset: Offset = Offset.zero): void {
+    if (this.domOwned) return;
     if (this.start === null || this.end === null || this.paragraph.selectionColor === null) return;
     const paint = new Paint({ style: 'fill', color: this.paragraph.selectionColor });
     for (const box of this.paragraph.getBoxesForSelection(this.selection!))
       context.drawRect(box.toRect().shift(offset), paint);
   }
   paintHandles(context: PaintingContext, offset: Offset = Offset.zero): void {
+    if (this.domOwned) return;
     if (this.start === null || this.end === null) return;
     for (const [link, point] of [
       [this.startLink, this.value.startSelectionPoint],

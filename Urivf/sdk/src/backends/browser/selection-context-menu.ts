@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // DOM policy from the pinned _platform_selectable_region_context_menu_web.dart.
+import { ReadOnlySelection } from './read-only-selection.ts';
 import type {
   NativeTextSelectionUi,
   NativeSelectionContextMenuHost,
@@ -112,6 +113,7 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
   private readonly policyListeners = new Set<() => void>();
   private root: HTMLDivElement | null = null;
   private releaseStyle: (() => void) | null = null;
+  private readonly regions = new Set<ReadOnlySelection>();
   private readonly entries = new Set<Entry>();
   private readonly doc: Document;
   private readonly parent: HTMLElement;
@@ -128,6 +130,25 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
     if (!parent) throw new Error('Native selection requires an attached canvas');
     this.parent = parent;
     parent.addEventListener('contextmenu', this.contextMenu, true);
+  }
+  bindReadOnly(
+    owner: ViewOwner,
+    client: import('@urivf/core/hosting/interaction').DomSelectionClient,
+  ) {
+    if (this.stopped || !sameOwner(owner, this.owner)) throw new Error('Invalid selection owner');
+    const region = new ReadOnlySelection(this.ensureRoot(), client, () => this.editingMenuEnabled);
+    this.regions.add(region);
+    return {
+      dispose: () => {
+        this.regions.delete(region);
+        region.dispose();
+      },
+    };
+  }
+  readOnlyTarget(target: EventTarget | null): ReadOnlySelection | undefined {
+    if (this.stopped || !target || !('nodeType' in target)) return;
+    for (const region of this.regions) if (region.element.contains(target as Node)) return region;
+    return;
   }
   replaceCanvas(canvas: HTMLCanvasElement): void {
     if (canvas.parentElement !== this.parent)
@@ -162,6 +183,9 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
   get nativeMenuEnabled(): boolean {
     return this.desktopBrowser && this.editingMenuEnabled;
   }
+  get domSelectionEnabled(): boolean {
+    return this.editingMenuEnabled;
+  }
   get editingMenuEnabled(): boolean {
     return !this.stopped && this.enabled;
   }
@@ -175,9 +199,9 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
   }
   setEnabled(enabled: boolean): void {
     if (this.stopped) throw new Error('Native selection context-menu host is stopped');
-    const previous = this.nativeMenuEnabled;
+    const previous = this.editingMenuEnabled;
     this.enabled = enabled;
-    if (previous !== this.nativeMenuEnabled)
+    if (previous !== this.editingMenuEnabled)
       for (const listener of [...this.policyListeners]) listener();
   }
   ownsTarget(target: EventTarget | null): boolean {
@@ -330,6 +354,7 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
       root.style.transform = style?.transform ?? 'none';
       root.style.transformOrigin = style?.transformOrigin ?? '0 0';
     }
+    for (const region of this.regions) region.update();
     const snapshot = [...this.entries];
     for (const entry of snapshot) {
       entry.update();
@@ -365,6 +390,7 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
     const errors: unknown[] = [];
     for (const close of [
       () => this.stop(),
+      ...[...this.regions].map((region) => () => region.dispose()),
       ...[...this.entries].map((entry) => entry.dispose),
       () => this.root?.remove(),
       () => this.releaseStyle?.(),
@@ -375,6 +401,7 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
         errors.push(error);
       }
     this.entries.clear();
+    this.regions.clear();
     this.root = null;
     this.releaseStyle = null;
     if (errors.length) throw new AggregateError(errors, 'Native selection DOM cleanup failed');

@@ -221,6 +221,9 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
   get textPainter(): TextPainter | undefined {
     return this.measurements;
   }
+  get textTop(): number {
+    return this.top;
+  }
   get scrollOffset(): Point {
     return Object.freeze({ x: this.scrollX, y: this.scrollY });
   }
@@ -838,8 +841,7 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
     }
     // Scrolling repaints the leaders without rebuilding EditableText.
     const { width, height } = this.size;
-    const inViewport = ({ dx, dy }: Offset) =>
-      dx >= 0 && dx <= width && dy >= 0 && dy <= height;
+    const inViewport = ({ dx, dy }: Offset) => dx >= 0 && dx <= width && dy >= 0 && dy <= height;
     this.startInViewport.value = inViewport(start);
     this.endInViewport.value = inViewport(end);
   }

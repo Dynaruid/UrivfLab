@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Reviewed adaptation of selected Doroti Widgets/editable_text.cs controller/session ownership.
+import { bindSingleDomSelection } from './dom-selection-paragraph.ts';
+import { prefersDomSelection } from '../../hosting/interaction.ts';
 import type { InputFocusRequest } from '../../ui/input.ts';
 import { AutofillGroup } from './autofill.ts';
 import { SizedBox } from './basic.ts';
@@ -666,13 +668,16 @@ export interface EditableTextOptions {
   readonly showCollapsedSelectionHandles?: boolean;
   readonly enableInteractiveSelection?: boolean;
   /** Design widgets enable this for their default selection UI. */
+  readonly selectableParagraph?: boolean;
+  readonly selectionInteractionMode?: import('../../hosting/interaction.ts').SelectionInteractionMode;
   readonly preferNativeTouchSelection?: boolean;
   readonly onSelectionChanged?:
     | ((selection: SourceSelection, cause: SelectionChangedCause | null) => void)
     | null;
   readonly contextMenuBuilder?:
     | ((context: BuildContext, state: EditableTextState) => Widget)
-    | null;
+    | null
+    | undefined;
   readonly magnifierConfiguration?: TextMagnifierConfiguration;
   readonly minHeight?: number;
   readonly enabled?: boolean;
@@ -735,6 +740,15 @@ export class EditableText extends StatefulWidget {
       multiline: policy.maxLines !== 1,
     });
   }
+  get preferDomSelection(): boolean {
+    const options = this.inputOptions;
+    return (
+      this.selectionEnabled &&
+      options?.enabled !== false &&
+      options?.selectionInteractionMode !== 'framework' &&
+      (options?.preferNativeTouchSelection ?? prefersDomSelection(options))
+    );
+  }
   get groupId(): NonNullable<unknown> {
     return this.inputOptions?.groupId ?? EditableText;
   }
@@ -749,6 +763,12 @@ export class EditableText extends StatefulWidget {
   }
 }
 export class EditableTextState extends State<EditableText> implements TextSelectionDelegate {
+  private domParagraph: import('../../foundation/disposable.ts').Disposable | undefined;
+  private domParagraphActive = false;
+  private boundPreferDomSelection = false;
+  private get domSelectionActive(): boolean {
+    return this.domParagraphActive || !!this.binding?.nativeTouchSelectionActive;
+  }
   private readonly spellCheck = new SpellCheckSession(() => this.invalidated());
   private spellLocale: Locale | null = null;
   private spellLocaleTag: string | null = null;
@@ -1172,6 +1192,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     this.stopBlink();
     if (reset) this.cursorVisible = true;
     if (
+      this.domSelectionActive ||
       !this.isCurrentEditingOwner(this.editingIdentity) ||
       !this.focus?.hasPrimaryFocus ||
       this.widget.inputOptions?.showCursor === false ||
@@ -1467,7 +1488,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     this.selectionScrollTicker.start();
   }
   private beginTextDrag(global: SourceOffset): void {
-    if (!this.selectionEnabled || this.binding?.nativeTouchSelectionActive) return;
+    if (!this.selectionEnabled || this.domSelectionActive) return;
     this.stopSelectionDrag();
     this.hideToolbar(false);
     const render = this.editableRender();
@@ -1516,7 +1537,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       if (!this.mounted || this.widget.inputOptions?.enabled === false) return;
       if (!this.selectionEnabled) {
         this.requestKeyboard();
-      } else if (!this.binding?.nativeTouchSelectionActive) {
+      } else if (!this.domSelectionActive) {
         const render = this.editableRender();
         if (!render?.hasSize || render.needsLayout) return;
         const at = tryUnprojectMatrix4Point(
@@ -1641,13 +1662,13 @@ export class EditableTextState extends State<EditableText> implements TextSelect
           () => new ForcePressGestureRecognizer(options),
           (recognizer) => {
             recognizer.onStart = (details) => {
-              if (!this.selectionEnabled || this.binding?.nativeTouchSelectionActive) return;
+              if (!this.selectionEnabled || this.domSelectionActive) return;
               this.stopSelectionDrag();
               this.focus?.requestFocus();
               this.selectAt(details.localPosition, false, true, SelectionChangedCause.forcePress);
             };
             recognizer.onEnd = () => {
-              if (!this.binding?.nativeTouchSelectionActive) this.showToolbar();
+              if (!this.domSelectionActive) this.showToolbar();
             };
           },
         ),
@@ -1702,6 +1723,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
   }
   private get selectionMenuAllowed(): boolean {
     return (
+      !this.domSelectionActive &&
       this.mounted &&
       this.selectionEnabled &&
       this.widget.inputOptions?.enabled !== false &&
@@ -2083,6 +2105,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     const options = this.widget.inputOptions;
     if (
       !this.selectionMenuAllowed ||
+      options?.contextMenuBuilder === null ||
       (!options?.contextMenuBuilder && !options?.selectionControls?.buildToolbar)
     )
       return false;
@@ -2283,6 +2306,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     )
       this.hideToolbar(false);
     if (
+      this.domSelectionActive ||
       !this.selectionEnabled ||
       !this.focus?.hasPrimaryFocus ||
       this.widget.inputOptions?.enabled === false ||
@@ -2380,7 +2404,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     if (this.toolbarRequested && refreshToolbar) {
       const options = this.widget.inputOptions;
       this.lastToolbarAnchors = this.contextMenuAnchors;
-      if (options?.selectionControls?.buildToolbar) {
+      if (options?.contextMenuBuilder === undefined && options?.selectionControls?.buildToolbar) {
         overlay.showToolbar({
           context: this.renderKey.currentContext!,
           contextMenuBuilder: (context) => this.buildControlsToolbar(context),
@@ -2396,7 +2420,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
   }
 
   private beginLongPress(global: SourceOffset): void {
-    if (!this.selectionMenuAllowed || this.binding?.nativeTouchSelectionActive) return;
+    if (!this.selectionMenuAllowed || this.domSelectionActive) return;
     this.stopSelectionDrag();
     this.hideToolbar(false);
     const render = this.editableRender();
@@ -3397,7 +3421,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     if (this.selectionDrag?.kind === 'hold' && this.deferKeyboardDuringHold) return;
     this.focusRestorationToken = {};
     this.keyboardRequest = request;
-    this.binding?.focus(request);
+    if (!this.domParagraphActive) this.binding?.focus(request);
   }
   private selectAt(
     position: Offset,
@@ -3709,6 +3733,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       controller = this.widget.controller;
     this.autofillGroup = AutofillGroup.maybeOf(this.context);
     this.boundConfiguration = this.desiredConfiguration();
+    this.boundPreferDomSelection = this.widget.preferDomSelection;
     this.boundLinePolicy = editableLinePolicy(this.widget.inputOptions);
     this.boundAction =
       this.widget.inputOptions?.action ?? (this.boundConfiguration.multiline ? 'enter' : 'done');
@@ -3928,12 +3953,56 @@ export class EditableTextState extends State<EditableText> implements TextSelect
             connection === this.connection ? this.readRangeBounds(start, end, expected) : null,
           readTextPosition: (point, options, expected) =>
             connection === this.connection ? this.readTextPosition(point, options, expected) : null,
+          get preferDomSelection() {
+            return (
+              connection === state.connection &&
+              state.widget.preferDomSelection &&
+              !state.widget.inputOptions?.selectableParagraph
+            );
+          },
+          readPresentation: () => {
+            const render = this.editableRender();
+            if (
+              !inputState.enabled ||
+              !isCurrentRoute(this.context) ||
+              !render?.attached ||
+              !render.hasSize ||
+              render.needsLayout ||
+              !render.isDisplayed
+            )
+              return null;
+            const { width, height } = render.size;
+            const bounds = projectSelectionRect(render, SourceRect.fromLTWH(0, 0, width, height));
+            return {
+              bounds,
+              visible: this.editorVisibleBounds(render),
+              width,
+              height,
+              scroll: render.scrollOffset,
+              textTop: render.textTop,
+              style: render.semantics?.editorStyle,
+            };
+          },
+          scrollChanged: (offset) => {
+            const render = this.editableRender();
+            if (render?.hasSize && !render.needsLayout)
+              render.scrollBy(
+                render.isMultiline
+                  ? offset.y - render.scrollOffset.y
+                  : offset.x - render.scrollOffset.x,
+              );
+          },
+          selectionPolicyChanged: () => {
+            if (this.mounted && connection === this.connection) {
+              this.stopSelectionDrag();
+              this.hideToolbar();
+              this.invalidated();
+            }
+          },
           prepareContextMenu: (position) =>
             connection === this.connection && this.prepareNativeContextMenu(position),
           canStartNativeTouchSelection: (position) => {
-            const options = this.widget.inputOptions;
-            const useNativeSelection =
-              options?.preferNativeTouchSelection ?? options?.contextMenuBuilder === undefined;
+            const useNativeSelection = this.widget.preferDomSelection;
             if (
               !inputState.enabled ||
               !inputState.focusable ||
@@ -3986,6 +4055,56 @@ export class EditableTextState extends State<EditableText> implements TextSelect
           },
         },
       );
+      if (this.widget.inputOptions?.selectableParagraph && this.widget.preferDomSelection) {
+        this.domParagraph = bindSingleDomSelection(this.context, {
+          id: this.widget.id,
+          read: () => {
+            const box = this.editableRender();
+            if (
+              !this.isCurrentEditingOwner(this.editingIdentity) ||
+              !isCurrentRoute(this.context) ||
+              !box?.attached ||
+              !box.hasSize ||
+              box.needsLayout ||
+              !box.textPainter
+            )
+              return null;
+            const scroll = box.scrollOffset;
+            return {
+              box,
+              painter: box.textPainter,
+              selectionColor: box.semantics?.editorStyle?.selectionColor ?? null,
+              offset: new SourceOffset(-scroll.x, box.textTop - scroll.y),
+            };
+          },
+          hasFocus: () => this.focus?.hasPrimaryFocus ?? false,
+          readSelection: () => controller.selection,
+          change: (range) => {
+            if (
+              range.anchor === controller.selection.anchor &&
+              range.focus === controller.selection.focus
+            )
+              return;
+            this.userUpdateTextEditingValue(
+              new SourceEditingValue({
+                text: controller.text,
+                selection: new SourceSelection({
+                  baseOffset: range.anchor,
+                  extentOffset: range.focus,
+                }),
+              }),
+              SelectionChangedCause.drag,
+            );
+          },
+          tap: () => this.widget.inputOptions?.onTap?.(),
+          focus: () => this.focus?.requestFocus(),
+          ownership: (active) => {
+            if (active === this.domParagraphActive) return;
+            this.domParagraphActive = active;
+            if (this.binding && this.mounted) this.invalidated();
+          },
+        });
+      }
       this.checkFormatterSupport();
       this.updateEditingMetadata();
       if (!this.focus) {
@@ -4020,6 +4139,8 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     }
   }
   private disconnect(preserveFocus = false): void {
+    this.domParagraph?.dispose();
+    this.domParagraph = undefined;
     this.focusRestorationToken = {};
     if (!preserveFocus) this.keyboardRequest = undefined;
     this.stopSelectionDrag();
@@ -4214,8 +4335,9 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     }
     if (old.inputOptions?.contextMenuBuilder !== this.widget.inputOptions?.contextMenuBuilder) {
       if (
-        !this.widget.inputOptions?.contextMenuBuilder &&
-        !this.widget.inputOptions?.selectionControls?.buildToolbar
+        this.widget.inputOptions?.contextMenuBuilder === null ||
+        (!this.widget.inputOptions?.contextMenuBuilder &&
+          !this.widget.inputOptions?.selectionControls?.buildToolbar)
       )
         this.hideToolbar(false);
       else this.selectionOverlay?.markNeedsBuild();
@@ -4227,6 +4349,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       next = this.desiredConfiguration(),
       action = this.widget.inputOptions?.action ?? (next.multiline ? 'enter' : 'done'),
       settingsChanged =
+        this.boundPreferDomSelection !== this.widget.preferDomSelection ||
         this.boundAction !== action ||
         editingConfigurationKey(this.boundConfiguration) !== editingConfigurationKey(next);
     if (identityChanged) {
@@ -4358,6 +4481,8 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     return {
       style: freezeEditorStyle({
         fontFamilies: families,
+        fontVariations: run.fontVariations,
+        fontFeatures: run.fontFeatures,
         fontSize: run.fontSize ?? scaler.scale(style.fontSize ?? 18),
         fontWeight: run.fontWeight ?? 400,
         fontStyle: run.fontStyle ?? 'normal',
@@ -4459,12 +4584,10 @@ export class EditableTextState extends State<EditableText> implements TextSelect
         affinity: this.selectionAffinity,
         focused,
         cursorVisible:
-          !this.binding?.nativeTouchSelectionActive &&
-          this.cursorVisible &&
-          options?.showCursor !== false,
+          !this.domSelectionActive && this.cursorVisible && options?.showCursor !== false,
         cursorColor:
           options?.cursorColor ?? selection.cursorColor ?? resolved?.style.color ?? 0xff000000,
-        selectionColor: this.binding?.nativeTouchSelectionActive
+        selectionColor: this.domSelectionActive
           ? 0
           : ((this.spellToolbar
               ? options?.spellCheckConfiguration?.misspelledSelectionColor?.toARGB32()

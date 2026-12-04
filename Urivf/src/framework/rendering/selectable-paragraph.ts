@@ -293,13 +293,14 @@ export class RenderSelectableParagraph extends RenderParagraph implements Gestur
     this.cancelDrags();
     super.detach();
   }
+  domSelection = false;
   protected override paintLocal(context: PaintingContext): void {
     if (!this.paragraph) return;
     this.ensureTextLayout();
     context.save();
     try {
       context.clip({ x: 0, y: 0, ...this.size });
-      if (this.selectionColor !== null) {
+      if (!this.domSelection && this.selectionColor !== null) {
         const range = this.controller.selection,
           selection = new TextSelection({ baseOffset: range.anchor, extentOffset: range.focus }),
           paint = new Paint({ color: this.selectionColor });

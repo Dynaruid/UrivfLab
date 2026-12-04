@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { cssColor, installSelectionStyle, setSelectionColors } from './selection-css.ts';
 import { freezeEditingConfiguration } from '@urivf/core/hosting/interaction';
 import { finite } from '@urivf/core/foundation/numbers';
 import type {
@@ -31,6 +32,7 @@ interface Editor {
   metadata?: EditingMetadata;
   value?: TextEditingValue;
   changed?: (value: TextEditingValue) => void;
+  refresh?: () => void;
   composing: boolean;
   used: boolean;
 }
@@ -248,10 +250,7 @@ export function createDomInteraction(
   let touchSelectionEditor: HTMLElement | null = null;
   function setTouchSelectionEditor(next: HTMLElement | null): void {
     if (next === touchSelectionEditor) return;
-    if (touchSelectionEditor && document.activeElement === touchSelectionEditor)
-      touchSelectionEditor.style.opacity = '0';
     touchSelectionEditor = next;
-    if (next) next.style.opacity = '1';
   }
   const selectionChanged = (event: Event) => {
     const active = document.activeElement;
@@ -372,13 +371,15 @@ export function createDomInteraction(
       const configuration = freezeEditingConfiguration(options?.configuration);
       const prepareContextMenu = options?.prepareContextMenu;
       const nativeTextMenu = !!(
-        accessibilityEnabled &&
         nativeContextMenuEnabled &&
         readViewport &&
-        prepareContextMenu
+        (options?.preferDomSelection ?? prepareContextMenu)
       );
-      const canStartTouchSelection =
-        nativeTextMenu && isIOS ? options?.canStartNativeTouchSelection : undefined;
+      const policyAllowsSelection = () =>
+        options?.preferDomSelection !== false && nativeContextMenuEnabled?.() === true;
+      const canStartTouchSelection = nativeTextMenu
+        ? options?.canStartNativeTouchSelection
+        : undefined;
       if (configuration.obscureText && /[\r\n]/.test(initial.text))
         throw new Error('Browser password editors cannot represent CR/LF');
       const editor = field(options?.id ?? 'editor');
@@ -388,6 +389,7 @@ export function createDomInteraction(
       // Keep that edit and the caret in the same native text control.
       if (
         os !== 'android' &&
+        (accessibilityEnabled || !options?.readPresentation) &&
         !nativeTextMenu &&
         readViewport &&
         hasBrowserEditContext(window) &&
@@ -471,7 +473,7 @@ export function createDomInteraction(
       let element: HTMLInputElement | HTMLTextAreaElement = control;
       Object.assign(element.style, inputCarrierStyle);
       if (nativeTextMenu) element.style.pointerEvents = 'auto';
-      const nativeCaretHitTest = isIOS && !configuration.readOnly;
+      const nativeCaretHitTest = isIOS && nativeTextMenu && !configuration.readOnly;
       element.style.setProperty('user-select', 'text');
       element.style.setProperty('-webkit-user-select', 'text');
       element.style.setProperty(
@@ -484,7 +486,7 @@ export function createDomInteraction(
         element.style.opacity = '1';
         element.style.padding = '0';
         element.style.margin = '0';
-        element.style.caretColor = '-apple-system-blue';
+        element.style.caretColor = 'Highlight';
       }
       if (nativeCaretHitTest || nativeTextMenu) {
         element.style.touchAction = canStartTouchSelection ? 'manipulation' : 'none';
@@ -624,12 +626,11 @@ export function createDomInteraction(
       const contextMenu: EventListener = (event) => {
         if (event.defaultPrevented) return;
         if (canStartTouchSelection) {
-          if (element !== touchSelectionEditor || !nativeContextMenuEnabled?.() || !admitsInput())
-            event.preventDefault();
+          if (!policyAllowsSelection() || !admitsInput()) event.preventDefault();
           return;
         }
         if (
-          !nativeContextMenuEnabled?.() ||
+          !policyAllowsSelection() ||
           !admitsInput() ||
           editor.composing ||
           !(event instanceof MouseEvent)
@@ -658,6 +659,13 @@ export function createDomInteraction(
       const listeners: [string, EventListener, AddEventListenerOptions?][] = [
         ['input', () => observe()],
         ['select', () => observe()],
+        [
+          'scroll',
+          () => {
+            if (nativeTextMenu && policyAllowsSelection() && document.activeElement === element)
+              options?.scrollChanged?.({ x: element.scrollLeft, y: element.scrollTop });
+          },
+        ],
         ['keydown', submit],
         ['keyup', () => observe()],
         ['mouseup', () => observe()],
@@ -668,8 +676,7 @@ export function createDomInteraction(
           () => {
             // WebKit locates the floating cursor by hit-testing the focused control.
             if (nativeCaretHitTest) element.style.pointerEvents = 'auto';
-            if (canStartTouchSelection && element !== touchSelectionEditor)
-              element.style.opacity = '0';
+            if (canStartTouchSelection && policyAllowsSelection()) setTouchSelectionEditor(element);
             if (!moving && !canceling && admitsInput()) options?.focusChanged?.(true);
           },
         ],
@@ -688,7 +695,8 @@ export function createDomInteraction(
         listeners.push([
           'touchstart',
           (event) => {
-            if (element !== touchSelectionEditor) event.preventDefault();
+            if (!policyAllowsSelection() || element !== touchSelectionEditor)
+              event.preventDefault();
           },
           { passive: false },
         ]);
@@ -775,7 +783,7 @@ export function createDomInteraction(
           return;
         }
         const focused = admitText(snapshot.text);
-        element.value = snapshot.text;
+        if (element.value !== snapshot.text) element.value = snapshot.text;
         setSelection(element, snapshot);
         if (focused && admitsInput()) {
           moving = true;
@@ -792,19 +800,82 @@ export function createDomInteraction(
         });
         editor.changed?.(editor.value);
       }
+      let previousPolicy = policyAllowsSelection();
+      const refresh = () => {
+        if (!alive || !options?.readPresentation) return;
+        const enabled = policyAllowsSelection();
+        if (previousPolicy !== enabled) {
+          previousPolicy = enabled;
+          if (!enabled && touchSelectionEditor === element) setTouchSelectionEditor(null);
+          options.selectionPolicyChanged?.();
+        }
+        const presentation = options.readPresentation();
+        const interactive = !!(presentation && canStartTouchSelection && enabled);
+        element.style.pointerEvents = interactive ? 'auto' : 'none';
+        element.style.opacity = interactive ? '1' : '0';
+        if (!element.isConnected && parent!.isConnected) place(element, parent!);
+        if (!presentation || !element.parentElement) {
+          element.style.display = 'none';
+          return;
+        }
+        const { bounds, visible, width, height, style, scroll, textTop } = presentation;
+        if (visible.width <= 0 || visible.height <= 0 || width <= 0 || height <= 0) {
+          element.style.pointerEvents = 'none';
+          element.style.clipPath = 'inset(100%)';
+          return;
+        }
+        const scaleX = bounds.width / width,
+          scaleY = bounds.height / height;
+        applyGeometry(
+          {
+            role: 'text-field',
+            bounds: visible,
+            editorGeometry: { bounds, scaleX, scaleY },
+          } as SemanticsNode,
+          element,
+          true,
+        );
+        if (style && interactive) {
+          setSelectionColors(element, style.selectionColor, style.color);
+          Object.assign(element.style, {
+            fontFamily: [
+              ...style.fontFamilies.map((f) => window.CSS.escape(f)),
+              'var(--urivf-selection-fallback, sans-serif)',
+            ].join(', '),
+            fontSize: style.fontSize + 'px',
+            fontWeight: String(style.fontWeight),
+            fontSynthesis: 'none',
+            fontVariationSettings: (style.fontVariations?.some((v) => v.axis === 'wght')
+              ? []
+              : ['"wght" ' + style.fontWeight]
+            )
+              .concat((style.fontVariations ?? []).map((v) => '"' + v.axis + '" ' + v.value))
+              .join(','),
+            fontFeatureSettings:
+              style.fontFeatures?.map((f) => '"' + f.name + '" ' + f.value).join(',') || 'normal',
+            fontStyle: style.fontStyle,
+            letterSpacing: style.letterSpacing + 'px',
+            wordSpacing: style.wordSpacing + 'px',
+            lineHeight: style.lineHeight + 'px',
+            textAlign: style.textAlign,
+            direction: style.textDirection,
+            paddingTop: element instanceof HTMLTextAreaElement ? Math.max(0, textTop) + 'px' : '0',
+            caretColor: cssColor(style.cursorColor),
+          });
+          if (Math.abs(element.scrollLeft - scroll.x) > 1) element.scrollLeft = scroll.x;
+          if (Math.abs(element.scrollTop - scroll.y) > 1) element.scrollTop = scroll.y;
+        }
+      };
+      editor.refresh = refresh;
       const binding: EditingBinding = {
         get isComposing() {
           return editor.composing;
         },
         get nativeContextMenuEnabled() {
-          return (
-            nativeTextMenu &&
-            (!isIOS || touchSelectionEditor === element) &&
-            nativeContextMenuEnabled?.() === true
-          );
+          return nativeTextMenu && policyAllowsSelection();
         },
         get nativeTouchSelectionActive() {
-          return touchSelectionEditor === element && nativeContextMenuEnabled?.() === true;
+          return !!canStartTouchSelection && policyAllowsSelection();
         },
         read: current,
         replace,
@@ -857,6 +928,7 @@ export function createDomInteraction(
           if (element === touchSelectionEditor) setTouchSelectionEditor(null);
           nativeContextMenuTargets.delete(element);
           delete editor.binding;
+          delete editor.refresh;
           delete editor.metadata;
           delete editor.value;
           delete editor.changed;
@@ -865,6 +937,9 @@ export function createDomInteraction(
           element.style.pointerEvents = 'none';
           element.value = '';
           element.style.display = 'none';
+          if (element !== input) element.remove();
+          if (fields.get(options?.id ?? 'editor') === editor)
+            fields.delete(options?.id ?? 'editor');
           editorPublicationDirty = true;
         },
       };
@@ -1116,6 +1191,8 @@ export function createDomInteraction(
         cursor?.remove(editor.element);
         editor.element.style.display = 'none';
         editor.element.onkeydown = null;
+        if (editor.binding && editor.refresh && editor.element.parentElement !== parent)
+          place(editor.element, parent!);
         if (!editor.binding) {
           if (editor.element !== input) editor.element.remove();
           fields.delete(id);
@@ -1158,26 +1235,6 @@ export function createDomInteraction(
       const retained = previousElements.has(element),
         previous = retained ? previousNodes.get(node.id) : undefined;
       writes += applyGeometry(node, element, retained);
-      if (
-        isIOS &&
-        touchSelectionEditors.has(element) &&
-        node.editorStyle &&
-        previous?.editorStyle !== node.editorStyle
-      ) {
-        const s = node.editorStyle;
-        Object.assign(element.style, {
-          fontFamily:
-            s.fontFamilies.map((family) => window.CSS.escape(family)).join(', ') || 'sans-serif',
-          fontSize: s.fontSize + 'px',
-          fontWeight: String(s.fontWeight),
-          fontStyle: s.fontStyle,
-          letterSpacing: s.letterSpacing + 'px',
-          wordSpacing: s.wordSpacing + 'px',
-          lineHeight: s.lineHeight + 'px',
-          textAlign: s.textAlign,
-          direction: s.textDirection,
-        });
-      }
       if (!previous || !sameContent(previous, node)) applyContent(node, element);
       if (touchSelectionEditors.has(element) && previous?.enabled !== node.enabled)
         element.style.pointerEvents = node.enabled ? 'auto' : 'none';
@@ -1348,10 +1405,14 @@ export function createDomInteraction(
     },
     dispose: hide,
   };
+  const selectionStyle = installSelectionStyle(document);
   document.addEventListener('selectionchange', selectionChanged);
   return {
     editing,
     semantics,
+    refreshEditors: () => {
+      for (const editor of fields.values()) editor.refresh?.();
+    },
     beginNativeTouchSelection: (target: EventTarget | null, position: { x: number; y: number }) => {
       const next =
         target instanceof HTMLElement &&
@@ -1387,7 +1448,7 @@ export function createDomInteraction(
     usesNativeEditingMenu: (target: EventTarget | null) =>
       target instanceof HTMLElement &&
       nativeContextMenuTargets.has(target) &&
-      (!isIOS || touchSelectionEditor === target) &&
+      touchSelectionEditors.get(target)?.preferDomSelection !== false &&
       nativeContextMenuEnabled?.() === true,
     ownsEditingTarget: (target: EventTarget | null) =>
       !closed &&
@@ -1406,6 +1467,7 @@ export function createDomInteraction(
       semanticsAdjustmentTargets.has(target),
     dispose() {
       if (closed) return;
+      selectionStyle.remove();
       document.removeEventListener('selectionchange', selectionChanged);
       editing.dispose();
       semantics.dispose();

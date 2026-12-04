@@ -6,6 +6,8 @@ import type { TextAlign, FontStyle } from '../ui/typography.ts';
  * Styling is snapshot metadata, independent of editing configuration and revisions. */
 export interface EditorStyle {
   readonly fontFamilies: readonly string[];
+  readonly fontFeatures?: import('../ui/text-styles.ts').TextRunStyle['fontFeatures'];
+  readonly fontVariations?: import('../ui/text-styles.ts').TextRunStyle['fontVariations'];
   readonly fontSize: number;
   readonly fontWeight: number;
   readonly fontStyle: FontStyle;
@@ -63,5 +65,14 @@ export function freezeEditorStyle(value: EditorStyle): EditorStyle {
     'invalid-editor-style',
     'Invalid editor alignment/direction',
   );
-  return Object.freeze({ ...value, fontFamilies: Object.freeze([...value.fontFamilies]) });
+  return Object.freeze({
+    ...value,
+    fontFamilies: Object.freeze([...value.fontFamilies]),
+    ...(value.fontFeatures
+      ? { fontFeatures: Object.freeze(value.fontFeatures.map((f) => Object.freeze({ ...f }))) }
+      : {}),
+    ...(value.fontVariations
+      ? { fontVariations: Object.freeze(value.fontVariations.map((v) => Object.freeze({ ...v }))) }
+      : {}),
+  });
 }

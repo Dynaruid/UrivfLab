@@ -64,6 +64,16 @@ export class SelectableTextContainerDelegate extends StaticSelectionContainerDel
   constructor(private readonly textKey: GlobalKey) {
     super();
   }
+  override collectDomFragments(
+    result: import('../rendering/paragraph-fragment.ts').SelectableParagraphFragment[],
+  ): boolean {
+    const render = this.textKey.currentContext?.findRenderObject();
+    return (
+      render instanceof RenderParagraph &&
+      !render.plainText.includes('\ufffc') &&
+      super.collectDomFragments(result)
+    );
+  }
   protected get paragraph(): RenderParagraph {
     const render = this.textKey.currentContext?.findRenderObject();
     invariant(

@@ -93,7 +93,7 @@ class _SelectionContainerState extends SelectionRegistrant(_SelectableState) {
     status: SelectionStatus.none,
     hasContent: true,
   });
-  private get delegate(): SelectionContainerDelegate {
+  get delegate(): SelectionContainerDelegate {
     invariant(
       this.widget.delegate !== null,
       'disabled-selection-container',
@@ -241,6 +241,9 @@ class _SelectionContainerState extends SelectionRegistrant(_SelectableState) {
       ? SelectionRegistrarScope._disabled(this.widget.child)
       : new SelectionRegistrarScope({ registrar: this.delegate, child: this.widget.child });
   }
+}
+export function nestedSelectionDelegate(child: Selectable): SelectionContainerDelegate | null {
+  return child instanceof _SelectionContainerState ? child.delegate : null;
 }
 export class SelectionRegistrarScope extends InheritedWidget {
   readonly registrar: SelectionRegistrar | null;

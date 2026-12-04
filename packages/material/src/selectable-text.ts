@@ -2,6 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter packages/flutter/lib/src/material/selectable_text.dart
 // at 71e4717a61786faab4c7aa39825989305ed29e8a.
+import { prefersDomSelection } from '@urivf/core/hosting/interaction';
 import { CupertinoTheme } from '@urivf/cupertino/theme';
 import {
   cupertinoTextSelectionHandleControls,
@@ -72,6 +73,7 @@ export interface SelectableTextOptions extends WidgetOptions {
   readonly selectionWidthStyle?: BoxWidthStyle;
   readonly dragStartBehavior?: DragStartBehavior;
   readonly enableInteractiveSelection?: boolean;
+  readonly selectionInteractionMode?: EditableTextOptions['selectionInteractionMode'];
   readonly selectionControls?: TextSelectionControls | null;
   readonly onTap?: (() => void) | null;
   readonly scrollPhysics?: EditableTextOptions['scrollPhysics'];
@@ -273,11 +275,11 @@ class SelectableTextState extends State<SelectableText> {
           options.magnifierConfiguration ?? TextMagnifier.adaptiveMagnifierConfiguration,
         onSelectionChanged: this.handleSelection,
         contextMenuBuilder:
-          options.contextMenuBuilder === undefined ? this.contextMenu : options.contextMenuBuilder,
-        preferNativeTouchSelection:
-          options.contextMenuBuilder === undefined &&
-          !options.selectionControls &&
-          !options.magnifierConfiguration,
+          options.contextMenuBuilder === undefined && !options.selectionControls?.buildToolbar
+            ? this.contextMenu
+            : options.contextMenuBuilder,
+        selectableParagraph: true,
+        preferNativeTouchSelection: prefersDomSelection(options),
       },
     );
     return new Semantics({

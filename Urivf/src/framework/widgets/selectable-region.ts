@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Reviewed port of the pinned widgets/selectable_region.dart delegates.
-import { SelectionContainerDelegate } from './selection-container.ts';
+import { SelectableParagraphFragment } from '../rendering/paragraph-fragment.ts';
+import type { DomSelectionRange } from '../../hosting/interaction.ts';
+import { nestedSelectionDelegate, SelectionContainerDelegate } from './selection-container.ts';
 import type { BuildContext } from './framework.ts';
 import { maybeTickerScheduler } from './ticker-scheduler.ts';
 import { ChangeNotifier } from '../../foundation/notifier.ts';
@@ -42,6 +44,51 @@ function debugAssert(condition: boolean, code: string): void {
 /** Combines child selection geometry and dispatches events in screen order. */
 export abstract class MultiSelectableSelectionContainerDelegate extends SelectionContainerDelegate {
   selectables: Selectable[] = [];
+  collectDomFragments(result: SelectableParagraphFragment[]): boolean {
+    for (const child of this.selectables) {
+      if (child instanceof SelectableParagraphFragment) {
+        if (child.range.start !== 0 || child.range.end !== child.fullText.length) return false;
+        result.push(child);
+      } else {
+        const nested = nestedSelectionDelegate(child);
+        if (
+          !(nested instanceof MultiSelectableSelectionContainerDelegate) ||
+          !nested.collectDomFragments(result)
+        )
+          return false;
+      }
+    }
+    return true;
+  }
+  applyDomSelection(ranges: ReadonlyMap<string, DomSelectionRange>, backward: boolean): boolean {
+    this.isHandlingSelectionEvent = true;
+    let first = -1,
+      last = -1;
+    try {
+      for (const [i, child] of this.selectables.entries()) {
+        let selected = false;
+        if (child instanceof SelectableParagraphFragment) {
+          const range = ranges.get(child.paragraph.semanticsId);
+          child.applyDomSelection(range);
+          selected = !!range;
+        } else {
+          const delegate = nestedSelectionDelegate(child);
+          if (delegate instanceof MultiSelectableSelectionContainerDelegate)
+            selected = delegate.applyDomSelection(ranges, backward);
+        }
+        if (selected) {
+          if (first === -1) first = i;
+          last = i;
+        }
+      }
+      this.currentSelectionStartIndex = backward ? last : first;
+      this.currentSelectionEndIndex = backward ? first : last;
+    } finally {
+      this.isHandlingSelectionEvent = false;
+    }
+    this.updateSelectionGeometry();
+    return first !== -1;
+  }
   protected currentSelectionEndIndex = -1;
   protected currentSelectionStartIndex = -1;
   override getSelectionLine(isEnd: boolean): SelectionLineGeometry | null {

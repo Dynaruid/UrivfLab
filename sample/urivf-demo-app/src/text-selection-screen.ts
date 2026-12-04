@@ -27,10 +27,10 @@ import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import { BrowserContextMenu } from '@urivf/core/services/browser-context-menu';
 import { SuggestionSpan } from '@urivf/core/services/spell-check';
 import { SelectionChangedCause } from '@urivf/core/services/text-input';
+import { Color } from '@urivf/core/ui/color';
 import { TextRange } from '@urivf/core/ui/text-range';
 import { CupertinoSearchTextField } from '@urivf/cupertino/search-field';
 import { CupertinoTextField } from '@urivf/cupertino/text-field';
-import { CupertinoTextMagnifier } from '@urivf/cupertino/magnifier';
 import { AdaptiveTextSelectionToolbar } from '@urivf/material/adaptive-text-selection-toolbar';
 import { AppBar } from '@urivf/material/app-bar';
 import { IconButton } from '@urivf/material/icon-button';
@@ -43,10 +43,7 @@ import { SelectionArea } from '@urivf/material/selection-area';
 import { TextButton } from '@urivf/material/text-button';
 import { TextField } from '@urivf/material/text-field';
 import { TextFormField } from '@urivf/material/text-form-field';
-import {
-  materialTextSelectionControls,
-  materialTextSelectionHandleControls,
-} from '@urivf/material/text-selection';
+import { materialTextSelectionControls } from '@urivf/material/text-selection';
 import { Theme } from '@urivf/material/theme';
 import { getFrontendHost } from '@urivf/sdk/frontend/dom/environment';
 
@@ -107,12 +104,6 @@ declare global {
 }
 
 const nullMagnifier = new TextMagnifierConfiguration({ magnifierBuilder: () => null });
-const cupertinoMagnifier = new TextMagnifierConfiguration({
-  preferNative: true,
-  magnifierBuilder: (_context, controller, magnifierInfo) =>
-    new CupertinoTextMagnifier({ controller, magnifierInfo }),
-});
-
 function reportReadOnlySelection(id: string, span: TextSpan, anchor: number, focus: number) {
   window.urivfDemoSelectionProbe?.(
     id,
@@ -166,6 +157,7 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
     }
     return observed;
   }
+  private frameworkMode = true;
   private readonly fields = {
     material: new TextEditingController(greeting),
     materialMultiline: new TextEditingController(multiline),
@@ -182,6 +174,8 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
     spell: new TextEditingController('Fix teh word'),
     noLens: new TextEditingController(greeting),
     nullLens: new TextEditingController(greeting),
+    framework: new TextEditingController(greeting),
+    lens: new TextEditingController(greeting),
   };
   override dispose(): void {
     for (const field of Object.values(this.fields)) field.dispose();
@@ -191,12 +185,10 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
     const theme = Theme.of(context),
       deployment = getFrontendHost();
     const messenger = context.services.binaryMessenger;
-    const desktopBrowser =
-      deployment.target === 'web' && !['android', 'iOS'].includes(deployment.os);
-    const nativeMenu = BrowserContextMenu.usesNativeMenu(
-      context.services.nativeSelectionContextMenu,
-      messenger,
-    );
+    const browser = deployment.target === 'web';
+    const nativeMenu =
+      context.services.nativeSelectionContextMenu?.domSelectionEnabled ??
+      BrowserContextMenu.usesNativeMenu(context.services.nativeSelectionContextMenu, messenger);
     const f = this.fields;
     const field = (
       id: string,
@@ -209,11 +201,15 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
         controller,
         decoration: new InputDecoration({ labelText: label }),
         style: selectionStyle,
+        onSelectionChanged: ({ baseOffset, extentOffset }) =>
+          window.urivfDemoSelectionProbe?.(
+            id,
+            controller.text.slice(
+              Math.min(baseOffset, extentOffset),
+              Math.max(baseOffset, extentOffset),
+            ),
+          ),
         ...options,
-        magnifierConfiguration: this.observeMagnifier(
-          id,
-          options.magnifierConfiguration ?? TextMagnifier.adaptiveMagnifierConfiguration,
-        ),
       });
     const section = (title: string, child: Widget): Widget[] => [
       new Text(title, { fontSize: 14 }),
@@ -232,7 +228,7 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
           },
         }),
         actions:
-          desktopBrowser && messenger
+          browser && messenger
             ? [
                 new TextButton({
                   child: new Text(nativeMenu ? 'Use Urivf menus' : 'Use browser menus'),
@@ -265,6 +261,14 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
               placeholder: 'Cupertino single line',
               controller: f.cupertino,
               style: selectionStyle,
+              onSelectionChanged: ({ baseOffset, extentOffset }) =>
+                window.urivfDemoSelectionProbe?.(
+                  'cupertino',
+                  f.cupertino.text.slice(
+                    Math.min(baseOffset, extentOffset),
+                    Math.max(baseOffset, extentOffset),
+                  ),
+                ),
             }),
           ),
           ...section(
@@ -276,18 +280,13 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
               style: selectionStyle,
               minLines: 3,
               maxLines: 3,
-              ...(window.urivfDemoMagnifierProbe
-                ? {
-                    magnifierConfiguration: this.observeMagnifier(
-                      'cupertino-multiline',
-                      cupertinoMagnifier,
-                    ),
-                  }
-                : {}),
             }),
           ),
           field('empty', 'Empty field', f.empty),
-          field('read-only', 'Read-only field', f.readOnly, { readOnly: true }),
+          field('read-only', 'Read-only field', f.readOnly, {
+            readOnly: true,
+            selectionColor: new Color(0xff29465c),
+          }),
           field('password', 'Password field', f.password, { obscureText: true }),
           field('no-selection', 'Selection disabled', f.noSelection, {
             enableInteractiveSelection: false,
@@ -298,10 +297,6 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
             selectionSurface(
               'material-readonly',
               SelectableText.rich(materialReadOnly, {
-                magnifierConfiguration: this.observeMagnifier(
-                  'material-readonly',
-                  TextMagnifier.adaptiveMagnifierConfiguration,
-                ),
                 onSelectionChanged: ({ baseOffset, extentOffset }) =>
                   reportReadOnlySelection(
                     'material-readonly',
@@ -317,18 +312,9 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
             selectionSurface(
               'core-readonly',
               CoreSelectableText.rich(coreReadOnly, {
+                selectionColor: 0xffffd980,
                 onSelectionChanged: ({ anchor, focus }) =>
                   reportReadOnlySelection('core-readonly', coreReadOnly, anchor, focus),
-                selectionControls: materialTextSelectionHandleControls,
-                magnifierConfiguration: this.observeMagnifier(
-                  'core-readonly',
-                  TextMagnifier.adaptiveMagnifierConfiguration,
-                ),
-                contextMenuBuilder: (_context, state) =>
-                  AdaptiveTextSelectionToolbar.buttonItems({
-                    anchors: state.contextMenuAnchors,
-                    buttonItems: state.contextMenuButtonItems,
-                  }),
               }),
             ),
           ),
@@ -338,10 +324,6 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
               undefined,
               130,
               new SelectionArea({
-                magnifierConfiguration: this.observeMagnifier(
-                  'paragraph-selection',
-                  TextMagnifier.adaptiveMagnifierConfiguration,
-                ),
                 onSelectionChanged: (content) =>
                   window.urivfDemoSelectionProbe?.('paragraph-selection', content?.plainText ?? ''),
                 child: new ListView({
@@ -356,6 +338,7 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
                       Text.rich(rich('Second paragraph — שלום')),
                     ),
                     new Text('세 번째 문단\nA second line about selection 🚀'),
+                    new Text('가족 👨‍👩‍👧‍👦 · السَّلَامُ عَلَيْكُمْ · ภาษาไทย กำลังดี'),
                     new Text('Fourth paragraph\nMove a handle to the edge.'),
                     Text.rich(rich('마지막 문단 — end of the list')),
                   ],
@@ -426,6 +409,24 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
               ],
             }),
           ),
+          field('framework', 'Selection mode', f.framework, {
+            selectionInteractionMode: this.frameworkMode ? 'framework' : 'auto',
+          }),
+          new TextButton({
+            child: new Text(
+              this.frameworkMode ? 'Switch field to auto' : 'Switch field to framework',
+            ),
+            onPressed: () =>
+              this.setState(() => {
+                this.frameworkMode = !this.frameworkMode;
+              }),
+          }),
+          field('lens', 'Custom magnifier', f.lens, {
+            magnifierConfiguration: this.observeMagnifier(
+              'lens',
+              TextMagnifier.adaptiveMagnifierConfiguration,
+            ),
+          }),
           field('legacy', 'Legacy selection menu', f.legacy, {
             selectionControls: materialTextSelectionControls,
           }),

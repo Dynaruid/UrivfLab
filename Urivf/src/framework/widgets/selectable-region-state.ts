@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Reviewed SelectableRegion/State and private Actions from widgets/selectable_region.dart.
+import { SelectedContent } from '../rendering/selection.ts';
+import { domSelectionParagraph, paragraphHit } from './dom-selection-paragraph.ts';
+import type { SelectableParagraphFragment } from '../rendering/paragraph-fragment.ts';
 import { State, StatefulWidget, Element } from './framework.ts';
 import type { Widget, BuildContext } from './framework.ts';
 import type { Key } from '../../foundation/key.ts';
@@ -35,12 +38,7 @@ import {
   DirectionallyExtendSelectionEvent,
   SelectionExtendDirection,
 } from '../rendering/selection.ts';
-import type {
-  Selectable,
-  SelectionRegistrar,
-  SelectionGeometry,
-  SelectedContent,
-} from '../rendering/selection.ts';
+import type { Selectable, SelectionRegistrar, SelectionGeometry } from '../rendering/selection.ts';
 import {
   TextEditingValue,
   TextSelectionDelegate,
@@ -135,6 +133,7 @@ export interface SelectableRegionBrowserContextMenu {
   detach(client: SelectionContainerDelegate): void;
 }
 export interface SelectableRegionOptions {
+  readonly preferDomSelection?: boolean;
   readonly key?: Key | null;
   readonly child: Widget;
   readonly selectionControls: TextSelectionControls;
@@ -154,7 +153,9 @@ export class SelectableRegion extends StatefulWidget {
   readonly onSelectionChanged: ((content: SelectedContent | null) => void) | null;
   readonly browserContextMenu: SelectableRegionBrowserContextMenu | null;
   readonly processTextService: ProcessTextService | undefined;
+  readonly preferDomSelection: boolean | undefined;
   constructor({
+    preferDomSelection,
     key = null,
     child,
     selectionControls,
@@ -166,6 +167,7 @@ export class SelectableRegion extends StatefulWidget {
     processTextService,
   }: SelectableRegionOptions) {
     super(key);
+    this.preferDomSelection = preferDomSelection;
     this.child = child;
     this.selectionControls = selectionControls;
     this.focusNode = focusNode;
@@ -223,6 +225,90 @@ export class SelectableRegionState
   private localFocus: FocusNode | null = null;
   private lastOrientation: 'portrait' | 'landscape' | null = null;
   private lastContent: SelectedContent | null = null;
+  private domBinding: Disposable | undefined;
+  private domFragments: SelectableParagraphFragment[] = [];
+  private releaseDomFragments(): void {
+    for (const fragment of this.domFragments) fragment.setDomOwned(false);
+    this.domFragments = [];
+  }
+  private bindDom(): void {
+    this.domBinding?.dispose();
+    this.domBinding = undefined;
+    this.releaseDomFragments();
+    const host = this.context.services.nativeSelectionContextMenu;
+    if (!this.widget.preferDomSelection || !host?.bindReadOnly) return;
+    this.domBinding = host.bindReadOnly(this.context.services.owner, {
+      readParagraphs: () => {
+        const fragments: SelectableParagraphFragment[] = [];
+        if (
+          this.retired ||
+          !(this.context instanceof Element) ||
+          !this.context.active ||
+          !isCurrentRoute(this.context) ||
+          !this.selectionDelegate.collectDomFragments(fragments)
+        ) {
+          this.releaseDomFragments();
+          return null;
+        }
+        const { logicalWidth, logicalHeight } = this.context.services.readMetrics();
+        const viewport = Rect.fromLTWH(0, 0, logicalWidth, logicalHeight);
+        const paragraphs = [];
+        for (const fragment of fragments) {
+          const box = fragment.paragraph;
+          const data = domSelectionParagraph(
+            box.semanticsId,
+            box,
+            box.selectionPainter,
+            viewport,
+            box.selectionColor,
+          );
+          if (!data) {
+            this.releaseDomFragments();
+            return null;
+          }
+          paragraphs.push(data);
+        }
+        const next = new Set(fragments);
+        for (const old of this.domFragments) if (!next.has(old)) old.setDomOwned(false);
+        for (const fragment of fragments) fragment.setDomOwned(true);
+        this.domFragments = fragments;
+        return paragraphs;
+      },
+      focus: () => {
+        this.dismissSelectionUI();
+        this.focusNode.requestFocus();
+      },
+      hasFocus: () => this.focusNode.hasPrimaryFocus,
+      readRegionSelection: () => {
+        if (!this.focusNode.hasPrimaryFocus) return null;
+        const selected = this.domFragments.filter((f) => f.selection);
+        const first = selected[0],
+          last = selected.at(-1);
+        if (!first || !last) return null;
+        const range = this.selectionDelegate.getSelection();
+        const backward = range && range.startOffset > range.endOffset;
+        const a = backward ? last : first,
+          f = backward ? first : last;
+        return {
+          anchor: { id: a.paragraph.semanticsId, offset: a.selection!.baseOffset },
+          focus: { id: f.paragraph.semanticsId, offset: f.selection!.extentOffset },
+        };
+      },
+      hit: (id, point) =>
+        isCurrentRoute(this.context) &&
+        this.domFragments.some(
+          (f) => f.paragraph.semanticsId === id && paragraphHit(f.paragraph, point),
+        ),
+      change: (ranges, text, backward) => {
+        this.selectionDelegate.applyDomSelection(ranges, backward);
+        const content = ranges.size ? new SelectedContent({ plainText: text }) : null;
+        if (content?.plainText !== this.lastContent?.plainText) {
+          this.lastContent = content;
+          this.widget.onSelectionChanged?.(content);
+        }
+      },
+    });
+  }
   private readonly startLink = new LayerLink();
   private readonly endLink = new LayerLink();
   private readonly toolbarLink = new LayerLink();
@@ -270,7 +356,10 @@ export class SelectableRegionState
   }
   private get webContextMenuEnabled(): boolean {
     const { nativeSelectionContextMenu, binaryMessenger } = this.context.services;
-    return BrowserContextMenu.usesNativeMenu(nativeSelectionContextMenu, binaryMessenger);
+    return (
+      this.widget.preferDomSelection === undefined &&
+      BrowserContextMenu.usesNativeMenu(nativeSelectionContextMenu, binaryMessenger)
+    );
   }
   private readonly defaultBrowserContextMenu: SelectableRegionBrowserContextMenu = {
     wrap: (_context, child) => new PlatformSelectableRegionContextMenu(child),
@@ -283,6 +372,7 @@ export class SelectableRegionState
   }
   override initState(): void {
     super.initState();
+    this.bindDom();
     this.focusNode.addListener(this.focusChanged);
     if (this.context instanceof Element) {
       const manager = this.context.owner.focus;
@@ -302,6 +392,7 @@ export class SelectableRegionState
     this.menuPolicyObservation =
       this.context.services.nativeSelectionContextMenu?.observeMenuPolicy?.(() => {
         if (this.retired || !(this.context instanceof Element) || !this.context.active) return;
+        this.releaseDomFragments();
         this.dismissSelectionUI();
         if (this.webContextMenuEnabled && this.focusNode.hasFocus)
           this.effectiveBrowserContextMenu.attach(this.selectionDelegate);
@@ -339,6 +430,10 @@ export class SelectableRegionState
   }
   override didUpdateWidget(old: SelectableRegion): void {
     super.didUpdateWidget(old);
+    if (old.preferDomSelection !== this.widget.preferDomSelection) {
+      this.dismissSelectionUI();
+      this.bindDom();
+    }
     if (
       old.selectionControls !== this.widget.selectionControls ||
       old.magnifierConfiguration !== this.widget.magnifierConfiguration ||
@@ -385,6 +480,7 @@ export class SelectableRegionState
           ? TextSelection.collapsed(1)
           : new TextSelection({ baseOffset: 0, extentOffset: 1 }),
     });
+    if (this.domFragments.length) return;
     if (this.overlayGeometry) this.updateOverlay();
     else {
       this.stopMagnifierDrag();
@@ -874,7 +970,8 @@ export class SelectableRegionState
       this.retired ||
       !this.overlayGeometry ||
       this.widget.contextMenuBuilder === null ||
-      this.webContextMenuEnabled
+      this.webContextMenuEnabled ||
+      this.domFragments.length > 0
     )
       return false;
     if (this.overlay === null) this.createOverlay();
@@ -1181,6 +1278,8 @@ export class SelectableRegionState
     const errors: unknown[] = [];
     for (const close of [
       () => this.dismissSelectionUI(),
+      () => this.domBinding?.dispose(),
+      () => this.releaseDomFragments(),
       () => this.visibilityObservation?.dispose(),
       () => this.menuPolicyObservation?.dispose(),
       () => this.releaseKeys?.(),

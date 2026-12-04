@@ -2,6 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/text_field.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
 // M3 field composition. Core owns the editor, focus, formatting and controller.
+import { prefersDomSelection } from '@urivf/core/hosting/interaction';
 import { StatefulWidget, Element } from '@urivf/core/framework/widgets/framework';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
 import type {
@@ -129,6 +130,7 @@ export interface TextFieldOptions extends WidgetOptions {
   readonly scrollPhysics?: EditableTextOptions['scrollPhysics'];
   readonly scrollBehavior?: EditableTextOptions['scrollBehavior'];
   readonly cursorColor?: Color | null;
+  readonly selectionColor?: Color | null;
   readonly cursorErrorColor?: Color | null;
   readonly cursorWidth?: number;
   readonly cursorHeight?: number;
@@ -137,6 +139,7 @@ export interface TextFieldOptions extends WidgetOptions {
   readonly strutStyle?: EditableTextOptions['strutStyle'];
   readonly textScaler?: EditableTextOptions['textScaler'];
   readonly enableInteractiveSelection?: boolean | null;
+  readonly selectionInteractionMode?: EditableTextOptions['selectionInteractionMode'];
   readonly selectionControls?: EditableTextOptions['selectionControls'];
   readonly selectionHeightStyle?: EditableTextOptions['selectionHeightStyle'];
   readonly selectionWidthStyle?: EditableTextOptions['selectionWidthStyle'];
@@ -494,13 +497,10 @@ class TextFieldState extends RestorationMixin<TextField> {
                     ? materialTextSelectionHandleControls
                     : desktopTextSelectionHandleControls),
             contextMenuBuilder:
-              o.contextMenuBuilder === undefined
+              o.contextMenuBuilder === undefined && !o.selectionControls?.buildToolbar
                 ? TextField.defaultContextMenuBuilder
                 : o.contextMenuBuilder,
-            preferNativeTouchSelection:
-              o.contextMenuBuilder === undefined &&
-              !o.selectionControls &&
-              !o.magnifierConfiguration,
+            preferNativeTouchSelection: prefersDomSelection(o),
             spellCheckConfiguration: ['iOS', 'macOS'].includes(
               FoundationPlatform.defaultTargetPlatform,
             )
@@ -559,6 +559,7 @@ class TextFieldState extends RestorationMixin<TextField> {
               ? (o.cursorErrorColor?.toARGB32() ?? theme.colorScheme.error)
               : (o.cursorColor?.toARGB32() ?? selection.cursorColor ?? theme.colorScheme.primary),
             selectionColor:
+              o.selectionColor?.toARGB32() ??
               selection.selectionColor ??
               new Color(theme.colorScheme.primary).withOpacity(0.4).toARGB32(),
             ...(o.textInputAction ? { action: o.textInputAction } : {}),

@@ -2,6 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/cupertino/text_field.dart
 // Revision: 71e4717a61786faab4c7aa39825989305ed29e8a
+import { prefersDomSelection } from '@urivf/core/hosting/interaction';
 import { StatefulWidget, State, Element } from '@urivf/core/framework/widgets/framework';
 import type { Widget, WidgetOptions, BuildContext } from '@urivf/core/framework/widgets/framework';
 import { Align, Expanded, Padding, Row, SizedBox, Text } from '@urivf/core/framework/widgets/basic';
@@ -172,6 +173,7 @@ export interface CupertinoTextFieldOptions extends WidgetOptions {
   readonly maxLengthEnforcement?: MaxLengthEnforcement | null;
   readonly inputFormatters?: readonly TextInputFormatter[];
   readonly cursorColor?: Color | null;
+  readonly selectionColor?: Color | null;
   readonly scrollController?: EditableTextOptions['scrollController'];
   readonly scrollPhysics?: EditableTextOptions['scrollPhysics'];
   readonly cursorWidth?: number;
@@ -183,7 +185,9 @@ export interface CupertinoTextFieldOptions extends WidgetOptions {
   readonly strutStyle?: EditableTextOptions['strutStyle'];
   readonly textScaler?: EditableTextOptions['textScaler'];
   readonly enableInteractiveSelection?: boolean | null;
+  readonly selectionInteractionMode?: EditableTextOptions['selectionInteractionMode'];
   readonly selectionControls?: EditableTextOptions['selectionControls'];
+  readonly onSelectionChanged?: EditableTextOptions['onSelectionChanged'];
   readonly contextMenuBuilder?: EditableTextOptions['contextMenuBuilder'];
   readonly spellCheckConfiguration?: SpellCheckConfiguration | null;
   readonly magnifierConfiguration?: EditableTextOptions['magnifierConfiguration'];
@@ -500,11 +504,11 @@ class CupertinoTextFieldState extends RestorationMixin<CupertinoTextField> {
             ? cupertinoTextSelectionHandleControls
             : cupertinoDesktopTextSelectionHandleControls),
         contextMenuBuilder:
-          o.contextMenuBuilder === undefined
+          o.contextMenuBuilder === undefined && !o.selectionControls?.buildToolbar
             ? CupertinoTextField.defaultContextMenuBuilder
             : o.contextMenuBuilder,
-        preferNativeTouchSelection:
-          o.contextMenuBuilder === undefined && !o.selectionControls && !o.magnifierConfiguration,
+        ...(o.onSelectionChanged ? { onSelectionChanged: o.onSelectionChanged } : {}),
+        preferNativeTouchSelection: prefersDomSelection(o),
         spellCheckConfiguration: CupertinoTextField.inferIOSSpellCheckConfiguration(
           o.spellCheckConfiguration,
           context,
@@ -553,7 +557,9 @@ class CupertinoTextFieldState extends RestorationMixin<CupertinoTextField> {
         scrollPhysics: o.scrollPhysics ?? null,
         cursorColor,
         selectionColor: this.focus.hasFocus
-          ? (selection.selectionColor ?? new Color(theme.primaryColor).withOpacity(0.2).toARGB32())
+          ? (o.selectionColor?.toARGB32() ??
+            selection.selectionColor ??
+            new Color(theme.primaryColor).withOpacity(0.2).toARGB32())
           : 0,
         inputFormatters: [
           ...(o.inputFormatters ?? []),
