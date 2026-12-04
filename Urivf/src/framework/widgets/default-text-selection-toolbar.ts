@@ -3,7 +3,7 @@ import { FoundationPlatform } from '../../foundation/platform.ts';
 import { EdgeInsets } from '../painting/edge-insets.ts';
 import { Localizations } from './app-data.ts';
 import { ColoredBox, Padding, SizedBox, Text } from './basic.ts';
-import { ContextMenuButtonFocus } from './context-menu-controller.ts';
+import { ContextMenuButtonFocus, NativeTextSelectionToolbar } from './context-menu-controller.ts';
 import type { ContextMenuButtonItem } from './context-menu-button-item.ts';
 import { CustomSingleChildLayout } from './custom-layout.ts';
 import { DesktopTextSelectionToolbarLayoutDelegate } from './desktop-text-selection-toolbar-layout-delegate.ts';
@@ -17,14 +17,16 @@ import { Wrap } from './wrap.ts';
 
 export function buildDefaultTextSelectionToolbar(
   context: BuildContext,
-  { primaryAnchor, secondaryAnchor }: TextSelectionToolbarAnchors,
+  anchors: TextSelectionToolbarAnchors,
   items: readonly ContextMenuButtonItem[],
+  selectedText?: string,
 ): Widget {
   if (!items.length) return SizedBox.shrink();
   const locale = context.maybeDependOn(Localizations);
   const labels =
     locale?.resource(WidgetsLocalizations) ??
     WidgetsLocalizations.forLocale(locale?.locale ?? 'en', locale?.fallback);
+  const { primaryAnchor, secondaryAnchor } = anchors;
   const buttons: Widget[] = [];
   for (const item of items) {
     const label = item.label ?? labels.textSelectionButtonLabel(item.type);
@@ -46,7 +48,7 @@ export function buildDefaultTextSelectionToolbar(
       ),
     );
   }
-  return new CustomSingleChildLayout(
+  const fallback = new CustomSingleChildLayout(
     new ColoredBox({ color: 0xfff1f3f4, child: new Wrap(buttons) }),
     ['android', 'iOS'].includes(FoundationPlatform.defaultTargetPlatform)
       ? new TextSelectionToolbarLayoutDelegate({
@@ -54,5 +56,13 @@ export function buildDefaultTextSelectionToolbar(
           anchorBelow: secondaryAnchor ?? primaryAnchor,
         })
       : new DesktopTextSelectionToolbarLayoutDelegate({ anchor: primaryAnchor }),
+  );
+  return NativeTextSelectionToolbar.buttonItems(
+    context,
+    anchors,
+    items,
+    fallback,
+    'adaptive',
+    selectedText,
   );
 }

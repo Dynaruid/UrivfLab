@@ -60,6 +60,7 @@ import {
   projectSelectionRect,
   visibleSelectionBounds,
 } from './text-selection-toolbar-anchors.ts';
+import { SelectionTextActions } from './selection-text-actions.ts';
 import { isContextMenuKey } from './context-menu-controller.ts';
 import { buildDefaultTextSelectionToolbar } from './default-text-selection-toolbar.ts';
 import { SelectionContainer } from './selection-container.ts';
@@ -133,6 +134,7 @@ function defaultContextMenu(context: BuildContext, state: SelectableRegionState)
     context,
     state.contextMenuAnchors,
     state.contextMenuButtonItems,
+    state.contextMenuSelectedText,
   );
 }
 /** Embedding boundary for the source browser platform-view widget. */
@@ -923,6 +925,7 @@ export class SelectableRegionState
     this.observeSelectionGeometry();
   }
   private readonly toolbarRemoved = (): void => {
+    this.textActions.clear();
     this.secondaryPosition = null;
     this.lastToolbarAnchors = null;
     this.observeSelectionGeometry();
@@ -1175,6 +1178,10 @@ export class SelectableRegionState
     if (!this.retired) this.status.value = SelectableRegionSelectionStatus.changing;
     this.finalizeStatus();
   }
+  private readonly textActions = new SelectionTextActions();
+  get contextMenuSelectedText(): string | undefined {
+    return this.selectable?.getSelectedContent()?.plainText || undefined;
+  }
   get contextMenuButtonItems(): ContextMenuButtonItem[] {
     const afterCopyOrShare = () => {
         if (platform() === 'android' || platform() === 'fuchsia') {
@@ -1219,7 +1226,21 @@ export class SelectableRegionState
             },
           }),
         );
-    return items;
+    const text = content?.plainText ?? '';
+    return items.concat(
+      this.textActions.items(
+        this.context,
+        text,
+        () =>
+          !this.retired &&
+          this.focusNode.hasFocus &&
+          !this.domFragments.length &&
+          this.selectable?.getSelectedContent()?.plainText === text,
+        () => this.contextMenuAnchors.globalPrimaryAnchor(this.context),
+        () => this.hideToolbar(false),
+        () => this.overlay?.markNeedsBuild(),
+      ),
+    );
   }
   get startGlyphHeight(): number {
     const { startSelectionPoint, endSelectionPoint } = this.selectionDelegate.value;

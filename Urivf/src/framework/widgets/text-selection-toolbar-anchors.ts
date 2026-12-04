@@ -65,6 +65,14 @@ export class TextSelectionToolbarAnchors {
       (this.secondaryAnchor?.equals(other.secondaryAnchor) ?? other.secondaryAnchor === null)
     );
   }
+  globalPrimaryAnchor(context: BuildContext): Offset {
+    const root = Overlay.maybeOf(context, { rootOverlay: true })?.context.findRenderObject();
+    const point =
+      root instanceof RenderBox && root.hasSize
+        ? root.localToGlobal(this.primaryAnchor)
+        : this.primaryAnchor;
+    return new Offset(point.x, point.y);
+  }
   inOverlay(context: BuildContext): TextSelectionToolbarAnchors {
     const root = Overlay.maybeOf(context, { rootOverlay: true })?.context.findRenderObject();
     if (!(root instanceof RenderBox) || !root.hasSize || root.needsLayout) return this;

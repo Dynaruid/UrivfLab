@@ -2,6 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // SelectionArea's stable Region key and callback forwarding from the pinned
 // material/selection_area.dart, including the default adaptive magnifier.
+import { NativeTextSelectionToolbar } from '@urivf/core/framework/widgets/context-menu-controller';
 import {
   prefersBrowserContextMenu,
   prefersDomSelection,
@@ -70,10 +71,14 @@ export class SelectionArea extends StatefulWidget {
     this.onSelectionChanged = onSelectionChanged;
   }
   private static defaultContextMenuBuilder(
-    _context: BuildContext,
+    context: BuildContext,
     selectableRegionState: SelectableRegionState,
   ): Widget {
-    return AdaptiveTextSelectionToolbar.selectableRegion({ selectableRegionState });
+    return NativeTextSelectionToolbar.forDefault(
+      context,
+      AdaptiveTextSelectionToolbar.selectableRegion({ selectableRegionState }),
+      selectableRegionState.contextMenuSelectedText,
+    );
   }
   createState(): SelectionAreaState {
     return new SelectionAreaState();

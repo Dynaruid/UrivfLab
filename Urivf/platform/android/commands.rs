@@ -8,34 +8,6 @@ use urivf_platform_core::BackendError;
 use urivf_platform_core::Value;
 
 #[tauri::command]
-pub(super) async fn text_selection<R: Runtime>(
-    webview: Webview<R>,
-    backend: State<'_, Backend>,
-    request: serde_json::Value,
-    on_event: Option<tauri::ipc::JavaScriptChannelId>,
-) -> Result<serde_json::Value, BackendError> {
-    allowed(&backend, &webview)?;
-    #[cfg(target_os = "android")]
-    return call(
-        &webview,
-        "textSelection",
-        serde_json::json!({
-            "request": request,
-            "onEvent": on_event.map(|id| id.channel_on::<R, Value>(webview.clone())),
-        }),
-    )
-    .await;
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = (request, on_event);
-        Err(BackendError::new(
-            "unsupported",
-            "Android text selection is unavailable",
-        ))
-    }
-}
-
-#[tauri::command]
 pub(super) async fn watch_safe_area<R: Runtime>(
     webview: Webview<R>,
     backend: State<'_, Backend>,

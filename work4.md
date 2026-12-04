@@ -2,7 +2,7 @@
 
 ## 현재 기본값 · 2026-12-04
 
-텍스트 선택, 캐럿, 손잡이, 확대경은 웹과 앱 모두 CanvasKit에서 처리한다. Android·iOS·Windows·macOS·Linux 앱의 기본 텍스트 컨텍스트 메뉴도 CanvasKit이 그린다. 데스크톱 브라우저에서는 기본 우클릭 메뉴에 현재 선택을 전달한다. 모바일 브라우저의 길게 누르기와 손잡이 드래그는 CanvasKit 선택 제스처를 따른다.
+텍스트 선택, 캐럿, 손잡이, 확대경은 웹과 앱 모두 CanvasKit에서 처리한다. iOS 16 이상 앱의 기본 텍스트 컨텍스트 메뉴는 UIKit이 표시한다. iOS 15와 Android·Windows·macOS·Linux 앱의 기본 메뉴는 CanvasKit이 그린다. 데스크톱 브라우저에서는 기본 우클릭 메뉴에 현재 선택을 전달한다. 모바일 브라우저의 길게 누르기와 손잡이 드래그는 CanvasKit 선택 제스처를 따른다. [Apple 메뉴 정책](work5.md)
 
 옵션을 생략하면 이 기본 정책이 적용된다. `selectionInteractionMode: 'framework'`는 웹에서도 CanvasKit 메뉴를 사용한다. `selectionInteractionMode: 'auto'`를 명시하면 맞춤 선택 UI를 지정하지 않은 위젯에서 선택을 HTML에 맡길 수 있다. 데스크톱 웹에서 `BrowserContextMenu.disableContextMenu()`를 호출하면 기본 텍스트 메뉴도 CanvasKit에서 제공한다. 입력, 한글 조합, 키보드 연결은 호스트의 편집 서비스를 사용한다.
 

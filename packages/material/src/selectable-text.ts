@@ -2,6 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter packages/flutter/lib/src/material/selectable_text.dart
 // at 71e4717a61786faab4c7aa39825989305ed29e8a.
+import { NativeTextSelectionToolbar } from '@urivf/core/framework/widgets/context-menu-controller';
 import { prefersBrowserContextMenu, prefersDomSelection } from '@urivf/core/hosting/interaction';
 import { CupertinoTheme } from '@urivf/cupertino/theme';
 import {
@@ -181,18 +182,22 @@ class SelectableTextState extends State<SelectableText> {
     }
   };
 
-  private readonly contextMenu = (_context: BuildContext, state: EditableTextState): Widget => {
+  private readonly contextMenu = (context: BuildContext, state: EditableTextState): Widget => {
     const options = this.widget.options.toolbarOptions;
-    return AdaptiveTextSelectionToolbar.editableText({
-      editableTextState: {
-        contextMenuAnchors: state.contextMenuAnchors,
-        contextMenuButtonItems: state.contextMenuButtonItems.filter(
-          (item) =>
-            (item.type.name !== 'copy' || options?.copy !== false) &&
-            (item.type.name !== 'selectAll' || options?.selectAll !== false),
-        ),
-      },
-    });
+    return NativeTextSelectionToolbar.forDefault(
+      context,
+      AdaptiveTextSelectionToolbar.editableText({
+        editableTextState: {
+          contextMenuAnchors: state.contextMenuAnchors,
+          contextMenuButtonItems: state.contextMenuButtonItems.filter(
+            (item) =>
+              (item.type.name !== 'copy' || options?.copy !== false) &&
+              (item.type.name !== 'selectAll' || options?.selectAll !== false),
+          ),
+        },
+      }),
+      state.contextMenuSelectedText,
+    );
   };
 
   override build(context: BuildContext): Widget {

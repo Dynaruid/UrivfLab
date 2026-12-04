@@ -24,6 +24,7 @@ mod picked_files;
 mod restoration;
 mod scroll_edge_effects;
 mod system_chrome;
+mod text_selection;
 #[cfg(target_os = "ios")]
 #[path = "../ios/system_chrome.rs"]
 mod system_chrome_ios;
@@ -372,7 +373,7 @@ pub fn init<R: Runtime>(
             locale_preferences::preferred_locales,
             invoke,
             clipboard_policy,
-            android::text_selection,
+            text_selection::text_selection,
             android::watch_safe_area,
             android::unwatch_safe_area,
             android::dispatch_default_back,

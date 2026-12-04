@@ -220,14 +220,32 @@ export interface NativeSelectionContextMenuRegistration {
   readonly selectWord: (localOffset: { readonly x: number; readonly y: number }) => string | null;
 }
 export interface NativeSelectionMenuItem {
+  readonly type?: string;
   readonly label: string;
   readonly onPressed: (() => void) | null;
 }
 export interface NativeSelectionMenu extends Disposable {
-  update(above: Offset, below: Offset, items: readonly NativeSelectionMenuItem[]): void;
+  update(
+    above: Offset,
+    below: Offset,
+    items: readonly NativeSelectionMenuItem[],
+    selectedText?: string,
+  ): void;
 }
 export interface NativeTextSelectionUi extends Disposable {
-  createMenu(onDismiss: () => void): NativeSelectionMenu;
+  readonly systemMenu?: boolean;
+  /** Use the system menu for the standard button-item toolbar on this host. */
+  readonly prefersSystemMenu?: boolean;
+  readonly textActions?: {
+    readonly share: boolean;
+    hasDefinition(text: string): Promise<boolean>;
+    perform(action: 'lookUp' | 'share', text: string, anchor: Offset): Promise<void>;
+  };
+  createMenu(
+    onDismiss: () => void,
+    onUnavailable?: () => void,
+    isCurrent?: () => boolean,
+  ): NativeSelectionMenu;
   createMagnifier?(): Disposable & { update(point: Offset): void };
 }
 

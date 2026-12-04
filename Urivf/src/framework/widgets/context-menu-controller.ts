@@ -14,6 +14,8 @@ import type {
   NativeTextSelectionUi,
 } from '../../hosting/interaction.ts';
 import { RenderBox } from '../rendering/object.ts';
+import { WidgetsLocalizations } from './widgets-localizations.ts';
+import type { ContextMenuButtonItem } from './context-menu-button-item.ts';
 import type { TextSelectionToolbarAnchors } from './text-selection-toolbar-anchors.ts';
 import { Directionality, Localizations } from './app-data.ts';
 import { ExcludeFocus } from './focus-scope.ts';
@@ -211,10 +213,66 @@ export function frameworkSelectionPlatformUi(
 }
 /** Present standard selection actions through the current View's platform toolbar. */
 export class NativeTextSelectionToolbar extends StatefulWidget {
+  /** Choose the current host's default when the application omitted its menu builder. */
+  static forDefault(
+    context: BuildContext,
+    fallback: Widget & {
+      readonly anchors: TextSelectionToolbarAnchors;
+      readonly buttonItems: readonly ContextMenuButtonItem[] | null;
+    },
+    selectedText?: string,
+  ): Widget {
+    return NativeTextSelectionToolbar.buttonItems(
+      context,
+      fallback.anchors,
+      fallback.buttonItems,
+      fallback,
+      'adaptive',
+      selectedText,
+    );
+  }
+  /** Opt in to the host edit menu, preserving a framework toolbar for unavailable hosts. */
+  static buttonItems(
+    context: BuildContext,
+    anchors: TextSelectionToolbarAnchors,
+    items: readonly ContextMenuButtonItem[] | null,
+    fallback: Widget,
+    presentation: 'adaptive' | 'system' = 'system',
+    selectedText?: string,
+  ): Widget {
+    const host = context.services.nativeSelectionContextMenu?.textSelectionUi;
+    if (
+      !items?.length ||
+      !host?.systemMenu ||
+      (presentation === 'adaptive' && !host.prefersSystemMenu)
+    )
+      return fallback;
+    const locale = context.maybeDependOn(Localizations);
+    const labels =
+      locale?.resource(WidgetsLocalizations) ??
+      WidgetsLocalizations.forLocale(locale?.locale ?? 'en', locale?.fallback);
+    const actions = items.flatMap((item) => {
+      const label = item.label ?? labels.textSelectionButtonLabel(item.type);
+      return label
+        ? [
+            {
+              label,
+              onPressed: item.onPressed,
+              ...(selectedText && item.type ? { type: item.type.name } : {}),
+            },
+          ]
+        : [];
+    });
+    return actions.length
+      ? new NativeTextSelectionToolbar(host, anchors, actions, fallback, selectedText)
+      : fallback;
+  }
   constructor(
     readonly host: NativeTextSelectionUi,
     readonly anchors: TextSelectionToolbarAnchors,
     readonly items: readonly NativeSelectionMenuItem[],
+    readonly fallback?: Widget,
+    readonly selectedText?: string,
   ) {
     super();
   }
@@ -224,9 +282,28 @@ export class NativeTextSelectionToolbar extends StatefulWidget {
 }
 class NativeTextSelectionToolbarState extends State<NativeTextSelectionToolbar> {
   private menu: NativeSelectionMenu | null = null;
+  private unavailable = false;
+  override didUpdateWidget(old: NativeTextSelectionToolbar): void {
+    if (old.host !== this.widget.host) {
+      this.menu?.dispose();
+      this.menu = null;
+      this.unavailable = false;
+    }
+  }
   build(context: BuildContext): Widget {
+    if (this.unavailable && this.widget.fallback) return this.widget.fallback;
     const controller = context.maybeDependOn(ContextMenuScope)?.controller;
-    this.menu ??= this.widget.host.createMenu(() => controller?.remove());
+    this.menu ??= this.widget.host.createMenu(
+      () => controller?.remove(),
+      () => {
+        if (this.widget.fallback && this.mounted)
+          this.setState(() => {
+            this.unavailable = true;
+          });
+        else controller?.remove();
+      },
+      () => this.mounted && (controller?.isShown ?? true),
+    );
     const root = Overlay.maybeOf(context, { rootOverlay: true })?.context.findRenderObject();
     const { primaryAnchor, secondaryAnchor } = this.widget.anchors;
     const global = (point: typeof primaryAnchor) =>
@@ -235,6 +312,7 @@ class NativeTextSelectionToolbarState extends State<NativeTextSelectionToolbar> 
       global(primaryAnchor),
       global(secondaryAnchor ?? primaryAnchor),
       this.widget.items,
+      this.widget.selectedText,
     );
     return SizedBox.shrink();
   }

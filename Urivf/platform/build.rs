@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: BSD-3-Clause
 fn main() {
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if matches!(os.as_str(), "ios" | "macos") {
+        let source = format!("{os}/selection_menu.m");
+        println!("cargo:rerun-if-changed=apple/selection_menu.h");
+        println!("cargo:rerun-if-changed=apple/selection_menu.m");
+        println!("cargo:rerun-if-changed={source}");
+        cc::Build::new()
+            .file("apple/selection_menu.m")
+            .file(source)
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("urivf_selection_menu");
+    }
     tauri_plugin::Builder::new(&[
         "describe",
         "preferred_locales",

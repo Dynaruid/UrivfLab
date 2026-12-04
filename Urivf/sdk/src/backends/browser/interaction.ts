@@ -493,8 +493,17 @@ export function createDomInteraction(
       Object.assign(element.style, inputCarrierStyle);
       if (nativeTextMenu) element.style.pointerEvents = 'auto';
       const nativeCaretHitTest = isIOS && nativeTextMenu && !configuration.readOnly;
-      element.style.setProperty('user-select', 'text');
-      element.style.setProperty('-webkit-user-select', 'text');
+      let previousPolicy = policyAllowsSelection();
+      const updateUserSelect = (allowDomSelection: boolean) => {
+        // WebKit paints the focused read-only control's range even at opacity zero.
+        const userSelect =
+          isIOS && configuration.readOnly && !(canStartTouchSelection && allowDomSelection)
+            ? 'none'
+            : 'text';
+        element.style.setProperty('user-select', userSelect);
+        element.style.setProperty('-webkit-user-select', userSelect);
+      };
+      updateUserSelect(previousPolicy);
       element.style.setProperty(
         '-webkit-touch-callout',
         nativeCaretHitTest && !canStartTouchSelection ? 'none' : 'default',
@@ -845,13 +854,13 @@ export function createDomInteraction(
         });
         editor.changed?.(editor.value);
       }
-      let previousPolicy = policyAllowsSelection();
       const baseline = new EditorBaseline();
       const refresh = () => {
         if (!alive || !options?.readPresentation) return;
         const enabled = policyAllowsSelection();
         if (previousPolicy !== enabled) {
           previousPolicy = enabled;
+          updateUserSelect(enabled);
           if (!enabled && touchSelectionEditor === element) setTouchSelectionEditor(null);
           options.selectionPolicyChanged?.();
         }

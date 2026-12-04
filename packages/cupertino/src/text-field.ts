@@ -2,6 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/cupertino/text_field.dart
 // Revision: 71e4717a61786faab4c7aa39825989305ed29e8a
+import { NativeTextSelectionToolbar } from '@urivf/core/framework/widgets/context-menu-controller';
 import { prefersBrowserContextMenu, prefersDomSelection } from '@urivf/core/hosting/interaction';
 import { StatefulWidget, State, Element } from '@urivf/core/framework/widgets/framework';
 import type { Widget, WidgetOptions, BuildContext } from '@urivf/core/framework/widgets/framework';
@@ -250,11 +251,15 @@ export class CupertinoTextField extends StatefulWidget {
   get selectionEnabled(): boolean {
     return this.enableInteractiveSelection;
   }
-  static defaultContextMenuBuilder(_context: BuildContext, state: EditableTextState): Widget {
-    return CupertinoAdaptiveTextSelectionToolbar.buttonItems({
-      anchors: state.contextMenuAnchors,
-      buttonItems: state.contextMenuButtonItems,
-    });
+  static defaultContextMenuBuilder(context: BuildContext, state: EditableTextState): Widget {
+    return NativeTextSelectionToolbar.forDefault(
+      context,
+      CupertinoAdaptiveTextSelectionToolbar.buttonItems({
+        anchors: state.contextMenuAnchors,
+        buttonItems: state.contextMenuButtonItems,
+      }),
+      state.contextMenuSelectedText,
+    );
   }
   readonly options: Readonly<CupertinoTextFieldOptions>;
   constructor(options: CupertinoTextFieldOptions) {

@@ -37,6 +37,7 @@ name = "export-bindings"
 required-features = ["generate-bindings"]
 
 [build-dependencies]
+cc = "1"
 tauri-plugin = { version = "=2.7.4", features = ["build"] }
 
 [dependencies]
@@ -60,6 +61,7 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+tauri = { version = "=2.12.7", default-features = false, features = ["wry"] }
 block2 = "=0.6.2"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
   "std", "NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession",

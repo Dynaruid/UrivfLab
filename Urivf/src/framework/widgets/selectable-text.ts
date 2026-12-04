@@ -35,6 +35,7 @@ import { TextSelection as SourceSelection } from '../../services/text-editing.ts
 import { TextSelectionPoint } from '../rendering/editable.ts';
 import { TextSelectionHandleType } from '../rendering/selection.ts';
 import { LayerLink } from '../rendering/layer.ts';
+import { SelectionTextActions } from './selection-text-actions.ts';
 import { isContextMenuKey } from './context-menu-controller.ts';
 import { buildDefaultTextSelectionToolbar } from './default-text-selection-toolbar.ts';
 import { ContextMenuButtonItem, ContextMenuButtonType } from './context-menu-button-item.ts';
@@ -345,6 +346,7 @@ export class SelectableTextState extends State<SelectableText> {
       visibleBounds: this.visibleBounds(render),
     }).inOverlay(this.context);
   }
+  private readonly textActions = new SelectionTextActions();
   get contextMenuButtonItems(): readonly ContextMenuButtonItem[] {
     const options = this.context.services.platformServices?.environment?.capabilities;
     const selected = this.controller.selectedText,
@@ -373,7 +375,23 @@ export class SelectableTextState extends State<SelectableText> {
           },
         }),
       );
-    return items;
+    const controller = this.controller,
+      selection = controller.selection;
+    return items.concat(
+      this.textActions.items(
+        this.context,
+        selected,
+        () =>
+          this.mounted &&
+          this.focus.hasFocus &&
+          this.controller === controller &&
+          controller.selection === selection &&
+          !this.domActive,
+        () => this.contextMenuAnchors.globalPrimaryAnchor(this.context),
+        () => this.overlay?.hideToolbar(),
+        () => this.overlay?.markNeedsBuild(),
+      ),
+    );
   }
   private ensureOverlay(render: RenderSelectableParagraph): SelectionOverlay | null {
     if (this.overlay) return this.overlay;
@@ -403,6 +421,7 @@ export class SelectableTextState extends State<SelectableText> {
       onEndHandleDragEnd: () => this.endContact(true),
       onHandleDragCancel: () => this.endContact(false),
       onToolbarRemoved: () => {
+        this.textActions.clear();
         this.anchor = null;
         this.lastAnchors = null;
         this.trackFrames();
@@ -446,6 +465,7 @@ export class SelectableTextState extends State<SelectableText> {
                 context,
                 this.contextMenuAnchors,
                 this.contextMenuButtonItems,
+                this.controller.selectedText || undefined,
               );
       },
     });

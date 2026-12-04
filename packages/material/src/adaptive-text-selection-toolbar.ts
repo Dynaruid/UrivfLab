@@ -3,6 +3,7 @@
 // Platform dispatch and labels from the pinned Material adaptive toolbar.
 import { getEditableButtonItems } from '@urivf/core/framework/widgets/text-selection';
 import type { EditableContextMenuOptions } from '@urivf/core/framework/widgets/text-selection';
+import { NativeTextSelectionToolbar } from '@urivf/core/framework/widgets/context-menu-controller';
 import { StatelessWidget } from '@urivf/core/framework/widgets/framework';
 import type { BuildContext, Widget, WidgetOptions } from '@urivf/core/framework/widgets/framework';
 import { SizedBox, Text } from '@urivf/core/framework/widgets/basic';
@@ -50,6 +51,22 @@ export class AdaptiveTextSelectionToolbar extends StatelessWidget {
     } & WidgetOptions,
   ): AdaptiveTextSelectionToolbar {
     return new AdaptiveTextSelectionToolbar(options);
+  }
+  static system(
+    context: BuildContext,
+    state: {
+      readonly contextMenuButtonItems: readonly ContextMenuButtonItem[];
+      readonly contextMenuAnchors: TextSelectionToolbarAnchors;
+    },
+  ): Widget {
+    const anchors = state.contextMenuAnchors,
+      items = state.contextMenuButtonItems;
+    return NativeTextSelectionToolbar.buttonItems(
+      context,
+      anchors,
+      items,
+      AdaptiveTextSelectionToolbar.buttonItems({ anchors, buttonItems: items }),
+    );
   }
   static editable({
     anchors,

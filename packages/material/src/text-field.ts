@@ -2,6 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/text_field.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
 // M3 field composition. Core owns the editor, focus, formatting and controller.
+import { NativeTextSelectionToolbar } from '@urivf/core/framework/widgets/context-menu-controller';
 import { prefersBrowserContextMenu, prefersDomSelection } from '@urivf/core/hosting/interaction';
 import { StatefulWidget, Element } from '@urivf/core/framework/widgets/framework';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
@@ -191,11 +192,15 @@ export class TextField extends StatefulWidget {
   get selectionEnabled(): boolean {
     return this.enableInteractiveSelection;
   }
-  static defaultContextMenuBuilder(_context: BuildContext, state: EditableTextState): Widget {
-    return AdaptiveTextSelectionToolbar.buttonItems({
-      anchors: state.contextMenuAnchors,
-      buttonItems: state.contextMenuButtonItems,
-    });
+  static defaultContextMenuBuilder(context: BuildContext, state: EditableTextState): Widget {
+    return NativeTextSelectionToolbar.forDefault(
+      context,
+      AdaptiveTextSelectionToolbar.buttonItems({
+        anchors: state.contextMenuAnchors,
+        buttonItems: state.contextMenuButtonItems,
+      }),
+      state.contextMenuSelectedText,
+    );
   }
   static readonly noMaxLength = -1;
   readonly options: Readonly<TextFieldOptions>;

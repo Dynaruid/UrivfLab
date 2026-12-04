@@ -160,6 +160,7 @@ import {
   projectSelectionRect,
   visibleSelectionBounds,
 } from './text-selection-toolbar-anchors.ts';
+import { SelectionTextActions } from './selection-text-actions.ts';
 import { isContextMenuKey } from './context-menu-controller.ts';
 import { buildDefaultTextSelectionToolbar } from './default-text-selection-toolbar.ts';
 import { PlatformException } from '../../services/message-codec.ts';
@@ -1825,7 +1826,9 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       case 'macOS':
         return false;
       case 'iOS':
-        return text.length > 0 && selection.isCollapsed;
+        if (!this.context.services.nativeSelectionContextMenu?.textSelectionUi?.prefersSystemMenu)
+          return text.length > 0 && selection.isCollapsed;
+        return text.length > 0 && !(selection.start === 0 && selection.end === text.length);
       default:
         return text.length > 0 && !(selection.start === 0 && selection.end === text.length);
     }
@@ -1833,6 +1836,15 @@ export class EditableTextState extends State<EditableText> implements TextSelect
   private get selectedText(): string {
     const selection = this.selection();
     return this.widget.controller.text.slice(selection.start, selection.end);
+  }
+  get contextMenuSelectedText(): string | undefined {
+    if (
+      this.boundConfiguration.obscureText ||
+      this.widget.controller.isComposing ||
+      !this.focus?.hasPrimaryFocus
+    )
+      return undefined;
+    return this.selectedText || undefined;
   }
   get lookUpEnabled(): boolean {
     return (
@@ -1855,6 +1867,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
   get liveTextInputEnabled(): boolean {
     return false;
   }
+  private readonly textActions = new SelectionTextActions();
   get contextMenuButtonItems(): readonly ContextMenuButtonItem[] {
     if (!this.selectionMenuAllowed) return [];
     const controller = this.widget.controller,
@@ -1873,7 +1886,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       )
         command();
     };
-    return getEditableButtonItems({
+    const items = getEditableButtonItems({
       clipboardStatus: this.clipboardStatus,
       showDisabledPaste: ['macOS', 'linux', 'windows'].includes(
         FoundationPlatform.defaultTargetPlatform,
@@ -1899,6 +1912,25 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       onShare: null,
       onLiveTextInput: null,
     });
+    if (!this.context.services.nativeSelectionContextMenu?.textSelectionUi?.textActions)
+      return items;
+    const text = this.boundConfiguration.obscureText ? '' : this.selectedText;
+    return items.concat(
+      this.textActions.items(
+        this.context,
+        text,
+        () =>
+          this.isCurrentEditingOwner(identity) &&
+          this.widget.controller === controller &&
+          controller.revision === revision &&
+          !!this.focus?.hasPrimaryFocus &&
+          this.selectionMenuAllowed &&
+          !this.desiredConfiguration().obscureText,
+        () => this.contextMenuAnchors.globalPrimaryAnchor(this.context),
+        () => this.hideToolbar(false),
+        () => this.selectionOverlay?.markNeedsBuild(),
+      ),
+    );
   }
   private observeEditingCommand(operation: Promise<void>): void {
     const identity = this.editingIdentity;
@@ -2107,6 +2139,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     } else this.selectionOverlay?.hideToolbar();
   }
   private readonly toolbarRemoved = (): void => {
+    this.textActions.clear();
     this.toolbarRequested = false;
     this.toolbarLocation = null;
     this.lastToolbarAnchors = null;
@@ -2431,6 +2464,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
                     context,
                     this.contextMenuAnchors,
                     this.contextMenuButtonItems,
+                    this.contextMenuSelectedText,
                   );
           },
         });

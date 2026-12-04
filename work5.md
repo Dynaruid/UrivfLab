@@ -1,6 +1,38 @@
 # 네이티브 앱의 텍스트 선택 메뉴 조회와 구성
 
-**상태** 검토 및 구현 계획 · 2026-12-04. Urivf `5d9eb59`와 이 저장소의 이식 기준인 Flutter `71e4717a`의 프레임워크·엔진 소스를 비교했다. 아래 구현과 실기기 검증은 후속 작업이다.
+**상태** 2026-12-05. 이 문서의 설계 기준은 Urivf `5d9eb59`와 Flutter `71e4717a`다. Apple 앱용 시스템 메뉴 빌더와 iPhone의 선택 텍스트 서비스·공유를 구현했다. Android는 아래 구현 계획을 따른다.
+
+## iPhone과 Mac에서 사용하기
+
+iOS 16 이상 네이티브 앱의 기본 텍스트 선택 메뉴는 UIKit이다. Material·Cupertino 입력란, 읽기 전용 `SelectableText`, 여러 문단의 `SelectionArea` 모두 별도 설정 없이 사용한다. Urivf가 선택 강조와 손잡이를 그리고 기존 입력기가 편집 포커스를 유지한다. iOS 15와 UIKit 표시 요청이 실패한 경우에는 CanvasKit 툴바가 열린다. [메뉴 선택 구현](Urivf/src/framework/widgets/context-menu-controller.ts) · [Demo](sample/urivf-demo-app/src/text-selection-screen.ts)
+
+```ts
+// iPhone · 기본 UIKit 메뉴
+new TextField({ id: 'note', controller });
+
+// Mac · AppKit 메뉴를 명시적으로 선택
+new TextField({ id: 'note', controller, contextMenuBuilder: AdaptiveTextSelectionToolbar.system });
+```
+
+앱이 맞춤 빌더를 지정하면 그 빌더가 메뉴를 결정한다. UIKit·AppKit에 직접 구성한 항목을 표시하려면 `AdaptiveTextSelectionToolbar.system(context, { contextMenuAnchors, contextMenuButtonItems })`에 원하는 순서의 버튼을 전달한다. Mac의 기본 빌더는 CanvasKit을 사용한다. `contextMenuBuilder: null`은 메뉴를 끄고, `selectionInteractionMode: 'auto'`와 기본 UI를 함께 지정하면 실제 HTML 선택은 WebKit이 처리한다.
+
+- iPhone의 기본 UIKit 메뉴는 선택한 텍스트에 대해 시스템이 실행할 수 있는 ‘찾아보기’, ‘번역’ 등의 명령을 제공한다. 버튼이 한 줄에 다 들어가지 않으면 UIKit의 화살표를 눌러 나머지 항목을 연다. 공유는 창의 `share` 서비스가 허용할 때 표시한다. CanvasKit 툴바에서도 사전 정의가 있으면 조회할 수 있다. 비밀번호와 빈 선택에는 텍스트 서비스를 제공하지 않는다. [iOS 구현](Urivf/platform/ios/selection_menu.m)
+- Mac에서는 보조 클릭·Control+클릭으로 연 시스템 메뉴가 현재 위젯의 콜백을 실행한다. AppKit의 `NSMenu`에는 앱이 전달한 항목을 표시한다. WebKit의 서비스와 시스템 제안은 WebKit이 실제 HTML 선택과 이벤트를 소유할 때 그 메뉴에서 제공한다. [AppKit 구현](Urivf/platform/macos/selection_menu.m)
+
+### Apple 앱 검증 기록
+
+| 실행 대상 | 확인한 동작 |
+| --- | --- |
+| macOS · 패키징된 Demo | 보조 클릭과 Control+클릭으로 AppKit 메뉴를 열었다. Material 필드의 `Urivf`를 복사해 Cupertino 필드의 `안녕하세요`만 교체했고, Escape로 메뉴를 닫은 뒤 같은 화면에 머물렀다. 읽기 전용 필드에는 복사만, 비밀번호 필드에는 붙여넣기만 표시됐다. 두 문단을 드래그한 뒤에는 선택한 원문이 이어서 복사됐다. |
+| iPhone 17e 시뮬레이터 · iOS 27.2 | UIKit에서 Material 필드의 `Urivf`를 복사해 Cupertino 필드의 선택 범위만 교체했다. 끝 손잡이를 다시 드래그하면 이모지까지 복사됐다. 읽기 전용 필드의 공유 시트를 열었고, 여러 문단을 키보드 없이 전체 선택한 뒤 첫 문단과 마지막 문단이 모두 복사됐는지 확인했다. 메뉴를 끈 본문에서는 길게 눌러도 메뉴가 열리지 않았고, HTML 선택에서는 WebKit의 ‘Replace…’가 있는 메뉴가 열렸다. |
+| iPhone 17e 시뮬레이터 · 기본값과 맞춤 빌더 | 기본 편집란과 본문에서 UIKit 메뉴가 열렸다. 한글 자판으로 ‘한’을 조합하고 UIKit 메뉴에서 복사한 뒤 같은 필드에 ‘글’을 더해 ‘한글’이 됐다. 스크롤한 뒤 메뉴를 다시 열자 필드와 복사 버튼이 모두 161.5포인트 위로 이동했다. 별도 빌더를 지정한 RTL 필드에서는 CanvasKit 메뉴의 ‘문장 선택’ 버튼을 확인했다. |
+| iPhone 12 · iOS 27.2.1 | Material 필드에서 복사한 단어가 Cupertino 필드의 선택 범위만 교체했다. 끝 손잡이를 드래그하고 다시 눌러 복사한 결과는 이모지를 포함한 `Urivf 👋`였다. 읽기 전용 본문에서 키보드 없이 네 문단을 복사했다. 같은 본문의 `Select`를 길게 눌러 한영·영영 사전의 정의를 열고 닫았고, 읽기 전용 필드에서 공유 시트도 열고 닫았다. 스크롤 후 다시 연 메뉴와 필드는 약 166.5포인트 함께 이동했다. 한글 자판으로 ‘한’을 조합해 복사한 다음 같은 필드에서 ‘한글’을 완성했다. 메뉴를 끈 본문과 WebKit의 명시적 HTML 선택도 확인했다. |
+
+iPhone 12의 `Read-only field`에서 `Urivf`를 길게 눌러 화면을 비교했다. 수정 후에는 지정한 반투명 선택 색이 한 번만 그려지고 손잡이도 한 쌍만 보였다. 키보드는 닫힌 상태에서 UIKit의 복사가 선택한 단어를 반환했다.
+
+2026-12-05 같은 iPhone 12에서 읽기 전용 필드의 UIKit 화살표를 눌러 복사·전체 선택·찾아보기·번역·공유를 확인했다. 번역은 iOS 번역 화면을 열었다. 공유 시트는 폭 390포인트 화면의 하단 중앙에 폭 374포인트로 열렸고, 시트에서 복사를 누르면 선택한 단어만 복사되고 본문으로 돌아왔다. 기기에서 비교한 UIKit 기본 텍스트 뷰의 ‘웹 검색’은 Demo의 독립 메뉴 항목에는 없었다.
+
+iOS 앱 바이너리의 최소 버전은 15.0이다. 시스템 메뉴를 지원하지 않는 호스트의 CanvasKit 대체 경로는 자동 테스트로 확인했다. iOS 15 런타임에서 화면을 직접 확인하지는 못했다.
 
 ## 가능한 범위
 
@@ -23,7 +55,7 @@
 
 Flutter 앱에서 **iOS 시스템 메뉴를 직접 구성**하는 진입점은 `SystemContextMenu.getDefaultItems(state)`와 `SystemContextMenu.editableText(items: …)`다. 앱은 기본 항목 목록을 필터링하거나 순서를 바꾸고 `IOSSystemContextMenuItemCustom`을 추가할 수 있다. 여기서 읽는 목록은 Flutter가 필드 상태로 계산한 기본값이다. UIKit이 현재 responder에 대해 제안한 명령 객체는 네이티브 델리게이트 안에서 다룬다. [Flutter 시스템 메뉴 위젯](https://api.flutter.dev/flutter/widgets/SystemContextMenu-class.html) · [Flutter iOS 구현](https://github.com/flutter/flutter/blob/71e4717a61786faab4c7aa39825989305ed29e8a/engine/src/flutter/shell/platform/darwin/ios/framework/Source/FlutterTextInputPlugin.mm#L965-L1053)
 
-## Urivf에 이미 있는 경로와 빠진 연결
+## 설계 기준 시점의 Urivf 구현
 
 1. **선택과 메뉴 표시.** 현재 네이티브 앱 기본값은 CanvasKit 선택·손잡이·확대경·메뉴다. 명시적 `selectionInteractionMode: 'auto'`와 기본 UI 조합에서는 WebView에 HTML 선택을 위임할 수 있다. Android에는 `text_selection` 명령과 floating `ActionMode`가 있지만, Kotlin의 `onPrepareActionMode`는 메뉴를 비우고 TS가 전달한 표시명과 활성 상태만 채운다. 기본 Material·Cupertino 빌더는 CanvasKit 툴바를 만든다. [현재 기본 정책](work4.md) · [선택 모드 판정](Urivf/src/hosting/interaction.ts) · [Android 툴바](Urivf/platform/android/src/main/java/dev/urivf/platform/TextSelectionController.kt)
 2. **조회 계약은 이미 있다.** Core에 `ProcessTextAction(id, label)`, `queryTextActions()`, `processTextAction(id, text, readOnly)`와 선택적 메서드 채널 `flutter/processtext`가 있다. SDK가 이 채널의 호스트 핸들러를 등록하지 않아 기본 조회는 빈 배열로 끝난다. Android 플랫폼 라이브러리 매니페스트도 비어 있다. [Core 서비스](Urivf/src/services/process-text.ts) · [SDK 메시지 등록](Urivf/sdk/src/backends/browser/platform-messages.ts) · [플랫폼 매니페스트](Urivf/platform/android/src/main/AndroidManifest.xml)
@@ -43,7 +75,7 @@ Android의 **공유**는 선택 문자열을 `ACTION_SEND`로 시스템 Shareshe
 
 ### 2. iOS에서 선택은 Urivf가 그리고 메뉴만 UIKit으로 표시
 
-iOS 16 이상에서 가능한 조합이다. Urivf가 길게 누르기와 손잡이 드래그를 처리하고 선택 범위·강조·캐럿·손잡이·확대경을 CanvasKit으로 그린다. 사용자가 손을 떼고 기존 `SelectionOverlay.showToolbar` 경로가 열릴 때 UIKit 메뉴를 선택한 빌더가 현재 선택 위치와 항목을 iOS 호스트로 보낸다. `UIEditMenuInteraction`은 일반 `UIView`에도 붙일 수 있으므로 이 경로에 별도 `UITextView`나 HTML 선택 모드 전환은 필요하지 않다. [Urivf 선택 오버레이](Urivf/src/framework/widgets/selection-overlay.ts) · [Apple 편집 메뉴](https://developer.apple.com/documentation/uikit/uieditmenuinteraction)
+iOS 16 이상에서 가능한 조합이다. Urivf가 길게 누르기와 손잡이 드래그를 처리하고 선택 범위·강조·캐럿·손잡이·확대경을 CanvasKit으로 그린다. 사용자가 손을 떼고 기존 `SelectionOverlay.showToolbar` 경로가 열릴 때 UIKit 메뉴를 선택한 빌더가 현재 선택 위치와 항목을 iOS 호스트로 보낸다. `UIEditMenuInteraction`은 WKWebView에 붙인다. 텍스트 서비스에는 해당 메뉴의 선택 문자열을 담은 읽기 전용 `UITextView`를 명령 대상으로 전달한다. 이 뷰는 터치를 받거나 편집 포커스를 요청하지 않으며 메뉴가 닫힐 때 제거된다. [Urivf 선택 오버레이](Urivf/src/framework/widgets/selection-overlay.ts) · [Apple 편집 메뉴](https://developer.apple.com/documentation/uikit/uieditmenuinteraction)
 
 메뉴 앵커는 선택 끝점과 보이는 영역으로 계산해 interaction을 설치한 뷰의 **UIKit 포인트**로 변환한다. 스크롤로 위치만 바뀌면 `updateVisibleMenuPosition(animated:)`으로 옮긴다. 손잡이를 다시 잡으면 메뉴를 닫고 Urivf가 드래그와 확대경을 처리한다. 시스템이 메뉴를 닫았다는 알림은 편집 필드의 `hideToolbar(false)`처럼 메뉴만 정리하는 경로로 돌려 선택과 손잡이를 보존한다. [Urivf 편집 필드](Urivf/src/framework/widgets/editable-text.ts) · [UIKit 메뉴 위치 지정](https://developer.apple.com/documentation/uikit/uieditmenuinteractiondelegate/editmenuinteraction%28_%3Atargetrectfor%3A%29)
 
@@ -55,7 +87,7 @@ iOS 16 이상에서 가능한 조합이다. Urivf가 길게 누르기와 손잡�
 
 ### 3. 앱에서 메뉴를 구성하는 예
 
-Android 호스트 연결 후에는 아래처럼 **현재 선택에 쓸 수 있는 기본·처리 앱 항목을 유지하면서** 앱 버튼을 앞에 둘 수 있다. 사용 중인 Urivf의 빌더 형태이며 `saveSelection`은 앱이 제공하는 콜백이다. 필터나 재정렬도 이 배열에서 한다. iOS에서 UIKit이 제안한 원래 명령을 포함하려면 2단계의 시스템 메뉴 빌더를 사용한다. [현재 Demo의 맞춤 메뉴](sample/urivf-demo-app/src/text-selection-screen.ts)
+Android 호스트 연결 후에는 아래처럼 **현재 선택에 쓸 수 있는 기본·처리 앱 항목을 유지하면서** 앱 버튼을 앞에 둘 수 있다. 사용 중인 Urivf의 빌더 형태이며 `saveSelection`은 앱이 제공하는 콜백이다. 필터나 재정렬도 이 배열에서 한다. Apple 앱에서 이 항목들을 시스템 메뉴로 표시하는 호출 예는 위의 ‘iPhone과 Mac에서 사용하기’에 있다. [현재 Demo의 맞춤 메뉴](sample/urivf-demo-app/src/text-selection-screen.ts)
 
 ```ts
 contextMenuBuilder: (_context, state) =>
@@ -72,7 +104,7 @@ contextMenuBuilder: (_context, state) =>
 
 ## 데스크톱 네이티브 앱
 
-Windows WebView2는 실제 우클릭 시 `ContextMenuRequested.MenuItems`를 전달하고 WebKitGTK는 `context-menu` 시그널에서 제안 메뉴를 편집하게 한다. macOS AppKit은 뷰에 발생한 이벤트의 `menu(for:)`로 문맥 메뉴를 요청한다. 세 경로 모두 실제 뷰·이벤트에 종속되므로 CanvasKit의 선택 문자열만으로 조회 가능한 공통 OS 목록으로 간주할 수 없다. 이번 모바일 구현에서는 데스크톱 빌더가 기존 항목을 계속 제공하게 하고, 데스크톱 고유 명령을 연결할 때 해당 WebView 이벤트의 선택과 캔버스 선택을 먼저 대조한다. [Windows WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/context-menus) · [WebKitGTK](https://webkitgtk.org/reference/webkit2gtk/stable/signal.WebView.context-menu.html) · [macOS AppKit](https://developer.apple.com/documentation/appkit/nsview/menu%28for%3A%29)
+Windows WebView2는 실제 우클릭 시 `ContextMenuRequested.MenuItems`를 전달하고 WebKitGTK는 `context-menu` 시그널에서 제안 메뉴를 편집하게 한다. macOS AppKit은 뷰에 발생한 이벤트의 `menu(for:)`로 문맥 메뉴를 요청한다. 세 경로 모두 실제 뷰·이벤트에 종속되므로 CanvasKit의 선택 문자열만으로 조회 가능한 공통 OS 목록으로 간주할 수 없다. 기본 데스크톱 빌더는 기존 항목을 계속 제공한다. Mac에서 시스템 메뉴 빌더를 선택하면 같은 위젯의 항목으로 AppKit 메뉴를 구성한다. 다른 responder의 선택을 참조할 수 있는 명령은 이 메뉴에서 제외한다. [Windows WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/context-menus) · [WebKitGTK](https://webkitgtk.org/reference/webkit2gtk/stable/signal.WebView.context-menu.html) · [macOS AppKit](https://developer.apple.com/documentation/appkit/nsview/menu%28for%3A%29)
 
 ## 구현 후 완료 기준
 

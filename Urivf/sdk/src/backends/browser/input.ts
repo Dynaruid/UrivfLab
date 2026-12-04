@@ -53,6 +53,7 @@ export function bindCanvasInput(
       { x: number; y: number; start: number; scrolling: boolean }
     >(),
     handlePointers = new Set<number>(),
+    controlClickPointers = new Set<number>(),
     menuPointers = new Set<number>(),
     platformPointers = new Set<number>(),
     keySurface = options.keySurface ?? canvas;
@@ -78,6 +79,7 @@ export function bindCanvasInput(
     if (kind === 'down') {
       rejectedTarget = null;
       menuPointers.delete(event.pointerId);
+      controlClickPointers.delete(event.pointerId);
       if (
         isContextMenuClick(event, os === 'macOS') &&
         (options.ownsNativeSelectionTarget?.(event.target) ||
@@ -171,6 +173,16 @@ export function bindCanvasInput(
       }
       if (!live) return;
       pointers.add(event.pointerId);
+      // WebKit reports Control-click on a canvas as the primary mouse button.
+      if (
+        !nativeTouch &&
+        os === 'macOS' &&
+        event.pointerType === 'mouse' &&
+        event.button === 0 &&
+        event.ctrlKey &&
+        !options.usesNativeEditingSelection?.(event.target)
+      )
+        controlClickPointers.add(event.pointerId);
       if (
         !nativeTouch &&
         (!options.ownsNativeSelectionTarget?.(event.target) || event.button === 0)
@@ -191,7 +203,10 @@ export function bindCanvasInput(
         event.pointerType === 'pen'
           ? event.pointerType
           : 'unknown',
-      buttons: event.buttons,
+      buttons:
+        controlClickPointers.has(event.pointerId) && event.buttons & 1
+          ? (event.buttons & ~1) | 2
+          : event.buttons,
       x,
       y,
       timestamp: event.timeStamp,
@@ -209,6 +224,7 @@ export function bindCanvasInput(
     });
     if (kind === 'up' || kind === 'cancel') {
       pointers.delete(event.pointerId);
+      controlClickPointers.delete(event.pointerId);
       platformPointers.delete(event.pointerId);
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
     }

@@ -190,6 +190,10 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
       context.services.nativeSelectionContextMenu,
       messenger,
     );
+    const macMenu =
+      deployment.target === 'native' && deployment.os === 'macOS'
+        ? { contextMenuBuilder: AdaptiveTextSelectionToolbar.system }
+        : {};
     const f = this.fields;
     const field = (
       id: string,
@@ -250,7 +254,7 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
       }),
       body: selectionExamples(
         [
-          field('material', 'Material single line', f.material),
+          field('material', 'Material single line', f.material, macMenu),
           field('multiline', 'Material multiline', f.materialMultiline, {
             minLines: 3,
             maxLines: 3,
@@ -259,6 +263,7 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
             'Cupertino single line',
             new CupertinoTextField({
               id: 'w6-cupertino',
+              ...macMenu,
               placeholder: 'Cupertino single line',
               controller: f.cupertino,
               style: selectionStyle,
@@ -285,10 +290,11 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
           ),
           field('empty', 'Empty field', f.empty),
           field('read-only', 'Read-only field', f.readOnly, {
+            ...macMenu,
             readOnly: true,
             selectionColor: new Color(0x6629465c),
           }),
-          field('password', 'Password field', f.password, { obscureText: true }),
+          field('password', 'Password field', f.password, { ...macMenu, obscureText: true }),
           field('no-selection', 'Selection disabled', f.noSelection, {
             enableInteractiveSelection: false,
           }),
@@ -298,6 +304,7 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
             selectionSurface(
               'material-readonly',
               SelectableText.rich(materialReadOnly, {
+                ...macMenu,
                 onSelectionChanged: ({ baseOffset, extentOffset }) =>
                   reportReadOnlySelection(
                     'material-readonly',
@@ -313,6 +320,7 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
             selectionSurface(
               'core-readonly',
               CoreSelectableText.rich(coreReadOnly, {
+                ...macMenu,
                 selectionColor: 0xffffd980,
                 onSelectionChanged: ({ anchor, focus }) =>
                   reportReadOnlySelection('core-readonly', coreReadOnly, anchor, focus),
@@ -325,6 +333,7 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
               undefined,
               130,
               new SelectionArea({
+                ...macMenu,
                 onSelectionChanged: (content) =>
                   window.urivfDemoSelectionProbe?.('paragraph-selection', content?.plainText ?? ''),
                 child: new ListView({
