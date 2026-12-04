@@ -26,6 +26,11 @@ const apps = {
   Testbed3: 'sample/urivf-testbed-app-3',
   Cupertino2: 'sample/urivf-cupertino-app-2',
 };
+const webActions = {
+  local: 'Run on localhost',
+  tunnel: 'Cloudflare Quick Tunnel (public HTTPS, Release)',
+  'build-only': 'Build only',
+};
 const targetKinds = { android: ['device', 'emulator'], ios: ['device', 'simulator'] };
 const appleTeamId = /^[A-Z0-9]{10}$/i;
 const cliOptions = {
@@ -39,6 +44,8 @@ const cliOptions = {
   'wsl-distro': { type: 'string' },
   port: { type: 'string' },
   base: { type: 'string' },
+  tunnel: { type: 'boolean' },
+  'build-only': { type: 'boolean' },
   'no-launch': { type: 'boolean' },
   list: { type: 'boolean' },
   'dry-run': { type: 'boolean' },
@@ -57,6 +64,8 @@ const usage = `Usage: npm run deploy -- [--target ${platforms.join('|')}] [--app
   --wsl-distro <name>                    WSL distribution for Linux on Windows (uses WSL default)
   --port <0..65535>                       Web preview port (0 selects a free port)
   --base </path/>                         Web preview path (default /)
+  --tunnel                               Serve the Web Release build through Cloudflare Quick Tunnel
+  --build-only                           Publish the Web build and exit
   --no-launch                            Serve Web and print its URL, package a desktop app,
                                          or build and install the app on mobile
   --list                                 List apps and destinations for the selected platform
@@ -124,6 +133,15 @@ function validateOptions(platform, options) {
     throw new Error('--port requires an integer from 0 to 65535');
   if (options.base !== undefined && !/^\/(?:[\w-]+\/)*$/.test(options.base))
     throw new Error('--base requires / or a path such as /demo/');
+  if (options['build-only'] && platform !== 'web')
+    throw new Error('--build-only requires --target web');
+  if (options.tunnel) {
+    if (options['build-only']) throw new Error('Choose either --tunnel or --build-only');
+    if (platform !== 'web') throw new Error('--tunnel requires --target web');
+    if (options.mode === 'debug') throw new Error('--tunnel requires a Web Release build');
+    if (options.base !== undefined && options.base !== '/')
+      throw new Error('--tunnel serves the app at /');
+  }
 }
 
 function deviceLabel({ name, kind, state, id }) {
@@ -142,6 +160,48 @@ function openPreview(url) {
     if (code !== 0) warn();
   });
   opener.unref();
+}
+
+async function deployTunnel(app, options, signal) {
+  const script = 'helpers/deploy-helper/cloudflared/tunnel.ps1';
+  const args = ['-NoProfile', '-File', script, 'start', '-App', app];
+  const port = options.port === undefined ? undefined : String(Number(options.port));
+  const noLaunch = options['no-launch'];
+  if (options['dry-run']) {
+    console.log(`Working directory ${root}`);
+    if (port !== undefined) console.log(`URIVF_PREVIEW_PORT=${port}`);
+  }
+  console.log(`Output ${buildOutput(app, 'web', undefined, 'release')}`);
+  console.log(`> pwsh ${args.join(' ')}`);
+  if (options['dry-run']) {
+    if (!noLaunch) console.log('Open the default browser after the Quick Tunnel starts');
+    return 0;
+  }
+
+  let url;
+  const result = await withPublicationLock(root, () => {
+    signal.throwIfAborted();
+    // The tunnel script manages startup and cleanup of the detached Compose project.
+    return startOwnedCommand('pwsh', args, {
+      cwd: root,
+      env: port === undefined ? undefined : { ...process.env, URIVF_PREVIEW_PORT: port },
+      onStdoutLine(line) {
+        const value = line.trim();
+        if (/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(value)) url = value;
+      },
+    }).completed;
+  });
+  if (result.error) throw new Error(result.error);
+  if (result.exitCode !== 0) {
+    signal.throwIfAborted();
+    return result.exitCode ?? 1;
+  }
+  if (!url) throw new Error('The Quick Tunnel tool did not report a public URL');
+  console.log(`Preview ${url}`);
+  console.log(`Stop the Quick Tunnel with pwsh -NoProfile -File "${path.join(root, script)}" stop`);
+  if (!noLaunch && !signal.aborted) openPreview(url);
+  signal.throwIfAborted();
+  return 0;
 }
 
 async function deploy(platform, app, device, options, signal) {
@@ -208,7 +268,7 @@ async function deploy(platform, app, device, options, signal) {
   const boot = simulator && ['simctl', 'bootstatus', device.id, '-b'];
   const show = simulator &&
     !noLaunch && ['-a', 'Simulator', '--args', '-CurrentDeviceUDID', device.id];
-  const buildOnly = noLaunch && !web && !mobile(platform);
+  const buildOnly = options['build-only'] || (noLaunch && !web && !mobile(platform));
 
   if (device) console.log(`Destination ${deviceLabel(device)}`);
   let developmentTeam;
@@ -248,8 +308,10 @@ async function deploy(platform, app, device, options, signal) {
   if (options['dry-run']) {
     if (boot) console.log(`> xcrun ${boot.join(' ')}`);
     if (show) console.log(`> open ${show.join(' ')}`);
-    if (!buildOnly) console.log(`> node ${runArgs.join(' ')}`);
-    if (web && !noLaunch) console.log('Open the default browser after the preview starts');
+    if (!buildOnly) {
+      console.log(`> node ${runArgs.join(' ')}`);
+      if (web && !noLaunch) console.log('Open the default browser after the preview starts');
+    }
     return 0;
   }
 
@@ -314,6 +376,24 @@ async function main(signal) {
     throw Error('Deploy Linux from Linux or Windows with an installed WSL distribution.');
   if (options['wsl-distro'] !== undefined && platform === 'linux' && process.platform === 'win32')
     options['wsl-distro'] = optionName(options['wsl-distro'], distros, '--wsl-distro');
+  if (
+    platform === 'web' &&
+    !options.tunnel &&
+    !options['build-only'] &&
+    !options.list &&
+    process.stdin.isTTY &&
+    (!requested || options.app === undefined || options.mode === undefined)
+  ) {
+    const action = await select(
+      Object.keys(webActions),
+      'Web action',
+      '--tunnel or --build-only',
+      signal,
+      (name) => webActions[name],
+    );
+    options.tunnel = action === 'tunnel';
+    options['build-only'] = action === 'build-only';
+  }
   const app =
     optionName(options.app, names, '--app') ??
     (options.list ? undefined : await select(names, 'Apps', '--app', signal));
@@ -341,6 +421,7 @@ async function main(signal) {
     );
     console.log(`Apps       ${app ?? names.join(', ')}`);
     console.log('Build modes  ' + buildModes.join(', '));
+    if (platform === 'web') console.log('Web actions  ' + Object.values(webActions).join(', '));
     if (platform === 'linux' && distros.length)
       console.log('WSL distributions  ' + distros.join(', '));
     if (mobile(platform)) {
@@ -350,6 +431,7 @@ async function main(signal) {
     }
     return 0;
   }
+  if (options.tunnel) return deployTunnel(apps[app], options, signal);
   let device;
   options.mode ??= process.stdin.isTTY
     ? await select(buildModes, 'Build mode', '--mode', signal, (mode) =>

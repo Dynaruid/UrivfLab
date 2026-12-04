@@ -53,15 +53,27 @@ After choosing an app, select **Debug** or **Release**. Pass `--mode debug` or `
 
 ## Web preview
 
-Pass `web` to go directly to Web deployment. Choose a sample and build mode in the menus or pass `--app` and `--mode`. The helper serves the published build on `127.0.0.1` and opens the default browser. Use `--no-launch` to print the URL and keep serving for manual access. Ctrl+C stops the server and the helper.
+Pass `web` to go directly to the Web action menu and choose **Run on localhost**, **Cloudflare Quick Tunnel**, or **Build only**. For localhost or build only, choose a sample and build mode or pass `--app` and `--mode`. The localhost server serves the published build on `127.0.0.1` and opens the default browser. Use `--no-launch` to print the URL and keep serving for manual access. Ctrl+C stops the local server and the helper.
 
 ```powershell
 npm run deploy "--" web
 npm run deploy "--" web --app Demo --mode release
 npm run deploy "--" web --app Testbed3 --mode debug --port 4173 --base /demo/ --no-launch
+npm run deploy "--" web --app Testbed3 --mode release --build-only
 ```
 
-The default port is `0`, which chooses a free port. The default path is `/`. Use `web --list` to see the sample names and `web --dry-run` to print the build and preview commands for a selected sample. You can also pass `web` to `node helpers/deploy-helper/deploy.mjs`.
+**Build only** (`--build-only`) writes the app's `.urivf/web/` for Release or `.urivf/web-debug/` for Debug, then exits. The default local preview port is `0`, which chooses a free port. The default path is `/`. Use `web --list` to see the samples and actions, and `web --dry-run` to print the plan for a selected sample. You can also pass `web` to `node helpers/deploy-helper/deploy.mjs`.
+
+### Cloudflare Quick Tunnel
+
+Choose **Cloudflare Quick Tunnel** in the menu or pass `--tunnel`. The tunnel tool publishes the selected sample in Release mode at `/` and prints a public HTTPS URL. The helper opens the URL unless you pass `--no-launch`. The tunnel requires PowerShell 7 and Docker in Linux container mode. [Quick Tunnel setup and management](cloudflared/README.md)
+
+```powershell
+npm run deploy "--" web --app Testbed3 --tunnel
+pwsh -NoProfile -File ./helpers/deploy-helper/cloudflared/tunnel.ps1 stop
+```
+
+The tunnel runs in Docker after the helper exits. Run the `stop` command to take it down. Anyone with the HTTPS URL can access the sample while the tunnel runs. Use `--port` to set the Nginx port on `127.0.0.1`.
 
 ## Signing for physical iOS devices
 

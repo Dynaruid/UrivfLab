@@ -16,7 +16,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+$repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $appRoot = [IO.Path]::GetFullPath($App, $repositoryRoot)
 $composePath = Join-Path $PSScriptRoot 'compose.yaml'
 $urlPath = Join-Path $PSScriptRoot 'generated-url.txt'

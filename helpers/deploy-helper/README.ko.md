@@ -53,15 +53,27 @@ npm run deploy "--" --target android --app Demo --mode release
 
 ## Web 미리보기
 
-`web`을 넘기면 Web 배포를 바로 시작합니다. 샘플 앱과 빌드 모드를 메뉴에서 고르거나 `--app`과 `--mode`로 지정합니다. 헬퍼는 게시한 빌드를 `127.0.0.1`에서 제공하고 기본 브라우저를 엽니다. `--no-launch`를 지정하면 URL을 출력하고 서버를 계속 실행하므로 브라우저에서 직접 열 수 있습니다. Ctrl+C를 누르면 서버와 헬퍼가 함께 종료됩니다.
+`web`을 넘기면 Web 메뉴에서 **Run on localhost**, **Cloudflare Quick Tunnel**, **Build only**를 고를 수 있습니다. 로컬호스트에서 실행하거나 빌드만 할 때는 샘플 앱과 빌드 모드를 메뉴에서 고르거나 `--app`과 `--mode`로 지정합니다. 로컬호스트 실행은 게시한 빌드를 `127.0.0.1`에서 제공하고 기본 브라우저를 엽니다. `--no-launch`를 지정하면 URL을 출력하고 서버를 계속 실행하므로 브라우저에서 직접 열 수 있습니다. Ctrl+C를 누르면 로컬 서버와 헬퍼가 함께 종료됩니다.
 
 ```powershell
 npm run deploy "--" web
 npm run deploy "--" web --app Demo --mode release
 npm run deploy "--" web --app Testbed3 --mode debug --port 4173 --base /demo/ --no-launch
+npm run deploy "--" web --app Testbed3 --mode release --build-only
 ```
 
-기본 포트 `0`은 사용 가능한 포트를 자동으로 배정합니다. 기본 경로는 `/`입니다. `web --list`로 샘플 앱 목록을 보고, 앱을 선택해 `web --dry-run`으로 빌드와 미리보기 명령을 확인합니다. `node helpers/deploy-helper/deploy.mjs`에도 `web`을 넘길 수 있습니다.
+**Build only** (`--build-only`)는 앱의 `.urivf/web/`(Release) 또는 `.urivf/web-debug/`(Debug)에 게시본을 생성하고 종료합니다. 로컬 미리보기의 기본 포트 `0`은 사용 가능한 포트를 자동으로 배정합니다. 기본 경로는 `/`입니다. `web --list`로 샘플 앱과 실행 방식을 보고, 앱을 선택해 `web --dry-run`으로 실행 계획을 확인합니다. `node helpers/deploy-helper/deploy.mjs`에도 `web`을 넘길 수 있습니다.
+
+### Cloudflare Quick Tunnel
+
+메뉴에서 **Cloudflare Quick Tunnel**을 고르거나 `--tunnel`을 넘깁니다. 터널 도구가 선택한 샘플의 Release 빌드를 `/`에 게시하고 공개 HTTPS 주소를 출력합니다. 헬퍼는 브라우저에서 그 주소를 엽니다. 주소만 출력하려면 `--no-launch`를 추가합니다. PowerShell 7과 Linux 컨테이너 모드의 Docker가 필요합니다. [Quick Tunnel 준비와 관리](cloudflared/README.md)
+
+```powershell
+npm run deploy "--" web --app Testbed3 --tunnel
+pwsh -NoProfile -File ./helpers/deploy-helper/cloudflared/tunnel.ps1 stop
+```
+
+헬퍼가 끝난 뒤에도 Docker에서 터널이 실행됩니다. 종료할 때는 `stop` 명령을 사용합니다. 터널이 열려 있는 동안 주소를 아는 사람이 샘플에 접속할 수 있습니다. `--port`는 `127.0.0.1`에 바인딩하는 Nginx 포트를 지정합니다.
 
 ## iOS 실기기 서명
 

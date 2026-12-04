@@ -7,7 +7,7 @@ services:
       - "127.0.0.1:${URIVF_PREVIEW_PORT:-5090}:80"
     volumes:
       - type: bind
-        source: ${URIVF_PREVIEW_WEBROOT:-../../sample/urivf-testbed-app-2/.urivf/web}
+        source: ${URIVF_PREVIEW_WEBROOT:-../../../sample/urivf-testbed-app-2/.urivf/web}
         target: /usr/share/nginx/html
         read_only: true
         bind:
