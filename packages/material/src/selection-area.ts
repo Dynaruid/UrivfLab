@@ -3,6 +3,7 @@
 // SelectionArea's stable Region key and callback forwarding from the pinned
 // material/selection_area.dart, including the default adaptive magnifier.
 import {
+  prefersBrowserContextMenu,
   prefersDomSelection,
   type SelectionInteractionMode,
 } from '@urivf/core/hosting/interaction';
@@ -47,6 +48,7 @@ export class SelectionArea extends StatefulWidget {
   readonly magnifierConfiguration: TextMagnifierConfiguration | null;
   readonly onSelectionChanged: ((content: SelectedContent | null) => void) | null;
   readonly preferDomSelection: boolean;
+  readonly preferBrowserContextMenu: boolean;
   constructor(options: SelectionAreaOptions) {
     const {
       child,
@@ -59,6 +61,7 @@ export class SelectionArea extends StatefulWidget {
     } = options;
     super(key);
     this.preferDomSelection = prefersDomSelection(options);
+    this.preferBrowserContextMenu = prefersBrowserContextMenu(options);
     this.child = child;
     this.focusNode = focusNode;
     this.selectionControls = selectionControls;
@@ -97,6 +100,7 @@ export class SelectionAreaState extends State<SelectionArea> {
     return new SelectableRegion({
       key: this.regionKey,
       preferDomSelection: this.widget.preferDomSelection,
+      preferBrowserContextMenu: this.widget.preferBrowserContextMenu,
       child: this.widget.child,
       focusNode: this.widget.focusNode,
       selectionControls: controls,

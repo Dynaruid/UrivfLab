@@ -2,7 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter packages/flutter/lib/src/material/selectable_text.dart
 // at 71e4717a61786faab4c7aa39825989305ed29e8a.
-import { prefersDomSelection } from '@urivf/core/hosting/interaction';
+import { prefersBrowserContextMenu, prefersDomSelection } from '@urivf/core/hosting/interaction';
 import { CupertinoTheme } from '@urivf/cupertino/theme';
 import {
   cupertinoTextSelectionHandleControls,
@@ -280,6 +280,7 @@ class SelectableTextState extends State<SelectableText> {
             : options.contextMenuBuilder,
         selectableParagraph: true,
         preferNativeTouchSelection: prefersDomSelection(options),
+        preferBrowserContextMenu: prefersBrowserContextMenu(options),
       },
     );
     return new Semantics({

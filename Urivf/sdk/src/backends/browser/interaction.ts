@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { cssColor, installSelectionStyle, setSelectionColors } from './selection-css.ts';
+import { EditorBaseline } from './editor-baseline.ts';
+import { supportsNativeBrowserContextMenu } from './selection-context-menu.ts';
 import { freezeEditingConfiguration } from '@urivf/core/hosting/interaction';
 import { finite } from '@urivf/core/foundation/numbers';
 import type {
@@ -141,6 +143,12 @@ export function createDomInteraction(
     window;
   const { os } = getFrontendHost(window);
   const isIOS = os === 'iOS';
+  const browserMenuHost = supportsNativeBrowserContextMenu(window);
+  let fontRevision = 0;
+  const fontsChanged = () => {
+    fontRevision++;
+  };
+  document.fonts?.addEventListener('loadingdone', fontsChanged);
   let closed = false,
     bound = false,
     moving = false;
@@ -245,7 +253,7 @@ export function createDomInteraction(
     semanticsAdjustmentTargets = new WeakSet<HTMLElement>();
   const controlIds = new WeakMap<HTMLElement, string>();
   const nativeSelectionObservers = new WeakMap<Element, () => void>();
-  const nativeContextMenuTargets = new WeakSet<HTMLElement>();
+  const nativeContextMenuTargets = new WeakMap<HTMLElement, () => boolean>();
   const touchSelectionEditors = new WeakMap<HTMLElement, EditingOptions>();
   let touchSelectionEditor: HTMLElement | null = null;
   function setTouchSelectionEditor(next: HTMLElement | null): void {
@@ -370,16 +378,27 @@ export function createDomInteraction(
         throw new Error('DOM editing owner/session mismatch');
       const configuration = freezeEditingConfiguration(options?.configuration);
       const prepareContextMenu = options?.prepareContextMenu;
+      const domSelection = options?.preferDomSelection === true;
+      const browserMenu =
+        browserMenuHost &&
+        options?.preferBrowserContextMenu === true &&
+        prepareContextMenu !== undefined;
       const nativeTextMenu = !!(
         nativeContextMenuEnabled &&
         readViewport &&
-        (options?.preferDomSelection ?? prepareContextMenu)
+        (browserMenu ||
+          (domSelection && (prepareContextMenu || options?.canStartNativeTouchSelection)))
       );
       const policyAllowsSelection = () =>
-        options?.preferDomSelection !== false && nativeContextMenuEnabled?.() === true;
-      const canStartTouchSelection = nativeTextMenu
-        ? options?.canStartNativeTouchSelection
-        : undefined;
+        options?.preferDomSelection === true && nativeContextMenuEnabled?.() === true;
+      const policyAllowsBrowserMenu = () =>
+        browserMenu &&
+        options?.preferBrowserContextMenu === true &&
+        nativeContextMenuEnabled?.() === true;
+      const canStartTouchSelection =
+        nativeTextMenu && domSelection ? options?.canStartNativeTouchSelection : undefined;
+      const allowsNativeMenu = () =>
+        nativeTextMenu && (policyAllowsSelection() || policyAllowsBrowserMenu());
       if (configuration.obscureText && /[\r\n]/.test(initial.text))
         throw new Error('Browser password editors cannot represent CR/LF');
       const editor = field(options?.id ?? 'editor');
@@ -537,6 +556,21 @@ export function createDomInteraction(
       };
       const admitsInput = () =>
         alive && !closed && options?.readInputState?.().enabled !== false && alive && !closed;
+      const syncPaintedSelection = () => {
+        if (!canStartTouchSelection || !options?.setDomPaintedSelection) return;
+        const start = element.selectionStart,
+          end = element.selectionEnd;
+        const visible =
+          document.activeElement === element &&
+          policyAllowsSelection() &&
+          element.style.display !== 'none' &&
+          element.style.opacity === '1';
+        options.setDomPaintedSelection(
+          visible && start !== null && end !== null && start !== end
+            ? { anchor: start, focus: end }
+            : null,
+        );
+      };
       const observe = (force = false) => {
         if (!alive || closed || (!canceling && !admitsInput())) return;
         const value = current();
@@ -551,6 +585,7 @@ export function createDomInteraction(
             element.selectionDirection === 'backward'
               ? { anchor: end, focus: start }
               : { anchor: start, focus: end };
+        syncPaintedSelection();
         if (
           !force &&
           element.value === value.text &&
@@ -630,10 +665,11 @@ export function createDomInteraction(
           return;
         }
         if (
-          !policyAllowsSelection() ||
+          !allowsNativeMenu() ||
           !admitsInput() ||
           editor.composing ||
-          !(event instanceof MouseEvent)
+          !(event instanceof MouseEvent) ||
+          ('pointerType' in event && event.pointerType === 'touch')
         ) {
           event.preventDefault();
           return;
@@ -650,11 +686,17 @@ export function createDomInteraction(
             y: ((event.clientY - bounds.y) * height) / bounds.height,
           };
         }
-        if (!prepareContextMenu!(position) || !admitsInput()) {
+        if (!prepareContextMenu?.(position) || !admitsInput()) {
+          event.preventDefault();
+          return;
+        }
+        const value = options?.readValue?.();
+        if (value && value.text !== element.value) {
           event.preventDefault();
           return;
         }
         element.focus({ preventScroll: true });
+        if (value) setSelection(element, value);
       };
       const listeners: [string, EventListener, AddEventListenerOptions?][] = [
         ['input', () => observe()],
@@ -677,6 +719,7 @@ export function createDomInteraction(
             // WebKit locates the floating cursor by hit-testing the focused control.
             if (nativeCaretHitTest) element.style.pointerEvents = 'auto';
             if (canStartTouchSelection && policyAllowsSelection()) setTouchSelectionEditor(element);
+            syncPaintedSelection();
             if (!moving && !canceling && admitsInput()) options?.focusChanged?.(true);
           },
         ],
@@ -684,6 +727,7 @@ export function createDomInteraction(
           'blur',
           () => {
             if (element === touchSelectionEditor) setTouchSelectionEditor(null);
+            if (canStartTouchSelection) options?.setDomPaintedSelection?.(null);
             if (canStartTouchSelection) element.style.opacity = '1';
             if (nativeCaretHitTest && !nativeTextMenu) element.style.pointerEvents = 'none';
             if (!moving && !canceling) options?.focusChanged?.(false);
@@ -703,7 +747,7 @@ export function createDomInteraction(
       if (canStartTouchSelection) touchSelectionEditors.set(element, options!);
       if (nativeTextMenu) {
         listeners.push(['contextmenu', contextMenu]);
-        nativeContextMenuTargets.add(element);
+        nativeContextMenuTargets.set(element, allowsNativeMenu);
       }
       for (const [name, listener, options] of listeners)
         element.addEventListener(name, listener, options);
@@ -740,7 +784,8 @@ export function createDomInteraction(
           touchSelectionEditors.set(next, options!);
           if (touchSelectionEditor === previous) setTouchSelectionEditor(next);
         }
-        if (nativeContextMenuTargets.delete(previous)) nativeContextMenuTargets.add(next);
+        if (nativeContextMenuTargets.delete(previous))
+          nativeContextMenuTargets.set(next, allowsNativeMenu);
         cursor?.remove(previous);
         previous.parentElement!.insertBefore(next, previous);
         if (previous !== input) previous.remove();
@@ -801,6 +846,7 @@ export function createDomInteraction(
         editor.changed?.(editor.value);
       }
       let previousPolicy = policyAllowsSelection();
+      const baseline = new EditorBaseline();
       const refresh = () => {
         if (!alive || !options?.readPresentation) return;
         const enabled = policyAllowsSelection();
@@ -811,31 +857,34 @@ export function createDomInteraction(
         }
         const presentation = options.readPresentation();
         const interactive = !!(presentation && canStartTouchSelection && enabled);
-        element.style.pointerEvents = interactive ? 'auto' : 'none';
+        const acceptsPointer = interactive || policyAllowsBrowserMenu();
+        element.style.pointerEvents = acceptsPointer ? 'auto' : 'none';
         element.style.opacity = interactive ? '1' : '0';
         if (!element.isConnected && parent!.isConnected) place(element, parent!);
         if (!presentation || !element.parentElement) {
           element.style.display = 'none';
+          syncPaintedSelection();
           return;
         }
-        const { bounds, visible, width, height, style, scroll, textTop } = presentation;
+        const { bounds, visible, width, height, style, scroll, textTop, lines } = presentation;
         if (visible.width <= 0 || visible.height <= 0 || width <= 0 || height <= 0) {
           element.style.pointerEvents = 'none';
           element.style.clipPath = 'inset(100%)';
+          if (canStartTouchSelection) options?.setDomPaintedSelection?.(null);
           return;
         }
         const scaleX = bounds.width / width,
           scaleY = bounds.height / height;
-        applyGeometry(
-          {
-            role: 'text-field',
-            bounds: visible,
-            editorGeometry: { bounds, scaleX, scaleY },
-          } as SemanticsNode,
-          element,
-          true,
-        );
-        if (style && interactive) {
+        let editorBounds = bounds;
+        if (style && acceptsPointer) {
+          const multiline = element instanceof HTMLTextAreaElement;
+          const firstLine = lines?.[0];
+          // A textarea has one CSS line height. Fit the advance of the shaped
+          // paragraph so a metric difference cannot accumulate on every line.
+          const lineHeight =
+            multiline && lines && lines.length > 1
+              ? (lines.at(-1)!.baseline - lines[0]!.baseline) / (lines.length - 1)
+              : style.lineHeight;
           setSelectionColors(element, style.selectionColor, style.color);
           Object.assign(element.style, {
             fontFamily: [
@@ -856,15 +905,42 @@ export function createDomInteraction(
             fontStyle: style.fontStyle,
             letterSpacing: style.letterSpacing + 'px',
             wordSpacing: style.wordSpacing + 'px',
-            lineHeight: style.lineHeight + 'px',
+            lineHeight: lineHeight + 'px',
             textAlign: style.textAlign,
             direction: style.textDirection,
-            paddingTop: element instanceof HTMLTextAreaElement ? Math.max(0, textTop) + 'px' : '0',
             caretColor: cssColor(style.cursorColor),
           });
+          const shift = firstLine
+            ? textTop +
+              firstLine.baseline -
+              baseline.read(element, firstLine.end, height, fontRevision)
+            : multiline
+              ? textTop
+              : 0;
+          // A single-line control centers its content between its two paddings.
+          element.style.paddingTop = Math.max(0, multiline ? shift : 2 * shift) + 'px';
+          element.style.paddingBottom = (multiline ? 0 : Math.max(0, -2 * shift)) + 'px';
+          if (multiline && shift < 0)
+            editorBounds = {
+              ...bounds,
+              y: bounds.y + shift * scaleY,
+              height: bounds.height - shift * scaleY,
+            };
+        }
+        applyGeometry(
+          {
+            role: 'text-field',
+            bounds: visible,
+            editorGeometry: { bounds: editorBounds, scaleX, scaleY },
+          } as SemanticsNode,
+          element,
+          true,
+        );
+        if (style && acceptsPointer) {
           if (Math.abs(element.scrollLeft - scroll.x) > 1) element.scrollLeft = scroll.x;
           if (Math.abs(element.scrollTop - scroll.y) > 1) element.scrollTop = scroll.y;
         }
+        syncPaintedSelection();
       };
       editor.refresh = refresh;
       const binding: EditingBinding = {
@@ -872,7 +948,7 @@ export function createDomInteraction(
           return editor.composing;
         },
         get nativeContextMenuEnabled() {
-          return nativeTextMenu && policyAllowsSelection();
+          return allowsNativeMenu();
         },
         get nativeTouchSelectionActive() {
           return !!canStartTouchSelection && policyAllowsSelection();
@@ -918,6 +994,7 @@ export function createDomInteraction(
         },
         dispose() {
           if (!alive) return;
+          if (canStartTouchSelection) options?.setDomPaintedSelection?.(null);
           alive = false;
           canceling = false;
           pendingReplacement = undefined;
@@ -1446,9 +1523,10 @@ export function createDomInteraction(
       });
     },
     usesNativeEditingMenu: (target: EventTarget | null) =>
+      target instanceof HTMLElement && nativeContextMenuTargets.get(target)?.() === true,
+    usesNativeEditingSelection: (target: EventTarget | null) =>
       target instanceof HTMLElement &&
-      nativeContextMenuTargets.has(target) &&
-      touchSelectionEditors.get(target)?.preferDomSelection !== false &&
+      touchSelectionEditors.get(target)?.preferDomSelection === true &&
       nativeContextMenuEnabled?.() === true,
     ownsEditingTarget: (target: EventTarget | null) =>
       !closed &&
@@ -1467,6 +1545,7 @@ export function createDomInteraction(
       semanticsAdjustmentTargets.has(target),
     dispose() {
       if (closed) return;
+      document.fonts?.removeEventListener('loadingdone', fontsChanged);
       selectionStyle.remove();
       document.removeEventListener('selectionchange', selectionChanged);
       editing.dispose();
@@ -1498,7 +1577,7 @@ export function createDomInteraction(
 }
 function setSelection(
   element: HTMLInputElement | HTMLTextAreaElement,
-  value: TextEditingValue,
+  value: Pick<TextEditingValue, 'selection'>,
 ): void {
   element.setSelectionRange(
     Math.min(value.selection.anchor, value.selection.focus),

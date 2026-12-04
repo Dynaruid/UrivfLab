@@ -2,7 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/cupertino/text_field.dart
 // Revision: 71e4717a61786faab4c7aa39825989305ed29e8a
-import { prefersDomSelection } from '@urivf/core/hosting/interaction';
+import { prefersBrowserContextMenu, prefersDomSelection } from '@urivf/core/hosting/interaction';
 import { StatefulWidget, State, Element } from '@urivf/core/framework/widgets/framework';
 import type { Widget, WidgetOptions, BuildContext } from '@urivf/core/framework/widgets/framework';
 import { Align, Expanded, Padding, Row, SizedBox, Text } from '@urivf/core/framework/widgets/basic';
@@ -197,7 +197,6 @@ export interface CupertinoTextFieldOptions extends WidgetOptions {
   readonly onTap?: () => void;
 }
 const defaultMagnifier = new TextMagnifierConfiguration({
-  preferNative: true,
   magnifierBuilder: (_context, controller, magnifierInfo) =>
     ['android', 'iOS', 'fuchsia'].includes(FoundationPlatform.defaultTargetPlatform)
       ? new CupertinoTextMagnifier({ controller, magnifierInfo })
@@ -509,6 +508,7 @@ class CupertinoTextFieldState extends RestorationMixin<CupertinoTextField> {
             : o.contextMenuBuilder,
         ...(o.onSelectionChanged ? { onSelectionChanged: o.onSelectionChanged } : {}),
         preferNativeTouchSelection: prefersDomSelection(o),
+        preferBrowserContextMenu: prefersBrowserContextMenu(o),
         spellCheckConfiguration: CupertinoTextField.inferIOSSpellCheckConfiguration(
           o.spellCheckConfiguration,
           context,

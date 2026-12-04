@@ -15,8 +15,9 @@ import { Overlay, OverlayEntry } from './overlay.ts';
 import type { BuildContext, Widget, WidgetOptions } from './framework.ts';
 import { InheritedTheme } from './inherited-theme.ts';
 import { StatelessWidget, SingleChildRenderObjectWidget } from './framework.ts';
-import { Builder, SizedBox } from './basic.ts';
+import { Builder, Positioned, SizedBox } from './basic.ts';
 import { Directionality, MediaQuery } from './app-data.ts';
+import { ListenableBuilder } from './listenable-builder.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
 import type { RenderObject, HitTestEntry } from '../rendering/object.ts';
 import type { PathQueryService } from '../../ui/path.ts';
@@ -368,6 +369,34 @@ export class TextMagnifierConfiguration {
   }
   static readonly disabled = new TextMagnifierConfiguration();
 }
+
+/** @internal Default scene magnifier for Core text widgets. */
+export const defaultTextMagnifierConfiguration = new TextMagnifierConfiguration({
+  magnifierBuilder: (_context, _controller, info) =>
+    new ListenableBuilder(info, (context) => {
+      const { currentLineBoundaries: line, globalGesturePosition, caretRect } = info.value;
+      const bounds = magnifierViewportBounds(context);
+      const width = 76,
+        height = 38;
+      if (bounds.width < width || bounds.height < height) return SizedBox.shrink();
+      const x = Math.max(line.left, Math.min(line.right, globalGesturePosition.dx));
+      const y = caretRect.center.dy;
+      const above = y - height - 20;
+      const rect = MagnifierController.shiftWithinBounds({
+        rect: Rect.fromLTWH(x - width / 2, above >= bounds.top ? above : y + 20, width, height),
+        bounds,
+      });
+      return new Positioned(
+        new RawMagnifier({
+          size: { width, height },
+          magnificationScale: 1.25,
+          focalPointOffset: new Offset(x - rect.center.dx, y - rect.center.dy),
+        }),
+        { left: rect.left, top: rect.top },
+      );
+    }),
+});
+
 export class MagnifierController {
   animationController: AnimationController | null;
   private entry: OverlayEntry | null = null;

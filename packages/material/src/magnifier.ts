@@ -94,7 +94,6 @@ export class TextMagnifier extends StatefulWidget {
       previous = this.adaptiveConfigurations.get(platform);
     if (previous) return previous;
     const configuration = new TextMagnifierConfiguration({
-      preferNative: true,
       shouldDisplayHandlesInMagnifier: platform === 'iOS',
       magnifierBuilder: (_context, controller, magnifierInfo) => {
         switch (FoundationPlatform.defaultTargetPlatform) {

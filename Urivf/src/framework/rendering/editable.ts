@@ -224,6 +224,9 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
   get textTop(): number {
     return this.top;
   }
+  get textLines() {
+    return this.paragraph?.lines;
+  }
   get scrollOffset(): Point {
     return Object.freeze({ x: this.scrollX, y: this.scrollY });
   }

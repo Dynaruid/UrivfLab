@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import type { DomSelectionParagraph, DomSelectionRun } from '../../hosting/interaction.ts';
+import type {
+  DomSelectionParagraph,
+  DomSelectionRange,
+  DomSelectionRun,
+} from '../../hosting/interaction.ts';
 import type { TextLayout } from '../../ui/types.ts';
 import { fullTransform } from '../../ui/geometry.ts';
 import { Rect } from '../../ui/rect.ts';
@@ -10,6 +14,19 @@ import { RenderBox, type RenderObject, type HitTestEntry } from '../rendering/ob
 import { visibleSelectionBounds } from './text-selection-toolbar-anchors.ts';
 
 const layouts = new WeakMap<TextLayout, readonly DomSelectionRun[]>();
+const paintOwners = new WeakMap<TextPainter, (range: DomSelectionRange | null) => void>();
+
+export function domSelectionPaintOwner(box: RenderBox, painter: TextPainter) {
+  let owner = paintOwners.get(painter);
+  if (!owner) {
+    owner = (range) => {
+      if (painter._setDomPaintedSelection(range) && box.attached && !box.debugDisposed)
+        box.markNeedsPaint();
+    };
+    paintOwners.set(painter, owner);
+  }
+  return owner;
+}
 function shape(painter: TextPainter, layout: TextLayout): readonly DomSelectionRun[] | null {
   const { input, lines } = layout;
   // Inline controls keep their source gesture recognizers.
@@ -98,6 +115,7 @@ export function domSelectionParagraph(
     end = box.globalToLocal(visible.bottomRight);
   return {
     id,
+    setDomPaintedSelection: domSelectionPaintOwner(box, painter),
     text: layout.input.text,
     selectionColor,
     runs,

@@ -12,6 +12,7 @@ import { getFrontendHost } from '../../frontend/dom/environment.ts';
 import type { ViewOwner } from '@urivf/core/ui/types';
 import { sameOwner } from '@urivf/core/ui/frame';
 import type { BrowserMouseCursor } from './mouse-cursor.ts';
+import { isContextMenuClick } from './input.ts';
 
 const viewType = 'Browser__WebContextMenuViewType__',
   className = 'web-selectable-region-context-menu';
@@ -117,6 +118,7 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
   private readonly entries = new Set<Entry>();
   private readonly doc: Document;
   private readonly parent: HTMLElement;
+  private clearMenuSelection: (() => void) | undefined;
   constructor(
     private canvas: HTMLCanvasElement,
     readonly owner: ViewOwner,
@@ -130,7 +132,13 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
     if (!parent) throw new Error('Native selection requires an attached canvas');
     this.parent = parent;
     parent.addEventListener('contextmenu', this.contextMenu, true);
+    this.doc.addEventListener('pointerdown', this.releaseMenuSelection, true);
+    this.doc.addEventListener('keydown', this.releaseMenuSelection, true);
   }
+  private readonly releaseMenuSelection = (): void => {
+    this.clearMenuSelection?.();
+    this.clearMenuSelection = undefined;
+  };
   bindReadOnly(
     owner: ViewOwner,
     client: import('@urivf/core/hosting/interaction').DomSelectionClient,
@@ -201,6 +209,7 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
     if (this.stopped) throw new Error('Native selection context-menu host is stopped');
     const previous = this.editingMenuEnabled;
     this.enabled = enabled;
+    if (!enabled) this.releaseMenuSelection();
     if (previous !== this.editingMenuEnabled)
       for (const listener of [...this.policyListeners]) listener();
   }
@@ -241,7 +250,11 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
       element = factory.create(nextViewId++),
       factoryState = factoryElements.get(element)!;
     element.style.cssText =
-      'position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:auto;display:none;';
+      'position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:auto;display:none;opacity:0;';
+    const textCarrier = this.doc.createElement('span');
+    textCarrier.style.cssText =
+      'position:absolute;white-space:pre;pointer-events:none;font:16px/18px sans-serif;';
+    element.appendChild(textCarrier);
     let alive = true,
       ownedRange: Range | null = null;
     const current = () => alive && !this.stopped && this.entries.has(entry);
@@ -251,53 +264,73 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
         for (let i = selection.rangeCount - 1; i >= 0; i--)
           if (selection.getRangeAt(i) === ownedRange) selection.removeRange(ownedRange);
       ownedRange = null;
+      if (this.clearMenuSelection === clearRange) this.clearMenuSelection = undefined;
+      if (textCarrier.textContent) textCarrier.textContent = '';
     };
     const update = () => {
       if (!current()) return;
       const geometry = callbacks.readGeometry();
       if (!current()) return;
-      // Never leave the previous interactive rectangle alive after an invalid update.
       entry.geometry = null;
-      element.style.display = 'none';
-      if (geometry === null) {
+      if (
+        geometry &&
+        (!Number.isFinite(geometry.width) ||
+          !Number.isFinite(geometry.height) ||
+          geometry.width < 0 ||
+          geometry.height < 0 ||
+          geometry.transform.length !== 16 ||
+          !geometry.transform.every(Number.isFinite) ||
+          !geometry.paintOrder.every(Number.isFinite))
+      ) {
+        element.style.display = 'none';
+        clearRange();
+        throw new Error('Invalid native selection geometry');
+      }
+      if (!this.nativeMenuEnabled || !geometry?.width || !geometry.height) {
+        element.style.display = 'none';
         clearRange();
         return;
       }
-      if (
-        !Number.isFinite(geometry.width) ||
-        !Number.isFinite(geometry.height) ||
-        geometry.width < 0 ||
-        geometry.height < 0 ||
-        geometry.transform.length !== 16 ||
-        !geometry.transform.every(Number.isFinite) ||
-        !geometry.paintOrder.every(Number.isFinite)
-      )
-        throw new Error('Invalid native selection geometry');
       entry.geometry = geometry;
       element.style.width = geometry.width + 'px';
       element.style.height = geometry.height + 'px';
       element.style.transform = 'matrix3d(' + geometry.transform.join(',') + ')';
-      element.style.display = geometry.width && geometry.height ? 'block' : 'none';
+      element.style.display = 'block';
     };
-    const down = (event: MouseEvent) => {
-      if (!current()) return;
-      event.preventDefault();
-      if (event.button !== 2 || !this.nativeMenuEnabled || entry.geometry === null) return;
-      const text = callbacks.selectWord({ x: event.offsetX, y: event.offsetY });
-      if (!current()) return;
-      if (!this.nativeMenuEnabled || text === null) {
-        clearRange();
-        element.innerText = '';
+    const menu = (event: MouseEvent) => {
+      const macOS = getFrontendHost(this.doc.defaultView!).os === 'macOS';
+      if (event.defaultPrevented) return;
+      if (
+        !current() ||
+        !this.nativeMenuEnabled ||
+        !entry.geometry ||
+        ('pointerType' in event && event.pointerType === 'touch') ||
+        !isContextMenuClick(event, macOS)
+      ) {
+        event.preventDefault();
         return;
       }
-      element.innerText = text;
-      const range = this.doc.createRange();
-      range.selectNode(element);
+      this.releaseMenuSelection();
+      const point = { x: event.offsetX, y: event.offsetY };
+      const text = callbacks.selectWord(point);
+      if (!current() || !this.nativeMenuEnabled || text === null) {
+        event.preventDefault();
+        return;
+      }
+      if (!text) return;
+      // Blink checks that the menu point is inside the DOM selection. Place a
+      // copy of the selected text under that point for the native menu action.
+      textCarrier.style.left = point.x - 1 + 'px';
+      textCarrier.style.top = point.y - 8 + 'px';
+      textCarrier.textContent = text;
       const selection = this.doc.defaultView?.getSelection();
       if (selection) {
+        const range = this.doc.createRange();
+        range.selectNodeContents(textCarrier);
         selection.removeAllRanges();
         selection.addRange(range);
         ownedRange = range;
+        this.clearMenuSelection = clearRange;
       }
     };
     const dispose = () => {
@@ -309,6 +342,7 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
       factoryElements.delete(element);
       for (const close of [
         () => element.removeEventListener('mousedown', factoryState.down),
+        () => element.removeEventListener('contextmenu', menu),
         clearRange,
         () => this.cursor?.remove(element),
         () => element.remove(),
@@ -323,7 +357,8 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
     };
     const entry: Entry = { element, geometry: null, update, dispose };
     this.entries.add(entry);
-    factoryState.handler = down;
+    factoryState.handler = (event) => event.preventDefault();
+    element.addEventListener('contextmenu', menu);
     try {
       root.appendChild(element);
       this.cursor?.add(element);
@@ -380,6 +415,9 @@ export class BrowserSelectionContextMenu implements NativeSelectionContextMenuHo
     this.stopped = true;
     this.textSelectionUi?.dispose();
     this.policyListeners.clear();
+    this.releaseMenuSelection();
+    this.doc.removeEventListener('pointerdown', this.releaseMenuSelection, true);
+    this.doc.removeEventListener('keydown', this.releaseMenuSelection, true);
     // Retain DOM/ranges until drain finishes, but make them inert immediately.
     this.parent.removeEventListener('contextmenu', this.contextMenu, true);
     if (this.root) this.root.style.display = 'none';

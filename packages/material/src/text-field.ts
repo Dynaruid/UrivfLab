@@ -2,7 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/text_field.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
 // M3 field composition. Core owns the editor, focus, formatting and controller.
-import { prefersDomSelection } from '@urivf/core/hosting/interaction';
+import { prefersBrowserContextMenu, prefersDomSelection } from '@urivf/core/hosting/interaction';
 import { StatefulWidget, Element } from '@urivf/core/framework/widgets/framework';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
 import type {
@@ -501,6 +501,7 @@ class TextFieldState extends RestorationMixin<TextField> {
                 ? TextField.defaultContextMenuBuilder
                 : o.contextMenuBuilder,
             preferNativeTouchSelection: prefersDomSelection(o),
+            preferBrowserContextMenu: prefersBrowserContextMenu(o),
             spellCheckConfiguration: ['iOS', 'macOS'].includes(
               FoundationPlatform.defaultTargetPlatform,
             )

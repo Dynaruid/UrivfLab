@@ -52,7 +52,8 @@ import type { ProcessTextService, ProcessTextAction } from '../../services/proce
 import { BrowserContextMenu } from '../../services/browser-context-menu.ts';
 import { TextSelectionControls } from './text-selection.ts';
 import { SelectionOverlay, observeSelectionFrames } from './selection-overlay.ts';
-import { MagnifierInfo, TextMagnifierConfiguration } from './magnifier.ts';
+import { defaultTextMagnifierConfiguration, MagnifierInfo } from './magnifier.ts';
+import type { TextMagnifierConfiguration } from './magnifier.ts';
 import { ContextMenuButtonItem, ContextMenuButtonType } from './context-menu-button-item.ts';
 import {
   TextSelectionToolbarAnchors,
@@ -60,6 +61,7 @@ import {
   visibleSelectionBounds,
 } from './text-selection-toolbar-anchors.ts';
 import { isContextMenuKey } from './context-menu-controller.ts';
+import { buildDefaultTextSelectionToolbar } from './default-text-selection-toolbar.ts';
 import { SelectionContainer } from './selection-container.ts';
 import type { SelectionContainerDelegate } from './selection-container.ts';
 import { StaticSelectionContainerDelegate } from './selectable-region.ts';
@@ -126,6 +128,13 @@ export type SelectableRegionContextMenuBuilder = (
   context: BuildContext,
   state: SelectableRegionState,
 ) => Widget;
+function defaultContextMenu(context: BuildContext, state: SelectableRegionState): Widget {
+  return buildDefaultTextSelectionToolbar(
+    context,
+    state.contextMenuAnchors,
+    state.contextMenuButtonItems,
+  );
+}
 /** Embedding boundary for the source browser platform-view widget. */
 export interface SelectableRegionBrowserContextMenu {
   wrap(context: BuildContext, child: Widget): Widget;
@@ -134,6 +143,7 @@ export interface SelectableRegionBrowserContextMenu {
 }
 export interface SelectableRegionOptions {
   readonly preferDomSelection?: boolean;
+  readonly preferBrowserContextMenu?: boolean;
   readonly key?: Key | null;
   readonly child: Widget;
   readonly selectionControls: TextSelectionControls;
@@ -154,25 +164,29 @@ export class SelectableRegion extends StatefulWidget {
   readonly browserContextMenu: SelectableRegionBrowserContextMenu | null;
   readonly processTextService: ProcessTextService | undefined;
   readonly preferDomSelection: boolean | undefined;
+  readonly preferBrowserContextMenu: boolean;
   constructor({
     preferDomSelection,
     key = null,
     child,
     selectionControls,
     focusNode = null,
-    magnifierConfiguration = TextMagnifierConfiguration.disabled,
-    contextMenuBuilder = null,
+    magnifierConfiguration = defaultTextMagnifierConfiguration,
+    contextMenuBuilder,
+    preferBrowserContextMenu = contextMenuBuilder === undefined && preferDomSelection !== false,
     onSelectionChanged = null,
     browserContextMenu = null,
     processTextService,
   }: SelectableRegionOptions) {
     super(key);
     this.preferDomSelection = preferDomSelection;
+    this.preferBrowserContextMenu = preferBrowserContextMenu;
     this.child = child;
     this.selectionControls = selectionControls;
     this.focusNode = focusNode;
     this.magnifierConfiguration = magnifierConfiguration;
-    this.contextMenuBuilder = contextMenuBuilder;
+    this.contextMenuBuilder =
+      contextMenuBuilder === undefined ? defaultContextMenu : contextMenuBuilder;
     this.onSelectionChanged = onSelectionChanged;
     this.browserContextMenu = browserContextMenu;
     this.processTextService = processTextService;
@@ -357,18 +371,12 @@ export class SelectableRegionState
   private get webContextMenuEnabled(): boolean {
     const { nativeSelectionContextMenu, binaryMessenger } = this.context.services;
     return (
-      this.widget.preferDomSelection === undefined &&
+      web() &&
+      !!nativeSelectionContextMenu &&
+      !this.widget.preferDomSelection &&
+      (this.widget.preferBrowserContextMenu || this.widget.browserContextMenu !== null) &&
       BrowserContextMenu.usesNativeMenu(nativeSelectionContextMenu, binaryMessenger)
     );
-  }
-  private readonly defaultBrowserContextMenu: SelectableRegionBrowserContextMenu = {
-    wrap: (_context, child) => new PlatformSelectableRegionContextMenu(child),
-    attach: (client) =>
-      PlatformSelectableRegionContextMenu.attach(client, this.context.services.owner),
-    detach: (client) => PlatformSelectableRegionContextMenu.detach(client),
-  };
-  private get effectiveBrowserContextMenu(): SelectableRegionBrowserContextMenu {
-    return this.widget.browserContextMenu ?? this.defaultBrowserContextMenu;
   }
   override initState(): void {
     super.initState();
@@ -395,8 +403,8 @@ export class SelectableRegionState
         this.releaseDomFragments();
         this.dismissSelectionUI();
         if (this.webContextMenuEnabled && this.focusNode.hasFocus)
-          this.effectiveBrowserContextMenu.attach(this.selectionDelegate);
-        else this.effectiveBrowserContextMenu.detach(this.selectionDelegate);
+          this.widget.browserContextMenu?.attach(this.selectionDelegate);
+        else this.widget.browserContextMenu?.detach(this.selectionDelegate);
         this.setState(() => {});
       });
     this.actions = this.makeActions();
@@ -435,6 +443,16 @@ export class SelectableRegionState
       this.bindDom();
     }
     if (
+      web() &&
+      (old.browserContextMenu !== this.widget.browserContextMenu ||
+        old.preferDomSelection !== this.widget.preferDomSelection ||
+        old.preferBrowserContextMenu !== this.widget.preferBrowserContextMenu)
+    ) {
+      old.browserContextMenu?.detach(this.selectionDelegate);
+      if (this.webContextMenuEnabled && this.focusNode.hasFocus)
+        this.widget.browserContextMenu?.attach(this.selectionDelegate);
+    }
+    if (
       old.selectionControls !== this.widget.selectionControls ||
       old.magnifierConfiguration !== this.widget.magnifierConfiguration ||
       old.focusNode !== this.widget.focusNode
@@ -461,7 +479,7 @@ export class SelectableRegionState
     if (this.retired) return;
     if (!this.focusNode.hasFocus) {
       this.dismissSelectionUI();
-      if (web()) this.effectiveBrowserContextMenu.detach(this.selectionDelegate);
+      if (web()) this.widget.browserContextMenu?.detach(this.selectionDelegate);
       if (this.context.services.platformServices?.lifecycleState === 'resumed') {
         this.clearSelection();
         if (this.retired) return;
@@ -469,7 +487,7 @@ export class SelectableRegionState
         this.finalizeStatus();
       }
     } else if (this.webContextMenuEnabled)
-      this.effectiveBrowserContextMenu.attach(this.selectionDelegate);
+      this.widget.browserContextMenu?.attach(this.selectionDelegate);
   };
   private readonly updateSelectionStatus = (): void => {
     if (this.retired) return;
@@ -755,6 +773,16 @@ export class SelectableRegionState
         return true;
     return false;
   }
+  private readonly selectTextForBrowserMenu = (position: Offset): string | null => {
+    if (this.retired || !this.selectable || !isCurrentRoute(this.context)) return null;
+    this.dismissSelectionUI();
+    this.focusNode.requestFocus();
+    if (!this.positionOnSelection(position)) this.selectWordAt(position);
+    if (this.retired) return null;
+    this.finalizeStatus();
+    this.updateContent();
+    return this.selectable?.getSelectedContent()?.plainText ?? '';
+  };
   private readonly rightClick = (details: TapUpDetails): void => {
     if (this.retired || this.webContextMenuEnabled) return;
     const position = details.globalPosition;
@@ -801,7 +829,7 @@ export class SelectableRegionState
     );
   }
   private handleDragStart(end: boolean, details: DragStartDetails): void {
-    if (this.retired || this.webContextMenuEnabled || !this.selectable) return;
+    if (this.retired || !this.selectable) return;
     const point = end
       ? this.selectionDelegate.value.endSelectionPoint
       : this.selectionDelegate.value.startSelectionPoint;
@@ -970,7 +998,6 @@ export class SelectableRegionState
       this.retired ||
       !this.overlayGeometry ||
       this.widget.contextMenuBuilder === null ||
-      this.webContextMenuEnabled ||
       this.domFragments.length > 0
     )
       return false;
@@ -1286,7 +1313,7 @@ export class SelectableRegionState
       () => this.selectable?.removeListener(this.updateSelectionStatus),
       () => this.selectable?.pushHandleLayers(null, null),
       () => {
-        if (web()) this.effectiveBrowserContextMenu.detach(this.selectionDelegate);
+        if (web()) this.widget.browserContextMenu?.detach(this.selectionDelegate);
       },
       () => this.selectionDelegate.dispose(),
       () => this.status.dispose(),
@@ -1316,7 +1343,12 @@ export class SelectableRegionState
       }),
       { key: this.statusKey },
     );
-    if (this.webContextMenuEnabled) result = this.effectiveBrowserContextMenu.wrap(context, result);
+    if (this.webContextMenuEnabled)
+      result =
+        this.widget.browserContextMenu?.wrap(context, result) ??
+        new PlatformSelectableRegionContextMenu(result, {
+          selectText: this.selectTextForBrowserMenu,
+        });
     return new TapRegion(
       new RawGestureDetector(
         new Actions({

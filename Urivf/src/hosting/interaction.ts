@@ -41,19 +41,29 @@ export type {
   EditingCapitalization,
 } from './editing-configuration.ts';
 export { freezeEditingConfiguration, editingConfigurationKey } from './editing-configuration.ts';
+/** Omit for Core selection with the host's default menu. 'auto' can delegate selection to the host. */
 export type SelectionInteractionMode = 'auto' | 'framework';
 
-export function prefersDomSelection(options?: {
+interface SelectionInteractionOptions {
   readonly selectionInteractionMode?: SelectionInteractionMode | undefined;
   readonly contextMenuBuilder?: unknown;
   readonly selectionControls?: unknown;
   readonly magnifierConfiguration?: unknown;
-}): boolean {
+}
+
+export function prefersBrowserContextMenu(options?: SelectionInteractionOptions): boolean {
   return (
     options?.selectionInteractionMode !== 'framework' &&
     options?.contextMenuBuilder === undefined &&
-    options?.selectionControls == null &&
-    options?.magnifierConfiguration == null
+    options?.selectionControls == null
+  );
+}
+
+export function prefersDomSelection(options?: SelectionInteractionOptions): boolean {
+  return (
+    options?.selectionInteractionMode === 'auto' &&
+    prefersBrowserContextMenu(options) &&
+    options.magnifierConfiguration == null
   );
 }
 export interface DomEditorPresentation {
@@ -63,10 +73,17 @@ export interface DomEditorPresentation {
   readonly height: number;
   readonly scroll: Offset;
   readonly textTop: number;
+  readonly lines?:
+    | readonly Pick<import('../ui/types.ts').TextLine, 'baseline' | 'end'>[]
+    | undefined;
   readonly style?: import('./editor-style.ts').EditorStyle | undefined;
 }
 export interface EditingOptions {
+  /** The range whose glyphs the visible host control is painting. */
+  readonly setDomPaintedSelection?: (range: DomSelectionRange | null) => void;
   readonly preferDomSelection?: boolean;
+  /** Allow the ordinary web browser menu while Core owns the selection. */
+  readonly preferBrowserContextMenu?: boolean;
   readonly readPresentation?: () => DomEditorPresentation | null;
   readonly scrollChanged?: (offset: Offset) => void;
   readonly selectionPolicyChanged?: () => void;
@@ -226,6 +243,7 @@ export interface DomSelectionRun {
   readonly style: import('../ui/text-styles.ts').TextRunStyle;
 }
 export interface DomSelectionParagraph {
+  readonly setDomPaintedSelection?: (range: DomSelectionRange | null) => void;
   readonly selectionColor: number | null;
   readonly id: string;
   readonly text: string;

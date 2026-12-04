@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { prefersDomSelection } from '@urivf/core/hosting/interaction';
+import { prefersBrowserContextMenu, prefersDomSelection } from '@urivf/core/hosting/interaction';
 import { setSelectionColors } from '../dist/backends/browser/selection-css.js';
 
-test('selection colors and observers preserve DOM ownership', () => {
-  assert.ok(prefersDomSelection({ selectionColor: 0xff29465c, onSelectionChanged() {} }));
+test('CanvasKit selection is the default and the browser menu has its own policy', () => {
+  assert.equal(prefersDomSelection(), false);
+  assert.equal(prefersDomSelection({ selectionColor: 0xff29465c, onSelectionChanged() {} }), false);
+  assert.equal(prefersBrowserContextMenu(), true);
   assert.ok(
     prefersDomSelection({
+      selectionInteractionMode: 'auto',
       contextMenuBuilder: undefined,
       selectionControls: null,
       magnifierConfiguration: null,
@@ -20,7 +23,15 @@ test('selection colors and observers preserve DOM ownership', () => {
     { magnifierConfiguration: {} },
     { selectionControls: {} },
   ])
-    assert.equal(prefersDomSelection(options), false);
+    assert.equal(prefersDomSelection({ selectionInteractionMode: 'auto', ...options }), false);
+  for (const options of [
+    { selectionInteractionMode: 'framework' },
+    { contextMenuBuilder: null },
+    { contextMenuBuilder() {} },
+    { selectionControls: {} },
+  ])
+    assert.equal(prefersBrowserContextMenu(options), false);
+  assert.equal(prefersBrowserContextMenu({ magnifierConfiguration: {} }), true);
 });
 
 test('theme updates preserve ARGB alpha and keep selected glyphs legible', () => {

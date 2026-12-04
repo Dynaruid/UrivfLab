@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Reviewed adaptation of selected Doroti Widgets/editable_text.cs controller/session ownership.
-import { bindSingleDomSelection } from './dom-selection-paragraph.ts';
-import { prefersDomSelection } from '../../hosting/interaction.ts';
+import { bindSingleDomSelection, domSelectionPaintOwner } from './dom-selection-paragraph.ts';
+import { prefersBrowserContextMenu, prefersDomSelection } from '../../hosting/interaction.ts';
 import type { InputFocusRequest } from '../../ui/input.ts';
 import { AutofillGroup } from './autofill.ts';
 import { SizedBox } from './basic.ts';
@@ -161,12 +161,13 @@ import {
   visibleSelectionBounds,
 } from './text-selection-toolbar-anchors.ts';
 import { isContextMenuKey } from './context-menu-controller.ts';
+import { buildDefaultTextSelectionToolbar } from './default-text-selection-toolbar.ts';
 import { PlatformException } from '../../services/message-codec.ts';
 import type { ContextMenuButtonItem } from './context-menu-button-item.ts';
 import { ValueNotifier } from '../../foundation/notifier.ts';
 import { Clipboard, ClipboardData } from '../../services/clipboard.ts';
 import type { TextMagnifierConfiguration } from './magnifier.ts';
-import { MagnifierInfo } from './magnifier.ts';
+import { defaultTextMagnifierConfiguration, MagnifierInfo } from './magnifier.ts';
 import { Offset as SourceOffset } from '../../ui/offset.ts';
 import type { Radius } from '../../ui/radius.ts';
 import { Rect as SourceRect } from '../../ui/rect.ts';
@@ -671,6 +672,8 @@ export interface EditableTextOptions {
   readonly selectableParagraph?: boolean;
   readonly selectionInteractionMode?: import('../../hosting/interaction.ts').SelectionInteractionMode;
   readonly preferNativeTouchSelection?: boolean;
+  /** Resolved by design widgets before they provide their default toolbar. */
+  readonly preferBrowserContextMenu?: boolean;
   readonly onSelectionChanged?:
     | ((selection: SourceSelection, cause: SelectionChangedCause | null) => void)
     | null;
@@ -749,6 +752,16 @@ export class EditableText extends StatefulWidget {
       (options?.preferNativeTouchSelection ?? prefersDomSelection(options))
     );
   }
+  get preferBrowserContextMenu(): boolean {
+    const options = this.inputOptions;
+    return (
+      FoundationPlatform.hostEnvironment.kind === 'web' &&
+      this.selectionEnabled &&
+      options?.enabled !== false &&
+      options?.selectionInteractionMode !== 'framework' &&
+      (options?.preferBrowserContextMenu ?? prefersBrowserContextMenu(options))
+    );
+  }
   get groupId(): NonNullable<unknown> {
     return this.inputOptions?.groupId ?? EditableText;
   }
@@ -766,6 +779,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
   private domParagraph: import('../../foundation/disposable.ts').Disposable | undefined;
   private domParagraphActive = false;
   private boundPreferDomSelection = false;
+  private boundPreferBrowserContextMenu = false;
   private get domSelectionActive(): boolean {
     return this.domParagraphActive || !!this.binding?.nativeTouchSelectionActive;
   }
@@ -1749,6 +1763,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     return true;
   }
   private secondaryClick(global: SourceOffset): void {
+    if (this.binding?.nativeContextMenuEnabled) return;
     if (this.prepareSecondarySelection(global)) this.showToolbar(global);
   }
   private prepareNativeContextMenu(position: Offset | null): boolean {
@@ -2103,12 +2118,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
   };
   showToolbar(location: SourceOffset | null = null): boolean {
     const options = this.widget.inputOptions;
-    if (
-      !this.selectionMenuAllowed ||
-      options?.contextMenuBuilder === null ||
-      (!options?.contextMenuBuilder && !options?.selectionControls?.buildToolbar)
-    )
-      return false;
+    if (!this.selectionMenuAllowed || options?.contextMenuBuilder === null) return false;
     if (this.spellToolbar) this.hideToolbar(false);
     if (location !== null || !this.toolbarRequested) this.toolbarLocation = location;
     this.overlayRequested = true;
@@ -2370,9 +2380,8 @@ export class EditableTextState extends State<EditableText> implements TextSelect
           this.hideToolbar(false);
         else this.showToolbar();
       },
-      ...(this.widget.inputOptions?.magnifierConfiguration
-        ? { magnifierConfiguration: this.widget.inputOptions.magnifierConfiguration }
-        : {}),
+      magnifierConfiguration:
+        this.widget.inputOptions?.magnifierConfiguration ?? defaultTextMagnifierConfiguration,
     });
     const overlay = this.selectionOverlay;
     overlay.startHandleType = startType;
@@ -2409,11 +2418,21 @@ export class EditableTextState extends State<EditableText> implements TextSelect
           context: this.renderKey.currentContext!,
           contextMenuBuilder: (context) => this.buildControlsToolbar(context),
         });
-      } else if (options?.contextMenuBuilder) {
+      } else if (options?.contextMenuBuilder !== null) {
         overlay.showToolbar({
           context: this.renderKey.currentContext!,
-          contextMenuBuilder: (context) =>
-            this.widget.inputOptions!.contextMenuBuilder!(context, this),
+          contextMenuBuilder: (context) => {
+            const builder = this.widget.inputOptions?.contextMenuBuilder;
+            return builder === null
+              ? SizedBox.shrink()
+              : builder
+                ? builder(context, this)
+                : buildDefaultTextSelectionToolbar(
+                    context,
+                    this.contextMenuAnchors,
+                    this.contextMenuButtonItems,
+                  );
+          },
         });
       }
     }
@@ -3734,12 +3753,14 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     this.autofillGroup = AutofillGroup.maybeOf(this.context);
     this.boundConfiguration = this.desiredConfiguration();
     this.boundPreferDomSelection = this.widget.preferDomSelection;
+    this.boundPreferBrowserContextMenu = this.widget.preferBrowserContextMenu;
     this.boundLinePolicy = editableLinePolicy(this.widget.inputOptions);
     this.boundAction =
       this.widget.inputOptions?.action ?? (this.boundConfiguration.multiline ? 'enter' : 'done');
     this.pendingConfiguration = false;
     this.attachedController = controller;
     const connection = ++this.connection;
+    let paintedEditor: ReturnType<typeof domSelectionPaintOwner> | undefined;
     // One readonly view per connection. Availability is read from its actual
     // owners, without allocating another state snapshot for each IME query.
     const state = this,
@@ -3960,6 +3981,18 @@ export class EditableTextState extends State<EditableText> implements TextSelect
               !state.widget.inputOptions?.selectableParagraph
             );
           },
+          get preferBrowserContextMenu() {
+            return connection === state.connection && state.widget.preferBrowserContextMenu;
+          },
+          setDomPaintedSelection: (range) => {
+            const render = range && connection === this.connection ? this.editableRender() : null;
+            const owner = render?.textPainter
+              ? domSelectionPaintOwner(render, render.textPainter)
+              : undefined;
+            if (paintedEditor !== owner) paintedEditor?.(null);
+            paintedEditor = owner;
+            owner?.(range);
+          },
           readPresentation: () => {
             const render = this.editableRender();
             if (
@@ -3980,6 +4013,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
               height,
               scroll: render.scrollOffset,
               textTop: render.textTop,
+              lines: render.textLines,
               style: render.semantics?.editorStyle,
             };
           },
@@ -4334,12 +4368,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       this.selectionOverlay = undefined;
     }
     if (old.inputOptions?.contextMenuBuilder !== this.widget.inputOptions?.contextMenuBuilder) {
-      if (
-        this.widget.inputOptions?.contextMenuBuilder === null ||
-        (!this.widget.inputOptions?.contextMenuBuilder &&
-          !this.widget.inputOptions?.selectionControls?.buildToolbar)
-      )
-        this.hideToolbar(false);
+      if (this.widget.inputOptions?.contextMenuBuilder === null) this.hideToolbar(false);
       else this.selectionOverlay?.markNeedsBuild();
     }
     const identityChanged =
@@ -4350,6 +4379,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       action = this.widget.inputOptions?.action ?? (next.multiline ? 'enter' : 'done'),
       settingsChanged =
         this.boundPreferDomSelection !== this.widget.preferDomSelection ||
+        this.boundPreferBrowserContextMenu !== this.widget.preferBrowserContextMenu ||
         this.boundAction !== action ||
         editingConfigurationKey(this.boundConfiguration) !== editingConfigurationKey(next);
     if (identityChanged) {

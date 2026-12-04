@@ -206,9 +206,12 @@ export class ReadOnlySelection {
     const value = this.selected();
     if (value) {
       this.owned = true;
+      for (const [id, p] of this.paragraphs)
+        p.data.setDomPaintedSelection?.(value.ranges.get(id) ?? null);
       this.client.change(value.ranges, value.text, value.reverse);
     } else if (this.owned) {
       this.owned = false;
+      for (const p of this.paragraphs.values()) p.data.setDomPaintedSelection?.(null);
       this.client.change(new Map(), '', false);
     }
   };
@@ -272,10 +275,11 @@ export class ReadOnlySelection {
     span.style.transform = '';
     const baseline = span.ownerDocument.createElement('i');
     baseline.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
-    span.appendChild(baseline);
+    // A trailing hard break would put a marker after the text on the next line.
+    span.prepend(baseline);
     const box = span.getBoundingClientRect(),
       width = box.width;
-    const ascent = baseline.getBoundingClientRect().top - span.getBoundingClientRect().top;
+    const ascent = baseline.getBoundingClientRect().top - box.top;
     baseline.remove();
     span.style.top = run.baseline - ascent + 'px';
     if (!width || !run.width || Math.abs(width - run.width) < 0.01) return;
@@ -349,6 +353,7 @@ export class ReadOnlySelection {
   }
   private clear() {
     if (this.ends()) this.selection?.removeAllRanges();
+    for (const p of this.paragraphs.values()) p.data.setDomPaintedSelection?.(null);
     this.stopEdge();
     this.owned = false;
     this.previousCore = '';
@@ -371,6 +376,7 @@ export class ReadOnlySelection {
         p.element.style.clipPath = 'inset(100%)';
         continue;
       }
+      p.data.setDomPaintedSelection?.(null);
       p.element.remove();
       this.paragraphs.delete(id);
     }
@@ -401,6 +407,10 @@ export class ReadOnlySelection {
       }
       previous = p;
       const colorsChanged = dirty || p.data.selectionColor !== item.selectionColor;
+      if (p.data.setDomPaintedSelection !== item.setDomPaintedSelection) {
+        p.data.setDomPaintedSelection?.(null);
+        item.setDomPaintedSelection?.(retained?.get(item.id) ?? null);
+      }
       p.data = item;
       const { clip, offset } = item;
       p.element.style.width = item.width + 'px';

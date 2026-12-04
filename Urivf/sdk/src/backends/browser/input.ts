@@ -27,6 +27,7 @@ export function bindCanvasInput(
     ) => boolean;
     readonly ownsNativeSelectionTarget?: (target: EventTarget | null) => boolean;
     readonly usesNativeEditingMenu?: (target: EventTarget | null) => boolean;
+    readonly usesNativeEditingSelection?: (target: EventTarget | null) => boolean;
     readonly beginNativeTouchSelection?: (
       target: EventTarget | null,
       position: { x: number; y: number },
@@ -52,6 +53,7 @@ export function bindCanvasInput(
       { x: number; y: number; start: number; scrolling: boolean }
     >(),
     handlePointers = new Set<number>(),
+    menuPointers = new Set<number>(),
     platformPointers = new Set<number>(),
     keySurface = options.keySurface ?? canvas;
   const selectionStyles = ['user-select', '-webkit-user-select', '-webkit-touch-callout'];
@@ -73,7 +75,27 @@ export function bindCanvasInput(
     if (!rect.width || !rect.height) return;
     const x = ((event.clientX - rect.left) * metrics.logicalWidth) / rect.width,
       y = ((event.clientY - rect.top) * metrics.logicalHeight) / rect.height;
-    if (kind === 'down') rejectedTarget = null;
+    if (kind === 'down') {
+      rejectedTarget = null;
+      menuPointers.delete(event.pointerId);
+      if (
+        isContextMenuClick(event, os === 'macOS') &&
+        (options.ownsNativeSelectionTarget?.(event.target) ||
+          (options.usesNativeEditingMenu?.(event.target) &&
+            !options.usesNativeEditingSelection?.(event.target)))
+      ) {
+        // The browser needs the original menu target when it performs its hit test.
+        // Cancel the text control's pointer default, keeping the contextmenu event.
+        menuPointers.add(event.pointerId);
+        event.preventDefault();
+        return;
+      }
+    }
+    if (menuPointers.has(event.pointerId)) {
+      if (event.buttons && kind !== 'cancel') return;
+      menuPointers.delete(event.pointerId);
+      if (kind !== 'move') return;
+    }
     if (kind === 'down' && options.beginReadOnlySelection?.(event.target, { x, y })) {
       readingPointers.set(event.pointerId, { x, y, start: event.timeStamp, scrolling: false });
       return;
@@ -113,7 +135,7 @@ export function bindCanvasInput(
       handleTouchTarget = null;
       if (
         event.pointerType === 'touch' &&
-        (event.target === canvas || options.usesNativeEditingMenu?.(event.target)) &&
+        (event.target === canvas || options.usesNativeEditingSelection?.(event.target)) &&
         options.hitsNativeSelectionHandle?.({ x, y })
       ) {
         handlePointers.add(event.pointerId);
@@ -342,12 +364,13 @@ export function bindCanvasInput(
       return;
     if (
       editing &&
-      options.usesNativeEditingMenu?.(target) &&
-      (isArrowKey(event.key) ||
-        ['Home', 'End', 'ContextMenu'].includes(event.key) ||
-        (event.shiftKey && event.key === 'F10') ||
-        ((event.ctrlKey || event.metaKey) &&
-          ['a', 'c', 'x', 'v'].includes(event.key.toLowerCase())))
+      ((options.usesNativeEditingMenu?.(target) &&
+        (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) ||
+        (options.usesNativeEditingSelection?.(target) &&
+          (isArrowKey(event.key) ||
+            ['Home', 'End'].includes(event.key) ||
+            ((event.ctrlKey || event.metaKey) &&
+              ['a', 'c', 'x', 'v'].includes(event.key.toLowerCase())))))
     )
       return;
     if (isArrowKey(event.key) && options.ownsSemanticsAdjustmentTarget?.(target)) return;

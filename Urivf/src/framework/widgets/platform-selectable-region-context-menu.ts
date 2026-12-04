@@ -41,11 +41,18 @@ export class PlatformSelectableRegionContextMenu extends StatelessWidget {
     requireWeb();
     PlatformSelectableRegionContextMenu.registryGeneration++;
   }
+  private readonly selectText: ((globalPosition: Offset) => string | null) | undefined;
   constructor(
     readonly child: Widget,
-    { key = null }: WidgetOptions = {},
+    {
+      key = null,
+      selectText,
+    }: WidgetOptions & {
+      readonly selectText?: (globalPosition: Offset) => string | null;
+    } = {},
   ) {
     super(key);
+    this.selectText = selectText;
   }
   /** The optional owner prevents cross-View delivery in Urivf's multiple-View host. */
   static attach(client: SelectionContainerDelegate, owner: ViewOwner | null = null): void {
@@ -95,11 +102,12 @@ export class PlatformSelectableRegionContextMenu extends StatelessWidget {
     );
     // Core has no global document. Registration therefore occurs at the first
     // build with a live DOM capability, and the SDK isolates each document.
-    host.registerViewFactory?.({
-      generation: PlatformSelectableRegionContextMenu.registryGeneration,
-      registerOverride: PlatformSelectableRegionContextMenu.debugOverrideRegisterViewFactory,
-      selectWord: (point) => PlatformSelectableRegionContextMenu.selectWord(point),
-    });
+    if (!this.selectText)
+      host.registerViewFactory?.({
+        generation: PlatformSelectableRegionContextMenu.registryGeneration,
+        registerOverride: PlatformSelectableRegionContextMenu.debugOverrideRegisterViewFactory,
+        selectWord: (point) => PlatformSelectableRegionContextMenu.selectWord(point),
+      });
     return new NativeSelectionOverlay(
       this.child,
       host,
@@ -108,12 +116,11 @@ export class PlatformSelectableRegionContextMenu extends StatelessWidget {
         if (context instanceof Element && context.mounted)
           context.owner.focus.applyFocusChangesIfNeeded();
       },
-      (localOffset) => {
-        const text = PlatformSelectableRegionContextMenu.selectWord(
-          localOffset,
-          context.services.owner,
-        );
-        return context instanceof Element && !context.mounted ? null : text;
+      (localOffset, globalPosition) => {
+        if (context instanceof Element && !context.active) return null;
+        return this.selectText
+          ? this.selectText(globalPosition)
+          : PlatformSelectableRegionContextMenu.selectWord(localOffset, context.services.owner);
       },
     );
   }
@@ -125,7 +132,10 @@ class NativeSelectionOverlay extends RenderObjectWidget {
     readonly host: NativeSelectionContextMenuHost,
     readonly owner: ViewOwner,
     readonly prepareFocus: () => void,
-    readonly selectWord: (point: { readonly x: number; readonly y: number }) => string | null,
+    readonly selectWord: (
+      point: { readonly x: number; readonly y: number },
+      global: Offset,
+    ) => string | null,
   ) {
     super();
   }
@@ -158,7 +168,7 @@ class RenderNativeSelectionOverlay extends RenderProxyBox {
     readonly host: NativeSelectionContextMenuHost,
     readonly viewOwner: ViewOwner,
     public prepareFocus: () => void,
-    public selectWord: (point: { readonly x: number; readonly y: number }) => string | null,
+    public selectWord: NativeSelectionOverlay['selectWord'],
   ) {
     super();
   }
@@ -197,10 +207,20 @@ class RenderNativeSelectionOverlay extends RenderProxyBox {
         const global = this.localToGlobal(point),
           hits: HitTestEntry[] = [];
         root.hitTest(root.globalToLocal(global), hits);
-        if (!hits.some((hit) => hit.target === this)) return null;
+        if (
+          !hits.some((hit) => hit.target === this) ||
+          hits.some(
+            ({ target }) =>
+              target instanceof RenderBox &&
+              (target.semantics?.role === 'button' ||
+                target.semantics?.role === 'text-field' ||
+                target.semantics?.isLink),
+          )
+        )
+          return null;
         this.prepareFocus();
         if (this.geometry() === null) return null;
-        return this.selectWord(point);
+        return this.selectWord(point, new Offset(global.x, global.y));
       },
     });
     if (epoch !== this.bindingEpoch || !this.attached || this.debugDisposed) binding.dispose();

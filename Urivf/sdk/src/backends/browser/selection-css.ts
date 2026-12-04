@@ -26,8 +26,8 @@ export function setSelectionColors(
   }
   const highlight = new Color(background);
   let ink = foreground;
-  // A translucent highlight leaves the original painted text visible. An opaque
-  // custom highlight can cover it completely, so choose legible selected ink.
+  // Preserve run colors on translucent highlights and keep selected ink legible
+  // on strong backgrounds. The DOM supplies the selected glyphs in both cases.
   if (background >>> 24 >= 192) {
     const bg = highlight.computeLuminance();
     const fg = new Color(foreground).computeLuminance();

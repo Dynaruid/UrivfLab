@@ -3,7 +3,7 @@
 // Selected read-only body/selection intent from pinned material/selectable_text.dart.
 import { DefaultSelectionStyle } from './default-selection-style.ts';
 import { bindSingleDomSelection } from './dom-selection-paragraph.ts';
-import { prefersDomSelection } from '../../hosting/interaction.ts';
+import { prefersBrowserContextMenu, prefersDomSelection } from '../../hosting/interaction.ts';
 import {
   StatefulWidget,
   State,
@@ -13,7 +13,6 @@ import {
 } from './framework.ts';
 import type { BuildContext, Widget } from './framework.ts';
 import type { TextOptions } from './basic.ts';
-import { Localizations } from './app-data.ts';
 import { Focus } from './focus-scope.ts';
 import { FocusNode } from './focus.ts';
 import { TextSelectionController } from '../painting/text-selection-controller.ts';
@@ -36,12 +35,8 @@ import { TextSelection as SourceSelection } from '../../services/text-editing.ts
 import { TextSelectionPoint } from '../rendering/editable.ts';
 import { TextSelectionHandleType } from '../rendering/selection.ts';
 import { LayerLink } from '../rendering/layer.ts';
-import {
-  frameworkSelectionPlatformUi,
-  NativeTextSelectionToolbar,
-  ContextMenuButtonFocus,
-  isContextMenuKey,
-} from './context-menu-controller.ts';
+import { isContextMenuKey } from './context-menu-controller.ts';
+import { buildDefaultTextSelectionToolbar } from './default-text-selection-toolbar.ts';
 import { ContextMenuButtonItem, ContextMenuButtonType } from './context-menu-button-item.ts';
 import { SelectionOverlay, observeSelectionFrames } from './selection-overlay.ts';
 import {
@@ -49,13 +44,8 @@ import {
   projectSelectionRect,
   visibleSelectionBounds,
 } from './text-selection-toolbar-anchors.ts';
-import {
-  MagnifierInfo,
-  TextMagnifierConfiguration,
-  MagnifierController,
-  RawMagnifier,
-  magnifierViewportBounds,
-} from './magnifier.ts';
+import { defaultTextMagnifierConfiguration, MagnifierInfo } from './magnifier.ts';
+import type { TextMagnifierConfiguration } from './magnifier.ts';
 import type { TextSelectionControls } from './text-selection.ts';
 import { feedbackForSelectionHold } from './text-selection.ts';
 import { GlobalKey } from './global-key.ts';
@@ -63,13 +53,8 @@ import { Overlay } from './overlay.ts';
 import { isCurrentRoute } from './navigation.ts';
 import { GestureDetector } from './gesture-detector.ts';
 import { TapRegion } from './tap-region.ts';
-import { ListenableBuilder } from './listenable-builder.ts';
-import { ColoredBox, Padding, Positioned, Row, SizedBox, Text } from './basic.ts';
-import { EdgeInsets } from '../painting/edge-insets.ts';
-import { Semantics } from './semantics.ts';
-import { CustomSingleChildLayout } from './custom-layout.ts';
-import { DesktopTextSelectionToolbarLayoutDelegate } from './desktop-text-selection-toolbar-layout-delegate.ts';
-import { TextSelectionToolbarLayoutDelegate } from './text-selection-toolbar-layout-delegate.ts';
+import { SizedBox } from './basic.ts';
+import { PlatformSelectableRegionContextMenu } from './platform-selectable-region-context-menu.ts';
 import { maybeTickerScheduler } from './ticker-scheduler.ts';
 
 export type SelectableTextContextMenuBuilder = (
@@ -120,6 +105,15 @@ export class SelectableTextState extends State<SelectableText> {
   private controller!: TextSelectionController;
   private domBinding: Disposable | undefined;
   private domActive = false;
+  private menuPolicy: Disposable | undefined;
+  private get usesBrowserContextMenu(): boolean {
+    return (
+      FoundationPlatform.hostEnvironment.kind === 'web' &&
+      !prefersDomSelection(this.widget.options) &&
+      prefersBrowserContextMenu(this.widget.options) &&
+      this.context.services.nativeSelectionContextMenu?.nativeMenuEnabled === true
+    );
+  }
   private bindDom(): void {
     this.domBinding?.dispose();
     this.domBinding = undefined;
@@ -181,6 +175,9 @@ export class SelectableTextState extends State<SelectableText> {
   override initState(): void {
     this.connect();
     this.bindDom();
+    this.menuPolicy = this.context.services.nativeSelectionContextMenu?.observeMenuPolicy?.(() => {
+      if (this.context instanceof Element && this.context.active) this.setState(() => {});
+    });
     this.visibility = maybeTickerScheduler(this.context)?.observeVisibility((visible) => {
       if (!visible) this.closeSelectionUI();
     });
@@ -261,6 +258,7 @@ export class SelectableTextState extends State<SelectableText> {
   }
   override dispose(): void {
     this.domBinding?.dispose();
+    this.menuPolicy?.dispose();
     this.closeSelectionUI();
     this.visibility?.dispose();
     this.disconnect();
@@ -385,7 +383,8 @@ export class SelectableTextState extends State<SelectableText> {
     return (this.overlay = new SelectionOverlay({
       context: this.context,
       selectionControls: this.widget.options.selectionControls ?? null,
-      magnifierConfiguration: this.widget.options.magnifierConfiguration ?? defaultMagnifier,
+      magnifierConfiguration:
+        this.widget.options.magnifierConfiguration ?? defaultTextMagnifierConfiguration,
       focusNode: this.focus,
       regionTapGroupId: this,
       startHandleType: startType,
@@ -443,7 +442,11 @@ export class SelectableTextState extends State<SelectableText> {
           ? SizedBox.shrink()
           : current
             ? current(context, this)
-            : defaultContextMenu(context, this);
+            : buildDefaultTextSelectionToolbar(
+                context,
+                this.contextMenuAnchors,
+                this.contextMenuButtonItems,
+              );
       },
     });
     this.trackFrames();
@@ -573,38 +576,64 @@ export class SelectableTextState extends State<SelectableText> {
     overlay.showMagnifier(info);
     overlay.updateMagnifier(info);
   }
-  private secondaryClick(global: Offset): void {
+  private prepareSecondarySelection(global: Offset, selectWord: boolean): boolean {
     const render = this.render;
-    if (!render) return;
+    if (
+      !render ||
+      this.domActive ||
+      !isCurrentRoute(this.context) ||
+      !this.visibleBounds(render).contains(global)
+    )
+      return false;
     this.focus.requestFocus();
     const local = render.globalToLocal(global);
     const { anchor, focus } = this.controller.selection;
     const current = new SourceSelection({ baseOffset: anchor, extentOffset: focus });
     if (!render.getBoxesForSelection(current).some((box) => box.toRect().contains(local))) {
-      if (['macOS', 'iOS'].includes(FoundationPlatform.defaultTargetPlatform))
-        this.selectWord(render, local);
+      if (selectWord) this.selectWord(render, local);
       else {
         const at = render.selectionPosition(local).offset;
         this.controller.selection = { anchor: at, focus: at };
       }
     }
-    if (this.mounted) this.showToolbar(global);
+    return this.mounted;
   }
+  private secondaryClick(global: Offset): void {
+    if (this.usesBrowserContextMenu) return;
+    if (
+      this.prepareSecondarySelection(
+        global,
+        ['macOS', 'iOS'].includes(FoundationPlatform.defaultTargetPlatform),
+      )
+    )
+      this.showToolbar(global);
+  }
+  private readonly selectTextForBrowserMenu = (global: Offset): string | null => {
+    this.closeSelectionUI();
+    if (!this.prepareSecondarySelection(global, true)) return null;
+    const { anchor, focus } = this.controller.selection;
+    return this.controller.text.slice(Math.min(anchor, focus), Math.max(anchor, focus));
+  };
   build(_context: BuildContext): Widget {
+    const paragraph = new SelectableParagraphWidget(
+      this.controller,
+      this.widget.options,
+      () => {
+        this.closeSelectionUI();
+        this.focus.requestFocus();
+      },
+      this.widget.textSpan,
+      this.renderKey,
+      this.widget.options.selectionControls ? this.handleLinks : undefined,
+    );
     return new TapRegion(
       new Focus(
         new GestureDetector(
-          new SelectableParagraphWidget(
-            this.controller,
-            this.widget.options,
-            () => {
-              this.closeSelectionUI();
-              this.focus.requestFocus();
-            },
-            this.widget.textSpan,
-            this.renderKey,
-            this.widget.options.selectionControls ? this.handleLinks : undefined,
-          ),
+          this.usesBrowserContextMenu
+            ? new PlatformSelectableRegionContextMenu(paragraph, {
+                selectText: this.selectTextForBrowserMenu,
+              })
+            : paragraph,
           {
             excludeFromSemantics: true,
             onSecondaryTapUp: (details) => this.secondaryClick(details.globalPosition),
@@ -637,88 +666,6 @@ export class SelectableTextState extends State<SelectableText> {
       { groupId: this, onTapOutside: () => this.closeSelectionUI() },
     );
   }
-}
-const defaultMagnifier = new TextMagnifierConfiguration({
-  preferNative: true,
-  magnifierBuilder: (_context, _controller, info) =>
-    new ListenableBuilder(info, (context) => {
-      const { currentLineBoundaries: line, globalGesturePosition, caretRect } = info.value,
-        bounds = magnifierViewportBounds(context),
-        width = 76,
-        height = 38;
-      if (bounds.width < width || bounds.height < height) return SizedBox.shrink();
-      const x = Math.max(line.left, Math.min(line.right, globalGesturePosition.dx)),
-        y = caretRect.center.dy;
-      const top = y - height - 20 >= bounds.top ? y - height - 20 : y + 20;
-      const rect = MagnifierController.shiftWithinBounds({
-        rect: Rect.fromLTWH(x - width / 2, top, width, height),
-        bounds,
-      });
-      return new Positioned(
-        new RawMagnifier({
-          size: { width, height },
-          magnificationScale: 1.25,
-          focalPointOffset: new Offset(x - rect.center.dx, y - rect.center.dy),
-        }),
-        { left: rect.left, top: rect.top },
-      );
-    }),
-});
-
-function defaultContextMenu(context: BuildContext, state: SelectableTextState): Widget {
-  const items = state.contextMenuButtonItems;
-  if (!items.length) return SizedBox.shrink();
-  const ko = context.maybeDependOn(Localizations)?.locale.split('-')[0] === 'ko';
-  const labelFor = (item: ContextMenuButtonItem) =>
-    item.type === ContextMenuButtonType.copy
-      ? ko
-        ? '복사'
-        : 'Copy'
-      : ko
-        ? '모두 선택'
-        : 'Select all';
-  const native = frameworkSelectionPlatformUi(context);
-  if (native)
-    return new NativeTextSelectionToolbar(
-      native,
-      state.contextMenuAnchors,
-      items.map((item) => ({ label: labelFor(item), onPressed: item.onPressed })),
-    );
-  const { primaryAnchor, secondaryAnchor } = state.contextMenuAnchors;
-  return new CustomSingleChildLayout(
-    new ColoredBox({
-      color: 0xfff1f3f4,
-      child: new Row(
-        items.map((item) => {
-          const label = labelFor(item);
-          return new ContextMenuButtonFocus(
-            new Semantics({
-              label,
-              button: true,
-              enabled: item.onPressed !== null,
-              onTap: item.onPressed,
-              excludeSemantics: true,
-              child: new GestureDetector(
-                new Padding(EdgeInsets.all(12), new Text(label, { color: 0xff202124 })),
-                {
-                  onTap: item.onPressed,
-                  excludeFromSemantics: true,
-                },
-              ),
-            }),
-            item.onPressed,
-          );
-        }),
-        { mainAxisSize: 'min' },
-      ),
-    }),
-    ['android', 'iOS'].includes(FoundationPlatform.defaultTargetPlatform)
-      ? new TextSelectionToolbarLayoutDelegate({
-          anchorAbove: primaryAnchor,
-          anchorBelow: secondaryAnchor ?? primaryAnchor,
-        })
-      : new DesktopTextSelectionToolbarLayoutDelegate({ anchor: primaryAnchor }),
-  );
 }
 class SelectableParagraphWidget extends RenderObjectWidget {
   constructor(

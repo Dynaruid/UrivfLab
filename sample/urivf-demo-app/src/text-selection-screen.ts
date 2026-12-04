@@ -157,7 +157,7 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
     }
     return observed;
   }
-  private frameworkMode = true;
+  private useHtmlSelection = false;
   private readonly fields = {
     material: new TextEditingController(greeting),
     materialMultiline: new TextEditingController(multiline),
@@ -185,10 +185,11 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
     const theme = Theme.of(context),
       deployment = getFrontendHost();
     const messenger = context.services.binaryMessenger;
-    const browser = deployment.target === 'web';
-    const nativeMenu =
-      context.services.nativeSelectionContextMenu?.domSelectionEnabled ??
-      BrowserContextMenu.usesNativeMenu(context.services.nativeSelectionContextMenu, messenger);
+    const browser = deployment.target === 'web' && !['android', 'iOS'].includes(deployment.os);
+    const nativeMenu = BrowserContextMenu.usesNativeMenu(
+      context.services.nativeSelectionContextMenu,
+      messenger,
+    );
     const f = this.fields;
     const field = (
       id: string,
@@ -231,7 +232,7 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
           browser && messenger
             ? [
                 new TextButton({
-                  child: new Text(nativeMenu ? 'Use Urivf menus' : 'Use browser menus'),
+                  child: new Text(nativeMenu ? 'Use CanvasKit menus' : 'Use browser menus'),
                   onPressed: () => {
                     void (
                       nativeMenu
@@ -285,7 +286,7 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
           field('empty', 'Empty field', f.empty),
           field('read-only', 'Read-only field', f.readOnly, {
             readOnly: true,
-            selectionColor: new Color(0xff29465c),
+            selectionColor: new Color(0x6629465c),
           }),
           field('password', 'Password field', f.password, { obscureText: true }),
           field('no-selection', 'Selection disabled', f.noSelection, {
@@ -409,16 +410,21 @@ class TextSelectionScreenState extends State<TextSelectionScreen> {
               ],
             }),
           ),
-          field('framework', 'Selection mode', f.framework, {
-            selectionInteractionMode: this.frameworkMode ? 'framework' : 'auto',
-          }),
+          field(
+            'framework',
+            'Selection mode',
+            f.framework,
+            this.useHtmlSelection
+              ? { selectionInteractionMode: 'auto', selectionColor: new Color(0xff29465c) }
+              : {},
+          ),
           new TextButton({
             child: new Text(
-              this.frameworkMode ? 'Switch field to auto' : 'Switch field to framework',
+              this.useHtmlSelection ? 'Use CanvasKit selection' : 'Use HTML selection',
             ),
             onPressed: () =>
               this.setState(() => {
-                this.frameworkMode = !this.frameworkMode;
+                this.useHtmlSelection = !this.useHtmlSelection;
               }),
           }),
           field('lens', 'Custom magnifier', f.lens, {

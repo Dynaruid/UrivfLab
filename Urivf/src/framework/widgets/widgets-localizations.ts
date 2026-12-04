@@ -2,6 +2,7 @@
 import type { Locale } from '../../ui/locale.ts';
 import { localeFromTag } from './app-locales.ts';
 import { LocalizationsDelegate } from './app-data.ts';
+import type { ContextMenuButtonType } from './context-menu-button-item.ts';
 import { IntlProvider } from './intl-provider.ts';
 import { WidgetLocalizationCatalog } from './widget-localization-catalog.ts';
 import { widgetsArb } from './widgets-arb.generated.ts';
@@ -28,5 +29,9 @@ export class WidgetsLocalizations {
 
   get radioButtonUnselectedLabel(): string {
     return this.catalog.format('radioButtonUnselectedLabel');
+  }
+
+  textSelectionButtonLabel(type: ContextMenuButtonType): string | undefined {
+    return this.catalog.raw(type.name + 'ButtonLabel');
   }
 }

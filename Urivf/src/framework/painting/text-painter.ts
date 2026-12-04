@@ -149,6 +149,22 @@ class TextPainterLayoutCache {
 export class TextPainter {
   private current: TextLayout | undefined;
   private selectedFontRevision: number | undefined;
+  private domPaintedSelection: SourceTextSelection | null = null;
+
+  /** @internal Only glyphs in the live browser selection are supplied by the DOM. */
+  _setDomPaintedSelection(range: TextSelection | null): boolean {
+    const start = range ? Math.min(range.anchor, range.focus) : 0;
+    const end = range ? Math.max(range.anchor, range.focus) : 0;
+    if (start === end) {
+      if (!this.domPaintedSelection) return false;
+      this.domPaintedSelection = null;
+    } else {
+      if (this.domPaintedSelection?.start === start && this.domPaintedSelection.end === end)
+        return false;
+      this.domPaintedSelection = new SourceTextSelection({ baseOffset: start, extentOffset: end });
+    }
+    return true;
+  }
   private refreshFontRevision(): void {
     this.live();
     const revision = textFontRevision(this.textService);
@@ -727,10 +743,21 @@ export class TextPainter {
       ))
         canvas.drawRect(box.toRect().shift(offset), paint);
     }
-    canvas.drawParagraph(
-      cache.paragraph,
-      new OffsetValue(offset.dx + cache.paintOffset, offset.dy),
-    );
+    const origin = new OffsetValue(offset.dx + cache.paintOffset, offset.dy);
+    const selection = this.domPaintedSelection;
+    if (!selection || selection.end > this.plainText.length) {
+      canvas.drawParagraph(cache.paragraph, origin);
+      return;
+    }
+    if (selection.start === 0 && selection.end === this.plainText.length) return;
+    canvas.save();
+    try {
+      for (const box of this.getBoxesForSelection(selection, { boxHeightStyle: 'max' }))
+        canvas.clipRect(box.toRect().shift(offset), { clipOp: 'difference', doAntiAlias: false });
+      canvas.drawParagraph(cache.paragraph, origin);
+    } finally {
+      canvas.restore();
+    }
   }
   get inlinePlaceholderBoxes(): readonly TextBox[] | null {
     const cache = this.cache;

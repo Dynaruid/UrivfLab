@@ -206,6 +206,7 @@ export function createWebServices(
       }),
     );
     nativeSelectionContextMenu = selectionContextMenu;
+    selectionContextMenu.observeMenuPolicy(interaction.refreshEditors);
     const frames = new BrowserFrameClock(
         window,
         (callback) => {
@@ -366,6 +367,7 @@ export function createWebServices(
           (selectionContextMenu.readOnlyTarget(target)?.begin(target as Node, point) ?? false),
         ownsNativeSelectionTarget: (target) => selectionContextMenu.ownsTarget(target),
         usesNativeEditingMenu: interaction.usesNativeEditingMenu,
+        usesNativeEditingSelection: interaction.usesNativeEditingSelection,
         beginNativeTouchSelection: interaction.beginNativeTouchSelection,
         hitsNativeSelectionHandle: interaction.hitsNativeSelectionHandle,
         ...(platformViews
