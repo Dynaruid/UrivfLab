@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed Flutter rendering/table.dart at the exact pin in upstream coverage.
+import type { TaffySession } from '../../hosting/taffy.ts';
+import { taffyBounds } from './taffy-tree.ts';
+import type { ColumnSizes, TableColumn, TableCell } from '../../hosting/taffy.generated.ts';
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
+import { PublishedLayoutValue } from './layout-context.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { RenderBox, BoxParentData } from './object.ts';
 import type { RenderObject, TextBaseline } from './object.ts';
@@ -63,10 +68,26 @@ export class TableCellParentData extends BoxParentData {
     return `${super.toString()}; ${this.verticalAlignment ?? 'default vertical alignment'}`;
   }
 }
+function columnSession(session: TaffySession | undefined): TaffySession {
+  invariant(
+    session && !session.closed,
+    'missing-taffy-session',
+    'A standalone table width query requires its layout session',
+  );
+  return session;
+}
 export abstract class TableColumnWidth {
-  abstract minIntrinsicWidth(cells: Iterable<Box>, containerWidth: number): number;
-  abstract maxIntrinsicWidth(cells: Iterable<Box>, containerWidth: number): number;
-  flex(_cells: Iterable<Box>): number | null {
+  abstract minIntrinsicWidth(
+    cells: Iterable<Box>,
+    containerWidth: number,
+    session?: TaffySession,
+  ): LayoutResult<number>;
+  abstract maxIntrinsicWidth(
+    cells: Iterable<Box>,
+    containerWidth: number,
+    session?: TaffySession,
+  ): LayoutResult<number>;
+  flex(_cells: Iterable<Box>, _session?: TaffySession): LayoutResult<number | null> {
     return null;
   }
   toString(): string {
@@ -78,15 +99,33 @@ export class IntrinsicColumnWidth extends TableColumnWidth {
     super();
     flexValue(flexFactor);
   }
-  minIntrinsicWidth(cells: Iterable<Box>, _containerWidth: number): number {
-    let result = 0;
-    for (const cell of cells) result = Math.max(result, cell.getMinIntrinsicWidth(Infinity));
-    return result;
+  minIntrinsicWidth(
+    cells: Iterable<Box>,
+    _containerWidth: number,
+    session?: TaffySession,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const extents: number[] = [];
+      for (const cell of cells) {
+        session ??= cell.owner?.taffy;
+        extents.push(yield* readLayout(cell.getMinIntrinsicWidth(Infinity)));
+      }
+      return extents.length ? columnSession(session).listIntrinsic({ sum: false, extents }) : 0;
+    });
   }
-  maxIntrinsicWidth(cells: Iterable<Box>, _containerWidth: number): number {
-    let result = 0;
-    for (const cell of cells) result = Math.max(result, cell.getMaxIntrinsicWidth(Infinity));
-    return result;
+  maxIntrinsicWidth(
+    cells: Iterable<Box>,
+    _containerWidth: number,
+    session?: TaffySession,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const extents: number[] = [];
+      for (const cell of cells) {
+        session ??= cell.owner?.taffy;
+        extents.push(yield* readLayout(cell.getMaxIntrinsicWidth(Infinity)));
+      }
+      return extents.length ? columnSession(session).listIntrinsic({ sum: false, extents }) : 0;
+    });
   }
   override flex(_cells: Iterable<Box>): number | null {
     return this.flexFactor;
@@ -115,11 +154,23 @@ export class FractionColumnWidth extends TableColumnWidth {
     super();
     dimension(value);
   }
-  minIntrinsicWidth(_cells: Iterable<Box>, containerWidth: number): number {
-    return Number.isFinite(containerWidth) ? this.value * containerWidth : 0;
+  minIntrinsicWidth(
+    _cells: Iterable<Box>,
+    containerWidth: number,
+    session?: TaffySession,
+  ): LayoutResult<number> {
+    return columnSession(session).columnValue({
+      op: 'Fraction',
+      left: this.value,
+      right: containerWidth,
+    });
   }
-  maxIntrinsicWidth(cells: Iterable<Box>, containerWidth: number): number {
-    return this.minIntrinsicWidth(cells, containerWidth);
+  maxIntrinsicWidth(
+    cells: Iterable<Box>,
+    containerWidth: number,
+    session?: TaffySession,
+  ): LayoutResult<number> {
+    return this.minIntrinsicWidth(cells, containerWidth, session);
   }
   override toString(): string {
     return `${this.constructor.name}(${this.value})`;
@@ -155,39 +206,55 @@ abstract class CombinedColumnWidth extends TableColumnWidth {
       'Combined column widths require two algorithms',
     );
   }
-  protected abstract combine(a: number, b: number): number;
-  minIntrinsicWidth(cells: Iterable<Box>, containerWidth: number): number {
-    const values = [...cells];
-    return this.combine(
-      this.a.minIntrinsicWidth(values, containerWidth),
-      this.b.minIntrinsicWidth(values, containerWidth),
-    );
+  protected abstract combine(a: number, b: number, session?: TaffySession): LayoutResult<number>;
+  minIntrinsicWidth(
+    cells: Iterable<Box>,
+    containerWidth: number,
+    session?: TaffySession,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const values = [...cells];
+      return this.combine(
+        yield* readLayout(this.a.minIntrinsicWidth(values, containerWidth, session)),
+        yield* readLayout(this.b.minIntrinsicWidth(values, containerWidth, session)),
+        session,
+      );
+    });
   }
-  maxIntrinsicWidth(cells: Iterable<Box>, containerWidth: number): number {
-    const values = [...cells];
-    return this.combine(
-      this.a.maxIntrinsicWidth(values, containerWidth),
-      this.b.maxIntrinsicWidth(values, containerWidth),
-    );
+  maxIntrinsicWidth(
+    cells: Iterable<Box>,
+    containerWidth: number,
+    session?: TaffySession,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const values = [...cells];
+      return this.combine(
+        yield* readLayout(this.a.maxIntrinsicWidth(values, containerWidth, session)),
+        yield* readLayout(this.b.maxIntrinsicWidth(values, containerWidth, session)),
+        session,
+      );
+    });
   }
-  override flex(cells: Iterable<Box>): number | null {
-    const values = [...cells],
-      a = this.a.flex(values),
-      b = this.b.flex(values);
-    return a === null ? b : b === null ? a : this.combine(a, b);
+  override flex(cells: Iterable<Box>, session?: TaffySession): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const values = [...cells];
+      const a = yield* readLayout(this.a.flex(values, session));
+      const b = yield* readLayout(this.b.flex(values, session));
+      return a === null ? b : b === null ? a : this.combine(a, b, session);
+    });
   }
   override toString(): string {
     return `${this.constructor.name}(${this.a}, ${this.b})`;
   }
 }
 export class MaxColumnWidth extends CombinedColumnWidth {
-  protected combine(a: number, b: number): number {
-    return Math.max(a, b);
+  protected combine(a: number, b: number, session?: TaffySession): LayoutResult<number> {
+    return columnSession(session).columnValue({ op: 'Maximum', left: a, right: b });
   }
 }
 export class MinColumnWidth extends CombinedColumnWidth {
-  protected combine(a: number, b: number): number {
-    return Math.min(a, b);
+  protected combine(a: number, b: number, session?: TaffySession): LayoutResult<number> {
+    return columnSession(session).columnValue({ op: 'Minimum', left: a, right: b });
   }
 }
 export interface RenderTableOptions {
@@ -215,7 +282,13 @@ export class RenderTable extends RenderBox {
   private direction: 'ltr' | 'rtl' = 'ltr';
   private defaultAlignment: TableCellVerticalAlignment = 'top';
   private baselineType: TextBaseline | null = null;
-  private geometry: Geometry | undefined;
+  private readonly rowGeometry = new PublishedLayoutValue<Geometry | undefined>(undefined);
+  private get geometry() {
+    return this.rowGeometry.value;
+  }
+  private set geometry(value: Geometry | undefined) {
+    this.rowGeometry.value = value;
+  }
   private changingGrid = false;
   constructor(options: RenderTableOptions = {}) {
     super();
@@ -519,171 +592,206 @@ export class RenderTable extends RenderBox {
   private algorithm(x: number): TableColumnWidth {
     return this.widths.get(x) ?? this.defaultWidth;
   }
-  private computeColumnWidths(c: BoxConstraints): number[] {
-    const widths: number[] = [],
-      minimum: number[] = [],
-      flexes: (number | null)[] = [];
-    let table = 0,
-      unflexed = 0,
-      totalFlex = 0;
-    for (let x = 0; x < this.columns; x++) {
-      const algorithm = this.algorithm(x),
-        cells = { [Symbol.iterator]: () => this.column(x) },
-        max = algorithm.maxIntrinsicWidth(cells, c.maxWidth),
-        min = algorithm.minIntrinsicWidth(cells, c.maxWidth),
-        flex = algorithm.flex(cells);
-      dimension(max);
-      dimension(min);
-      flexValue(flex);
-      invariant(max >= min, 'invalid-column-width', 'Maximum column width is below its minimum');
-      widths.push(max);
-      minimum.push(min);
-      flexes.push(flex);
-      table += max;
-      if (flex === null) unflexed += max;
-      else totalFlex += flex;
-    }
-    invariant(
-      Number.isFinite(table) && Number.isFinite(totalFlex),
-      'invalid-table-size',
-      'Column totals must be finite',
-    );
-    if (totalFlex > 0) {
-      const target = c.hasBoundedWidth ? c.maxWidth : c.minWidth;
-      if (table < target) {
-        const remaining = target - unflexed;
-        for (let x = 0; x < this.columns; x++)
-          if (flexes[x] !== null) {
-            const value = (remaining * flexes[x]!) / totalFlex;
-            if (widths[x]! < value) {
-              table += value - widths[x]!;
-              widths[x] = value;
-            }
-          }
-      }
-    } else if (table < c.minWidth) {
-      const delta = (c.minWidth - table) / this.columns;
-      for (let x = 0; x < this.columns; x++) widths[x] = widths[x]! + delta;
-      table = c.minWidth;
-    }
-    if (table > c.maxWidth) {
-      let deficit = table - c.maxWidth,
-        available = this.columns;
-      while (deficit > 1e-10 && totalFlex > 1e-10) {
-        let nextFlex = 0;
-        for (let x = 0; x < this.columns; x++)
-          if (flexes[x] !== null) {
-            const value = widths[x]! - (deficit * flexes[x]!) / totalFlex;
-            if (value <= minimum[x]!) {
-              deficit -= widths[x]! - minimum[x]!;
-              widths[x] = minimum[x]!;
-              flexes[x] = null;
-              available--;
-            } else {
-              deficit -= widths[x]! - value;
-              widths[x] = value;
-              nextFlex += flexes[x]!;
-            }
-          }
-        totalFlex = nextFlex;
-      }
-      while (deficit > 1e-10 && available > 0) {
-        const delta = deficit / available;
-        let nextAvailable = 0;
-        for (let x = 0; x < this.columns; x++) {
-          const spare = widths[x]! - minimum[x]!;
-          if (spare > 0) {
-            if (spare <= delta) {
-              deficit -= spare;
-              widths[x] = minimum[x]!;
-            } else {
-              deficit -= delta;
-              widths[x] = widths[x]! - delta;
-              nextAvailable++;
-            }
-          }
-        }
-        available = nextAvailable;
-      }
-    }
-    return widths;
-  }
-  protected override computeMinIntrinsicWidth(_height: number): number {
-    if (!this.rows || !this.columns) return 0;
-    let width = 0;
-    for (let x = 0; x < this.columns; x++)
-      width += this.algorithm(x).minIntrinsicWidth(
-        { [Symbol.iterator]: () => this.column(x) },
-        Infinity,
-      );
-    return width;
-  }
-  protected override computeMaxIntrinsicWidth(_height: number): number {
-    if (!this.rows || !this.columns) return 0;
-    let width = 0;
-    for (let x = 0; x < this.columns; x++)
-      width += this.algorithm(x).maxIntrinsicWidth(
-        { [Symbol.iterator]: () => this.column(x) },
-        Infinity,
-      );
-    return width;
-  }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    if (!this.rows || !this.columns) return 0;
-    const widths = this.computeColumnWidths(BoxConstraints.tightForFinite(width));
-    let height = 0;
-    for (let y = 0; y < this.rows; y++) {
-      let row = 0;
-      for (let x = 0; x < this.columns; x++)
-        row = Math.max(
-          row,
-          this.grid[x + y * this.columns]?.getMaxIntrinsicHeight(widths[x]!) ?? 0,
+  private computeColumnWidths(c: BoxConstraints): LayoutResult<ColumnSizes> {
+    return layoutSteps(this, function* () {
+      const session = this.layoutSession;
+      invariant(session, 'missing-taffy-session', 'Table requires a Taffy layout session');
+      const columns: TableColumn[] = [];
+      for (let x = 0; x < this.columns; x++) {
+        const algorithm = this.algorithm(x);
+        const cells = { [Symbol.iterator]: () => this.column(x) };
+        const maximum = yield* readLayout(algorithm.maxIntrinsicWidth(cells, c.maxWidth, session));
+        const minimum = yield* readLayout(algorithm.minIntrinsicWidth(cells, c.maxWidth, session));
+        const flex = yield* readLayout(algorithm.flex(cells, session));
+        dimension(maximum);
+        dimension(minimum);
+        flexValue(flex);
+        invariant(
+          maximum >= minimum,
+          'invalid-column-width',
+          'Maximum column width is below its minimum',
         );
-      height += row;
-    }
-    return height;
+        columns.push({ minimum, maximum, flex });
+      }
+      return session.tableColumns({
+        bounds: taffyBounds(c),
+        rtl: this.direction === 'rtl',
+        columns,
+      });
+    });
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
+  private intrinsicColumns(minimum: boolean): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      if (!this.rows || !this.columns) return 0;
+      const extents: number[] = [];
+      for (let x = 0; x < this.columns; x++) {
+        const a = this.algorithm(x),
+          cells = { [Symbol.iterator]: () => this.column(x) };
+        extents.push(
+          yield* readLayout(
+            minimum
+              ? a.minIntrinsicWidth(cells, Infinity, this.requiredLayoutSession)
+              : a.maxIntrinsicWidth(cells, Infinity, this.requiredLayoutSession),
+          ),
+        );
+      }
+      return this.requiredLayoutSession.listIntrinsic({ sum: true, extents });
+    });
+  }
+  protected override computeMinIntrinsicWidth(_height: number) {
+    return this.intrinsicColumns(true);
+  }
+  protected override computeMaxIntrinsicWidth(_height: number) {
+    return this.intrinsicColumns(false);
+  }
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      if (!this.rows || !this.columns) return 0;
+      const { widths } = yield* readLayout(
+        this.computeColumnWidths(BoxConstraints.tightForFinite(width)),
+      );
+      const rows: { cells: number[] }[] = [];
+      for (let y = 0; y < this.rows; y++) {
+        const cells: number[] = [];
+        for (let x = 0; x < this.columns; x++)
+          cells.push(
+            (yield* readLayout(
+              this.grid[x + y * this.columns]?.getMaxIntrinsicHeight(widths[x]!),
+            )) ?? 0,
+          );
+        rows.push({ cells });
+      }
+      return this.requiredLayoutSession.tableIntrinsicHeight(rows);
+    });
+  }
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
     return this.getMinIntrinsicHeight(width);
   }
-  private layoutGeometry(c: BoxConstraints, dry: boolean): Geometry {
-    const expected = this.grid.filter((cell): cell is Box => cell !== null);
-    invariant(
-      expected.length === this.children.length &&
-        expected.every((cell, i) => cell === this.children[i]),
-      'unsynchronized-table-cells',
-      'Use setFlatChildren/setChild to finish table cell updates before layout',
-    );
-    if (!this.rows || !this.columns)
-      return {
-        size: c.constrain({ width: 0, height: 0 }),
-        widths: [],
-        rowTops: Array<number>(this.rows + 1).fill(0),
-        baseline: null,
-      };
-    const widths = this.computeColumnWidths(c),
-      positions: number[] = [],
-      rowTops: number[] = [],
-      sizes = new Map<Box, Size>(),
-      baselines = new Map<Box, number | null>();
-    let total = 0;
-    for (const width of widths) total += width;
-    let position = this.direction === 'ltr' ? 0 : total;
-    for (let x = 0; x < this.columns; x++) {
-      if (this.direction === 'rtl') position -= widths[x]!;
-      positions.push(position);
-      if (this.direction === 'ltr') position += widths[x]!;
-    }
-    let top = 0,
-      firstBaseline: number | null = null;
-    for (let y = 0; y < this.rows; y++) {
+  private layoutGeometry(c: BoxConstraints, dry: boolean): LayoutResult<Geometry> {
+    return layoutSteps(this, function* () {
+      const expected = this.grid.filter((cell): cell is Box => cell !== null);
+      invariant(
+        expected.length === this.children.length &&
+          expected.every((cell, i) => cell === this.children[i]),
+        'unsynchronized-table-cells',
+        'Use setFlatChildren/setChild to finish table cell updates before layout',
+      );
+      if (!this.rows || !this.columns)
+        return {
+          size: yield* readLayout(
+            this.requiredLayoutSession.measuredSize({
+              bounds: taffyBounds(c),
+              natural: { width: 0, height: 0 },
+            }),
+          ),
+          widths: [],
+          rowTops: Array<number>(this.rows + 1).fill(0),
+          baseline: null,
+        };
+      const { widths, positions, total } = yield* readLayout(this.computeColumnWidths(c));
+      const rowTops: number[] = [];
+      const session = this.layoutSession!;
+      let top = 0,
+        firstBaseline: number | null = null;
+      for (let y = 0; y < this.rows; y++) {
+        rowTops.push(top);
+        const cells: TableCell[] = Array.from({ length: this.columns }, () => ({
+          align: 'Fill',
+          height: 0,
+          baseline: null,
+        }));
+        const alignments = {
+          top: 'Top',
+          middle: 'Middle',
+          bottom: 'Bottom',
+          baseline: 'Baseline',
+          fill: 'Fill',
+          intrinsicHeight: 'IntrinsicHeight',
+        } as const;
+        for (let x = 0; x < this.columns; x++) {
+          const child = this.grid[x + y * this.columns];
+          if (!child) continue;
+          const data = child.parentData;
+          invariant(
+            data instanceof TableCellParentData,
+            'invalid-parent-data',
+            'Table requires TableCellParentData',
+          );
+          const align = data.verticalAlignment ?? this.defaultAlignment;
+          alignment(align);
+          if (align === 'fill') continue;
+          const inner = BoxConstraints.tightFor(widths[x]);
+          let size: Size;
+          if (dry) size = yield* readLayout(child.getDryLayout(inner));
+          else {
+            yield* readLayout(child.layout(inner, { parentUsesSize: true }));
+            size = child.size;
+          }
+          const cell: TableCell = { align: alignments[align], height: size.height, baseline: null };
+          cells[x] = cell;
+          if (align === 'baseline') {
+            invariant(
+              this.textBaseline,
+              'missing-table-baseline',
+              'An explicit textBaseline is required for baseline alignment',
+            );
+            const baseline = dry
+              ? yield* readLayout(child.getDryBaseline(inner, this.textBaseline))
+              : yield* readLayout(child.getDistanceToActualBaseline(this.textBaseline));
+            cell.baseline = baseline;
+          }
+        }
+        const { height, end, baseline, offsets } = yield* readLayout(
+          session.tableRow({ cells, top }),
+        );
+        if (y === 0) firstBaseline = baseline;
+        if (!dry)
+          for (let x = 0; x < this.columns; x++) {
+            const child = this.grid[x + y * this.columns];
+            if (!child) continue;
+            const data = child.parentData as TableCellParentData,
+              align = data.verticalAlignment ?? this.defaultAlignment;
+            data.x = x;
+            data.y = y;
+            if (align === 'fill' || align === 'intrinsicHeight')
+              yield* readLayout(child.layout(BoxConstraints.tightFor(widths[x], height)));
+            child.layoutOffset = { x: positions[x]!, y: offsets[x]! };
+          }
+        top = end;
+      }
       rowTops.push(top);
-      let height = 0,
-        before = 0,
-        after = 0,
-        hasBaseline = false;
+      return {
+        size: yield* readLayout(
+          session.measuredSize({ bounds: taffyBounds(c), natural: { width: total, height: top } }),
+        ),
+        widths: Object.freeze(widths),
+        rowTops: Object.freeze(rowTops),
+        baseline: firstBaseline,
+      };
+    });
+  }
+  protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const geometry = yield* readLayout(this.layoutGeometry(c, false));
+      this.geometry = geometry;
+      return geometry.size;
+    });
+  }
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      return (yield* readLayout(this.layoutGeometry(c, true))).size;
+    });
+  }
+  protected override computeDryBaseline(
+    c: BoxConstraints,
+    _baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      if (!this.rows || !this.columns) return null;
+      const { widths } = yield* readLayout(this.computeColumnWidths(c));
+      const baselines: number[] = [];
       for (let x = 0; x < this.columns; x++) {
-        const child = this.grid[x + y * this.columns];
+        const child = this.grid[x];
         if (!child) continue;
         const data = child.parentData;
         invariant(
@@ -691,96 +799,19 @@ export class RenderTable extends RenderBox {
           'invalid-parent-data',
           'Table requires TableCellParentData',
         );
-        const align = data.verticalAlignment ?? this.defaultAlignment;
-        alignment(align);
-        if (align === 'fill') continue;
-        const inner = BoxConstraints.tightFor(widths[x]);
-        let size: Size;
-        if (dry) size = child.getDryLayout(inner);
-        else {
-          child.layout(inner, { parentUsesSize: true });
-          size = child.size;
-        }
-        sizes.set(child, size);
-        if (align === 'baseline') {
-          invariant(
-            this.textBaseline,
-            'missing-table-baseline',
-            'An explicit textBaseline is required for baseline alignment',
-          );
-          const baseline = dry
-            ? child.getDryBaseline(inner, this.textBaseline)
-            : child.getDistanceToActualBaseline(this.textBaseline);
-          baselines.set(child, baseline);
-          if (baseline !== null) {
-            hasBaseline = true;
-            before = Math.max(before, baseline);
-            after = Math.max(after, size.height - baseline);
-          } else height = Math.max(height, size.height);
-        } else height = Math.max(height, size.height);
+        if ((data.verticalAlignment ?? this.defaultAlignment) !== 'baseline') continue;
+        invariant(
+          this.textBaseline,
+          'missing-table-baseline',
+          'An explicit textBaseline is required for baseline alignment',
+        );
+        const baseline = yield* readLayout(
+          child.getDryBaseline(BoxConstraints.tightFor(widths[x]), this.textBaseline),
+        );
+        if (baseline !== null) baselines.push(baseline);
       }
-      if (hasBaseline) {
-        height = Math.max(height, before + after);
-        if (y === 0) firstBaseline = before;
-      }
-      if (!dry)
-        for (let x = 0; x < this.columns; x++) {
-          const child = this.grid[x + y * this.columns];
-          if (!child) continue;
-          const data = child.parentData as TableCellParentData,
-            align = data.verticalAlignment ?? this.defaultAlignment;
-          data.x = x;
-          data.y = y;
-          let dy = 0;
-          if (align === 'fill' || align === 'intrinsicHeight')
-            child.layout(BoxConstraints.tightFor(widths[x], height));
-          else if (align === 'middle') dy = (height - sizes.get(child)!.height) / 2;
-          else if (align === 'bottom') dy = height - sizes.get(child)!.height;
-          else if (align === 'baseline' && baselines.get(child) !== null)
-            dy = before - baselines.get(child)!;
-          child.layoutOffset = { x: positions[x]!, y: top + dy };
-        }
-      top += height;
-    }
-    rowTops.push(top);
-    return {
-      size: c.constrain({ width: total, height: top }),
-      widths: Object.freeze(widths),
-      rowTops: Object.freeze(rowTops),
-      baseline: firstBaseline,
-    };
-  }
-  protected override performLayout(c: BoxConstraints): Size {
-    const geometry = this.layoutGeometry(c, false);
-    this.geometry = geometry;
-    return geometry.size;
-  }
-  protected override computeDryLayout(c: BoxConstraints): Size {
-    return this.layoutGeometry(c, true).size;
-  }
-  protected override computeDryBaseline(c: BoxConstraints, _baseline: TextBaseline): number | null {
-    if (!this.rows || !this.columns) return null;
-    const widths = this.computeColumnWidths(c);
-    let result: number | null = null;
-    for (let x = 0; x < this.columns; x++) {
-      const child = this.grid[x];
-      if (!child) continue;
-      const data = child.parentData;
-      invariant(
-        data instanceof TableCellParentData,
-        'invalid-parent-data',
-        'Table requires TableCellParentData',
-      );
-      if ((data.verticalAlignment ?? this.defaultAlignment) !== 'baseline') continue;
-      invariant(
-        this.textBaseline,
-        'missing-table-baseline',
-        'An explicit textBaseline is required for baseline alignment',
-      );
-      const baseline = child.getDryBaseline(BoxConstraints.tightFor(widths[x]), this.textBaseline);
-      if (baseline !== null) result = result === null ? baseline : Math.max(result, baseline);
-    }
-    return result;
+      return this.requiredLayoutSession.lowestBaseline(baselines);
+    });
   }
   protected override computeDistanceToActualBaseline(_baseline: TextBaseline): number | null {
     return this.geometry?.baseline ?? null;

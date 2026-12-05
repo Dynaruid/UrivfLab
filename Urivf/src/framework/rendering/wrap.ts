@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed Flutter rendering/wrap.dart; provenance and deliberate pin corrections are in upstream/flutter-coverage.json.
+import { managedBoxLayout, managedBoxQuery, registerTaffyBox } from './taffy-tree.ts';
+import { execution } from './layout-context.ts';
 import { invariant } from '../../foundation/errors.ts';
+import type { TaffySession } from '../../hosting/taffy.ts';
+import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import type { Size, Offset } from '../../ui/geometry.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import { BoxConstraints } from './constraints.ts';
@@ -18,6 +22,7 @@ export type WrapCrossAlignment = 'start' | 'end' | 'center';
 export type WrapClipBehavior = 'none' | 'antiAlias';
 export interface RenderWrapOptions {
   readonly children?: readonly RenderBox<RenderObject>[];
+  readonly taffy?: TaffySession;
   readonly direction?: 'horizontal' | 'vertical';
   readonly alignment?: WrapAlignment;
   readonly spacing?: number;
@@ -29,19 +34,9 @@ export interface RenderWrapOptions {
   readonly clipBehavior?: WrapClipBehavior;
 }
 export class WrapParentData extends ContainerBoxParentData<RenderBox<RenderObject>> {}
-interface ChildMeasure {
-  readonly child: RenderBox<RenderObject>;
-  readonly size: Size;
-}
-interface Run {
-  main: number;
-  cross: number;
-  readonly children: ChildMeasure[];
-}
 interface Measurement {
   readonly size: Size;
-  readonly children: readonly ChildMeasure[];
-  readonly offsets: ReadonlyMap<RenderBox<RenderObject>, Offset>;
+  readonly offsets: readonly Offset[];
   readonly constraints: BoxConstraints;
   readonly overflow: boolean;
 }
@@ -61,28 +56,14 @@ function finite(value: number): number {
   invariant(Number.isFinite(value), 'invalid-wrap-spacing', 'Wrap spacing must be finite');
   return value;
 }
-function distribute(
-  alignment: WrapAlignment,
-  free: number,
-  spacing: number,
-  count: number,
-  flipped: boolean,
-): readonly [number, number] {
-  switch (alignment) {
-    case 'start':
-      return [flipped ? free : 0, spacing];
-    case 'end':
-      return [flipped ? 0 : free, spacing];
-    case 'center':
-      return [free / 2, spacing];
-    case 'spaceBetween':
-      return count < 2 ? [flipped ? free : 0, spacing] : [0, free / (count - 1) + spacing];
-    case 'spaceAround':
-      return [free / count / 2, free / count + spacing];
-    case 'spaceEvenly':
-      return [free / (count + 1), free / (count + 1) + spacing];
-  }
-}
+const wireAlignment = {
+  start: 'Start',
+  end: 'End',
+  center: 'Center',
+  spaceBetween: 'SpaceBetween',
+  spaceAround: 'SpaceAround',
+  spaceEvenly: 'SpaceEvenly',
+} as const;
 export class RenderWrap extends RenderBox {
   private axis: 'horizontal' | 'vertical';
   private mainAlignment: WrapAlignment;
@@ -93,9 +74,40 @@ export class RenderWrap extends RenderBox {
   private textFlow: 'ltr' | 'rtl' | null;
   private verticalFlow: 'up' | 'down';
   private clipping: WrapClipBehavior;
+  static {
+    registerTaffyBox(
+      this.prototype,
+      (node, dry) => {
+        if (!dry) node.validateDirections();
+        return { wrap: node.policy() };
+      },
+      (node, overflow) => node.setOverflow(overflow),
+    );
+  }
+  private policy() {
+    const horizontal = this.axis === 'horizontal';
+    return {
+      horizontal,
+      flip_main: horizontal ? this.textFlow === 'rtl' : this.verticalFlow === 'up',
+      flip_cross: horizontal ? this.verticalFlow === 'up' : this.textFlow === 'rtl',
+      alignment: wireAlignment[this.mainAlignment],
+      run_alignment: wireAlignment[this.runsAlignment],
+      cross_alignment: wireAlignment[this.crossAlignment],
+      spacing: this.gap,
+      run_spacing: this.runGap,
+    };
+  }
+  private setOverflow(value: boolean): void {
+    if (execution.draft)
+      execution.draft.write(this, 'overflow', value, (overflow) => {
+        this.visualOverflow = overflow;
+      });
+    else this.visualOverflow = value;
+  }
   private visualOverflow = false;
   constructor(options: RenderWrapOptions = {}) {
     super();
+    if (options.taffy) this.setLayoutSession(options.taffy);
     this.axis = choice(options.direction ?? 'horizontal', ['horizontal', 'vertical']);
     this.mainAlignment = choice(options.alignment ?? 'start', alignments);
     this.gap = finite(options.spacing ?? 0);
@@ -221,178 +233,215 @@ export class RenderWrap extends RenderBox {
       'Wrap requires textDirection to resolve horizontal order/start/end',
     );
   }
-  private measure(constraints: BoxConstraints, dry: boolean, position = true): Measurement {
-    if (position) this.validateDirections();
-    const horizontal = this.axis === 'horizontal',
-      inner = horizontal
+  private measure(
+    constraints: BoxConstraints,
+    dry: boolean,
+    position = true,
+  ): LayoutResult<Measurement> {
+    return layoutSteps(this, function* () {
+      if (position) this.validateDirections();
+      const session = this.layoutSession;
+      invariant(session, 'missing-taffy-session', 'Wrap requires a Taffy layout session');
+      const horizontal = this.axis === 'horizontal';
+      const inner = horizontal
         ? new BoxConstraints(0, constraints.maxWidth)
-        : new BoxConstraints(0, Infinity, 0, constraints.maxHeight),
-      limit = horizontal ? constraints.maxWidth : constraints.maxHeight;
-    const runs: Run[] = [],
-      children: ChildMeasure[] = [];
-    let run: Run | undefined;
-    for (const child of this.children) {
-      let size: Size;
-      if (dry) size = child.getDryLayout(inner);
-      else {
-        child.layout(inner, { parentUsesSize: true });
-        size = child.size;
-      }
-      const main = horizontal ? size.width : size.height,
-        cross = horizontal ? size.height : size.width,
-        item = { child, size };
-      children.push(item);
-      if (!run || run.main + main + this.gap - limit > 1e-10) {
-        run = { main, cross, children: [item] };
-        runs.push(run);
-      } else {
-        run.main += main + this.gap;
-        run.cross = Math.max(run.cross, cross);
-        run.children.push(item);
-      }
-    }
-    let naturalMain = 0,
-      naturalCross = 0;
-    for (const run of runs) {
-      naturalMain = Math.max(naturalMain, run.main);
-      naturalCross += run.cross;
-    }
-    naturalCross += this.runGap * Math.max(0, runs.length - 1);
-    const size = constraints.constrain(
-        horizontal
-          ? { width: naturalMain, height: naturalCross }
-          : { width: naturalCross, height: naturalMain },
-      ),
-      main = horizontal ? size.width : size.height,
-      cross = horizontal ? size.height : size.width,
-      offsets = new Map<RenderBox<RenderObject>, Offset>();
-    let overflow = naturalMain > main || naturalCross > cross;
-    if (position && runs.length) {
-      const flipMain = horizontal ? this.textFlow === 'rtl' : this.verticalFlow === 'up',
-        flipCross = horizontal ? this.verticalFlow === 'up' : this.textFlow === 'rtl',
-        crossFactor =
-          this.crossAlignment === 'center'
-            ? 0.5
-            : (this.crossAlignment === 'end') !== flipCross
-              ? 1
-              : 0,
-        [runLeading, runBetween] = distribute(
-          this.runsAlignment,
-          Math.max(0, cross - naturalCross),
-          this.runGap,
-          runs.length,
-          flipCross,
-        );
-      let crossOffset = runLeading;
-      for (const run of flipCross ? [...runs].reverse() : runs) {
-        const [childLeading, childBetween] = distribute(
-          this.mainAlignment,
-          Math.max(0, main - run.main),
-          this.gap,
-          run.children.length,
-          flipMain,
-        );
-        let mainOffset = childLeading;
-        for (const item of flipMain ? [...run.children].reverse() : run.children) {
-          const itemMain = horizontal ? item.size.width : item.size.height,
-            itemCross = horizontal ? item.size.height : item.size.width,
-            crossPosition = crossOffset + crossFactor * (run.cross - itemCross),
-            offset = horizontal
-              ? { x: mainOffset, y: crossPosition }
-              : { x: crossPosition, y: mainOffset };
-          offsets.set(item.child, offset);
-          overflow ||=
-            offset.x < 0 ||
-            offset.y < 0 ||
-            offset.x + item.size.width > size.width + 1e-10 ||
-            offset.y + item.size.height > size.height + 1e-10;
-          mainOffset += itemMain + childBetween;
+        : new BoxConstraints(0, Infinity, 0, constraints.maxHeight);
+      const sizes: Size[] = [];
+      for (const child of this.children) {
+        if (dry) sizes.push(yield* readLayout(child.getDryLayout(inner)));
+        else {
+          yield* readLayout(child.layout(inner, { parentUsesSize: true }));
+          sizes.push(child.size);
         }
-        crossOffset += run.cross + runBetween;
       }
-    }
-    return { size, children, offsets, constraints: inner, overflow };
+      const result = session.layoutWrap({
+        min_width: constraints.minWidth,
+        max_width: constraints.maxWidth,
+        min_height: constraints.minHeight,
+        max_height: constraints.maxHeight,
+        ...this.policy(),
+        children: sizes,
+      });
+      return afterLayout(result, (value) => {
+        invariant(
+          value.offsets.length === sizes.length,
+          'taffy-wrap-offsets',
+          'Taffy returned an incorrect number of Wrap offsets',
+        );
+        return { ...value, constraints: inner };
+      });
+    });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const result = this.measure(constraints, false);
-    for (const [child, offset] of result.offsets) child.layoutOffset = offset;
-    this.visualOverflow = result.overflow;
-    return result.size;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const session = this.layoutSession;
+      if (session) {
+        const managed = yield* readLayout(managedBoxLayout(this, constraints, false, session));
+        if (managed !== undefined) return managed;
+      }
+      const children = this.children;
+      return afterLayout(this.measure(constraints, false), (result) => {
+        for (let i = 0; i < children.length; i++) children[i]!.layoutOffset = result.offsets[i]!;
+        this.setOverflow(result.overflow);
+        return result.size;
+      });
+    });
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return this.measure(constraints, true, false).size;
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const session = this.layoutSession;
+      if (session) {
+        const managed = yield* readLayout(managedBoxLayout(this, constraints, true, session));
+        if (managed !== undefined) return managed;
+      }
+      return afterLayout(this.measure(constraints, true, false), (result) => result.size);
+    });
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const result = this.measure(constraints, true);
-    let highest: number | null = null;
-    for (const { child } of result.children) {
-      const value = child.getDryBaseline(result.constraints, baseline);
-      if (value !== null) {
-        const position = value + result.offsets.get(child)!.y;
-        highest = highest === null ? position : Math.min(highest, position);
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      this.validateDirections();
+      const session = this.layoutSession;
+      const managed =
+        session &&
+        (yield* readLayout(
+          managedBoxQuery(
+            this,
+            constraints,
+            'DryBaseline',
+            baseline === 'ideographic' ? 1 : 0,
+            session,
+          ),
+        ));
+      if (managed !== undefined) return managed;
+      return layoutSteps(this, function* () {
+        const result = yield* readLayout(this.measure(constraints, true));
+        const slots = [];
+        for (const [i, child] of this.children.entries()) {
+          const value = yield* readLayout(child.getDryBaseline(result.constraints, baseline));
+          slots.push({ offset: result.offsets[i]!.y, baseline: value });
+        }
+        return this.requiredLayoutSession.positionedBaseline(slots);
+      });
+    });
+  }
+  protected override computeDistanceToActualBaseline(
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const session = this.layoutSession;
+      const managed =
+        session &&
+        (yield* readLayout(
+          managedBoxQuery(
+            this,
+            this.constraints,
+            'Baseline',
+            baseline === 'ideographic' ? 1 : 0,
+            session,
+          ),
+        ));
+      if (managed !== undefined) return managed;
+      return layoutSteps(this, function* () {
+        const slots = [];
+        for (const child of this.children) {
+          const value = yield* readLayout(child.getDistanceToActualBaseline(baseline));
+          slots.push({ offset: child.layoutOffset.y, baseline: value });
+        }
+        return this.requiredLayoutSession.positionedBaseline(slots);
+      });
+    });
+  }
+  private intrinsicMain(min: boolean): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const extents: number[] = [];
+      for (const child of this.children) {
+        const extent =
+          this.axis === 'horizontal'
+            ? min
+              ? yield* readLayout(child.getMinIntrinsicWidth(Infinity))
+              : yield* readLayout(child.getMaxIntrinsicWidth(Infinity))
+            : min
+              ? yield* readLayout(child.getMinIntrinsicHeight(Infinity))
+              : yield* readLayout(child.getMaxIntrinsicHeight(Infinity));
+        extents.push(extent);
       }
-    }
-    return highest;
+      return this.requiredLayoutSession.wrapIntrinsic({ minimum: min, spacing: this.gap, extents });
+    });
   }
-  protected override computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
-    let highest: number | null = null;
-    for (const child of this.children) {
-      const value = child.getDistanceToActualBaseline(baseline);
-      if (value !== null) {
-        const position = value + child.layoutOffset.y;
-        highest = highest === null ? position : Math.min(highest, position);
-      }
-    }
-    return highest;
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const session = this.layoutSession;
+      const managed =
+        session &&
+        (yield* readLayout(
+          managedBoxQuery(this, new BoxConstraints(), 'MinWidth', height, session),
+        ));
+      if (managed !== undefined) return managed;
+      return layoutSteps(this, function* () {
+        return this.axis === 'horizontal'
+          ? yield* readLayout(this.intrinsicMain(true))
+          : (yield* readLayout(this.getDryLayout(new BoxConstraints(0, Infinity, 0, height))))
+              .width;
+      });
+    });
   }
-  private intrinsicMain(min: boolean): number {
-    let value = 0,
-      cursor = 0,
-      start = 0,
-      end = 0;
-    for (const child of this.children) {
-      const extent =
-        this.axis === 'horizontal'
-          ? min
-            ? child.getMinIntrinsicWidth(Infinity)
-            : child.getMaxIntrinsicWidth(Infinity)
-          : min
-            ? child.getMinIntrinsicHeight(Infinity)
-            : child.getMaxIntrinsicHeight(Infinity);
-      if (min) value = Math.max(value, extent);
-      else {
-        start = Math.min(start, cursor);
-        end = Math.max(end, cursor + extent);
-        cursor += extent + this.gap;
-      }
-    }
-    return min ? value : Math.max(0, end - start);
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const session = this.layoutSession;
+      const managed =
+        session &&
+        (yield* readLayout(
+          managedBoxQuery(this, new BoxConstraints(), 'MaxWidth', height, session),
+        ));
+      if (managed !== undefined) return managed;
+      return layoutSteps(this, function* () {
+        return this.axis === 'horizontal'
+          ? yield* readLayout(this.intrinsicMain(false))
+          : (yield* readLayout(this.getDryLayout(new BoxConstraints(0, Infinity, 0, height))))
+              .width;
+      });
+    });
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return this.axis === 'horizontal'
-      ? this.intrinsicMain(true)
-      : this.getDryLayout(new BoxConstraints(0, Infinity, 0, height)).width;
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const session = this.layoutSession;
+      const managed =
+        session &&
+        (yield* readLayout(
+          managedBoxQuery(this, new BoxConstraints(), 'MinHeight', width, session),
+        ));
+      if (managed !== undefined) return managed;
+      return layoutSteps(this, function* () {
+        return this.axis === 'vertical'
+          ? yield* readLayout(this.intrinsicMain(true))
+          : (yield* readLayout(this.getDryLayout(new BoxConstraints(0, width)))).height;
+      });
+    });
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return this.axis === 'horizontal'
-      ? this.intrinsicMain(false)
-      : this.getDryLayout(new BoxConstraints(0, Infinity, 0, height)).width;
-  }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return this.axis === 'vertical'
-      ? this.intrinsicMain(true)
-      : this.getDryLayout(new BoxConstraints(0, width)).height;
-  }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return this.axis === 'vertical'
-      ? this.intrinsicMain(false)
-      : this.getDryLayout(new BoxConstraints(0, width)).height;
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const session = this.layoutSession;
+      const managed =
+        session &&
+        (yield* readLayout(
+          managedBoxQuery(this, new BoxConstraints(), 'MaxHeight', width, session),
+        ));
+      if (managed !== undefined) return managed;
+      return layoutSteps(this, function* () {
+        return this.axis === 'vertical'
+          ? yield* readLayout(this.intrinsicMain(false))
+          : (yield* readLayout(this.getDryLayout(new BoxConstraints(0, width)))).height;
+      });
+    });
   }
   override get clips(): boolean {
-    return this.visualOverflow && this.clipping !== 'none';
+    return (
+      (execution.draft?.read(this, 'overflow', this.visualOverflow) ?? this.visualOverflow) &&
+      this.clipping !== 'none'
+    );
   }
   override paint(context: PaintingContext): void {
     if (this.clips) {

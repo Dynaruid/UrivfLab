@@ -217,6 +217,12 @@ export function appFiles(value, prepare, target) {
     }
     publish('native-webview/manifest.json', Buffer.from(JSON.stringify(names) + '\n'));
   }
+  if (target === 'web') {
+    publish(
+      'runtime/taffy.wasm',
+      fs.readFileSync(localFile(value.roots['@urivf/core'], 'dist/hosting/taffy.wasm')),
+    );
+  }
   const pwa = target === 'web' ? config.targets.web?.pwa : undefined;
   const icons = (pwa ? readIcons(app, pwa) : []).map(({ bytes, ...icon }) => {
     publish(icon.src, bytes);

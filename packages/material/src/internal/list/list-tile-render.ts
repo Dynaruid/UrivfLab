@@ -2,6 +2,11 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Source four-slot geometry on the current Core render protocol.
 import {
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
+import {
   MultiChildRenderObjectWidget,
   SingleChildRenderObjectWidget,
 } from '@urivf/core/framework/widgets/framework';
@@ -10,7 +15,7 @@ import { SizedBox } from '@urivf/core/framework/widgets/basic';
 import { RenderBox as CoreRenderBox, RenderObject } from '@urivf/core/framework/rendering/object';
 import { RenderProxyBox } from '@urivf/core/framework/rendering/boxes';
 import type { TextBaseline, HitTestEntry } from '@urivf/core/framework/rendering/object';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import type { Offset, Size, TransformMatrix } from '@urivf/core/ui/geometry';
 import {
@@ -47,35 +52,6 @@ interface TileSizes {
   readonly size: Size;
   readonly positions: readonly (Offset | null)[];
 }
-export function listTileChildY(
-  alignment: ListTileTitleAlignment,
-  childHeight: number,
-  tileHeight: number,
-  isThreeLine: boolean,
-  minVerticalPadding: number,
-  isLeading: boolean,
-): number {
-  if (alignment === ListTileTitleAlignment.threeLine)
-    return listTileChildY(
-      isThreeLine ? ListTileTitleAlignment.top : ListTileTitleAlignment.center,
-      childHeight,
-      tileHeight,
-      isThreeLine,
-      minVerticalPadding,
-      isLeading,
-    );
-  if (alignment === ListTileTitleAlignment.titleHeight)
-    return tileHeight > 72
-      ? 16
-      : isLeading
-        ? Math.min((tileHeight - childHeight) / 2, 16)
-        : (tileHeight - childHeight) / 2;
-  if (alignment === ListTileTitleAlignment.top) return minVerticalPadding;
-  if (alignment === ListTileTitleAlignment.center) return (tileHeight - childHeight) / 2;
-  if (alignment === ListTileTitleAlignment.bottom)
-    return tileHeight - childHeight - minVerticalPadding;
-  throw new TypeError('Unknown ListTileTitleAlignment');
-}
 export class RenderListTile extends CoreRenderBox {
   constructor(private options: ListTileRenderOptions) {
     super();
@@ -104,186 +80,177 @@ export class RenderListTile extends CoreRenderBox {
       (r): r is RenderBox => r !== null,
     );
   }
-  private get gap(): number {
-    return this.options.horizontalTitleGap + this.options.visualDensity.horizontal * 2;
-  }
-  private get targetHeight(): number {
+  private get style() {
     const o = this.options;
-    return (
-      o.minTileHeight ??
-      o.visualDensity.baseSizeAdjustment.dy +
-        (o.isThreeLine
-          ? o.isDense
-            ? 76
-            : 88
-          : this.subtitle !== null
-            ? o.isDense
-              ? 64
-              : 72
-            : o.isDense
-              ? 48
-              : 56)
-    );
-  }
-  private width(height: number, max: boolean): number {
-    const get = (r: RenderBox | null) =>
-        r === null ? 0 : max ? r.getMaxIntrinsicWidth(height) : r.getMinIntrinsicWidth(height),
-      leading = this.leading;
-    return (
-      (leading === null ? 0 : Math.max(get(leading), this.options.minLeadingWidth) + this.gap) +
-      Math.max(get(this.title), get(this.subtitle)) +
-      (this.trailing?.getMaxIntrinsicWidth(height) ?? 0)
-    );
-  }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return this.width(height, false);
-  }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return this.width(height, true);
-  }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return Math.max(
-      this.targetHeight,
-      this.title.getMinIntrinsicHeight(width) +
-        (this.subtitle?.getMinIntrinsicHeight(width) ?? 0) +
-        2 * this.options.minVerticalPadding,
-    );
-  }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return this.computeMinIntrinsicHeight(width);
-  }
-  protected override computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
-    const b = this.title.getDistanceToActualBaseline(baseline);
-    return b === null ? null : b + this.title.layoutOffset.y;
-  }
-  private sizes(constraints: BoxConstraints, dry: boolean): TileSizes {
-    const o = this.options,
-      loose = constraints.loosen(),
-      tileWidth = loose.maxWidth;
-    invariant(
-      Number.isFinite(tileWidth),
-      'unbounded-list-tile',
-      'ListTile requires a bounded width',
-    );
-    const icons = loose.enforce(
-        new BoxConstraints(
-          0,
-          Infinity,
-          0,
-          (o.isDense ? 48 : 56) + o.visualDensity.baseSizeAdjustment.dy,
-        ),
-      ),
-      layout = (r: RenderBox, c: BoxConstraints): Size => {
-        if (dry) return r.getDryLayout(c);
-        r.layout(c, { parentUsesSize: true });
-        return r.size;
-      },
-      baseline = (r: RenderBox, c: BoxConstraints, b: TextBaseline): number | null =>
-        dry ? r.getDryBaseline(c, b) : r.getDistanceToBaseline(b, { onlyReal: true });
-    const leading = this.leading,
-      trailing = this.trailing,
-      leadingSize = leading === null ? null : layout(leading, icons),
-      trailingSize = trailing === null ? null : layout(trailing, icons);
-    invariant(
-      tileWidth === 0 || (leadingSize?.width !== tileWidth && trailingSize?.width !== tileWidth),
-      'overflowed-list-tile-icon',
-      'Leading or trailing widget consumes the entire ListTile width',
-    );
-    const titleStart =
-        leadingSize === null ? 0 : Math.max(o.minLeadingWidth, leadingSize.width) + this.gap,
-      trailingWidth = trailingSize === null ? 0 : Math.max(trailingSize.width + this.gap, 32),
-      textConstraints = loose.tighten(tileWidth - titleStart - trailingWidth),
-      titleHeight = layout(this.title, textConstraints).height,
-      ltr = o.textDirection === 'ltr',
-      subtitle = this.subtitle,
-      positions: (Offset | null)[] = [null, null, null, null];
-    let titleY: number, tileHeight: number;
-    if (subtitle === null) {
-      tileHeight = Math.max(this.targetHeight, titleHeight + 2 * o.minVerticalPadding);
-      titleY = (tileHeight - titleHeight) / 2;
-    } else {
-      const subtitleHeight = layout(subtitle, textConstraints).height,
-        titleBaseline = baseline(this.title, textConstraints, o.titleBaselineType) ?? titleHeight;
-      invariant(
-        o.subtitleBaselineType !== null,
-        'missing-subtitle-baseline',
-        'ListTile subtitle requires a baseline type',
-      );
-      const subtitleBaseline =
-          baseline(subtitle, textConstraints, o.subtitleBaselineType) ?? subtitleHeight,
-        targetTitleY =
-          (o.isThreeLine ? (o.isDense ? 22 : 28) : o.isDense ? 28 : 32) - titleBaseline,
-        targetSubtitleY =
-          (o.isThreeLine ? (o.isDense ? 42 : 48) : o.isDense ? 48 : 52) +
-          o.visualDensity.vertical * 2 -
-          subtitleBaseline,
-        overlap = Math.max(targetTitleY + titleHeight - targetSubtitleY, 0) / 2,
-        idealTitleY = targetTitleY - overlap,
-        idealSubtitleY = targetSubtitleY + overlap,
-        compact =
-          idealTitleY < o.minVerticalPadding ||
-          idealSubtitleY + subtitleHeight + o.minVerticalPadding > this.targetHeight;
-      positions[2] = {
-        x: ltr ? titleStart : trailingWidth,
-        y: compact ? o.minVerticalPadding + titleHeight : idealSubtitleY,
-      };
-      tileHeight = compact
-        ? 2 * o.minVerticalPadding + titleHeight + subtitleHeight
-        : this.targetHeight;
-      titleY = compact ? o.minVerticalPadding : idealTitleY;
-    }
-    positions[1] = { x: ltr ? titleStart : trailingWidth, y: titleY };
-    if (leadingSize)
-      positions[0] = {
-        x: ltr ? 0 : tileWidth - leadingSize.width,
-        y: listTileChildY(
-          o.titleAlignment,
-          leadingSize.height,
-          tileHeight,
-          o.isThreeLine,
-          o.minVerticalPadding,
-          true,
-        ),
-      };
-    if (trailingSize)
-      positions[3] = {
-        x: ltr ? tileWidth - trailingSize.width : 0,
-        y: listTileChildY(
-          o.titleAlignment,
-          trailingSize.height,
-          tileHeight,
-          o.isThreeLine,
-          o.minVerticalPadding,
-          false,
-        ),
-      };
     return {
-      titleY,
-      textConstraints,
-      size: { width: tileWidth, height: tileHeight },
-      positions,
+      dense: o.isDense,
+      three_lines: o.isThreeLine,
+      subtitle: this.subtitle !== null,
+      ltr: o.textDirection === 'ltr',
+      align: (['ThreeLine', 'TitleHeight', 'Top', 'Center', 'Bottom'] as const)[
+        o.titleAlignment.index
+      ]!,
+      min_leading: o.minLeadingWidth,
+      gap: o.horizontalTitleGap,
+      density_x: o.visualDensity.horizontal,
+      density_y: o.visualDensity.vertical,
+      density_height: o.visualDensity.baseSizeAdjustment.dy,
+      padding: o.minVerticalPadding,
+      minimum: o.minTileHeight,
     };
   }
-  protected override computeDryLayout(c: BoxConstraints): Size {
-    return c.constrain(this.sizes(c, true).size);
+  private width(height: number, max: boolean): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const get = (r: RenderBox | null) =>
+          layoutSteps(this, function* () {
+            return r === null
+              ? 0
+              : max
+                ? yield* readLayout(r.getMaxIntrinsicWidth(height))
+                : yield* readLayout(r.getMinIntrinsicWidth(height));
+          }),
+        leading = this.leading;
+      return this.requiredLayoutSession.tileIntrinsic({
+        width: true,
+        style: this.style,
+        leading: leading === null ? null : yield* readLayout(get(leading)),
+        title: yield* readLayout(get(this.title)),
+        subtitle: yield* readLayout(get(this.subtitle)),
+        trailing: (yield* readLayout(this.trailing?.getMaxIntrinsicWidth(height))) ?? 0,
+      });
+    });
   }
-  protected override computeDryBaseline(c: BoxConstraints, b: TextBaseline): number | null {
-    const s = this.sizes(c, true),
-      value = this.title.getDryBaseline(s.textConstraints, b);
-    return value === null ? null : value + s.titleY;
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    return this.width(height, false);
   }
-  protected override performLayout(c: BoxConstraints): Size {
-    const s = this.sizes(c, false);
-    for (let i = 0; i < 4; i++) {
-      const child = this.children[i]!;
-      const position = s.positions[i];
-      if (position) child.layoutOffset = position;
-      else {
-        child.layout(BoxConstraints.tightFor(0, 0), { parentUsesSize: true });
-        child.layoutOffset = { x: 0, y: 0 };
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return this.width(height, true);
+  }
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.tileIntrinsic({
+        width: false,
+        style: this.style,
+        leading: null,
+        title: yield* readLayout(this.title.getMinIntrinsicHeight(width)),
+        subtitle: (yield* readLayout(this.subtitle?.getMinIntrinsicHeight(width))) ?? 0,
+        trailing: 0,
+      });
+    });
+  }
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return this.computeMinIntrinsicHeight(width);
+  }
+  protected override computeDistanceToActualBaseline(
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const b = yield* readLayout(this.title.getDistanceToActualBaseline(baseline));
+      return b === null ? null : b + this.title.layoutOffset.y;
+    });
+  }
+  private sizes(constraints: BoxConstraints, dry: boolean): LayoutResult<TileSizes> {
+    return layoutSteps(this, function* () {
+      const o = this.options,
+        session = this.requiredLayoutSession;
+      const input = { bounds: taffyBounds(constraints), style: this.style };
+      let plan = yield* readLayout(session.tilePlan({ ...input, leading: null, trailing: null }));
+      const box = (b: typeof plan.icons) =>
+        new BoxConstraints(b.min_width, b.max_width, b.min_height, b.max_height);
+      const icons = box(plan.icons),
+        layout = (r: RenderBox, c: BoxConstraints): LayoutResult<Size> => {
+          return layoutSteps(this, function* () {
+            if (dry) return yield* readLayout(r.getDryLayout(c));
+            yield* readLayout(r.layout(c, { parentUsesSize: true }));
+            return r.size;
+          });
+        },
+        baseline = (
+          r: RenderBox,
+          c: BoxConstraints,
+          b: TextBaseline,
+        ): LayoutResult<number | null> =>
+          layoutSteps(this, function* () {
+            return dry
+              ? yield* readLayout(r.getDryBaseline(c, b))
+              : yield* readLayout(r.getDistanceToBaseline(b, { onlyReal: true }));
+          });
+      const leading = this.leading,
+        trailing = this.trailing,
+        leadingSize = leading === null ? null : yield* readLayout(layout(leading, icons)),
+        trailingSize = trailing === null ? null : yield* readLayout(layout(trailing, icons));
+      if (leadingSize || trailingSize)
+        plan = yield* readLayout(
+          session.tilePlan({ ...input, leading: leadingSize, trailing: trailingSize }),
+        );
+      const textConstraints = box(plan.text);
+      const titleSize = yield* readLayout(layout(this.title, textConstraints));
+      let titleBaseline: number | null = null,
+        subtitle = null;
+      if (this.subtitle) {
+        const size = yield* readLayout(layout(this.subtitle, textConstraints));
+        titleBaseline = yield* readLayout(
+          baseline(this.title, textConstraints, o.titleBaselineType),
+        );
+        invariant(
+          o.subtitleBaselineType !== null,
+          'missing-subtitle-baseline',
+          'ListTile subtitle requires a baseline type',
+        );
+        subtitle = {
+          size,
+          baseline: yield* readLayout(
+            baseline(this.subtitle, textConstraints, o.subtitleBaselineType),
+          ),
+        };
       }
-    }
-    return c.constrain(s.size);
+      const result = yield* readLayout(
+        session.layoutTile({
+          ...input,
+          plan,
+          leading: leadingSize,
+          trailing: trailingSize,
+          title: { size: titleSize, baseline: titleBaseline },
+          subtitle,
+        }),
+      );
+      return {
+        titleY: result.title_y,
+        textConstraints,
+        size: result.size,
+        positions: result.offsets,
+      };
+    });
+  }
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      return (yield* readLayout(this.sizes(c, true))).size;
+    });
+  }
+  protected override computeDryBaseline(
+    c: BoxConstraints,
+    b: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const s = yield* readLayout(this.sizes(c, true)),
+        value = yield* readLayout(this.title.getDryBaseline(s.textConstraints, b));
+      return value === null ? null : value + s.titleY;
+    });
+  }
+  protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const s = yield* readLayout(this.sizes(c, false));
+      for (let i = 0; i < 4; i++) {
+        const child = this.children[i]!;
+        const position = s.positions[i];
+        if (position) child.layoutOffset = position;
+        else {
+          yield* readLayout(child.layout(BoxConstraints.tightFor(0, 0), { parentUsesSize: true }));
+          child.layoutOffset = { x: 0, y: 0 };
+        }
+      }
+      return s.size;
+    });
   }
   protected override hitTestSelf(_position: Offset): boolean {
     return true;

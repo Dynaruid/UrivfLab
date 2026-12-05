@@ -10,9 +10,13 @@
     {
       "./internal/framework/widgets/text-input": "framework/widgets/text-input.ts"
     },
+    "framework/rendering/layout-result.ts",
+    {"./internal/framework/rendering/taffy-tree":"framework/rendering/taffy-tree.ts"},
+    "hosting/taffy.ts",
+    "hosting/taffy.generated.ts",
+    "hosting/taffy-web.ts",
     "hosting/pointer-targets.ts",
     "hosting/section-lifetime.ts",
-    "hosting/flex-layout.ts",
     "hosting/semantics-geometry.ts",
     "hosting/scene-composition.ts",
     "hosting/platform-views.ts",
@@ -677,5 +681,8 @@
     },
     "framework/widgets/sliver-fill.ts",
     "framework/rendering/sliver-fill.ts"
-  ]
+  ],
+  "exports": {
+    "./hosting/taffy.wasm": "./dist/hosting/taffy.wasm"
+  }
 }

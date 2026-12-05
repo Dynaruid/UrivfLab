@@ -2,6 +2,14 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Generated from packages/flutter/lib/src/widgets/two_dimensional_viewport.dart; SHA256 a3bca9a23d5367265ebb00bf6618ac912a74c4b008568ba0d0da1364a66cf69e
 // Adopted product owner: nominal checks use the classes declared here.
+import { PublishedLayoutValue } from '../rendering/layout-context.ts';
+import type { TilePainting, ViewportTile } from '../../hosting/taffy.generated.ts';
+import {
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '../rendering/layout-result.ts';
 import { ScrollPosition } from './scroll-position.ts';
 import { createWheelClipHandle } from '../rendering/list-wheel-renderer-adapter.ts';
 import { wheelBoxSize } from '../rendering/list-wheel-renderer-adapter.ts';
@@ -582,12 +590,42 @@ export class SourceTwoDimensionalViewportElement
   }
 }
 export class SourceTwoDimensionalViewportParentData extends TwoDimensionalParentDataHost {
-  layoutOffset: Offset | null;
+  private readonly publishedLayoutOffset = new PublishedLayoutValue<Offset | null>(null);
+  get layoutOffset(): Offset | null {
+    return this.publishedLayoutOffset.value;
+  }
+  set layoutOffset(value: Offset | null) {
+    this.publishedLayoutOffset.value = value;
+  }
   vicinity: ChildVicinity;
-  _dart_d3f54e1615a1e8f2_paintExtent: Size | null;
-  _dart_d3f54e1615a1e8f2_previousSibling: RenderBox | null;
-  _dart_d3f54e1615a1e8f2_nextSibling: RenderBox | null;
-  paintOffset: Offset | null;
+  private readonly publishedPaintExtent = new PublishedLayoutValue<Size | null>(null);
+  get _dart_d3f54e1615a1e8f2_paintExtent(): Size | null {
+    return this.publishedPaintExtent.value;
+  }
+  set _dart_d3f54e1615a1e8f2_paintExtent(value: Size | null) {
+    this.publishedPaintExtent.value = value;
+  }
+  private readonly publishedPreviousSibling = new PublishedLayoutValue<RenderBox | null>(null);
+  get _dart_d3f54e1615a1e8f2_previousSibling(): RenderBox | null {
+    return this.publishedPreviousSibling.value;
+  }
+  set _dart_d3f54e1615a1e8f2_previousSibling(value: RenderBox | null) {
+    this.publishedPreviousSibling.value = value;
+  }
+  private readonly publishedNextSibling = new PublishedLayoutValue<RenderBox | null>(null);
+  get _dart_d3f54e1615a1e8f2_nextSibling(): RenderBox | null {
+    return this.publishedNextSibling.value;
+  }
+  set _dart_d3f54e1615a1e8f2_nextSibling(value: RenderBox | null) {
+    this.publishedNextSibling.value = value;
+  }
+  private readonly publishedPaintOffset = new PublishedLayoutValue<Offset | null>(null);
+  get paintOffset(): Offset | null {
+    return this.publishedPaintOffset.value;
+  }
+  set paintOffset(value: Offset | null) {
+    this.publishedPaintOffset.value = value;
+  }
   constructor() {
     const _initialField0 = ChildVicinity.invalid;
     super();
@@ -694,11 +732,29 @@ export abstract class SourceRenderTwoDimensionalViewport
       false,
     );
   }
-  _dart_d3f54e1615a1e8f2_hasVisualOverflow: boolean;
+  private readonly publishedHasOverflow = new PublishedLayoutValue<boolean>(false);
+  get _dart_d3f54e1615a1e8f2_hasVisualOverflow(): boolean {
+    return this.publishedHasOverflow.value;
+  }
+  set _dart_d3f54e1615a1e8f2_hasVisualOverflow(value: boolean) {
+    this.publishedHasOverflow.value = value;
+  }
   readonly _dart_d3f54e1615a1e8f2_clipRectLayer: LayerHandle<ClipRectLayer>;
   readonly sourceCurrentVicinities: DartMutableList<ChildVicinity>;
-  sourceFirstChild: RenderBox | null;
-  sourceLastChild: RenderBox | null;
+  private readonly publishedFirstChild = new PublishedLayoutValue<RenderBox | null>(null);
+  get sourceFirstChild(): RenderBox | null {
+    return this.publishedFirstChild.value;
+  }
+  set sourceFirstChild(value: RenderBox | null) {
+    this.publishedFirstChild.value = value;
+  }
+  private readonly publishedLastChild = new PublishedLayoutValue<RenderBox | null>(null);
+  get sourceLastChild(): RenderBox | null {
+    return this.publishedLastChild.value;
+  }
+  set sourceLastChild(value: RenderBox | null) {
+    this.publishedLastChild.value = value;
+  }
   sourceDidResize: boolean;
   sourceNeedsDelegateRebuild: boolean;
   sourceDebugOrphans: DartMutableList<RenderBox> | null;
@@ -1247,22 +1303,25 @@ export abstract class SourceRenderTwoDimensionalViewport
       );
     return this.sourceSize;
   }
-  override performResize(): void {
-    const oldSize: Size | null = this.hasSize ? this.sourceSize : null;
-    super.performResize();
-    this.horizontalOffset.applyViewportDimension(this.sourceSize.width);
-    this.verticalOffset.applyViewportDimension(this.sourceSize.height);
-    if (
-      !(() => {
-        const _dartTemporary65 = oldSize;
-        const _dartTemporary66 = this.sourceSize;
-        return _dartTemporary65 === null || _dartTemporary66 === null
-          ? _dartTemporary65 === _dartTemporary66
-          : _dartTemporary65.equals(_dartTemporary66);
-      })()
-    ) {
-      this.sourceDidResize = true;
-    }
+  override performResize(): LayoutResult<void> {
+    const parentPerformResize = super.performResize.bind(this);
+    return layoutSteps(this, function* () {
+      const oldSize: Size | null = this.hasSize ? this.sourceSize : null;
+      yield* readLayout(parentPerformResize());
+      this.horizontalOffset.applyViewportDimension(this.sourceSize.width);
+      this.verticalOffset.applyViewportDimension(this.sourceSize.height);
+      if (
+        !(() => {
+          const _dartTemporary65 = oldSize;
+          const _dartTemporary66 = this.sourceSize;
+          return _dartTemporary65 === null || _dartTemporary66 === null
+            ? _dartTemporary65 === _dartTemporary66
+            : _dartTemporary65.equals(_dartTemporary66);
+        })()
+      ) {
+        this.sourceDidResize = true;
+      }
+    });
   }
   /**
    * @dartParam alignment double
@@ -1616,52 +1675,56 @@ export abstract class SourceRenderTwoDimensionalViewport
     this.sourceNeedsDelegateRebuild = this.sourceNeedsDelegateRebuild || withDelegateRebuild;
     super.markNeedsLayout();
   }
-  abstract layoutChildSequence(): void;
-  override sourcePerformLayout(): void {
-    this.sourceFirstChild = null;
-    this.sourceLastChild = null;
-    this.sourceActiveChildren.clear();
-    this._dart_d3f54e1615a1e8f2_childManager._dart_d3f54e1615a1e8f2_startLayout();
-    this.layoutChildSequence();
-    if (FoundationBuildMode.debug)
-      invariant(
-        this._dart_d3f54e1615a1e8f2_debugCheckContentDimensions(),
-        'source-two-dimensional-viewport',
-        'Pinned two-dimensional viewport assertion failed',
-      );
-    this.sourceDidResize = false;
-    this.sourceNeedsDelegateRebuild = false;
-    this._dart_d3f54e1615a1e8f2_cacheKeepAlives();
-    this.sourceInvokeLayout((_: BoxConstraints): void => {
-      this._dart_d3f54e1615a1e8f2_childManager._dart_d3f54e1615a1e8f2_endLayout();
+  abstract layoutChildSequence(): LayoutResult<void>;
+  override sourcePerformLayout(): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      this.sourceFirstChild = null;
+      this.sourceLastChild = null;
+      this.sourceActiveChildren.clear();
+      this._dart_d3f54e1615a1e8f2_childManager._dart_d3f54e1615a1e8f2_startLayout();
+      yield* readLayout(this.layoutChildSequence());
       if (FoundationBuildMode.debug)
         invariant(
-          (() => {
-            const _dartTemporary78 = this.sourceDebugOrphans;
-            return _dartTemporary78 === null
-              ? null
-              : twoDimensionalIterableIsEmpty(_dartTemporary78);
-          })() ?? true,
+          this._dart_d3f54e1615a1e8f2_debugCheckContentDimensions(),
           'source-two-dimensional-viewport',
           'Pinned two-dimensional viewport assertion failed',
         );
-      if (FoundationBuildMode.debug)
-        invariant(
-          twoDimensionalIterableIsEmpty(this.sourceDanglingKeepAlives),
-          'source-two-dimensional-viewport',
-          'Pinned two-dimensional viewport assertion failed',
-        );
-      if (FoundationBuildMode.debug)
-        invariant(
-          twoDimensionalIterableIsEmpty(
-            this.sourceKeepAliveBucket.values.where((child: RenderBox): boolean => {
-              return !this.parentDataOf(child).keepAlive;
-            }),
-          ),
-          'source-two-dimensional-viewport',
-          'Pinned two-dimensional viewport assertion failed',
-        );
-      this._dart_d3f54e1615a1e8f2_reifyChildren();
+      this.sourceDidResize = false;
+      this.sourceNeedsDelegateRebuild = false;
+      this._dart_d3f54e1615a1e8f2_cacheKeepAlives();
+      let finish: LayoutResult<void> = undefined;
+      this.sourceInvokeLayout((_: BoxConstraints): void => {
+        this._dart_d3f54e1615a1e8f2_childManager._dart_d3f54e1615a1e8f2_endLayout();
+        if (FoundationBuildMode.debug)
+          invariant(
+            (() => {
+              const _dartTemporary78 = this.sourceDebugOrphans;
+              return _dartTemporary78 === null
+                ? null
+                : twoDimensionalIterableIsEmpty(_dartTemporary78);
+            })() ?? true,
+            'source-two-dimensional-viewport',
+            'Pinned two-dimensional viewport assertion failed',
+          );
+        if (FoundationBuildMode.debug)
+          invariant(
+            twoDimensionalIterableIsEmpty(this.sourceDanglingKeepAlives),
+            'source-two-dimensional-viewport',
+            'Pinned two-dimensional viewport assertion failed',
+          );
+        if (FoundationBuildMode.debug)
+          invariant(
+            twoDimensionalIterableIsEmpty(
+              this.sourceKeepAliveBucket.values.where((child: RenderBox): boolean => {
+                return !this.parentDataOf(child).keepAlive;
+              }),
+            ),
+            'source-two-dimensional-viewport',
+            'Pinned two-dimensional viewport assertion failed',
+          );
+        finish = this._dart_d3f54e1615a1e8f2_reifyChildren();
+      });
+      yield* readLayout(finish);
     });
   }
   _dart_d3f54e1615a1e8f2_cacheKeepAlives(): void {
@@ -1711,53 +1774,62 @@ export abstract class SourceRenderTwoDimensionalViewport
   _dart_d3f54e1615a1e8f2_sortByXIndex(): void {
     twoDimensionalListSort(this.sourceCurrentVicinities);
   }
-  _dart_d3f54e1615a1e8f2_reifyChildren(): void {
-    if (FoundationBuildMode.debug)
-      invariant(
-        this.sourceFirstChild === null,
-        'source-two-dimensional-viewport',
-        'Pinned two-dimensional viewport assertion failed',
-      );
-    if (FoundationBuildMode.debug)
-      invariant(
-        this.sourceLastChild === null,
-        'source-two-dimensional-viewport',
-        'Pinned two-dimensional viewport assertion failed',
-      );
-    let previousChild: RenderBox | null = null;
-    switch (this.mainAxis) {
-      case Axis.vertical: {
-        this._dart_d3f54e1615a1e8f2_sortByYIndex();
-        break;
+  _dart_d3f54e1615a1e8f2_reifyChildren(): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      if (FoundationBuildMode.debug)
+        invariant(
+          this.sourceFirstChild === null,
+          'source-two-dimensional-viewport',
+          'Pinned two-dimensional viewport assertion failed',
+        );
+      if (FoundationBuildMode.debug)
+        invariant(
+          this.sourceLastChild === null,
+          'source-two-dimensional-viewport',
+          'Pinned two-dimensional viewport assertion failed',
+        );
+      let previousChild: RenderBox | null = null;
+      switch (this.mainAxis) {
+        case Axis.vertical: {
+          this._dart_d3f54e1615a1e8f2_sortByYIndex();
+          break;
+        }
+        case Axis.horizontal: {
+          this._dart_d3f54e1615a1e8f2_sortByXIndex();
+          break;
+        }
+        default:
+          throw new TypeError('Invalid value outside exhaustive Dart switch');
       }
-      case Axis.horizontal: {
-        this._dart_d3f54e1615a1e8f2_sortByXIndex();
-        break;
+      this.preparedPaint = yield* readLayout(this.preparePaintData());
+      try {
+        for (const _dartTemporary83 of this.sourceCurrentVicinities) {
+          const vicinity: ChildVicinity = _dartTemporary83;
+          {
+            previousChild =
+              (yield* readLayout(
+                this._dart_d3f54e1615a1e8f2_completeChildParentData(vicinity, {
+                  previousChild: previousChild,
+                }),
+              )) ?? previousChild;
+          }
+        }
+        this.sourceLastChild = previousChild;
+        if (this.sourceLastChild !== null) {
+          this.parentDataOf(
+            (() => {
+              const _dartTemporary84 = this.sourceLastChild;
+              if (_dartTemporary84 === null)
+                throw new TypeError('Null check operator used on a null value');
+              return _dartTemporary84!;
+            })(),
+          )._dart_d3f54e1615a1e8f2_nextSibling = null;
+        }
+        twoDimensionalListClear(this.sourceCurrentVicinities);
+      } finally {
+        this.preparedPaint = undefined;
       }
-      default:
-        throw new TypeError('Invalid value outside exhaustive Dart switch');
-    }
-    for (const _dartTemporary83 of this.sourceCurrentVicinities) {
-      const vicinity: ChildVicinity = _dartTemporary83;
-      {
-        previousChild =
-          this._dart_d3f54e1615a1e8f2_completeChildParentData(vicinity, {
-            previousChild: previousChild,
-          }) ?? previousChild;
-      }
-    }
-    this.sourceLastChild = previousChild;
-    if (this.sourceLastChild !== null) {
-      this.parentDataOf(
-        (() => {
-          const _dartTemporary84 = this.sourceLastChild;
-          if (_dartTemporary84 === null)
-            throw new TypeError('Null check operator used on a null value');
-          return _dartTemporary84!;
-        })(),
-      )._dart_d3f54e1615a1e8f2_nextSibling = null;
-    }
-    twoDimensionalListClear(this.sourceCurrentVicinities);
+    });
   }
   _dart_d3f54e1615a1e8f2_completeChildParentData(
     vicinity: ChildVicinity,
@@ -1766,43 +1838,45 @@ export abstract class SourceRenderTwoDimensionalViewport
     }: {
       readonly previousChild?: RenderBox | null;
     } = {},
-  ): RenderBox | null {
-    if (FoundationBuildMode.debug)
-      invariant(
-        !vicinity.equals(ChildVicinity.invalid),
-        'source-two-dimensional-viewport',
-        'Pinned two-dimensional viewport assertion failed',
-      );
-    if (this.sourceChildren.containsKey(vicinity)) {
-      const child: RenderBox = (() => {
-        const _dartTemporary85 = dartMapRead(this.sourceChildren, vicinity);
-        if (_dartTemporary85 === null)
-          throw new TypeError('Null check operator used on a null value');
-        return _dartTemporary85!;
-      })();
+  ): LayoutResult<RenderBox | null> {
+    return layoutSteps(this, function* () {
       if (FoundationBuildMode.debug)
         invariant(
-          this.parentDataOf(child).vicinity.equals(vicinity),
+          !vicinity.equals(ChildVicinity.invalid),
           'source-two-dimensional-viewport',
           'Pinned two-dimensional viewport assertion failed',
         );
-      this.updateChildPaintData(child);
-      if (previousChild === null) {
+      if (this.sourceChildren.containsKey(vicinity)) {
+        const child: RenderBox = (() => {
+          const _dartTemporary85 = dartMapRead(this.sourceChildren, vicinity);
+          if (_dartTemporary85 === null)
+            throw new TypeError('Null check operator used on a null value');
+          return _dartTemporary85!;
+        })();
         if (FoundationBuildMode.debug)
           invariant(
-            this.sourceFirstChild === null,
+            this.parentDataOf(child).vicinity.equals(vicinity),
             'source-two-dimensional-viewport',
             'Pinned two-dimensional viewport assertion failed',
           );
-        this.sourceFirstChild = child;
-      } else {
-        this.parentDataOf(previousChild as RenderBox)._dart_d3f54e1615a1e8f2_nextSibling = child;
-        this.parentDataOf(child)._dart_d3f54e1615a1e8f2_previousSibling =
-          previousChild as RenderBox;
+        yield* readLayout(this.updateChildPaintData(child));
+        if (previousChild === null) {
+          if (FoundationBuildMode.debug)
+            invariant(
+              this.sourceFirstChild === null,
+              'source-two-dimensional-viewport',
+              'Pinned two-dimensional viewport assertion failed',
+            );
+          this.sourceFirstChild = child;
+        } else {
+          this.parentDataOf(previousChild as RenderBox)._dart_d3f54e1615a1e8f2_nextSibling = child;
+          this.parentDataOf(child)._dart_d3f54e1615a1e8f2_previousSibling =
+            previousChild as RenderBox;
+        }
+        return child;
       }
-      return child;
-    }
-    return null;
+      return null;
+    });
   }
   _dart_d3f54e1615a1e8f2_debugCheckContentDimensions(): boolean {
     const hint: string =
@@ -1898,188 +1972,98 @@ export abstract class SourceRenderTwoDimensionalViewport
     twoDimensionalListAdd(this.sourceCurrentVicinities, vicinity);
     return child;
   }
-  updateChildPaintData(child: RenderBox): void {
-    const childParentData: SourceTwoDimensionalViewportParentData = this.parentDataOf(child);
-    if (FoundationBuildMode.debug)
-      invariant(
-        childParentData.layoutOffset !== null,
-        'source-two-dimensional-viewport',
-        `The child with ChildVicinity(xIndex: ${integerString(checkedInteger(childParentData.vicinity.xIndex))}, yIndex: ${integerString(checkedInteger(childParentData.vicinity.yIndex))}) was not provided a layoutOffset. This should be set during layoutChildSequence, representing the position of the child.`,
-      );
-    if (FoundationBuildMode.debug)
-      invariant(
-        child.hasSize,
-        'source-two-dimensional-viewport',
-        'Pinned two-dimensional viewport assertion failed',
-      );
-    childParentData._dart_d3f54e1615a1e8f2_paintExtent = this.computeChildPaintExtent(
-      (() => {
-        const _dartTemporary92 = childParentData.layoutOffset;
-        if (_dartTemporary92 === null)
-          throw new TypeError('Null check operator used on a null value');
-        return _dartTemporary92!;
-      })(),
-      wheelBoxSize(child),
-    );
-    childParentData.paintOffset = this.computeAbsolutePaintOffsetFor(child, {
-      layoutOffset: (() => {
-        const _dartTemporary93 = childParentData.layoutOffset;
-        if (_dartTemporary93 === null)
-          throw new TypeError('Null check operator used on a null value');
-        return _dartTemporary93!;
-      })(),
+
+  private preparedPaint: Map<RenderBox, TilePainting> | undefined;
+  private paintTiles(children: ViewportTile[]) {
+    const horizontal = this.horizontalAxisDirection,
+      vertical = this.verticalAxisDirection;
+    if (
+      !(
+        [AxisDirection.left, AxisDirection.right].includes(horizontal) &&
+        [AxisDirection.up, AxisDirection.down].includes(vertical)
+      )
+    )
+      throw new Error('Invalid two-dimensional viewport axes');
+    return this.requiredLayoutSession.viewportTiles({
+      viewport: this.viewportDimension,
+      reverse_x: horizontal === AxisDirection.left,
+      reverse_y: vertical === AxisDirection.up,
+      children,
     });
-    this._dart_d3f54e1615a1e8f2_hasVisualOverflow =
-      this._dart_d3f54e1615a1e8f2_hasVisualOverflow ||
-      !(() => {
-        const _dartTemporary94 = childParentData.layoutOffset;
-        const _dartTemporary95 = childParentData._dart_d3f54e1615a1e8f2_paintExtent;
-        return _dartTemporary94 === null || _dartTemporary95 === null
-          ? (_dartTemporary94 as unknown) === _dartTemporary95
-          : _dartTemporary94.equals(_dartTemporary95);
-      })() ||
-      !childParentData.isVisible;
   }
-  computeChildPaintExtent(layoutOffset: Offset, childSize: Size): Size {
-    if (childSize.equals(Size.zero) || childSize.height === 0 || childSize.width === 0) {
-      return Size.zero;
+  private preparePaintData(): LayoutResult<Map<RenderBox, TilePainting> | undefined> {
+    const base = SourceRenderTwoDimensionalViewport.prototype;
+    if (
+      this.updateChildPaintData !== base.updateChildPaintData ||
+      this.computeChildPaintExtent !== base.computeChildPaintExtent ||
+      this.computeAbsolutePaintOffsetFor !== base.computeAbsolutePaintOffsetFor ||
+      this.parentDataOf !== base.parentDataOf ||
+      this._dart_d3f54e1615a1e8f2_completeChildParentData !==
+        base._dart_d3f54e1615a1e8f2_completeChildParentData
+    )
+      return;
+    const children: RenderBox[] = [],
+      tiles: ViewportTile[] = [];
+    for (const vicinity of this.sourceCurrentVicinities) {
+      const child = this.sourceChildren.get(vicinity);
+      if (!child) continue;
+      const data = this.parentDataOf(child);
+      if (Object.getPrototypeOf(data) !== SourceTwoDimensionalViewportParentData.prototype) return;
+      const offset = data.layoutOffset;
+      if (!offset || !child.hasSize) return;
+      children.push(child);
+      tiles.push({ offset, size: wheelBoxSize(child) });
     }
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    let width: number;
-    if (layoutOffset.dx < 0) {
-      if (layoutOffset.dx + childSize.width <= 0) {
-        return Size.zero;
-      }
-      width = layoutOffset.dx + childSize.width;
-    } else if (layoutOffset.dx >= this.viewportDimension.width) {
-      return Size.zero;
-    } else {
-      if (FoundationBuildMode.debug)
-        invariant(
-          layoutOffset.dx >= 0 && layoutOffset.dx < this.viewportDimension.width,
-          'source-two-dimensional-viewport',
-          'Pinned two-dimensional viewport assertion failed',
+    if (!tiles.length) return;
+    return afterLayout(
+      this.paintTiles(tiles),
+      (values) => new Map(children.map((c, i) => [c, values[i]!])),
+    );
+  }
+  updateChildPaintData(child: RenderBox): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const data = this.parentDataOf(child);
+      const position = data.layoutOffset;
+      invariant(
+        position && child.hasSize,
+        'source-two-dimensional-viewport',
+        'Every child requires a layout offset and a completed size',
+      );
+      const prepared = this.preparedPaint?.get(child);
+      if (prepared) {
+        data._dart_d3f54e1615a1e8f2_paintExtent = new Size(
+          prepared.extent.width,
+          prepared.extent.height,
         );
-      if (layoutOffset.dx + childSize.width > this.viewportDimension.width) {
-        width = this.viewportDimension.width - layoutOffset.dx;
+        data.paintOffset = new Offset(prepared.offset.x, prepared.offset.y);
       } else {
-        if (FoundationBuildMode.debug)
-          invariant(
-            layoutOffset.dx + childSize.width <= this.viewportDimension.width,
-            'source-two-dimensional-viewport',
-            'Pinned two-dimensional viewport assertion failed',
-          );
-        width = childSize.width;
-      }
-    }
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    let height: number;
-    if (layoutOffset.dy < 0) {
-      if (layoutOffset.dy + childSize.height <= 0) {
-        return Size.zero;
-      }
-      height = layoutOffset.dy + childSize.height;
-    } else if (layoutOffset.dy >= this.viewportDimension.height) {
-      return Size.zero;
-    } else {
-      if (FoundationBuildMode.debug)
-        invariant(
-          layoutOffset.dy >= 0 && layoutOffset.dy < this.viewportDimension.height,
-          'source-two-dimensional-viewport',
-          'Pinned two-dimensional viewport assertion failed',
+        data._dart_d3f54e1615a1e8f2_paintExtent = yield* readLayout(
+          this.computeChildPaintExtent(position, wheelBoxSize(child)),
         );
-      if (layoutOffset.dy + childSize.height > this.viewportDimension.height) {
-        height = this.viewportDimension.height - layoutOffset.dy;
-      } else {
-        if (FoundationBuildMode.debug)
-          invariant(
-            layoutOffset.dy + childSize.height <= this.viewportDimension.height,
-            'source-two-dimensional-viewport',
-            'Pinned two-dimensional viewport assertion failed',
-          );
-        height = childSize.height;
+        data.paintOffset = yield* readLayout(
+          this.computeAbsolutePaintOffsetFor(child, { layoutOffset: data.layoutOffset! }),
+        );
       }
-    }
-    return new Size(width, height);
+      this._dart_d3f54e1615a1e8f2_hasVisualOverflow ||=
+        !data.layoutOffset!.equals(data._dart_d3f54e1615a1e8f2_paintExtent) || !data.isVisible;
+    });
+  }
+  computeChildPaintExtent(layoutOffset: Offset, childSize: Size): LayoutResult<Size> {
+    return afterLayout(
+      this.paintTiles([{ offset: layoutOffset, size: childSize }]),
+      (values) => new Size(values[0]!.extent.width, values[0]!.extent.height),
+    );
   }
   computeAbsolutePaintOffsetFor(
     child: RenderBox,
-    {
-      layoutOffset,
-    }: {
-      readonly layoutOffset: Offset;
-    },
-  ): Offset {
-    if (FoundationBuildMode.debug)
-      invariant(
-        this.hasSize,
-        'source-two-dimensional-viewport',
-        'Pinned two-dimensional viewport assertion failed',
-      );
-    if (FoundationBuildMode.debug)
-      invariant(
-        child.hasSize,
-        'source-two-dimensional-viewport',
-        'Pinned two-dimensional viewport assertion failed',
-      );
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const xOffset: number = (() => {
-      const _dartTemporary96 = this.horizontalAxisDirection;
-      switch (_dartTemporary96) {
-        case AxisDirection.right:
-          return layoutOffset.dx;
-        case AxisDirection.left:
-          return this.viewportDimension.width - (layoutOffset.dx + wheelBoxSize(child).width);
-        case AxisDirection.up:
-          return (() => {
-            const _dartTemporary97 = new Exception('This should not happen');
-            throw _dartTemporary97;
-          })();
-        case AxisDirection.down:
-          return (() => {
-            const _dartTemporary98 = new Exception('This should not happen');
-            throw _dartTemporary98;
-          })();
-        default:
-          throw new TypeError('Non-exhaustive Dart switch expression');
-      }
-    })();
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const yOffset: number = (() => {
-      const _dartTemporary99 = this.verticalAxisDirection;
-      switch (_dartTemporary99) {
-        case AxisDirection.up:
-          return this.viewportDimension.height - (layoutOffset.dy + wheelBoxSize(child).height);
-        case AxisDirection.down:
-          return layoutOffset.dy;
-        case AxisDirection.right:
-          return (() => {
-            const _dartTemporary100 = new Exception('This should not happen');
-            throw _dartTemporary100;
-          })();
-        case AxisDirection.left:
-          return (() => {
-            const _dartTemporary101 = new Exception('This should not happen');
-            throw _dartTemporary101;
-          })();
-        default:
-          throw new TypeError('Non-exhaustive Dart switch expression');
-      }
-    })();
-    return new Offset(xOffset, yOffset);
+    { layoutOffset }: { readonly layoutOffset: Offset },
+  ): LayoutResult<Offset> {
+    return afterLayout(
+      this.paintTiles([{ offset: layoutOffset, size: wheelBoxSize(child) }]),
+      (values) => new Offset(values[0]!.offset.x, values[0]!.offset.y),
+    );
   }
+
   override sourcePaint(context: PaintingContext, offset: Offset): void {
     if (this.sourceChildren.isEmpty) {
       return;

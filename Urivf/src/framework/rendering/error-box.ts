@@ -2,7 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter rendering/error.dart at the recorded pin.
 import { RenderBox } from './object.ts';
-import type { BoxConstraints } from './constraints.ts';
+import { type BoxConstraints, taffyBounds } from './constraints.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import type { Offset } from '../../ui/geometry.ts';
 import { EdgeInsets } from '../painting/edge-insets.ts';
@@ -68,7 +68,10 @@ export class RenderErrorBox extends RenderBox {
     return 100000;
   }
   protected override computeDryLayout(c: BoxConstraints) {
-    return c.constrain({ width: 100000, height: 100000 });
+    return this.requiredLayoutSession.measuredSize({
+      bounds: taffyBounds(c),
+      natural: { width: 100000, height: 100000 },
+    });
   }
   protected override hitTestSelf(_position: Offset): boolean {
     return true;

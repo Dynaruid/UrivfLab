@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Urivf View-scoped overlap transport; transient replacement writers are checked at layout.
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { ChangeNotifier } from '../../foundation/notifier.ts';
 import { invariant } from '../../foundation/errors.ts';
-import { RenderSliver, SliverGeometry } from './sliver.ts';
+import { RenderSliver, SliverGeometry, sliverGeometry, sliverMetrics } from './sliver.ts';
 import type { SliverConstraints } from './sliver.ts';
 import { RenderProxySliver } from './proxy-sliver.ts';
 import type { PipelineOwner } from './object.ts';
@@ -168,32 +169,41 @@ export class RenderSliverOverlapAbsorber extends RenderProxySliver {
       }
     }
   }
-  protected override performLayout(constraints: SliverConstraints): void {
-    this.claim();
-    const child = this.child;
-    if (!child) {
-      this.geometry = SliverGeometry.zero;
-      this.current._write(this, 0, 0);
-      return;
-    }
-    child.layout(constraints, { parentUsesSize: true });
-    const geometry = child.geometry!;
-    if (geometry.scrollOffsetCorrection !== null) {
-      this.geometry = geometry;
-      return;
-    }
-    const overlap = geometry.maxScrollObstructionExtent;
-    invariant(
-      overlap <= geometry.scrollExtent,
-      'invalid-overlap-obstruction',
-      'Overlap obstruction exceeds its producer scroll extent',
-    );
-    this.geometry = geometry.copyWith({
-      scrollExtent: geometry.scrollExtent - overlap,
-      layoutExtent: Math.max(0, geometry.paintExtent - overlap),
-      maxScrollObstructionExtent: 0,
+  protected override performLayout(constraints: SliverConstraints): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      this.claim();
+      const child = this.child;
+      if (!child) {
+        this.geometry = SliverGeometry.zero;
+        this.current._write(this, 0, 0);
+        return;
+      }
+      yield* readLayout(child.layout(constraints, { parentUsesSize: true }));
+      const geometry = child.geometry!;
+      if (geometry.scrollOffsetCorrection !== null) {
+        this.geometry = geometry;
+        return;
+      }
+      const overlap = geometry.maxScrollObstructionExtent;
+      invariant(
+        overlap <= geometry.scrollExtent,
+        'invalid-overlap-obstruction',
+        'Overlap obstruction exceeds its producer scroll extent',
+      );
+      const space = yield* readLayout(
+        this.requiredLayoutSession.absorbOverlap({
+          scroll: geometry.scrollExtent,
+          paint: geometry.paintExtent,
+          obstruction: overlap,
+        }),
+      );
+      this.geometry = geometry.copyWith({
+        scrollExtent: space.scroll,
+        layoutExtent: space.layout,
+        maxScrollObstructionExtent: 0,
+      });
+      this.current._write(this, overlap, overlap);
     });
-    this.current._write(this, overlap, overlap);
   }
   override dispose(): void {
     try {
@@ -283,22 +293,34 @@ export class RenderSliverOverlapInjector extends RenderSliver {
       super.detach();
     }
   }
-  protected override performLayout(constraints: SliverConstraints): void {
-    const layout = this.current.layoutExtent,
-      scroll = this.current.scrollExtent;
-    invariant(
-      layout !== null && scroll !== null,
-      'unlaid-overlap-producer',
-      'Layout the owning overlap producer before its injector',
-    );
-    const painted = this.calculatePaintOffset(constraints, { from: 0, to: layout });
-    this.geometry = new SliverGeometry({
-      scrollExtent: scroll,
-      paintExtent: painted,
-      maxPaintExtent: layout,
-      maxScrollObstructionExtent: layout,
-      cacheExtent: this.calculateCacheOffset(constraints, { from: 0, to: layout }),
-      hasVisualOverflow: constraints.scrollOffset > 0 || painted < layout,
+  protected override performLayout(constraints: SliverConstraints): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const layout = this.current.layoutExtent,
+        scroll = this.current.scrollExtent;
+      invariant(
+        layout !== null && scroll !== null,
+        'unlaid-overlap-producer',
+        'Layout the owning overlap producer before its injector',
+      );
+      const g = yield* readLayout(
+        this.requiredLayoutSession.injectOverlap({
+          view: sliverMetrics(constraints),
+          layout,
+          scroll,
+        }),
+      );
+      if (this.calculatePaintOffset !== RenderSliver.prototype.calculatePaintOffset) {
+        g.paint = yield* readLayout(
+          this.calculatePaintOffset(constraints, { from: 0, to: layout }),
+        );
+        g.layout = g.hit = g.paint;
+        g.overflow = constraints.scrollOffset > 0 || g.paint < layout;
+      }
+      if (this.calculateCacheOffset !== RenderSliver.prototype.calculateCacheOffset)
+        g.cache = yield* readLayout(
+          this.calculateCacheOffset(constraints, { from: 0, to: layout }),
+        );
+      this.geometry = sliverGeometry(g);
     });
   }
 }

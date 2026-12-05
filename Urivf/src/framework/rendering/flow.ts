@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed Flutter rendering/flow.dart at the exact pin in upstream metadata.
+import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import type { Listenable } from '../../foundation/notifier.ts';
 import {
@@ -12,7 +13,7 @@ import {
 } from '../../ui/geometry.ts';
 import type { Size, Offset, TransformMatrix } from '../../ui/geometry.ts';
 import { Paint } from '../../ui/paint.ts';
-import { BoxConstraints } from './constraints.ts';
+import { BoxConstraints, taffyBounds } from './constraints.ts';
 import { RenderBox, ContainerBoxParentData } from './object.ts';
 import type { RenderObject, PipelineOwner, HitTestEntry } from './object.ts';
 import type { PaintingContext } from '../painting/context.ts';
@@ -52,10 +53,13 @@ export abstract class FlowDelegate {
       'repaint must implement Listenable',
     );
   }
-  getSize(constraints: BoxConstraints): Size {
+  getSize(constraints: BoxConstraints): LayoutResult<Size> {
     return constraints.biggest;
   }
-  getConstraintsForChild(_index: number, constraints: BoxConstraints): BoxConstraints {
+  getConstraintsForChild(
+    _index: number,
+    constraints: BoxConstraints,
+  ): LayoutResult<BoxConstraints> {
     return constraints;
   }
   abstract paintChildren(context: FlowPaintingContext): void;
@@ -110,15 +114,20 @@ function clip(value: FlowClipBehavior): FlowClipBehavior {
   );
   return value;
 }
-function measuredSize(delegate: FlowDelegate, constraints: BoxConstraints): Size {
-  const size = delegate.getSize(constraints);
-  invariant(
-    size &&
-      [size.width, size.height].every((n) => typeof n === 'number' && !Number.isNaN(n) && n >= 0),
-    'invalid-flow-size',
-    'Flow size must be nonnegative without NaN',
-  );
-  return constraints.constrain(size);
+function measuredSize(
+  delegate: FlowDelegate,
+  constraints: BoxConstraints,
+  session: import('../../hosting/taffy.ts').TaffySession,
+): LayoutResult<Size> {
+  return afterLayout(delegate.getSize(constraints), (size) => {
+    invariant(
+      size &&
+        [size.width, size.height].every((n) => typeof n === 'number' && !Number.isNaN(n) && n >= 0),
+      'invalid-flow-size',
+      'Flow size must be nonnegative without NaN',
+    );
+    return session.measuredSize({ bounds: taffyBounds(constraints), natural: size });
+  });
 }
 
 export interface RenderFlowOptions {
@@ -291,49 +300,53 @@ export class RenderFlow extends RenderBox implements FlowPaintingContext {
     }
     failures(errors, 'Flow teardown failed');
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return measuredSize(this.current, constraints);
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return measuredSize(this.current, constraints, this.requiredLayoutSession);
   }
-  private intrinsicDimension(dimension: 'width' | 'height', input: number): number {
+  private intrinsicDimension(dimension: 'width' | 'height', input: number): LayoutResult<number> {
     const size = measuredSize(
-        this.current,
-        dimension === 'width'
-          ? BoxConstraints.tightForFinite(Infinity, input)
-          : BoxConstraints.tightForFinite(input, Infinity),
-      ),
-      value = size[dimension];
-    return Number.isFinite(value) ? value : 0;
+      this.current,
+      dimension === 'width'
+        ? BoxConstraints.tightForFinite(Infinity, input)
+        : BoxConstraints.tightForFinite(input, Infinity),
+      this.requiredLayoutSession,
+    );
+    return afterLayout(size, (result) =>
+      Number.isFinite(result[dimension]) ? result[dimension] : 0,
+    );
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
     return this.intrinsicDimension('width', height);
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
     return this.intrinsicDimension('width', height);
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
     return this.intrinsicDimension('height', width);
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
     return this.intrinsicDimension('height', width);
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const size = this.getDryLayout(constraints);
-    this.size = size;
-    const children = [...this.children];
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i]!,
-        inner = this.current.getConstraintsForChild(i, constraints);
-      invariant(
-        inner instanceof BoxConstraints,
-        'invalid-flow-constraints',
-        'Flow child constraints must be BoxConstraints',
-      );
-      inner.debugAssertIsValid({ isAppliedConstraint: true });
-      child.layout(inner, { parentUsesSize: true });
-      child.layoutOffset = { x: 0, y: 0 };
-    }
-    this.randomAccess = Object.freeze(children);
-    return size;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(this.getDryLayout(constraints));
+      this.size = size;
+      const children = [...this.children];
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i]!,
+          inner = yield* readLayout(this.current.getConstraintsForChild(i, constraints));
+        invariant(
+          inner instanceof BoxConstraints,
+          'invalid-flow-constraints',
+          'Flow child constraints must be BoxConstraints',
+        );
+        inner.debugAssertIsValid({ isAppliedConstraint: true });
+        yield* readLayout(child.layout(inner, { parentUsesSize: true }));
+        child.layoutOffset = { x: 0, y: 0 };
+      }
+      this.randomAccess = Object.freeze(children);
+      return size;
+    });
   }
   getChildSize(index: number): Size | null {
     invariant(
@@ -486,6 +499,7 @@ export class RenderFlow extends RenderBox implements FlowPaintingContext {
     result: HitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
+    if (!this.hasSize && this.owner?.taffy?.target === 'native') return false;
     invariant(this.hasSize, 'missing-hit-test-size', 'Flow hit testing requires layout');
     if (!contains(this.paintBounds, position) || this.needsLayout) return false;
     let hit = this.hitTestChildren(position, result, toLocal);

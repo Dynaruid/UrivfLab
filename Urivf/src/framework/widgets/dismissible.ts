@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Urivf keyed swipe/confirmation/animation ownership on the shared gesture/ticker pipeline.
+import { layoutSteps, readLayout, type LayoutResult } from '../rendering/layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { Key } from '../../foundation/key.ts';
 import { FlutterError } from '../../foundation/flutter-error.ts';
@@ -17,7 +18,7 @@ import { Listener } from './listener.ts';
 import { FractionalTranslation } from './fractional-translation.ts';
 import { KeyedSubtree } from './basic.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
-import type { BoxConstraints } from '../rendering/constraints.ts';
+import { type BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
 import type { HitTestBehavior } from '../rendering/pointer-listener.ts';
 import type { Size } from '../../ui/geometry.ts';
 import { ClipRect } from './clip.ts';
@@ -480,36 +481,67 @@ class _RenderDismissibleResize extends RenderProxyBox {
     this.collapseFactor = factor;
     this.markNeedsLayout();
   }
-  private scaled(size: Size): Size {
-    return {
-      width: size.width * (this.verticalDismiss ? this.collapseFactor : 1),
-      height: size.height * (this.verticalDismiss ? 1 : this.collapseFactor),
-    };
+  private scaled(bounds: BoxConstraints, child: Size): LayoutResult<Size> {
+    return this.requiredLayoutSession.widgetBox({
+      bounds: taffyBounds(bounds),
+      child,
+      scale: {
+        width: this.verticalDismiss ? this.collapseFactor : 1,
+        height: this.verticalDismiss ? 1 : this.collapseFactor,
+      },
+      expand: false,
+    });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    return constraints.constrain(this.scaled(super.performLayout(constraints)));
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      return this.scaled(constraints, yield* readLayout(parentPerformLayout(constraints)));
+    });
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return constraints.constrain(this.scaled(super.computeDryLayout(constraints)));
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentComputeDryLayout = super.computeDryLayout.bind(this);
+    return layoutSteps(this, function* () {
+      return this.scaled(constraints, yield* readLayout(parentComputeDryLayout(constraints)));
+    });
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return (
-      super.computeMinIntrinsicWidth(height) * (this.verticalDismiss ? this.collapseFactor : 1)
-    );
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    const parentComputeMinIntrinsicWidth = super.computeMinIntrinsicWidth.bind(this);
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.scaleExtent({
+        value: yield* readLayout(parentComputeMinIntrinsicWidth(height)),
+        scale: this.verticalDismiss ? this.collapseFactor : 1,
+        divide: false,
+      });
+    });
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return (
-      super.computeMaxIntrinsicWidth(height) * (this.verticalDismiss ? this.collapseFactor : 1)
-    );
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    const parentComputeMaxIntrinsicWidth = super.computeMaxIntrinsicWidth.bind(this);
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.scaleExtent({
+        value: yield* readLayout(parentComputeMaxIntrinsicWidth(height)),
+        scale: this.verticalDismiss ? this.collapseFactor : 1,
+        divide: false,
+      });
+    });
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return (
-      super.computeMinIntrinsicHeight(width) * (this.verticalDismiss ? 1 : this.collapseFactor)
-    );
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    const parentComputeMinIntrinsicHeight = super.computeMinIntrinsicHeight.bind(this);
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.scaleExtent({
+        value: yield* readLayout(parentComputeMinIntrinsicHeight(width)),
+        scale: this.verticalDismiss ? 1 : this.collapseFactor,
+        divide: false,
+      });
+    });
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return (
-      super.computeMaxIntrinsicHeight(width) * (this.verticalDismiss ? 1 : this.collapseFactor)
-    );
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    const parentComputeMaxIntrinsicHeight = super.computeMaxIntrinsicHeight.bind(this);
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.scaleExtent({
+        value: yield* readLayout(parentComputeMaxIntrinsicHeight(width)),
+        scale: this.verticalDismiss ? 1 : this.collapseFactor,
+        divide: false,
+      });
+    });
   }
 }

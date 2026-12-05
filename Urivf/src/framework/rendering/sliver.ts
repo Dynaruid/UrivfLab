@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
-import { Constraints, BoxConstraints } from './constraints.ts';
+import { execution, PublishedLayoutValue } from './layout-context.ts';
+import {
+  approvedScrollRecord,
+  scrollPlanConstraints,
+  innerScrollConstraints,
+} from './taffy-scroll.ts';
+import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
+import { Constraints, BoxConstraints, compareLayoutRecord } from './constraints.ts';
 import type { ConstraintValidation } from './constraints.ts';
 import {
   Axis,
@@ -219,13 +226,29 @@ export class SliverHitTestEntry extends HitTestEntry<RenderSliver> {
   }
 }
 export class SliverLogicalParentData extends ParentData {
-  layoutOffset: number | null = null;
+  private readonly publishedLayoutOffset = new PublishedLayoutValue<number | null>(null);
+  /** @internal Read stored geometry for an optional paint projection without invoking a subclass hook. */
+  _storedLayoutOffset(): number | null {
+    return this.publishedLayoutOffset.value;
+  }
+  get layoutOffset(): number | null {
+    return this.publishedLayoutOffset.value;
+  }
+  set layoutOffset(value: number | null) {
+    this.publishedLayoutOffset.value = value;
+  }
   override toString(): string {
     return 'layoutOffset=' + (this.layoutOffset === null ? 'None' : fixed(this.layoutOffset));
   }
 }
 export class SliverPhysicalParentData extends ParentData {
-  paintOffset: Offset = Offset.zero;
+  private readonly publishedPaintOffset = new PublishedLayoutValue<Offset>(Offset.zero);
+  get paintOffset(): Offset {
+    return this.publishedPaintOffset.value;
+  }
+  set paintOffset(value: Offset) {
+    this.publishedPaintOffset.value = value;
+  }
   crossAxisFlex: number | null = null;
   applyPaintTransform(transform: Matrix4): void {
     transform.translateByDouble(this.paintOffset.dx, this.paintOffset.dy, 0, 1);
@@ -278,7 +301,9 @@ export abstract class RenderSliver extends RenderObject {
         'undeclared-sliver-geometry-dependency',
         'A parent reading child geometry must pass parentUsesSize true',
       );
-    return this.sliverGeometry;
+    return execution.draft
+      ? execution.draft.read(this, 'geometry', this.sliverGeometry)
+      : this.sliverGeometry;
   }
   set geometry(value: SliverGeometry | null) {
     if (!this.debugDoingThisLayout)
@@ -287,19 +312,31 @@ export abstract class RenderSliver extends RenderObject {
         'invalid-sliver-geometry-update',
         'Geometry must be set by its owner during layout',
       );
-    this.sliverGeometry = value;
+    if (execution.draft)
+      execution.draft.write(this, 'geometry', value, (geometry) => {
+        this.sliverGeometry = geometry;
+      });
+    else this.sliverGeometry = value;
   }
-  override layout(constraints: SliverConstraints, options: LayoutOptions = {}): void {
-    if (!(constraints instanceof SliverConstraints))
-      invariant(false, 'invalid-sliver-constraints', 'RenderSliver requires SliverConstraints');
-    this.runLayout(constraints, options);
+  override layout(constraints: SliverConstraints, options: LayoutOptions = {}): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      if (!(constraints instanceof SliverConstraints))
+        invariant(false, 'invalid-sliver-constraints', 'RenderSliver requires SliverConstraints');
+      yield* readLayout(this.runLayout(constraints, options));
+    });
   }
-  protected override performLayoutInScope(constraints: SliverConstraints): void {
-    if (this.sizedByParent) this.performResize();
-    this.performLayout(constraints);
-    if (!(this.sliverGeometry !== null))
-      invariant(false, 'missing-sliver-geometry', 'Sliver layout must set geometry');
-    if (FoundationBuildMode.debug) this.debugAssertDoesMeetConstraints();
+  protected override performLayoutInScope(constraints: SliverConstraints): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      if (this.sizedByParent) yield* readLayout(this.performResize());
+      yield* readLayout(this.performLayout(constraints));
+      if (
+        (execution.draft
+          ? execution.draft.read(this, 'geometry', this.sliverGeometry)
+          : this.sliverGeometry) === null
+      )
+        invariant(false, 'missing-sliver-geometry', 'Sliver layout must set geometry');
+      if (FoundationBuildMode.debug) this.debugAssertDoesMeetConstraints();
+    });
   }
   override get paintBounds(): Rect {
     const geometry = this.geometry;
@@ -351,35 +388,151 @@ export abstract class RenderSliver extends RenderObject {
   protected hitTestChildren(_result: SliverHitTestResult, _position: SliverHitPosition): boolean {
     return false;
   }
-  calculatePaintOffset(
-    constraints: SliverConstraints,
-    { from, to }: { readonly from: number; readonly to: number },
-  ): number {
-    if (FoundationBuildMode.debug) {
-      if (!(from <= to)) invariant(false, 'invalid-sliver-range', 'Range must be ordered');
+  private lastRange:
+    | undefined
+    | {
+        constraints: SliverConstraints;
+        from: number;
+        to: number;
+        result: LayoutResult<{ paint: number; cache: number }>;
+      };
+  private clippedRange(c: SliverConstraints, from: number, to: number) {
+    const last = this.lastRange;
+    if (
+      last &&
+      last.constraints === c &&
+      last.from === from &&
+      last.to === to &&
+      c.constructor === SliverConstraints
+    )
+      return last.result;
+    const result = this.requiredLayoutSession.sliverRange({
+      scroll: c.scrollOffset,
+      paint_extent: c.remainingPaintExtent,
+      cache_origin: c.cacheOrigin,
+      cache_extent: c.remainingCacheExtent,
+      from,
+      to,
+    });
+    if (c.constructor === SliverConstraints) {
+      const entry = { constraints: c, from, to, result };
+      this.lastRange = entry;
+      if (result instanceof Promise)
+        void result.catch(() => {
+          if (this.lastRange === entry) this.lastRange = undefined;
+        });
     }
-    const a = constraints.scrollOffset,
-      b = a + constraints.remainingPaintExtent;
-    return clampDouble(
-      clampDouble(to, a, b) - clampDouble(from, a, b),
-      0,
-      constraints.remainingPaintExtent,
-    );
+    return result;
+  }
+  protected listPaintSpans(_c: SliverConstraints):
+    | {
+        children: import('../../hosting/taffy.generated.ts').ChildSpan[];
+        apply: (
+          positions: import('../../hosting/taffy.generated.ts').ProjectedSpan[],
+          paint: number,
+        ) => void;
+      }
+    | undefined {
+    return undefined;
+  }
+  protected listGeometry(
+    c: SliverConstraints,
+    from: () => number,
+    to: number,
+    extent: number,
+    policy: 'List' | 'BoxAdapter' | 'Grid' | 'Fixed' = 'List',
+    lastIndex = 0,
+    getPaintLast?: () => LayoutResult<number | null>,
+  ): LayoutResult<SliverGeometry> {
+    return layoutSteps(this, function* () {
+      const start = from();
+      let clipped = null;
+      if (
+        this.calculatePaintOffset !== RenderSliver.prototype.calculatePaintOffset ||
+        this.calculateCacheOffset !== RenderSliver.prototype.calculateCacheOffset
+      ) {
+        const paint = yield* readLayout(
+          this.calculatePaintOffset(c, {
+            from: policy === 'Grid' ? Math.min(c.scrollOffset, start) : start,
+            to,
+          }),
+        );
+        const cache = yield* readLayout(this.calculateCacheOffset(c, { from: from(), to }));
+        clipped = { paint, cache };
+      }
+      const paintLast = getPaintLast ? yield* readLayout(getPaintLast()) : null;
+      const spans = this.listPaintSpans(c);
+      const prepared = scrollPlanConstraints.get(c);
+      if (
+        prepared?.result.placement &&
+        prepared.session === this.requiredLayoutSession &&
+        policy === 'BoxAdapter' &&
+        !spans &&
+        !clipped &&
+        !getPaintLast &&
+        Object.is(start, 0) &&
+        Object.is(extent, prepared.result.placement.shape.scroll) &&
+        Object.is(to, extent)
+      ) {
+        const r = prepared.result.record;
+        if (
+          Object.is(c.scrollOffset, r.scroll) &&
+          Object.is(c.remainingPaintExtent, r.paint) &&
+          Object.is(c.cacheOrigin, r.origin) &&
+          Object.is(c.remainingCacheExtent, r.cache)
+        )
+          return sliverGeometry(prepared.result.placement.shape);
+      }
+      const list = {
+        children: spans?.children ?? [],
+        range: {
+          scroll: c.scrollOffset,
+          paint_extent: c.remainingPaintExtent,
+          cache_origin: c.cacheOrigin,
+          cache_extent: c.remainingCacheExtent,
+          from: start,
+          to,
+        },
+        extent,
+        clipped,
+        policy,
+        overlap: policy === 'Grid' ? c.overlap : 0,
+        last_index: lastIndex,
+        paint_last: paintLast,
+      };
+      const inner = innerScrollConstraints.get(c);
+      const fused =
+        inner && inner.outer.session === this.requiredLayoutSession
+          ? yield* readLayout(
+              inner.outer.session.paddedListFinish({
+                list,
+                view: inner.view,
+                insets: inner.insets,
+                leading: inner.start.padding.before,
+                axis: inner.outer.axis,
+                cursor: inner.outer.result.begin.cursor,
+              }),
+            )
+          : undefined;
+      if (inner && fused) inner.finish = fused;
+      const placed =
+        fused?.list ?? (yield* readLayout(this.requiredLayoutSession.listGeometry(list)));
+      spans?.apply(placed.positions, placed.shape.paint);
+      return sliverGeometry(placed.shape);
+    });
+  }
+
+  calculatePaintOffset(
+    c: SliverConstraints,
+    { from, to }: { readonly from: number; readonly to: number },
+  ): LayoutResult<number> {
+    return afterLayout(this.clippedRange(c, from, to), (range) => range.paint);
   }
   calculateCacheOffset(
-    constraints: SliverConstraints,
+    c: SliverConstraints,
     { from, to }: { readonly from: number; readonly to: number },
-  ): number {
-    if (FoundationBuildMode.debug) {
-      if (!(from <= to)) invariant(false, 'invalid-sliver-range', 'Range must be ordered');
-    }
-    const a = constraints.scrollOffset + constraints.cacheOrigin,
-      b = constraints.scrollOffset + constraints.remainingCacheExtent;
-    return clampDouble(
-      clampDouble(to, a, b) - clampDouble(from, a, b),
-      0,
-      constraints.remainingCacheExtent,
-    );
+  ): LayoutResult<number> {
+    return afterLayout(this.clippedRange(c, from, to), (range) => range.cache);
   }
   protected childMainAxisPosition(_child: RenderObject): number {
     if (FoundationBuildMode.debug)
@@ -402,6 +555,14 @@ export abstract class RenderSliver extends RenderObject {
     const reversed = axisDirectionIsReversed(constraints.axisDirection);
     return constraints.growthDirection === GrowthDirection.forward ? !reversed : reversed;
   }
+  protected reverseChildPosition(
+    _child: RenderBox,
+    paint: number,
+    extent: number,
+    main: number,
+  ): number {
+    return paint - extent - main;
+  }
   protected hitTestBoxChild(
     result: SliverHitTestResult,
     child: RenderBox,
@@ -417,10 +578,12 @@ export abstract class RenderSliver extends RenderObject {
       absolute =
         (this.constraints.axis === Axis.horizontal ? child.size.width : child.size.height) -
         absolute;
-      delta =
-        geometry.paintExtent -
-        (this.constraints.axis === Axis.horizontal ? child.size.width : child.size.height) -
-        delta;
+      delta = this.reverseChildPosition(
+        child,
+        geometry.paintExtent,
+        this.constraints.axis === Axis.horizontal ? child.size.width : child.size.height,
+        delta,
+      );
     }
     return this.constraints.axis === Axis.horizontal
       ? result._addBoxChild(child, new Offset(absolute, absoluteCross), new Offset(delta, cross))
@@ -430,10 +593,12 @@ export abstract class RenderSliver extends RenderObject {
     let delta = this.childMainAxisPosition(child);
     const cross = this.childCrossAxisPosition(child);
     if (!this._getRightWayUp(this.constraints))
-      delta =
-        this.geometry!.paintExtent -
-        (this.constraints.axis === Axis.horizontal ? child.size.width : child.size.height) -
-        delta;
+      delta = this.reverseChildPosition(
+        child,
+        this.geometry!.paintExtent,
+        this.constraints.axis === Axis.horizontal ? child.size.width : child.size.height,
+        delta,
+      );
     if (this.constraints.axis === Axis.horizontal) transform.translateByDouble(delta, cross, 0, 1);
     else transform.translateByDouble(cross, delta, 0, 1);
   }
@@ -540,35 +705,29 @@ export abstract class RenderSliverSingleBoxAdapter extends RenderSliver {
   }
 }
 export class RenderSliverToBoxAdapter extends RenderSliverSingleBoxAdapter {
-  protected override performLayout(_constraints: SliverConstraints): void {
-    const child = this.child;
-    if (!child) {
-      this.geometry = SliverGeometry.zero;
-      return;
-    }
-    const constraints = this.constraints;
-    child.layout(constraints.asBoxConstraints(), { parentUsesSize: true });
-    const childExtent = constraints.axis === Axis.horizontal ? child.size.width : child.size.height,
-      painted = this.calculatePaintOffset(constraints, { from: 0, to: childExtent }),
-      cache = this.calculateCacheOffset(constraints, { from: 0, to: childExtent });
-    if (FoundationBuildMode.debug) {
-      if (!(Number.isFinite(painted) && painted >= 0))
+  protected override performLayout(_constraints: SliverConstraints): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      if (!child) {
+        this.geometry = SliverGeometry.zero;
+        return;
+      }
+      const constraints = this.constraints;
+      yield* readLayout(child.layout(constraints.asBoxConstraints(), { parentUsesSize: true }));
+      const childExtent =
+        constraints.axis === Axis.horizontal ? child.size.width : child.size.height;
+      const geometry = yield* readLayout(
+        this.listGeometry(constraints, () => 0, childExtent, childExtent, 'BoxAdapter'),
+      );
+      if (FoundationBuildMode.debug)
         invariant(
-          false,
+          Number.isFinite(geometry.paintExtent) && geometry.paintExtent >= 0,
           'invalid-sliver-painted-extent',
           'Painted child extent must be finite and nonnegative',
         );
-    }
-    this.geometry = new SliverGeometry({
-      scrollExtent: childExtent,
-      paintExtent: painted,
-      cacheExtent: cache,
-      maxPaintExtent: childExtent,
-      hitTestExtent: painted,
-      hasVisualOverflow:
-        childExtent > constraints.remainingPaintExtent || constraints.scrollOffset > 0,
+      this.geometry = geometry;
+      this.setChildParentData(child, constraints, this.geometry);
     });
-    this.setChildParentData(child, constraints, this.geometry);
   }
 }
 export class GrowthDirection {
@@ -682,6 +841,55 @@ export class SliverConstraints extends Constraints implements SliverConstraintsO
       'remainingCacheExtent',
       'cacheOrigin',
     ]);
+  }
+  override _compareLayout(
+    other: Constraints | undefined,
+    session: import('../../hosting/taffy.ts').TaffySession,
+  ): LayoutResult<boolean> | undefined {
+    const standard = (c: Constraints): boolean =>
+      c.constructor === SliverConstraints &&
+      !Object.hasOwn(c, 'equals') &&
+      !Object.hasOwn(c, 'debugAssertIsValid') &&
+      !Object.hasOwn(c, 'isNormalized');
+    if (!standard(this) || (other && !standard(other))) return;
+    const record = (c: SliverConstraints) => ({
+      direction: c.axisDirection.index,
+      growth: c.growthDirection.index,
+      user: c.userScrollDirection.index,
+      cross_direction: c.crossAxisDirection.index,
+      scroll: c.scrollOffset,
+      preceding: c.precedingScrollExtent,
+      overlap: c.overlap,
+      paint: c.remainingPaintExtent,
+      cross: c.crossAxisExtent,
+      viewport: c.viewportMainAxisExtent,
+      cache: c.remainingCacheExtent,
+      origin: c.cacheOrigin,
+    });
+    const current = record(this),
+      previous = other ? record(other as SliverConstraints) : null;
+    const prepared = scrollPlanConstraints.get(this);
+    const inner = innerScrollConstraints.get(this);
+    if (
+      (prepared && approvedScrollRecord(prepared, current, session, FoundationBuildMode.debug)) ||
+      (inner &&
+        approvedScrollRecord(inner.outer, current, session, FoundationBuildMode.debug, inner.start))
+    )
+      return (
+        previous !== null &&
+        (Object.keys(current) as (keyof typeof current)[]).every(
+          (key) => current[key] === previous[key],
+        )
+      );
+    const key = (v: typeof current) =>
+      'S/' + Number(FoundationBuildMode.debug) + '/' + Object.values(v).join('/');
+    return compareLayoutRecord(
+      session,
+      key(current),
+      previous ? key(previous) : undefined,
+      () => session.compareSliver({ current, previous, debug: FoundationBuildMode.debug }),
+      () => this.debugAssertIsValid(),
+    );
   }
   copyWith(o: SliverConstraintsCopyOptions = {}): SliverConstraints {
     return new SliverConstraints({
@@ -981,3 +1189,49 @@ export class SliverGeometry extends Diagnosticable(class {}) {
 RenderObject._registerInputGeometryHooks(RenderSliver.prototype);
 RenderObject._registerInputGeometryHooks(RenderSliverSingleBoxAdapter.prototype);
 RenderObject._registerInputGeometryHooks(RenderSliverToBoxAdapter.prototype);
+
+/** Numeric fields shared by the host and WASM sliver layout policies. */
+export function sliverMetrics(
+  c: SliverConstraints,
+): import('../../hosting/taffy.generated.ts').SliverMetrics {
+  return {
+    scroll: c.scrollOffset,
+    paint: c.remainingPaintExtent,
+    cache: c.remainingCacheExtent,
+    cache_origin: c.cacheOrigin,
+    preceding: c.precedingScrollExtent,
+    overlap: c.overlap,
+    viewport: c.viewportMainAxisExtent,
+  };
+}
+export function sliverGeometry(
+  g: import('../../hosting/taffy.generated.ts').SliverShape,
+): SliverGeometry {
+  return new SliverGeometry({
+    scrollExtent: g.scroll,
+    paintExtent: g.paint,
+    paintOrigin: g.origin,
+    layoutExtent: g.layout,
+    maxPaintExtent: g.maximum,
+    maxScrollObstructionExtent: g.obstruction,
+    hitTestExtent: g.hit,
+    cacheExtent: g.cache,
+    hasVisualOverflow: g.overflow,
+  });
+}
+
+export function sliverShape(
+  g: SliverGeometry,
+): import('../../hosting/taffy.generated.ts').SliverShape {
+  return {
+    scroll: g.scrollExtent,
+    paint: g.paintExtent,
+    origin: g.paintOrigin,
+    layout: g.layoutExtent,
+    maximum: g.maxPaintExtent,
+    obstruction: g.maxScrollObstructionExtent,
+    hit: g.hitTestExtent,
+    cache: g.cacheExtent,
+    overflow: g.hasVisualOverflow,
+  };
+}

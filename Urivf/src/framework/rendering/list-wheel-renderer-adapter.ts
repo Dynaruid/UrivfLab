@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Core protocol bindings for the complete pinned renderer; source layout and projection stay generated.
+import { afterLayout, type LayoutResult } from './layout-result.ts';
 import { RenderBox, RenderObject, BoxParentData, ContainerParentDataMixin } from './object.ts';
 import type { HitTestEntry, ShowOnScreenOptions } from './object.ts';
 import { RenderAbstractViewport, RevealedOffset } from './viewport.ts';
@@ -71,7 +72,7 @@ export abstract class WheelRenderHost extends RenderAbstractViewport<RenderBox> 
   constructor() {
     super({ childType: RenderBox });
   }
-  abstract sourcePerformLayout(): void;
+  abstract sourcePerformLayout(): LayoutResult<void>;
   abstract sourcePaint(context: PaintingContext, offset: Offset): void;
   abstract sourceHitTestChildren(
     result: WheelBoxHitTestResult,
@@ -120,11 +121,10 @@ export abstract class WheelRenderHost extends RenderAbstractViewport<RenderBox> 
       callback(constraints);
     });
   }
-  protected override performLayout(_constraints: BoxConstraints): GeometrySize {
+  protected override performLayout(_constraints: BoxConstraints): LayoutResult<GeometrySize> {
     const work = layoutWork.get(this);
     if (work) this.invokeLayoutCallback(() => work());
-    this.sourcePerformLayout();
-    return this.size;
+    return afterLayout(this.sourcePerformLayout(), () => this.size);
   }
   override dispose(): void {
     layoutWork.delete(this);

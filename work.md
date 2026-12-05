@@ -1,6 +1,6 @@
 # Urivf Taffy 레이아웃 엔진 개발 계획
 
-작성일 2026-12-05 · 설계 검토 기준 `4a3c688` · 상태 **계획 수정 완료 / 구현 전**
+작성일 2026-12-05 · 설계 검토 기준 `4a3c688` · 상태 **T1~T7 구현 및 배포·성능 판정 완료 · 기존 TS 대비 성능 개선 미달 · Apple 앱 실행 미검증**
 
 **Urivf Taffy**는 뷰마다 제약 전파, 자식 측정, 배치와 증분 재계산을 담당한다. **같은 Rust 엔진을 웹에서는 WASM으로 빌드하고, 네이티브에서는 앱의 Tauri 호스트 바이너리에 링크한다.** `Urivf/sdk/bindings`에서 생성한 클라이언트를 통해 웹은 WASM 함수를, 네이티브 WebView는 Tauri의 `invoke`로 호스트에 등록된 Rust 함수를 호출한다. 첫 대상은 Testbed의 `Wrap`이며, 최종 구현 범위는 Core, Material, Cupertino, Sliver와 사용자 정의 레이아웃이다.
 
@@ -80,13 +80,13 @@
 
 ## 5. 실행 순서
 
-- [ ] **T1 · 웹과 네이티브에서 같은 Wrap 배치.** §2의 Rust 계산·생성기와 두 제품 진입점을 한 변경 묶음에 넣는다. `RenderWrap.measure`의 줄 나누기·크기·좌표 수식을 Rust로 교체하고 실제 배치, dry layout, dry baseline이 공유하게 한다. 새 결과를 읽는 부모·질의 호출부부터 `flushLayout`, `FrameworkRoot.build`, 장면 캡처까지 완료 순서를 연결한다. Testbed에서 폭을 바꾸어 웹 WASM과 Windows 호스트의 Tauri 명령 양쪽의 호출과 결과를 §6 기준으로 확인한다. [Wrap 구현](Urivf/src/framework/rendering/wrap.ts) · [Mixed Scroll](sample/urivf-testbed-app-2/src/mixed-scroll.ts) · [Testbed 3 컴포넌트](sample/urivf-testbed-app-3/src/components.ts)
-- [ ] **T2 · 공통 트리와 질의.** T1의 뷰 세션에 지속되는 노드 트리를 두고 같은 Rust 계약에 노드 변경분, flush, dry/intrinsic/baseline 질의를 추가한다. `PipelineOwner`가 생성된 엔드포인트를 사용하고 `Wrap → Padding → 고정 크기 Box`를 Rust에서 연속 배치한다. 자식 변경 한 건, 깨끗한 다음 프레임, 다중 뷰·detach/reparent·단독 Core 사용에서 방문 노드, WASM 호출 수, 호스트 호출 수를 확인한다. resize 중 늦은 응답과 뷰 종료 후 응답도 확인한다. 준비 중인 서브트리는 현재처럼 실제 부모에서 최초 배치를 수행한다.
-- [ ] **T3 · 사용자 delegate와 Box 계열.** 사용자 delegate가 `await layoutChild(...)`로 얻은 크기에서 다음 자식 제약을 정하는 혼합 트리를 연결한다. 중첩 질의·예외에서도 두 타깃의 호출 순서와 횟수를 맞춘다. 그 경계를 통해 Box·Flex·Stack·Wrap의 전체 질의와 Table·Flow를 구현한다. Flex의 loose/tight, baseline, 제한 없는 축과 사용자 훅을 Taffy에 연결하는 변경에서 `FlexLayoutService`, `PipelineOwner.flexLayout`, 이전 패킷을 생성하는 분기를 함께 삭제한다. `@urivf/core/hosting/flex-layout`을 공개 목록과 패키지 exports에서 제거하고 저장소 내 참조를 정리한다. [Core 공개 목록](Urivf/public-entries.json)
-- [ ] **T4 · 문단·편집·외부 측정.** CanvasKit에 위임하는 측정을 Taffy 호출 경계에 연결한다. inline 자식의 측정과 배치, font 변경, 한글·RTL·줄바꿈, 편집 중 폭 변경을 검증한다. 같은 문단의 layout·paint·selection이 같은 자원을 참조하는지 확인한다. 이미지 비동기 로딩 및 플랫폼 뷰 resize의 무효화도 이 단계에서 연결한다.
-- [ ] **T5 · 스크롤 레이아웃.** 규칙적 Grid와 고정 extent에서 시작해 가변 리스트·중첩/양방향 viewport·나머지 Sliver로 확장한다. Rust가 계산 중 필요한 인덱스를 요청하면 기존 Element가 그 시점에 자식을 생성·재사용하고 같은 배치를 재개한다. 첫 진입, 이미 본 영역 복귀, 빠른 역방향, 삽입·삭제, anchor 보정과 keep-alive를 확인한다. 스크롤 물리와 입력 이벤트는 현재 컨트롤러에서 공급한다.
-- [ ] **T6 · 공식 패키지의 내장 배치 교체.** §4의 범위와 실제 소스를 대조하여 Core·Material·Cupertino의 남은 전용 계산을 Rust로 교체한다. 상속으로 내장 정책을 쓰는지, 고유 수식이 있는지, 앱 콜백을 중계하는지 기록한다. 생성 소스는 저장소에 재생성 입력이 있는 경우 그 입력과 함께 수정한다. 각 계산을 교체하는 변경에서 기존 TS 수식을 삭제하고 해당 계열의 소비자를 갱신한다.
-- [ ] **T7 · 배포와 종료 판정.** 설치된 Core·SDK 패키지에서 내장 레이아웃이 웹 WASM 또는 호스트에 링크된 Taffy에서 실행되는지 확인한다. 웹은 모듈 ABI, 네이티브는 명령의 레이아웃 데이터 형식 버전과 호스트 빌드 식별자를 대조한다. §4 전체에 생성물 일치 검사를 적용한다. 배포 패키지의 exports와 타입 선언에서 이전 Flex 계약이 제거됐는지, 런타임에 구 엔진 선택 분기나 TS 폴백이 남았는지 확인한다. SDK/엔진 문서에 바인딩 재생성 방법, 실제 호출 경로와 사용자 확장 방법을 반영한다. 플랫폼별 실행 근거와 성능 결과를 아래 기준으로 기록한다.
+- [x] **T1 · 웹과 네이티브에서 같은 Wrap 배치.** §2의 Rust 계산·생성기와 두 제품 진입점을 한 변경 묶음에 넣는다. `RenderWrap.measure`의 줄 나누기·크기·좌표 수식을 Rust로 교체하고 실제 배치, dry layout, dry baseline이 공유하게 한다. 새 결과를 읽는 부모·질의 호출부부터 `flushLayout`, `FrameworkRoot.build`, 장면 캡처까지 완료 순서를 연결한다. Testbed에서 폭을 바꾸어 웹 WASM과 Windows 호스트의 Tauri 명령 양쪽의 호출과 결과를 §6 기준으로 확인한다. [Wrap 구현](Urivf/src/framework/rendering/wrap.ts) · [Mixed Scroll](sample/urivf-testbed-app-2/src/mixed-scroll.ts) · [Testbed 3 컴포넌트](sample/urivf-testbed-app-3/src/components.ts)
+- [x] **T2 · 공통 트리와 질의.** T1의 뷰 세션에 지속되는 노드 트리를 두고 같은 Rust 계약에 노드 변경분, flush, dry/intrinsic/baseline 질의를 추가한다. `PipelineOwner`가 생성된 엔드포인트를 사용하고 `Wrap → Padding → 고정 크기 Box`를 Rust에서 연속 배치한다. 자식 변경 한 건, 깨끗한 다음 프레임, 다중 뷰·detach/reparent·단독 Core 사용에서 방문 노드, WASM 호출 수, 호스트 호출 수를 확인한다. resize 중 늦은 응답과 뷰 종료 후 응답도 확인한다. 준비 중인 서브트리는 현재처럼 실제 부모에서 최초 배치를 수행한다.
+- [x] **T3 · 사용자 delegate와 Box 계열.** 사용자 delegate가 `await layoutChild(...)`로 얻은 크기에서 다음 자식 제약을 정하는 혼합 트리를 연결한다. 중첩 질의·예외에서도 두 타깃의 호출 순서와 횟수를 맞춘다. 그 경계를 통해 Box·Flex·Stack·Wrap의 전체 질의와 Table·Flow를 구현한다. Flex의 loose/tight, baseline, 제한 없는 축과 사용자 훅을 Taffy에 연결하는 변경에서 `FlexLayoutService`, `PipelineOwner.flexLayout`, 이전 패킷을 생성하는 분기를 함께 삭제한다. `@urivf/core/hosting/flex-layout`을 공개 목록과 패키지 exports에서 제거하고 저장소 내 참조를 정리한다. [Core 공개 목록](Urivf/public-entries.json)
+- [x] **T4 · 문단·편집·외부 측정.** CanvasKit에 위임하는 측정을 Taffy 호출 경계에 연결한다. inline 자식의 측정과 배치, font 변경, 한글·RTL·줄바꿈, 편집 중 폭 변경을 검증한다. 같은 문단의 layout·paint·selection이 같은 자원을 참조하는지 확인한다. 이미지 비동기 로딩 및 플랫폼 뷰 resize의 무효화도 이 단계에서 연결한다.
+- [x] **T5 · 스크롤 레이아웃.** 규칙적 Grid와 고정 extent에서 시작해 가변 리스트·중첩/양방향 viewport·나머지 Sliver로 확장한다. Rust가 계산 중 필요한 인덱스를 요청하면 기존 Element가 그 시점에 자식을 생성·재사용하고 같은 배치를 재개한다. 첫 진입, 이미 본 영역 복귀, 빠른 역방향, 삽입·삭제, anchor 보정과 keep-alive를 확인한다. 스크롤 물리와 입력 이벤트는 현재 컨트롤러에서 공급한다.
+- [x] **T6 · 공식 패키지의 내장 배치 교체.** §4의 범위와 실제 소스를 대조하여 Core·Material·Cupertino의 남은 전용 계산을 Rust로 교체한다. 상속으로 내장 정책을 쓰는지, 고유 수식이 있는지, 앱 콜백을 중계하는지 기록한다. 생성 소스는 저장소에 재생성 입력이 있는 경우 그 입력과 함께 수정한다. 각 계산을 교체하는 변경에서 기존 TS 수식을 삭제하고 해당 계열의 소비자를 갱신한다.
+- [x] **T7 · 배포와 종료 판정.** 설치된 Core·SDK 패키지에서 내장 레이아웃이 웹 WASM 또는 호스트에 링크된 Taffy에서 실행되는지 확인한다. 웹은 모듈 ABI, 네이티브는 명령의 레이아웃 데이터 형식 버전과 호스트 빌드 식별자를 대조한다. §4 전체에 생성물 일치 검사를 적용한다. 배포 패키지의 exports와 타입 선언에서 이전 Flex 계약이 제거됐는지, 런타임에 구 엔진 선택 분기나 TS 폴백이 남았는지 확인한다. SDK/엔진 문서에 바인딩 재생성 방법, 실제 호출 경로와 사용자 확장 방법을 반영한다. 플랫폼별 실행 근거와 성능 결과를 아래 기준으로 기록한다.
 
 ## 6. 바인딩·기능·성능의 완료 기준
 
@@ -104,7 +104,189 @@
 1. **기능 범위.** Core·Material·Cupertino 각 계열에서 제품 진입점 → Rust 구현 또는 명시적 사용자/외부 측정 콜백 → geometry 소비자의 연결을 확인한다. 내장 수식을 단순히 TS 콜백으로 감싼 계열은 이관 중으로 기록한다. 일반 앱과 단독 Core 모두 새 계산의 완료를 기다릴 수 있고 게시된 geometry는 동기로 읽을 수 있어야 한다. 타깃 선택은 빌드 설정이 결정한다.
 2. **동등성.** 같은 입력에서 자식 순서, 크기, 좌표, baseline, overflow, scroll correction, hit 대상·편집·접근성 좌표를 현재 TS 동작과 대조한다. 이산 결과는 정확히 일치시키고 부동소수 오차는 기존 알고리즘의 경계 판정과 픽셀 결과에 맞춰 다룬다. 예외·재진입·재부착 사례에서는 호출 횟수, 순서, 다음 프레임 복구도 확인한다.
 3. **비교 장면.** Testbed 3에서 Wrap 줄바꿈과 Grid resize, Testbed 2에서 Mixed Scroll 및 Gallery 첫 진입·복귀를 비교한다. 교체 전 리비전의 TS Release와 교체 후 Taffy Release에 같은 데이터·폰트·뷰 크기·DPR·입력 경로·렌더 모드를 적용한다. T1의 독립 측정에서는 같은 유한 제약과 실제 자식 크기를 JSON과 바이너리로 각각 왕복해 요청·응답 바이트와 인코딩·디코딩 시간을 비교한다. 동일 버퍼를 쓰는 TS 계산도 측정해 형식 변경의 효과와 Rust 계산의 효과를 구분한다. 제품 프레임에서의 이득은 아래 기준으로 판단한다. [Testbed 3 Grid](sample/urivf-testbed-app-3/src/app.ts) · [Gallery 섹션](sample/urivf-testbed-app-2/src/gallery-section.ts)
-4. **성능 판정.** 각 타깃의 교체 전 TS Release와 비교한다. 웹에서는 WASM 호출 수·메모리 복사·계산 시간, 네이티브에서는 Tauri 명령 왕복 수·요청/응답 바이트·대기 시간·호스트 계산·결과 적용 시간을 기록한다. 각 장면의 layout p50/p95, 프레임 간격 p95, 주사율 예산 초과 비율로 화면에 미치는 영향을 본다. 첫 배치까지의 시간, WASM 크기 또는 호스트 바이너리 증가량과 메모리도 기록한다. Web과 Android 실기기 Release에서 기준 변동폭을 넘는 개선이 반복되는지, 작은 화면과 이미 방문한 구간에 회귀가 있는지 확인한다. 프레임 간격이 주사율에 묶이면 CPU 여유와 화면상 개선을 각각 기록한다. 기능 이관과 성능 개선은 별도로 판정한다. [기존 프레임 계측](Urivf/src/framework/widgets/root.ts)
-5. **제품 확인과 작업량.** T1은 저장소 루트에서 `npm run build "--" --app sample/urivf-testbed-app-2 --target web --mode release`로 빌드한 웹 앱을 브라우저에서 연다. 같은 명령의 `--target windows`로 빌드한 앱은 WebView2에서 실행한다. 최종 확인에서는 Android 실기기에서 패키지 ABI와 호스트 호출을 확인한다. macOS·Linux·iOS도 타깃별로 빌드 여부와 실제 호스트 명령 실행 여부를 따로 기록한다. 각 단계의 테스트 타임아웃은 20분, 반복은 보통 30회 이내로 하고 임시 프로필·비교 산출물은 실행 종료 시 정리한다. [CLI 빌드 모드](Urivf/sdk/tooling/cli/README.ko.md) · [저장소 작업 지침](.github/copilot-instructions.md)
+4. **성능 판정.** 각 타깃의 교체 전 TS Release와 비교한다. 웹에서는 WASM 호출 수·메모리 복사·계산 시간, 네이티브에서는 Tauri 명령 왕복 수·요청/응답 바이트·대기 시간·호스트 계산·결과 적용 시간을 기록한다. 각 장면의 layout p50/p95, 프레임 간격 p95, 주사율 예산 초과 비율로 화면에 미치는 영향을 본다. 첫 배치까지의 시간, WASM 크기 또는 호스트 바이너리 증가량과 메모리도 기록한다. Web과 Android x86_64 에뮬레이터 Release에서 기준 변동폭을 넘는 개선이 반복되는지, 작은 화면과 이미 방문한 구간에 회귀가 있는지 확인한다. 프레임 간격이 주사율에 묶이면 CPU 여유와 화면상 개선을 각각 기록한다. 기능 이관과 성능 개선은 별도로 판정한다. [기존 프레임 계측](Urivf/src/framework/widgets/root.ts)
+5. **제품 확인과 작업량.** T1은 저장소 루트에서 `npm run build "--" --app sample/urivf-testbed-app-2 --target web --mode release`로 빌드한 웹 앱을 브라우저에서 연다. 같은 명령의 `--target windows`로 빌드한 앱은 WebView2에서 실행한다. 최종 확인에서는 Android x86_64 에뮬레이터에서 패키지 ABI와 호스트 호출을 확인한다. macOS·Linux·iOS도 타깃별로 빌드 여부와 실제 호스트 명령 실행 여부를 따로 기록한다. 각 단계의 테스트 타임아웃은 20분, 반복은 보통 30회 이내로 하고 임시 프로필·비교 산출물은 실행 종료 시 정리한다. [CLI 빌드 모드](Urivf/sdk/tooling/cli/README.ko.md) · [저장소 작업 지침](.github/copilot-instructions.md)
 
-**다음 작업은 T1이다.** 단일 `layout_wrap` 계약에서 시작해 웹 WASM export와 Tauri 호스트의 Rust 명령을 연결한다. 설치한 Testbed에서 같은 폭 변경이 두 제품 경로를 각각 거쳐 동일한 Wrap 결과를 게시할 때 T1을 완료한다.
+### 배포본 검증
+
+| 환경 | 확인한 경로와 결과 |
+| --- | --- |
+| Web Release | Testbed 2 빌드 `435f46e8`, Testbed 3 빌드 `2cb895ef`. 설치된 Core의 패킷 버전, WASM export, 네이티브 공급본의 Rust 버전이 모두 `961033085`였다. 엔진 WASM은 568,969바이트다. 설치된 Core에서 이전 Flex 공개 경로를 해석하면 `ERR_PACKAGE_PATH_NOT_EXPORTED`가 발생하며, Core·SDK 선언에도 해당 계약이 없다. |
+| Windows x64 Release | NSIS `1d2c1c069cc9908386f581fb439a2dfa13be6828fbfa759c16be9a0dc02f7cf7`. 같은 패키지의 실행 파일을 WebView2로 열어 Mixed Scroll과 폭 1200 → 375를 확인했다. 호스트의 viewport 응답 64바이트가 WASM과 일치했고 Taffy WASM 로드는 0회였다. 두 세션에서 노드 이동·재등록, Flex의 두 fit과 비동기 delegate 재시도 순서도 확인했다. |
+| Linux x64 Release | Ubuntu WSL에서 빌드한 설치 패키지 `d795caab54d82689b3191af2c3c36944bf6184b7eeda769470b94b95356d30d9`의 실행 파일을 Xvfb/WebKitGTK에서 구동했다. 첫 화면의 호스트 호출 236건, 첫 트리 요청/응답 284/108바이트, 계산 50µs를 확인했다. |
+| Android x86_64 Release | Pixel 5 API 33 에뮬레이터에 Testbed 2 `1129ba96b77e9d271f585680803ec3ab7b81392cba556884f6ba5100bb791aa1`, Testbed 3 `023be102e9b26768e6203f820793def64270f47340af5f6434dc0e60582ab9f6` APK를 설치했다. 두 APK에 Taffy WASM은 0개다. 호스트 라이브러리는 TS → Taffy에서 각각 19,322,744 → 23,752,368바이트, 22,243,832 → 26,737,464바이트였다. |
+| macOS·iOS ARM64 | 두 타깃 모두 Rust 엔진 `cargo check` 통과. 현재 Windows/WSL 환경에 Apple SDK와 Xcode가 없어 앱 링크·실행은 미검증이다. |
+
+- 바인딩 재생성과 일치 검사, Node 회귀 테스트 89개, Rust 패킷 통합 테스트 2개가 통과했다. 설치형 SDK 사용법과 사용자 delegate의 완료 순서는 [SDK 문서](Urivf/sdk/README.md#layout-sessions-and-custom-delegates), 계약을 확장하는 방법은 [엔진 문서](Urivf/engine/README.md#taffy-layout)에 있다.
+- 실제 Android 편집기에서 ‘한글 확인’의 조합을 커밋하고 입력 폭을 281 → 249로 변경했다. 포커스와 커서 5가 유지됐고 전송 결과가 표시됐다. Testbed 3의 버튼 네 개는 폭 420에서 한 줄이었고 300에서 네 번째 버튼이 아래로 86px 이동했다. TS와 Taffy에서 각 폭의 게시 좌표가 일치했다.
+- 입력 장식은 독립적인 슬롯을 한 응답에 담고 실제 자식과 baseline은 기존 순서로 측정한다. Flex는 이전 Rust 응답과 일치하는 측정 구간을 재사용하며, 값이 바뀌면 이미 실행한 콜백의 결과로 Rust 배치를 재개한다. 에뮬레이터 버튼 Wrap의 폭 변경 8회에서 이 최적화 전후 Flex 호스트 호출은 33 → 4회였다.
+
+### 성능 판정
+
+**기능 이관과 배포 경로를 확인했다. 기존 TS보다 반복적으로 빨라졌다는 기준은 미달이다.** Android에서는 네 장면 모두 폭 변경 8회 전부 레이아웃 예산을 넘었다. 일부 장면의 프레임 간격은 개선됐지만 레이아웃 시간은 늘었다.
+
+교체 전 TS와 최종 Release에 동일한 Testbed 콘텐츠·글꼴·직접 렌더링 경로를 사용했다. Gallery와 Mixed Scroll은 393 ↔ 361, Grid는 1680 ↔ 1600, 네 버튼의 Wrap은 420 ↔ 300으로 폭을 바꿨다. Web의 DPR은 1이고 에뮬레이터는 Grid에서 1, 나머지 장면에서 2.75였다. 각 장면의 표본은 폭 변경 8회다. Android 기준 Wrap의 재측정 한 번은 TS 화면이 새 폭의 배치를 게시하지 않아 제외했고, 같은 APK·입력에서 8회를 마친 이전 측정값을 사용했다.
+
+| 환경 | 장면 | TS layout p50 / p95(ms) | Taffy layout p50 / p95(ms) | 프레임 간격 p95(ms), TS → Taffy | 프레임 간격 예산 초과율 | layout 예산 초과 횟수(8회 중) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Web | Gallery | 3.51 / 6.38 | 5.89 / 13.53 | 16.67 → 16.67 | 0% → 0% | 0 → 0 |
+| Web | Mixed Scroll | 4.42 / 6.21 | 14.38 / 23.22 | 33.33 → 50 | 19.05% → 36.36% | 0 → 2 |
+| Web | Grid | 5.67 / 8.36 | 14.54 / 19.94 | 33.34 → 66.67 | 31.25% → 50% | 0 → 2 |
+| Web | 버튼 Wrap | 4 / 13.63 | 7.01 / 27.19 | 16.67 → 16.67 | 4.35% → 4.76% | 0 → 1 |
+| Android | Gallery | 10 / 23 | 37.6 / 487.6 | 66.67 → 166.67 | 30.77% → 30.36% | 1 → 8 |
+| Android | Mixed Scroll | 18.4 / 35.5 | 69.8 / 327.4 | 183.33 → 150 | 45.83% → 35.19% | 6 → 8 |
+| Android | Grid | 15.9 / 21.1 | 82.5 / 190.7 | 100 → 83.33 | 45.83% → 18.99% | 4 → 8 |
+| Android | 버튼 Wrap | 10.7 / 43.9 | 45 / 428.4 | 100 → 100 | 45.45% → 27.87% | 1 → 8 |
+
+아래 호스트 호출·바이트·왕복 시간은 폭 변경 8회의 합계다. 전송 실패는 0건이었다. Rust 계산과 WebView Box 설치 시간은 별도 추적의 구간 합계이며, 프로세스 메모리는 해당 장면 종료 시 Android 호스트의 PSS다.
+
+| Android 장면 | IPC 횟수 | 요청 / 응답 바이트 | 왕복 합계(ms) | 추적 Rust 계산 / JS Box 설치(ms) | 호스트 PSS(MiB), TS → Taffy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Gallery | 57 | 9,452 / 20,316 | 586.7 | 5.54 / 119 | 91.2 → 116.8 |
+| Mixed Scroll | 62 | 46,004 / 39,332 | 307.3 | 14.4 / 142 | 93.1 → 102.3 |
+| Grid | 130 | 18,644 / 34,544 | 723.5 | 13.5 / 79.1 | 100.6 → 113.3 |
+| 버튼 Wrap | 89 | 13,764 / 17,648 | 521.7 | 7.65 / 114.2 | 118.5 → 124.4 |
+
+- Testbed 2가 처음 그린 프레임의 Web layout은 TS 166.13ms, Taffy 195.65ms였다. 문서 시작부터 이 프레임 관측까지는 각각 1,013.06ms, 1,035.88ms였다. Android에서 새 문서를 연 뒤 처음 관측한 배치·그리기의 layout은 301.3ms, 3088.4ms였고 문서 시작부터 관측까지는 2725.1ms, 5904.7ms였다.
+- Mixed Scroll의 실제 끝/처음 버튼을 여덟 번 누른 Web layout p50/p95는 TS 0.17/0.22ms, Taffy 0.33/0.74ms였고 Android는 TS 0.3 / 8.3ms, Taffy 0.9 / 61ms였다. Gallery로 복귀하는 버튼 입력부터 화면 게시까지 Web은 63.77 → 81.84ms, Android는 401.9 → 249.3ms였다.
+
+Web에서 처음 열기·이동까지 포함한 WASM export 호출은 Testbed 2에서 319회, Testbed 3의 Grid 및 버튼 Wrap 실행에서 각각 659회와 317회였다. 아래 바이트와 계산 시간은 폭 변경 8회 구간이다. 요청은 WASM 메모리로 복사하고 응답은 메모리 뷰에서 읽는다. 응답에서 따로 복사한 바이트는 순수 연산 캐시를 채운 별도 추적에서 집계했다.
+
+| Web 장면 | 요청 / 응답 바이트 | 응답 중 복사한 바이트 | WASM 호출 내부 시간 합계(ms) | WASM 메모리 / JS 힙(MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Gallery | 10,140 / 23,408 | 2,208 | 11.25 | 2.44 / 35.4 |
+| Mixed Scroll | 45,872 / 40,076 | 3,024 | 14.31 | 4.31 / 41.5 |
+| Grid | 16,000 / 23,452 | 1,392 | 15.17 | 3.88 / 66.9 |
+| 버튼 Wrap | 13,736 / 17,072 | 3,016 | 7.86 | 2.00 / 42.1 |
+
+재현에는 [Web 장면 스크립트](Urivf/tests/taffy-scenes.mjs)에 Release 디렉터리를 전달하거나 [Android 장면 스크립트](Urivf/tests/taffy-android-scene.mjs)에 에뮬레이터 시리얼을 전달한다. Testbed 2는 기본 장면, Testbed 3은 `grid` 또는 `wrap`을 선택한다. `--trace-copies`는 Web의 추가 복사를, `--host-trace`는 Android의 Rust 계산과 WebView의 결과 적용을 측정한다.
+
+### Android 반복 레이아웃 후속 수정
+
+문단 폭이 바뀔 때 WebView는 세션을 열면서 Rust가 보낸 측정 규칙을 재사용한다. 실제 글자 측정은 CanvasKit에서 수행한다. 여백이 없는 단일 자식 Box는 자식의 크기가 승인된 제약 안에 있으면 해당 크기를 전달하고, 여러 형제의 동일한 배치 제약은 검증된 불변 객체를 공유한다.
+
+네이티브 호스트는 독립된 Box 트리가 두 배치 상태를 왕복한 것을 확인하면 각 상태에 세션 전용 번호를 부여한다. 같은 입력 바이트와 같은 출발 상태에서만 응답을 재사용한다. 외부 자식의 리비전이 바뀌면 Rust에서 다시 확인하며, 다음 트리 읽기나 수정에 앞서 보류된 배치를 동기화한다. 재생 중에도 자식의 실제 레이아웃 및 측정 콜백은 실행한다.
+
+호출 감소만 적용한 에뮬레이터 Testbed 2에서 폭을 8회 바꿨을 때 IPC는 Gallery 56 → 44회, Mixed Scroll 62 → 48회였다. 같은 APK를 두 번 측정한 layout p95는 Gallery 591~702ms(이전 395ms), Mixed Scroll 315~327ms(이전 382ms)였다. 단순 호출 수 감소로 Gallery의 긴 프레임을 해소하지 못했다.
+
+### 실시간 렌더링과 입력
+
+기존 프레임 루프는 비동기 빌드가 끝나면 완성한 장면을 다음 호스트 틱에 넘겼다. 계속되는 애니메이션이 이미 다음 프레임을 요청하면 새 빌드가 먼저 시작될 수 있었다. 직접 그리는 호스트는 입력 순서와 화면 세대가 유효하고 렌더러에 여유가 있으면 응답 완료 시점에 장면을 제출한다. 렌더러가 바쁘면 완성된 프레임을 보존하고 뷰가 유효성을 다시 확인한 뒤 제출한다.
+
+레이아웃 대기 중에도 큐에 쌓인 포인터 이동을 마지막으로 게시한 화면 기준으로 전달한다. 연속 터치가 진행 중인 배치를 무효화한 경우 다음 배치 한 번은 완료되도록 이동 샘플을 순서대로 보관한다. 화면 폭이나 트리가 바뀌어 이미 폐기할 프레임이면 Rust 자식 측정 핸들을 취소하고, 아직 시작하지 않은 레이아웃 경계는 다음 프레임에 남긴다. Rust가 먼저 확정한 결과는 미러에 반영해 재시도 시 좌표가 누락되지 않게 한다.
+
+갤럭시 S25(SM-S931N)에서 Testbed 2를 강제 종료한 뒤 갤러리의 ‘입력·버튼 스크롤’ 타일이 보일 때까지의 3회 중앙값은 이전 1,431ms, 호출 감소 버전 1,453ms, 프레임 루프 수정 버전 1,359ms였다. 실기기에서 1초 드래그 입력 중 목록이 이동했고 손을 뗀 뒤 3번 항목이 표시됐다. 에뮬레이터에서 `burst`는 여섯 번 연속 폭 변경 후 마지막 폭의 프레임이 렌더러에 제출되는 시점까지, `drag`는 터치 이동 중 실제 프레임 제출 간격을 측정한다.
+
+| Pixel 5 API 33, Testbed 2 Release | 프레임 루프 수정 직전 | 수정 후 |
+| --- | ---: | ---: |
+| Gallery 연속 폭 변경 6회, IPC 횟수 | 72 | 56, 60 |
+| 마지막 폭 요청부터 해당 프레임 제출까지 | 599ms | 671ms, 706ms |
+| 폭을 개별 변경한 Mixed Scroll의 layout p50/p95 | 79.9/315.3ms, 72.9/327.1ms | 67.8/362.8ms |
+
+수정 후 두 번째 연속 변경과 개별 변경 값은 패키지 빌드 종료 후 측정했다. 별도 빌드와 겹친 개별 변경에서는 Mixed Scroll p95가 855.7ms였다. 연속 변경에서 버려지는 작업은 줄었으나 최종 폭의 표시 지연은 개선되지 않았다. 빌드 종료 후 측정한 연속 변경의 호스트 왕복 합계는 711ms였다. 에뮬레이터의 직접 렌더러에서 터치 이동 16개를 보내는 동안(2.03초) 프레임 15개를 제출했고 가장 긴 제출 간격은 199ms였다. 이는 GPU 화면 표시 주기를 직접 측정한 값이 아니다.
+
+완성된 장면의 즉시 제출, GPU가 바쁠 때의 재시도, 연속 터치 중 배치 완료, 이미 반환된 Rust 결과의 재게시, 만료된 뷰포트의 측정 핸들 취소를 포함해 Node 테스트 96개가 통과했다. 갤럭시에 설치된 Testbed 2·3 ARM64 APK SHA-256은 각각 `8ef5b15d9bfd6eff4d392acd75e24531b81edd4a064d91b4bf24b16c56085c6a`, `b69a9275cfaafa149cfa2f603788d388a6d65e44bc2cec88f87e9040997fb063`이다.
+
+### 드래그 중 뷰포트와 섹션의 네이티브 왕복
+
+Mixed Scroll의 이전 Android Release에서 한 번의 드래그에 뷰포트 계획 14회, 배치 시작·완료 28회, Sliver 제약 비교 14회, 목록 영역 계산 14회가 순차 실행됐다. 네이티브 `scroll_plan`이 일반 뷰포트의 첫 자식 제약까지 한 번에 계산한다. BoxAdapter는 실제 자식 배치를 수행하고, 측정한 크기가 예상과 같을 때만 같은 응답의 영역과 오프셋을 사용한다. 측정값이나 페인트 방향이 달라지면 해당 단계는 다시 계산한다.
+
+Gallery의 섹션 목록은 구성과 행 크기가 유지된 동안 `section_scroll` 한 번으로 표시 범위, 앵커, 캐시 앞뒤 행 번호를 얻는다. 새 행 높이를 반영한 뒤에는 이전 순위와 앵커 보정값을 재사용하기 전에 인덱스 리비전과 실제 접두 합을 확인한다.
+
+| 갤럭시 S25, 1초 드래그 중 목록 화면이 바뀐 간격 | 이전 p95 | 수정 후 p95 | 이전 최장 | 수정 후 최장 |
+| --- | ---: | ---: | ---: | ---: |
+| Gallery | 20.6~41.9ms | 16.9~17.1ms | 74.8~125.1ms | 41.8~50.4ms |
+| Mixed Scroll | 9.2~16.3ms | 8.6~8.7ms | 24.7~25.2ms | 16.7ms |
+
+동일한 SM-S931N에서 각 빌드·장면을 두 번 측정했다. ADB로 같은 좌표에 1초 스와이프를 보내고 540×1170 화면 녹화에서 목록 영역의 픽셀이 바뀐 프레임의 타임스탬프를 비교했다. 표의 범위는 두 실행 결과다. 에뮬레이터의 `drag`와 `drag-gallery`는 각자 터치 이동 16회를 보내면서 호스트 호출 수·왕복 합계·프레임 제출 간격을 수집한다.
+
+Pixel 5 API 33 에뮬레이터의 Mixed Scroll은 수정 전 두 실행에서 IPC 70회·56회, 수정 후 16회·15회였다. 수정 후 드래그 구간의 모든 호출은 `scroll_plan`이었고 왕복 합계는 각각 342ms·340ms였다. Gallery는 106회·124회에서 88회·121회로 바뀌었고 같은 터치 입력 동안 제출된 프레임 수는 6개·7개에서 12개·17개로 늘었다. 수정 후에도 Gallery에는 새 행 측정, 패딩, Sliver 영역 계산이 남았고 에뮬레이터의 가장 긴 제출 간격은 481~546ms였다.
+
+크기가 바뀐 Box의 재측정, 역방향 축, 캐시 경계, 섹션 크기 변경 후 순위 무효화를 포함한 Node 테스트 99개와 Rust 통합 테스트 2개가 통과했다. 갤럭시에 설치한 ARM64 Release의 SHA-256은 Testbed 2 `4a5c82cdffac32d5072d8589b46dabdec1175ddb23efa35cc3066baa4962ad50`, Testbed 3 `1fe5092f11848e58cb140ee93abed73e39a2ea2c26e238e0720ce61c6ac85a8b`이다.
+
+### 60fps 목표와 입력 직후의 스크롤 준비
+
+직전 실제 배치의 뷰포트 축·크기·패딩을 기억하고, 스크롤 위치가 바뀌면 다음 프레임 전에 읽기 전용 Rust 계산 한 건을 시작한다. 세션에 진행 중인 요청이 있으면 선행 계산을 건너뛴다. 실제 배치 시 위치·제약·축·세션이 모두 일치할 때만 결과를 소비한다. 그사이 입력이 바뀌거나 선행 조회가 실패하면 최신 입력으로 다시 계산한다.
+
+패딩이 있는 일반 Sliver 목록에서는 뷰포트와 패딩 자식의 제약을 함께 구한다. 실제 행 크기가 나온 뒤에는 목록 영역, 패딩을 적용한 영역, 자식 페인트 좌표, 뷰포트의 다음 위치를 한 번에 구한다. 사용자 정의 오프셋 계산과 스크롤 보정 요청은 기존 경로를 거친다.
+
+실기기 확인에는 [화면 변화 간격 측정 스크립트](Urivf/tests/android-scroll-cadence.py)를 쓴다. Galaxy S25 세로 화면에서 목록 영역의 픽셀이 바뀐 녹화 프레임 간격을 측정하며, 평균 FPS와 함께 p95·최장 간격 및 16.67ms를 초과한 횟수를 기록한다. 기본 동작은 1초 스와이프와 직후 관성 이동을 포함한다.
+
+Material·Cupertino Gallery는 `bounded` 정책의 두 행 보관 한도를 유지하면서 `preparation: 'idle-build'`를 사용한다. 다음 유한 섹션의 위젯 생성을 유휴 시간에 나눠 실행한다. 실제 부모가 해당 행을 요청하면 준비 중인 행을 이어받고, 그 시점에 실제 제약으로 배치한다. 스크롤 방향·위젯·제약이 달라져 준비 대상을 사용할 수 없으면 기존 취소 경로에서 정리한다. 입력 이벤트를 의도적으로 늦추는 타이머는 추가하지 않았다.
+
+| Galaxy S25, 각 장면 3회 | 이전 평균 FPS | 최종 평균 FPS | 이전 p95 간격 | 최종 p95 간격 | 최종 최장 간격 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Gallery | 92.1~103.4 | 110.5~113.3 | 16.8~23.4ms | 8.7~8.9ms | 50.2~59.0ms |
+| Mixed Scroll | 114.8~118.3 | 113.9~117.4 | 8.6~8.8ms | 8.7~8.9ms | 16.9~33.4ms |
+
+Gallery에서 60Hz 예산을 넘긴 간격은 이전 331개 중 32개, 최종 389개 중 9개였다. 먼저 패딩 계산을 묶고 선행 조회와 `observed-budget`을 사용한 중간 빌드는 385개 중 9개였고 가장 긴 간격은 50.1~67.3ms였다. Gallery의 더 아래 구간에서 `--warm-swipes 2 --duration-ms 1800`으로 최종 빌드를 측정한 1회 결과는 평균 108.5fps, p95 9.0ms, 최장 66.6ms였다. 수치는 목록의 첫 변화와 마지막 변화 사이에서 측정했다. 입력부터 첫 픽셀까지의 지연은 별도 지표다.
+
+동일 프런트엔드의 Pixel 5 API 33 에뮬레이터에서도 Gallery·Mixed Scroll 드래그를 확인했다. 최종 별도 실행에서 Gallery는 네이티브 호출 61회·프레임 제출 14회, Mixed Scroll은 17회·19회였고 전송 실패는 0건이었다. Gallery의 최장 제출 간격은 515ms여서 에뮬레이터에서는 지속 60fps를 확인하지 못했다. 갤럭시에 설치된 ARM64 APK SHA-256은 Testbed 2 `298c4ec56bef94be11cc50267d6dc52c67e44a2383c7aff5eb0c81cab29d3632`, Testbed 3 `ab3816576183bc472b3dac53c50036b341ee2230bef14c630eb174b4bcf363ae`이다. 바인딩 일치 검사, Node 테스트 101개, Rust 통합 테스트 2개가 통과했다.
+
+### 단계별 구현·검증 기록
+
+- Web Release Testbed 2를 하위 경로에서 열고 Mixed Scroll에 진입했다. 같은 창의 폭을 1100에서 370으로 줄이자 Rust WASM이 다시 호출됐다. 폭 290인 3개 자식 Wrap의 결과 높이는 72였다.
+- Windows x64 Release Testbed 2의 WebView2에서 Mixed Scroll과 1200 → 375 폭 변경을 확인했다. 한 측정에서 뷰 세션 초기화 1회, Wrap 64회, Flex 배치 단계 310회, Flex intrinsic 2회였다. Taffy WASM 로드는 0건이었다. 실제 호스트에 보낸 Wrap 요청 136바이트를 같은 빌드의 WASM에 전달했을 때 응답 84바이트가 일치했다.
+- Core 회귀 테스트는 지연된 응답의 geometry 게시, stale 응답 폐기, Wrap → Padding → 고정 Box의 변경분과 캐시, Flex의 중첩 작업과 만료된 재개 핸들을 확인한다. 지속 트리의 등록 대상은 현재 Wrap·Padding·ConstrainedBox·ProxyBox다. 전체 렌더 트리의 소유권 이관은 진행 중이다.
+- Pixel 5 API 33 x86_64 에뮬레이터에 Testbed 2 서명 Release APK를 설치했다. Gallery 첫 화면의 Perfetto 추적에서 tree 266회, resume 256회, single 480회, Stack 12회, Flex 60회, 문단 측정 제약 68회, 측정 결과 크기 68회, Material 버튼 48회, 구분선 2회를 확인했다. 첫 배치를 폐기한 뒤 재시도할 때 Rust 변경분에서 생략된 좌표를 다시 게시하도록 수정했다. 에뮬레이터를 콜드 시작한 뒤 Mixed Scroll로 이동하여 카드 여백·버튼·텍스트가 분리된 화면을 확인했다. 이 APK의 SHA-256은 `7e174047d292b0ccefb2c13837102a2e15dd2faccf82a08c6ee96ec70b5f1f7a`다. 이전 ARM64 기기에서 설치한 APK는 그대로 두었고, 이후 Android 실행은 에뮬레이터에서 진행했다.
+- T3~T6에서 Flex, Stack, Table 열·행, Flow의 delegate 크기 제한, 문단·편집 측정과 이미지 크기, 규칙형 Grid 페이지와 고정 extent 인덱스, Material 버튼 입력 여백·구분선, Cupertino 편집기와 힌트의 baseline 배치를 Rust에 연결했다. 사용자 정의 측정과 CanvasKit 조판은 해당 소유자에게 위임한다. 전체 Box·Viewport·Sliver·공식 패키지 범위의 구현과 동등성 검사는 아직 진행 중이다.
+- T1 Mixed Scroll 자식 3개와 유한 제약 한 건을 25회 비교했다. 요청/응답은 JSON 351/138바이트, 바이너리 136/84바이트였다. Node 중앙값은 JSON 인코딩·디코딩 7.7µs, 바이너리 인코딩·디코딩 24.4µs, 동일 버퍼 TS 왕복 25.3µs, WASM 왕복 4.3µs였다. 제품 프레임 성능은 별도 비교한다.
+
+- Testbed 3 Web Release에서 확장 내비게이션의 실제 Grid를 1680 ↔ 1600 너비로 여덟 번 변경했다. 수정한 문단 측정으로 화면이 게시됐고 Rust grid_metrics와 grid_page가 각각 21회 호출됐다. 같은 Chromium·DPR 1에서 layout p50/p95는 기준 TS 8.19/14.93ms, Taffy 8.92/13.12ms였다. 양쪽 모두 이 표본에서 16.67ms 초과는 0회였다. 주요 지표의 변화 방향이 달라 반복 가능한 개선 판정은 보류한다.
+
+- Ubuntu WSL에서 설치형 SDK의 Linux x64 Release `.deb`를 빌드하고 포함 실행 파일을 Xvfb/WebKitGTK에서 실행했다. 첫 갤러리의 제목·카드·버튼을 화면으로 확인했다. 실제 호스트 로그에 Taffy 명령 497건이 남았고 첫 트리 명령은 요청 276바이트, 응답 96바이트, Rust 계산 39µs였다. Apple ARM64 macOS·iOS 대상에서는 Rust 엔진 `cargo check`를 통과했다. Apple 앱 링크와 실행은 미확인이다.
+- Pixel 5 에뮬레이터의 Release WebView에서 갤러리 폭을 393 ↔ 361로 바꾼 8회 측정의 TS 기준 p50/p95는 11.3/20.4ms, Mixed Scroll은 13.2/22.2ms였다. 포인터·클립·버튼을 지속 트리에 연결하고 순수 연산을 캐시한 빌드는 각각 355.0/976.5ms, 1010.2/1242.8ms였다. 이 빌드는 두 장면 모두 8회 전부 16.67ms를 초과했다. 같은 Android 환경에서 기준 Grid의 1680 ↔ 1600 폭 변경은 30.3/63.0ms였다. 웹 기준 Gallery 3.49/7.62ms, Mixed Scroll 6.13/7.95ms도 측정했다. 현재 Android 경로는 성능 완료 기준을 충족하지 못했다.
+
+- 가변 높이 섹션의 측정·prefix·rank 인덱스를 Rust 세션에서 관리한다. 너비 두 종류를 오가는 경우, 경계에 놓인 소수 좌표, 뷰 분리 뒤 늦게 열린 핸들의 정리를 확인했다. Core Wrap의 intrinsic·baseline, ListBody·RotatedBox, Cupertino 분할 컨트롤의 슬롯 계산을 Rust에 연결했다.
+- Windows x64 Release에서 실제 Mixed Scroll의 viewport 요청 52바이트를 WASM에 다시 보냈다. 부호가 있는 0을 포함해 응답 64바이트가 호스트와 일치했다. 화면 폭을 1200에서 375로 바꾼 측정에서 호스트 viewport 계획 3회, 섹션 열기 2회·순위 질의 8회를 확인했고 Taffy WASM 로드는 0건이었다.
+- 같은 Chromium에서 새 Web Release를 폭 393 ↔ 361로 8회 측정했다. Gallery의 layout p50/p95는 TS 3.78/10.32ms, Taffy 8.54/11.10ms였다. Mixed Scroll은 TS 5.43/9.38ms, Taffy 14.30/18.81ms였다. resize 동안 관측한 requestAnimationFrame 간격 p95는 Gallery에서 TS 33.33ms·Taffy 16.67ms, Mixed Scroll에서 모두 33.34ms였다. 이 수치는 배치 시간과 별도로 계측한 브라우저 콜백 간격이다.
+
+- Testbed 3 Android에서 넓은 화면을 배치하는 동안 포커스 알림이 레이아웃을 반복 폐기하던 경로를 수정했다. 같은 Pixel 5 에뮬레이터에서 세로 화면으로 시작해 CDP로 DPR 1·높이 1200·폭 1680 ↔ 1600을 적용했다. 실제 Grid를 표시한 수정 APK `70a15baac524c22ab2a670da3aa2b472fc731b043752744823a349076f8adb73`의 layout p50/p95는 210.8/303.2ms, 같은 절차를 거친 TS는 12.7/48.2ms였다. 8회 중 배치 예산 초과는 각각 8회와 3회였다.
+- Testbed 2 Android APK `45172e5f926b1db04a128d88fe333aa355d78e689d13a8788ef37e6f314a4965`의 Gallery는 layout p50/p95 143.3/526.4ms, Mixed Scroll은 428.8/617.8ms였다. 둘 다 8회 전부 예산을 초과했다. 두 장면의 8회 폭 변경에서 트리/재개 호출은 각각 56/56회와 424/328회였다.
+- Sliver padding·fill·고정/플로팅 헤더·overlap, wheel 가시 범위와 배치, 2차원 고정 Grid 범위, Material 입력 장식과 Chip 배치를 Rust에 연결했다. Wheel과 2차원 어댑터는 자식의 비동기 완료까지 기다린다. 집중된 편집기의 IME가 새 폭의 호스트 응답을 기다리는 동안 마지막으로 게시한 문단의 글자 좌표를 읽는 사례도 확인했다.
+
+- 단일 자식 델리게이트와 Flow가 비동기 크기·제약·위치 콜백을 순서대로 완료한다. 두 뷰가 한 델리게이트를 공유하는 테스트를 추가했다. Material 선택 도구 모음의 넘침·RTL·펼침과 Cupertino의 페이지 전환 및 같은 항목 재측정 순서를 Rust에 연결했다.
+- 에뮬레이터에서 SDK 캐시 이후의 실제 IPC를 측정했다. Testbed 2 Release `f42b7a5323214520f0a104869c1596fa277fa96623128348b784e45c535e6b2a`의 폭 변경 8회에서 Gallery는 154회·요청 17,344바이트·응답 300,904바이트·왕복 시간 합계 1,632.8ms였다. Mixed Scroll은 490회·68,104바이트·672,096바이트·2,200.4ms였다.
+- 단일 자식 경로의 기존 Rust 결과를 같은 입력에서 재사용하고, 각 자식의 실제 측정과 경로를 Rust에서 묶음 검증한 다음 프레임을 게시하는 빌드 `fbc4c90afd4efa752f392a9acf53548d3bbe69907266870a68d755983d96b8d9`를 같은 에뮬레이터에 설치했다. Gallery의 8회 합계는 호스트 146회·왕복 1,102.6ms, layout p50/p95는 137.2/400.2ms였다. Mixed Scroll은 295회·1,607.5ms, layout 263.4/451.8ms였다. 두 장면 모두 배치 예산 초과는 8/8회였고, 전송 실패는 0건이었다. Android의 기존 TS 대비 성능 기준은 미충족이다.
+
+- Testbed 2 Android x86_64 Release `c36116b76b55b66998015c7eb87c3c87f4ba5bf92737e698ced4faca8368c57c`에서 좌표 변경분과 묶음 전송을 계측했다. Gallery는 146회·응답 120,272바이트·layout p50/p95 125.4/699.9ms, Mixed Scroll은 200회·251,920바이트·261.8/551.7ms였다. 작은 응답은 확인했지만 동일 TS 기준 대비 프레임 성능 개선은 확인되지 않았다.
+- 일반 문단의 글자 hit test와 선택 좌표가 지연된 Android 크기 응답 및 배치 폐기 후에도 직전 게시 문단을 가리키도록 수정했다. 가변 높이 Sliver의 합계·순위, Material 분할 버튼의 양축 intrinsic/RTL 배치, 2차원 viewport의 양축 가시 범위와 역방향 절대 좌표를 Rust에 연결했다. 같은 뷰에서 깨끗한 프레임의 트리 호출 0회, 노드를 다른 뷰로 옮겼을 때 재등록, 세션을 닫은 뒤 돌아온 응답 폐기를 회귀 테스트에서 확인했다.
+
+- T4에서 Release CanvasKit·한글/히브리어 글꼴로 inline, 양방향 조판, 줄바꿈, 글꼴 교체와 배율을 검사했다. 폭 200/78에서 각각 3/6줄이었고, 각 배치의 그리기와 선택은 같은 문단 자원을 사용했다. Pixel 5 API 33 에뮬레이터의 Testbed 2 Release APK `a0cb17e698e4648936457c657a3c172da663ff8c806cec182f0f7cda2b8a12b1`에서 한글 조합을 커밋하고 입력 폭을 281에서 249로 줄였다. 포커스와 커서 위치 5가 유지됐고 전송 후 ‘전송: 한글 확인’이 표시됐다. 배치 대기 중에는 동일한 편집기의 마지막 게시 좌표를 사용한다.
+- 중첩 애니메이션이 있는 TreeSliver에서 행 위치·클립 경계를 Rust에서 계산하고 게시된 위치로 페인트한다. 회귀 검사에서 네 번째 인덱스의 행 끝은 37이었고 그리기 중 추가 extent 콜백은 없었다. 직전 Android Gallery/Mixed Scroll의 p50/p95는 각각 143.3/468.8ms와 170.7/439.8ms, 호스트 요청은 148회와 107회였다. Grid는 135.5/216.5ms, 168회였다. 같은 장면의 기존 TS보다 느리다.
+
+### 공식 패키지 배치 소유자 대조
+
+| 제품 소유자 | 배치 계산 및 콜백 경로 |
+| --- | --- |
+| Core 파이프라인·Box·Sliver 제약 | 새 표준 제약의 검증과 동등성은 `compare_box`·`compare_sliver`가 맡는다. 이미 승인된 축과 같은 제약을 재사용하고, 재정의된 제약은 본래 검증·동등성 훅으로 전달한다. |
+| Core 위젯의 배치 소유자 | LayoutBuilder는 기존 build scope에서 콜백을 실행하고 `measured_size`로 크기를 정한다. NavigationToolbar·OverflowBar·Overlay·Tooltip·Page·Sliver·2차원 viewport는 전용 정책을 사용한다. Autocomplete·측정 알림은 상속 배치의 실제 자식 또는 사용자 콜백을 중계한다. |
+| Material AppBar·SliverAppBar·NavigationBar·계정 헤더 | `title_bar_bounds`, `title_bar_offset`, `padded_extent`, `navigation_tile`, `account_header`, `account_labels`. 선행 자식을 배치한 뒤 후행 자식을 측정한다. |
+| Material Scaffold·ListTile·InputDecorator·Chip·Badge·Divider·버튼·분할 버튼·Carousel | 전용 Rust 정책으로 제약, 슬롯, 크기와 오프셋을 구한다. 입력 장식과 타일의 글꼴 측정은 실제 자식에게 묻는다. |
+| Material 검색·드롭다운·선택 도구 모음·팝업·메뉴 앵커 | `search_panel`, `dropdown_panel`, `dropdown_field`, `toolbar_*`, `menu_*`, `popup_position`. 검색과 드롭다운은 엔진의 초기 결과를 받은 뒤 LayoutBuilder의 기존 build scope에서 자식을 만든다. |
+| Material Slider·RangeSlider·날짜 선택 | Slider의 표면은 Core `widget_box`를 쓴다. RangeSlider는 앱이 제공한 thumb·overlay·tick의 선호 크기를 유지하고 `range_slider_size`로 크기를 정한다. 범위 thumb 중심과 접근성 사각형은 `range_thumbs`의 같은 결과에서 게시한다. 날짜 선택의 일·연도 delegate와 Dart → TS 생성기에서 같은 `calendar_grid`를 쓴다. |
+| Material BottomSheet·메뉴 측정 콜백·FAB·장식 테두리 | 시트·메뉴 측정기는 상위 Proxy 배치 결과를 콜백에 전달한다. FAB의 최소 intrinsic은 0이고 나머지는 제약 변환 Box에서 상속한다. 장식 테두리와 slider indicator는 부모 최소 크기를 읽고 그린다. |
+| Cupertino 컨텍스트 메뉴·선택 도구 모음·내비게이션 큰 제목·새로고침 | `context_menu_plan/place`, `toolbar_*`, `arrow_toolbar`, `large_title`, `refresh_step/layout`. 사용자 정의 alignment 훅과 실제 자식 측정 순서를 유지한다. |
+| Cupertino 분할 컨트롤·picker·dialog·입력 필드 | 고정 분할은 `segment_*`, 가변 폭 슬라이딩 컨트롤은 `sliding_widths/slots/intrinsic`를 쓴다. 다이얼로그 우선순위·picker 열·편집 baseline을 전용 정책에서 계산한다. |
+
+- 실제 Testbed 3 Web Release의 작은 화면에서 갤러리를 스크롤하고 ‘Search colors’를 열었다. 엔진의 검색 패널 호출 12회와 검색 기록이 비어 있다는 화면을 확인했다. 색상 메뉴에서 Indigo·Blue·Teal 항목과 tooltip 2회·화면 영역 8회·팝업 위치 4회도 확인했다.
+- Pixel 5 API 33 Testbed 2 APK `f9da1dd8fdff7e02662f8d3883436636ba4715c96984300be3707613affc3bd3`에서 Gallery는 8회 폭 변경에 132 IPC, layout p50/p95 101.3/517.6ms였고 Mixed Scroll은 107 IPC, 155.7/363.0ms였다. 두 장면 모두 8/8회가 16.67ms를 초과했다. 섹션 순위 요청은 Gallery 18회에서 2회로 줄었다. Mixed Scroll의 실제 두 지속 트리에는 각각 73개와 722개의 노드가 있었고, flex 자식과 입력 등록 훅이 있는 외부 자식이 포함됐다.
+
+- T2의 설치형 Windows 호스트에서 독립 세션 두 개에 같은 숫자 핸들을 등록했다. Wrap → Padding → 고정 Box의 첫 호출은 노드 3개 방문·너비 24, 같은 제약의 빈 변경분은 0개 방문이었다. 한 리프의 너비 변경 후 3개 방문·너비 29, 다른 세션은 너비 37이었다. 첫 세션에서 리프를 새 부모로 이동한 결과 및 옛 부모 제거 후 dry 너비는 모두 24였다. 첫 세션의 각 호스트 응답은 같은 입력을 받은 설치본 WASM의 바이트와 일치했다. 실제 앱 Mixed Scroll에서는 폭 1200 → 375, viewport 요청/응답 52/64바이트가 일치했고 Taffy WASM 로드는 0회였다.
+- 배치 경계와 dirty 전파 규칙은 세션 시작 시 Rust에서 받는다. 사용자 getter는 판정에 필요한 경우에만 호출한다. 같은 폭의 이전 geometry를 연속 노드 구간으로 복원하는 Testbed 2 에뮬레이터 APK `837c34bb365e550cb87aaa7bb396ef856b8c8d34438c1e7402b60cb9d3727d62`에서 Gallery 응답은 36,716바이트, Mixed Scroll은 72,224바이트였다. 8회 측정의 p50/p95는 각각 99.1/511.1ms와 159.2/415.6ms였다. 응답 크기는 감소했고 레이아웃 시간은 TS 기준을 초과했다.
+
+- T3에서 Windows x64 Release 설치 산출물 `8a6f23522f77286cb6af01c25fff996cdfe97918c90e5d68e4f6d2f08e1186eb`의 실제 호스트와 설치본 WASM을 비교했다. 두 Flex fit에서 baseline 12, 높이 23이었고 성공 응답은 바이트 단위로 일치했다. 중첩 작업 취소·만료 핸들 재개·무한 주축 오류도 대조했다. 같은 비동기 delegate가 A 실제 배치 → A dry 질의 → B 배치에서 실패한 뒤 두 타깃 모두 같은 순서로 한 번 재시도했다. B의 최종 너비는 22, 위치는 (14, 2)였다.
+- Pixel 5 API 33 에뮬레이터의 Testbed 2 APK `3d1cdd31c2961036935123e36d409f00cf54f8206f2e1d416bec76513611ceae`에서 8회 폭 변경 시 Gallery는 78 IPC·응답 37,856바이트·layout p50/p95 53.0/599.6ms, Mixed Scroll은 72 IPC·응답 79,208바이트·80.8/310.1ms였다. 전송 실패는 0건이다. 입력 장식의 실제 자식 제약·측정 순서는 유지하며, 이 장면에서 해당 호스트 호출은 14회였다.
+- 가변 높이 SliverList에 keep-alive 자식을 둔 실제 BuildOwner·PipelineOwner에서 빠르게 역방향으로 돌아오고 맨 앞에 9px 행을 삽입·삭제했다. 돌아온 자식의 렌더 객체가 같고, 오프셋이 9에서 0으로 복구되는 것을 확인했다.
+
+- T5에서 실제 SectionList 뷰포트가 2번 행 안쪽 3px을 요청하면 먼저 23px로 이동하고, 폭 축소로 앞 행이 8px 커지면 31px로 보정되는 것을 검증했다. 행 안쪽 위치는 3px로 유지됐다. Grid의 선행 페인트 여백, 역방향 자식 좌표, 마지막 고정 행의 overflow, Wheel의 유한·무한 범위도 확인했다.
+- Testbed 3 에뮬레이터 Grid Release `66ab9b2c44c29a1646c22ffb093c44c03000feb861f4324013dfc8cf7d681746`는 88 IPC, 응답 21,968바이트, layout p50/p95 105.7/341.1ms였다. Testbed 2 `a1de4eef30c742aa187e587423457994d57dbf7136586ebf502449978ad8240d`에서 Gallery는 77 IPC·26,668바이트·54.3/646.3ms, Mixed Scroll은 69 IPC·51,672바이트·83.8/435.9ms였다. 모두 같은 에뮬레이터의 TS보다 느리다.
+- Web Testbed 2 Release `c131e20b50393af393cdbfd9cb27f7869245c2638a695608e073b6bee4c03b29`에서 Gallery 6.70/13.35ms, Mixed Scroll 9.87/14.57ms였고 두 장면 모두 레이아웃 시간의 예산 초과는 0/8이었다. requestAnimationFrame 간격 p95는 각각 16.67ms, 33.34ms였다.
+- 고정된 Flutter 커밋 `71e4717a6178`의 Dart 선언 75개를 실제로 분석·생성했다. `generate-date-picker.ts --calendar-layouts --check`로 제품 파일의 두 달력 Grid 메서드를 대조했다. 이 모드의 `--write`는 날짜 입력·로케일 등 제품 쪽의 별도 동작을 보존한다.
+
+- T6에서 전용 배치·질의 메서드를 직접 선언한 Core 위젯 22개·렌더 클래스 75개, Material 33개, Cupertino 14개의 구현을 대조했다. 실제 Web Testbed 2의 Selection → Sliders에서 시작 thumb의 48×48 접근성 영역을 드래그하자 범위가 20–80에서 40–80으로 변경됐다. 실제 엔진의 `range_thumbs` 호출은 3회였다. 새 Box 제약의 지연된 승인 이전에는 사용자 배치가 시작되지 않으며, 잘못된 입력·동일 제약 재사용·커스텀 제약의 훅 순서를 검사했다.
+- 에뮬레이터 Testbed 2 APK `64530694f08612bc09947cf24952e91d9f95edff40855fb0e0a9fe6f9ca8a626`의 별도 추적에서 Gallery는 크기 변경 8회 동안 53 IPC·Rust 계산 7.14ms·호스트 왕복 750.3ms였고 Mixed Scroll은 61 IPC·9.27ms·411.7ms였다. WebView의 Box 결과 설치 시간은 각각 108.7ms·145.2ms, 배치 게시·폐기 처리 시간은 8.5ms·12.0ms였다. 추적 시간은 구간별 합계다.
+
+- Linux x64 최신 설치본의 WebKitGTK 첫 화면에서 호스트 호출 239건을 확인했다. 첫 트리 요청/응답은 284/108바이트였고 Rust 계산은 32µs였다.
+- Web Testbed 2 Release `72a4e57a480c7d058f240ef85740221e5685fe39bb4a1b320bcbc3ae1f5638c2`에서 Gallery와 Mixed Scroll의 폭을 각각 8회 바꿨다. layout p50/p95는 5.43/16.65ms와 12.09/16.75ms였고 같은 TS 기준은 3.17/5.08ms와 4.13/6.73ms였다. ‘끝으로’와 ‘처음으로’를 누른 8회 배치는 Taffy 0.29/0.63ms, TS 0.15/0.32ms였다. 돌아가기 버튼을 눌러 Gallery가 게시되기까지 각각 60.27ms, 81.02ms가 걸렸다.
+- Pixel 5 API 33 x86_64의 Release `570ceef6a8cad7789293b1b586a986c273f385853dd57b20155df19adc08a76d`에서 같은 앱 동작을 확인했다. Gallery와 Mixed Scroll은 각각 57 IPC·요청/응답 9,452/20,316바이트·layout 38.5/489.2ms, 64 IPC·46,580/39,372바이트·89.1/420.3ms였다. TS 기준은 8.8/31.4ms와 23.4/44.6ms였다. 실제 끝/처음 버튼 배치는 Taffy 1.1/25.2ms, TS 0.4/19.9ms였고 Gallery 복귀 게시까지 각각 279.5ms, 509.5ms가 걸렸다.

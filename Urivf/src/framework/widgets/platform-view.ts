@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import {
+  PublishedLayoutValue,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '../rendering/layout-result.ts';
 import type { Key } from '../../foundation/key.ts';
 import type {
   PlatformViewController,
@@ -8,7 +14,7 @@ import type { Size } from '../../ui/geometry.ts';
 import { NativeHitTestTarget } from '../gestures/hit-test.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
-import { BoxConstraints } from '../rendering/constraints.ts';
+import { BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
 import { PlatformViewLayer } from '../rendering/layer.ts';
 import type { SemanticsConfiguration } from '../semantics/semantics.ts';
 import { SingleChildRenderObjectWidget, State, StatefulWidget } from './framework.ts';
@@ -121,7 +127,22 @@ export class RenderPlatformView extends NativeHitTestTarget(
   RenderProxyBox,
   (target) => (target as { platformViewId?: number }).platformViewId !== undefined,
 ) {
-  private bounded = true;
+  private readonly presentation = new PublishedLayoutValue<{
+    reservation: PlatformViewReservation | undefined;
+    visible: boolean;
+    bounded: boolean;
+  } | null>(null, (state) => {
+    if (!state) return;
+    if (state.bounded) state.reservation?.start();
+    if (state.bounded !== this.reportedBounded) {
+      this.reportedBounded = state.bounded;
+      void Promise.resolve().then(() => {
+        if (this.attached && this.presentation.value?.bounded === state.bounded)
+          this.reportConstraints(state.bounded);
+      });
+    }
+  });
+  private reportedBounded = true;
 
   constructor(
     private reservation: PlatformViewReservation | undefined,
@@ -132,12 +153,13 @@ export class RenderPlatformView extends NativeHitTestTarget(
   }
 
   get platformViewId(): number | undefined {
-    return this.visible &&
-      this.bounded &&
+    const state = this.presentation.value;
+    return state?.visible &&
+      state.bounded &&
       this.hasSize &&
       this.size.width > 0 &&
       this.size.height > 0
-      ? this.reservation?.identity.instanceId
+      ? state.reservation?.identity.instanceId
       : undefined;
   }
 
@@ -153,24 +175,35 @@ export class RenderPlatformView extends NativeHitTestTarget(
     return true;
   }
 
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const bounded = constraints.hasBoundedWidth && constraints.hasBoundedHeight;
-    if (bounded !== this.bounded) {
-      this.bounded = bounded;
-      void Promise.resolve().then(() => {
-        if (this.attached && this.bounded === bounded) this.reportConstraints(bounded);
-      });
-    }
-    if (!bounded) return super.performLayout(constraints);
-    this.reservation?.start();
-    if (this.child) super.performLayout(BoxConstraints.tight(constraints.biggest));
-    return constraints.biggest;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      const { size } = yield* readLayout(
+        this.requiredLayoutSession.platformSize(taffyBounds(constraints)),
+      );
+      const bounded = size !== null;
+      const old = this.presentation.value;
+      if (
+        !old ||
+        old.bounded !== bounded ||
+        old.visible !== this.visible ||
+        old.reservation !== this.reservation
+      )
+        this.presentation.value = { bounded, visible: this.visible, reservation: this.reservation };
+      if (!bounded) return yield* readLayout(parentPerformLayout(constraints));
+      if (this.child) yield* readLayout(parentPerformLayout(BoxConstraints.tight(size!)));
+      return size!;
+    });
   }
 
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return constraints.hasBoundedWidth && constraints.hasBoundedHeight
-      ? constraints.biggest
-      : super.computeDryLayout(constraints);
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentComputeDryLayout = super.computeDryLayout.bind(this);
+    return layoutSteps(this, function* () {
+      const { size } = yield* readLayout(
+        this.requiredLayoutSession.platformSize(taffyBounds(constraints)),
+      );
+      return size ?? (yield* readLayout(parentComputeDryLayout(constraints)));
+    });
   }
 
   protected override hitTestSelf(): boolean {
@@ -186,8 +219,9 @@ export class RenderPlatformView extends NativeHitTestTarget(
   }
 
   override paint(context: PaintingContext): void {
-    const reservation = this.reservation;
-    if (this.bounded && reservation?.created) {
+    const state = this.presentation.value;
+    const reservation = state?.reservation;
+    if (state?.bounded && reservation?.created) {
       context.addLayer(
         new PlatformViewLayer({
           instanceId: reservation.identity.instanceId,

@@ -2,6 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Generated from packages/flutter/lib/src/widgets/desktop_text_selection_toolbar_layout_delegate.dart; SHA256 026363587d7411c1488761105e68147bf41093dd48b769b68b33c983812a5876
 import { SingleChildLayoutDelegate } from '../rendering/custom-layout.ts';
+import { afterLayout, type LayoutResult } from '../rendering/layout-result.ts';
 import { BoxConstraints } from '../rendering/constraints.ts';
 import { Offset } from '../../ui/offset.ts';
 import { protect } from '../../ui/value-math.ts';
@@ -16,14 +17,17 @@ export class DesktopTextSelectionToolbarLayoutDelegate extends SingleChildLayout
   override getConstraintsForChild(constraints: BoxConstraints): BoxConstraints {
     return constraints.loosen();
   }
-  override getPositionForChild(size: Size, childSize: Size): Offset {
-    const overhang: Offset = new Offset(
-      this.anchor.dx + childSize.width - size.width,
-      this.anchor.dy + childSize.height - size.height,
-    );
-    return new Offset(
-      overhang.dx > 0 ? this.anchor.dx - overhang.dx : this.anchor.dx,
-      overhang.dy > 0 ? this.anchor.dy - overhang.dy : this.anchor.dy,
+  override getPositionForChild(size: Size, child: Size): LayoutResult<Offset> {
+    return afterLayout(
+      this.layoutEngine.toolbarPosition({
+        kind: 'Desktop',
+        size,
+        child,
+        above: this.anchor,
+        below: this.anchor,
+        fits_above: null,
+      }),
+      (point) => new Offset(point.x, point.y),
     );
   }
   override shouldRelayout(oldDelegate: DesktopTextSelectionToolbarLayoutDelegate): boolean {

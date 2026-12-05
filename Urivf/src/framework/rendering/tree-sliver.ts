@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Reviewed corrections to pinned sliver_tree.dart, keeping its entire generated
-// base intact. Raw source parity and corrected product contracts have separate gates.
+// Nested and partial-range animation corrections for the adopted TreeSliver.
+import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { SourceRenderTreeSliver } from './sliver-tree.generated.ts';
 import type { RenderBox } from './object.ts';
 import type { SliverHitTestResult, SliverHitPosition } from './sliver.ts';
@@ -8,185 +8,153 @@ import type { PaintingContext } from '../painting/context.ts';
 import { Rect } from '../../ui/rect.ts';
 import type { UniqueKey } from '../../foundation/key.ts';
 import type { Offset } from '../../ui/offset.ts';
-import { dartNamedRecordRead } from '../../foundation/dart-named-record.ts';
 import {
   withTreePaintScrollOffset,
   treeVisibleAnimationIndices,
   fixedTreeExtent,
 } from './tree-sliver-source-adapter.ts';
-import { invariant } from '../../foundation/errors.ts';
 import { precisionErrorTolerance } from '../../foundation/constants.ts';
-import {
-  castSourceDartInt,
-  castSourceDartDouble,
-  boxSourceDartInt,
-  boxSourceDartDouble,
-} from '../../foundation/dart-numeric.ts';
+import { castSourceDartInt, boxSourceDartDouble } from '../../foundation/dart-numeric.ts';
 
 export class RenderTreeSliver extends SourceRenderTreeSliver {
   // The generated source captures a cache-limited travel distance once per
   // animation key. Retain that raw prefix and compose only nested displacement:
   // each descendant's own collapsed distance is subtracted once from an
   // ancestor's distance, before applying that ancestor's animation value.
-  private readonly baseDistances = new Map<
-    UniqueKey,
-    { from: number; end: number; prefix: number[]; position: number }
-  >();
+  private readonly baseDistances = new Map<UniqueKey, { prefix: number[]; position: number }>();
   private readonly previousRanges = new Map<UniqueKey, string>();
-  private range(key: UniqueKey): { from: number; to: number; value: number } {
-    const r = this.activeAnimations.get(key)!;
-    return {
-      from: castSourceDartInt(
-        dartNamedRecordRead(r, 'fromIndex', 0, ['fromIndex', 'toIndex', 'value']),
-      ),
-      to: castSourceDartInt(
-        dartNamedRecordRead(r, 'toIndex', 0, ['fromIndex', 'toIndex', 'value']),
-      ),
-      value: castSourceDartDouble(
-        dartNamedRecordRead(r, 'value', 0, ['fromIndex', 'toIndex', 'value']),
-      ),
-    };
+
+  protected override get cumulativeTreeTravel(): boolean {
+    return false;
   }
-  private nestedKeys(key: UniqueKey, directOnly = true): UniqueKey[] {
-    const parent = this.range(key),
-      all = [...this.activeAnimations.keys]
-        .filter((child) => {
-          if (child === key) return false;
-          const r = this.range(child);
-          return r.from > parent.from && r.to <= parent.to;
-        })
-        .sort((a, b) => this.range(a).from - this.range(b).from),
-      direct: UniqueKey[] = [];
+  private nestedKeys(key: UniqueKey): UniqueKey[] {
+    const outer = this.animationRange(key);
+    const all = [...this.activeAnimations.keys]
+      .filter((child) => {
+        const range = this.animationRange(child);
+        return range.from > outer.from && range.to <= outer.to;
+      })
+      .sort((a, b) => this.animationRange(a).from - this.animationRange(b).from);
+    const direct: UniqueKey[] = [];
     let end = -1;
-    if (!directOnly) return all;
     for (const child of all) {
-      const r = this.range(child);
-      if (r.from <= end) continue;
-      direct.push(child);
-      end = r.to;
+      const r = this.animationRange(child);
+      if (r.from > end) {
+        direct.push(child);
+        end = r.to;
+      }
     }
     return direct;
   }
-  // A source active-list change shifts ranges. Distances from the old topology
-  // cannot survive; ordinary value/scroll changes retain the captured prefix.
-  override _dart_7b9586d3cedbce5e_updateAnimationCache(): void {
-    let moved = false;
-    for (const key of this.activeAnimations.keys) {
-      const r = this.range(key),
-        identity = r.from + ':' + r.to;
-      if (this.previousRanges.has(key) && this.previousRanges.get(key) !== identity) moved = true;
-    }
-    if (moved) {
-      this.baseDistances.clear();
-      this._dart_7b9586d3cedbce5e_animationOffsets.clear();
-    }
-    const snapshot = [...this.previousRanges.keys()];
-    for (const key of snapshot)
-      if (this.activeAnimations.get(key) === null) {
-        this.previousRanges.delete(key);
-        this.baseDistances.delete(key);
+  override _dart_7b9586d3cedbce5e_updateAnimationCache(): LayoutResult<void> {
+    const update = super._dart_7b9586d3cedbce5e_updateAnimationCache.bind(this);
+    return layoutSteps(this, function* () {
+      for (const key of this.activeAnimations.keys) {
+        const { from, to } = this.animationRange(key);
+        if (this.previousRanges.has(key) && this.previousRanges.get(key) !== from + ':' + to) {
+          this.baseDistances.clear();
+          this._dart_7b9586d3cedbce5e_animationOffsets.clear();
+          break;
+        }
       }
-    for (const key of this.activeAnimations.keys) {
-      const r = this.range(key);
-      this.previousRanges.set(key, r.from + ':' + r.to);
-      const base = this.baseDistances.get(key);
-      if (base)
-        this._dart_7b9586d3cedbce5e_animationOffsets.set(
-          key,
-          boxSourceDartDouble(base.prefix.at(-1)!),
-        );
-    }
-    super._dart_7b9586d3cedbce5e_updateAnimationCache();
-    for (const [key, base] of this.baseDistances) this.ensureNestedDistances(key, base.position);
-    this.composeDistances();
+      for (const key of [...this.previousRanges.keys()])
+        if (this.activeAnimations.get(key) === null) {
+          this.previousRanges.delete(key);
+          this.baseDistances.delete(key);
+        }
+      for (const key of this.activeAnimations.keys) {
+        const { from, to } = this.animationRange(key);
+        this.previousRanges.set(key, from + ':' + to);
+        const base = this.baseDistances.get(key);
+        if (base)
+          this._dart_7b9586d3cedbce5e_animationOffsets.set(
+            key,
+            boxSourceDartDouble(base.prefix.at(-1)!),
+          );
+      }
+      yield* readLayout(update());
+      for (const [key, base] of this.baseDistances)
+        yield* readLayout(this.ensureNestedDistances(key, base.position));
+      return this.composeDistances();
+    });
   }
-  /**
-   * @dartParam position double
-   * @dartParamOrigin position explicit
-   */
   override _dart_7b9586d3cedbce5e_computeAnimationOffsetFor(
     key: UniqueKey,
     position: number,
-  ): void {
-    if (!this.baseDistances.has(key)) {
-      super._dart_7b9586d3cedbce5e_computeAnimationOffsetFor(key, position);
-      const r = this.range(key),
-        prefix = [0],
-        target = this.constraints.scrollOffset + this.constraints.remainingCacheExtent;
-      let cursor = position,
-        index = r.from;
-      while (index <= r.to && cursor < target) {
-        const extent = this.itemExtentBuilder(index, this.layoutDimensions)!;
-        prefix.push(prefix.at(-1)! + extent);
-        cursor += extent;
-        index++;
+  ): LayoutResult<void> {
+    const measureSource = super._dart_7b9586d3cedbce5e_computeAnimationOffsetFor.bind(this);
+    return layoutSteps(this, function* () {
+      if (!this.baseDistances.has(key)) {
+        yield* readLayout(measureSource(key, position));
+        const prefix = [0];
+        yield* readLayout(this.captureTreeDistance(key, position, prefix));
+        this.baseDistances.set(key, { prefix, position });
+        yield* readLayout(this.ensureNestedDistances(key, position));
       }
-      this.baseDistances.set(key, { from: r.from, end: index - 1, prefix, position });
-      this.ensureNestedDistances(key, position);
-    }
-    this.composeDistances();
+      return this.composeDistances();
+    });
   }
-  private ensureNestedDistances(key: UniqueKey, position: number): void {
-    const parent = this.range(key);
-    for (const child of this.nestedKeys(key)) {
-      if (this.baseDistances.has(child)) continue;
-      const r = this.range(child);
-      let childPosition = position;
-      for (let index = parent.from - 1; index < r.from - 1; index++)
-        childPosition += this.itemExtentBuilder(index, this.layoutDimensions)!;
-      this._dart_7b9586d3cedbce5e_computeAnimationOffsetFor(child, childPosition);
-    }
-  }
-  private visibleDistance(
-    key: UniqueKey,
-    end: number,
-    cache: Map<UniqueKey, Map<number, number>>,
-  ): number {
-    const base = this.baseDistances.get(key);
-    if (!base) return 0;
-    const limit = Math.min(end, base.end);
-    if (limit < base.from) return 0;
-    const previous = cache.get(key)?.get(limit);
-    if (previous !== undefined) return previous;
-    let distance = base.prefix[limit - base.from + 1]!;
-    for (const child of this.nestedKeys(key, false)) {
-      const r = this.range(child);
-      if (r.from <= limit) distance -= this.visibleDistance(child, limit, cache) * (1 - r.value);
-    }
-    const value = Math.max(0, distance);
-    let memo = cache.get(key);
-    if (!memo) {
-      memo = new Map();
-      cache.set(key, memo);
-    }
-    memo.set(limit, value);
-    return value;
-  }
-  private composeDistances(): void {
-    const cache = new Map<UniqueKey, Map<number, number>>();
-    for (const key of this.baseDistances.keys())
-      this._dart_7b9586d3cedbce5e_animationOffsets.set(
-        key,
-        boxSourceDartDouble(this.visibleDistance(key, Infinity, cache)),
-      );
-  }
-  // Inner segments must also respect every enclosing parent's trailing edge.
-  // The source painter still owns traversal, clip handles and layer retirement.
-  private clipStart(parent: number): number {
-    let start =
-      this.indexToLayoutOffset(0, parent) + this.itemExtentBuilder(parent, this.layoutDimensions)!;
-    for (const key of this.activeAnimations.keys) {
-      const r = this.range(key);
-      if (r.from <= parent && parent <= r.to) {
-        const ancestor = r.from - 1;
-        start = Math.max(
-          start,
-          this.indexToLayoutOffset(0, ancestor) +
-            this.itemExtentBuilder(ancestor, this.layoutDimensions)!,
+  private ensureNestedDistances(key: UniqueKey, position: number): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const parent = this.animationRange(key);
+      for (const child of this.nestedKeys(key)) {
+        if (this.baseDistances.has(child)) continue;
+        const range = this.animationRange(child);
+        let childPosition = position,
+          extents: number[] = [];
+        const advance = () =>
+          this.requiredLayoutSession.variedExtent({
+            start: 0,
+            position: childPosition,
+            target: null,
+            extents,
+          });
+        for (let index = parent.from - 1; index < range.from - 1; index++) {
+          extents.push(this.itemExtentBuilder(index, this.layoutDimensions)!);
+          if (extents.length === 128) {
+            childPosition = (yield* readLayout(advance())).position;
+            extents = [];
+          }
+        }
+        if (extents.length) childPosition = (yield* readLayout(advance())).position;
+        yield* readLayout(
+          this._dart_7b9586d3cedbce5e_computeAnimationOffsetFor(child, childPosition),
         );
       }
+    });
+  }
+  private composeDistances(): LayoutResult<void> {
+    if (!this.baseDistances.size) return;
+    const keys = [...this.activeAnimations.keys];
+    return afterLayout(
+      this.requiredLayoutSession.treeDistances(
+        keys.map((key) => ({
+          ...this.animationRange(key),
+          prefix: this.baseDistances.get(key)?.prefix ?? [],
+        })),
+      ),
+      (distances) => {
+        keys.forEach((key, i) => {
+          if (this.baseDistances.has(key))
+            this._dart_7b9586d3cedbce5e_animationOffsets.set(
+              key,
+              boxSourceDartDouble(distances[i]!),
+            );
+        });
+      },
+    );
+  }
+  protected override clipRowIndices(first: number, last: number): number[] {
+    const parents = treeVisibleAnimationIndices(
+      [...this._dart_7b9586d3cedbce5e_animationLeadingIndices.keys].map(castSourceDartInt),
+      { first, last },
+    );
+    const required = new Set(parents);
+    for (const key of this.activeAnimations.keys) {
+      const r = this.animationRange(key);
+      if (parents.some((p) => r.from <= p && p <= r.to)) required.add(r.from - 1);
     }
-    return start;
+    return [...required];
   }
   override dispose(): void {
     try {
@@ -201,107 +169,48 @@ export class RenderTreeSliver extends SourceRenderTreeSliver {
       ? fixedTreeExtent(this.itemExtentBuilder)
       : null;
   }
-  /** Explicit constant-row facade specialization; all variable/animated paths
-   * continue through the complete source algorithm and reviewed correction. */
-  /**
-   * @dartParam itemExtent double
-   * @dartParamOrigin itemExtent explicit
-   * @dartParam index int
-   * @dartParamOrigin index explicit
-   * @dartReturn double
-   * @dartReturnOrigin explicit
-   */
-  override indexToLayoutOffset(itemExtent: number, index: number): number {
-    const extent = this.fixedExtent;
-    if (extent === null) return super.indexToLayoutOffset(itemExtent, index);
-    return Math.max(0, Math.min(index, this.childManager.estimatedChildCount!)) * extent;
+
+  private fixedIndex(
+    kind: 'Offset' | 'First' | 'Last',
+    value: number,
+    extent: number,
+  ): LayoutResult<number> {
+    return this.requiredLayoutSession.treeIndex({
+      kind,
+      value,
+      extent,
+      count: this.childManager.estimatedChildCount!,
+      tolerance: precisionErrorTolerance,
+    });
   }
-  /**
-   * @dartParam scrollOffset double
-   * @dartParamOrigin scrollOffset explicit
-   * @dartParam itemExtent double
-   * @dartParamOrigin itemExtent explicit
-   * @dartReturn int
-   * @dartReturnOrigin explicit
-   */
-  override getMinChildIndexForScrollOffset(scrollOffset: number, itemExtent: number): number {
+  override indexToLayoutOffset(itemExtent: number, index: number): LayoutResult<number> {
     const extent = this.fixedExtent;
-    if (extent === null) return super.getMinChildIndexForScrollOffset(scrollOffset, itemExtent);
-    const exact = scrollOffset / extent,
-      rounded = Math.round(exact),
-      index =
-        Math.abs(scrollOffset - rounded * extent) < precisionErrorTolerance
-          ? rounded
-          : Math.floor(exact);
-    return Math.max(0, Math.min(index, this.childManager.estimatedChildCount! - 1));
+    return extent === null
+      ? super.indexToLayoutOffset(itemExtent, index)
+      : this.fixedIndex('Offset', index, extent);
   }
-  /**
-   * @dartParam scrollOffset double
-   * @dartParamOrigin scrollOffset explicit
-   * @dartParam itemExtent double
-   * @dartParamOrigin itemExtent explicit
-   * @dartReturn int
-   * @dartReturnOrigin explicit
-   */
-  override getMaxChildIndexForScrollOffset(scrollOffset: number, itemExtent: number): number {
+  override getMinChildIndexForScrollOffset(
+    offset: number,
+    itemExtent: number,
+  ): LayoutResult<number> {
     const extent = this.fixedExtent;
-    if (extent === null) return super.getMaxChildIndexForScrollOffset(scrollOffset, itemExtent);
-    const exact = scrollOffset / extent,
-      rounded = Math.round(exact),
-      index =
-        Math.abs(scrollOffset - rounded * extent) < precisionErrorTolerance
-          ? rounded - 1
-          : Math.ceil(exact) - 1;
-    return Math.max(0, Math.min(index, this.childManager.estimatedChildCount! - 1));
+    return extent === null
+      ? super.getMinChildIndexForScrollOffset(offset, itemExtent)
+      : this.fixedIndex('First', offset, extent);
   }
-  /** @dartParam scrollOffset double
-   * @dartReturn int */
-  override _dart_7b9586d3cedbce5e_getChildIndexForScrollOffset(scrollOffset: number): number {
-    if (scrollOffset === 0) return 0;
-    let position = 0,
-      index = 0;
-    const count = this.childManager.estimatedChildCount;
-    while (position < scrollOffset) {
-      if (count !== null && index >= count) break;
-      invariant(
-        index < 1_000_000,
-        'tree-extent-query-budget',
-        'Tree extent builder exceeded the Core varied-extent query budget',
-      );
-      const extent = this.itemExtentBuilder(index, this.layoutDimensions);
-      if (extent === null) break;
-      const key = this._dart_7b9586d3cedbce5e_animationLeadingIndices.get(boxSourceDartInt(index));
-      let collapsed = 0;
-      if (key !== null) {
-        if (this._dart_7b9586d3cedbce5e_animationOffsets.get(key) === null)
-          this._dart_7b9586d3cedbce5e_computeAnimationOffsetFor(key, position);
-        const animation = this.activeAnimations.get(key)!;
-        collapsed =
-          castSourceDartDouble(this._dart_7b9586d3cedbce5e_animationOffsets.get(key)!) *
-          (1 -
-            castSourceDartDouble(
-              dartNamedRecordRead(animation, 'value', 0, ['fromIndex', 'toIndex', 'value']),
-            ));
-      }
-      position += extent;
-      ++index;
-      // The parent row remains visible; collapse shifts only the following rows.
-      if (position >= scrollOffset) break;
-      // Apply each segment's collapsed distance once, not once per later child.
-      position -= collapsed;
-    }
-    return Math.max(0, index - 1);
+  override getMaxChildIndexForScrollOffset(
+    offset: number,
+    itemExtent: number,
+  ): LayoutResult<number> {
+    const extent = this.fixedExtent;
+    return extent === null
+      ? super.getMaxChildIndexForScrollOffset(offset, itemExtent)
+      : this.fixedIndex('Last', offset, extent);
   }
   override sourcePaint(context: PaintingContext, offset: Offset): void {
-    const first = this.firstChild,
-      last = this.lastChild;
-    const range =
-        first && last ? { first: this.indexOf(first), last: this.indexOf(last) } : undefined,
+    const range = this.paintedRange.value,
       parents = range
-        ? treeVisibleAnimationIndices(
-            this._dart_7b9586d3cedbce5e_animationLeadingIndices.keys.map(castSourceDartInt),
-            range,
-          ).sort((a, b) => a - b)
+        ? treeVisibleAnimationIndices(this.paintedParents.value.keys(), range).sort((a, b) => a - b)
         : [];
     let clipIndex = 0;
     withTreePaintScrollOffset(
@@ -311,11 +220,9 @@ export class RenderTreeSliver extends SourceRenderTreeSliver {
       range,
       () => {
         const parent = parents[clipIndex]!,
-          trailing = parents[++clipIndex] ?? this.indexOf(last!),
-          start = this.clipStart(parent),
-          end =
-            this.indexToLayoutOffset(0, trailing) +
-            this.itemExtentBuilder(trailing, this.layoutDimensions)!;
+          trailing = parents[++clipIndex] ?? range!.last,
+          start = this.paintRowEdge(parent).leading,
+          end = this.paintRowEdge(trailing).end;
         return Rect.fromLTWH(0, start, this.constraints.crossAxisExtent, Math.max(0, end - start));
       },
     );
@@ -326,13 +233,14 @@ export class RenderTreeSliver extends SourceRenderTreeSliver {
     position: SliverHitPosition,
   ): boolean {
     // Use the same parent-delimited segments as the generated source painter.
-    const index = this.indexOf(child),
-      parents = treeVisibleAnimationIndices(
-        this._dart_7b9586d3cedbce5e_animationLeadingIndices.keys.map(castSourceDartInt),
-        { first: this.indexOf(this.firstChild!), last: this.indexOf(this.lastChild!) },
-      ).sort((a, b) => a - b);
+    const range = this.paintedRange.value;
+    if (!range) return false;
+    const index = this.indexOf(child);
+    const parents = treeVisibleAnimationIndices(this.paintedParents.value.keys(), range).sort(
+      (a, b) => a - b,
+    );
     let parent: number | null = null,
-      trailing = this.indexOf(this.lastChild!);
+      trailing = range.last;
     for (const boundary of parents) {
       if (boundary < index) parent = boundary;
       else {
@@ -341,10 +249,8 @@ export class RenderTreeSliver extends SourceRenderTreeSliver {
       }
     }
     if (parent !== null) {
-      const leading = this.clipStart(parent);
-      const end =
-        this.indexToLayoutOffset(0, trailing) +
-        this.itemExtentBuilder(trailing, this.layoutDimensions)!;
+      const leading = this.paintRowEdge(parent).leading;
+      const end = this.paintRowEdge(trailing).end;
       const main = position.mainAxisPosition + this.constraints.scrollOffset;
       if (main < leading || main >= end) return false;
     }

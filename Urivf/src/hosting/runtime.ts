@@ -98,6 +98,7 @@ export interface DialogWindowHost extends Disposable {
   stop(): void;
 }
 export interface ViewServices {
+  readonly taffy?: import('./taffy.ts').TaffySession;
   readonly platformViews?: import('./platform-views.ts').PlatformViewRegistry;
   readonly setViewLocale?: (locale: string, textDirection: 'ltr' | 'rtl') => void;
   readonly dialogWindows?: DialogWindowHost;
@@ -145,7 +146,7 @@ export interface ViewControllerContext extends ViewServices {
   readonly reportError?: (error: unknown) => void;
 }
 export interface ViewController {
-  build(context: SceneContext): SceneFrameSource;
+  build(context: SceneContext): SceneFrameSource | Promise<SceneFrameSource>;
   /** Request a rebuild after development code changes without replacing the controller. */
   queueWidgetRebuild?(revision: number): void;
   setVisible?(visible: boolean): void;
@@ -196,7 +197,9 @@ export class ViewRuntime implements Disposable {
   /** Optional owner-controlled CPU trace; disabled in ordinary execution. */
   frameDiagnostics: FrameDiagnostics | undefined;
   private metrics: ViewMetrics;
-  private pending: { frame: PaintFrame; lease: ResourceLease; preparedAt?: number } | undefined;
+  private pending:
+    | { frame: PaintFrame; lease: ResourceLease; preparedAt?: number; asynchronous: boolean }
+    | undefined;
   private submitting: { frame: PaintFrame; lease: ResourceLease } | undefined;
   private submissionFinished: (() => void) | undefined;
   private task: FrameRequest | undefined;
@@ -226,7 +229,9 @@ export class ViewRuntime implements Disposable {
   private creditBinding: Disposable | undefined;
   private inputAdmissionWatermark: number | undefined;
   private observedSubmissions = new Map<number, FrameBuildToken>();
-  readonly scene: (context: SceneContext) => SceneFrameSource;
+  private building: Promise<void> | undefined;
+  private deferMotionUntilBuilt = false;
+  readonly scene: (context: SceneContext) => SceneFrameSource | Promise<SceneFrameSource>;
   constructor(
     private readonly session: AppSession,
     private readonly options: ViewOptions,
@@ -440,6 +445,16 @@ export class ViewRuntime implements Disposable {
     if (failed) throw failure;
   }
   dispatchPointer(event: PointerEvent): void {
+    if (
+      this.building &&
+      this.deferMotionUntilBuilt &&
+      !this.drainingPointers &&
+      event.kind === 'move' &&
+      event.device === 'touch'
+    ) {
+      this.queuePointer(event);
+      return;
+    }
     this.flushPointerInput();
     if (
       this.state === 'open' &&
@@ -485,6 +500,7 @@ export class ViewRuntime implements Disposable {
         this.task?.afterInput &&
         this.visible &&
         !this.forcedFrame &&
+        !this.building &&
         !this.submitting &&
         this.options.renderer.canBuildFrame?.()
       )
@@ -797,7 +813,19 @@ export class ViewRuntime implements Disposable {
     if (this.state === 'open' && this.visible) this.controller?.handleStatusBarTap?.();
   }
   private buildPending(forced = false): false | void {
+    if (this.building) return false;
     if (!this.dirty) return;
+    // A future animation tick may already be requested while native layout
+    // finishes. Give its completed, still-current scene a submission slot.
+    if (
+      !forced &&
+      this.pending?.asynchronous &&
+      this.pending.frame.token.inputSequence === this.inputSequence &&
+      this.controller?.canSubmitPreparedFrame?.(this.pending.frame.token) === true
+    ) {
+      this.schedulePump();
+      return;
+    }
     // Keep one prepared CPU frame ahead of native without rebuilding it on
     // every busy tick. When credit returns, a dirty scene replaces that still
     // unsubmitted frame rather than queuing old state in front of new input.
@@ -848,6 +876,61 @@ export class ViewRuntime implements Disposable {
             resources: this.session.resources,
             ...(diagnostics ? { frameDiagnostics: diagnostics } : {}),
           });
+    if (commands instanceof Promise) {
+      this.building = commands
+        .then((source) => {
+          this.captureBuiltFrame(token, source, empty, true);
+          const renderer = this.options.renderer;
+          const captured = this.pending?.frame.token.sequence === token.sequence;
+          const recovering = this.deferMotionUntilBuilt;
+          if (captured) this.deferMotionUntilBuilt = false;
+          else if (
+            this.metrics === token.metrics &&
+            token.inputSequence !== this.inputSequence &&
+            this.controller?.shouldSubmitFrame?.() === false
+          )
+            // Let one retry finish during a continuous drag. The next tick
+            // delivers every buffered sample, in order, against that geometry.
+            this.deferMotionUntilBuilt = true;
+          // The direct host reserved this tick for this build. Its synchronous
+          // path submits on completion too. A busy GPU retries on the clock.
+          if (
+            captured &&
+            this.state === 'open' &&
+            this.visible &&
+            !this.forcedFrame &&
+            renderer.singleSubmissionPerTick &&
+            !renderer.latestInputAdmission &&
+            (recovering || !this.pointerMailbox.length) &&
+            token.inputSequence === this.inputSequence &&
+            renderer.canBuildFrame?.() === true &&
+            (!this.dirty || this.controller?.canSubmitPreparedFrame?.(token) === true)
+          ) {
+            const result = this.pump();
+            if (result?.status === 'unknown')
+              throw new Error('Renderer submission failed: ' + result.reason);
+          }
+        })
+        .catch((error) => {
+          if (this.state === 'open') this.failFrameCallback(error);
+        })
+        .finally(() => {
+          this.building = undefined;
+          if (this.state === 'open') this.schedulePump();
+        });
+      return false;
+    }
+    this.captureBuiltFrame(token, commands, empty);
+    if (this.pending?.frame.token.sequence === token.sequence) this.deferMotionUntilBuilt = false;
+  }
+
+  private captureBuiltFrame(
+    token: FrameBuildToken,
+    commands: SceneFrameSource,
+    empty: boolean,
+    asynchronous = false,
+  ): void {
+    const diagnostics = this.frameDiagnostics;
     try {
       if (this.state !== 'open' || this.metrics !== token.metrics) return;
       if (empty) {
@@ -880,7 +963,12 @@ export class ViewRuntime implements Disposable {
         lease = this.session.resources.acquire(frame.resources);
         this.clearPending();
         if (this.state !== 'open' || this.metrics !== token.metrics) return;
-        this.pending = { frame, lease, ...(diagnostics ? { preparedAt: diagnostics.now() } : {}) };
+        this.pending = {
+          frame,
+          lease,
+          asynchronous,
+          ...(diagnostics ? { preparedAt: diagnostics.now() } : {}),
+        };
         lease = undefined;
       } catch (error) {
         failed = true;
@@ -1070,6 +1158,7 @@ export class ViewRuntime implements Disposable {
   private schedulePump(): void {
     if (
       !this.task &&
+      (!this.building || (!this.deferMotionUntilBuilt && this.pointerMailbox.length > 0)) &&
       (this.visible || this.forcedFrame) &&
       (this.dirty ||
         this.pending ||
@@ -1081,6 +1170,17 @@ export class ViewRuntime implements Disposable {
         this.frameTiming = timing;
         if (this.state !== 'open' || (!this.visible && !this.forcedFrame)) {
           this.task = undefined;
+          return;
+        }
+        // Pointer motion uses the last published geometry even while a new
+        // layout is waiting on IPC. Leave forced frames and build work queued.
+        if (this.building) {
+          try {
+            if (!this.deferMotionUntilBuilt) this.flushPointerInput();
+            this.task = undefined;
+          } catch (error) {
+            this.failFrameCallback(error);
+          }
           return;
         }
         const forced = this.forcedFrame;
@@ -1221,7 +1321,7 @@ export class ViewRuntime implements Disposable {
       errors.push(error);
     }
     try {
-      this.controller?.dispose();
+      if (!this.building) this.controller?.dispose();
     } catch (error) {
       errors.push(error);
     }
@@ -1252,6 +1352,10 @@ export class ViewRuntime implements Disposable {
     return closing;
   }
   private async finishClose(): Promise<void> {
+    if (this.building) {
+      await this.building;
+      this.controller?.dispose();
+    }
     // Only a reentrant close allocates this wait. Normal submissions retain
     // their synchronous lease transfer and need no per-frame Promise.
     if (this.submitting)

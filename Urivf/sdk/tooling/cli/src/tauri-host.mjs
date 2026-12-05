@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
+import { taffyPermissions } from './taffy-permissions.generated.mjs';
 import path from 'node:path';
 import {
   backendHash,
@@ -44,6 +45,7 @@ const plugin = 'urivf-platform:allow-';
 const basePermissions = [
   plugin + 'describe',
   plugin + 'clipboard-policy',
+  ...taffyPermissions,
   plugin + 'restoration-checkpoint',
 ];
 const windowsViewCommands = ['windows_platform_view', 'windows_platform_view_frame'];

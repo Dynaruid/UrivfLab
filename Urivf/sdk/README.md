@@ -65,3 +65,13 @@ Run `npm run generate:backend-bindings` after editing this declaration and `npm 
 Add a stylesheet `<link>` in `index.html` and use its `@font-face` family in a widget's `TextStyle`. The DOM frontend loads font URLs into CanvasKit at startup. The CDN must allow CORS for the stylesheet and font files. When the app omits `defaultFont`, the first linked face that loads becomes the default. The first bundled font serves as the fallback.
 
 For Tauri, list the HTTPS origins serving the stylesheets and font files in `urivf.targets.native.webFontOrigins`. This adds those origins to the generated style, font, and connection policies. [Cupertino App 2 example](../../sample/urivf-cupertino-app-2)
+
+## Layout sessions and custom delegates
+
+The SDK prepares a Taffy session before building each view. Web layout calls can return immediately. A native view awaits the Rust command on its Tauri host. For standalone Core, pass the session in `new PipelineOwner({ taffy: session })`, or call `root.setLayoutSession(session)` on a detached render tree. Await `owner.flushLayout(size)` before reading published geometry and close the session when its owner is finished. [Pipeline](../src/framework/rendering/object.ts) · [Web session factory](../src/hosting/taffy-web.ts)
+
+A custom multi-child delegate may implement `async performLayout(size)`. Await each `this.layoutChild(id, constraints)` whose result determines a later child's constraints or position, then call `this.positionChild(id, offset)`. Measure each required child exactly once. To add a built-in Rust operation, regenerate and check its bindings using the repository commands in the engine documentation. [Delegate contract](../src/framework/rendering/custom-layout.ts) · [Engine and binding generation](../engine/README.md#taffy-layout)
+
+Single-child delegate size, constraint and position callbacks can return values or promises. Flow also awaits its size and child constraint callbacks. RenderBox subclasses that read and write geometry across asynchronous child layouts can use `layoutSteps` and `readLayout` to resume each step in its original layout context. When calling a built-in table column policy outside a table, pass the view session to `minIntrinsicWidth(cells, width, session)`, `maxIntrinsicWidth(cells, width, session)` or `flex(cells, session)`. [Layout results and ordered steps](../src/framework/rendering/layout-result.ts) · [Table column policies](../src/framework/rendering/table.ts)
+
+For a standalone section index, await `index.indexAtOffset(offset, session)` to look up a row. Pass multiple offsets to `index.ranks(offsets, session)` to resolve them in a single request. [Section extent index](../src/framework/rendering/section-extent-index.ts)

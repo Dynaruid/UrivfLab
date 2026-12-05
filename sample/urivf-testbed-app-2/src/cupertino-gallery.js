@@ -463,7 +463,7 @@ class CupertinoGalleryState extends State {
             new Expanded(ListView.builder({
                 extentIndex: this.extents.forItems(catalog.map((demo) => demo.id)),
                 metricRevision: theme,
-                childPolicy: { mode: 'bounded', capacity: 2, preparation: 'disabled' },
+                childPolicy: { mode: 'bounded', capacity: 2, preparation: 'idle-build' },
                 controller: this.scroll,
                 primary: false,
                 findChildIndexCallback: (key) => {

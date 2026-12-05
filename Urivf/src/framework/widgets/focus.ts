@@ -66,6 +66,8 @@ export type FocusHighlightStrategy =
   (typeof FocusHighlightStrategy)[keyof typeof FocusHighlightStrategy];
 export type FocusHighlightModeListener = (mode: FocusHighlightMode) => void;
 export interface FocusManagerOptions {
+  /** @internal Views deliver automatic focus notifications after a suspended layout. */
+  readonly scheduleUpdate?: (update: () => void) => void;
   readonly defaultHighlightMode?: () => FocusHighlightMode;
   readonly mouseIsConnected?: () => boolean;
 }
@@ -113,6 +115,7 @@ interface NodeData {
 }
 const emptyFocusChildren: readonly FocusNode[] = Object.freeze([]);
 interface ManagerData {
+  readonly scheduleUpdate: (update: () => void) => void;
   generation: number;
   request: InputFocusRequest | undefined;
   primary: FocusNode | undefined;
@@ -216,7 +219,7 @@ function schedule(manager: FocusManager): void {
   const data = managerState(manager);
   if (data.scheduled) return;
   data.scheduled = true;
-  void Promise.resolve().then(() => {
+  data.scheduleUpdate(() => {
     if (data.dead || !data.scheduled) return;
     try {
       manager.applyFocusChangesIfNeeded();
@@ -908,6 +911,7 @@ export class FocusManager extends ChangeNotifier {
     super();
     this.rootScope = new FocusScopeNode({ debugLabel: 'Root Focus Scope' });
     managers.set(this, {
+      scheduleUpdate: options.scheduleUpdate ?? queueMicrotask,
       generation: 0,
       request: undefined,
       primary: undefined,

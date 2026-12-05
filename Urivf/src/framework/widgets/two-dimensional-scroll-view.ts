@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Finite Urivf facade over the complete pinned source two-dimensional closure.
+import { layoutSteps, readLayout, type LayoutResult } from '../rendering/layout-result.ts';
 import { ChangeNotifier } from '../../foundation/notifier.ts';
 import { invariant, UrivfError } from '../../foundation/errors.ts';
 import { FlutterErrorDetails } from '../../foundation/assertions.ts';
@@ -586,65 +587,68 @@ class _RenderFiniteGrid extends SourceRenderTwoDimensionalViewport {
     this.grid = grid;
     this.markNeedsLayout({ withDelegateRebuild: true });
   }
-  override layoutChildSequence(): void {
-    const { width, height } = this.viewportDimension,
-      o = this.grid;
-    invariant(
-      Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0,
-      'unbounded-two-axis',
-      'Two-axis viewport requires finite positive width and height',
-    );
-    for (const [position, extent] of [
-      [this.horizontalOffset, Math.max(0, o.columnCount * o.columnExtent - width)],
-      [this.verticalOffset, Math.max(0, o.rowCount * o.rowExtent - height)],
-    ] as const) {
-      if (position instanceof ScrollPositionWithSingleContext && !position.hasContentDimensions) {
-        const target = Math.max(0, Math.min(extent, position.pixels));
-        if (target !== position.pixels) position.correctBy(target - position.pixels);
-      }
-      let accepted = false;
-      for (let tries = 0; tries < 8 && !accepted; tries++)
-        accepted = position.applyContentDimensions(0, extent);
+  override layoutChildSequence(): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const { width, height } = this.viewportDimension,
+        o = this.grid;
       invariant(
-        accepted,
-        'unstable-two-axis-dimensions',
-        'Grid scroll dimensions did not converge',
+        Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0,
+        'unbounded-two-axis',
+        'Two-axis viewport requires finite positive width and height',
       );
-    }
-    const x = this.horizontalOffset.pixels,
-      y = this.verticalOffset.pixels,
-      cache = o.cacheExtent ?? 100;
-    const firstRow = Math.min(o.rowCount, Math.max(0, Math.floor((y - cache) / o.rowExtent))),
-      lastRow = Math.max(
-        firstRow,
-        Math.min(o.rowCount, Math.ceil((y + height + cache) / o.rowExtent)),
-      ),
-      firstCol = Math.min(o.columnCount, Math.max(0, Math.floor((x - cache) / o.columnExtent))),
-      lastCol = Math.max(
-        firstCol,
-        Math.min(o.columnCount, Math.ceil((x + width + cache) / o.columnExtent)),
-      );
-    if ((lastRow - firstRow) * (lastCol - firstCol) > 4096) {
-      this.reportDensity?.(
-        new UrivfError(
-          'oversize-two-axis-density',
-          'Grid viewport/cache would exceed4096 live cells; increase extents or reduce cache',
-        ),
-      );
-      return;
-    }
-    (this.delegate as _GridDelegate).beginLayout();
-    for (let row = firstRow; row < lastRow; row++)
-      for (let col = firstCol; col < lastCol; col++) {
-        const child = this.buildOrObtainChildFor(new ChildVicinity({ xIndex: col, yIndex: row }));
-        if (!child) continue;
-        child.layout(BoxConstraints.tight({ width: o.columnExtent, height: o.rowExtent }), {
-          parentUsesSize: true,
-        });
-        this.parentDataOf(child).layoutOffset = new Offset(
-          col * o.columnExtent - x,
-          row * o.rowExtent - y,
+      const axes = {
+        viewport: { width, height },
+        cell: { width: o.columnExtent, height: o.rowExtent },
+        rows: o.rowCount,
+        columns: o.columnCount,
+      };
+      const max = yield* readLayout(this.requiredLayoutSession.gridDimensions(axes));
+      for (const [position, extent] of [
+        [this.horizontalOffset, max.width],
+        [this.verticalOffset, max.height],
+      ] as const) {
+        if (position instanceof ScrollPositionWithSingleContext && !position.hasContentDimensions) {
+          const target = Math.max(0, Math.min(extent, position.pixels));
+          if (target !== position.pixels) position.correctBy(target - position.pixels);
+        }
+        let accepted = false;
+        for (let tries = 0; tries < 8 && !accepted; tries++)
+          accepted = position.applyContentDimensions(0, extent);
+        invariant(
+          accepted,
+          'unstable-two-axis-dimensions',
+          'Grid scroll dimensions did not converge',
         );
       }
+      const x = this.horizontalOffset.pixels,
+        y = this.verticalOffset.pixels,
+        cache = o.cacheExtent ?? 100;
+      const window = yield* readLayout(
+        this.requiredLayoutSession.gridWindow({ axes, pixels: { x, y }, cache }),
+      );
+      if (window.oversize) {
+        this.reportDensity?.(
+          new UrivfError(
+            'oversize-two-axis-density',
+            'Grid viewport/cache would exceed4096 live cells; increase extents or reduce cache',
+          ),
+        );
+        return;
+      }
+      (this.delegate as _GridDelegate).beginLayout();
+      for (const [iy, top] of window.ys.entries())
+        for (const [ix, left] of window.xs.entries()) {
+          const row = window.first_row + iy,
+            col = window.first_column + ix;
+          const child = this.buildOrObtainChildFor(new ChildVicinity({ xIndex: col, yIndex: row }));
+          if (!child) continue;
+          yield* readLayout(
+            child.layout(BoxConstraints.tight({ width: o.columnExtent, height: o.rowExtent }), {
+              parentUsesSize: true,
+            }),
+          );
+          this.parentDataOf(child).layoutOffset = new Offset(left, top);
+        }
+    });
   }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // RenderProxySliver/RenderSliverAnimatedOpacity from pinned rendering/proxy_sliver.dart.
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { RenderSliver, SliverPhysicalParentData } from './sliver.ts';
 import type { SliverConstraints, SliverHitTestResult, SliverHitPosition } from './sliver.ts';
 import { RenderObject, SemanticsAnnotationsMixin } from './object.ts';
@@ -51,15 +52,17 @@ export abstract class RenderProxySliver extends RenderSliver {
     if (!(child.parentData instanceof SliverPhysicalParentData))
       child.parentData = new SliverPhysicalParentData();
   }
-  protected override performLayout(constraints: SliverConstraints): void {
-    const child = this.child;
-    invariant(
-      child !== null,
-      'missing-proxy-sliver-child',
-      'Proxy sliver requires a child during layout',
-    );
-    child.layout(constraints, { parentUsesSize: true });
-    this.geometry = child.geometry;
+  protected override performLayout(constraints: SliverConstraints): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      invariant(
+        child !== null,
+        'missing-proxy-sliver-child',
+        'Proxy sliver requires a child during layout',
+      );
+      yield* readLayout(child.layout(constraints, { parentUsesSize: true }));
+      this.geometry = child.geometry;
+    });
   }
   override paint(context: PaintingContext): void {
     if (this.child !== null) this.paintChild(context, this.child);

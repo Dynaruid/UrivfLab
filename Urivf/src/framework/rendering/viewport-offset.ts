@@ -59,6 +59,10 @@ export abstract class ViewportOffset extends ChangeNotifier {
     return new _FixedViewportOffset(0);
   }
   abstract get pixels(): number;
+  /** @internal Optional sampled position for a read-only native layout plan. */
+  _pixelsForScrollPlan(): number | undefined {
+    return undefined;
+  }
   abstract get hasPixels(): boolean;
   abstract applyViewportDimension(viewportDimension: number): boolean;
   abstract applyContentDimensions(minScrollExtent: number, maxScrollExtent: number): boolean;
@@ -84,6 +88,9 @@ export abstract class ViewportOffset extends ChangeNotifier {
   }
 }
 class _FixedViewportOffset extends ViewportOffset {
+  override _pixelsForScrollPlan(): number {
+    return this._pixels;
+  }
   constructor(private _pixels: number) {
     super();
   }

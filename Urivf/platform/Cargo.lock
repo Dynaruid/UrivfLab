@@ -1880,35 +1880,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "urivf-platform-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "specta",
-]
-
-[[package]]
-name = "urivf-platform-web"
-version = "0.1.0"
-dependencies = [
- "js-sys",
- "urivf-platform-core",
- "serde_json",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "urivf-platform-web-default"
-version = "0.1.0"
-dependencies = [
- "urivf-platform-core",
- "urivf-platform-web",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3405,6 +3376,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-store"
+version = "2.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2981fb70ff65a4d2ffc4e366d8f3e45996a85fdb72af4f7ee274bcbda824fa37"
+dependencies = [
+ "dunce",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "tauri-plugin-urivf-platform"
 version = "0.1.0"
 dependencies = [
@@ -3412,7 +3399,6 @@ dependencies = [
  "cc",
  "glib",
  "muda",
- "urivf-platform-core",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
@@ -3428,24 +3414,10 @@ dependencies = [
  "tauri-plugin-fs",
  "tauri-plugin-store",
  "tauri-specta",
+ "urivf-platform-core",
+ "urivf-taffy",
  "webview2-com",
  "windows",
-]
-
-[[package]]
-name = "tauri-plugin-store"
-version = "2.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2981fb70ff65a4d2ffc4e366d8f3e45996a85fdb72af4f7ee274bcbda824fa37"
-dependencies = [
- "dunce",
- "serde",
- "serde_json",
- "tauri",
- "tauri-plugin",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -3887,6 +3859,39 @@ name = "unicode-segmentation"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
+
+[[package]]
+name = "urivf-platform-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "specta",
+]
+
+[[package]]
+name = "urivf-platform-web"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "serde_json",
+ "urivf-platform-core",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "urivf-platform-web-default"
+version = "0.1.0"
+dependencies = [
+ "urivf-platform-core",
+ "urivf-platform-web",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "urivf-taffy"
+version = "0.1.0"
 
 [[package]]
 name = "url"

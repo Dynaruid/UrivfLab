@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import { execution } from './layout-context.ts';
+import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
   RenderSliverMultiBoxAdaptor,
   SliverMultiBoxAdaptorParentData,
@@ -15,7 +17,7 @@ import type { BoxConstraints } from './constraints.ts';
 import { FoundationBuildMode, precisionErrorTolerance } from '../../foundation/constants.ts';
 import { invariant } from '../../foundation/errors.ts';
 
-const dartRound = (value: number): number => (value < 0 ? -Math.round(-value) : Math.round(value));
+type ExtentPage = import('../../hosting/taffy.generated.ts').ExtentPage;
 const maxExtentQueries = 1_000_000;
 /** Source fixed/explicit-varied extent algorithms. Extent queries remain
  * source-linear and can be numerous; only actual render children are bounded.
@@ -44,106 +46,191 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
   protected get supportsFixedChildLayoutReuse(): boolean {
     return false;
   }
-  protected indexToLayoutOffset(_deprecatedItemExtent: number, index: number): number {
+  private extentPage: { extent: number; page: ExtentPage } | undefined;
+  private fixedPage(
+    extent: number,
+    from: number,
+    end: number | null,
+    paintEnd: number | null,
+    start: number | null,
+    length: number,
+  ) {
+    return this.requiredLayoutSession.extentPage({
+      extent,
+      from,
+      end,
+      paint_end: paintEnd,
+      page_start: start,
+      length,
+    });
+  }
+
+  // A prior extent predicts how many callbacks Rust will require. Each value
+  // is read from the current builder in order and checked before advancing.
+  private readonly extentHints: number[] = [];
+  private rememberExtent(index: number, extent: number): void {
+    if (index < 4096 && index <= this.extentHints.length) this.extentHints[index] = extent;
+  }
+  private extentPrefix(
+    builder: ItemExtentBuilder,
+    limit: () => number,
+    checkEstimate: boolean,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      let index = 0,
+        position = 0;
+      let values: number[] = [];
+      const accumulate = () =>
+        this.requiredLayoutSession.variedExtent({
+          start: index - values.length,
+          position,
+          target: null,
+          extents: values,
+        });
+      while (index < limit()) {
+        invariant(
+          index < maxExtentQueries,
+          'sliver-extent-query-budget',
+          'Explicit extent lookup exceeded its finite query budget',
+        );
+        if (checkEstimate) {
+          const count = this.childManager.estimatedChildCount;
+          if (count !== null && index >= count) break;
+        }
+        const extent = builder(index, this.layoutDimensions);
+        if (extent === null) break;
+        this.rememberExtent(index, extent);
+        values.push(extent);
+        index++;
+        if (values.length === 128) {
+          position = (yield* readLayout(accumulate())).position;
+          values = [];
+        }
+      }
+      return values.length ? (yield* readLayout(accumulate())).position : position;
+    });
+  }
+
+  protected indexToLayoutOffset(
+    _deprecatedItemExtent: number,
+    index: number,
+  ): LayoutResult<number> {
     const builder = this.itemExtentBuilder;
-    if (builder === null) return this.itemExtent! * index;
-    let offset = 0;
-    for (let i = 0; i < index; i++) {
-      invariant(
-        i < maxExtentQueries,
-        'sliver-extent-query-budget',
-        'Explicit extent lookup exceeded its finite query budget',
+    if (builder === null) {
+      const extent = this.itemExtent!,
+        cached = this.extentPage;
+      const value =
+        cached?.extent === extent ? cached.page.offsets[index - cached.page.start] : undefined;
+      if (value !== undefined) return value;
+      return afterLayout(
+        this.fixedPage(extent, 0, null, null, Math.floor(index / 128) * 128, 128),
+        (page) => {
+          this.extentPage = { extent, page };
+          return page.offsets[index - page.start]!;
+        },
       );
-      const childCount = this.childManager.estimatedChildCount;
-      if (childCount !== null && i > childCount - 1) break;
-      const extent = builder(i, this.layoutDimensions);
-      if (extent === null) break;
-      offset += extent;
     }
-    return offset;
+    return this.extentPrefix(builder, () => index, true);
   }
   protected getMinChildIndexForScrollOffset(
     scrollOffset: number,
     _deprecatedItemExtent: number,
-  ): number {
+  ): LayoutResult<number> {
     const builder = this.itemExtentBuilder;
     if (builder !== null) return this._getChildIndexForScrollOffset(scrollOffset, builder);
-    const extent = this.itemExtent!;
-    if (extent > 0) {
-      const actual = scrollOffset / extent,
-        round = dartRound(actual);
-      if (Math.abs(actual * extent - round * extent) < precisionErrorTolerance) return round;
-      return Math.floor(actual);
-    }
-    return 0;
+    return afterLayout(
+      this.fixedPage(this.itemExtent!, scrollOffset, null, null, null, 0),
+      (page) => page.first,
+    );
   }
   protected getMaxChildIndexForScrollOffset(
     scrollOffset: number,
     _deprecatedItemExtent: number,
-  ): number {
+  ): LayoutResult<number> {
     const builder = this.itemExtentBuilder;
     if (builder !== null) return this._getChildIndexForScrollOffset(scrollOffset, builder);
-    const extent = this.itemExtent!;
-    if (extent > 0) {
-      const actual = scrollOffset / extent - 1,
-        round = dartRound(actual);
-      if (Math.abs(actual * extent - round * extent) < precisionErrorTolerance)
-        return Math.max(0, round);
-      return Math.max(0, Math.ceil(actual));
-    }
-    return 0;
+    return afterLayout(
+      this.fixedPage(this.itemExtent!, 0, scrollOffset, null, null, 0),
+      (page) => page.last!,
+    );
   }
   protected estimateMaxScrollOffset(
     constraints: SliverConstraints,
     options: EstimateMaxScrollOffsetOptions,
-  ): number {
+  ): LayoutResult<number> {
     return this.childManager.estimateMaxScrollOffset(constraints, options);
   }
   protected computeMaxScrollOffset(
     _constraints: SliverConstraints,
     _deprecatedItemExtent: number,
-  ): number {
+  ): LayoutResult<number> {
     const builder = this.itemExtentBuilder;
-    if (builder === null) return this.childManager.childCount * this.itemExtent!;
-    let offset = 0;
-    for (let i = 0; i < this.childManager.childCount; i++) {
-      invariant(
-        i < maxExtentQueries,
-        'sliver-extent-query-budget',
-        'Explicit extent count exceeded its finite query budget',
-      );
-      const extent = builder(i, this.layoutDimensions);
-      if (extent === null) break;
-      offset += extent;
-    }
-    return offset;
+    if (builder === null) return this.indexToLayoutOffset(-1, this.childManager.childCount);
+    return this.extentPrefix(builder, () => this.childManager.childCount, false);
   }
   /** A variable layout may reserve visible space before its first child. */
   protected get includesLeadingLayoutSpace(): boolean {
     return false;
   }
   /** A variable layout may place its terminal edge after the last child's painted edge. */
-  protected trailingLayoutOffset(lastIndex: number, _exhausted: boolean): number {
+  protected trailingLayoutOffset(lastIndex: number, _exhausted: boolean): LayoutResult<number> {
     return this.indexToLayoutOffset(-1, lastIndex + 1);
   }
-  private _getChildIndexForScrollOffset(scrollOffset: number, callback: ItemExtentBuilder): number {
-    if (scrollOffset === 0) return 0;
-    let position = 0,
-      index = 0;
-    while (position < scrollOffset) {
-      invariant(
-        index < maxExtentQueries,
-        'sliver-extent-query-budget',
-        'Explicit extent search exceeded its finite query budget',
+
+  private _getChildIndexForScrollOffset(
+    target: number,
+    callback: ItemExtentBuilder,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const session = this.requiredLayoutSession;
+      let cursor = yield* readLayout(
+        session.variedExtent({ start: 0, position: 0, target, extents: [] }),
       );
-      const childCount = this.childManager.estimatedChildCount;
-      if (childCount !== null && index > childCount - 1) break;
-      const extent = callback(index, this.layoutDimensions);
-      if (extent === null) break;
-      position += extent;
-      ++index;
-    }
-    return index - 1;
+      while (cursor.needs_more) {
+        const start = cursor.index,
+          position = cursor.position;
+        const hints = this.extentHints.slice(start, start + 128);
+        const predict = hints.length
+          ? yield* readLayout(session.variedExtent({ start, position, target, extents: hints }))
+          : null;
+        const end = predict?.index ?? start + 1;
+        const actual: number[] = [];
+        let stopped = false,
+          matched = !!predict;
+        for (let i = start; i < end; i++) {
+          invariant(
+            i < maxExtentQueries,
+            'sliver-extent-query-budget',
+            'Explicit extent search exceeded its finite query budget',
+          );
+          const childCount = this.childManager.estimatedChildCount;
+          if (childCount !== null && i >= childCount) {
+            stopped = true;
+            break;
+          }
+          const extent = callback(i, this.layoutDimensions);
+          if (extent === null) {
+            stopped = true;
+            break;
+          }
+          actual.push(extent);
+          this.rememberExtent(i, extent);
+          if (!Object.is(extent, hints[i - start])) {
+            matched = false;
+            break;
+          }
+        }
+        if (actual.length)
+          cursor =
+            matched && !stopped && predict
+              ? predict
+              : yield* readLayout(
+                  session.variedExtent({ start, position, target, extents: actual }),
+                );
+        if (stopped) break;
+      }
+      return cursor.rank;
+    });
   }
   private _getChildConstraints(index: number): BoxConstraints {
     const extent =
@@ -169,6 +256,9 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
     );
   }
   protected override paintExtentOf(child: RenderBox): number {
+    // Materialized rows have tight main-axis constraints. Paint and hit testing
+    // use that published extent, including during a pending native layout.
+    if (execution.active !== this && child.hasSize) return super.paintExtentOf(child);
     if (this.itemExtentBuilder === null) return this.itemExtent!;
     const extent = this.itemExtentBuilder(this.indexOf(child), this.layoutDimensions);
     invariant(
@@ -195,206 +285,250 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
       );
     }
   }
-  protected override performLayout(_constraints: SliverConstraints): void {
-    if (FoundationBuildMode.debug) {
-      invariant(
-        (this.itemExtent !== null && this.itemExtentBuilder === null) ||
-          (this.itemExtent === null && this.itemExtentBuilder !== null),
-        'invalid-fixed-sliver-extent-source',
-        'Exactly one extent source must be present',
-      );
-      invariant(
-        this.itemExtentBuilder !== null ||
-          (Number.isFinite(this.itemExtent!) && this.itemExtent! >= 0),
-        'invalid-fixed-sliver-extent',
-        'Item extent must be finite and nonnegative',
-      );
-    }
-    const constraints = this.constraints;
-    const previous = this.childPlacement;
-    this.childPlacement = undefined;
-    this.childManager.didStartLayout();
-    this.childManager.setDidUnderflow(false);
-    const scrollOffset =
-        constraints.scrollOffset +
-        (this.childManager.boundedChildren ? 0 : constraints.cacheOrigin),
-      remainingExtent = this.childManager.boundedChildren
-        ? constraints.remainingPaintExtent
-        : constraints.remainingCacheExtent,
-      targetEndScrollOffset = scrollOffset + remainingExtent;
-    invariant(
-      scrollOffset >= 0 && remainingExtent >= 0,
-      'invalid-fixed-sliver-cache-range',
-      'Scroll cache offset and remaining extent must be nonnegative',
-    );
-    this._currentLayoutDimensions = new SliverLayoutDimensions({
-      scrollOffset: constraints.scrollOffset,
-      precedingScrollExtent: constraints.precedingScrollExtent,
-      viewportMainAxisExtent: constraints.viewportMainAxisExtent,
-      crossAxisExtent: constraints.crossAxisExtent,
-    });
-    const deprecatedExtraItemExtent = -1,
-      prepared = this.childManager.boundedChildren ? this.childManager.preparationIndex : null;
-    let firstIndex = this.getMinChildIndexForScrollOffset(scrollOffset, deprecatedExtraItemExtent),
-      targetLastIndex = Number.isFinite(targetEndScrollOffset)
-        ? this.getMaxChildIndexForScrollOffset(targetEndScrollOffset, deprecatedExtraItemExtent)
-        : null;
-    if (prepared != null) {
-      firstIndex = Math.min(firstIndex, prepared);
-      if (targetLastIndex !== null) targetLastIndex = Math.max(targetLastIndex, prepared);
-    }
-    if (this.firstChild !== null)
-      this.collectGarbage(
-        this.calculateLeadingGarbage({ firstIndex }),
-        targetLastIndex !== null
-          ? this.calculateTrailingGarbage({ lastIndex: targetLastIndex })
-          : 0,
-      );
-    else this.collectGarbage(0, 0);
-    const extent =
-      this.supportsFixedChildLayoutReuse &&
-      this.itemExtentBuilder === null &&
-      constraints.constructor === SliverConstraints
-        ? this.itemExtent
-        : null;
-    const fixed = extent !== null && Number.isFinite(extent) && extent > 0;
-    const samePlacement =
-      fixed &&
-      previous?.extent === extent &&
-      this.sameChildLayoutEnvironment(previous.constraints, constraints);
-    const childConstraints = samePlacement
-      ? previous.box
-      : fixed
-        ? constraints.asBoxConstraints({ minExtent: extent, maxExtent: extent })
-        : undefined;
-    if (childConstraints && !samePlacement) Object.freeze(childConstraints);
-    const reuse =
-      samePlacement &&
-      this.firstChild !== null &&
-      this.canReuseChildRange(
-        firstIndex,
-        targetLastIndex,
-        previous.revision,
-        previous.box,
-        (data, index) => data.layoutOffset === extent * index,
-      );
-    if (this.firstChild === null) {
-      const layoutOffset = this.indexToLayoutOffset(deprecatedExtraItemExtent, firstIndex);
-      if (!this.addInitialChild({ index: firstIndex, layoutOffset })) {
-        const max =
-          firstIndex <= 0 ? 0 : this.computeMaxScrollOffset(constraints, deprecatedExtraItemExtent);
-        this.geometry = new SliverGeometry({ scrollExtent: max, maxPaintExtent: max });
-        this.childManager.didFinishLayout();
-        return;
+  protected prepareExtentLayout(_constraints: SliverConstraints): LayoutResult<void> {}
+  protected override performLayout(_constraints: SliverConstraints): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      if (FoundationBuildMode.debug) {
+        invariant(
+          (this.itemExtent !== null && this.itemExtentBuilder === null) ||
+            (this.itemExtent === null && this.itemExtentBuilder !== null),
+          'invalid-fixed-sliver-extent-source',
+          'Exactly one extent source must be present',
+        );
+        invariant(
+          this.itemExtentBuilder !== null ||
+            (Number.isFinite(this.itemExtent!) && this.itemExtent! >= 0),
+          'invalid-fixed-sliver-extent',
+          'Item extent must be finite and nonnegative',
+        );
       }
-    }
-    let trailingChildWithLayout: RenderBox | null = reuse ? this.lastChild : null;
-    for (let index = this.indexOf(this.firstChild!) - 1; index >= firstIndex; --index) {
-      const child = this.insertAndLayoutLeadingChild(
-        childConstraints ?? this._getChildConstraints(index),
+      const constraints = this.constraints;
+      const previous = this.childPlacement;
+      this.childPlacement = undefined;
+      this.childManager.didStartLayout();
+      this.childManager.setDidUnderflow(false);
+      yield* readLayout(this.prepareExtentLayout(constraints));
+      const scrollOffset =
+          constraints.scrollOffset +
+          (this.childManager.boundedChildren ? 0 : constraints.cacheOrigin),
+        remainingExtent = this.childManager.boundedChildren
+          ? constraints.remainingPaintExtent
+          : constraints.remainingCacheExtent,
+        targetEndScrollOffset = scrollOffset + remainingExtent;
+      invariant(
+        scrollOffset >= 0 && remainingExtent >= 0,
+        'invalid-fixed-sliver-cache-range',
+        'Scroll cache offset and remaining extent must be nonnegative',
       );
-      if (child === null) {
-        this.geometry = new SliverGeometry({
-          scrollOffsetCorrection: this.indexToLayoutOffset(deprecatedExtraItemExtent, index),
-        });
-        return;
+      this._currentLayoutDimensions = new SliverLayoutDimensions({
+        scrollOffset: constraints.scrollOffset,
+        precedingScrollExtent: constraints.precedingScrollExtent,
+        viewportMainAxisExtent: constraints.viewportMainAxisExtent,
+        crossAxisExtent: constraints.crossAxisExtent,
+      });
+      const deprecatedExtraItemExtent = -1,
+        prepared = this.childManager.boundedChildren ? this.childManager.preparationIndex : null;
+      const mainExtent = this.itemExtentBuilder === null ? this.itemExtent : null;
+      const paintEnd = constraints.scrollOffset + constraints.remainingPaintExtent;
+      const base = RenderSliverFixedExtentBoxAdaptor.prototype;
+      const page =
+        mainExtent !== null &&
+        this.getMinChildIndexForScrollOffset === base.getMinChildIndexForScrollOffset &&
+        this.getMaxChildIndexForScrollOffset === base.getMaxChildIndexForScrollOffset
+          ? yield* readLayout(
+              this.fixedPage(
+                mainExtent,
+                scrollOffset,
+                Number.isFinite(targetEndScrollOffset) ? targetEndScrollOffset : null,
+                Number.isFinite(paintEnd) ? paintEnd : null,
+                null,
+                128,
+              ),
+            )
+          : undefined;
+      if (page && mainExtent !== null) this.extentPage = { extent: mainExtent, page };
+      let firstIndex = page
+        ? page.first
+        : yield* readLayout(
+            this.getMinChildIndexForScrollOffset(scrollOffset, deprecatedExtraItemExtent),
+          );
+      let targetLastIndex = page
+        ? page.last
+        : Number.isFinite(targetEndScrollOffset)
+          ? yield* readLayout(
+              this.getMaxChildIndexForScrollOffset(
+                targetEndScrollOffset,
+                deprecatedExtraItemExtent,
+              ),
+            )
+          : null;
+      if (prepared != null) {
+        firstIndex = Math.min(firstIndex, prepared);
+        if (targetLastIndex !== null) targetLastIndex = Math.max(targetLastIndex, prepared);
       }
-      (child.parentData as SliverMultiBoxAdaptorParentData).layoutOffset = this.indexToLayoutOffset(
-        deprecatedExtraItemExtent,
-        index,
-      );
-      trailingChildWithLayout ??= child;
-    }
-    if (trailingChildWithLayout === null) {
-      this.firstChild!.layout(
-        childConstraints ?? this._getChildConstraints(this.indexOf(this.firstChild!)),
-      );
-      (this.firstChild!.parentData as SliverMultiBoxAdaptorParentData).layoutOffset =
-        this.indexToLayoutOffset(deprecatedExtraItemExtent, firstIndex);
-      trailingChildWithLayout = this.firstChild;
-    }
-    let exhausted = false;
-    for (
-      let index = this.indexOf(trailingChildWithLayout!) + 1;
-      targetLastIndex === null || index <= targetLastIndex;
-      ++index
-    ) {
-      let child = this.childAfter(trailingChildWithLayout!);
-      if (child === null || this.indexOf(child) !== index) {
-        child = this.insertAndLayoutChild(childConstraints ?? this._getChildConstraints(index), {
-          after: trailingChildWithLayout,
-        });
-        if (child === null) {
-          exhausted = true;
-          break;
+      if (this.firstChild !== null)
+        this.collectGarbage(
+          this.calculateLeadingGarbage({ firstIndex }),
+          targetLastIndex !== null
+            ? this.calculateTrailingGarbage({ lastIndex: targetLastIndex })
+            : 0,
+        );
+      else this.collectGarbage(0, 0);
+      const extent =
+        this.supportsFixedChildLayoutReuse &&
+        this.itemExtentBuilder === null &&
+        constraints.constructor === SliverConstraints
+          ? this.itemExtent
+          : null;
+      const fixed = extent !== null && Number.isFinite(extent) && extent > 0;
+      const samePlacement =
+        fixed &&
+        previous?.extent === extent &&
+        this.sameChildLayoutEnvironment(previous.constraints, constraints);
+      const childConstraints = samePlacement
+        ? previous.box
+        : fixed
+          ? constraints.asBoxConstraints({ minExtent: extent, maxExtent: extent })
+          : undefined;
+      if (childConstraints && !samePlacement) Object.freeze(childConstraints);
+      const reuse =
+        samePlacement &&
+        this.firstChild !== null &&
+        this.canReuseChildRange(
+          firstIndex,
+          targetLastIndex,
+          previous.revision,
+          previous.box,
+          (data, index) =>
+            page !== undefined && data.layoutOffset === page.offsets[index - page.start],
+        );
+      if (this.firstChild === null) {
+        const layoutOffset = yield* readLayout(
+          this.indexToLayoutOffset(deprecatedExtraItemExtent, firstIndex),
+        );
+        if (!this.addInitialChild({ index: firstIndex, layoutOffset })) {
+          const max =
+            firstIndex <= 0
+              ? 0
+              : yield* readLayout(
+                  this.computeMaxScrollOffset(constraints, deprecatedExtraItemExtent),
+                );
+          this.geometry = new SliverGeometry({ scrollExtent: max, maxPaintExtent: max });
+          this.childManager.didFinishLayout();
+          return;
         }
-      } else child.layout(childConstraints ?? this._getChildConstraints(index));
-      trailingChildWithLayout = child;
-      (child.parentData as SliverMultiBoxAdaptorParentData).layoutOffset = this.indexToLayoutOffset(
-        deprecatedExtraItemExtent,
-        this.indexOf(child),
+      }
+      let trailingChildWithLayout: RenderBox | null = reuse ? this.lastChild : null;
+      for (let index = this.indexOf(this.firstChild!) - 1; index >= firstIndex; --index) {
+        const child = yield* readLayout(
+          this.insertAndLayoutLeadingChild(childConstraints ?? this._getChildConstraints(index)),
+        );
+        if (child === null) {
+          this.geometry = new SliverGeometry({
+            scrollOffsetCorrection: yield* readLayout(
+              this.indexToLayoutOffset(deprecatedExtraItemExtent, index),
+            ),
+          });
+          return;
+        }
+        (child.parentData as SliverMultiBoxAdaptorParentData).layoutOffset = yield* readLayout(
+          this.indexToLayoutOffset(deprecatedExtraItemExtent, index),
+        );
+        trailingChildWithLayout ??= child;
+      }
+      if (trailingChildWithLayout === null) {
+        yield* readLayout(
+          this.firstChild!.layout(
+            childConstraints ?? this._getChildConstraints(this.indexOf(this.firstChild!)),
+          ),
+        );
+        (this.firstChild!.parentData as SliverMultiBoxAdaptorParentData).layoutOffset =
+          yield* readLayout(this.indexToLayoutOffset(deprecatedExtraItemExtent, firstIndex));
+        trailingChildWithLayout = this.firstChild;
+      }
+      let exhausted = false;
+      for (
+        let index = this.indexOf(trailingChildWithLayout!) + 1;
+        targetLastIndex === null || index <= targetLastIndex;
+        ++index
+      ) {
+        let child = this.childAfter(trailingChildWithLayout!);
+        if (child === null || this.indexOf(child) !== index) {
+          child = yield* readLayout(
+            this.insertAndLayoutChild(childConstraints ?? this._getChildConstraints(index), {
+              after: trailingChildWithLayout,
+            }),
+          );
+          if (child === null) {
+            exhausted = true;
+            break;
+          }
+        } else
+          yield* readLayout(child.layout(childConstraints ?? this._getChildConstraints(index)));
+        trailingChildWithLayout = child;
+        (child.parentData as SliverMultiBoxAdaptorParentData).layoutOffset = yield* readLayout(
+          this.indexToLayoutOffset(deprecatedExtraItemExtent, this.indexOf(child)),
+        );
+      }
+      const lastIndex = this.indexOf(this.lastChild!),
+        leadingScrollOffset = yield* readLayout(
+          this.indexToLayoutOffset(deprecatedExtraItemExtent, firstIndex),
+        ),
+        trailingScrollOffset = yield* readLayout(this.trailingLayoutOffset(lastIndex, exhausted));
+      if (FoundationBuildMode.debug) {
+        invariant(
+          this.includesLeadingLayoutSpace ||
+            firstIndex === 0 ||
+            this.childScrollOffset(this.firstChild!)! - scrollOffset <= precisionErrorTolerance,
+          'invalid-fixed-sliver-leading-offset',
+          'Leading child offset must not exceed cache offset',
+        );
+        this.debugAssertChildListIsNonEmptyAndContiguous();
+        invariant(
+          this.indexOf(this.firstChild!) === firstIndex &&
+            (targetLastIndex === null || lastIndex <= targetLastIndex),
+          'invalid-fixed-sliver-index-range',
+          'Laid-out children must fit the requested index range',
+        );
+      }
+      const estimatedMaxScrollOffset = Math.min(
+        exhausted ? trailingScrollOffset : Infinity,
+        yield* readLayout(
+          this.estimateMaxScrollOffset(constraints, {
+            firstIndex,
+            lastIndex,
+            leadingScrollOffset,
+            trailingScrollOffset,
+          }),
+        ),
       );
-    }
-    const lastIndex = this.indexOf(this.lastChild!),
-      leadingScrollOffset = this.indexToLayoutOffset(deprecatedExtraItemExtent, firstIndex),
-      trailingScrollOffset = this.trailingLayoutOffset(lastIndex, exhausted);
-    if (FoundationBuildMode.debug) {
-      invariant(
-        this.includesLeadingLayoutSpace ||
-          firstIndex === 0 ||
-          this.childScrollOffset(this.firstChild!)! - scrollOffset <= precisionErrorTolerance,
-        'invalid-fixed-sliver-leading-offset',
-        'Leading child offset must not exceed cache offset',
+      const paintStart = this.includesLeadingLayoutSpace ? 0 : leadingScrollOffset;
+      this.geometry = yield* readLayout(
+        this.listGeometry(
+          constraints,
+          () => paintStart,
+          trailingScrollOffset,
+          estimatedMaxScrollOffset,
+          'Fixed',
+          lastIndex,
+          () => {
+            const end = constraints.scrollOffset + constraints.remainingPaintExtent;
+            if (page) return page.paint_last;
+            return Number.isFinite(end)
+              ? this.getMaxChildIndexForScrollOffset(end, deprecatedExtraItemExtent)
+              : null;
+          },
+        ),
       );
-      this.debugAssertChildListIsNonEmptyAndContiguous();
-      invariant(
-        this.indexOf(this.firstChild!) === firstIndex &&
-          (targetLastIndex === null || lastIndex <= targetLastIndex),
-        'invalid-fixed-sliver-index-range',
-        'Laid-out children must fit the requested index range',
-      );
-    }
-    const estimatedMaxScrollOffset = Math.min(
-      exhausted ? trailingScrollOffset : Infinity,
-      this.estimateMaxScrollOffset(constraints, {
-        firstIndex,
-        lastIndex,
-        leadingScrollOffset,
-        trailingScrollOffset,
-      }),
-    );
-    const paintStart = this.includesLeadingLayoutSpace ? 0 : leadingScrollOffset,
-      paintExtent = this.calculatePaintOffset(constraints, {
-        from: paintStart,
-        to: trailingScrollOffset,
-      }),
-      cacheExtent = this.calculateCacheOffset(constraints, {
-        from: paintStart,
-        to: trailingScrollOffset,
-      }),
-      targetEndScrollOffsetForPaint = constraints.scrollOffset + constraints.remainingPaintExtent,
-      targetLastIndexForPaint = Number.isFinite(targetEndScrollOffsetForPaint)
-        ? this.getMaxChildIndexForScrollOffset(
-            targetEndScrollOffsetForPaint,
-            deprecatedExtraItemExtent,
-          )
-        : null;
-    this.geometry = new SliverGeometry({
-      scrollExtent: estimatedMaxScrollOffset,
-      paintExtent,
-      cacheExtent,
-      maxPaintExtent: estimatedMaxScrollOffset,
-      hasVisualOverflow:
-        (targetLastIndexForPaint !== null && lastIndex >= targetLastIndexForPaint) ||
-        constraints.scrollOffset > 0,
+      if (estimatedMaxScrollOffset === trailingScrollOffset)
+        this.childManager.setDidUnderflow(true);
+      const placement =
+        childConstraints && fixed
+          ? { constraints, box: childConstraints, extent, revision: this._activeChildRevision }
+          : undefined;
+      this.childManager.didFinishLayout();
+      this.childPlacement = placement;
     });
-    if (estimatedMaxScrollOffset === trailingScrollOffset) this.childManager.setDidUnderflow(true);
-    const placement =
-      childConstraints && fixed
-        ? { constraints, box: childConstraints, extent, revision: this._activeChildRevision }
-        : undefined;
-    this.childManager.didFinishLayout();
-    this.childPlacement = placement;
   }
 }
 export class RenderSliverFixedExtentList extends RenderSliverFixedExtentBoxAdaptor {

@@ -2,6 +2,8 @@ import ts from 'typescript';
 import fs from 'node:fs';
 import path from 'node:path';
 import { shaderAssetImports } from './shader-assets.mjs';
+import { stageWebTaffy, taffyBuildInputs } from './build-taffy.mjs';
+import { buildBindingParser, sdkBindings } from './build-bindings.mjs';
 import { buildModeReads } from './build-mode-reads.mjs';
 import { runTypeScriptCompiler } from '../sdk/tooling/contracts/src/typescript-compiler.cjs';
 import {
@@ -24,14 +26,20 @@ export function buildPackage(name, signal) {
   const output = path.join(sdk, 'dist'),
     state = path.join(cache, 'typescript-build.json');
   const inputs = () =>
-    packageBuildInputs(root, sdk, [
-      import.meta.filename,
-      path.join(import.meta.dirname, 'package-build-inputs.mjs'),
-      path.join(import.meta.dirname, 'public-entries.mjs'),
-      path.join(import.meta.dirname, 'shader-assets.mjs'),
-      path.join(import.meta.dirname, 'build-mode-reads.mjs'),
-      path.join(root, 'Urivf/sdk/tooling/contracts/src/typescript-compiler.cjs'),
-    ]);
+    packageBuildInputs(
+      root,
+      sdk,
+      [
+        path.join(import.meta.dirname, 'build-taffy.mjs'),
+        import.meta.filename,
+        path.join(import.meta.dirname, 'package-build-inputs.mjs'),
+        path.join(import.meta.dirname, 'public-entries.mjs'),
+        path.join(import.meta.dirname, 'shader-assets.mjs'),
+        path.join(import.meta.dirname, 'build-mode-reads.mjs'),
+        path.join(root, 'Urivf/sdk/tooling/contracts/src/typescript-compiler.cjs'),
+      ],
+      workspace.manifest.name === '@urivf/core' ? taffyBuildInputs() : [],
+    );
   const project = inputs();
   const previous = readBuildState(state);
   let reason = previous ? 'TypeScript build inputs changed' : 'no previous TypeScript output';
@@ -221,6 +229,7 @@ export function buildPackage(name, signal) {
 
   try {
     compile('tsconfig.build.json', { outDir: staged });
+    if (workspace.manifest.name === '@urivf/core') stageWebTaffy(staged);
     finalizeOutput(staged);
     verifyPublicOutput(project.publicExports, staged);
     // Restore source-map paths after the generated tree moves from staging to dist.
@@ -321,4 +330,11 @@ export function buildPackage(name, signal) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename)
-  await withSdkLock(() => buildPackage(process.argv[2] ?? 'core'));
+  await withSdkLock(async () => {
+    const name = process.argv[2] ?? 'core';
+    if (name === 'core' || name === '@urivf/core') {
+      await buildBindingParser();
+      sdkBindings();
+    }
+    buildPackage(name);
+  });

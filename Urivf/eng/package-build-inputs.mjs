@@ -10,7 +10,7 @@ const declaration = (file) => /\.d\.[cm]?ts$/.test(file);
 const compilerDirectory = '@typescript/typescript-' + process.platform + '-' + process.arch;
 let tools;
 
-export function packageBuildInputs(root, directory, scripts) {
+export function packageBuildInputs(root, directory, scripts, engine = []) {
   const config = path.join(directory, 'tsconfig.build.json');
   const configs = new Map();
   const host = {
@@ -74,6 +74,7 @@ export function packageBuildInputs(root, directory, scripts) {
   const shaders = path.join(directory, 'assets', 'shaders');
   const inputs = {
     tools,
+    engine,
     node: process.version,
     typescript: ts.version,
     config: [...configs].sort(([a], [b]) => a.localeCompare(b)),

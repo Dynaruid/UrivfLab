@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed Flutter custom_paint.dart semantics; exact selections are in upstream metadata.
+import { registerTaffyBox } from './taffy-tree.ts';
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { Listenable } from '../../foundation/notifier.ts';
 import { Key, KeyMap, sameKey } from '../../foundation/key.ts';
@@ -39,7 +41,7 @@ import { fullTransform } from '../../ui/geometry.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import { RenderProxyBox } from './boxes.ts';
 import type { RenderBox, RenderObject, HitTestEntry, PipelineOwner } from './object.ts';
-import { BoxConstraints } from './constraints.ts';
+import { BoxConstraints, taffyBounds } from './constraints.ts';
 import { withRenderPaint, assertOutsideRenderPaint } from './phase.ts';
 
 export type CustomPainterProperties = Omit<SemanticsNode, 'id' | 'bounds' | 'children'>;
@@ -237,6 +239,19 @@ export interface RenderCustomPaintOptions {
   readonly child?: RenderBox<RenderObject>;
 }
 export class RenderCustomPaint extends RenderProxyBox {
+  static {
+    registerTaffyBox(
+      this.prototype,
+      () => ({}),
+      undefined,
+      (node) => !!node.child,
+      false,
+      (node) => {
+        node.background.dirty = true;
+        node.foreground.dirty = true;
+      },
+    );
+  }
   protected override markNeedsPaintAfterLayout(): void {
     if (
       !this.background.hasBuilder &&
@@ -900,49 +915,62 @@ export class RenderCustomPaint extends RenderProxyBox {
     this.background.dirty = true;
     this.foreground.dirty = true;
   }
-  protected computeSizeForNoChild(constraints: BoxConstraints): Size {
-    return constraints.constrain(this.preference);
+  protected computeSizeForNoChild(constraints: BoxConstraints): LayoutResult<Size> {
+    return this.requiredLayoutSession.measuredSize({
+      bounds: taffyBounds(constraints),
+      natural: this.preference,
+    });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const size = this.child
-      ? super.performLayout(constraints)
-      : this.computeSizeForNoChild(constraints);
-    this.background.dirty = true;
-    this.foreground.dirty = true;
-    return size;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      const size = this.child
+        ? yield* readLayout(parentPerformLayout(constraints))
+        : yield* readLayout(this.computeSizeForNoChild(constraints));
+      this.background.dirty = true;
+      this.foreground.dirty = true;
+      return size;
+    });
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return this.child
-      ? super.computeDryLayout(constraints)
-      : this.computeSizeForNoChild(constraints);
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentComputeDryLayout = super.computeDryLayout.bind(this);
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(parentComputeDryLayout(constraints))
+        : this.computeSizeForNoChild(constraints);
+    });
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return this.child
-      ? super.computeMinIntrinsicWidth(height)
-      : Number.isFinite(this.preference.width)
-        ? this.preference.width
-        : 0;
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    const parentComputeMinIntrinsicWidth = super.computeMinIntrinsicWidth.bind(this);
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(parentComputeMinIntrinsicWidth(height))
+        : this.requiredLayoutSession.finitePreference(this.preference.width);
+    });
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return this.child
-      ? super.computeMaxIntrinsicWidth(height)
-      : Number.isFinite(this.preference.width)
-        ? this.preference.width
-        : 0;
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    const parentComputeMaxIntrinsicWidth = super.computeMaxIntrinsicWidth.bind(this);
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(parentComputeMaxIntrinsicWidth(height))
+        : this.requiredLayoutSession.finitePreference(this.preference.width);
+    });
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return this.child
-      ? super.computeMinIntrinsicHeight(width)
-      : Number.isFinite(this.preference.height)
-        ? this.preference.height
-        : 0;
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    const parentComputeMinIntrinsicHeight = super.computeMinIntrinsicHeight.bind(this);
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(parentComputeMinIntrinsicHeight(width))
+        : this.requiredLayoutSession.finitePreference(this.preference.height);
+    });
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return this.child
-      ? super.computeMaxIntrinsicHeight(width)
-      : Number.isFinite(this.preference.height)
-        ? this.preference.height
-        : 0;
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    const parentComputeMaxIntrinsicHeight = super.computeMaxIntrinsicHeight.bind(this);
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(parentComputeMaxIntrinsicHeight(width))
+        : this.requiredLayoutSession.finitePreference(this.preference.height);
+    });
   }
   private paintWithPainter(context: PaintingContext, delegate: CustomPainter): void {
     const start = context.commands.length;

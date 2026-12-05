@@ -2,6 +2,8 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Generated from packages/flutter/lib/src/rendering/list_wheel_viewport.dart; SHA256 fcf565b043029714852ad1a74c96164432345bce8efa7ef267ab0e796ec43241
 // Adopted product owner: nominal checks use the classes declared here.
+import { PublishedLayoutValue } from './layout-context.ts';
+import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { WheelRenderHost } from './list-wheel-renderer-adapter.ts';
 import { WheelContainerParentData } from './list-wheel-renderer-adapter.ts';
 import { createWheelClipHandle } from './list-wheel-renderer-adapter.ts';
@@ -571,39 +573,9 @@ export class SourceRenderListWheelViewport
    * @dartReturn double
    * @dartReturnOrigin explicit
    */
-  get _dart_5bcb85ae98e6dd3d_minEstimatedScrollExtent(): number {
-    if (FoundationBuildMode.debug)
-      invariant(this.hasSize, 'invalid-source-wheel-renderer', 'Pinned wheel renderer invariant');
-    if (this.childManager.childCount === null) {
-      return -Infinity;
-    }
-    return 0;
-  }
-  /**
-   * @dartReturn double
-   * @dartReturnOrigin explicit
-   */
-  get _dart_5bcb85ae98e6dd3d_maxEstimatedScrollExtent(): number {
-    if (FoundationBuildMode.debug)
-      invariant(this.hasSize, 'invalid-source-wheel-renderer', 'Pinned wheel renderer invariant');
-    if (this.childManager.childCount === null) {
-      return Infinity;
-    }
-    return Math.max(
-      0,
-      checkedInteger(
-        checkedInteger(
-          checkedInteger(
-            (() => {
-              const _dartTemporary0 = this.childManager.childCount;
-              if (_dartTemporary0 === null)
-                throw new TypeError('Null check operator used on a null value');
-              return _dartTemporary0!;
-            })(),
-          ) - 1,
-        ),
-      ) * this._dart_5bcb85ae98e6dd3d_itemExtent,
-    );
+  private readonly estimatedMaximum = new PublishedLayoutValue(Infinity);
+  private wheelExtent(count: number | null) {
+    return this.requiredLayoutSession.wheelExtent({ count, item: this.itemExtent });
   }
   /**
    * @dartReturn double
@@ -642,29 +614,20 @@ export class SourceRenderListWheelViewport
    * @dartReturnOrigin explicit
    */
   _dart_5bcb85ae98e6dd3d_getIntrinsicCrossAxis(
-    childSize: (argument0: RenderBox) => number,
-  ): number {
-    /**
-     * @dartType double
-     * @dartTypeOrigin inferred
-     */
-    let extent: number = 0;
-    let child: RenderBox | null = this.firstChild;
-    while (child !== null) {
-      extent = Math.max(extent, childSize(child));
-      child = this.childAfter(child);
-    }
-    return extent;
-  }
-  /**
-   * @dartParam height double
-   * @dartParamOrigin height explicit
-   * @dartReturn double
-   * @dartReturnOrigin explicit
-   */
-  override computeMinIntrinsicWidth(height: number): number {
-    return this._dart_5bcb85ae98e6dd3d_getIntrinsicCrossAxis((child: RenderBox): number => {
-      return child.getMinIntrinsicWidth(height);
+    childSize: (argument0: RenderBox) => LayoutResult<number>,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      /**
+       * @dartType double
+       * @dartTypeOrigin inferred
+       */
+      let extent: number = 0;
+      let child: RenderBox | null = this.firstChild;
+      while (child !== null) {
+        extent = Math.max(extent, yield* readLayout(childSize(child)));
+        child = this.childAfter(child);
+      }
+      return extent;
     });
   }
   /**
@@ -673,30 +636,24 @@ export class SourceRenderListWheelViewport
    * @dartReturn double
    * @dartReturnOrigin explicit
    */
-  override computeMaxIntrinsicWidth(height: number): number {
-    return this._dart_5bcb85ae98e6dd3d_getIntrinsicCrossAxis((child: RenderBox): number => {
-      return child.getMaxIntrinsicWidth(height);
-    });
+  override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    return this._dart_5bcb85ae98e6dd3d_getIntrinsicCrossAxis(
+      (child: RenderBox): LayoutResult<number> => {
+        return child.getMinIntrinsicWidth(height);
+      },
+    );
   }
   /**
-   * @dartParam width double
-   * @dartParamOrigin width explicit
+   * @dartParam height double
+   * @dartParamOrigin height explicit
    * @dartReturn double
    * @dartReturnOrigin explicit
    */
-  override computeMinIntrinsicHeight(width: number): number {
-    if (this.childManager.childCount === null) {
-      return 0;
-    }
-    return (
-      checkedInteger(
-        (() => {
-          const _dartTemporary1 = this.childManager.childCount;
-          if (_dartTemporary1 === null)
-            throw new TypeError('Null check operator used on a null value');
-          return _dartTemporary1!;
-        })(),
-      ) * this._dart_5bcb85ae98e6dd3d_itemExtent
+  override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return this._dart_5bcb85ae98e6dd3d_getIntrinsicCrossAxis(
+      (child: RenderBox): LayoutResult<number> => {
+        return child.getMaxIntrinsicWidth(height);
+      },
     );
   }
   /**
@@ -705,20 +662,17 @@ export class SourceRenderListWheelViewport
    * @dartReturn double
    * @dartReturnOrigin explicit
    */
-  override computeMaxIntrinsicHeight(width: number): number {
-    if (this.childManager.childCount === null) {
-      return 0;
-    }
-    return (
-      checkedInteger(
-        (() => {
-          const _dartTemporary2 = this.childManager.childCount;
-          if (_dartTemporary2 === null)
-            throw new TypeError('Null check operator used on a null value');
-          return _dartTemporary2!;
-        })(),
-      ) * this._dart_5bcb85ae98e6dd3d_itemExtent
-    );
+  override computeMinIntrinsicHeight(_width: number): LayoutResult<number> {
+    return afterLayout(this.wheelExtent(this.childManager.childCount), (size) => size.intrinsic);
+  }
+  /**
+   * @dartParam width double
+   * @dartParamOrigin width explicit
+   * @dartReturn double
+   * @dartReturnOrigin explicit
+   */
+  override computeMaxIntrinsicHeight(_width: number): LayoutResult<number> {
+    return afterLayout(this.wheelExtent(this.childManager.childCount), (size) => size.intrinsic);
   }
   override get sizedByParent(): boolean {
     return true;
@@ -762,8 +716,11 @@ export class SourceRenderListWheelViewport
    * @dartReturn int
    * @dartReturnOrigin explicit
    */
-  scrollOffsetToIndex(scrollOffset: number): number {
-    return checkedInteger(Math.floor(scrollOffset / this.itemExtent));
+  scrollOffsetToIndex(scrollOffset: number): LayoutResult<number> {
+    return afterLayout(
+      this.requiredLayoutSession.wheelIndex({ value: scrollOffset, item: this.itemExtent }),
+      checkedInteger,
+    );
   }
   /**
    * @dartParam index int
@@ -771,9 +728,11 @@ export class SourceRenderListWheelViewport
    * @dartReturn double
    * @dartReturnOrigin explicit
    */
-  indexToScrollOffset(index: number): number {
-    checkedInteger(index);
-    return checkedInteger(index) * this.itemExtent;
+  indexToScrollOffset(index: number): LayoutResult<number> {
+    return this.requiredLayoutSession.wheelOffset({
+      value: checkedInteger(index),
+      item: this.itemExtent,
+    });
   }
   /**
    * @dartParam index int
@@ -817,317 +776,323 @@ export class SourceRenderListWheelViewport
     child: RenderBox,
     constraints: BoxConstraints,
     index: number,
-  ): void {
-    checkedInteger(index);
-    child.layout(constraints, { parentUsesSize: true });
-    const childParentData: SourceListWheelParentData = castWheelParentData(
-      (() => {
-        const _dartTemporary5 = wheelParentData(child);
-        if (_dartTemporary5 === null)
-          throw new TypeError('Null check operator used on a null value');
-        return _dartTemporary5!;
-      })(),
-    );
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const crossPosition: number = this.sourceSize.width / 2 - wheelBoxSize(child).width / 2;
-    childParentData.offset = new Offset(
-      crossPosition,
-      this.indexToScrollOffset(checkedInteger(index)),
-    );
+  ): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      checkedInteger(index);
+      yield* readLayout(child.layout(constraints, { parentUsesSize: true }));
+      const childParentData: SourceListWheelParentData = castWheelParentData(
+        (() => {
+          const _dartTemporary5 = wheelParentData(child);
+          if (_dartTemporary5 === null)
+            throw new TypeError('Null check operator used on a null value');
+          return _dartTemporary5!;
+        })(),
+      );
+      /**
+       * @dartType double
+       * @dartTypeOrigin explicit
+       */
+      const point = yield* readLayout(
+        this.requiredLayoutSession.wheelChild({
+          width: this.sourceSize.width,
+          child_width: wheelBoxSize(child).width,
+          item: this.itemExtent,
+          index,
+          scroll:
+            this.indexToScrollOffset === SourceRenderListWheelViewport.prototype.indexToScrollOffset
+              ? null
+              : yield* readLayout(this.indexToScrollOffset(index)),
+        }),
+      );
+      childParentData.offset = new Offset(point.x, point.y);
+    });
   }
-  override sourcePerformLayout(): void {
-    this.offset.applyViewportDimension(this._dart_5bcb85ae98e6dd3d_viewportExtent);
-    if (this.childManager.childCount !== null) {
-      this.offset.applyContentDimensions(
-        this._dart_5bcb85ae98e6dd3d_minEstimatedScrollExtent,
-        this._dart_5bcb85ae98e6dd3d_maxEstimatedScrollExtent,
+  override sourcePerformLayout(): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      this.offset.applyViewportDimension(this._dart_5bcb85ae98e6dd3d_viewportExtent);
+      const count = this.childManager.childCount;
+      const estimated = yield* readLayout(this.wheelExtent(count));
+      this.estimatedMaximum.value = estimated.maximum;
+      if (count !== null) this.offset.applyContentDimensions(estimated.minimum, estimated.maximum);
+      /**
+       * @dartType double
+       * @dartTypeOrigin explicit
+       */
+      const range = yield* readLayout(
+        this.requiredLayoutSession.wheelWindow({
+          height: this.sourceSize.height,
+          squeeze: this._dart_5bcb85ae98e6dd3d_squeeze,
+          outside: this.renderChildrenOutsideViewport,
+          pixels: this.offset.pixels,
+          item: this._dart_5bcb85ae98e6dd3d_itemExtent,
+        }),
       );
-    }
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    let visibleHeight: number = this.sourceSize.height * this._dart_5bcb85ae98e6dd3d_squeeze;
-    if (this.renderChildrenOutsideViewport) {
-      visibleHeight *= 2;
-    }
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const firstVisibleOffset: number =
-      this.offset.pixels + this._dart_5bcb85ae98e6dd3d_itemExtent / 2 - visibleHeight / 2;
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const lastVisibleOffset: number = firstVisibleOffset + visibleHeight;
-    /**
-     * @dartType int
-     * @dartTypeOrigin explicit
-     */
-    let targetFirstIndex: number = checkedInteger(this.scrollOffsetToIndex(firstVisibleOffset));
-    /**
-     * @dartType int
-     * @dartTypeOrigin explicit
-     */
-    let targetLastIndex: number = checkedInteger(this.scrollOffsetToIndex(lastVisibleOffset));
-    if (
-      checkedInteger(targetLastIndex) * this._dart_5bcb85ae98e6dd3d_itemExtent ===
-      lastVisibleOffset
-    ) {
-      checkedInteger(
-        (() => {
-          const _dartTemporary6 = checkedInteger(targetLastIndex);
-          const _dartTemporary7 = checkedInteger(_dartTemporary6 - 1);
-          targetLastIndex = _dartTemporary7;
-          return _dartTemporary6;
-        })(),
-      );
-    }
-    while (
-      !this.childManager.childExistsAt(checkedInteger(targetFirstIndex)) &&
-      checkedInteger(targetFirstIndex) <= checkedInteger(targetLastIndex)
-    ) {
-      checkedInteger(
-        (() => {
-          const _dartTemporary8 = checkedInteger(targetFirstIndex);
-          const _dartTemporary9 = checkedInteger(_dartTemporary8 + 1);
-          targetFirstIndex = _dartTemporary9;
-          return _dartTemporary8;
-        })(),
-      );
-    }
-    while (
-      !this.childManager.childExistsAt(checkedInteger(targetLastIndex)) &&
-      checkedInteger(targetFirstIndex) <= checkedInteger(targetLastIndex)
-    ) {
-      checkedInteger(
-        (() => {
-          const _dartTemporary10 = checkedInteger(targetLastIndex);
-          const _dartTemporary11 = checkedInteger(_dartTemporary10 - 1);
-          targetLastIndex = _dartTemporary11;
-          return _dartTemporary10;
-        })(),
-      );
-    }
-    if (checkedInteger(targetFirstIndex) > checkedInteger(targetLastIndex)) {
-      while (this.firstChild !== null) {
-        this._dart_5bcb85ae98e6dd3d_destroyChild(
+      let targetFirstIndex = checkedInteger(range.first),
+        targetLastIndex = checkedInteger(range.last);
+      if (
+        this.scrollOffsetToIndex !== SourceRenderListWheelViewport.prototype.scrollOffsetToIndex
+      ) {
+        targetFirstIndex = checkedInteger(yield* readLayout(this.scrollOffsetToIndex(range.from)));
+        targetLastIndex = checkedInteger(yield* readLayout(this.scrollOffsetToIndex(range.to)));
+        if (
+          (yield* readLayout(
+            this.requiredLayoutSession.wheelOffset({
+              value: targetLastIndex,
+              item: this.itemExtent,
+            }),
+          )) === range.to
+        )
+          targetLastIndex--;
+      }
+      while (
+        !this.childManager.childExistsAt(checkedInteger(targetFirstIndex)) &&
+        checkedInteger(targetFirstIndex) <= checkedInteger(targetLastIndex)
+      ) {
+        checkedInteger(
           (() => {
-            const _dartTemporary12 = this.firstChild;
-            if (_dartTemporary12 === null)
-              throw new TypeError('Null check operator used on a null value');
-            return _dartTemporary12!;
+            const _dartTemporary8 = checkedInteger(targetFirstIndex);
+            const _dartTemporary9 = checkedInteger(_dartTemporary8 + 1);
+            targetFirstIndex = _dartTemporary9;
+            return _dartTemporary8;
           })(),
         );
       }
-      return;
-    }
-    if (
-      checkedInteger(this.childCount) > 0 &&
-      (checkedInteger(
-        this.indexOf(
-          (() => {
-            const _dartTemporary13 = this.firstChild;
-            if (_dartTemporary13 === null)
-              throw new TypeError('Null check operator used on a null value');
-            return _dartTemporary13!;
-          })(),
-        ),
-      ) > checkedInteger(targetLastIndex) ||
+      while (
+        !this.childManager.childExistsAt(checkedInteger(targetLastIndex)) &&
+        checkedInteger(targetFirstIndex) <= checkedInteger(targetLastIndex)
+      ) {
         checkedInteger(
+          (() => {
+            const _dartTemporary10 = checkedInteger(targetLastIndex);
+            const _dartTemporary11 = checkedInteger(_dartTemporary10 - 1);
+            targetLastIndex = _dartTemporary11;
+            return _dartTemporary10;
+          })(),
+        );
+      }
+      if (checkedInteger(targetFirstIndex) > checkedInteger(targetLastIndex)) {
+        while (this.firstChild !== null) {
+          this._dart_5bcb85ae98e6dd3d_destroyChild(
+            (() => {
+              const _dartTemporary12 = this.firstChild;
+              if (_dartTemporary12 === null)
+                throw new TypeError('Null check operator used on a null value');
+              return _dartTemporary12!;
+            })(),
+          );
+        }
+        return;
+      }
+      if (
+        checkedInteger(this.childCount) > 0 &&
+        (checkedInteger(
           this.indexOf(
             (() => {
-              const _dartTemporary14 = this.lastChild;
-              if (_dartTemporary14 === null)
+              const _dartTemporary13 = this.firstChild;
+              if (_dartTemporary13 === null)
                 throw new TypeError('Null check operator used on a null value');
-              return _dartTemporary14!;
+              return _dartTemporary13!;
             })(),
           ),
-        ) < checkedInteger(targetFirstIndex))
-    ) {
-      while (this.firstChild !== null) {
+        ) > checkedInteger(targetLastIndex) ||
+          checkedInteger(
+            this.indexOf(
+              (() => {
+                const _dartTemporary14 = this.lastChild;
+                if (_dartTemporary14 === null)
+                  throw new TypeError('Null check operator used on a null value');
+                return _dartTemporary14!;
+              })(),
+            ),
+          ) < checkedInteger(targetFirstIndex))
+      ) {
+        while (this.firstChild !== null) {
+          this._dart_5bcb85ae98e6dd3d_destroyChild(
+            (() => {
+              const _dartTemporary15 = this.firstChild;
+              if (_dartTemporary15 === null)
+                throw new TypeError('Null check operator used on a null value');
+              return _dartTemporary15!;
+            })(),
+          );
+        }
+      }
+      const childConstraints: BoxConstraints = this.constraints.copyWith({
+        minHeight: this._dart_5bcb85ae98e6dd3d_itemExtent,
+        maxHeight: this._dart_5bcb85ae98e6dd3d_itemExtent,
+        minWidth: 0,
+      });
+      if (checkedInteger(this.childCount) === 0) {
+        this._dart_5bcb85ae98e6dd3d_createChild(checkedInteger(targetFirstIndex));
+        yield* readLayout(
+          this._dart_5bcb85ae98e6dd3d_layoutChild(
+            (() => {
+              const _dartTemporary16 = this.firstChild;
+              if (_dartTemporary16 === null)
+                throw new TypeError('Null check operator used on a null value');
+              return _dartTemporary16!;
+            })(),
+            childConstraints,
+            checkedInteger(targetFirstIndex),
+          ),
+        );
+      }
+      /**
+       * @dartType int
+       * @dartTypeOrigin explicit
+       */
+      let currentFirstIndex: number = checkedInteger(
+        this.indexOf(
+          (() => {
+            const _dartTemporary17 = this.firstChild;
+            if (_dartTemporary17 === null)
+              throw new TypeError('Null check operator used on a null value');
+            return _dartTemporary17!;
+          })(),
+        ),
+      );
+      /**
+       * @dartType int
+       * @dartTypeOrigin explicit
+       */
+      let currentLastIndex: number = checkedInteger(
+        this.indexOf(
+          (() => {
+            const _dartTemporary18 = this.lastChild;
+            if (_dartTemporary18 === null)
+              throw new TypeError('Null check operator used on a null value');
+            return _dartTemporary18!;
+          })(),
+        ),
+      );
+      while (checkedInteger(currentFirstIndex) < checkedInteger(targetFirstIndex)) {
         this._dart_5bcb85ae98e6dd3d_destroyChild(
           (() => {
-            const _dartTemporary15 = this.firstChild;
-            if (_dartTemporary15 === null)
+            const _dartTemporary19 = this.firstChild;
+            if (_dartTemporary19 === null)
               throw new TypeError('Null check operator used on a null value');
-            return _dartTemporary15!;
+            return _dartTemporary19!;
+          })(),
+        );
+        checkedInteger(
+          (() => {
+            const _dartTemporary20 = checkedInteger(currentFirstIndex);
+            const _dartTemporary21 = checkedInteger(_dartTemporary20 + 1);
+            currentFirstIndex = _dartTemporary21;
+            return _dartTemporary20;
           })(),
         );
       }
-    }
-    const childConstraints: BoxConstraints = this.constraints.copyWith({
-      minHeight: this._dart_5bcb85ae98e6dd3d_itemExtent,
-      maxHeight: this._dart_5bcb85ae98e6dd3d_itemExtent,
-      minWidth: 0,
+      while (checkedInteger(currentLastIndex) > checkedInteger(targetLastIndex)) {
+        this._dart_5bcb85ae98e6dd3d_destroyChild(
+          (() => {
+            const _dartTemporary22 = this.lastChild;
+            if (_dartTemporary22 === null)
+              throw new TypeError('Null check operator used on a null value');
+            return _dartTemporary22!;
+          })(),
+        );
+        checkedInteger(
+          (() => {
+            const _dartTemporary23 = checkedInteger(currentLastIndex);
+            const _dartTemporary24 = checkedInteger(_dartTemporary23 - 1);
+            currentLastIndex = _dartTemporary24;
+            return _dartTemporary23;
+          })(),
+        );
+      }
+      let child: RenderBox | null = this.firstChild;
+      /**
+       * @dartType int
+       * @dartTypeOrigin inferred
+       */
+      let index: number = checkedInteger(currentFirstIndex);
+      while (child !== null) {
+        yield* readLayout(
+          this._dart_5bcb85ae98e6dd3d_layoutChild(
+            child,
+            childConstraints,
+            checkedInteger(
+              (() => {
+                const _dartTemporary25 = checkedInteger(index);
+                const _dartTemporary26 = checkedInteger(_dartTemporary25 + 1);
+                index = _dartTemporary26;
+                return _dartTemporary25;
+              })(),
+            ),
+          ),
+        );
+        child = this.childAfter(child);
+      }
+      while (checkedInteger(currentFirstIndex) > checkedInteger(targetFirstIndex)) {
+        this._dart_5bcb85ae98e6dd3d_createChild(
+          checkedInteger(checkedInteger(currentFirstIndex) - 1),
+        );
+        yield* readLayout(
+          this._dart_5bcb85ae98e6dd3d_layoutChild(
+            (() => {
+              const _dartTemporary27 = this.firstChild;
+              if (_dartTemporary27 === null)
+                throw new TypeError('Null check operator used on a null value');
+              return _dartTemporary27!;
+            })(),
+            childConstraints,
+            checkedInteger(
+              (() => {
+                const _dartTemporary28 = checkedInteger(currentFirstIndex);
+                const _dartTemporary29 = checkedInteger(_dartTemporary28 - 1);
+                currentFirstIndex = _dartTemporary29;
+                return _dartTemporary29;
+              })(),
+            ),
+          ),
+        );
+      }
+      while (checkedInteger(currentLastIndex) < checkedInteger(targetLastIndex)) {
+        this._dart_5bcb85ae98e6dd3d_createChild(
+          checkedInteger(checkedInteger(currentLastIndex) + 1),
+          { after: this.lastChild },
+        );
+        yield* readLayout(
+          this._dart_5bcb85ae98e6dd3d_layoutChild(
+            (() => {
+              const _dartTemporary30 = this.lastChild;
+              if (_dartTemporary30 === null)
+                throw new TypeError('Null check operator used on a null value');
+              return _dartTemporary30!;
+            })(),
+            childConstraints,
+            checkedInteger(
+              (() => {
+                const _dartTemporary31 = checkedInteger(currentLastIndex);
+                const _dartTemporary32 = checkedInteger(_dartTemporary31 + 1);
+                currentLastIndex = _dartTemporary32;
+                return _dartTemporary32;
+              })(),
+            ),
+          ),
+        );
+      }
+      /**
+       * @dartType double
+       * @dartTypeOrigin explicit
+       */
+      const minScrollExtent: number = this.childManager.childExistsAt(
+        checkedInteger(checkedInteger(targetFirstIndex) - 1),
+      )
+        ? (yield* readLayout(this.wheelExtent(this.childManager.childCount))).minimum
+        : yield* readLayout(this.indexToScrollOffset(checkedInteger(targetFirstIndex)));
+      /**
+       * @dartType double
+       * @dartTypeOrigin explicit
+       */
+      const maxScrollExtent: number = this.childManager.childExistsAt(
+        checkedInteger(checkedInteger(targetLastIndex) + 1),
+      )
+        ? (yield* readLayout(this.wheelExtent(this.childManager.childCount))).maximum
+        : yield* readLayout(this.indexToScrollOffset(checkedInteger(targetLastIndex)));
+      this.offset.applyContentDimensions(minScrollExtent, maxScrollExtent);
     });
-    if (checkedInteger(this.childCount) === 0) {
-      this._dart_5bcb85ae98e6dd3d_createChild(checkedInteger(targetFirstIndex));
-      this._dart_5bcb85ae98e6dd3d_layoutChild(
-        (() => {
-          const _dartTemporary16 = this.firstChild;
-          if (_dartTemporary16 === null)
-            throw new TypeError('Null check operator used on a null value');
-          return _dartTemporary16!;
-        })(),
-        childConstraints,
-        checkedInteger(targetFirstIndex),
-      );
-    }
-    /**
-     * @dartType int
-     * @dartTypeOrigin explicit
-     */
-    let currentFirstIndex: number = checkedInteger(
-      this.indexOf(
-        (() => {
-          const _dartTemporary17 = this.firstChild;
-          if (_dartTemporary17 === null)
-            throw new TypeError('Null check operator used on a null value');
-          return _dartTemporary17!;
-        })(),
-      ),
-    );
-    /**
-     * @dartType int
-     * @dartTypeOrigin explicit
-     */
-    let currentLastIndex: number = checkedInteger(
-      this.indexOf(
-        (() => {
-          const _dartTemporary18 = this.lastChild;
-          if (_dartTemporary18 === null)
-            throw new TypeError('Null check operator used on a null value');
-          return _dartTemporary18!;
-        })(),
-      ),
-    );
-    while (checkedInteger(currentFirstIndex) < checkedInteger(targetFirstIndex)) {
-      this._dart_5bcb85ae98e6dd3d_destroyChild(
-        (() => {
-          const _dartTemporary19 = this.firstChild;
-          if (_dartTemporary19 === null)
-            throw new TypeError('Null check operator used on a null value');
-          return _dartTemporary19!;
-        })(),
-      );
-      checkedInteger(
-        (() => {
-          const _dartTemporary20 = checkedInteger(currentFirstIndex);
-          const _dartTemporary21 = checkedInteger(_dartTemporary20 + 1);
-          currentFirstIndex = _dartTemporary21;
-          return _dartTemporary20;
-        })(),
-      );
-    }
-    while (checkedInteger(currentLastIndex) > checkedInteger(targetLastIndex)) {
-      this._dart_5bcb85ae98e6dd3d_destroyChild(
-        (() => {
-          const _dartTemporary22 = this.lastChild;
-          if (_dartTemporary22 === null)
-            throw new TypeError('Null check operator used on a null value');
-          return _dartTemporary22!;
-        })(),
-      );
-      checkedInteger(
-        (() => {
-          const _dartTemporary23 = checkedInteger(currentLastIndex);
-          const _dartTemporary24 = checkedInteger(_dartTemporary23 - 1);
-          currentLastIndex = _dartTemporary24;
-          return _dartTemporary23;
-        })(),
-      );
-    }
-    let child: RenderBox | null = this.firstChild;
-    /**
-     * @dartType int
-     * @dartTypeOrigin inferred
-     */
-    let index: number = checkedInteger(currentFirstIndex);
-    while (child !== null) {
-      this._dart_5bcb85ae98e6dd3d_layoutChild(
-        child,
-        childConstraints,
-        checkedInteger(
-          (() => {
-            const _dartTemporary25 = checkedInteger(index);
-            const _dartTemporary26 = checkedInteger(_dartTemporary25 + 1);
-            index = _dartTemporary26;
-            return _dartTemporary25;
-          })(),
-        ),
-      );
-      child = this.childAfter(child);
-    }
-    while (checkedInteger(currentFirstIndex) > checkedInteger(targetFirstIndex)) {
-      this._dart_5bcb85ae98e6dd3d_createChild(
-        checkedInteger(checkedInteger(currentFirstIndex) - 1),
-      );
-      this._dart_5bcb85ae98e6dd3d_layoutChild(
-        (() => {
-          const _dartTemporary27 = this.firstChild;
-          if (_dartTemporary27 === null)
-            throw new TypeError('Null check operator used on a null value');
-          return _dartTemporary27!;
-        })(),
-        childConstraints,
-        checkedInteger(
-          (() => {
-            const _dartTemporary28 = checkedInteger(currentFirstIndex);
-            const _dartTemporary29 = checkedInteger(_dartTemporary28 - 1);
-            currentFirstIndex = _dartTemporary29;
-            return _dartTemporary29;
-          })(),
-        ),
-      );
-    }
-    while (checkedInteger(currentLastIndex) < checkedInteger(targetLastIndex)) {
-      this._dart_5bcb85ae98e6dd3d_createChild(
-        checkedInteger(checkedInteger(currentLastIndex) + 1),
-        { after: this.lastChild },
-      );
-      this._dart_5bcb85ae98e6dd3d_layoutChild(
-        (() => {
-          const _dartTemporary30 = this.lastChild;
-          if (_dartTemporary30 === null)
-            throw new TypeError('Null check operator used on a null value');
-          return _dartTemporary30!;
-        })(),
-        childConstraints,
-        checkedInteger(
-          (() => {
-            const _dartTemporary31 = checkedInteger(currentLastIndex);
-            const _dartTemporary32 = checkedInteger(_dartTemporary31 + 1);
-            currentLastIndex = _dartTemporary32;
-            return _dartTemporary32;
-          })(),
-        ),
-      );
-    }
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const minScrollExtent: number = this.childManager.childExistsAt(
-      checkedInteger(checkedInteger(targetFirstIndex) - 1),
-    )
-      ? this._dart_5bcb85ae98e6dd3d_minEstimatedScrollExtent
-      : this.indexToScrollOffset(checkedInteger(targetFirstIndex));
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const maxScrollExtent: number = this.childManager.childExistsAt(
-      checkedInteger(checkedInteger(targetLastIndex) + 1),
-    )
-      ? this._dart_5bcb85ae98e6dd3d_maxEstimatedScrollExtent
-      : this.indexToScrollOffset(checkedInteger(targetLastIndex));
-    this.offset.applyContentDimensions(minScrollExtent, maxScrollExtent);
   }
   _dart_5bcb85ae98e6dd3d_shouldClipAtCurrentOffset(): boolean {
     /**
@@ -1140,7 +1105,7 @@ export class SourceRenderListWheelViewport
       highestUntransformedPaintY < 0 ||
       this.sourceSize.height <
         highestUntransformedPaintY +
-          this._dart_5bcb85ae98e6dd3d_maxEstimatedScrollExtent +
+          this.estimatedMaximum.value +
           this._dart_5bcb85ae98e6dd3d_itemExtent
     );
   }

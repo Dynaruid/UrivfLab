@@ -21,9 +21,13 @@
     "./framework/widgets/widget-localization-catalog": "./dist/framework/widgets/widget-localization-catalog.js",
     "./framework/widgets/widgets-localizations": "./dist/framework/widgets/widgets-localizations.js",
     "./internal/framework/widgets/text-input": "./dist/framework/widgets/text-input.js",
+    "./framework/rendering/layout-result": "./dist/framework/rendering/layout-result.js",
+    "./internal/framework/rendering/taffy-tree": "./dist/framework/rendering/taffy-tree.js",
+    "./hosting/taffy": "./dist/hosting/taffy.js",
+    "./hosting/taffy.generated": "./dist/hosting/taffy.generated.js",
+    "./hosting/taffy-web": "./dist/hosting/taffy-web.js",
     "./hosting/pointer-targets": "./dist/hosting/pointer-targets.js",
     "./hosting/section-lifetime": "./dist/hosting/section-lifetime.js",
-    "./hosting/flex-layout": "./dist/hosting/flex-layout.js",
     "./hosting/semantics-geometry": "./dist/hosting/semantics-geometry.js",
     "./hosting/scene-composition": "./dist/hosting/scene-composition.js",
     "./hosting/platform-views": "./dist/hosting/platform-views.js",
@@ -585,7 +589,8 @@
     "./internal/foundation/dart-method-tear-off": "./dist/foundation/dart-method-tear-off.js",
     "./internal/foundation/dart-exceptions": "./dist/foundation/dart-exceptions.js",
     "./framework/widgets/sliver-fill": "./dist/framework/widgets/sliver-fill.js",
-    "./framework/rendering/sliver-fill": "./dist/framework/rendering/sliver-fill.js"
+    "./framework/rendering/sliver-fill": "./dist/framework/rendering/sliver-fill.js",
+    "./hosting/taffy.wasm": "./dist/hosting/taffy.wasm"
   },
   "scripts": {
     "build": "node eng/build-packages.mjs core",

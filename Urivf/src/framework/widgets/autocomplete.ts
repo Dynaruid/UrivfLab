@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/widgets/autocomplete.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
+import { layoutSteps, readLayout, type LayoutResult } from '../rendering/layout-result.ts';
 import { FlutterErrorDetails } from '../../foundation/assertions.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { FlutterError } from '../../foundation/flutter-error.ts';
@@ -597,9 +598,12 @@ class RenderAutocompleteAnchor extends RenderLeaderLayer {
   ) {
     super({ link });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const size = super.performLayout(constraints);
-    this.onLayout();
-    return size;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(parentPerformLayout(constraints));
+      this.onLayout();
+      return size;
+    });
   }
 }

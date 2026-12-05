@@ -2,6 +2,12 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/text_selection_toolbar.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
 import {
+  PublishedLayoutValue,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
+import {
   StatelessWidget,
   StatefulWidget,
   State,
@@ -25,7 +31,11 @@ import { Directionality, MediaQuery } from '@urivf/core/framework/widgets/app-da
 import { BorderRadius } from '@urivf/core/framework/painting/border-radius';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import type { RenderObject, HitTestEntry } from '@urivf/core/framework/rendering/object';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import {
+  BoxConstraints,
+  boxConstraintsFromTaffy,
+  taffyBounds,
+} from '@urivf/core/framework/rendering/constraints';
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import { Offset } from '@urivf/core/ui/offset';
 import type { Offset as Point, Size, TransformMatrix } from '@urivf/core/ui/geometry';
@@ -216,7 +226,7 @@ class TrailingEdgeAlign extends SingleChildRenderObjectWidget {
   }
 }
 class RenderTrailingEdgeAlign extends RenderProxyBox {
-  private closedWidth: number | null = null;
+  private readonly closedWidth = new PublishedLayoutValue<number | null>(null);
   constructor(
     private open: boolean,
     private direction: 'ltr' | 'rtl',
@@ -231,19 +241,23 @@ class RenderTrailingEdgeAlign extends RenderProxyBox {
       this.markNeedsLayout();
     }
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    if (!this.child) return constraints.smallest;
-    this.child.layout(constraints.loosen(), { parentUsesSize: true });
-    if (!this.open && this.closedWidth === null) this.closedWidth = this.child.size.width;
-    const size = constraints.constrain({
-      width: Math.max(this.closedWidth ?? 0, this.child.size.width),
-      height: this.child.size.height,
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      if (!this.child) return constraints.smallest;
+      yield* readLayout(this.child.layout(constraints.loosen(), { parentUsesSize: true }));
+      if (!this.open && this.closedWidth.value === null)
+        this.closedWidth.value = this.child.size.width;
+      const plan = yield* readLayout(
+        this.requiredLayoutSession.trailingToolbar({
+          bounds: taffyBounds(constraints),
+          child: this.child.size,
+          closed_width: this.closedWidth.value ?? 0,
+          rtl: this.direction === 'rtl',
+        }),
+      );
+      this.child.layoutOffset = plan.offset;
+      return plan.size;
     });
-    this.child.layoutOffset = {
-      x: this.direction === 'rtl' ? 0 : size.width - this.child.size.width,
-      y: 0,
-    };
-    return size;
   }
 }
 class ToolbarItems extends MultiChildRenderObjectWidget {
@@ -265,7 +279,7 @@ class ToolbarItems extends MultiChildRenderObjectWidget {
 }
 /** Source Material overflow layout; hidden children cannot paint, hit, or expose semantics. */
 class RenderToolbarItems extends RenderBox {
-  private visible = new Set<RenderObject>();
+  private readonly visible = new PublishedLayoutValue(new Set<RenderObject>());
   constructor(
     private open: boolean,
     private above: boolean,
@@ -282,91 +296,71 @@ class RenderToolbarItems extends RenderBox {
       this.markNeedsLayout();
     }
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const children = this.children,
-      nav = children[0];
-    const before = this.visible;
-    this.visible = new Set();
-    if (!nav) return constraints.smallest;
-    const sized = this.open
-      ? constraints.loosen()
-      : new BoxConstraints(
-          0,
-          constraints.maxWidth,
-          0,
-          Math.min(toolbarHeight, constraints.maxHeight),
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const children = this.children,
+        nav = children[0];
+      const session = this.requiredLayoutSession;
+      const bounds = taffyBounds(constraints);
+      const visible = new Set<RenderObject>();
+      const sizes: Size[] = [];
+      if (nav) {
+        const slot = boxConstraintsFromTaffy(
+          yield* readLayout(
+            session.toolbarItemBounds({ bounds, height: this.open ? null : toolbarHeight }),
+          ),
         );
-    let width = 0,
-      last = -1;
-    for (let i = 0; i < children.length; i++) {
-      if (last !== -1 && !this.open) break;
-      const child = children[i]!;
-      child.layout(sized, { parentUsesSize: true });
-      width += child.size.width;
-      if (width > sized.maxWidth && last === -1) last = i - 1;
-    }
-    if (last !== -1 && last === children.length - 2 && width - nav.size.width <= sized.maxWidth)
-      last = -1;
-    for (const [i, child] of children.entries()) {
-      const visible = i === 0 ? last !== -1 : last === -1 || i > last === this.open;
-      if (visible) this.visible.add(child);
-      if (child instanceof RenderTextSelectionToolbarItem) child.setVisible(visible);
-    }
-    if (
-      before.size !== this.visible.size ||
-      [...before].some((child) => !this.visible.has(child))
-    ) {
-      this.markNeedsSemanticsUpdate();
-    }
-    const content = children.slice(1).filter((child) => this.visible.has(child));
-    let result: Size;
-    if (this.open) {
-      let y = 0,
-        max = 0;
-      if (!this.above && this.visible.has(nav)) {
-        nav.layoutOffset = { x: 0, y };
-        y += nav.size.height;
-        max = nav.size.width;
+        let width = 0;
+        for (const child of children) {
+          yield* readLayout(child.layout(slot, { parentUsesSize: true }));
+          sizes.push(child.size);
+          if (!this.open && sizes.length < children.length) {
+            const fit = yield* readLayout(
+              session.toolbarFit({
+                previous: width,
+                child: child.size.width,
+                maximum: slot.maxWidth,
+              }),
+            );
+            width = fit.width;
+            if (!fit.fits && child !== nav) break;
+          }
+        }
       }
-      for (const child of content) {
-        child.layoutOffset = { x: 0, y };
-        y += child.size.height;
-        max = Math.max(max, child.size.width);
+      const plan = yield* readLayout(
+        session.materialToolbar({
+          bounds,
+          count: children.length,
+          children: sizes,
+          open: this.open,
+          above: this.above,
+          rtl: this.direction === 'rtl',
+        }),
+      );
+      for (const index of plan.visible) visible.add(children[index]!);
+      for (const { index, offset } of plan.positions) children[index]!.layoutOffset = offset;
+      if (plan.stretch) {
+        const tight = boxConstraintsFromTaffy(plan.stretch);
+        for (const index of plan.visible)
+          if (index !== 0)
+            yield* readLayout(children[index]!.layout(tight, { parentUsesSize: true }));
       }
-      if (this.above && this.visible.has(nav)) {
-        nav.layoutOffset = { x: 0, y };
-        y += nav.size.height;
-        max = Math.max(max, nav.size.width);
+      const before = this.visible.value;
+      this.visible.value = visible;
+      for (const child of this.children) {
+        if (child instanceof RenderTextSelectionToolbarItem) child.setVisible(visible.has(child));
       }
-      result = constraints.constrain({ width: max, height: y });
-      for (const child of content)
-        child.layout(new BoxConstraints(result.width, result.width, 0, constraints.maxHeight), {
-          parentUsesSize: true,
-        });
-    } else {
-      let total = this.visible.has(nav) ? nav.size.width : 0,
-        height = this.visible.has(nav) ? nav.size.height : 0;
-      for (const child of content) {
-        total += child.size.width;
-        height = Math.max(height, child.size.height);
-      }
-      let x = this.direction === 'rtl' ? total : 0;
-      for (const child of content) {
-        if (this.direction === 'rtl') x -= child.size.width;
-        child.layoutOffset = { x, y: 0 };
-        if (this.direction === 'ltr') x += child.size.width;
-      }
-      nav.layoutOffset = { x: this.direction === 'rtl' ? 0 : x, y: 0 };
-      result = constraints.constrain({ width: total, height });
-    }
-    return result;
+      if (before.size !== visible.size || [...before].some((child) => !visible.has(child)))
+        this.markNeedsSemanticsUpdate();
+      return plan.size;
+    });
   }
   override paintsChild(child: RenderObject): boolean {
-    return this.visible.has(child);
+    return this.visible.value.has(child);
   }
   override paint(context: PaintingContext): void {
     for (const child of this.children)
-      if (this.visible.has(child)) context.paintChild(child, this.childTransform(child));
+      if (this.visible.value.has(child)) context.paintChild(child, this.childTransform(child));
   }
   override hitTest(
     position: Point,
@@ -385,7 +379,7 @@ class RenderToolbarItems extends RenderBox {
     )
       return false;
     for (const child of [...this.children].reverse())
-      if (this.visible.has(child)) {
+      if (this.visible.value.has(child)) {
         const matrix = inversePaintTransform(this.childTransform(child));
         if (matrix && child.hitTest(transform(matrix, position), result, multiply(matrix, toLocal)))
           return true;
@@ -393,7 +387,7 @@ class RenderToolbarItems extends RenderBox {
     return false;
   }
   override visitChildrenForSemantics(visitor: (child: RenderObject) => void): void {
-    for (const child of this.children) if (this.visible.has(child)) visitor(child);
+    for (const child of this.children) if (this.visible.value.has(child)) visitor(child);
   }
   override collectSemantics(
     output: SemanticsNode[],
@@ -401,7 +395,7 @@ class RenderToolbarItems extends RenderBox {
     clip?: Rect,
   ): void {
     for (const child of this.children)
-      if (this.visible.has(child))
+      if (this.visible.value.has(child))
         child.collectSemantics(output, multiply(matrix, this.childTransform(child)), clip);
   }
 }

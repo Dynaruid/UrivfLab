@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import type { ChildSpan, ProjectedSpan } from '../../hosting/taffy.generated.ts';
+import {
+  PublishedLayoutValue,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from './layout-result.ts';
 import { RenderObject as NumericGeometryRenderObject } from './object.ts';
 import { ParentData, RenderBox } from './object.ts';
 import type { RenderObject } from './object.ts';
@@ -16,6 +23,7 @@ import type { PaintingContext } from '../painting/context.ts';
 import type { BoxConstraints } from './constraints.ts';
 
 export interface EstimateMaxScrollOffsetOptions {
+  readonly session?: import('../../hosting/taffy.ts').TaffySession;
   readonly firstIndex?: number | null;
   readonly lastIndex?: number | null;
   readonly leadingScrollOffset?: number | null;
@@ -27,7 +35,7 @@ export abstract class RenderSliverBoxChildManager {
   abstract estimateMaxScrollOffset(
     constraints: SliverConstraints,
     options: EstimateMaxScrollOffsetOptions,
-  ): number;
+  ): LayoutResult<number>;
   abstract get childCount(): number;
   get estimatedChildCount(): number | null {
     return null;
@@ -504,21 +512,23 @@ export abstract class RenderSliverMultiBoxAdaptor extends RenderSliverWithKeepAl
   protected insertAndLayoutLeadingChild(
     childConstraints: import('./constraints.ts').BoxConstraints,
     { parentUsesSize = false }: { readonly parentUsesSize?: boolean } = {},
-  ): RenderBox | null {
-    if (!(this.childManager.debugAssertChildListLocked() && this.firstChild !== null))
-      invariant(
-        false,
-        'invalid-leading-sliver-child',
-        'Leading child requires a current first child',
-      );
-    const index = this.indexOf(this.firstChild) - 1;
-    this._createOrObtainChild(index, { after: null });
-    if (this.firstChild !== null && this.indexOf(this.firstChild) === index) {
-      this.firstChild.layout(childConstraints, { parentUsesSize });
-      return this.firstChild;
-    }
-    this.childManager.setDidUnderflow(true);
-    return null;
+  ): LayoutResult<RenderBox | null> {
+    return layoutSteps(this, function* () {
+      if (!(this.childManager.debugAssertChildListLocked() && this.firstChild !== null))
+        invariant(
+          false,
+          'invalid-leading-sliver-child',
+          'Leading child requires a current first child',
+        );
+      const index = this.indexOf(this.firstChild) - 1;
+      this._createOrObtainChild(index, { after: null });
+      if (this.firstChild !== null && this.indexOf(this.firstChild) === index) {
+        yield* readLayout(this.firstChild.layout(childConstraints, { parentUsesSize }));
+        return this.firstChild;
+      }
+      this.childManager.setDidUnderflow(true);
+      return null;
+    });
   }
   protected insertAndLayoutChild(
     childConstraints: import('./constraints.ts').BoxConstraints,
@@ -526,22 +536,24 @@ export abstract class RenderSliverMultiBoxAdaptor extends RenderSliverWithKeepAl
       after,
       parentUsesSize = false,
     }: { readonly after: RenderBox | null; readonly parentUsesSize?: boolean },
-  ): RenderBox | null {
-    if (!(this.childManager.debugAssertChildListLocked() && after !== null))
-      invariant(
-        false,
-        'invalid-following-sliver-child',
-        'Following child requires a preceding child',
-      );
-    const index = this.indexOf(after) + 1;
-    this._createOrObtainChild(index, { after });
-    const child = this.childAfter(after);
-    if (child !== null && this.indexOf(child) === index) {
-      child.layout(childConstraints, { parentUsesSize });
-      return child;
-    }
-    this.childManager.setDidUnderflow(true);
-    return null;
+  ): LayoutResult<RenderBox | null> {
+    return layoutSteps(this, function* () {
+      if (!(this.childManager.debugAssertChildListLocked() && after !== null))
+        invariant(
+          false,
+          'invalid-following-sliver-child',
+          'Following child requires a preceding child',
+        );
+      const index = this.indexOf(after) + 1;
+      this._createOrObtainChild(index, { after });
+      const child = this.childAfter(after);
+      if (child !== null && this.indexOf(child) === index) {
+        yield* readLayout(child.layout(childConstraints, { parentUsesSize }));
+        return child;
+      }
+      this.childManager.setDidUnderflow(true);
+      return null;
+    });
   }
   protected calculateLeadingGarbage({ firstIndex }: { readonly firstIndex: number }): number {
     let child = this.firstChild,
@@ -625,10 +637,71 @@ export abstract class RenderSliverMultiBoxAdaptor extends RenderSliverWithKeepAl
     }
     return false;
   }
+  private readonly projectedChildren = new PublishedLayoutValue<
+    | {
+        constraints: SliverConstraints;
+        paint: number;
+        rows: Map<RenderBox, { span: ChildSpan; position: ProjectedSpan }>;
+      }
+    | undefined
+  >(undefined);
+  protected override listPaintSpans(c: SliverConstraints) {
+    if (
+      c.constructor !== SliverConstraints ||
+      this.childMainAxisPosition !== RenderSliverMultiBoxAdaptor.prototype.childMainAxisPosition ||
+      this.childScrollOffset !== RenderSliverMultiBoxAdaptor.prototype.childScrollOffset
+    )
+      return;
+    const children: ChildSpan[] = [],
+      boxes: RenderBox[] = [];
+    for (const box of this.activeChildren) {
+      const data = box.parentData;
+      const offset = data instanceof SliverLogicalParentData ? data._storedLayoutOffset() : null;
+      const size = box._sizeForPaintProjection();
+      if (offset === null || !size) continue;
+      children.push({ offset, extent: c.axis === Axis.horizontal ? size.width : size.height });
+      boxes.push(box);
+    }
+    return {
+      children,
+      apply: (positions: ProjectedSpan[], paint: number) => {
+        if (positions.length !== boxes.length) throw new Error('Incomplete sliver child positions');
+        this.projectedChildren.value = {
+          constraints: c,
+          paint,
+          rows: new Map(
+            boxes.map((box, i) => [box, { span: children[i]!, position: positions[i]! }] as const),
+          ),
+        };
+      },
+    };
+  }
+  private projected(child: RenderBox) {
+    const last = this.projectedChildren.value;
+    return last?.constraints === this.constraints ? last.rows.get(child) : undefined;
+  }
+  protected override reverseChildPosition(
+    child: RenderBox,
+    paint: number,
+    extent: number,
+    main: number,
+  ): number {
+    const row = this.projected(child);
+    if (
+      row &&
+      this.projectedChildren.value?.paint === paint &&
+      Object.is(row.position.main, main) &&
+      Object.is(row.span.extent, extent)
+    )
+      return row.position.reverse;
+    return super.reverseChildPosition(child, paint, extent, main);
+  }
   protected override childMainAxisPosition(child: RenderBox): number {
     const offset = this.childScrollOffset(child);
     if (!(offset !== null))
       invariant(false, 'missing-sliver-child-offset', 'Active child needs a layout offset');
+    const row = this.projected(child);
+    if (row && Object.is(row.span.offset, offset)) return row.position.main;
     return offset - this.constraints.scrollOffset;
   }
   override childScrollOffset(child: RenderObject): number | null {
@@ -656,7 +729,12 @@ export abstract class RenderSliverMultiBoxAdaptor extends RenderSliverWithKeepAl
     let main = this.childMainAxisPosition(child);
     const cross = this.childCrossAxisPosition(child);
     if (!this._getRightWayUp(this.constraints))
-      main = this.geometry!.paintExtent - this.paintExtentOf(child) - main;
+      main = this.reverseChildPosition(
+        child,
+        this.geometry!.paintExtent,
+        this.paintExtentOf(child),
+        main,
+      );
     return multiply(
       this.constraints.axis === Axis.horizontal ? translate(main, cross) : translate(cross, main),
       child.localTransform,
@@ -665,8 +743,14 @@ export abstract class RenderSliverMultiBoxAdaptor extends RenderSliverWithKeepAl
   override paint(context: PaintingContext): void {
     for (const child of this.activeChildren) {
       const main = this.childMainAxisPosition(child);
-      if (main < this.constraints.remainingPaintExtent && main + this.paintExtentOf(child) > 0)
-        this.paintChild(context, child);
+      if (!(main < this.constraints.remainingPaintExtent)) continue;
+      const extent = this.paintExtentOf(child),
+        row = this.projected(child);
+      const visible =
+        row && Object.is(row.position.main, main) && Object.is(row.span.extent, extent)
+          ? row.position.visible
+          : main + extent > 0;
+      if (visible) this.paintChild(context, child);
     }
   }
   override collectSemantics(

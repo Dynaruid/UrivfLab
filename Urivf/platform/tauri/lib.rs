@@ -24,6 +24,11 @@ mod picked_files;
 mod restoration;
 mod scroll_edge_effects;
 mod system_chrome;
+mod taffy_generated;
+mod taffy_session;
+#[cfg(target_os = "android")]
+#[path = "../android/taffy_trace.rs"]
+mod taffy_trace;
 mod text_selection;
 #[cfg(target_os = "ios")]
 #[path = "../ios/system_chrome.rs"]
@@ -355,6 +360,7 @@ pub fn init<R: Runtime>(
                 windows,
                 frontend_build_id,
             });
+            app.manage(taffy_session::Sessions::default());
             app.manage(file_drops::DropSessions::default());
             app.manage(desktop_windows::DesktopWindows::default());
             app.manage(restoration::RestorationLock::default());
@@ -363,12 +369,13 @@ pub fn init<R: Runtime>(
             Ok(())
         })
         .on_event(|app, event| {
+            taffy_session::retire(app, event);
             file_drops::on_event(app, event);
             desktop_windows::on_event(app, event);
             #[cfg(target_os = "macos")]
             os_drag::on_event(app, event);
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(taffy_generated::handlers![
             describe,
             locale_preferences::preferred_locales,
             invoke,

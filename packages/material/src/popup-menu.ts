@@ -18,6 +18,7 @@ import type { EdgeInsetsGeometry } from '@urivf/core/framework/painting/edge-ins
 import { RoundedRectangleBorder } from '@urivf/core/framework/painting/rounded-rectangle-border';
 import { RelativeRect } from '@urivf/core/framework/rendering/boxes';
 import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { afterLayout, type LayoutResult } from '@urivf/core/framework/rendering/layout-result';
 import { SingleChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import { Directionality, MediaQuery } from '@urivf/core/framework/widgets/app-data';
@@ -243,38 +244,39 @@ class PopupMenuRouteLayout extends SingleChildLayoutDelegate {
     super();
   }
 
-  private screen(size: Size): Rect {
-    const container = Rect.fromLTWH(0, 0, size.width, size.height);
-    const anchor = this.position.toRect(container);
-    const origin = { x: anchor.x + anchor.width / 2, y: anchor.y + anchor.height / 2 };
-    let closest = container,
-      distance = Infinity;
-    for (const screen of DisplayFeatureSubScreen.subScreensInBounds(container, this.avoidBounds)) {
-      const d = Math.hypot(screen.center.dx - origin.x, screen.center.dy - origin.y);
-      if (d < distance) {
-        distance = d;
-        closest = screen;
-      }
-    }
-    return closest;
-  }
-  override getConstraintsForChild(constraints: BoxConstraints): BoxConstraints {
-    const available = this.screen(constraints.biggest);
-    return BoxConstraints.loose(available.size).deflate(
-      this.padding.add(EdgeInsets.all(menuScreenPadding)),
+  private screen(size: Size): LayoutResult<Rect> {
+    const area = Rect.fromLTWH(0, 0, size.width, size.height);
+    const rect = this.position.toRect(area);
+    const anchor = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    return afterLayout(
+      this.layoutEngine.menuRegion({
+        area,
+        obstacles: [...this.avoidBounds],
+        anchor,
+        distance: 'Center',
+        normalize: false,
+      }),
+      (r) => Rect.fromLTRB(r.left, r.top, r.right, r.bottom),
     );
   }
-  override getPositionForChild(size: Size, child: Size): { x: number; y: number } {
-    const screen = this.padding
-      .add(EdgeInsets.all(menuScreenPadding))
-      .deflateRect(this.screen(size));
-    const { left, right, top } = this.position;
-    const growsLeft = left > right || (left === right && this.direction === 'rtl');
-    const x = growsLeft ? size.width - right - child.width : left;
-    return {
-      x: Math.max(screen.left, Math.min(x, screen.right - child.width)),
-      y: Math.max(screen.top, Math.min(top, screen.bottom - child.height)),
-    };
+  override getConstraintsForChild(constraints: BoxConstraints): LayoutResult<BoxConstraints> {
+    return afterLayout(this.screen(constraints.biggest), (available) =>
+      BoxConstraints.loose(available.size).deflate(
+        this.padding.add(EdgeInsets.all(menuScreenPadding)),
+      ),
+    );
+  }
+  override getPositionForChild(size: Size, child: Size) {
+    const padding = this.padding.add(EdgeInsets.all(menuScreenPadding));
+    return afterLayout(this.screen(size), (region) =>
+      this.layoutEngine.popupPosition({
+        screen: padding.deflateRect(region),
+        position: this.position,
+        size,
+        child,
+        rtl: this.direction === 'rtl',
+      }),
+    );
   }
   override shouldRelayout(old: PopupMenuRouteLayout): boolean {
     return (

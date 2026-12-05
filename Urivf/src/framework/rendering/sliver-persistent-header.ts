@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Header motion adapted from Flutter sliver_persistent_header.dart at 71e4717a61786faab4c7aa39825989305ed29e8a.
+import { PublishedLayoutValue } from './layout-context.ts';
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { FlutterErrorDetails } from '../../foundation/assertions.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { FlutterError } from '../../foundation/flutter-error.ts';
 import {
   applyGrowthDirectionToScrollDirection,
   RenderSliverSingleBoxAdapter,
-  SliverGeometry,
+  RenderSliver,
+  sliverGeometry,
+  sliverMetrics,
   SliverPhysicalParentData,
 } from './sliver.ts';
 import type { SliverConstraints } from './sliver.ts';
@@ -93,7 +97,7 @@ export class RenderSliverPersistentHeader extends RenderObjectWithLayoutCallback
   private effectiveOffset = 0;
   private previousAxis: unknown;
   private previousGrowth: unknown;
-  private childPosition = 0;
+  private readonly childOffset = new PublishedLayoutValue(0);
   constructor(
     configuration: PersistentHeaderConfiguration & { readonly child?: RenderBox | null },
   ) {
@@ -257,7 +261,7 @@ export class RenderSliverPersistentHeader extends RenderObjectWithLayoutCallback
     return this.info;
   }
   protected override childMainAxisPosition(_child: RenderBox): number {
-    return this.childPosition;
+    return this.childOffset.value;
   }
   override childScrollOffset(child: RenderObject): number {
     invariant(
@@ -267,84 +271,69 @@ export class RenderSliverPersistentHeader extends RenderObjectWithLayoutCallback
     );
     // A collapsing/floating child moves inside scroll space; zero would reveal the header's original origin.
     return this.geometry?.visible
-      ? this.constraints.scrollOffset + this.childPosition
+      ? this.constraints.scrollOffset + this.childOffset.value
       : Math.max(0, this.maximum - this.minimum);
   }
-  protected override performLayout(constraints: SliverConstraints): void {
-    const offset = constraints.scrollOffset,
-      identityChanged =
-        this.previousAxis !== constraints.axisDirection ||
-        this.previousGrowth !== constraints.growthDirection;
-    let effective = offset;
-    if (this.floatingHeader && !identityChanged && this.previousOffset !== null) {
-      const delta = offset - this.previousOffset;
-      effective = this.effectiveOffset;
-      if (delta < 0)
-        effective =
-          Math.min(effective, this.maximum - (this.pinnedHeader ? this.minimum : 0)) + delta;
-      else if (delta > 0) effective += delta;
-      effective = Math.max(0, Math.min(offset, effective));
-    }
-    this.previousOffset = offset;
-    this.effectiveOffset = effective;
-    this.previousAxis = constraints.axisDirection;
-    this.previousGrowth = constraints.growthDirection;
-    const stretchOffset = this.stretch && offset === 0 ? Math.max(0, -constraints.overlap) : 0;
-    const extent =
-        Math.max(this.minimum, this.maximum - Math.min(effective, this.maximum)) + stretchOffset,
-      overlaps =
-        constraints.overlap > 0 ||
-        (this.floatingHeader && effective < offset) ||
-        (this.pinnedHeader && offset > this.maximum - this.minimum);
-    this.info = Object.freeze({
-      constraints,
-      shrinkOffset: Math.min(effective, this.maximum),
-      overlapsContent: overlaps,
-    });
-    if (this.callback) this.runLayoutCallback();
-    const child = this.child;
-    if (child)
-      child.layout(constraints.asBoxConstraints({ minExtent: extent, maxExtent: extent }), {
-        parentUsesSize: true,
-      });
-    const origin =
-        this.pinnedHeader && stretchOffset === 0
-          ? Math.min(constraints.remainingPaintExtent, Math.max(0, constraints.overlap))
-          : Math.min(0, constraints.overlap),
-      available = Math.max(0, constraints.remainingPaintExtent - origin);
-    const painted = Math.min(
-      available,
-      this.pinnedHeader ? extent : Math.max(0, this.maximum - effective) + stretchOffset,
-    );
-    this.geometry = new SliverGeometry({
-      scrollExtent: this.maximum,
-      paintOrigin: origin,
-      paintExtent: painted,
-      layoutExtent: Math.min(painted, Math.max(0, this.maximum - offset)),
-      maxPaintExtent: this.maximum + stretchOffset,
-      maxScrollObstructionExtent: this.pinnedHeader ? this.minimum : 0,
-      hitTestExtent: painted,
-      cacheExtent: this.calculateCacheOffset(constraints, { from: 0, to: this.maximum }),
-      hasVisualOverflow: offset > 0 || painted < extent,
-    });
-    this.childPosition = this.pinnedHeader ? 0 : Math.min(0, painted - extent);
-    if (child) {
-      const physical = this._getRightWayUp(constraints)
-          ? this.childPosition
-          : painted - extent - this.childPosition,
-        data = child.parentData;
-      invariant(
-        data instanceof SliverPhysicalParentData,
-        'invalid-header-parent-data',
-        'Header child requires physical sliver parent data',
+  protected override performLayout(constraints: SliverConstraints): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const offset = constraints.scrollOffset,
+        identityChanged =
+          this.previousAxis !== constraints.axisDirection ||
+          this.previousGrowth !== constraints.growthDirection;
+      const plan = yield* readLayout(
+        this.requiredLayoutSession.persistentHeader({
+          view: sliverMetrics(constraints),
+          minimum: this.minimum,
+          maximum: this.maximum,
+          pinned: this.pinnedHeader,
+          floating: this.floatingHeader,
+          stretch: !!this.stretch,
+          previous: identityChanged ? null : this.previousOffset,
+          effective: this.effectiveOffset,
+          upright: this._getRightWayUp(constraints),
+        }),
       );
-      const next =
-        constraints.axis === Axis.vertical ? new Offset(0, physical) : new Offset(physical, 0);
-      if (!data.paintOffset.equals(next)) {
-        data.paintOffset = next;
-        child.markNeedsSemanticsUpdate();
+      const { effective, extent, stretch: stretchOffset } = plan;
+      this.previousOffset = offset;
+      this.effectiveOffset = effective;
+      this.previousAxis = constraints.axisDirection;
+      this.previousGrowth = constraints.growthDirection;
+      this.info = Object.freeze({
+        constraints,
+        shrinkOffset: plan.shrink,
+        overlapsContent: plan.overlaps,
+      });
+      if (this.callback) this.runLayoutCallback();
+      const child = this.child;
+      if (child)
+        yield* readLayout(
+          child.layout(constraints.asBoxConstraints({ minExtent: extent, maxExtent: extent }), {
+            parentUsesSize: true,
+          }),
+        );
+      const g = plan.geometry;
+      if (this.calculateCacheOffset !== RenderSliver.prototype.calculateCacheOffset)
+        g.cache = yield* readLayout(
+          this.calculateCacheOffset(constraints, { from: 0, to: this.maximum }),
+        );
+      this.geometry = sliverGeometry(g);
+      this.childOffset.value = plan.logical;
+      if (child) {
+        const physical = plan.physical,
+          data = child.parentData;
+        invariant(
+          data instanceof SliverPhysicalParentData,
+          'invalid-header-parent-data',
+          'Header child requires physical sliver parent data',
+        );
+        const next =
+          constraints.axis === Axis.vertical ? new Offset(0, physical) : new Offset(physical, 0);
+        if (!data.paintOffset.equals(next)) {
+          data.paintOffset = next;
+          child.markNeedsSemanticsUpdate();
+        }
       }
-    }
-    this.updateStretch(stretchOffset);
+      this.updateStretch(stretchOffset);
+    });
   }
 }

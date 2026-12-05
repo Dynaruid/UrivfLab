@@ -28,6 +28,7 @@
     "bindings/client.js",
     "bindings/client.d.ts",
     "bindings/generate.mjs",
+    "bindings/taffy.mjs",
     "bindings/dist",
     "dist",
     "providers",

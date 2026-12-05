@@ -18,7 +18,13 @@ import type { EdgeInsetsGeometry } from '@urivf/core/framework/painting/edge-ins
 import { RoundedRectangleBorder } from '@urivf/core/framework/painting/rounded-rectangle-border';
 import { StadiumBorder } from '@urivf/core/framework/painting/stadium-border';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import type { TaffySession } from '@urivf/core/hosting/taffy';
+import { afterLayout, type LayoutResult } from '@urivf/core/framework/rendering/layout-result';
+import {
+  BoxConstraints,
+  taffyBounds,
+  boxConstraintsFromTaffy,
+} from '@urivf/core/framework/rendering/constraints';
 import { SingleChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import { Directionality, MediaQuery } from '@urivf/core/framework/widgets/app-data';
@@ -45,7 +51,7 @@ import { IconTheme } from '@urivf/core/framework/widgets/icon-theme';
 import { IconThemeData } from '@urivf/core/framework/widgets/icon-theme-data';
 import { AnimatedOpacity } from '@urivf/core/framework/widgets/implicit-animations';
 import { InheritedTheme } from '@urivf/core/framework/widgets/inherited-theme';
-import { LayoutBuilder } from '@urivf/core/framework/widgets/layout-builder';
+import { MeasuredLayoutBuilder } from '@urivf/core/framework/widgets/layout-builder';
 import { ListenableBuilder } from '@urivf/core/framework/widgets/listenable-builder';
 import { MouseRegion } from '@urivf/core/framework/widgets/mouse-region';
 import {
@@ -988,43 +994,49 @@ class SearchViewState extends State<SearchView> {
     );
     return new Directionality(
       this.widget.direction,
-      new LayoutBuilder((_context, constraints) => {
-        const target = layout.targetSize(constraints.biggest);
-        // Keep the search editor and result wraps stable while the Material clip expands.
-        const contentWidth = Math.max(
-          0,
-          target.width - viewPadding.resolve(this.widget.direction).horizontal,
-        );
-        const panel = new Semantics({
-          container: true,
-          explicitChildNodes: true,
-          role: SemanticsRole.dialog,
-          label: o.viewHintText ?? null,
-          child: new Material({
-            color:
-              o.viewBackgroundColor ??
-              local.backgroundColor ??
-              new Color(colorScheme.surfaceContainerHigh),
-            elevation: o.viewElevation ?? local.elevation ?? 6,
-            surfaceTintColor: o.viewSurfaceTintColor ?? local.surfaceTintColor ?? noColor,
-            shape: side ? shape.copyWith({ side }) : shape,
-            clipBehavior: 'antiAlias',
-            child: new OverflowBox(panelContent, {
-              alignment: Alignment.topLeft,
-              minWidth: 0,
-              maxWidth: contentWidth,
-              fit: 'deferToChild',
+      new MeasuredLayoutBuilder(
+        (constraints, session) =>
+          afterLayout(
+            layout.plan(
+              session,
+              constraints.biggest,
+              0,
+              viewPadding.resolve(this.widget.direction).horizontal,
+            ),
+            (p) => p.content_width,
+          ),
+        (_context, contentWidth) => {
+          const panel = new Semantics({
+            container: true,
+            explicitChildNodes: true,
+            role: SemanticsRole.dialog,
+            label: o.viewHintText ?? null,
+            child: new Material({
+              color:
+                o.viewBackgroundColor ??
+                local.backgroundColor ??
+                new Color(colorScheme.surfaceContainerHigh),
+              elevation: o.viewElevation ?? local.elevation ?? 6,
+              surfaceTintColor: o.viewSurfaceTintColor ?? local.surfaceTintColor ?? noColor,
+              shape: side ? shape.copyWith({ side }) : shape,
+              clipBehavior: 'antiAlias',
+              child: new OverflowBox(panelContent, {
+                alignment: Alignment.topLeft,
+                minWidth: 0,
+                maxWidth: contentWidth,
+                fit: 'deferToChild',
+              }),
             }),
-          }),
-        });
-        return new CustomSingleChildLayout(
-          new FadeTransition({
-            opacity: this.surfaceFade,
-            child: full ? panel : new Padding(viewPadding, panel),
-          }),
-          layout,
-        );
-      }),
+          });
+          return new CustomSingleChildLayout(
+            new FadeTransition({
+              opacity: this.surfaceFade,
+              child: full ? panel : new Padding(viewPadding, panel),
+            }),
+            layout,
+          );
+        },
+      ),
     );
   }
   override dispose(): void {
@@ -1052,68 +1064,27 @@ class SearchViewLayout extends SingleChildLayoutDelegate {
   ) {
     super({ relayout: motion });
   }
-  targetSize(screen: Size): Size {
-    if (this.full) return screen;
-    const available = this.insets.deflateSize(screen);
-    return {
-      width: Math.min(
-        Math.max(0, available.width),
-        this.limits.maxWidth,
-        Math.max(this.limits.minWidth, this.anchor.width),
-      ),
-      height: Math.min(
-        Math.max(0, available.height),
-        this.limits.maxHeight,
-        Math.max(this.limits.minHeight, (screen.height * 2) / 3),
-      ),
-    };
+  plan(session: TaffySession, screen: Size, childHeight = 0, contentPadding = 0) {
+    return session.searchPanel({
+      screen,
+      anchor: this.anchor,
+      insets: this.insets,
+      limits: taffyBounds(this.limits),
+      shrink: this.shrink,
+      full: this.full,
+      rtl: this.direction === 'rtl',
+      progress: this.motion.value,
+      child_height: childHeight,
+      content_padding: contentPadding,
+    });
   }
-  private interpolate(start: number, end: number): number {
-    return start + (end - start) * this.motion.value;
-  }
-  override getConstraintsForChild(constraints: BoxConstraints): BoxConstraints {
-    const anchor = this.anchor;
-    const target = this.targetSize(constraints.biggest);
-    const width = Math.max(
-      0,
-      Math.min(constraints.maxWidth, this.interpolate(anchor.width, target.width)),
-    );
-    const height = Math.max(
-      0,
-      Math.min(constraints.maxHeight, this.interpolate(anchor.height, target.height)),
-    );
-    return new BoxConstraints(
-      width,
-      width,
-      this.shrink ? Math.min(height, this.limits.minHeight) : height,
-      height,
+  override getConstraintsForChild(c: BoxConstraints): LayoutResult<BoxConstraints> {
+    return afterLayout(this.plan(this.layoutEngine, c.biggest), (p) =>
+      boxConstraintsFromTaffy(p.slot),
     );
   }
-  override getPositionForChild(size: Size, child: Size): Offset {
-    const anchor = this.anchor;
-    const target = this.targetSize(size);
-    const targetX = this.full
-      ? 0
-      : Math.max(
-          this.insets.left,
-          Math.min(
-            this.direction === 'rtl' ? anchor.right - target.width : anchor.left,
-            size.width - this.insets.right - target.width,
-          ),
-        );
-    const targetY = this.full
-      ? 0
-      : Math.max(
-          this.insets.top,
-          Math.min(
-            anchor.top,
-            size.height - this.insets.bottom - (this.shrink ? child.height : target.height),
-          ),
-        );
-    return {
-      x: this.interpolate(anchor.left, targetX),
-      y: this.interpolate(anchor.top, targetY),
-    };
+  override getPositionForChild(size: Size, child: Size): LayoutResult<Offset> {
+    return afterLayout(this.plan(this.layoutEngine, size, child.height), (p) => p.offset);
   }
   override shouldRelayout(): boolean {
     return true;

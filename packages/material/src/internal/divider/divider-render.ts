@@ -3,6 +3,12 @@
 // Square finite dividers have no user subtree or state boundary. One owner
 // computes their box geometry; the canonical decoration owner still paints.
 import {
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
+import {
   LeafRenderObjectWidget,
   LeafRenderObjectElement,
 } from '@urivf/core/framework/widgets/framework';
@@ -10,7 +16,7 @@ import type { BuildContext } from '@urivf/core/framework/widgets/framework';
 import { Directionality, Localizations } from '@urivf/core/framework/widgets/app-data';
 import { RenderConstrainedBox, RenderDecoratedBox } from '@urivf/core/framework/rendering/boxes';
 import type { RenderObject, TextBaseline } from '@urivf/core/framework/rendering/object';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
 import { ImageConfiguration } from '@urivf/core/framework/painting/image-configuration';
 import type { BoxDecoration } from '@urivf/core/framework/painting/box-decoration';
 import type { EdgeInsetsDirectional } from '@urivf/core/framework/painting/edge-insets';
@@ -81,67 +87,48 @@ class RenderDivider extends RenderConstrainedBox {
     this.configuration = value;
     this.direction = direction;
   }
-  private geometry(constraints: BoxConstraints): { size: Size; line: Size; x: number; y: number } {
+  private geometry(constraints: BoxConstraints) {
     const c = this.configuration,
-      box = this.additionalConstraints.enforce(constraints),
-      padding = c.margin.resolve(this.direction);
+      box = this.additionalConstraints.enforce(constraints);
     box.debugAssertIsValid({ isAppliedConstraint: true });
-    const width = box.constrainWidth(box.hasBoundedWidth ? box.maxWidth : padding.horizontal),
-      height = box.constrainHeight(box.hasBoundedHeight ? box.maxHeight : padding.vertical);
-    // LimitedBox makes the expanding empty Container zero in an unbounded
-    // cross axis. Center may still grow to the incoming minimum afterwards.
-    if (!c.vertical) {
-      const lineWidth = box.hasBoundedWidth ? Math.max(0, box.maxWidth - padding.horizontal) : 0,
-        lineHeight = Math.min(c.thickness, height),
-        marginWidth = box.hasBoundedWidth ? box.maxWidth : padding.horizontal;
-      return {
-        size: { width, height },
-        line: { width: lineWidth, height: lineHeight },
-        x: (width - marginWidth) / 2 + padding.left,
-        y: (height - lineHeight) / 2,
-      };
-    }
-    const lineWidth = Math.min(c.thickness, width),
-      lineHeight = box.hasBoundedHeight ? Math.max(0, box.maxHeight - padding.vertical) : 0,
-      marginHeight = box.hasBoundedHeight ? box.maxHeight : padding.vertical;
-    return {
-      size: { width, height },
-      line: { width: lineWidth, height: lineHeight },
-      x: (width - lineWidth) / 2,
-      y: (height - marginHeight) / 2 + padding.top,
-    };
+    return this.requiredLayoutSession.layoutDivider({
+      bounds: taffyBounds(box),
+      vertical: c.vertical,
+      extent: c.extent,
+      thickness: c.thickness,
+      padding: c.margin.resolve(this.direction),
+    });
   }
-  protected override computeMinIntrinsicWidth(_height: number): number {
-    return this.configuration.vertical
-      ? this.configuration.extent
-      : this.configuration.margin.resolve(this.direction).horizontal;
+  protected override computeMinIntrinsicWidth(_height: number): LayoutResult<number> {
+    return afterLayout(this.geometry(new BoxConstraints()), (v) => v.intrinsic.width);
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
     return this.computeMinIntrinsicWidth(height);
   }
-  protected override computeMinIntrinsicHeight(_width: number): number {
-    return this.configuration.vertical
-      ? this.configuration.margin.resolve(this.direction).vertical
-      : this.configuration.extent;
+  protected override computeMinIntrinsicHeight(_width: number): LayoutResult<number> {
+    return afterLayout(this.geometry(new BoxConstraints()), (v) => v.intrinsic.height);
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
     return this.computeMinIntrinsicHeight(width);
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return this.geometry(constraints).size;
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return afterLayout(this.geometry(constraints), (v) => v.size);
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     _baseline: TextBaseline,
-  ): number | null {
-    this.geometry(constraints);
-    return null;
+  ): LayoutResult<number | null> {
+    return afterLayout(this.geometry(constraints), () => null);
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const geometry = this.geometry(constraints);
-    this.line.layout(BoxConstraints.tight(geometry.line), { parentUsesSize: true });
-    this.line.layoutOffset = { x: geometry.x, y: geometry.y };
-    return geometry.size;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const geometry = yield* readLayout(this.geometry(constraints));
+      yield* readLayout(
+        this.line.layout(BoxConstraints.tight(geometry.line), { parentUsesSize: true }),
+      );
+      this.line.layoutOffset = geometry.offset;
+      return geometry.size;
+    });
   }
   override dispose(): void {
     if (this.debugDisposed) return;

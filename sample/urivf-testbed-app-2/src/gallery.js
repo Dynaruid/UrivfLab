@@ -307,7 +307,7 @@ class GalleryState extends State {
                 childPolicy: {
                     mode: 'bounded',
                     capacity: 2,
-                    preparation: 'disabled',
+                    preparation: 'idle-build',
                 },
                 controller,
                 primary: false,

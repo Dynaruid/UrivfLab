@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import {
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '../rendering/layout-result.ts';
 import { StatelessWidget, Widget, Element } from './framework.ts';
 import type { BuildContext, WidgetOptions } from './framework.ts';
 import type { Key } from '../../foundation/key.ts';
 import type { Clip } from '../../ui/clip.ts';
 import { Axis, AxisDirection } from '../painting/basic-types.ts';
-import { BoxConstraints } from '../rendering/constraints.ts';
+import { BoxConstraints, taffyBounds, boxConstraintsFromTaffy } from '../rendering/constraints.ts';
 import { RenderSliverToBoxAdapter } from '../rendering/sliver.ts';
 import type { RenderBox } from '../rendering/object.ts';
 import type { ViewportOffset } from '../rendering/viewport-offset.ts';
@@ -361,45 +367,72 @@ class RenderSingleBoxViewport extends RenderShrinkWrappingViewport {
     return sliver instanceof RenderSliverToBoxAdapter ? sliver.child : null;
   }
 
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return this.box?.getMinIntrinsicWidth(height) ?? 0;
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    return afterLayout(this.box?.getMinIntrinsicWidth(height), (value) => value ?? 0);
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return this.box?.getMaxIntrinsicWidth(height) ?? 0;
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return afterLayout(this.box?.getMaxIntrinsicWidth(height), (value) => value ?? 0);
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return this.box?.getMinIntrinsicHeight(width) ?? 0;
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return afterLayout(this.box?.getMinIntrinsicHeight(width), (value) => value ?? 0);
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return this.box?.getMaxIntrinsicHeight(width) ?? 0;
-  }
-
-  private withBoundedCrossAxis(constraints: BoxConstraints): BoxConstraints {
-    if (this.axis === Axis.vertical) {
-      if (constraints.hasBoundedWidth) return constraints;
-      return constraints.tighten(constraints.constrainWidth(this.getMaxIntrinsicWidth(Infinity)));
-    }
-    if (constraints.hasBoundedHeight) return constraints;
-    return constraints.tighten(
-      undefined,
-      constraints.constrainHeight(this.getMaxIntrinsicHeight(Infinity)),
-    );
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return afterLayout(this.box?.getMaxIntrinsicHeight(width), (value) => value ?? 0);
   }
 
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    const bounded = this.withBoundedCrossAxis(constraints);
-    if (this.axis === Axis.vertical) {
-      const width = bounded.maxWidth;
-      const child = this.box?.getDryLayout(BoxConstraints.tightFor(width));
-      return { width, height: bounded.constrainHeight(child?.height ?? 0) };
-    }
-    const height = bounded.maxHeight;
-    const child = this.box?.getDryLayout(BoxConstraints.tightFor(undefined, height));
-    return { width: bounded.constrainWidth(child?.width ?? 0), height };
+  private withBoundedCrossAxis(constraints: BoxConstraints): LayoutResult<BoxConstraints> {
+    return layoutSteps(this, function* () {
+      const vertical = this.axis === Axis.vertical;
+      if (vertical ? constraints.hasBoundedWidth : constraints.hasBoundedHeight) return constraints;
+      const intrinsic = yield* readLayout(
+        vertical ? this.getMaxIntrinsicWidth(Infinity) : this.getMaxIntrinsicHeight(Infinity),
+      );
+      if (constraints.constructor !== BoxConstraints) {
+        return vertical
+          ? constraints.tighten(constraints.constrainWidth(intrinsic))
+          : constraints.tighten(undefined, constraints.constrainHeight(intrinsic));
+      }
+      return boxConstraintsFromTaffy(
+        yield* readLayout(
+          this.requiredLayoutSession.viewportCross({
+            bounds: taffyBounds(constraints),
+            vertical,
+            intrinsic,
+          }),
+        ),
+      );
+    });
   }
 
-  protected override performLayout(constraints: BoxConstraints): Size {
-    return super.performLayout(this.withBoundedCrossAxis(constraints));
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const bounded = yield* readLayout(this.withBoundedCrossAxis(constraints));
+      if (this.axis === Axis.vertical) {
+        const width = bounded.maxWidth;
+        const child = yield* readLayout(this.box?.getDryLayout(BoxConstraints.tightFor(width)));
+        return this.requiredLayoutSession.measuredSize({
+          bounds: taffyBounds(bounded),
+          natural: { width, height: child?.height ?? 0 },
+        });
+      }
+      const height = bounded.maxHeight;
+      const child = yield* readLayout(
+        this.box?.getDryLayout(BoxConstraints.tightFor(undefined, height)),
+      );
+      return this.requiredLayoutSession.measuredSize({
+        bounds: taffyBounds(bounded),
+        natural: { width: child?.width ?? 0, height },
+      });
+    });
+  }
+
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      return yield* readLayout(
+        parentPerformLayout(yield* readLayout(this.withBoundedCrossAxis(constraints))),
+      );
+    });
   }
 }
 

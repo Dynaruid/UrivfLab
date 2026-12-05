@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/app_bar.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
+import {
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { invariant } from '@urivf/core/foundation/errors';
 import { Cubic } from '@urivf/core/framework/animation/curves';
 import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import {
+  BoxConstraints,
+  taffyBounds,
+  boxConstraintsFromTaffy,
+} from '@urivf/core/framework/rendering/constraints';
 import {
   RenderCustomSingleChildLayoutBox,
   SingleChildLayoutDelegate,
@@ -412,22 +422,27 @@ class ExpandedTitleLayout extends SingleChildLayoutDelegate {
     return constraints.biggest;
   }
 
-  override getConstraintsForChild(constraints: BoxConstraints): BoxConstraints {
-    return constraints.widthConstraints().deflate(this.padding);
+  override getConstraintsForChild(constraints: BoxConstraints): LayoutResult<BoxConstraints> {
+    if (constraints.widthConstraints !== BoxConstraints.prototype.widthConstraints)
+      return constraints.widthConstraints().deflate(this.padding);
+    return afterLayout(
+      this.layoutEngine.titleBarBounds({
+        bounds: taffyBounds(constraints),
+        height: null,
+        padding: this.padding,
+      }),
+      boxConstraintsFromTaffy,
+    );
   }
 
-  override getPositionForChild(size: Size, child: Size): Offset {
-    const adjust = Math.min(
-      this.padding.bottom,
-      Math.max(0, child.height + this.padding.bottom - this.maxExtent),
-    );
-    return {
-      x:
-        this.direction === 'ltr'
-          ? this.padding.left
-          : size.width - child.width - this.padding.right,
-      y: size.height - child.height - this.padding.bottom + adjust,
-    };
+  override getPositionForChild(size: Size, child: Size): LayoutResult<Offset> {
+    return this.layoutEngine.titleBarOffset({
+      size,
+      child,
+      rtl: this.direction === 'rtl',
+      padding: this.padding,
+      maximum: this.maxExtent,
+    });
   }
 
   override shouldRelayout(old: ExpandedTitleLayout): boolean {
@@ -450,25 +465,44 @@ class RenderExpandedTitleBox extends RenderCustomSingleChildLayoutBox {
     return (this.delegate as ExpandedTitleLayout).padding;
   }
 
-  protected override computeMinIntrinsicWidth(_height: number): number {
-    return this.child ? this.child.getMinIntrinsicWidth(Infinity) + this.padding.horizontal : 0;
+  private titleIntrinsic(width: number | null, maximum: boolean): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      if (!child) return 0;
+      const p = this.padding;
+      const session = this.requiredLayoutSession;
+      let value: number;
+      if (width === null)
+        value = yield* readLayout(
+          maximum ? child.getMaxIntrinsicWidth(Infinity) : child.getMinIntrinsicWidth(Infinity),
+        );
+      else {
+        const inner = yield* readLayout(
+          session.paddedExtent({ extent: width, padding: p.horizontal, deflate: true }),
+        );
+        value = yield* readLayout(
+          maximum ? child.getMaxIntrinsicHeight(inner) : child.getMinIntrinsicHeight(inner),
+        );
+      }
+      return yield* readLayout(
+        session.paddedExtent({
+          extent: value,
+          padding: width === null ? p.horizontal : p.vertical,
+          deflate: false,
+        }),
+      );
+    });
   }
-
-  protected override computeMaxIntrinsicWidth(_height: number): number {
-    return this.child ? this.child.getMaxIntrinsicWidth(Infinity) + this.padding.horizontal : 0;
+  protected override computeMinIntrinsicWidth(): LayoutResult<number> {
+    return this.titleIntrinsic(null, false);
   }
-
-  protected override computeMinIntrinsicHeight(width: number): number {
-    const padding = this.padding;
-    return this.child
-      ? this.child.getMinIntrinsicHeight(Math.max(0, width - padding.horizontal)) + padding.vertical
-      : 0;
+  protected override computeMaxIntrinsicWidth(): LayoutResult<number> {
+    return this.titleIntrinsic(null, true);
   }
-
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    const padding = this.padding;
-    return this.child
-      ? this.child.getMaxIntrinsicHeight(Math.max(0, width - padding.horizontal)) + padding.vertical
-      : 0;
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return this.titleIntrinsic(width, false);
+  }
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return this.titleIntrinsic(width, true);
   }
 }

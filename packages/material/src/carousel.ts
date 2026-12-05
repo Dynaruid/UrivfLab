@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/carousel.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
+import {
+  afterLayout,
+  PublishedLayoutValue,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
+import type {
+  CarouselInput,
+  CarouselPlan,
+  CarouselQuery,
+} from '@urivf/core/hosting/taffy.generated';
 import { precisionErrorTolerance } from '@urivf/core/foundation/constants';
 import { invariant } from '@urivf/core/foundation/errors';
 import { Curves } from '@urivf/core/framework/animation/curves';
@@ -342,7 +352,58 @@ class SliverFixedCarousel extends SliverMultiBoxAdaptorWidget {
   }
 }
 
-class RenderFixedCarousel extends RenderSliverFixedExtentBoxAdaptor {
+abstract class RenderCarouselLayout extends RenderSliverFixedExtentBoxAdaptor {
+  private readonly profile = new PublishedLayoutValue<CarouselPlan | undefined>(undefined);
+  protected abstract carouselInput(c: SliverConstraints): CarouselInput;
+  protected override prepareExtentLayout(c: SliverConstraints): LayoutResult<void> {
+    return afterLayout(this.requiredLayoutSession.carouselPlan(this.carouselInput(c)), (plan) => {
+      this.profile.value = plan;
+    });
+  }
+  private get plan() {
+    const p = this.profile.value;
+    invariant(p, 'unlaid-carousel', 'Carousel extents require a viewport');
+    return p;
+  }
+  private lookup(kind: CarouselQuery, value: number, exhausted = false) {
+    return this.requiredLayoutSession.carouselLookup({ plan: this.plan, kind, value, exhausted });
+  }
+  get itemExtent(): null {
+    return null;
+  }
+  override get itemExtentBuilder(): ItemExtentBuilder {
+    return this._extentAt;
+  }
+  private readonly _extentAt: ItemExtentBuilder = (index) => {
+    const p = this.plan;
+    const slot = p.weighted
+      ? p.slots[index - p.first]
+      : p.slots.find((item) => item.index === index);
+    return slot?.extent ?? (index < p.first ? p.before : p.after);
+  };
+  protected override indexToLayoutOffset(_extent: number, index: number) {
+    const p = this.plan,
+      slot = p.weighted ? p.slots[index - p.first] : p.slots.find((item) => item.index === index);
+    return slot?.offset ?? this.lookup('Offset', index);
+  }
+  protected override getMinChildIndexForScrollOffset(offset: number) {
+    return this.lookup('Minimum', offset);
+  }
+  protected override getMaxChildIndexForScrollOffset(offset: number) {
+    return this.lookup('Maximum', offset);
+  }
+  protected override trailingLayoutOffset(lastIndex: number, exhausted: boolean) {
+    return this.lookup(
+      'Trailing',
+      lastIndex,
+      exhausted || (this.plan.weighted && this.childManager.estimatedChildCount === lastIndex + 1),
+    );
+  }
+  protected override computeMaxScrollOffset() {
+    return this.lookup('Total', this.childManager.childCount);
+  }
+}
+class RenderFixedCarousel extends RenderCarouselLayout {
   constructor(
     childManager: RenderSliverBoxChildManager,
     private extent: number,
@@ -359,59 +420,16 @@ class RenderFixedCarousel extends RenderSliverFixedExtentBoxAdaptor {
     this.markNeedsLayout();
   }
 
-  private get maxExtent(): number {
-    return Math.min(this.extent, this.constraints.viewportMainAxisExtent);
-  }
-
-  private get minExtent(): number {
-    const extent = this.maxExtent;
-    if (extent === 0) return 0;
-    const paint = this.constraints.remainingPaintExtent;
-    const partial = nearInteger(paint / extent) % 1;
-    return Math.min(extent, Math.max(this.shrink, partial * extent));
-  }
-
-  get itemExtent(): null {
-    return null;
-  }
-
-  override get itemExtentBuilder(): ItemExtentBuilder {
-    return this.extentBuilder;
-  }
-
-  private readonly extentBuilder: ItemExtentBuilder = (index) => {
-    const extent = this.maxExtent;
-    if (extent === 0) return 0;
-    const { scrollOffset, remainingPaintExtent } = this.constraints;
-    if (index === this.getMinChildIndexForScrollOffset(scrollOffset))
-      return Math.max(this.minExtent, Math.min(extent, (index + 1) * extent - scrollOffset));
-    const end = scrollOffset + remainingPaintExtent;
-    if (index === this.getMaxChildIndexForScrollOffset(end))
-      return Math.min(extent, Math.max(this.minExtent, end - extent * index));
-    return extent;
-  };
-
-  protected override indexToLayoutOffset(_extent: number, index: number): number {
-    const { scrollOffset } = this.constraints;
-    const extent = this.maxExtent;
-    if (extent === 0) return 0;
-    return index === this.getMinChildIndexForScrollOffset(scrollOffset)
-      ? Math.min(scrollOffset, extent * (index + 1) - this.minExtent)
-      : extent * index;
-  }
-
-  protected override getMinChildIndexForScrollOffset(offset: number): number {
-    return this.maxExtent === 0 ? 0 : Math.max(0, Math.floor(nearInteger(offset / this.maxExtent)));
-  }
-
-  protected override getMaxChildIndexForScrollOffset(offset: number): number {
-    return this.maxExtent === 0
-      ? 0
-      : Math.max(0, Math.ceil(nearInteger(offset / this.maxExtent) - 1));
-  }
-
-  protected override computeMaxScrollOffset(): number {
-    return this.childManager.childCount * this.maxExtent;
+  protected carouselInput(c: SliverConstraints): CarouselInput {
+    return {
+      viewport: c.viewportMainAxisExtent,
+      paint: c.remainingPaintExtent,
+      scroll: c.scrollOffset,
+      item: this.extent,
+      weights: [],
+      consume: false,
+      shrink: this.shrink,
+    };
   }
 }
 
@@ -439,7 +457,7 @@ class SliverWeightedCarousel extends SliverMultiBoxAdaptorWidget {
   }
 }
 
-class RenderWeightedCarousel extends RenderSliverFixedExtentBoxAdaptor {
+class RenderWeightedCarousel extends RenderCarouselLayout {
   constructor(
     childManager: RenderSliverBoxChildManager,
     private configuration: SliverWeightedCarousel,
@@ -459,116 +477,20 @@ class RenderWeightedCarousel extends RenderSliverFixedExtentBoxAdaptor {
       this.markNeedsLayout();
   }
 
-  private get unit(): number {
-    return this.constraints.viewportMainAxisExtent / this.configuration.weights.total;
+  protected carouselInput(c: SliverConstraints): CarouselInput {
+    const { weights, consumeMaxWeight, shrink } = this.configuration;
+    return {
+      viewport: c.viewportMainAxisExtent,
+      paint: c.remainingPaintExtent,
+      scroll: c.scrollOffset,
+      item: null,
+      weights: [...weights.values],
+      consume: consumeMaxWeight,
+      shrink,
+    };
   }
-
-  /** Logic reserves slots ahead of item 0 so it can occupy the maximum weight. */
-  private get logicalFirst(): number {
-    if (this.unit === 0) return 0;
-    const { weights, consumeMaxWeight } = this.configuration;
-    const first = Math.floor(
-      nearInteger(this.constraints.scrollOffset / (weights.values[0]! * this.unit)),
-    );
-    return first - (consumeMaxWeight ? weights.firstMax : 0);
-  }
-
-  private get progress(): number {
-    const step = this.configuration.weights.values[0]! * this.unit;
-    if (step === 0) return 0;
-    return nearInteger(this.constraints.scrollOffset / step) % 1;
-  }
-
-  private get shrink(): number {
-    return Math.min(
-      Math.max(0, this.configuration.shrink),
-      this.configuration.weights.min * this.unit,
-    );
-  }
-
-  private precedingExtent(relativeIndex: number): number {
-    const { weights } = this.configuration;
-    const regular = Math.min(relativeIndex, weights.values.length);
-    const extent =
-      (weights.prefix[regular]! - this.progress * weights.values[regular - 1]!) * this.unit;
-    if (relativeIndex === regular) return extent;
-    const entering = Math.max(this.constraints.remainingPaintExtent - extent, this.shrink);
-    return extent + entering + Math.max(0, relativeIndex - regular - 1) * this.shrink;
-  }
-
-  get itemExtent(): null {
-    return null;
-  }
-
-  override get itemExtentBuilder(): ItemExtentBuilder {
-    return this.extentBuilder;
-  }
-
-  private readonly extentBuilder: ItemExtentBuilder = (index) => {
-    if (this.unit === 0) return 0;
-    const { weights } = this.configuration;
-    const relativeIndex = index - this.logicalFirst;
-    if (relativeIndex === 0) return Math.max(this.shrink, this.precedingExtent(1));
-    if (relativeIndex < 0) return weights.min * this.unit;
-    if (relativeIndex >= weights.values.length) {
-      return Math.max(
-        this.shrink,
-        this.constraints.remainingPaintExtent - this.precedingExtent(relativeIndex),
-      );
-    }
-    const weight = weights.values[relativeIndex]!;
-    return (weight + this.progress * (weights.values[relativeIndex - 1]! - weight)) * this.unit;
-  };
-
-  protected override get includesLeadingLayoutSpace(): boolean {
+  protected override get includesLeadingLayoutSpace() {
     return this.configuration.consumeMaxWeight;
-  }
-
-  protected override indexToLayoutOffset(_extent: number, index: number): number {
-    const relativeIndex = index - this.logicalFirst;
-    if (relativeIndex <= 0)
-      return this.constraints.scrollOffset + Math.min(0, this.precedingExtent(1) - this.shrink);
-    return this.constraints.scrollOffset + this.precedingExtent(relativeIndex);
-  }
-
-  protected override getMinChildIndexForScrollOffset(): number {
-    return Math.max(0, this.logicalFirst);
-  }
-
-  protected override getMaxChildIndexForScrollOffset(offset: number): number {
-    const first = this.getMinChildIndexForScrollOffset();
-    const last = this.logicalFirst + this.configuration.weights.values.length;
-    for (let index = first; index < last; index++)
-      if (this.indexToLayoutOffset(-1, index + 1) >= offset - precisionErrorTolerance) return index;
-    return Math.max(first, last);
-  }
-
-  protected override trailingLayoutOffset(lastIndex: number, exhausted: boolean): number {
-    const offset = this.indexToLayoutOffset(-1, lastIndex + 1);
-    const { weights, consumeMaxWeight } = this.configuration;
-    if (!exhausted && this.childManager.estimatedChildCount !== lastIndex + 1) return offset;
-    const reserved = consumeMaxWeight
-      ? (weights.total - weights.prefix[weights.lastMax + 1]!) * this.unit
-      : 0;
-    const lastStart = this.indexToLayoutOffset(-1, lastIndex);
-    const lastExtent = Math.max(
-      weights.values.at(-1)! * this.unit,
-      this.itemExtentBuilder(lastIndex, this.layoutDimensions)!,
-    );
-    return Math.max(offset, lastStart + lastExtent) + reserved;
-  }
-
-  protected override computeMaxScrollOffset(constraints: SliverConstraints): number {
-    const count = this.childManager.childCount;
-    if (count === 0) return 0;
-    const { weights, consumeMaxWeight } = this.configuration;
-    const terminalWeight = consumeMaxWeight
-      ? weights.lastMax - weights.firstMax + 1
-      : weights.values.length;
-    return (
-      constraints.viewportMainAxisExtent +
-      Math.max(0, count - terminalWeight) * weights.values[0]! * this.unit
-    );
   }
 }
 

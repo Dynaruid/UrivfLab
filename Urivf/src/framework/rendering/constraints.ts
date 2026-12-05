@@ -2,6 +2,31 @@
 // Reviewed Flutter rendering/box.dart at the pin in upstream/flutter-coverage.json.
 import { invariant } from '../../foundation/errors.ts';
 import type { Size, Insets } from '../../ui/geometry.ts';
+import type { TaffySession } from '../../hosting/taffy.ts';
+import type { ConstraintVerdict } from '../../hosting/taffy.generated.ts';
+import { afterLayout, type LayoutResult } from './layout-result.ts';
+const acceptedConstraints = new WeakMap<TaffySession, Set<string>>();
+const acceptedBoxAxes = new WeakMap<TaffySession, Set<string>>();
+export function compareLayoutRecord(
+  session: TaffySession,
+  key: string,
+  previousKey: string | undefined,
+  check: () => LayoutResult<ConstraintVerdict>,
+  report: () => void,
+): LayoutResult<boolean> {
+  let known = acceptedConstraints.get(session);
+  if (!known) acceptedConstraints.set(session, (known = new Set()));
+  if (known.has(key)) return key === previousKey;
+  return afterLayout(check(), (result) => {
+    if (!result.valid) {
+      report();
+      throw new Error('Taffy rejected the layout constraints');
+    }
+    if (known.size >= 512) known.delete(known.values().next().value!);
+    known.add(key);
+    return result.same;
+  });
+}
 export interface ConstraintValidation {
   readonly isAppliedConstraint?: boolean;
   readonly informationCollector?: () => Iterable<unknown>;
@@ -12,6 +37,14 @@ export abstract class Constraints {
   equals(other: unknown): boolean {
     return this === other;
   }
+  /** @internal Standard records are checked by the view engine before custom layout starts. */
+  _compareLayout(
+    _previous: Constraints | undefined,
+    _session: TaffySession,
+  ): LayoutResult<boolean> | undefined {
+    return undefined;
+  }
+
   abstract get isTight(): boolean;
   abstract get isNormalized(): boolean;
   debugAssertIsValid(_options: ConstraintValidation = {}): boolean {
@@ -45,6 +78,57 @@ export class BoxConstraints extends Constraints {
       'invalid-constraints',
       'Constraint values must be numbers',
     );
+  }
+  override _compareLayout(
+    other: Constraints | undefined,
+    session: TaffySession,
+  ): LayoutResult<boolean> | undefined {
+    const certified = appliedBounds.has(this);
+    if (
+      (!certified && !standardBox(this)) ||
+      (other && !appliedBounds.has(other as BoxConstraints) && !standardBox(other))
+    )
+      return;
+    const prior = other as BoxConstraints | undefined;
+    if (certified)
+      return (
+        this === prior ||
+        (!!prior &&
+          this.minWidth === prior.minWidth &&
+          this.maxWidth === prior.maxWidth &&
+          this.minHeight === prior.minHeight &&
+          this.maxHeight === prior.maxHeight)
+      );
+    const current = taffyBounds(this),
+      previous = other ? taffyBounds(other as BoxConstraints) : null;
+    if (
+      [current.min_width, current.max_width, current.min_height, current.max_height].some(
+        Number.isNaN,
+      )
+    ) {
+      this.debugAssertIsValid({ isAppliedConstraint: true });
+    }
+    const width = current.min_width + '/' + current.max_width,
+      height = current.min_height + '/' + current.max_height;
+    let axes = acceptedBoxAxes.get(session);
+    if (!axes) acceptedBoxAxes.set(session, (axes = new Set()));
+    const same = () =>
+      !!previous &&
+      current.min_width === previous.min_width &&
+      current.max_width === previous.max_width &&
+      current.min_height === previous.min_height &&
+      current.max_height === previous.max_height;
+    if (axes.has(width) && axes.has(height)) return same();
+    return afterLayout(session.compareBox({ current, previous }), (result) => {
+      if (!result.valid) {
+        this.debugAssertIsValid({ isAppliedConstraint: true });
+        throw Error('Taffy rejected the box bounds');
+      }
+      if (axes.size >= 512) axes.clear();
+      axes.add(width);
+      axes.add(height);
+      return result.same;
+    });
   }
   static tight(value: Size): BoxConstraints {
     return new BoxConstraints(value.width, value.width, value.height, value.height);
@@ -329,4 +413,74 @@ export class BoxConstraints extends Constraints {
         : `${min.toFixed(1)}<=${dimension}<=${max.toFixed(1)}`;
     return `BoxConstraints(${describe(this.minWidth, this.maxWidth, 'w')}, ${describe(this.minHeight, this.maxHeight, 'h')}${annotation})`;
   }
+}
+
+function standardBox(c: Constraints): boolean {
+  return (
+    c.constructor === BoxConstraints &&
+    !Object.hasOwn(c, 'equals') &&
+    !Object.hasOwn(c, 'debugAssertIsValid') &&
+    !Object.hasOwn(c, 'isNormalized') &&
+    !Object.hasOwn(c, 'hasInfiniteWidth') &&
+    !Object.hasOwn(c, 'hasInfiniteHeight')
+  );
+}
+export function taffyBounds(c: BoxConstraints): import('../../hosting/taffy.generated.ts').Bounds {
+  return {
+    min_width: c.minWidth,
+    max_width: c.maxWidth,
+    min_height: c.minHeight,
+    max_height: c.maxHeight,
+  };
+}
+
+const certifiedBounds = new WeakMap<
+  import('../../hosting/taffy.generated.ts').Bounds,
+  BoxConstraints
+>();
+const appliedBounds = new WeakSet<BoxConstraints>();
+// Many siblings receive separate geometry records for the same immutable box.
+const recentApplied: BoxConstraints[] = [];
+let nextApplied = 0;
+function matchesBounds(c: BoxConstraints, b: ReturnType<typeof taffyBounds>): boolean {
+  return (
+    Object.is(c.minWidth, b.min_width) &&
+    Object.is(c.maxWidth, b.max_width) &&
+    Object.is(c.minHeight, b.min_height) &&
+    Object.is(c.maxHeight, b.max_height)
+  );
+}
+export function boxConstraintsFromTaffy(
+  bounds: import('../../hosting/taffy.generated.ts').Bounds,
+  applied = false,
+): BoxConstraints {
+  let constraints = certifiedBounds.get(bounds);
+  if (!constraints || !matchesBounds(constraints, bounds)) {
+    constraints = undefined;
+    if (applied) {
+      for (const recent of recentApplied) {
+        if (matchesBounds(recent, bounds)) {
+          constraints = recent;
+          break;
+        }
+      }
+    }
+    if (!constraints) {
+      constraints = new BoxConstraints(
+        bounds.min_width,
+        bounds.max_width,
+        bounds.min_height,
+        bounds.max_height,
+      );
+      Object.freeze(constraints);
+    }
+    certifiedBounds.set(bounds, constraints);
+  }
+  if (applied && !appliedBounds.has(constraints)) {
+    constraints.debugAssertIsValid({ isAppliedConstraint: true });
+    appliedBounds.add(constraints);
+    recentApplied[nextApplied] = constraints;
+    nextApplied = (nextApplied + 1) % 4;
+  }
+  return constraints;
 }

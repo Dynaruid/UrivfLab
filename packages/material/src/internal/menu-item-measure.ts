@@ -2,6 +2,11 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/popup_menu.dart, dropdown.dart
 // Revision: 71e4717a61786faab4c7aa39825989305ed29e8a
+import {
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { RenderProxyBox } from '@urivf/core/framework/rendering/boxes';
 import type { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
 import type { RenderObject } from '@urivf/core/framework/rendering/object';
@@ -27,9 +32,12 @@ class RenderMenuItemMeasure extends RenderProxyBox {
   constructor(public onLayout: (size: Size) => void) {
     super();
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const size = super.performLayout(constraints);
-    this.onLayout(size);
-    return size;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(parentPerformLayout(constraints));
+      this.onLayout(size);
+      return size;
+    });
   }
 }

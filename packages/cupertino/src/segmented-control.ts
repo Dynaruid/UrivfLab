@@ -2,6 +2,14 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/cupertino/segmented_control.dart
 // Revision: 71e4717a61786faab4c7aa39825989305ed29e8a
+import {
+  PublishedLayoutValue,
+  afterLayout,
+  mapLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
 import { AnimationController } from '@urivf/core/framework/animation/animation-controller';
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
@@ -11,7 +19,7 @@ import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import type { EdgeInsetsGeometry } from '@urivf/core/framework/painting/edge-insets';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import { valueEquals } from '@urivf/core/framework/painting/value-equality';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import type { RenderObject } from '@urivf/core/framework/rendering/object';
 import { HitTestBehavior } from '@urivf/core/framework/rendering/pointer-listener';
@@ -336,7 +344,7 @@ class SegmentStrip extends MultiChildRenderObjectWidget {
 }
 
 class RenderSegmentStrip extends RenderBox {
-  private paths: readonly (Path | null)[] = [];
+  private readonly paths = new PublishedLayoutValue<readonly (Path | null)[]>([]);
   constructor(private style: SegmentStrip) {
     super();
   }
@@ -345,78 +353,98 @@ class RenderSegmentStrip extends RenderBox {
     this.style = style;
     this.markNeedsPaint();
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return (
-      Math.max(0, ...this.children.map((child) => child.getMinIntrinsicWidth(height))) *
-      this.children.length
+  private segmentIntrinsic(
+    horizontal: boolean,
+    query: (child: RenderBox<RenderObject>) => LayoutResult<number>,
+  ): LayoutResult<number> {
+    return afterLayout(mapLayout(this.children, query), (measured) =>
+      this.requiredLayoutSession.segmentIntrinsic({ horizontal, measured }),
     );
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return (
-      Math.max(0, ...this.children.map((child) => child.getMaxIntrinsicWidth(height))) *
-      this.children.length
+  protected override computeMinIntrinsicWidth(height: number) {
+    return this.segmentIntrinsic(true, (c) => c.getMinIntrinsicWidth(height));
+  }
+  protected override computeMaxIntrinsicWidth(height: number) {
+    return this.segmentIntrinsic(true, (c) => c.getMaxIntrinsicWidth(height));
+  }
+  protected override computeMinIntrinsicHeight(width: number) {
+    return this.segmentIntrinsic(false, (c) => c.getMinIntrinsicHeight(width));
+  }
+  protected override computeMaxIntrinsicHeight(width: number) {
+    return this.segmentIntrinsic(false, (c) => c.getMaxIntrinsicHeight(width));
+  }
+  private measure(constraints: BoxConstraints) {
+    return layoutSteps(this, function* () {
+      const bounds = taffyBounds(constraints);
+      const widths = yield* readLayout(
+        mapLayout(this.children, (c) => c.getMaxIntrinsicWidth(Infinity)),
+      );
+      const width = yield* readLayout(this.requiredLayoutSession.segmentWidth({ bounds, widths }));
+      const heights = yield* readLayout(
+        mapLayout(this.children, (c) => c.getMaxIntrinsicHeight(width)),
+      );
+      return this.requiredLayoutSession.segmentStrip({
+        bounds,
+        width,
+        heights,
+        rtl: this.style.rtl,
+      });
+    });
+  }
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return afterLayout(this.measure(constraints), (result) => result.size);
+  }
+  private highestBaseline(query: (child: RenderBox<RenderObject>) => LayoutResult<number | null>) {
+    return afterLayout(mapLayout(this.children, query), (values) =>
+      this.requiredLayoutSession.highestBaseline(values),
     );
-  }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return Math.max(0, ...this.children.map((child) => child.getMinIntrinsicHeight(width)));
-  }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return Math.max(0, ...this.children.map((child) => child.getMaxIntrinsicHeight(width)));
-  }
-  private measure(constraints: BoxConstraints): Size {
-    const count = this.children.length;
-    const width = Math.min(
-      constraints.maxWidth / count,
-      Math.max(
-        constraints.minWidth / count,
-        ...this.children.map((child) => child.getMaxIntrinsicWidth(Infinity)),
-      ),
-    );
-    return { width, height: Math.max(28, this.computeMaxIntrinsicHeight(width)) };
-  }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    const { width, height } = this.measure(constraints);
-    return constraints.constrain({ width: width * this.children.length, height });
-  }
-  private highestBaseline(query: (child: RenderBox<RenderObject>) => number | null): number | null {
-    let result: number | null = null;
-    for (const child of this.children) {
-      const baseline = query(child);
-      if (baseline !== null) result = result === null ? baseline : Math.min(result, baseline);
-    }
-    return result;
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const { width, height } = this.measure(constraints);
-    const tight = BoxConstraints.tightFor(width, height);
-    return this.highestBaseline((child) => child.getDryBaseline(tight, baseline));
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const placement = yield* readLayout(this.measure(constraints));
+      const { width, height } = placement.slot;
+      const tight = BoxConstraints.tightFor(width, height);
+      return yield* readLayout(
+        this.highestBaseline((child) => child.getDryBaseline(tight, baseline)),
+      );
+    });
   }
-  protected override computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
+  protected override computeDistanceToActualBaseline(
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
     return this.highestBaseline((child) => child.getDistanceToActualBaseline(baseline));
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const { width, height } = this.measure(constraints);
-    const tight = BoxConstraints.tightFor(width, height);
-    const count = this.children.length;
-    this.paths = this.children.map((child, index) => {
-      child.layout(tight, { parentUsesSize: true });
-      const position = this.style.rtl ? count - 1 - index : index;
-      const x = position * width;
-      child.layoutOffset = { x, y: 0 };
-      if (width <= 0 || height <= 0) return null;
-      const shape = position === 0 ? leftShape : position === count - 1 ? rightShape : innerShape;
-      return shape.getOuterPath(Rect.fromLTWH(x, 0, width, height));
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const placement = yield* readLayout(this.measure(constraints));
+      const { width, height } = placement.slot;
+      const tight = BoxConstraints.tightFor(width, height);
+      const count = this.children.length;
+      this.paths.value = yield* readLayout(
+        mapLayout(this.children, (child, index) => {
+          return layoutSteps(this, function* () {
+            yield* readLayout(child.layout(tight, { parentUsesSize: true }));
+            const position = this.style.rtl ? count - 1 - index : index;
+            const x = placement.offsets[index]!;
+            child.layoutOffset = { x, y: 0 };
+            if (width <= 0 || height <= 0) return null;
+            const shape =
+              position === 0 ? leftShape : position === count - 1 ? rightShape : innerShape;
+            return shape.getOuterPath(Rect.fromLTWH(x, 0, width, height));
+          });
+        }),
+      );
+      return placement.size;
     });
-    return constraints.constrain({ width: width * count, height });
   }
   override paint(context: PaintingContext): void {
     const { background, border } = this.style;
     const stroke = new Paint({ color: border.toARGB32(), style: 'stroke', strokeWidth: 1 });
     this.children.forEach((child, index) => {
-      const path = this.paths[index];
+      const path = this.paths.value[index];
       if (path) {
         context.drawPath(path, new Paint({ color: background[index]!.toARGB32() }));
         context.drawPath(path, stroke);

@@ -1,3 +1,10 @@
+import { MeasuredLayoutBuilder } from './layout-builder.ts';
+import {
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '../rendering/layout-result.ts';
 import { markTraversalScrollable } from './focus-traversal-context.ts';
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed selected scroll/viewport ownership from Doroti Widgets/scroll_position.cs, scroll_view.cs.
@@ -9,7 +16,7 @@ import type { PointerSignalEvent } from '../gestures/events.ts';
 import type { Rect } from '../../ui/types.ts';
 import type { Key } from '../../foundation/key.ts';
 import { ValueKey } from '../../foundation/key.ts';
-import { BoxConstraints } from '../rendering/constraints.ts';
+import { BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
 import { RenderBox } from '../rendering/object.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import { Ticker } from '../animation/ticker.ts';
@@ -690,30 +697,36 @@ class RenderPageViewport extends RenderBox {
         : rect,
     );
   }
-  protected performLayout(constraints: BoxConstraints): Size {
-    invariant(
-      Number.isFinite(constraints.maxWidth) && Number.isFinite(constraints.maxHeight),
-      'unbounded-scroll-viewport',
-      'SingleChildScrollView requires bounded width and height',
-    );
-    const child = this.children[0];
-    child?.layout(new BoxConstraints(constraints.minWidth, constraints.maxWidth, 0, Infinity), {
-      parentUsesSize: true,
+  protected performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      invariant(
+        Number.isFinite(constraints.maxWidth) && Number.isFinite(constraints.maxHeight),
+        'unbounded-scroll-viewport',
+        'SingleChildScrollView requires bounded width and height',
+      );
+      const child = this.children[0];
+      yield* readLayout(
+        child?.layout(new BoxConstraints(constraints.minWidth, constraints.maxWidth, 0, Infinity), {
+          parentUsesSize: true,
+        }),
+      );
+      const { size, maximum } = yield* readLayout(
+        this.requiredLayoutSession.pageBox({
+          bounds: taffyBounds(constraints),
+          child: child?.size ?? { width: 0, height: 0 },
+        }),
+      );
+      const { controller, scheduler } = this.configuration;
+      controller.applyDimensions(
+        maximum,
+        size.height,
+        this.configuration.devicePixelRatio,
+        scheduler,
+      );
+      this.configuration.updateGestures();
+      if (child) child.layoutOffset = { x: 0, y: -controller.offset };
+      return size;
     });
-    const size = constraints.constrain({
-        width: child?.size.width ?? 0,
-        height: constraints.maxHeight,
-      }),
-      { controller, scheduler } = this.configuration;
-    controller.applyDimensions(
-      (child?.size.height ?? 0) - size.height,
-      size.height,
-      this.configuration.devicePixelRatio,
-      scheduler,
-    );
-    this.configuration.updateGestures();
-    if (child) child.layoutOffset = { x: 0, y: -controller.offset };
-    return size;
   }
   override paint(context: PaintingContext): void {
     context.save();
@@ -795,54 +808,78 @@ class LazyListState extends State<LazyList> {
       'invalid-lazy-list',
       'List requires finite viewport/extent/cache and bounded keep-alive',
     );
-    controller.applyDimensions(
-      itemCount * itemExtent - height,
-      height,
-      this.context.services.readMetrics().scale,
-      scheduler,
+    return new MeasuredLayoutBuilder(
+      (_constraints, session) =>
+        afterLayout(
+          session.lazyExtent({ count: itemCount, extent: itemExtent, height }),
+          (maximum) => {
+            controller.applyDimensions(
+              maximum,
+              height,
+              this.context.services.readMetrics().scale,
+              scheduler,
+            );
+            const offset = controller.offset;
+            return afterLayout(
+              session.lazyWindow({ count: itemCount, extent: itemExtent, height, offset, cache }),
+              (window) => new LazyListWindow(window.first, window.last, offset),
+            );
+          },
+        ),
+      (_context, { first, last, offset }) => {
+        invariant(
+          last - first + keep <= 256,
+          'list-cache-budget',
+          'Viewport/cache/keep-alive exceeds 256 live items',
+        );
+        const active: number[] = [];
+        for (let index = first; index < last; index++) {
+          active.push(index);
+          if (!this.retained.has(index)) this.retained.set(index, options.itemBuilder(index));
+        }
+        const inactive = [...this.retained.keys()]
+          .filter((index) => !active.includes(index))
+          .reverse()
+          .slice(0, keep);
+        const indices = [...active, ...inactive.filter((index) => index < itemCount)];
+        for (const index of this.retained.keys())
+          if (!indices.includes(index)) this.retained.delete(index);
+        const viewport = new SliverViewport(
+          indices.map((index) => {
+            const child = this.retained.get(index)!;
+            return new SliverItem(child, child.key ?? new ValueKey(index, controller));
+          }),
+          indices,
+          itemExtent,
+          height,
+          offset,
+          first,
+          last,
+          controller,
+          this.drag.updateDuringLayout,
+        );
+        return new Listener(this.drag.build(viewport), {
+          onPointerDown: () => controller.stop(),
+          onPointerCancel: () => controller.stop(),
+          onPointerSignal: scrollSignalHandler(this.context, controller),
+        });
+      },
     );
-    const offset = controller.offset;
-    const first = Math.min(itemCount, Math.max(0, Math.floor((offset - cache) / itemExtent))),
-      last = Math.max(
-        first,
-        Math.min(itemCount, Math.ceil((offset + height + cache) / itemExtent)),
-      );
-    invariant(
-      last - first + keep <= 256,
-      'list-cache-budget',
-      'Viewport/cache/keep-alive exceeds 256 live items',
+  }
+}
+class LazyListWindow {
+  constructor(
+    readonly first: number,
+    readonly last: number,
+    readonly offset: number,
+  ) {}
+  equals(other: unknown): boolean {
+    return (
+      other instanceof LazyListWindow &&
+      other.first === this.first &&
+      other.last === this.last &&
+      other.offset === this.offset
     );
-    const active: number[] = [];
-    for (let index = first; index < last; index++) {
-      active.push(index);
-      if (!this.retained.has(index)) this.retained.set(index, options.itemBuilder(index));
-    }
-    const inactive = [...this.retained.keys()]
-      .filter((index) => !active.includes(index))
-      .reverse()
-      .slice(0, keep);
-    const indices = [...active, ...inactive.filter((index) => index < itemCount)];
-    for (const index of this.retained.keys())
-      if (!indices.includes(index)) this.retained.delete(index);
-    const viewport = new SliverViewport(
-      indices.map((index) => {
-        const child = this.retained.get(index)!;
-        return new SliverItem(child, child.key ?? new ValueKey(index, controller));
-      }),
-      indices,
-      itemExtent,
-      height,
-      offset,
-      first,
-      last,
-      controller,
-      this.drag.updateDuringLayout,
-    );
-    return new Listener(this.drag.build(viewport), {
-      onPointerDown: () => controller.stop(),
-      onPointerCancel: () => controller.stop(),
-      onPointerSignal: scrollSignalHandler(this.context, controller),
-    });
   }
 }
 class SliverItem extends StatelessWidget {
@@ -907,22 +944,33 @@ class RenderSliverList extends RenderBox {
         : rect,
     );
   }
-  protected performLayout(constraints: BoxConstraints): Size {
-    const { indices, extent, height, offset } = this.configuration;
-    invariant(
-      Number.isFinite(constraints.maxWidth),
-      'unbounded-list',
-      'LazyList needs a bounded width',
-    );
-    // A retained Widget can reconcile to a fresh RenderBox after policy/owner
-    // replacement. Every bounded live child needs valid geometry before paint.
-    this.children.forEach((child, index) => {
-      const item = indices[index]!;
-      child.layout(BoxConstraints.tight({ width: constraints.maxWidth, height: extent }));
-      child.layoutOffset = { x: 0, y: item * extent - offset };
+  protected performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const { indices, extent, height, offset } = this.configuration;
+      invariant(
+        Number.isFinite(constraints.maxWidth),
+        'unbounded-list',
+        'LazyList needs a bounded width',
+      );
+      // A retained Widget can reconcile to a fresh RenderBox after policy/owner
+      // replacement. Every bounded live child needs valid geometry before paint.
+      const plan = yield* readLayout(
+        this.requiredLayoutSession.lazyItems({
+          bounds: taffyBounds(constraints),
+          extent,
+          height,
+          offset,
+          indices: [...indices],
+        }),
+      );
+      const inner = BoxConstraints.tight(plan.child);
+      for (const [i, child] of this.children.entries()) {
+        yield* readLayout(child.layout(inner));
+        child.layoutOffset = { x: 0, y: plan.positions[i]! };
+      }
+      this.configuration.updateGestures();
+      return plan.size;
     });
-    this.configuration.updateGestures();
-    return constraints.constrain({ width: constraints.maxWidth, height });
   }
   override paint(context: PaintingContext): void {
     context.save();

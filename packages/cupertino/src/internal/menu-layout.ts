@@ -8,10 +8,19 @@ import type { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import { RoundedSuperellipseBorder } from '@urivf/core/framework/painting/rounded-superellipse-border';
 import type { TextScaler } from '@urivf/core/framework/painting/text-scaler';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import {
+  BoxConstraints,
+  boxConstraintsFromTaffy,
+  taffyBounds,
+} from '@urivf/core/framework/rendering/constraints';
+import {
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { SingleChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
 import { CustomPainter } from '@urivf/core/framework/rendering/custom-paint';
-import { DisplayFeatureSubScreen } from '@urivf/core/framework/widgets/display-feature-sub-screen';
 import type { RawMenuOverlayInfo } from '@urivf/core/framework/widgets/raw-menu-anchor';
 import type { Canvas } from '@urivf/core/ui/canvas';
 import type { Offset, Size } from '@urivf/core/ui/geometry';
@@ -21,7 +30,6 @@ import { Path } from '@urivf/core/ui/path';
 import { Radius } from '@urivf/core/ui/radius';
 import { Rect } from '@urivf/core/ui/rect';
 import { RRect } from '@urivf/core/ui/rrect';
-import { squaredDistanceToMenuRect } from './menu-swipe.ts';
 
 const baseFont = 'CupertinoSystemText';
 const displayFont = 'CupertinoSystemDisplay';
@@ -104,10 +112,6 @@ export function roundMenuMetric(value: number, pixelRatio: number): number {
   return pixelRatio > 0 ? Math.round(value * pixelRatio) / pixelRatio : value;
 }
 
-function clamp(value: number, start: number, end: number): number {
-  return Math.max(start, Math.min(value, Math.max(start, end)));
-}
-
 export function menuAttachment(info: RawMenuOverlayInfo) {
   const target = info.anchorRect;
   const middle = info.position
@@ -147,73 +151,55 @@ export class CupertinoMenuLayout extends SingleChildLayoutDelegate {
     super();
   }
 
-  private screen(size: Size): Rect {
-    const rect = Rect.fromLTWH(0, 0, size.width, size.height);
-    let chosen = rect;
-    let distance = Infinity;
-    for (const screen of DisplayFeatureSubScreen.subScreensInBounds(rect, this.avoided)) {
-      const candidate = squaredDistanceToMenuRect(this.attachment.anchor.center, screen);
-      if (candidate === 0) return screen;
-      if (candidate < distance) {
-        chosen = screen;
-        distance = candidate;
-      }
-    }
-    return chosen;
+  private screen(size: Size) {
+    const area = Rect.fromLTWH(0, 0, size.width, size.height);
+    return this.layoutEngine.menuRegion({
+      area,
+      obstacles: [...this.avoided],
+      anchor: this.attachment.anchor.center,
+      distance: 'SquaredEdge',
+      normalize: false,
+    });
   }
-
-  override getConstraintsForChild(constraints: BoxConstraints): BoxConstraints {
-    const screen = this.screen(this.info.overlaySize);
-    const maxWidth = this.constrainWidth
-      ? Math.max(0, Math.min(screen.width, constraints.maxWidth) - this.padding.horizontal)
-      : Infinity;
-    const maxHeight = Math.max(
-      0,
-      Math.min(screen.height, constraints.maxHeight) - this.padding.vertical,
+  override getConstraintsForChild(constraints: BoxConstraints): LayoutResult<BoxConstraints> {
+    return afterLayout(this.screen(this.info.overlaySize), (region) =>
+      afterLayout(
+        this.layoutEngine.cupertinoMenuBounds({
+          region,
+          bounds: taffyBounds(constraints),
+          horizontal: this.padding.horizontal,
+          vertical: this.padding.vertical,
+          limited: this.constrainWidth,
+        }),
+        boxConstraintsFromTaffy,
+      ),
     );
-    return new BoxConstraints(0, maxWidth, 0, maxHeight);
   }
-
-  override getPositionForChild(size: Size, child: Size): Offset {
-    const { alignment, anchor, attachment } = this.attachment;
-    const fullHeight = Math.min(size.height, child.height / Math.max(0.01, this.heightFactor));
-    const screen = this.screen(size);
-    const minimumX = screen.left + this.padding.left;
-    const maximumX = screen.right - this.padding.right - child.width;
-    const minimumY = screen.top + this.padding.top;
-    const maximumY = screen.bottom - this.padding.bottom - fullHeight;
-    const origin = alignment.alongSize({ width: child.width, height: fullHeight });
-    const x = attachment.x - origin.x;
-    let y = attachment.y - origin.y;
-    const flippedX = 2 * anchor.center.x - x - child.width;
-    let horizontalOverlap = maximumX < minimumX;
-    let left: number;
-    if (horizontalOverlap) left = this.rtl ? maximumX : minimumX;
-    else if (x >= minimumX && x <= maximumX) left = x;
-    else if (flippedX >= minimumX && flippedX <= maximumX) left = flippedX;
-    else {
-      left = clamp(x, minimumX, maximumX);
-      horizontalOverlap = true;
-    }
-    if (horizontalOverlap && !anchor.isEmpty && y < anchor.bottom && y + fullHeight > anchor.top) {
-      y = anchor.bottom - y > y + fullHeight - anchor.top ? anchor.top - fullHeight : anchor.bottom;
-    }
-    const flippedY = 2 * anchor.center.y - (attachment.y - origin.y) - fullHeight;
-    const top =
-      y >= minimumY && y <= maximumY
-        ? y
-        : flippedY >= minimumY && flippedY <= maximumY
-          ? flippedY
-          : clamp(y, minimumY, maximumY);
-    return {
-      x: left,
-      y:
-        top + fullHeight <= anchor.center.y
-          ? top + fullHeight - child.height
-          : anchor.bottom + (top - anchor.bottom) * this.heightFactor,
-    };
+  override getPositionForChild(size: Size, child: Size): LayoutResult<Offset> {
+    return layoutSteps(this, function* () {
+      const { alignment, anchor, attachment } = this.attachment;
+      const full_height = yield* readLayout(
+        this.layoutEngine.menuHeight({
+          available: size.height,
+          child: child.height,
+          factor: this.heightFactor,
+        }),
+      );
+      const region = yield* readLayout(this.screen(size));
+      const origin = alignment.alongSize({ width: child.width, height: full_height });
+      return this.layoutEngine.cupertinoMenuPosition({
+        region,
+        anchor,
+        padding: this.padding,
+        size: child,
+        origin,
+        attachment,
+        full_height,
+        factor: this.heightFactor,
+        rtl: this.rtl,
+      });
+    });
   }
-
   override shouldRelayout(old: SingleChildLayoutDelegate): boolean {
     return (
       !(old instanceof CupertinoMenuLayout) ||
@@ -237,12 +223,16 @@ export class MenuMidpointLayout extends SingleChildLayoutDelegate {
     return constraints.loosen();
   }
 
-  override getPositionForChild(size: Size, child: Size): Offset {
+  override getPositionForChild(size: Size, child: Size): LayoutResult<Offset> {
     const anchor = this.alignment.alongSize(size);
-    return {
-      x: clamp(anchor.x - child.width / 2, 0, size.width - child.width),
-      y: clamp(anchor.y - child.height / 2, 0, size.height - child.height),
-    };
+    return this.layoutEngine.toolbarPosition({
+      kind: 'Midpoint',
+      size,
+      child,
+      above: anchor,
+      below: anchor,
+      fits_above: null,
+    });
   }
 
   override shouldRelayout(old: SingleChildLayoutDelegate): boolean {

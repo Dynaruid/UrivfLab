@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter rendering/rotated_box.dart at the recorded upstream pin.
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
+import { PublishedLayoutValue } from './layout-context.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { Matrix4 } from '../../math/matrix4.ts';
 import {
@@ -14,9 +16,9 @@ import {
 import type { Size, Offset, TransformMatrix } from '../../ui/geometry.ts';
 import { RenderBox } from './object.ts';
 import type { RenderObject, TextBaseline, HitTestEntry } from './object.ts';
-import { BoxConstraints } from './constraints.ts';
+import { BoxConstraints, taffyBounds } from './constraints.ts';
 import type { PaintingContext } from '../painting/context.ts';
-const _kQuarterTurnsInRadians = Math.PI / 2;
+
 export interface RenderRotatedBoxOptions {
   readonly quarterTurns: number;
   readonly child?: RenderBox<RenderObject>;
@@ -31,7 +33,7 @@ function turns(value: number): number {
 }
 export class RenderRotatedBox extends RenderBox {
   private _quarterTurns: number;
-  private _paintTransform: TransformMatrix | undefined;
+  private readonly paintMatrix = new PublishedLayoutValue<TransformMatrix | undefined>(undefined);
   protected override get childCountLimit(): number {
     return 1;
   }
@@ -58,64 +60,86 @@ export class RenderRotatedBox extends RenderBox {
     this._quarterTurns = value;
     this.markNeedsLayout();
   }
-  private get _isVertical(): boolean {
-    return Math.abs(this.quarterTurns % 2) === 1;
+  private rotation(c: BoxConstraints, child: Size | null = null) {
+    return this.requiredLayoutSession.rotatedBox({
+      turns: this.quarterTurns,
+      bounds: taffyBounds(c),
+      child,
+    });
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return this.child
-      ? this._isVertical
-        ? this.child.getMinIntrinsicHeight(height)
-        : this.child.getMinIntrinsicWidth(height)
-      : 0;
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.child
+        ? (yield* readLayout(this.rotation(new BoxConstraints()))).vertical
+          ? yield* readLayout(this.child.getMinIntrinsicHeight(height))
+          : yield* readLayout(this.child.getMinIntrinsicWidth(height))
+        : 0;
+    });
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return this.child
-      ? this._isVertical
-        ? this.child.getMaxIntrinsicHeight(height)
-        : this.child.getMaxIntrinsicWidth(height)
-      : 0;
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.child
+        ? (yield* readLayout(this.rotation(new BoxConstraints()))).vertical
+          ? yield* readLayout(this.child.getMaxIntrinsicHeight(height))
+          : yield* readLayout(this.child.getMaxIntrinsicWidth(height))
+        : 0;
+    });
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return this.child
-      ? this._isVertical
-        ? this.child.getMinIntrinsicWidth(width)
-        : this.child.getMinIntrinsicHeight(width)
-      : 0;
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.child
+        ? (yield* readLayout(this.rotation(new BoxConstraints()))).vertical
+          ? yield* readLayout(this.child.getMinIntrinsicWidth(width))
+          : yield* readLayout(this.child.getMinIntrinsicHeight(width))
+        : 0;
+    });
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return this.child
-      ? this._isVertical
-        ? this.child.getMaxIntrinsicWidth(width)
-        : this.child.getMaxIntrinsicHeight(width)
-      : 0;
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.child
+        ? (yield* readLayout(this.rotation(new BoxConstraints()))).vertical
+          ? yield* readLayout(this.child.getMaxIntrinsicWidth(width))
+          : yield* readLayout(this.child.getMaxIntrinsicHeight(width))
+        : 0;
+    });
   }
-  protected override computeDryLayout(c: BoxConstraints): Size {
-    if (!this.child) return c.smallest;
-    const size = this.child.getDryLayout(this._isVertical ? c.flipped : c);
-    return this._isVertical ? { width: size.height, height: size.width } : size;
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const plan = yield* readLayout(this.rotation(c));
+      if (!this.child) return plan.size;
+      const b = plan.inner,
+        inner = new BoxConstraints(b.min_width, b.max_width, b.min_height, b.max_height);
+      const size = yield* readLayout(this.child.getDryLayout(inner));
+      return (yield* readLayout(this.rotation(c, size))).size;
+    });
   }
   protected override computeDryBaseline(_c: BoxConstraints, _b: TextBaseline): never {
     throw new Error('RenderRotatedBox does not support dry baseline calculation');
   }
-  protected override performLayout(c: BoxConstraints): Size {
-    this._paintTransform = undefined;
-    if (!this.child) return c.smallest;
-    const child = this.child;
-    child.layout(this._isVertical ? c.flipped : c, { parentUsesSize: true });
-    child.layoutOffset = { x: 0, y: 0 };
-    const size = this._isVertical
-        ? { width: child.size.height, height: child.size.width }
-        : child.size,
-      matrix = Matrix4.identity();
-    matrix.translateByDouble(size.width / 2, size.height / 2, 0, 1);
-    matrix.rotateZ(_kQuarterTurnsInRadians * (((this.quarterTurns % 4) + 4) % 4));
-    matrix.translateByDouble(-child.size.width / 2, -child.size.height / 2, 0, 1);
-    this._paintTransform = captureTransform(matrix.storage);
-    return size;
+  protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const plan = yield* readLayout(this.rotation(c));
+      const child = this.child;
+      if (!child) {
+        this.paintMatrix.value = undefined;
+        return plan.size;
+      }
+      const b = plan.inner,
+        inner = new BoxConstraints(b.min_width, b.max_width, b.min_height, b.max_height);
+      yield* readLayout(child.layout(inner, { parentUsesSize: true }));
+      child.layoutOffset = { x: 0, y: 0 };
+      const { size, radians } = yield* readLayout(this.rotation(c, child.size));
+      const matrix = Matrix4.identity();
+      matrix.translateByDouble(size.width / 2, size.height / 2, 0, 1);
+      matrix.rotateZ(radians);
+      matrix.translateByDouble(-child.size.width / 2, -child.size.height / 2, 0, 1);
+      this.paintMatrix.value = captureTransform(matrix.storage);
+      return size;
+    });
   }
   protected override childTransform(child: RenderObject): TransformMatrix {
-    return this._paintTransform
-      ? multiply(this._paintTransform, super.childTransform(child))
+    return this.paintMatrix.value
+      ? multiply(this.paintMatrix.value, super.childTransform(child))
       : super.childTransform(child);
   }
   applyPaintTransform(child: RenderBox<RenderObject>, matrix: Matrix4): void {
@@ -124,8 +148,8 @@ export class RenderRotatedBox extends RenderBox {
       'invalid-rotated-child',
       'Painted child must belong to this RotatedBox',
     );
-    if (this._paintTransform)
-      matrix.multiply(Matrix4.fromList(fullTransform(this._paintTransform)));
+    if (this.paintMatrix.value)
+      matrix.multiply(Matrix4.fromList(fullTransform(this.paintMatrix.value)));
     matrix.translateByDouble(child.layoutOffset.x, child.layoutOffset.y, 0, 1);
   }
   hitTestChildren(
@@ -133,7 +157,7 @@ export class RenderRotatedBox extends RenderBox {
     result: HitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
-    if (!this.child || !this._paintTransform) return false;
+    if (!this.child || !this.paintMatrix.value) return false;
     const inverse = inversePaintTransform(this.childTransform(this.child));
     return (
       !!inverse &&
@@ -146,13 +170,13 @@ export class RenderRotatedBox extends RenderBox {
   override paint(context: PaintingContext): void {
     if (!this.child) return;
     invariant(
-      this._paintTransform !== undefined,
+      this.paintMatrix.value !== undefined,
       'unlaid-rotated-child',
       'Rotated painting requires a completed layout',
     );
     context.save();
     try {
-      context.transform(this._paintTransform);
+      context.transform(this.paintMatrix.value);
       this._paintChild(context);
     } finally {
       context.restore();

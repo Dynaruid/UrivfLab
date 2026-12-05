@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter rendering/proxy_box.dart, with Urivf's logical render hit-test builder.
+import { registerTaffyBox } from './taffy-tree.ts';
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { RenderProxyBox } from './boxes.ts';
 import { RenderBox } from './object.ts';
 import type { RenderObject, HitTestEntry } from './object.ts';
@@ -93,6 +95,7 @@ export abstract class RenderProxyBoxWithHitTestBehavior extends RenderProxyBox {
     result: HitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
+    if (!this.hasSize && this.owner?.taffy?.target === 'native') return false;
     invariant(this.hasSize, 'missing-hit-test-size', 'Hit testing requires layout');
     if (!contains({ x: 0, y: 0, ...this.size }, position)) return false;
     const native = RenderBox._nativePointerQuery(this, position, result, toLocal);
@@ -130,6 +133,14 @@ export interface RenderPointerListenerOptions extends PointerListenerCallbacks {
   readonly child?: RenderBox<RenderObject>;
 }
 export class RenderPointerListener extends RenderProxyBoxWithHitTestBehavior {
+  static {
+    registerTaffyBox(
+      this.prototype,
+      () => ({}),
+      undefined,
+      (node) => !!node.child,
+    );
+  }
   onPointerDown: PointerListenerCallbacks['onPointerDown'];
   onPointerMove: PointerListenerCallbacks['onPointerMove'];
   onPointerUp: PointerListenerCallbacks['onPointerUp'];
@@ -154,11 +165,19 @@ export class RenderPointerListener extends RenderProxyBoxWithHitTestBehavior {
     this.onPointerPanZoomEnd = options.onPointerPanZoomEnd;
     this.onPointerSignal = options.onPointerSignal;
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return this.child ? super.computeDryLayout(constraints) : constraints.biggest;
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentComputeDryLayout = super.computeDryLayout.bind(this);
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(parentComputeDryLayout(constraints))
+        : constraints.biggest;
+    });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    return this.child ? super.performLayout(constraints) : constraints.biggest;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      return this.child ? yield* readLayout(parentPerformLayout(constraints)) : constraints.biggest;
+    });
   }
   override handleEvent(event: PointerEvent, _entry: SourceHitTestEntry): void {
     if (event instanceof PointerDownEvent) this.onPointerDown?.(event);

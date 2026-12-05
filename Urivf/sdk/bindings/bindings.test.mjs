@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { execute } from '../tooling/cli/src/commands.mjs';
-import { generateBindings } from './generate.mjs';
+import { generateBindings, generateTaffyBindings } from './generate.mjs';
 import { invokeBinding } from './client.js';
 import { tauriBuiltins, wasmBuiltins } from '../src/backends/generated/builtins.ts';
 
@@ -234,4 +234,43 @@ test('the policy client binds the platform entry point and validates both transp
   }
   assert.equal(calls, 4);
   assert.equal(checks, 2);
+});
+
+test('Taffy layout contract changes invalidate the generated packets and both target adapters', () => {
+  const workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'urivf-taffy-schema-')));
+  try {
+    for (const folder of [
+      'engine/taffy/src',
+      'src/hosting',
+      'sdk/src/backends/generated',
+      'platform/tauri',
+      'sdk/tooling/cli/src',
+    ])
+      fs.mkdirSync(path.join(workspace, folder), { recursive: true });
+    const input = path.join(workspace, 'engine/taffy/src/urivf_commands.rs');
+    const declare = (field) =>
+      fs.writeFileSync(
+        input,
+        'pub const NAMESPACE:&str="urivf.taffy";\n' +
+          'pub struct Sample { pub ' +
+          field +
+          ': f64 }\n' +
+          'pub fn measure(input:Sample)->Result<Sample,BackendError>{Ok(input)}\n',
+      );
+    declare('height');
+    generateTaffyBindings({ workspace });
+    generateTaffyBindings({ workspace, check: true });
+    const read = (file) => fs.readFileSync(path.join(workspace, file), 'utf8');
+    const old = read('src/hosting/taffy.generated.ts');
+    declare('width');
+    assert.throws(() => generateTaffyBindings({ workspace, check: true }), /stale/);
+    generateTaffyBindings({ workspace });
+    assert.notEqual(read('src/hosting/taffy.generated.ts'), old);
+    assert.match(read('engine/taffy/bindings/packet.rs'), /width/);
+    assert.match(read('platform/tauri/taffy_generated.rs'), /urivf_taffy::packet::measure/);
+    assert.match(read('src/hosting/taffy-web.generated.ts'), /measure/);
+    generateTaffyBindings({ workspace, check: true });
+  } finally {
+    fs.rmSync(workspace, { recursive: true, force: true });
+  }
 });

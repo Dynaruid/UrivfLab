@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { PublishedLayoutValue } from './layout-context.ts';
+import { layoutMeasurements } from '../../hosting/taffy.ts';
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Core paragraph painting and selected line/caret responsibilities from pinned rendering/editable.dart.
+import { taffyBounds } from './taffy-tree.ts';
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { RenderObject as NumericGeometryRenderObject } from './object.ts';
 import { Offset } from '../../ui/offset.ts';
 import { protect } from '../../ui/value-math.ts';
@@ -149,9 +153,51 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
     | null = null;
   private layoutValue: EditableLinePolicy | null = null;
   private measurements: TextPainter | undefined;
-  private paragraph: TextLayout | undefined;
+  private readonly scrollGeometry = new PublishedLayoutValue({ extent: 0, maximum: 0, top: 0 });
+  private workingParagraph: TextLayout | undefined;
+  private publishedInput:
+    | {
+        token: object;
+        painter: TextPainter;
+        paragraph: TextLayout;
+        width: number;
+        top: number;
+        scrollX: number;
+        scrollY: number;
+        paintX: number;
+        visual: EditablePaintValue;
+      }
+    | undefined;
+  private get inputSnapshot() {
+    return this.owner?.readingPublishedLayout ? this.publishedInput : undefined;
+  }
+  /** @internal Whether OS text queries can use the previously published layout. */
+  get hasPublishedInputLayout(): boolean {
+    return this.inputSnapshot !== undefined;
+  }
+  private get paragraph(): TextLayout | undefined {
+    return this.inputSnapshot?.paragraph ?? this.workingParagraph;
+  }
+  private set paragraph(value: TextLayout | undefined) {
+    this.workingParagraph = value;
+  }
+  private preserveInputPainter(): void {
+    if (this.measurements && this.measurements === this.publishedInput?.painter)
+      this.measurements = this.measurements._copyConfiguration();
+  }
+  private releasePublishedInput(): void {
+    const previous = this.publishedInput;
+    this.publishedInput = undefined;
+    if (previous && previous.painter !== this.measurements) previous.painter.dispose();
+  }
   private epoch = 0;
-  private paintX = 0;
+  private workingPaintX = 0;
+  private get paintX() {
+    return this.inputSnapshot?.paintX ?? this.workingPaintX;
+  }
+  private set paintX(value: number) {
+    this.workingPaintX = value;
+  }
   private caretRevealPending = true;
   private localEditingGeometry: LocalEditingGeometry | undefined;
   private readonly fixedOffset = ViewportOffset.zero();
@@ -177,9 +223,11 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
     this.markNeedsLayout();
   }
   private get scrollX(): number {
+    if (this.inputSnapshot) return this.inputSnapshot.scrollX;
     return this.layoutValue?.maxLines === 1 && this.offset.hasPixels ? this.offset.pixels : 0;
   }
   private get scrollY(): number {
+    if (this.inputSnapshot) return this.inputSnapshot.scrollY;
     return this.layoutValue && this.layoutValue.maxLines !== 1 && this.offset.hasPixels
       ? this.offset.pixels
       : 0;
@@ -248,12 +296,7 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
   }
   get maxScrollExtent(): number {
     this.requireParagraph();
-    return this.isMultiline
-      ? Math.max(0, this.paragraph!.height - this.size.height)
-      : Math.max(
-          0,
-          this.paragraph!.maxIntrinsicWidth + (this.visual.cursorWidth ?? 1) - this.size.width,
-        );
+    return this.scrollGeometry.value.maximum;
   }
   /** Selection scrolling uses the painted paragraph's extent, never OS metrics. */
   scrollBy(delta: number): boolean {
@@ -335,6 +378,7 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
     this.textNavigationCache = undefined;
     this.caretRevealPending = true;
     this.epoch++;
+    this.preserveInputPainter();
     this.measurements?.markNeedsLayout();
   }
   override get clips(): boolean {
@@ -360,6 +404,7 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
     this.markNeedsLayout();
   }
   set textLayout(value: EditableTextLayout | null) {
+    this.preserveInputPainter();
     if (value === null) {
       if (this.layoutValue === null) return;
       this.measurements?.dispose();
@@ -416,7 +461,11 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
   }
   private ensureParagraph(width: number): void {
     if (!this.layoutValue || !this.measurements) return;
-    const old = this.paragraph;
+    if (this.publishedInput?.painter === this.measurements) {
+      if (this.publishedInput.width === width && !this.measurements._needsLayout) return;
+      this.preserveInputPainter();
+    }
+    const old = this.workingParagraph;
     this.measurements.layout({
       minWidth: width,
       maxWidth: this.layoutValue.maxLines === 1 ? Infinity : width,
@@ -429,11 +478,11 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
     }
   }
   private get top(): number {
-    return this.layoutValue?.maxLines === 1
-      ? Math.max(0, (this.size.height - (this.paragraph?.height ?? 0)) / 2)
-      : 0;
+    if (this.inputSnapshot) return this.inputSnapshot.top;
+    return this.scrollGeometry.value.top;
   }
   private requireParagraph(): TextPainter {
+    if (this.inputSnapshot) return this.inputSnapshot.painter;
     invariant(
       this.attached && this.hasSize && !this.needsLayout && this.measurements && this.layoutValue,
       'stale-editable-layout',
@@ -446,20 +495,21 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
     return rect.shift(new Offset(-this.scrollX, this.top - this.scrollY));
   }
   getLocalRectForCaret(position: TextPosition): Rect {
+    const visual = this.inputSnapshot?.visual ?? this.visual;
     const painter = this.requireParagraph(),
-      width = this.visual.cursorWidth ?? 1,
+      width = visual.cursorWidth ?? 1,
       offset = painter.getOffsetForCaret(position, { width }),
-      height = this.visual.cursorHeight ?? painter.getFullHeightForCaret(position, { width });
+      height = visual.cursorHeight ?? painter.getFullHeightForCaret(position, { width });
     return this.localRect(
       Rect.fromLTWH(
         Math.max(
           0,
           Math.min(
             Math.max(0, this.size.width, this.paragraph!.maxIntrinsicWidth) - width,
-            offset.dx + (this.visual.cursorOffset?.dx ?? 0),
+            offset.dx + (visual.cursorOffset?.dx ?? 0),
           ),
         ),
-        offset.dy + (this.visual.cursorOffset?.dy ?? 0),
+        offset.dy + (visual.cursorOffset?.dy ?? 0),
         width,
         height,
       ),
@@ -485,7 +535,8 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
         y: point.y - this.top + this.scrollY,
       }),
       text = this.plainText,
-      boundaries = this.visual.graphemeOffsets ?? graphemeBoundaries(text);
+      boundaries =
+        (this.inputSnapshot?.visual ?? this.visual).graphemeOffsets ?? graphemeBoundaries(text);
     if (boundaries.includes(position.offset)) return position;
     const before = [...boundaries].reverse().find((at) => at < position.offset) ?? 0,
       after = boundaries.find((at) => at > position.offset) ?? text.length;
@@ -508,7 +559,9 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
     if (!glyph || !contained) return options.nearest ? this.getPositionForOffset(point) : null;
     if (options.roundNearest) return this.getPositionForOffset(point);
     const offset = glyph.graphemeClusterCodeUnitRange.start,
-      boundaries = this.visual.graphemeOffsets ?? graphemeBoundaries(this.plainText);
+      boundaries =
+        (this.inputSnapshot?.visual ?? this.visual).graphemeOffsets ??
+        graphemeBoundaries(this.plainText);
     let low = 0,
       high = boundaries.length;
     while (low < high) {
@@ -607,7 +660,7 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
     return Rect.fromLTRB(left, caret.top, right, caret.bottom);
   }
   get plainText(): string {
-    return this.measurements?.plainText ?? '';
+    return (this.inputSnapshot?.painter ?? this.measurements)?.plainText ?? '';
   }
   private visualNavigation:
     | {
@@ -1004,6 +1057,29 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
   }
   onInputGeometryChanged: (() => void) | undefined;
   protected override didCommitTextInputGeometry(): void {
+    const token = this.committedInputToken;
+    if (token !== this.publishedInput?.token) {
+      this.releasePublishedInput();
+      if (
+        token &&
+        this.visual.focused &&
+        this.layoutValue &&
+        this.measurements &&
+        this.workingParagraph
+      ) {
+        this.publishedInput = {
+          token,
+          painter: this.measurements,
+          paragraph: this.workingParagraph,
+          width: this.size.width,
+          top: this.top,
+          scrollX: this.scrollX,
+          scrollY: this.scrollY,
+          paintX: this.workingPaintX,
+          visual: this.visual,
+        };
+      }
+    }
     this.onInputGeometryChanged?.();
   }
   protected override get requestsFocusedInputGeometry(): boolean {
@@ -1072,27 +1148,31 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
     if (!value) return null;
     return this.measurements!._measure(value.maxLines === 1 ? Infinity : width);
   }
-  private preferredTextHeight(width: number): number {
-    const policy = this.layoutValue;
-    if (!policy) return this.height;
-    const lineHeight = this.baselines?.lineHeight ?? this.height,
-      min = policy.minLines ?? policy.maxLines,
-      minHeight = lineHeight * (min ?? 0);
-    let preferred: number;
-    if (policy.maxLines === null) {
-      preferred =
-        width === Infinity
-          ? lineHeight * (1 + hardLineBreaks(this.plainText))
-          : this.geometry(width)!.height;
-      preferred = Math.max(minHeight, preferred);
-    } else if (policy.maxLines === 1) preferred = this.geometry(width)!.height;
-    else if (min === policy.maxLines) preferred = minHeight;
-    else
-      preferred = Math.max(
-        minHeight,
-        Math.min(lineHeight * policy.maxLines, this.geometry(width)!.height),
+  private preferredTextHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const session = this.layoutSession;
+      invariant(session, 'missing-taffy-session', 'EditableText requires a Taffy layout session');
+      const policy = this.layoutValue;
+      const request = {
+        width,
+        minimum: this.height,
+        line_height: this.baselines?.lineHeight ?? this.height,
+        min_lines: policy?.minLines ?? null,
+        max_lines: policy?.maxLines ?? null,
+        text: !!policy,
+      };
+      const demand = yield* readLayout(
+        layoutMeasurements(session).editorHeight({ ...request, natural: null }),
       );
-    return Math.max(this.height, preferred);
+      if (demand.measure === 'Complete') return demand.height;
+      const natural =
+        demand.measure === 'HardLines'
+          ? 1 + hardLineBreaks(this.plainText)
+          : this.geometry(width)!.height;
+      return (yield* readLayout(
+        layoutMeasurements(session).editorHeight({ ...request, natural }),
+      )).height;
+    });
   }
   /** Measured from the application's paragraph engine, independent of host caret observations. */
   set textBaselines(
@@ -1115,7 +1195,11 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
     this.baselines = value;
     this.markNeedsLayout();
   }
-  private baseline(width: number, height: number, baseline: TextBaseline): number | null {
+  private baseline(
+    width: number,
+    height: number,
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
     const geometry = this.geometry(width),
       distance = geometry
         ? baseline === 'alphabetic'
@@ -1123,21 +1207,25 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
           : geometry.ideographicBaseline
         : this.baselines?.[baseline];
     if (distance === undefined) return null;
-    const lineHeight = geometry?.height ?? this.baselines!.lineHeight,
-      top =
-        this.layoutValue?.maxLines !== 1 && this.layoutValue !== null
-          ? 0
-          : (height - lineHeight) / 2;
-    return Math.max(0, Math.min(height, top + distance));
+    return layoutMeasurements(this.requiredLayoutSession).editorBaseline({
+      height,
+      line_height: geometry?.height ?? this.baselines!.lineHeight,
+      distance,
+      center: this.layoutValue === null || this.layoutValue.maxLines === 1,
+    });
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const size = this.computeDryLayout(constraints);
-    return this.baseline(size.width, size.height, baseline);
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(this.computeDryLayout(constraints));
+      return this.baseline(size.width, size.height, baseline);
+    });
   }
-  protected override computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
+  protected override computeDistanceToActualBaseline(
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
     return this.baseline(this.size.width, this.size.height, baseline);
   }
   protected override computeMinIntrinsicWidth(_height: number): number {
@@ -1146,72 +1234,84 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
   protected override computeMaxIntrinsicWidth(_height: number): number {
     return this.geometry(Infinity)?.maxIntrinsicWidth ?? 0;
   }
-  protected computeMinIntrinsicHeight(width: number): number {
+  protected computeMinIntrinsicHeight(width: number): LayoutResult<number> {
     return this.preferredTextHeight(width);
   }
-  protected computeMaxIntrinsicHeight(width: number): number {
+  protected computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
     return this.preferredTextHeight(width);
   }
-  private layoutWidth(constraints: BoxConstraints): number {
-    if (this.layoutValue?.forceLine === false) {
-      const intrinsic = this.geometry(Infinity)?.maxIntrinsicWidth ?? 0;
-      return constraints.constrainWidth(intrinsic + (this.visual.cursorWidth ?? 1));
-    }
-    invariant(constraints.hasBoundedWidth, 'unbounded-editor', 'EditableText needs bounded width');
-    return constraints.maxWidth;
-  }
-  private measure(constraints: BoxConstraints, width: number): Size {
-    return constraints.constrain({
-      width,
-      height:
-        this.layoutValue?.expands && constraints.hasBoundedHeight
-          ? constraints.maxHeight
-          : this.preferredTextHeight(width),
+  private layoutWidth(constraints: BoxConstraints): LayoutResult<number> {
+    const session = this.layoutSession;
+    invariant(session, 'missing-taffy-session', 'EditableText requires a Taffy layout session');
+    const force = this.layoutValue?.forceLine !== false;
+    return layoutMeasurements(session).editorWidth({
+      bounds: taffyBounds(constraints),
+      force_line: force,
+      cursor: this.visual.cursorWidth ?? 1,
+      intrinsic: force ? 0 : (this.geometry(Infinity)?.maxIntrinsicWidth ?? 0),
     });
   }
-  protected computeDryLayout(constraints: BoxConstraints): Size {
-    return this.measure(constraints, this.layoutWidth(constraints));
+  private measure(constraints: BoxConstraints, width: number): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const height =
+        this.layoutValue?.expands && constraints.hasBoundedHeight
+          ? constraints.maxHeight
+          : yield* readLayout(this.preferredTextHeight(width));
+      return layoutMeasurements(this.layoutSession!).measuredSize({
+        bounds: taffyBounds(constraints),
+        natural: { width, height },
+      });
+    });
   }
-  protected performLayout(constraints: BoxConstraints): Size {
-    invariant(
-      !this.layoutValue?.expands || constraints.hasBoundedHeight,
-      'unbounded-expanded-editor',
-      'Expanded editors require bounded height',
-    );
-    const previousParagraph = this.paragraph;
-    const width = this.layoutWidth(constraints);
-    this.ensureParagraph(width);
-    const size = this.measure(constraints, width);
-    const reveal =
-      this.caretRevealPending ||
-      previousParagraph !== this.paragraph ||
-      !this.hasSize ||
-      this.size.width !== size.width ||
-      this.size.height !== size.height;
-    const multiline = this.layoutValue?.maxLines !== 1,
-      extent = multiline ? size.height : size.width,
-      maximum = this.paragraph
-        ? Math.max(
-            0,
-            multiline
-              ? this.paragraph.height - size.height
-              : this.paragraph.maxIntrinsicWidth + (this.visual.cursorWidth ?? 1) - size.width,
-          )
-        : 0;
-    this.offset.applyViewportDimension(extent);
-    let accepted = false;
-    for (let attempt = 0; attempt < 10; attempt++)
-      if (this.offset.applyContentDimensions(0, maximum)) {
-        accepted = true;
-        break;
-      }
-    invariant(
-      accepted,
-      'editable-scroll-dimension-correction',
-      'Editable scroll dimensions did not settle',
-    );
-    this.caretRevealPending = reveal;
-    return size;
+  protected computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      return yield* readLayout(
+        this.measure(constraints, yield* readLayout(this.layoutWidth(constraints))),
+      );
+    });
+  }
+  protected performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      invariant(
+        !this.layoutValue?.expands || constraints.hasBoundedHeight,
+        'unbounded-expanded-editor',
+        'Expanded editors require bounded height',
+      );
+      const previousParagraph = this.paragraph;
+      const width = yield* readLayout(this.layoutWidth(constraints));
+      this.ensureParagraph(width);
+      const size = yield* readLayout(this.measure(constraints, width));
+      const reveal =
+        this.caretRevealPending ||
+        previousParagraph !== this.paragraph ||
+        !this.hasSize ||
+        this.size.width !== size.width ||
+        this.size.height !== size.height;
+      const plan = yield* readLayout(
+        layoutMeasurements(this.requiredLayoutSession).editorViewport({
+          size,
+          multiline: this.layoutValue?.maxLines !== 1,
+          paragraph_height: this.paragraph?.height ?? null,
+          intrinsic: this.paragraph?.maxIntrinsicWidth ?? 0,
+          cursor: this.visual.cursorWidth ?? 1,
+        }),
+      );
+      this.scrollGeometry.value = plan;
+      this.offset.applyViewportDimension(plan.extent);
+      let accepted = false;
+      for (let attempt = 0; attempt < 10; attempt++)
+        if (this.offset.applyContentDimensions(0, plan.maximum)) {
+          accepted = true;
+          break;
+        }
+      invariant(
+        accepted,
+        'editable-scroll-dimension-correction',
+        'Editable scroll dimensions did not settle',
+      );
+      this.caretRevealPending = reveal;
+      return size;
+    });
   }
   override attach(owner: PipelineOwner): void {
     super.attach(owner);
@@ -1240,6 +1340,7 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
       errors.push(error);
     }
     if (!this.attached) {
+      this.releasePublishedInput();
       this.paragraph = undefined;
       this.localEditingGeometry = undefined;
       this.visualNavigation = undefined;
@@ -1263,6 +1364,7 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
       super.dispose();
     } finally {
       if (this.debugDisposed) {
+        this.releasePublishedInput();
         this.startInViewport.dispose();
         this.endInViewport.dispose();
         this.localEditingGeometry = undefined;

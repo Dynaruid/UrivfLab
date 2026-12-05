@@ -2,6 +2,13 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter packages/flutter/lib/src/material/segmented_button.dart
 // at 71e4717a61786faab4c7aa39825989305ed29e8a.
+import {
+  afterLayout,
+  mapLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { ValueKey } from '@urivf/core/foundation/key';
 import type { DartSet } from '@urivf/core/foundation/dart-collections';
 import { Axis } from '@urivf/core/framework/painting/basic-types';
@@ -12,7 +19,7 @@ import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import { RoundedRectangleBorder } from '@urivf/core/framework/painting/rounded-rectangle-border';
 import { StadiumBorder } from '@urivf/core/framework/painting/stadium-border';
 import { valueEquals } from '@urivf/core/framework/painting/value-equality';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import type { RenderObject, TextBaseline } from '@urivf/core/framework/rendering/object';
 import { Directionality, MediaQuery } from '@urivf/core/framework/widgets/app-data';
@@ -535,63 +542,62 @@ class SegmentGroupRender extends RenderBox {
     super();
   }
 
-  private measure(constraints: BoxConstraints): { size: Size; segment: Size } {
-    const count = this.children.length;
-    const { horizontal, expanded } = this.options;
-    if (count === 0)
-      return {
-        size: new Size(constraints.minWidth, constraints.minHeight),
-        segment: new Size(0, 0),
-      };
-    const min = (horizontal ? constraints.minWidth : constraints.minHeight) / count;
-    const max = (horizontal ? constraints.maxWidth : constraints.maxHeight) / count;
-    let main = min;
-    if (expanded && Number.isFinite(max)) main = max;
-    else
-      for (const child of this.children) {
-        main = Math.max(
-          main,
-          horizontal ? child.getMaxIntrinsicWidth(Infinity) : child.getMaxIntrinsicHeight(Infinity),
+  private measure(constraints: BoxConstraints) {
+    return layoutSteps(this, function* () {
+      const session = this.requiredLayoutSession;
+      const bounds = taffyBounds(constraints);
+      const { horizontal, expanded, textDirection } = this.options;
+      const input = { bounds, count: this.children.length, horizontal, expanded };
+      let axis = yield* readLayout(session.segmentMain({ ...input, lengths: [] }));
+      if (axis.measure) {
+        const lengths = yield* readLayout(
+          mapLayout(this.children, (child) =>
+            horizontal
+              ? child.getMaxIntrinsicWidth(Infinity)
+              : child.getMaxIntrinsicHeight(Infinity),
+          ),
         );
+        axis = yield* readLayout(session.segmentMain({ ...input, lengths }));
       }
-    main = Math.min(main, max);
-    let cross = 0;
-    for (const child of this.children) {
-      cross = Math.max(
-        cross,
-        horizontal ? child.getMaxIntrinsicHeight(main) : child.getMaxIntrinsicWidth(main),
+      const cross = yield* readLayout(
+        mapLayout(this.children, (child) =>
+          horizontal
+            ? child.getMaxIntrinsicHeight(axis.main)
+            : child.getMaxIntrinsicWidth(axis.main),
+        ),
       );
-    }
-    const size = constraints.constrain(
-      horizontal ? new Size(main * count, cross) : new Size(cross, main * count),
-    );
-    return {
-      size: new Size(size.width, size.height),
-      segment: horizontal
-        ? new Size(size.width / count, size.height)
-        : new Size(size.width, size.height / count),
-    };
+      return session.segmentGroup({
+        bounds,
+        main: axis.main,
+        cross,
+        horizontal,
+        rtl: textDirection === 'rtl',
+      });
+    });
   }
 
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return this.measure(constraints).size;
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const { size } = yield* readLayout(this.measure(constraints));
+      return new Size(size.width, size.height);
+    });
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
     return this.measureIntrinsic(this.options.horizontal, height, (child, cross) =>
       child.getMinIntrinsicWidth(cross),
     );
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
     return this.measureIntrinsic(this.options.horizontal, height, (child, cross) =>
       child.getMaxIntrinsicWidth(cross),
     );
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
     return this.measureIntrinsic(!this.options.horizontal, width, (child, cross) =>
       child.getMinIntrinsicHeight(cross),
     );
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
     return this.measureIntrinsic(!this.options.horizontal, width, (child, cross) =>
       child.getMaxIntrinsicHeight(cross),
     );
@@ -600,57 +606,64 @@ class SegmentGroupRender extends RenderBox {
   private measureIntrinsic(
     alongGroup: boolean,
     cross: number,
-    query: (child: RenderBox<RenderObject>, cross: number) => number,
-  ): number {
-    const count = this.children.length;
-    if (!count) return 0;
-    const input = alongGroup ? cross : cross / count;
-    const largest = Math.max(...this.children.map((child) => query(child, input)));
-    return alongGroup ? largest * count : largest;
+    query: (child: RenderBox<RenderObject>, cross: number) => LayoutResult<number>,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const count = this.children.length;
+      if (!count) return 0;
+      const input = alongGroup
+        ? cross
+        : yield* readLayout(
+            this.requiredLayoutSession.scaleExtent({ value: cross, scale: count, divide: true }),
+          );
+      const measured = yield* readLayout(mapLayout(this.children, (child) => query(child, input)));
+      return this.requiredLayoutSession.segmentIntrinsic({ horizontal: alongGroup, measured });
+    });
   }
 
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const { segment } = this.measure(constraints);
-    const tight = BoxConstraints.tight(segment);
-    let result = Infinity;
-    this.children.forEach((child, index) => {
-      const value = child.getDryBaseline(tight, baseline);
-      if (value !== null)
-        result = Math.min(
-          result,
-          value + (this.options.horizontal ? 0 : this.visualIndex(index) * segment.height),
-        );
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const { segment, offsets } = yield* readLayout(this.measure(constraints));
+      const tight = BoxConstraints.tight(segment);
+      const slots = yield* readLayout(
+        mapLayout(this.children, (child, i) =>
+          afterLayout(child.getDryBaseline(tight, baseline), (value) => ({
+            baseline: value,
+            offset: offsets[i]!.y,
+          })),
+        ),
+      );
+      return this.requiredLayoutSession.positionedBaseline(slots);
     });
-    return Number.isFinite(result) ? result : null;
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const { size, segment } = this.measure(constraints);
-    const tight = BoxConstraints.tight(segment);
-    const { horizontal } = this.options;
-    this.children.forEach((child, i) => {
-      child.layout(tight, { parentUsesSize: true });
-      const index = this.visualIndex(i);
-      child.layoutOffset = horizontal
-        ? { x: index * segment.width, y: 0 }
-        : { x: 0, y: index * segment.height };
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const { size, segment, offsets } = yield* readLayout(this.measure(constraints));
+      const tight = BoxConstraints.tight(segment);
+      for (const [i, child] of this.children.entries()) {
+        yield* readLayout(child.layout(tight, { parentUsesSize: true }));
+        child.layoutOffset = offsets[i]!;
+      }
+      return new Size(size.width, size.height);
     });
-    return size;
   }
-
-  private visualIndex(index: number): number {
-    return this.options.textDirection === 'rtl' ? this.children.length - 1 - index : index;
-  }
-
-  protected override computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
-    let result = Infinity;
-    for (const child of this.children) {
-      const value = child.getDistanceToActualBaseline(baseline);
-      if (value !== null) result = Math.min(result, value + child.layoutOffset.y);
-    }
-    return Number.isFinite(result) ? result : null;
+  protected override computeDistanceToActualBaseline(
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const slots = yield* readLayout(
+        mapLayout(this.children, (child) =>
+          afterLayout(child.getDistanceToActualBaseline(baseline), (value) => ({
+            baseline: value,
+            offset: child.layoutOffset.y,
+          })),
+        ),
+      );
+      return this.requiredLayoutSession.positionedBaseline(slots);
+    });
   }
 
   override paint(context: PaintingContext): void {

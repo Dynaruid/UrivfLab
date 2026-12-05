@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/cupertino/date_picker.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
+import {
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { DateTime } from '@urivf/core/foundation/date-time';
 import { invariant } from '@urivf/core/foundation/errors';
 import { Curves } from '@urivf/core/framework/animation/curves';
@@ -861,25 +866,25 @@ class DatePickerLayoutDelegate extends MultiChildLayoutDelegate {
     super();
   }
 
-  override performLayout(size: Size): void {
-    const available = Math.min(size.width, this.maximumWidth);
-    const widths = this.widths.map((width) => width + 2 * columnPadding);
-    const needs = widths.reduce((sum, width) => sum + width, 0);
-    const last = widths.length - 1;
-    const edgeExtra = (available - needs) / 2;
-    const reduceAll = Math.min(widths[0]!, widths[last]!) + edgeExtra < 0;
-    let x = (size.width - available) / 2;
-    for (let slot = 0; slot < widths.length; slot++) {
-      const index = this.rtl ? last - slot : slot;
-      const base = widths[index]!;
-      const width = reduceAll
-        ? (base * available) / needs
-        : base + (index === 0 || index === last ? edgeExtra : 0);
-      const child = this.columns[index]!;
-      this.layoutChild(child, BoxConstraints.tight({ width, height: size.height }));
-      this.positionChild(child, { x, y: 0 });
-      x += width;
-    }
+  override performLayout(size: Size): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const slots = yield* readLayout(
+        this.layoutEngine.pickerColumns({
+          width: size.width,
+          maximum: this.maximumWidth,
+          padding: columnPadding,
+          rtl: this.rtl,
+          widths: [...this.widths],
+        }),
+      );
+      for (const { index, width, x } of slots) {
+        const child = this.columns[index]!;
+        yield* readLayout(
+          this.layoutChild(child, BoxConstraints.tight({ width, height: size.height })),
+        );
+        this.positionChild(child, { x, y: 0 });
+      }
+    });
   }
 
   override shouldRelayout(old: DatePickerLayoutDelegate): boolean {

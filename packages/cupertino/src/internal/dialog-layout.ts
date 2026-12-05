@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/cupertino/dialog.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
+import {
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { invariant } from '@urivf/core/foundation/errors';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import { Directionality } from '@urivf/core/framework/widgets/app-data';
 import {
@@ -49,69 +54,105 @@ class RenderDialogActionsLayout extends RenderBox {
     this.markNeedsLayout();
   }
 
-  private horizontal(width: number): boolean {
-    const slot = (width - dialogDividerThickness) / 2;
-    return (
-      this.children.length === 3 &&
-      slot >= 0 &&
-      this.children[0]!.getMaxIntrinsicWidth(Infinity) <= slot &&
-      this.children[2]!.getMaxIntrinsicWidth(Infinity) <= slot
-    );
+  private actionSlots(width: number) {
+    return layoutSteps(this, function* () {
+      const input = {
+        width,
+        divider: dialogDividerThickness,
+        count: this.children.length,
+        rtl: this.direction === 'rtl',
+        first: null as number | null,
+        last: null as number | null,
+      };
+      let row = yield* readLayout(this.requiredLayoutSession.dialogSlots(input));
+      while (row.request !== null) {
+        const index = row.request;
+        const value = yield* readLayout(this.children[index]!.getMaxIntrinsicWidth(Infinity));
+        if (index === 0) input.first = value;
+        else input.last = value;
+        row = yield* readLayout(this.requiredLayoutSession.dialogSlots(input));
+      }
+      return row;
+    });
   }
-
   private intrinsicHeight(
     width: number,
-    measure: (child: RenderBox, width: number) => number,
-  ): number {
-    const children = this.children as readonly RenderBox[];
-    if (this.horizontal(width)) {
-      const slot = (width - dialogDividerThickness) / 2;
-      return Math.max(measure(children[0]!, slot), measure(children[2]!, slot));
-    }
-    return children.reduce((height, child) => height + measure(child, width), 0);
-  }
-
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return this.intrinsicHeight(width, (child, w) => child.getMinIntrinsicHeight(w));
-  }
-
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return this.intrinsicHeight(width, (child, w) => child.getMaxIntrinsicHeight(w));
-  }
-
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return constraints.constrain({
-      width: constraints.maxWidth,
-      height: this.getMinIntrinsicHeight(constraints.maxWidth),
+    measure: (child: RenderBox, width: number) => LayoutResult<number>,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const children = this.children as readonly RenderBox[];
+      const row = yield* readLayout(this.actionSlots(width)),
+        heights: number[] = [];
+      if (row.horizontal) {
+        heights.push(
+          yield* readLayout(measure(children[0]!, row.slot)),
+          yield* readLayout(measure(children[2]!, row.slot)),
+        );
+      } else {
+        for (const child of children) heights.push(yield* readLayout(measure(child, width)));
+      }
+      return (yield* readLayout(
+        this.requiredLayoutSession.dialogOffsets({ heights, horizontal: row.horizontal }),
+      )).height;
     });
   }
 
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const width = constraints.maxWidth;
-    invariant(Number.isFinite(width), 'dialog-actions-width', 'Dialog actions need bounded width');
-    const children = this.children as readonly RenderBox[];
-    if (this.horizontal(width)) {
-      const slot = (width - dialogDividerThickness) / 2;
-      const size = this.getDryLayout(constraints);
-      for (const [index, child] of children.entries()) {
-        const childWidth = index === 1 ? dialogDividerThickness : slot;
-        child.layout(BoxConstraints.tightFor(childWidth, size.height), { parentUsesSize: true });
-        const start = index === 0 ? 0 : index === 1 ? slot : slot + dialogDividerThickness;
-        child.layoutOffset = {
-          x: this.direction === 'ltr' ? start : width - start - childWidth,
-          y: 0,
-        };
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return this.intrinsicHeight(width, (child, w) => child.getMinIntrinsicHeight(w));
+  }
+
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return this.intrinsicHeight(width, (child, w) => child.getMaxIntrinsicHeight(w));
+  }
+
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      return constraints.constrain({
+        width: constraints.maxWidth,
+        height: yield* readLayout(this.getMinIntrinsicHeight(constraints.maxWidth)),
+      });
+    });
+  }
+
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const width = constraints.maxWidth;
+      invariant(
+        Number.isFinite(width),
+        'dialog-actions-width',
+        'Dialog actions need bounded width',
+      );
+      const children = this.children as readonly RenderBox[];
+      const row = yield* readLayout(this.actionSlots(width));
+      if (row.horizontal) {
+        const size = yield* readLayout(this.getDryLayout(constraints));
+        for (const [index, child] of children.entries()) {
+          const childWidth = row.widths[index]!;
+          yield* readLayout(
+            child.layout(BoxConstraints.tightFor(childWidth, size.height), {
+              parentUsesSize: true,
+            }),
+          );
+          child.layoutOffset = { x: row.offsets[index]!, y: 0 };
+        }
+        return size;
       }
-      return size;
-    }
-    const rowConstraints = new BoxConstraints(width, width);
-    let y = 0;
-    for (const child of children) {
-      child.layout(rowConstraints, { parentUsesSize: true });
-      child.layoutOffset = { x: 0, y };
-      y += child.size.height;
-    }
-    return constraints.constrain({ width, height: y });
+      const rowConstraints = new BoxConstraints(width, width);
+      const heights: number[] = [];
+      for (const child of children) {
+        yield* readLayout(child.layout(rowConstraints, { parentUsesSize: true }));
+        heights.push(child.size.height);
+      }
+      const positions = yield* readLayout(
+        this.requiredLayoutSession.dialogOffsets({ heights, horizontal: false }),
+      );
+      for (const [index, child] of children.entries())
+        child.layoutOffset = { x: 0, y: positions.offsets[index]! };
+      return this.requiredLayoutSession.measuredSize({
+        bounds: taffyBounds(constraints),
+        natural: { width, height: positions.height },
+      });
+    });
   }
 }
 
@@ -148,47 +189,71 @@ class RenderPriorityDialogColumn extends RenderBox {
     this.markNeedsLayout();
   }
 
-  private heights(width: number, limit: number): { readonly top: number; readonly bottom: number } {
-    const [top, bottom] = this.children as readonly [RenderBox, RenderBox];
-    const topIntrinsic = top.getMinIntrinsicHeight(width);
-    const bottomIntrinsic = bottom.getMinIntrinsicHeight(width);
-    if (topIntrinsic + bottomIntrinsic <= limit)
-      return { top: topIntrinsic, bottom: bottomIntrinsic };
-    const reserve = Math.min(this.bottomMinHeight, bottomIntrinsic);
-    const topHeight = Math.min(topIntrinsic, Math.max(0, limit - reserve));
-    return { top: topHeight, bottom: Math.min(bottomIntrinsic, limit - topHeight) };
+  private heights(
+    width: number,
+    limit: number,
+  ): LayoutResult<{ readonly top: number; readonly bottom: number }> {
+    return layoutSteps(this, function* () {
+      const [top, bottom] = this.children as readonly [RenderBox, RenderBox];
+      const topIntrinsic = yield* readLayout(top.getMinIntrinsicHeight(width));
+      const bottomIntrinsic = yield* readLayout(bottom.getMinIntrinsicHeight(width));
+      return this.requiredLayoutSession.dialogSections({
+        top: topIntrinsic,
+        bottom: bottomIntrinsic,
+        limit,
+        reserve: this.bottomMinHeight,
+      });
+    });
   }
 
-  protected override computeMinIntrinsicHeight(width: number): number {
-    const [top, bottom] = this.children as readonly [RenderBox, RenderBox];
-    return top.getMinIntrinsicHeight(width) + bottom.getMinIntrinsicHeight(width);
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const [top, bottom] = this.children as readonly [RenderBox, RenderBox];
+      return (
+        (yield* readLayout(top.getMinIntrinsicHeight(width))) +
+        (yield* readLayout(bottom.getMinIntrinsicHeight(width)))
+      );
+    });
   }
 
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    const [top, bottom] = this.children as readonly [RenderBox, RenderBox];
-    return top.getMaxIntrinsicHeight(width) + bottom.getMaxIntrinsicHeight(width);
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const [top, bottom] = this.children as readonly [RenderBox, RenderBox];
+      return (
+        (yield* readLayout(top.getMaxIntrinsicHeight(width))) +
+        (yield* readLayout(bottom.getMaxIntrinsicHeight(width)))
+      );
+    });
   }
 
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    const width = constraints.maxWidth;
-    const height = this.heights(width, constraints.maxHeight);
-    return constraints.constrain({ width, height: height.top + height.bottom });
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const width = constraints.maxWidth;
+      const height = yield* readLayout(this.heights(width, constraints.maxHeight));
+      return constraints.constrain({ width, height: height.top + height.bottom });
+    });
   }
 
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const width = constraints.maxWidth;
-    invariant(
-      Number.isFinite(width),
-      'dialog-column-width',
-      'Dialog sections require finite width',
-    );
-    const [top, bottom] = this.children as readonly [RenderBox, RenderBox];
-    const height = this.heights(width, constraints.maxHeight);
-    top.layout(BoxConstraints.tightFor(width, height.top), { parentUsesSize: true });
-    bottom.layout(BoxConstraints.tightFor(width, height.bottom), { parentUsesSize: true });
-    top.layoutOffset = { x: 0, y: 0 };
-    bottom.layoutOffset = { x: 0, y: height.top };
-    return constraints.constrain({ width, height: height.top + height.bottom });
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const width = constraints.maxWidth;
+      invariant(
+        Number.isFinite(width),
+        'dialog-column-width',
+        'Dialog sections require finite width',
+      );
+      const [top, bottom] = this.children as readonly [RenderBox, RenderBox];
+      const height = yield* readLayout(this.heights(width, constraints.maxHeight));
+      yield* readLayout(
+        top.layout(BoxConstraints.tightFor(width, height.top), { parentUsesSize: true }),
+      );
+      yield* readLayout(
+        bottom.layout(BoxConstraints.tightFor(width, height.bottom), { parentUsesSize: true }),
+      );
+      top.layoutOffset = { x: 0, y: 0 };
+      bottom.layoutOffset = { x: 0, y: height.top };
+      return constraints.constrain({ width, height: height.top + height.bottom });
+    });
   }
 }
 

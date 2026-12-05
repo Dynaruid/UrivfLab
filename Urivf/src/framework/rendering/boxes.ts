@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import {
+  managedBoxLayout,
+  registerTaffyBox,
+  singleBoxLayout,
+  singlePlacement,
+  taffyBounds,
+} from './taffy-tree.ts';
+import { measureFlex } from './taffy-flex.ts';
+import { layoutMeasurements } from '../../hosting/taffy.ts';
+import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
+import { PublishedLayoutValue } from './layout-context.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { assertOutsideRenderPaint } from './phase.ts';
 import type { Size, Insets, TransformMatrix, Offset } from '../../ui/geometry.ts';
@@ -45,8 +56,11 @@ import { BoxDecoration } from '../painting/box-decoration.ts';
 import { BorderRadius } from '../painting/border-radius.ts';
 import { ImageConfiguration } from '../painting/image-configuration.ts';
 import { valueEquals } from '../painting/value-equality.ts';
-import { flexLayoutProtocol } from '../../hosting/flex-layout.ts';
+import type { StackSlot, FlexPolicy, ChildMeasurement } from '../../hosting/taffy.generated.ts';
 export class RenderProxyBox extends RenderBox {
+  static {
+    registerTaffyBox(this.prototype, () => ({}));
+  }
   protected override get childCountLimit(): number {
     return 1;
   }
@@ -61,36 +75,38 @@ export class RenderProxyBox extends RenderBox {
     this.assertCanMutateLayoutProperty();
     this.setChildren(value ? [value] : []);
   }
-  protected computeMinIntrinsicWidth(height: number): number {
-    return this.child?.getMinIntrinsicWidth(height) ?? 0;
+  protected computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    return afterLayout(this.child?.getMinIntrinsicWidth(height), (value) => value ?? 0);
   }
-  protected computeMaxIntrinsicWidth(height: number): number {
-    return this.child?.getMaxIntrinsicWidth(height) ?? 0;
+  protected computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return afterLayout(this.child?.getMaxIntrinsicWidth(height), (value) => value ?? 0);
   }
-  protected computeMinIntrinsicHeight(width: number): number {
-    return this.child?.getMinIntrinsicHeight(width) ?? 0;
+  protected computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return afterLayout(this.child?.getMinIntrinsicHeight(width), (value) => value ?? 0);
   }
-  protected computeMaxIntrinsicHeight(width: number): number {
-    return this.child?.getMaxIntrinsicHeight(width) ?? 0;
+  protected computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return afterLayout(this.child?.getMaxIntrinsicHeight(width), (value) => value ?? 0);
   }
-  protected computeDryLayout(constraints: BoxConstraints): Size {
-    return this.child?.getDryLayout(constraints) ?? constraints.smallest;
+  protected computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return singleBoxLayout(this, this.child, constraints, true, this.layoutSession, {});
   }
-  protected computeDryBaseline(constraints: BoxConstraints, baseline: TextBaseline): number | null {
-    return this.child?.getDryBaseline(constraints, baseline) ?? null;
+  protected computeDryBaseline(
+    constraints: BoxConstraints,
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return afterLayout(this.child?.getDryBaseline(constraints, baseline), (value) => value ?? null);
   }
-  protected computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
-    return this.child?.getDistanceToActualBaseline(baseline) ?? null;
+  protected computeDistanceToActualBaseline(baseline: TextBaseline): LayoutResult<number | null> {
+    return afterLayout(this.child?.getDistanceToActualBaseline(baseline), (value) => value ?? null);
   }
-  protected performLayout(constraints: BoxConstraints): Size {
-    const child = this.child;
-    if (!child) return constraints.smallest;
-    child.layout(constraints, { parentUsesSize: true });
-    child.layoutOffset = { x: 0, y: 0 };
-    return child.size;
+  protected performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return singleBoxLayout(this, this.child, constraints, false, this.layoutSession, {});
   }
 }
 export class RenderConstrainedBox extends RenderProxyBox {
+  static {
+    registerTaffyBox(this.prototype, (node) => ({ constrained: taffyBounds(node.extra) }));
+  }
   private extra: BoxConstraints;
   constructor(additional: BoxConstraints = new BoxConstraints(), child?: RenderBox<RenderObject>) {
     super(child);
@@ -114,40 +130,62 @@ export class RenderConstrainedBox extends RenderProxyBox {
     this.assertCanMutateLayoutProperty();
     this.additionalConstraints = value;
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    if (this.extra.hasBoundedWidth && this.extra.hasTightWidth) return this.extra.minWidth;
-    const width = super.computeMinIntrinsicWidth(height);
-    return this.extra.hasInfiniteWidth ? width : this.extra.constrainWidth(width);
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    const parentComputeMinIntrinsicWidth = super.computeMinIntrinsicWidth.bind(this);
+    return layoutSteps(this, function* () {
+      if (this.extra.hasBoundedWidth && this.extra.hasTightWidth) return this.extra.minWidth;
+      const width = yield* readLayout(parentComputeMinIntrinsicWidth(height));
+      return this.extra.hasInfiniteWidth ? width : this.extra.constrainWidth(width);
+    });
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    if (this.extra.hasBoundedWidth && this.extra.hasTightWidth) return this.extra.minWidth;
-    const width = super.computeMaxIntrinsicWidth(height);
-    return this.extra.hasInfiniteWidth ? width : this.extra.constrainWidth(width);
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    const parentComputeMaxIntrinsicWidth = super.computeMaxIntrinsicWidth.bind(this);
+    return layoutSteps(this, function* () {
+      if (this.extra.hasBoundedWidth && this.extra.hasTightWidth) return this.extra.minWidth;
+      const width = yield* readLayout(parentComputeMaxIntrinsicWidth(height));
+      return this.extra.hasInfiniteWidth ? width : this.extra.constrainWidth(width);
+    });
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    if (this.extra.hasBoundedHeight && this.extra.hasTightHeight) return this.extra.minHeight;
-    const height = super.computeMinIntrinsicHeight(width);
-    return this.extra.hasInfiniteHeight ? height : this.extra.constrainHeight(height);
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    const parentComputeMinIntrinsicHeight = super.computeMinIntrinsicHeight.bind(this);
+    return layoutSteps(this, function* () {
+      if (this.extra.hasBoundedHeight && this.extra.hasTightHeight) return this.extra.minHeight;
+      const height = yield* readLayout(parentComputeMinIntrinsicHeight(width));
+      return this.extra.hasInfiniteHeight ? height : this.extra.constrainHeight(height);
+    });
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    if (this.extra.hasBoundedHeight && this.extra.hasTightHeight) return this.extra.minHeight;
-    const height = super.computeMaxIntrinsicHeight(width);
-    return this.extra.hasInfiniteHeight ? height : this.extra.constrainHeight(height);
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    const parentComputeMaxIntrinsicHeight = super.computeMaxIntrinsicHeight.bind(this);
+    return layoutSteps(this, function* () {
+      if (this.extra.hasBoundedHeight && this.extra.hasTightHeight) return this.extra.minHeight;
+      const height = yield* readLayout(parentComputeMaxIntrinsicHeight(width));
+      return this.extra.hasInfiniteHeight ? height : this.extra.constrainHeight(height);
+    });
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return super.computeDryLayout(this.extra.enforce(constraints));
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return singleBoxLayout(this, this.child, constraints, true, this.layoutSession, {
+      constrained: taffyBounds(this.extra),
+    });
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
+  ): LayoutResult<number | null> {
     return super.computeDryBaseline(this.extra.enforce(constraints), baseline);
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    return super.performLayout(this.extra.enforce(constraints));
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return singleBoxLayout(this, this.child, constraints, false, this.layoutSession, {
+      constrained: taffyBounds(this.extra),
+    });
   }
 }
 export class RenderPadding extends RenderShiftedBox {
+  static {
+    registerTaffyBox(this.prototype, (node) => {
+      const { left, top, right, bottom } = node._resolvedPadding;
+      return { padding: { left, top, right, bottom } };
+    });
+  }
   private _padding: EdgeInsetsGeometry;
   private _textDirection: 'ltr' | 'rtl' | null;
   private _resolvedPaddingCache: EdgeInsets | undefined;
@@ -213,67 +251,74 @@ export class RenderPadding extends RenderShiftedBox {
     this._textDirection = value;
     this._markNeedResolution();
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    const padding = this._resolvedPadding,
-      child = this.child;
-    return child
-      ? child.getMinIntrinsicWidth(Math.max(0, height - padding.vertical)) + padding.horizontal
-      : padding.horizontal;
-  }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    const padding = this._resolvedPadding,
-      child = this.child;
-    return child
-      ? child.getMaxIntrinsicWidth(Math.max(0, height - padding.vertical)) + padding.horizontal
-      : padding.horizontal;
-  }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    const padding = this._resolvedPadding,
-      child = this.child;
-    return child
-      ? child.getMinIntrinsicHeight(Math.max(0, width - padding.horizontal)) + padding.vertical
-      : padding.vertical;
-  }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    const padding = this._resolvedPadding,
-      child = this.child;
-    return child
-      ? child.getMaxIntrinsicHeight(Math.max(0, width - padding.horizontal)) + padding.vertical
-      : padding.vertical;
-  }
-  private layoutSize(constraints: BoxConstraints, dry: boolean): Size {
-    const padding = this._resolvedPadding,
-      child = this.child;
-    if (!child)
-      return constraints.constrain({ width: padding.horizontal, height: padding.vertical });
-    const inner = constraints.deflate(padding);
-    let measured: Size;
-    if (dry) measured = child.getDryLayout(inner);
-    else {
-      child.layout(inner, { parentUsesSize: true });
-      child.layoutOffset = new OffsetValue(padding.left, padding.top);
-      measured = child.size;
-    }
-    return constraints.constrain({
-      width: padding.horizontal + measured.width,
-      height: padding.vertical + measured.height,
+  private paddingIntrinsic(
+    horizontal: boolean,
+    cross: number,
+    query: (child: RenderBox<RenderObject>, extent: number) => LayoutResult<number>,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const padding = this._resolvedPadding;
+      const addition = horizontal ? padding.horizontal : padding.vertical;
+      if (!this.child) return addition;
+      const session = this.requiredLayoutSession;
+      const inner = yield* readLayout(
+        session.paddedExtent({
+          extent: cross,
+          padding: horizontal ? padding.vertical : padding.horizontal,
+          deflate: true,
+        }),
+      );
+      const extent = yield* readLayout(query(this.child, inner));
+      return session.paddedExtent({ extent, padding: addition, deflate: false });
     });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
+  protected override computeMinIntrinsicWidth(h: number) {
+    return this.paddingIntrinsic(true, h, (c, v) => c.getMinIntrinsicWidth(v));
+  }
+  protected override computeMaxIntrinsicWidth(h: number) {
+    return this.paddingIntrinsic(true, h, (c, v) => c.getMaxIntrinsicWidth(v));
+  }
+  protected override computeMinIntrinsicHeight(w: number) {
+    return this.paddingIntrinsic(false, w, (c, v) => c.getMinIntrinsicHeight(v));
+  }
+  protected override computeMaxIntrinsicHeight(w: number) {
+    return this.paddingIntrinsic(false, w, (c, v) => c.getMaxIntrinsicHeight(v));
+  }
+  private layoutSize(constraints: BoxConstraints, dry: boolean): LayoutResult<Size> {
+    return singleBoxLayout(this, this.child, constraints, dry, this.layoutSession, {
+      padding: this._resolvedPadding,
+    });
+  }
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return this.layoutSize(constraints, false);
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return this.layoutSize(constraints, true);
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const child = this.child;
-    if (!child) return null;
-    const padding = this._resolvedPadding,
-      value = child.getDryBaseline(constraints.deflate(padding), baseline);
-    return value === null ? null : value + padding.top;
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      if (!child) return null;
+      const plan = yield* readLayout(
+        singlePlacement(this.requiredLayoutSession, {
+          bounds: taffyBounds(constraints),
+          padding: this._resolvedPadding,
+          constrained: null,
+          child: null,
+        }),
+      );
+      const b = plan.inner;
+      const inner = new BoxConstraints(b.min_width, b.max_width, b.min_height, b.max_height);
+      const value = yield* readLayout(child.getDryBaseline(inner, baseline));
+      return value === null
+        ? null
+        : this.requiredLayoutSession.positionedBaseline([
+            { baseline: value, offset: plan.offset.y },
+          ]);
+    });
   }
 }
 export interface RenderPositionedBoxOptions extends RenderAligningShiftedBoxOptions {
@@ -282,6 +327,34 @@ export interface RenderPositionedBoxOptions extends RenderAligningShiftedBoxOpti
   readonly shrink?: boolean;
 }
 export class RenderPositionedBox extends RenderAligningShiftedBox {
+  static {
+    registerTaffyBox(
+      this.prototype,
+      (node) => {
+        const alignment = !node.child ? Alignment.center : node.resolvedAlignment;
+        return {
+          align: {
+            width_factor: node.widthFactor ?? null,
+            height_factor: node.heightFactor ?? null,
+            shrink: node.shrink,
+            x: alignment.x,
+            y: alignment.y,
+          },
+        };
+      },
+      undefined,
+      (node) => {
+        const a = node.alignment;
+        const proto = Object.getPrototypeOf(a);
+        return (
+          (proto === Alignment.prototype ||
+            (proto === AlignmentDirectional.prototype && node.textDirection !== null)) &&
+          !Object.hasOwn(a, 'resolve') &&
+          !Object.hasOwn(a, 'alongOffset')
+        );
+      },
+    );
+  }
   private shrinkToChild: boolean;
   private factorX: number | undefined;
   private factorY: number | undefined;
@@ -359,66 +432,98 @@ export class RenderPositionedBox extends RenderAligningShiftedBox {
       this.markNeedsLayout();
     }
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return super.computeMinIntrinsicWidth(height) * (this.factorX ?? 1);
-  }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return super.computeMaxIntrinsicWidth(height) * (this.factorX ?? 1);
-  }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return super.computeMinIntrinsicHeight(width) * (this.factorY ?? 1);
-  }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return super.computeMaxIntrinsicHeight(width) * (this.factorY ?? 1);
-  }
-  private layoutSize(constraints: BoxConstraints, dry: boolean): Size {
-    const child = this.child,
-      inner = constraints.loosen();
-    let measured: Size = { width: 0, height: 0 };
-    if (child) {
-      if (dry) measured = child.getDryLayout(inner);
-      else {
-        child.layout(inner, { parentUsesSize: true });
-        measured = child.size;
-      }
-    }
-    const x = this.factorX ?? (this.shrinkToChild ? 1 : undefined),
-      y = this.factorY ?? (this.shrinkToChild ? 1 : undefined),
-      size = constraints.constrain({
-        width:
-          x !== undefined || !constraints.hasBoundedWidth ? measured.width * (x ?? 1) : Infinity,
-        height:
-          y !== undefined || !constraints.hasBoundedHeight ? measured.height * (y ?? 1) : Infinity,
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    const parentComputeMinIntrinsicWidth = super.computeMinIntrinsicWidth.bind(this);
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.scaleExtent({
+        value: yield* readLayout(parentComputeMinIntrinsicWidth(height)),
+        scale: this.factorX ?? 1,
+        divide: false,
       });
-    if (child && !dry) {
-      this.size = size;
-      this.alignChild();
-    }
-    return size;
+    });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    const parentComputeMaxIntrinsicWidth = super.computeMaxIntrinsicWidth.bind(this);
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.scaleExtent({
+        value: yield* readLayout(parentComputeMaxIntrinsicWidth(height)),
+        scale: this.factorX ?? 1,
+        divide: false,
+      });
+    });
+  }
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    const parentComputeMinIntrinsicHeight = super.computeMinIntrinsicHeight.bind(this);
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.scaleExtent({
+        value: yield* readLayout(parentComputeMinIntrinsicHeight(width)),
+        scale: this.factorY ?? 1,
+        divide: false,
+      });
+    });
+  }
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    const parentComputeMaxIntrinsicHeight = super.computeMaxIntrinsicHeight.bind(this);
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.scaleExtent({
+        value: yield* readLayout(parentComputeMaxIntrinsicHeight(width)),
+        scale: this.factorY ?? 1,
+        divide: false,
+      });
+    });
+  }
+  private layoutSize(constraints: BoxConstraints, dry: boolean): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const managed = managedBoxLayout(this, constraints, dry, this.requiredLayoutSession);
+      if (managed !== undefined) return managed;
+      const child = this.child,
+        inner = constraints.loosen();
+      let measured: Size = { width: 0, height: 0 };
+      if (child) {
+        if (dry) measured = yield* readLayout(child.getDryLayout(inner));
+        else {
+          yield* readLayout(child.layout(inner, { parentUsesSize: true }));
+          measured = child.size;
+        }
+      }
+      const size = yield* readLayout(
+        this.requiredLayoutSession.alignSize({
+          bounds: taffyBounds(constraints),
+          child: measured,
+          width_factor: this.factorX ?? (this.shrinkToChild ? 1 : null),
+          height_factor: this.factorY ?? (this.shrinkToChild ? 1 : null),
+        }),
+      );
+      if (child && !dry) {
+        this.size = size;
+        yield* readLayout(this.alignChild());
+      }
+      return size;
+    });
+  }
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return this.layoutSize(constraints, false);
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return this.layoutSize(constraints, true);
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const child = this.child;
-    if (!child) return null;
-    const inner = constraints.loosen(),
-      value = child.getDryBaseline(inner, baseline);
-    if (value === null) return null;
-    const size = this.getDryLayout(constraints),
-      childSize = child.getDryLayout(inner);
-    return (
-      value +
-      this.resolvedAlignment.alongOffset(
-        new OffsetValue(size.width - childSize.width, size.height - childSize.height),
-      ).dy
-    );
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      if (!child) return null;
+      const inner = constraints.loosen(),
+        value = yield* readLayout(child.getDryBaseline(inner, baseline));
+      if (value === null) return null;
+      const size = yield* readLayout(this.getDryLayout(constraints)),
+        childSize = yield* readLayout(child.getDryLayout(inner));
+      const offset = yield* readLayout(this.alignedOffset(size, childSize));
+      return this.requiredLayoutSession.positionedBaseline([
+        { baseline: value, offset: offset.dy },
+      ]);
+    });
   }
 }
 /** W5 constructor compatibility; new widgets use RenderPositionedBox. */
@@ -458,12 +563,17 @@ function baselineType(value: TextBaseline): void {
     'Unknown baseline',
   );
 }
-type ChildLayouter = (child: RenderBox<RenderObject>, constraints: BoxConstraints) => Size;
+type ChildLayouter = (
+  child: RenderBox<RenderObject>,
+  constraints: BoxConstraints,
+) => LayoutResult<Size>;
 const dryChild: ChildLayouter = (child, constraints) => child.getDryLayout(constraints);
 const wetChild: ChildLayouter = (child, constraints) => {
-  child.layout(constraints, { parentUsesSize: true });
-  child.layoutOffset = { x: 0, y: 0 };
-  return child.size;
+  return layoutSteps(undefined, function* () {
+    yield* readLayout(child.layout(constraints, { parentUsesSize: true }));
+    child.layoutOffset = { x: 0, y: 0 };
+    return child.size;
+  });
 };
 
 /** Limits only axes that arrive with an unbounded maximum. */
@@ -510,23 +620,28 @@ export class RenderLimitedBox extends RenderProxyBox {
     this._maxHeight = value;
     this.markNeedsLayout();
   }
-  private _limitConstraints(c: BoxConstraints): BoxConstraints {
-    return new BoxConstraints(
-      c.minWidth,
-      c.hasBoundedWidth ? c.maxWidth : c.constrainWidth(this.maxWidth),
-      c.minHeight,
-      c.hasBoundedHeight ? c.maxHeight : c.constrainHeight(this.maxHeight),
-    );
+  private _computeSize(c: BoxConstraints, layoutChild: ChildLayouter): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const b = yield* readLayout(
+        this.requiredLayoutSession.limitBounds({
+          bounds: taffyBounds(c),
+          maximum: { width: this.maxWidth, height: this.maxHeight },
+        }),
+      );
+      const inner = new BoxConstraints(b.min_width, b.max_width, b.min_height, b.max_height);
+      const natural = this.child
+        ? yield* readLayout(layoutChild(this.child, inner))
+        : inner.smallest;
+      return layoutMeasurements(this.requiredLayoutSession).measuredSize({
+        bounds: taffyBounds(c),
+        natural,
+      });
+    });
   }
-  private _computeSize(c: BoxConstraints, layoutChild: ChildLayouter): Size {
-    return this.child
-      ? c.constrain(layoutChild(this.child, this._limitConstraints(c)))
-      : this._limitConstraints(c).constrain({ width: 0, height: 0 });
-  }
-  protected override computeDryLayout(c: BoxConstraints): Size {
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
     return this._computeSize(c, dryChild);
   }
-  protected override performLayout(c: BoxConstraints): Size {
+  protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
     return this._computeSize(c, wetChild);
   }
 }
@@ -555,72 +670,74 @@ export class RenderAspectRatio extends RenderProxyBox {
     this._aspectRatio = value;
     this.markNeedsLayout();
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return Number.isFinite(height)
-      ? height * this._aspectRatio
-      : (this.child?.getMinIntrinsicWidth(height) ?? 0);
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return Number.isFinite(height)
+        ? this.requiredLayoutSession.scaleExtent({
+            value: height,
+            scale: this._aspectRatio,
+            divide: false,
+          })
+        : ((yield* readLayout(this.child?.getMinIntrinsicWidth(height))) ?? 0);
+    });
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return Number.isFinite(height)
-      ? height * this._aspectRatio
-      : (this.child?.getMaxIntrinsicWidth(height) ?? 0);
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return Number.isFinite(height)
+        ? this.requiredLayoutSession.scaleExtent({
+            value: height,
+            scale: this._aspectRatio,
+            divide: false,
+          })
+        : ((yield* readLayout(this.child?.getMaxIntrinsicWidth(height))) ?? 0);
+    });
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return Number.isFinite(width)
-      ? width / this._aspectRatio
-      : (this.child?.getMinIntrinsicHeight(width) ?? 0);
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return Number.isFinite(width)
+        ? this.requiredLayoutSession.scaleExtent({
+            value: width,
+            scale: this._aspectRatio,
+            divide: true,
+          })
+        : ((yield* readLayout(this.child?.getMinIntrinsicHeight(width))) ?? 0);
+    });
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return Number.isFinite(width)
-      ? width / this._aspectRatio
-      : (this.child?.getMaxIntrinsicHeight(width) ?? 0);
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return Number.isFinite(width)
+        ? this.requiredLayoutSession.scaleExtent({
+            value: width,
+            scale: this._aspectRatio,
+            divide: true,
+          })
+        : ((yield* readLayout(this.child?.getMaxIntrinsicHeight(width))) ?? 0);
+    });
   }
-  private _applyAspectRatio(c: BoxConstraints): Size {
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
     c.debugAssertIsValid();
-    invariant(
-      c.hasBoundedWidth || c.hasBoundedHeight,
-      'unbounded-aspect-ratio',
-      'AspectRatio requires a bounded axis',
+    return this.requiredLayoutSession.aspectSize({
+      bounds: taffyBounds(c),
+      ratio: this._aspectRatio,
+    });
+  }
+  protected override computeDryBaseline(
+    c: BoxConstraints,
+    b: TextBaseline,
+  ): LayoutResult<number | null> {
+    return afterLayout(this.getDryLayout(c), (size) =>
+      super.computeDryBaseline(BoxConstraints.tight(size), b),
     );
-    if (c.isTight) return c.smallest;
-    let width = c.maxWidth,
-      height: number;
-    if (Number.isFinite(width)) height = width / this._aspectRatio;
-    else {
-      height = c.maxHeight;
-      width = height * this._aspectRatio;
-    }
-    if (width > c.maxWidth) {
-      width = c.maxWidth;
-      height = width / this._aspectRatio;
-    }
-    if (height > c.maxHeight) {
-      height = c.maxHeight;
-      width = height * this._aspectRatio;
-    }
-    if (width < c.minWidth) {
-      width = c.minWidth;
-      height = width / this._aspectRatio;
-    }
-    if (height < c.minHeight) {
-      height = c.minHeight;
-      width = height * this._aspectRatio;
-    }
-    return c.constrain({ width, height });
   }
-  protected override computeDryLayout(c: BoxConstraints): Size {
-    return this._applyAspectRatio(c);
-  }
-  protected override computeDryBaseline(c: BoxConstraints, b: TextBaseline): number | null {
-    return super.computeDryBaseline(BoxConstraints.tight(this.getDryLayout(c)), b);
-  }
-  protected override performLayout(c: BoxConstraints): Size {
-    const size = this.getDryLayout(c);
-    if (this.child) {
-      this.child.layout(BoxConstraints.tight(size));
-      this.child.layoutOffset = { x: 0, y: 0 };
-    }
-    return size;
+  protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(this.getDryLayout(c));
+      if (this.child) {
+        yield* readLayout(this.child.layout(BoxConstraints.tight(size)));
+        this.child.layoutOffset = { x: 0, y: 0 };
+      }
+      return size;
+    });
   }
 }
 
@@ -677,79 +794,104 @@ export class RenderIntrinsicWidth extends RenderProxyBox {
     this._stepHeight = value;
     this.markNeedsLayout();
   }
-  private static _applyStep(input: number, value: number | null): number {
-    invariant(
-      Number.isFinite(input),
-      'nonfinite-intrinsic-step',
-      'Intrinsic step input must be finite',
-    );
-    if (value === null) return input;
-    const quotient = input / value;
-    invariant(
-      Number.isFinite(quotient),
-      'nonfinite-intrinsic-step',
-      'Intrinsic step quotient must be finite',
-    );
-    const rounded = Math.min(Math.ceil(quotient), 2 ** 63);
-    return (rounded === 0 ? 0 : rounded) * value;
-  }
-  protected override computeMinIntrinsicWidth(height: number): number {
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
     return this.getMaxIntrinsicWidth(height);
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return this.child
-      ? RenderIntrinsicWidth._applyStep(this.child.getMaxIntrinsicWidth(height), this._stepWidth)
-      : 0;
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(
+            this.requiredLayoutSession.intrinsicStep({
+              input: yield* readLayout(this.child.getMaxIntrinsicWidth(height)),
+              step: this._stepWidth,
+            }),
+          )
+        : 0;
+    });
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    if (!this.child) return 0;
-    if (!Number.isFinite(width)) width = this.getMaxIntrinsicWidth(Infinity);
-    invariant(
-      Number.isFinite(width),
-      'nonfinite-intrinsic-width',
-      'Intrinsic width must be finite',
-    );
-    return RenderIntrinsicWidth._applyStep(
-      this.child.getMinIntrinsicHeight(width),
-      this._stepHeight,
-    );
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      if (!this.child) return 0;
+      if (!Number.isFinite(width)) width = yield* readLayout(this.getMaxIntrinsicWidth(Infinity));
+      invariant(
+        Number.isFinite(width),
+        'nonfinite-intrinsic-width',
+        'Intrinsic width must be finite',
+      );
+      return yield* readLayout(
+        this.requiredLayoutSession.intrinsicStep({
+          input: yield* readLayout(this.child.getMinIntrinsicHeight(width)),
+          step: this._stepHeight,
+        }),
+      );
+    });
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    if (!this.child) return 0;
-    if (!Number.isFinite(width)) width = this.getMaxIntrinsicWidth(Infinity);
-    invariant(
-      Number.isFinite(width),
-      'nonfinite-intrinsic-width',
-      'Intrinsic width must be finite',
-    );
-    return RenderIntrinsicWidth._applyStep(
-      this.child.getMaxIntrinsicHeight(width),
-      this._stepHeight,
-    );
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      if (!this.child) return 0;
+      if (!Number.isFinite(width)) width = yield* readLayout(this.getMaxIntrinsicWidth(Infinity));
+      invariant(
+        Number.isFinite(width),
+        'nonfinite-intrinsic-width',
+        'Intrinsic width must be finite',
+      );
+      return yield* readLayout(
+        this.requiredLayoutSession.intrinsicStep({
+          input: yield* readLayout(this.child.getMaxIntrinsicHeight(width)),
+          step: this._stepHeight,
+        }),
+      );
+    });
   }
-  private _childConstraints(child: RenderBox<RenderObject>, c: BoxConstraints): BoxConstraints {
-    return c.tighten(
-      c.hasTightWidth
-        ? null
-        : RenderIntrinsicWidth._applyStep(child.getMaxIntrinsicWidth(c.maxHeight), this._stepWidth),
-      this.stepHeight === null
-        ? null
-        : RenderIntrinsicWidth._applyStep(
-            child.getMaxIntrinsicHeight(c.maxWidth),
-            this._stepHeight,
-          ),
-    );
+  private _childConstraints(
+    child: RenderBox<RenderObject>,
+    c: BoxConstraints,
+  ): LayoutResult<BoxConstraints> {
+    return layoutSteps(this, function* () {
+      return c.tighten(
+        c.hasTightWidth
+          ? null
+          : yield* readLayout(
+              this.requiredLayoutSession.intrinsicStep({
+                input: yield* readLayout(child.getMaxIntrinsicWidth(c.maxHeight)),
+                step: this._stepWidth,
+              }),
+            ),
+        this.stepHeight === null
+          ? null
+          : yield* readLayout(
+              this.requiredLayoutSession.intrinsicStep({
+                input: yield* readLayout(child.getMaxIntrinsicHeight(c.maxWidth)),
+                step: this._stepHeight,
+              }),
+            ),
+      );
+    });
   }
-  private _computeSize(c: BoxConstraints, layoutChild: ChildLayouter): Size {
-    return this.child ? layoutChild(this.child, this._childConstraints(this.child, c)) : c.smallest;
+  private _computeSize(c: BoxConstraints, layoutChild: ChildLayouter): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(
+            layoutChild(this.child, yield* readLayout(this._childConstraints(this.child, c))),
+          )
+        : c.smallest;
+    });
   }
-  protected override computeDryLayout(c: BoxConstraints): Size {
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
     return this._computeSize(c, dryChild);
   }
-  protected override computeDryBaseline(c: BoxConstraints, b: TextBaseline): number | null {
-    return this.child?.getDryBaseline(this._childConstraints(this.child, c), b) ?? null;
+  protected override computeDryBaseline(
+    c: BoxConstraints,
+    b: TextBaseline,
+  ): LayoutResult<number | null> {
+    const child = this.child;
+    return child
+      ? afterLayout(this._childConstraints(child, c), (constraints) =>
+          child.getDryBaseline(constraints, b),
+        )
+      : null;
   }
-  protected override performLayout(c: BoxConstraints): Size {
+  protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
     return this._computeSize(c, wetChild);
   }
 }
@@ -760,42 +902,69 @@ export class RenderIntrinsicHeight extends RenderProxyBox {
   constructor(value: SizingChildOptions | RenderBox<RenderObject> = {}) {
     super(value instanceof RenderBox ? value : value.child);
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    if (!this.child) return 0;
-    if (!Number.isFinite(height)) height = this.child.getMaxIntrinsicHeight(Infinity);
-    invariant(
-      Number.isFinite(height),
-      'nonfinite-intrinsic-height',
-      'Intrinsic height must be finite',
-    );
-    return this.child.getMinIntrinsicWidth(height);
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      if (!this.child) return 0;
+      if (!Number.isFinite(height))
+        height = yield* readLayout(this.child.getMaxIntrinsicHeight(Infinity));
+      invariant(
+        Number.isFinite(height),
+        'nonfinite-intrinsic-height',
+        'Intrinsic height must be finite',
+      );
+      return yield* readLayout(this.child.getMinIntrinsicWidth(height));
+    });
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    if (!this.child) return 0;
-    if (!Number.isFinite(height)) height = this.child.getMaxIntrinsicHeight(Infinity);
-    invariant(
-      Number.isFinite(height),
-      'nonfinite-intrinsic-height',
-      'Intrinsic height must be finite',
-    );
-    return this.child.getMaxIntrinsicWidth(height);
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      if (!this.child) return 0;
+      if (!Number.isFinite(height))
+        height = yield* readLayout(this.child.getMaxIntrinsicHeight(Infinity));
+      invariant(
+        Number.isFinite(height),
+        'nonfinite-intrinsic-height',
+        'Intrinsic height must be finite',
+      );
+      return yield* readLayout(this.child.getMaxIntrinsicWidth(height));
+    });
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
     return this.getMaxIntrinsicHeight(width);
   }
-  private _childConstraints(child: RenderBox<RenderObject>, c: BoxConstraints): BoxConstraints {
-    return c.hasTightHeight ? c : c.tighten(null, child.getMaxIntrinsicHeight(c.maxWidth));
+  private _childConstraints(
+    child: RenderBox<RenderObject>,
+    c: BoxConstraints,
+  ): LayoutResult<BoxConstraints> {
+    return layoutSteps(this, function* () {
+      return c.hasTightHeight
+        ? c
+        : c.tighten(null, yield* readLayout(child.getMaxIntrinsicHeight(c.maxWidth)));
+    });
   }
-  private _computeSize(c: BoxConstraints, layoutChild: ChildLayouter): Size {
-    return this.child ? layoutChild(this.child, this._childConstraints(this.child, c)) : c.smallest;
+  private _computeSize(c: BoxConstraints, layoutChild: ChildLayouter): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(
+            layoutChild(this.child, yield* readLayout(this._childConstraints(this.child, c))),
+          )
+        : c.smallest;
+    });
   }
-  protected override computeDryLayout(c: BoxConstraints): Size {
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
     return this._computeSize(c, dryChild);
   }
-  protected override computeDryBaseline(c: BoxConstraints, b: TextBaseline): number | null {
-    return this.child?.getDryBaseline(this._childConstraints(this.child, c), b) ?? null;
+  protected override computeDryBaseline(
+    c: BoxConstraints,
+    b: TextBaseline,
+  ): LayoutResult<number | null> {
+    const child = this.child;
+    return child
+      ? afterLayout(this._childConstraints(child, c), (constraints) =>
+          child.getDryBaseline(constraints, b),
+        )
+      : null;
   }
-  protected override performLayout(c: BoxConstraints): Size {
+  protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
     return this._computeSize(c, wetChild);
   }
 }
@@ -865,30 +1034,57 @@ export class RenderBaseline extends RenderShiftedBox {
     c: BoxConstraints,
     layoutChild: ChildLayouter,
     dry: boolean,
-  ): { size: Size; top: number } {
-    const child = this.child;
-    if (!child) return { size: c.smallest, top: 0 };
-    const childConstraints = c.loosen(),
-      childSize = layoutChild(child, childConstraints),
-      childBaseline =
-        (dry
-          ? child.getDryBaseline(childConstraints, this.baselineType)
-          : child.getDistanceToBaseline(this.baselineType, { onlyReal: true })) ?? childSize.height,
-      top = this.baseline - childBaseline;
-    return { size: c.constrain({ width: childSize.width, height: top + childSize.height }), top };
+  ): LayoutResult<{ size: Size; top: number }> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      if (!child) return { size: c.smallest, top: 0 };
+      const childConstraints = c.loosen(),
+        childSize = yield* readLayout(layoutChild(child, childConstraints)),
+        childBaseline =
+          (dry
+            ? yield* readLayout(child.getDryBaseline(childConstraints, this.baselineType))
+            : yield* readLayout(
+                child.getDistanceToBaseline(this.baselineType, { onlyReal: true }),
+              )) ?? childSize.height;
+      const geometry = yield* readLayout(
+        this.requiredLayoutSession.baselineBox({
+          bounds: taffyBounds(c),
+          child: childSize,
+          target: this.baseline,
+          baseline: childBaseline,
+        }),
+      );
+      return { size: geometry.size, top: geometry.offset.y };
+    });
   }
-  protected override computeDryLayout(c: BoxConstraints): Size {
-    return this._computeSizes(c, dryChild, true).size;
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      return (yield* readLayout(this._computeSizes(c, dryChild, true))).size;
+    });
   }
-  protected override computeDryBaseline(c: BoxConstraints, b: TextBaseline): number | null {
-    const result1 = this.child?.getDryBaseline(c.loosen(), b) ?? null,
-      result2 = this.child?.getDryBaseline(c.loosen(), this.baselineType) ?? null;
-    return result1 === null || result2 === null ? null : this.baseline + result1 - result2;
+  protected override computeDryBaseline(
+    c: BoxConstraints,
+    b: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const result1 = (yield* readLayout(this.child?.getDryBaseline(c.loosen(), b))) ?? null,
+        result2 =
+          (yield* readLayout(this.child?.getDryBaseline(c.loosen(), this.baselineType))) ?? null;
+      return result1 === null || result2 === null
+        ? null
+        : this.requiredLayoutSession.baselineProjection({
+            target: this.baseline,
+            requested: result1,
+            reference: result2,
+          });
+    });
   }
-  protected override performLayout(c: BoxConstraints): Size {
-    const result = this._computeSizes(c, wetChild, false);
-    if (this.child) this.child.layoutOffset = { x: 0, y: result.top };
-    return result.size;
+  protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const result = yield* readLayout(this._computeSizes(c, wetChild, false));
+      if (this.child) this.child.layoutOffset = { x: 0, y: result.top };
+      return result.size;
+    });
   }
 }
 
@@ -923,31 +1119,98 @@ interface FlexChildMeasure {
   baseline: number | null;
   x: number;
   y: number;
-  nativeGroup?: number;
 }
 interface FlexMeasure {
   size: Size;
-  used: number;
+  overflow: number;
   baseline: number | null;
   children: FlexChildMeasure[];
-  nativePositions?: readonly number[];
+  flipped: boolean;
 }
 const dryFlexChild: ChildLayouter = (child, constraints) => child.getDryLayout(constraints);
 const wetFlexChild: ChildLayouter = (child, constraints) => {
-  child.layout(constraints, { parentUsesSize: true });
-  return child.size;
+  return layoutSteps(undefined, function* () {
+    yield* readLayout(child.layout(constraints, { parentUsesSize: true }));
+    return child.size;
+  });
 };
 const dryFlexBaseline = (
   child: RenderBox<RenderObject>,
   constraints: BoxConstraints,
   baseline: TextBaseline,
-): number | null => child.getDryBaseline(constraints, baseline);
+): LayoutResult<number | null> => child.getDryBaseline(constraints, baseline);
 const wetFlexBaseline = (
   child: RenderBox<RenderObject>,
   _constraints: BoxConstraints,
   baseline: TextBaseline,
-): number | null => child.getDistanceToBaseline(baseline, { onlyReal: true });
+): LayoutResult<number | null> => child.getDistanceToBaseline(baseline, { onlyReal: true });
 export class RenderFlex extends RenderBox {
+  static {
+    registerTaffyBox(
+      this.prototype,
+      (node) => ({
+        flex: node.flexPolicy(
+          true,
+          node.children.map((child, i) => node.item(child, i)),
+        ),
+      }),
+      (node, _overflow, extent) => {
+        node.overflow = extent;
+      },
+      (node) => node.crossAlignment !== 'baseline',
+      true,
+    );
+  }
+  private flexPolicy(checkDirections: boolean, items: readonly FlexItem[]): FlexPolicy {
+    if (checkDirections)
+      invariant(
+        this.textFlow !== null ||
+          !(
+            (this.axis === 'horizontal' &&
+              (items.length > 1 ||
+                this.mainAlignment === 'start' ||
+                this.mainAlignment === 'end')) ||
+            (this.axis === 'vertical' &&
+              (this.crossAlignment === 'start' || this.crossAlignment === 'end'))
+          ),
+        'missing-text-direction',
+        'Flex alignment/order requires textDirection',
+      );
+    const horizontal = this.axis === 'horizontal';
+    invariant(
+      !horizontal || this.crossAlignment !== 'baseline' || this.baselineType !== null,
+      'missing-flex-baseline',
+      'Baseline alignment requires textBaseline',
+    );
+    return {
+      horizontal,
+      maximize: this.mainSizing === 'max',
+      alignment: (
+        {
+          start: 'Start',
+          end: 'End',
+          center: 'Center',
+          spaceBetween: 'SpaceBetween',
+          spaceAround: 'SpaceAround',
+          spaceEvenly: 'SpaceEvenly',
+        } as const
+      )[this.mainAlignment],
+      cross: (
+        {
+          start: 'Start',
+          end: 'End',
+          center: 'Center',
+          stretch: 'Stretch',
+          baseline: 'Baseline',
+        } as const
+      )[this.crossAlignment],
+      flip_main: horizontal ? this.textFlow === 'rtl' : this.verticalFlow === 'up',
+      flip_cross: horizontal ? this.verticalFlow === 'up' : this.textFlow === 'rtl',
+      spacing: this.gap,
+      items: items.map((item) => ({ flex: item.flex, tight: item.fit === 'tight' })),
+    };
+  }
+
   private axis: 'horizontal' | 'vertical';
   private gap: number;
   private legacyItems: readonly FlexItem[];
@@ -1171,15 +1434,18 @@ export class RenderFlex extends RenderBox {
       'Unsupported flex clip',
     );
   }
-  overflow = 0;
+  private readonly overflowValue = new PublishedLayoutValue(0);
+  get overflow(): number {
+    return this.overflowValue.value;
+  }
+  set overflow(value: number) {
+    this.overflowValue.value = value;
+  }
   override get clips(): boolean {
     return this.clipping !== 'none' && this.overflow > 1e-10;
   }
   override setupParentData(child: RenderObject): void {
     if (!(child.parentData instanceof FlexParentData)) child.parentData = new FlexParentData();
-  }
-  private main(size: Size): number {
-    return this.axis === 'horizontal' ? size.width : size.height;
   }
   private cross(size: Size): number {
     return this.axis === 'horizontal' ? size.height : size.width;
@@ -1202,390 +1468,198 @@ export class RenderFlex extends RenderBox {
   }
   private measure(
     constraints: BoxConstraints,
-    layout: (child: RenderBox<RenderObject>, constraints: BoxConstraints) => Size,
+    layout: (child: RenderBox<RenderObject>, constraints: BoxConstraints) => LayoutResult<Size>,
     baseline: (
       child: RenderBox<RenderObject>,
       constraints: BoxConstraints,
       baseline: TextBaseline,
-    ) => number | null,
+    ) => LayoutResult<number | null>,
     checkDirections = true,
-  ): FlexMeasure {
-    const snapshot = this.children;
-    let native =
-      layout === wetFlexChild && baseline === wetFlexBaseline
-        ? RenderObject._flexLayoutFor(this)
-        : undefined;
-    if (native) {
-      const customFields = [
-        'axis',
-        'gap',
-        'legacyItems',
-        'mainSizing',
-        'crossAlignment',
-        'mainAlignment',
-        'textFlow',
-        'verticalFlow',
-        'baselineType',
-      ].some((name) => {
-        const descriptor = Object.getOwnPropertyDescriptor(this, name);
-        return !descriptor || !('value' in descriptor);
-      });
-      const reason = customFields
-        ? 'custom-flex-state'
-        : this.crossAlignment === 'baseline'
-          ? 'baseline'
-          : snapshot.length > flexLayoutProtocol.maxChildren
-            ? 'child-budget'
-            : Object.getPrototypeOf(this) !== RenderFlex.prototype ||
-                nativeFlexHooks.some(
-                  ([name, method]) =>
-                    Object.getOwnPropertyDescriptor(this, name) !== undefined ||
-                    Object.getOwnPropertyDescriptor(RenderFlex.prototype, name)?.value !== method,
-                )
-              ? 'custom-flex-hook'
-              : snapshot.some((child, index) => {
-                    let prototype: object | null = child;
-                    let size: PropertyDescriptor | undefined;
-                    while (prototype && !size) {
-                      size = Object.getOwnPropertyDescriptor(prototype, 'size');
-                      prototype = Object.getPrototypeOf(prototype);
-                    }
-                    if (size?.get !== nativeFlexSizeGetter) return true;
-                    const parentData = Object.getOwnPropertyDescriptor(child, 'parentData');
-                    if (parentData && !('value' in parentData)) return true;
-                    const value = this.legacyItems[index] ?? parentData?.value;
-                    return (
-                      !value ||
-                      !['flex', 'fit'].every((name) => {
-                        const descriptor = Object.getOwnPropertyDescriptor(value, name);
-                        return descriptor !== undefined && 'value' in descriptor;
-                      })
-                    );
-                  })
-                ? 'custom-flex-parent-data'
-                : undefined;
-      if (reason) {
-        native.noteFallback(reason);
-        native = undefined;
-      }
-    }
-    if (checkDirections)
-      invariant(
-        this.textFlow !== null ||
-          !(
-            (this.axis === 'horizontal' &&
-              (snapshot.length > 1 ||
-                this.mainAlignment === 'start' ||
-                this.mainAlignment === 'end')) ||
-            (this.axis === 'vertical' &&
-              (this.crossAlignment === 'start' || this.crossAlignment === 'end'))
-          ),
-        'missing-text-direction',
-        'Flex alignment/order requires textDirection',
-      );
-    const maxMain = this.main(constraints.biggest),
-      maxCross = this.cross(constraints.biggest),
-      canFlex = Number.isFinite(maxMain),
-      isBaseline = this.axis === 'horizontal' && this.crossAlignment === 'baseline';
-    invariant(
-      !isBaseline || this.baselineType !== null,
-      'missing-flex-baseline',
-      'Baseline alignment requires textBaseline',
-    );
-    const childConstraints = (min: number, max: number) =>
-      this.axis === 'horizontal'
-        ? new BoxConstraints(min, max, this.crossAlignment === 'stretch' ? maxCross : 0, maxCross)
-        : new BoxConstraints(this.crossAlignment === 'stretch' ? maxCross : 0, maxCross, min, max);
-    // One pass-local ordered record per child replaces the item projection,
-    // measurement Map and placement Map. Never retain these records on the
-    // renderer: dry queries can reenter with other constraints, and a failed
-    // measurement must not publish partially computed offsets.
-    let used = Math.max(0, snapshot.length - 1) * this.gap,
-      cross = 0,
-      totalFlex = 0,
-      ascent: number | null = null,
-      descent: number | null = null;
-    const children: FlexChildMeasure[] = snapshot.map((child, index) => ({
-      child,
-      item: this.item(child, index),
-      size: undefined,
-      constraints: undefined,
-      baseline: null,
-      x: 0,
-      y: 0,
-    }));
-    const measureChild = (value: FlexChildMeasure, inner: BoxConstraints) => {
-      const size = layout(value.child, inner),
-        base = isBaseline ? baseline(value.child, inner, this.baselineType!) : null;
-      value.size = size;
-      value.constraints = inner;
-      value.baseline = base;
-      if (!native) {
-        used += this.main(size);
-        cross = Math.max(cross, this.cross(size));
-      }
-      if (base !== null) {
-        ascent = Math.max(ascent ?? base, base);
-        const childDescent = this.cross(size) - base;
-        descent = Math.max(descent ?? childDescent, childDescent);
-      }
-    };
-    for (const value of children) {
-      const item = value.item;
-      invariant(
-        !checkDirections ||
-          canFlex ||
-          !item.flex ||
-          (this.mainSizing === 'min' && item.fit === 'loose'),
-        'unbounded-flex',
-        'Unbounded flex requires mainAxisSize min and loose fits',
-      );
-      if (canFlex && item.flex) {
-        totalFlex += item.flex;
-        if (native) value.nativeGroup = 2;
-      } else {
-        if (native) value.nativeGroup = 1;
-        measureChild(value, childConstraints(0, Infinity));
-      }
-    }
-    const nativePacket = native
-      ? (phase: 0 | 1) => {
-          const packet = new Float64Array(flexLayoutProtocol.header + children.length * 3);
-          packet.set([
-            flexLayoutProtocol.magic,
-            flexLayoutProtocol.version,
-            phase,
-            children.length,
-            this.axis === 'horizontal' ? 1 : 0,
-            this.mainSizing === 'max' ? 1 : 0,
-            ['start', 'end', 'center', 'stretch'].indexOf(this.crossAlignment),
-            ['start', 'end', 'center', 'spaceBetween', 'spaceAround', 'spaceEvenly'].indexOf(
-              this.mainAlignment,
-            ),
-            (this.axis === 'horizontal' ? this.textFlow === 'rtl' : this.verticalFlow === 'up')
-              ? 1
-              : 0,
-            (this.axis === 'horizontal' ? this.verticalFlow === 'up' : this.textFlow === 'rtl')
-              ? 1
-              : 0,
-            this.gap,
-            constraints.minWidth,
-            constraints.maxWidth,
-            constraints.minHeight,
-            constraints.maxHeight,
-            totalFlex,
-          ]);
-          children.forEach((value, index) =>
-            packet.set(
-              [
-                value.size?.width ?? 0,
-                value.size?.height ?? 0,
-                value.size ? value.nativeGroup! : 0,
-              ],
-              flexLayoutProtocol.header + index * 3,
-            ),
-          );
-          return packet;
-        }
-      : undefined;
-    const spacePerFlex = native
-      ? native.run(nativePacket!(0))[0]!
-      : totalFlex
-        ? Math.max(0, maxMain - used) / totalFlex
-        : 0;
-    for (const value of children) {
-      const item = value.item;
-      if (canFlex && item.flex) {
-        const max = spacePerFlex * item.flex;
-        measureChild(value, childConstraints(item.fit === 'tight' ? max : 0, max));
-      }
-    }
-    if (native) {
-      const result = native.run(nativePacket!(1));
-      invariant(
-        result[4] === children.length && (result[3] === 0 || result[3] === 1),
-        'native-flex-result',
-        'Invalid native Flex placement',
-      );
-      return {
-        size: { width: result[0]!, height: result[1]! },
-        used: result[2]!,
+  ): LayoutResult<FlexMeasure> {
+    return layoutSteps(this, function* () {
+      const snapshot = this.children;
+      const session = this.layoutSession;
+      invariant(session, 'missing-taffy-session', 'Flex requires a Taffy layout session');
+      const children: FlexChildMeasure[] = snapshot.map((child, index) => ({
+        child,
+        item: this.item(child, index),
+        size: undefined,
+        constraints: undefined,
         baseline: null,
-        children,
-        nativePositions: result,
-      };
-    }
-    if (ascent !== null) cross = Math.max(cross, ascent + descent!);
-    return {
-      size: constraints.constrain(
-        this.axisSize(this.mainSizing === 'max' && canFlex ? maxMain : used, cross),
-      ),
-      used,
-      baseline: ascent,
-      children,
-    };
-  }
-  private distribution(free: number, count: number, flip: boolean): [number, number] {
-    switch (this.mainAlignment) {
-      case 'start':
-        return [flip ? free : 0, this.gap];
-      case 'end':
-        return [flip ? 0 : free, this.gap];
-      case 'center':
-        return [free / 2, this.gap];
-      case 'spaceBetween':
-        return count < 2 ? [flip ? free : 0, this.gap] : [0, free / (count - 1) + this.gap];
-      case 'spaceAround':
-        return count === 0
-          ? [flip ? free : 0, this.gap]
-          : [free / count / 2, free / count + this.gap];
-      case 'spaceEvenly':
-        return [free / (count + 1), free / (count + 1) + this.gap];
-    }
-  }
-  private positionChildren(measured: FlexMeasure): boolean {
-    if (measured.nativePositions) {
-      measured.children.forEach((value, index) => {
-        value.x = measured.nativePositions![5 + index * 2]!;
-        value.y = measured.nativePositions![6 + index * 2]!;
-      });
-      return measured.nativePositions[3] === 1;
-    }
-    const horizontal = this.axis === 'horizontal',
-      flipMain = horizontal ? this.textFlow === 'rtl' : this.verticalFlow === 'up',
-      flipCross = horizontal ? this.verticalFlow === 'up' : this.textFlow === 'rtl',
-      children = measured.children,
-      [leading, between] = this.distribution(
-        Math.max(0, this.main(measured.size) - measured.used),
-        children.length,
-        flipMain,
+        x: 0,
+        y: 0,
+      }));
+      const policy = this.flexPolicy(
+        checkDirections,
+        children.map((v) => v.item),
       );
-    let position = leading;
-    for (
-      let index = flipMain ? children.length - 1 : 0;
-      flipMain ? index >= 0 : index < children.length;
-      index += flipMain ? -1 : 1
-    ) {
-      const value = children[index]!,
-        free = this.cross(measured.size) - this.cross(value.size!);
-      let cross = 0;
-      if (horizontal && this.crossAlignment === 'baseline')
-        cross =
-          value.baseline !== null && measured.baseline !== null
-            ? measured.baseline - value.baseline
-            : 0;
-      else if (this.crossAlignment === 'center') cross = free / 2;
-      else if (this.crossAlignment === 'start') cross = flipCross ? free : 0;
-      else if (this.crossAlignment === 'end') cross = flipCross ? 0 : free;
-      value.x = horizontal ? position : cross;
-      value.y = horizontal ? cross : position;
-      position += this.main(value.size!) + between;
-    }
-    return flipMain;
+      const result = yield* readLayout(
+        measureFlex(
+          session,
+          {
+            policy,
+            bounds: taffyBounds(constraints),
+            check_unbounded: checkDirections,
+          },
+          (requests) =>
+            layoutSteps(this, function* () {
+              const measured: ChildMeasurement[] = [];
+              for (const demand of requests) {
+                const value = children[demand.index]!;
+                const b = demand.bounds;
+                const inner = new BoxConstraints(
+                  b.min_width,
+                  b.max_width,
+                  b.min_height,
+                  b.max_height,
+                );
+                value.constraints = inner;
+                value.size = yield* readLayout(layout(value.child, inner));
+                value.baseline = demand.baseline
+                  ? yield* readLayout(baseline(value.child, inner, this.baselineType!))
+                  : null;
+                measured.push({ size: value.size, baseline: value.baseline });
+              }
+              return measured;
+            }),
+        ),
+      );
+      invariant(
+        result.offsets.length === children.length,
+        'invalid-flex-result',
+        'Taffy returned the wrong number of Flex offsets',
+      );
+      for (let i = 0; i < children.length; i++) {
+        children[i]!.x = result.offsets[i]!.x;
+        children[i]!.y = result.offsets[i]!.y;
+      }
+      return {
+        size: result.size,
+        overflow: result.overflow,
+        baseline: result.baseline,
+        flipped: policy.flip_main,
+        children,
+      };
+    });
   }
-  private dryMeasure(constraints: BoxConstraints): FlexMeasure {
+  private dryMeasure(constraints: BoxConstraints): LayoutResult<FlexMeasure> {
     return this.measure(constraints, dryFlexChild, dryFlexBaseline);
   }
-  protected computeDryLayout(constraints: BoxConstraints): Size {
-    return this.dryMeasure(constraints).size;
+  protected computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      return (yield* readLayout(this.dryMeasure(constraints))).size;
+    });
   }
-  protected performLayout(constraints: BoxConstraints): Size {
-    const measured = this.measure(constraints, wetFlexChild, wetFlexBaseline),
-      flip = this.positionChildren(measured),
-      children = measured.children;
-    for (
-      let index = flip ? children.length - 1 : 0;
-      flip ? index >= 0 : index < children.length;
-      index += flip ? -1 : 1
-    ) {
-      const value = children[index]!;
-      value.child.layoutOffset = { x: value.x, y: value.y };
-    }
-    this.overflow = Math.max(0, measured.used - this.main(measured.size));
-    return measured.size;
-  }
-  protected computeDryBaseline(constraints: BoxConstraints, baseline: TextBaseline): number | null {
-    const measured = this.dryMeasure(constraints);
-    if (this.axis === 'horizontal' && this.crossAlignment === 'baseline') return measured.baseline;
-    this.positionChildren(measured);
-    let result: number | null = null;
-    for (const child of measured.children) {
-      const value = child.child.getDryBaseline(child.constraints!, baseline);
-      if (value !== null) {
-        const candidate = value + child.y;
-        if (this.axis === 'vertical') return candidate;
-        result = result === null ? candidate : Math.min(result, candidate);
+  protected performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const managed = managedBoxLayout(this, constraints, false, this.requiredLayoutSession);
+      if (managed !== undefined) return managed;
+      const measured = yield* readLayout(this.measure(constraints, wetFlexChild, wetFlexBaseline)),
+        flip = measured.flipped,
+        children = measured.children;
+      for (
+        let index = flip ? children.length - 1 : 0;
+        flip ? index >= 0 : index < children.length;
+        index += flip ? -1 : 1
+      ) {
+        const value = children[index]!;
+        value.child.layoutOffset = { x: value.x, y: value.y };
       }
-    }
-    return result;
+      this.overflow = measured.overflow;
+      return measured.size;
+    });
   }
-  protected computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
-    let result: number | null = null;
-    for (const child of this.children) {
-      const value = child.getDistanceToActualBaseline(baseline);
-      if (value !== null) {
-        const candidate = value + child.layoutOffset.y;
-        if (this.axis === 'vertical') return candidate;
-        result = result === null ? candidate : Math.min(result, candidate);
+  protected computeDryBaseline(
+    constraints: BoxConstraints,
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const measured = yield* readLayout(this.dryMeasure(constraints));
+      if (this.axis === 'horizontal' && this.crossAlignment === 'baseline')
+        return measured.baseline;
+      const slots = [];
+      for (const child of measured.children) {
+        const value = yield* readLayout(child.child.getDryBaseline(child.constraints!, baseline));
+        if (value !== null) {
+          slots.push({ baseline: value, offset: child.y });
+          if (this.axis === 'vertical') break;
+        }
       }
-    }
-    return result;
+      return this.requiredLayoutSession.positionedBaseline(slots);
+    });
+  }
+  protected computeDistanceToActualBaseline(baseline: TextBaseline): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const slots = [];
+      for (const child of this.children) {
+        const value = yield* readLayout(child.getDistanceToActualBaseline(baseline));
+        if (value !== null) {
+          slots.push({ baseline: value, offset: child.layoutOffset.y });
+          if (this.axis === 'vertical') break;
+        }
+      }
+      return this.requiredLayoutSession.positionedBaseline(slots);
+    });
   }
   private intrinsicSize(
     axis: 'horizontal' | 'vertical',
     extent: number,
-    childSize: (child: RenderBox<RenderObject>, extent: number) => number,
-  ): number {
-    if (axis === this.axis) {
-      let totalFlex = 0,
-        fixed = Math.max(0, this.children.length - 1) * this.gap,
-        fraction = 0;
-      this.children.forEach((child, index) => {
-        const flex = this.item(child, index).flex;
-        totalFlex += flex;
-        const size = childSize(child, extent);
-        if (flex) fraction = Math.max(fraction, size / flex);
-        else fixed += size;
-      });
-      return (totalFlex ? fraction * totalFlex : 0) + fixed;
-    }
-    const horizontal = this.axis === 'horizontal',
-      constraints = horizontal
-        ? new BoxConstraints(0, extent)
-        : new BoxConstraints(0, Infinity, 0, extent);
-    return this.cross(
-      this.measure(
-        constraints,
-        (child, c) => {
-          const max = horizontal ? c.maxWidth : c.maxHeight,
-            main = Number.isFinite(max)
-              ? max
-              : horizontal
-                ? child.getMaxIntrinsicWidth(Infinity)
-                : child.getMaxIntrinsicHeight(Infinity);
-          return this.axisSize(main, childSize(child, main));
-        },
-        (child, c, b) => child.getDryBaseline(c, b),
-        false,
-      ).size,
-    );
+    childSize: (child: RenderBox<RenderObject>, extent: number) => LayoutResult<number>,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      if (axis === this.axis) {
+        const session = this.layoutSession;
+        invariant(session, 'missing-taffy-session', 'Flex requires a Taffy layout session');
+        const items = [];
+        const extents = [];
+        for (const [index, child] of this.children.entries()) {
+          const item = this.item(child, index);
+          items.push({ flex: item.flex, tight: item.fit === 'tight' });
+          extents.push(yield* readLayout(childSize(child, extent)));
+        }
+        return session.flexIntrinsic({ items, extents, spacing: this.gap });
+      }
+      const horizontal = this.axis === 'horizontal',
+        constraints = horizontal
+          ? new BoxConstraints(0, extent)
+          : new BoxConstraints(0, Infinity, 0, extent);
+      return this.cross(
+        (yield* readLayout(
+          this.measure(
+            constraints,
+            (child, c) =>
+              layoutSteps(this, function* () {
+                const max = horizontal ? c.maxWidth : c.maxHeight,
+                  main = Number.isFinite(max)
+                    ? max
+                    : horizontal
+                      ? yield* readLayout(child.getMaxIntrinsicWidth(Infinity))
+                      : yield* readLayout(child.getMaxIntrinsicHeight(Infinity));
+                return this.axisSize(main, yield* readLayout(childSize(child, main)));
+              }),
+            (child, c, b) => child.getDryBaseline(c, b),
+            false,
+          ),
+        )).size,
+      );
+    });
   }
-  protected computeMinIntrinsicWidth(height: number): number {
+  protected computeMinIntrinsicWidth(height: number): LayoutResult<number> {
     return this.intrinsicSize('horizontal', height, (child, value) =>
       child.getMinIntrinsicWidth(value),
     );
   }
-  protected computeMaxIntrinsicWidth(height: number): number {
+  protected computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
     return this.intrinsicSize('horizontal', height, (child, value) =>
       child.getMaxIntrinsicWidth(value),
     );
   }
-  protected computeMinIntrinsicHeight(width: number): number {
+  protected computeMinIntrinsicHeight(width: number): LayoutResult<number> {
     return this.intrinsicSize('vertical', width, (child, value) =>
       child.getMinIntrinsicHeight(value),
     );
   }
-  protected computeMaxIntrinsicHeight(width: number): number {
+  protected computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
     return this.intrinsicSize('vertical', width, (child, value) =>
       child.getMaxIntrinsicHeight(value),
     );
@@ -1599,19 +1673,6 @@ export class RenderFlex extends RenderBox {
     } else super.paint(context);
   }
 }
-const nativeFlexHooks = [
-  'measure',
-  'positionChildren',
-  'distribution',
-  'main',
-  'cross',
-  'axisSize',
-  'item',
-  'performLayout',
-].map(
-  (name) => [name, Object.getOwnPropertyDescriptor(RenderFlex.prototype, name)!.value] as const,
-);
-const nativeFlexSizeGetter = Object.getOwnPropertyDescriptor(RenderBox.prototype, 'size')!.get;
 export class RelativeRect {
   constructor(
     readonly left: number,
@@ -1737,6 +1798,18 @@ export class RelativeRect {
   }
 }
 export class StackParentData extends ContainerBoxParentData<RenderBox> {
+  _taffySlot(): StackSlot {
+    return {
+      positioned: this.isPositioned,
+      left: this.left ?? null,
+      top: this.top ?? null,
+      right: this.right ?? null,
+      bottom: this.bottom ?? null,
+      width: this.width ?? null,
+      height: this.height ?? null,
+      size: null,
+    };
+  }
   top: number | undefined;
   right: number | undefined;
   bottom: number | undefined;
@@ -1766,23 +1839,24 @@ export class StackParentData extends ContainerBoxParentData<RenderBox> {
     this.right = value.right;
     this.bottom = value.bottom;
   }
-  positionedChildConstraints(size: Size): BoxConstraints {
+  positionedChildConstraints(
+    size: Size,
+    session: import('../../hosting/taffy.ts').TaffySession,
+  ): LayoutResult<BoxConstraints> {
     invariant(
       this.isPositioned,
       'non-positioned-child',
       'Positioned constraints require positioned parent data',
     );
-    const width =
-        this.left !== undefined && this.right !== undefined
-          ? size.width - this.left - this.right
-          : this.width,
-      height =
-        this.top !== undefined && this.bottom !== undefined
-          ? size.height - this.top - this.bottom
-          : this.height;
-    return BoxConstraints.tightFor(
-      width === undefined ? undefined : Math.max(0, width),
-      height === undefined ? undefined : Math.max(0, height),
+    return afterLayout(
+      session.stackChild({
+        parent: size,
+        bounds: taffyBounds(new BoxConstraints()),
+        fit: 'Loose',
+        alignment: { x: 0, y: 0 },
+        child: this._taffySlot(),
+      }),
+      ({ bounds: b }) => new BoxConstraints(b.min_width, b.max_width, b.min_height, b.max_height),
     );
   }
 }
@@ -1795,6 +1869,43 @@ export interface RenderStackOptions {
   readonly clipBehavior?: Clip;
 }
 export class RenderStack extends RenderBox {
+  static {
+    registerTaffyBox(
+      this.prototype,
+      (node) => {
+        const alignment = node._resolvedAlignment;
+        return {
+          stack: {
+            alignment: { x: alignment.x, y: alignment.y },
+            fit: node.wireFit,
+            slots: node.stackLayoutChildren.map((child) =>
+              (child.parentData as StackParentData)._taffySlot(),
+            ),
+          },
+        };
+      },
+      (node, overflow) => {
+        node.visualOverflow = overflow;
+      },
+      (node) => {
+        const a = node.alignment,
+          proto = Object.getPrototypeOf(a);
+        return (
+          (proto === Alignment.prototype ||
+            (proto === AlignmentDirectional.prototype && node.textDirection !== null)) &&
+          !Object.hasOwn(a, 'resolve') &&
+          !Object.hasOwn(a, 'alongOffset') &&
+          node.children.every(
+            (child) =>
+              child.parentData instanceof StackParentData &&
+              Object.getPrototypeOf(child.parentData) === StackParentData.prototype &&
+              !Object.hasOwn(child.parentData, 'positionedChildConstraints'),
+          )
+        );
+      },
+      true,
+    );
+  }
   protected get stackLayoutChildren(): readonly RenderBox<RenderObject>[] {
     return this.children;
   }
@@ -1914,143 +2025,187 @@ export class RenderStack extends RenderBox {
       this.markNeedsPaint();
     }
   }
-  private visualOverflow = false;
+  private readonly visualOverflowValue = new PublishedLayoutValue(false);
+  private get visualOverflow() {
+    return this.visualOverflowValue.value;
+  }
+  private set visualOverflow(value: boolean) {
+    this.visualOverflowValue.value = value;
+  }
   override get clips(): boolean {
     return this.clipBehavior !== 'none' && this.visualOverflow;
   }
   override setupParentData(child: RenderObject): void {
     if (!(child.parentData instanceof StackParentData)) child.parentData = new StackParentData();
   }
-  private innerConstraints(constraints: BoxConstraints): BoxConstraints {
-    return this.sizing === 'loose'
-      ? constraints.loosen()
-      : this.sizing === 'expand'
-        ? BoxConstraints.tight(constraints.biggest)
-        : constraints;
+  private get wireFit() {
+    return ({ loose: 'Loose', expand: 'Expand', passthrough: 'Passthrough' } as const)[this.sizing];
   }
-  private measure(
-    constraints: BoxConstraints,
-    layout: (child: RenderBox<RenderObject>, inner: BoxConstraints) => Size,
-  ): Size {
-    if (!this.stackLayoutChildren.length)
-      return Number.isFinite(constraints.maxWidth) && Number.isFinite(constraints.maxHeight)
-        ? { width: constraints.maxWidth, height: constraints.maxHeight }
-        : { width: constraints.minWidth, height: constraints.minHeight };
-    let width = constraints.minWidth,
-      height = constraints.minHeight,
-      nonPositioned = false;
-    const inner = this.innerConstraints(constraints);
-    for (const child of this.stackLayoutChildren) {
-      const data = child.parentData as StackParentData;
-      if (!data.isPositioned) {
-        nonPositioned = true;
-        const measured = layout(child, inner);
-        width = Math.max(width, measured.width);
-        height = Math.max(height, measured.height);
+  private stackSize(constraints: BoxConstraints, dry: boolean): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const session = this.layoutSession;
+      invariant(session, 'missing-taffy-session', 'Stack requires a Taffy layout session');
+      // An empty Stack has no retained child dependencies. Its ordinary Rust
+      // Stack result is reusable for every instance with the same constraints.
+      if (!dry && this.children.length) {
+        const managed = managedBoxLayout(this, constraints, false, session);
+        if (managed !== undefined) return managed;
       }
-    }
-    const size = nonPositioned
-      ? constraints.constrain({ width, height })
-      : { width: constraints.maxWidth, height: constraints.maxHeight };
-    invariant(
-      Number.isFinite(size.width) && Number.isFinite(size.height),
-      'unbounded-stack',
-      'A Stack with only positioned children requires bounded width and height',
-    );
-    return size;
+      const children = this.stackLayoutChildren;
+      const slots = children.map((child) => (child.parentData as StackParentData)._taffySlot());
+      const alignment = dry ? null : this._resolvedAlignment;
+      const request = {
+        bounds: taffyBounds(constraints),
+        fit: this.wireFit,
+        alignment: { x: alignment?.x ?? 0, y: alignment?.y ?? 0 },
+        positions: !dry,
+        children: slots,
+      };
+      let step = yield* readLayout(session.layoutStack(request));
+      while (step.requests.length) {
+        for (const demand of step.requests) {
+          const child = children[demand.index]!;
+          const data = child.parentData as StackParentData;
+          const b = demand.bounds;
+          const inner =
+            step.size &&
+            data.isPositioned &&
+            data.positionedChildConstraints !== StackParentData.prototype.positionedChildConstraints
+              ? yield* readLayout(data.positionedChildConstraints(step.size, session))
+              : new BoxConstraints(b.min_width, b.max_width, b.min_height, b.max_height);
+          slots[demand.index]!.size = dry
+            ? yield* readLayout(dryChild(child, inner))
+            : yield* readLayout(wetChild(child, inner));
+        }
+        step = yield* readLayout(session.layoutStack(request));
+      }
+      invariant(step.size, 'invalid-stack-result', 'Taffy did not return the Stack size');
+      if (!dry) {
+        this.visualOverflow = step.overflow;
+        for (let i = 0; i < children.length; i++) {
+          const child = children[i]!;
+          child.layoutOffset = this.stackOffset(child, step.size, alignment!, step.offsets[i]!);
+        }
+      }
+      return step.size;
+    });
   }
-  private childOffset(
-    data: StackParentData,
+  private stackOffset(
+    child: RenderBox<RenderObject>,
     size: Size,
-    child: Size,
     alignment: Alignment,
+    offset: Offset,
   ): Offset {
-    const delta = new OffsetValue(size.width - child.width, size.height - child.height);
+    if (alignment.alongOffset === Alignment.prototype.alongOffset) return offset;
+    const data = child.parentData as StackParentData;
+    const delta = new OffsetValue(size.width - child.size.width, size.height - child.size.height);
     if (!data.isPositioned) return alignment.alongOffset(delta);
     return {
       x:
-        data.left ??
-        (data.right !== undefined
-          ? size.width - data.right - child.width
-          : alignment.alongOffset(delta).dx),
+        data.left === undefined && data.right === undefined
+          ? alignment.alongOffset(delta).dx
+          : offset.x,
       y:
-        data.top ??
-        (data.bottom !== undefined
-          ? size.height - data.bottom - child.height
-          : alignment.alongOffset(delta).dy),
+        data.top === undefined && data.bottom === undefined
+          ? alignment.alongOffset(delta).dy
+          : offset.y,
     };
   }
-  protected computeDryLayout(constraints: BoxConstraints): Size {
-    return this.measure(constraints, (child, c) => child.getDryLayout(c));
+  protected computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return this.stackSize(constraints, true);
   }
-  protected performLayout(constraints: BoxConstraints): Size {
-    this.visualOverflow = false;
-    const size = this.measure(constraints, (child, c) => {
-        child.layout(c, { parentUsesSize: true });
-        return child.size;
-      }),
-      alignment = this._resolvedAlignment;
-    for (const child of this.stackLayoutChildren) {
-      const data = child.parentData as StackParentData;
-      if (data.isPositioned)
-        child.layout(data.positionedChildConstraints(size), { parentUsesSize: true });
-      child.layoutOffset = this.childOffset(data, size, child.size, alignment);
-      if (data.isPositioned)
-        this.visualOverflow ||=
-          child.layoutOffset.x < 0 ||
-          child.layoutOffset.y < 0 ||
-          child.layoutOffset.x + child.size.width > size.width ||
-          child.layoutOffset.y + child.size.height > size.height;
-    }
-    return size;
+  protected performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return this.stackSize(constraints, false);
   }
-  private maxNonPositionedIntrinsic(childSize: (child: RenderBox<RenderObject>) => number): number {
-    let extent = 0;
-    for (const child of this.stackLayoutChildren)
-      if (!(child.parentData as StackParentData).isPositioned)
-        extent = Math.max(extent, childSize(child));
-    return extent;
+  private maxNonPositionedIntrinsic(
+    childSize: (child: RenderBox<RenderObject>) => LayoutResult<number>,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const extents = [];
+      for (const child of this.stackLayoutChildren)
+        if (!(child.parentData as StackParentData).isPositioned)
+          extents.push(yield* readLayout(childSize(child)));
+      const session = this.layoutSession;
+      invariant(session, 'missing-taffy-session', 'Stack requires a Taffy layout session');
+      return session.stackIntrinsic(extents);
+    });
   }
-  protected computeMinIntrinsicWidth(height: number): number {
+  protected computeMinIntrinsicWidth(height: number): LayoutResult<number> {
     return this.maxNonPositionedIntrinsic((child) => child.getMinIntrinsicWidth(height));
   }
-  protected computeMaxIntrinsicWidth(height: number): number {
+  protected computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
     return this.maxNonPositionedIntrinsic((child) => child.getMaxIntrinsicWidth(height));
   }
-  protected computeMinIntrinsicHeight(width: number): number {
+  protected computeMinIntrinsicHeight(width: number): LayoutResult<number> {
     return this.maxNonPositionedIntrinsic((child) => child.getMinIntrinsicHeight(width));
   }
-  protected computeMaxIntrinsicHeight(width: number): number {
+  protected computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
     return this.maxNonPositionedIntrinsic((child) => child.getMaxIntrinsicHeight(width));
   }
-  protected computeDryBaseline(constraints: BoxConstraints, baseline: TextBaseline): number | null {
-    const size = this.getDryLayout(constraints),
-      alignment = this._resolvedAlignment;
-    let result: number | null = null;
-    for (const child of this.stackLayoutChildren) {
-      const data = child.parentData as StackParentData,
-        inner = data.isPositioned
-          ? data.positionedChildConstraints(size)
-          : this.innerConstraints(constraints),
-        value = child.getDryBaseline(inner, baseline);
-      if (value !== null) {
-        const candidate =
-          value + this.childOffset(data, size, child.getDryLayout(inner), alignment).y;
-        result = result === null ? candidate : Math.min(result, candidate);
+  protected dryStackBaseline(
+    constraints: BoxConstraints,
+    baseline: TextBaseline,
+    children: readonly RenderBox<RenderObject>[],
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const parent = yield* readLayout(this.getDryLayout(constraints));
+      const session = this.layoutSession;
+      invariant(session, 'missing-taffy-session', 'Stack requires a Taffy layout session');
+      const alignment = this._resolvedAlignment;
+      const slots = [];
+      for (const child of children) {
+        const data = child.parentData as StackParentData;
+        const query = {
+          parent,
+          bounds: taffyBounds(constraints),
+          fit: this.wireFit,
+          alignment: { x: alignment.x, y: alignment.y },
+          child: data._taffySlot(),
+        };
+        const { bounds: b } = yield* readLayout(session.stackChild(query));
+        const inner =
+          data.isPositioned &&
+          data.positionedChildConstraints !== StackParentData.prototype.positionedChildConstraints
+            ? yield* readLayout(data.positionedChildConstraints(parent, session))
+            : new BoxConstraints(b.min_width, b.max_width, b.min_height, b.max_height);
+        const value = yield* readLayout(child.getDryBaseline(inner, baseline));
+        if (value !== null) {
+          query.child.size = yield* readLayout(child.getDryLayout(inner));
+          const geometry = yield* readLayout(session.stackChild(query));
+          const dy =
+            alignment.alongOffset !== Alignment.prototype.alongOffset &&
+            data.top === undefined &&
+            data.bottom === undefined
+              ? alignment.alongOffset(
+                  new OffsetValue(
+                    parent.width - query.child.size.width,
+                    parent.height - query.child.size.height,
+                  ),
+                ).dy
+              : geometry.offset.y;
+          slots.push({ baseline: value, offset: dy });
+        }
       }
-    }
-    return result;
+      return this.requiredLayoutSession.positionedBaseline(slots);
+    });
   }
-  protected computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
-    let result: number | null = null;
-    for (const child of this.stackLayoutChildren) {
-      const value = child.getDistanceToActualBaseline(baseline);
-      if (value !== null) {
-        const candidate = value + child.layoutOffset.y;
-        result = result === null ? candidate : Math.min(result, candidate);
+  protected computeDryBaseline(
+    constraints: BoxConstraints,
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return this.dryStackBaseline(constraints, baseline, this.stackLayoutChildren);
+  }
+  protected computeDistanceToActualBaseline(baseline: TextBaseline): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const slots = [];
+      for (const child of this.stackLayoutChildren) {
+        const value = yield* readLayout(child.getDistanceToActualBaseline(baseline));
+        if (value !== null) {
+          slots.push({ baseline: value, offset: child.layoutOffset.y });
+        }
       }
-    }
-    return result;
+      return this.requiredLayoutSession.positionedBaseline(slots);
+    });
   }
   protected paintStack(context: PaintingContext): void {
     super.paint(context);
@@ -2487,8 +2642,11 @@ export class RenderImage extends RenderBox {
   ) {
     super();
   }
-  protected computeDryLayout(constraints: BoxConstraints): Size {
-    return constraints.constrain({ width: this.width, height: this.height });
+  protected computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutMeasurements(this.requiredLayoutSession).measuredSize({
+      bounds: taffyBounds(constraints),
+      natural: { width: this.width, height: this.height },
+    });
   }
   protected computeMinIntrinsicWidth(_height: number): number {
     return this.width;
@@ -2502,8 +2660,11 @@ export class RenderImage extends RenderBox {
   protected computeMaxIntrinsicHeight(_width: number): number {
     return this.height;
   }
-  protected performLayout(constraints: BoxConstraints): Size {
-    return constraints.constrain({ width: this.width, height: this.height });
+  protected performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutMeasurements(this.requiredLayoutSession).measuredSize({
+      bounds: taffyBounds(constraints),
+      natural: { width: this.width, height: this.height },
+    });
   }
   override paint(context: PaintingContext): void {
     context.image(this.resource, { x: 0, y: 0, ...this.size });
@@ -2548,19 +2709,31 @@ export abstract class RenderParagraph extends RenderBox {
   }
   private static nextSemanticsId = 0;
   readonly semanticsId = 'text-' + ++RenderParagraph.nextSemanticsId;
-  paragraph: TextLayout | undefined;
+  private readonly shapedParagraph = new PublishedLayoutValue<TextLayout | undefined>(undefined);
+  get paragraph(): TextLayout | undefined {
+    return this.shapedParagraph.value;
+  }
+  set paragraph(value: TextLayout | undefined) {
+    this.shapedParagraph.value = value;
+  }
   private selectionRegistrar: SelectionRegistrar | null = null;
   private fragments: readonly SelectableParagraphFragment[] | null = null;
   private highlightColor: number | null = null;
-  protected paintOffsetX = 0;
-  constructor(protected readonly painter: TextPainter) {
+  private readonly horizontalTextOffset = new PublishedLayoutValue(0);
+  protected get paintOffsetX(): number {
+    return this.horizontalTextOffset.value;
+  }
+  protected set paintOffsetX(value: number) {
+    this.horizontalTextOffset.value = value;
+  }
+  constructor(protected painter: TextPainter) {
     super();
   }
   abstract get paragraphOptions(): ParagraphLayoutOptions;
   abstract set paragraphOptions(value: ParagraphLayoutOptions);
   abstract get plainText(): string;
   get textDirection(): 'ltr' | 'rtl' {
-    return this.painter.textDirection ?? 'ltr';
+    return this.selectionPainter.textDirection ?? 'ltr';
   }
   get registrar(): SelectionRegistrar | null {
     return this.selectionRegistrar;
@@ -2597,7 +2770,7 @@ export abstract class RenderParagraph extends RenderBox {
     return this.fragments;
   }
   getPositionForOffset(offset: Offset): TextPosition {
-    return this.painter.getPositionForOffset(offset);
+    return this.selectionPainter.getPositionForOffset(offset);
   }
   getBoxesForSelection(
     selection: TextSelection,
@@ -2606,19 +2779,19 @@ export abstract class RenderParagraph extends RenderBox {
       readonly boxWidthStyle?: BoxWidthStyle;
     } = {},
   ): readonly TextBox[] {
-    return this.painter.getBoxesForSelection(selection, options);
+    return this.selectionPainter.getBoxesForSelection(selection, options);
   }
   getOffsetForCaret(
     position: TextPosition,
     caretPrototype: { readonly width: number },
   ): OffsetValue {
-    return this.painter.getOffsetForCaret(position, caretPrototype);
+    return this.selectionPainter.getOffsetForCaret(position, caretPrototype);
   }
   getFullHeightForCaret(position: TextPosition): number {
-    return this.painter.getFullHeightForCaret(position, RectValue.zero);
+    return this.selectionPainter.getFullHeightForCaret(position, RectValue.zero);
   }
   getWordBoundary(position: TextPosition): TextRange {
-    return this.painter.getWordBoundary(position);
+    return this.selectionPainter.getWordBoundary(position);
   }
   /** @internal Source handle anchor is at the bottom of the caret. */
   selectionOffsetForPosition(position: TextPosition): OffsetValue {
@@ -2630,8 +2803,8 @@ export abstract class RenderParagraph extends RenderBox {
   getSelectionLineRects(position: TextPosition): { caret: RectValue; line: RectValue } {
     const offset = this.getOffsetForCaret(position, { width: 1 });
     const caret = RectValue.fromLTWH(offset.dx, offset.dy, 1, this.getFullHeightForCaret(position));
-    if (!this.painter.plainText.length) return { caret, line: caret };
-    const { start, end } = this.painter.getLineBoundary(position);
+    if (!this.selectionPainter.plainText.length) return { caret, line: caret };
+    const { start, end } = this.selectionPainter.getLineBoundary(position);
     let left = caret.left,
       right = caret.right;
     for (const box of this.getBoxesForSelection(

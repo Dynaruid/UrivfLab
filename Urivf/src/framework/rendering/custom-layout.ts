@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed Flutter custom_layout.dart and shifted_box.dart; exact selections and TS differences are in upstream coverage.
+import type { TaffySession } from '../../hosting/taffy.ts';
+import { captureLayout, inLayout } from './layout-context.ts';
+import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { Key, ValueKey, KeyMap, sameKey } from '../../foundation/key.ts';
 import type { Listenable } from '../../foundation/notifier.ts';
 import type { Size, Offset } from '../../ui/geometry.ts';
-import { BoxConstraints } from './constraints.ts';
+import { BoxConstraints, taffyBounds } from './constraints.ts';
 import { RenderBox, ContainerBoxParentData } from './object.ts';
 import type { RenderObject, PipelineOwner, TextBaseline } from './object.ts';
 export type LayoutIdentifier = object | string | number | boolean | bigint | symbol;
@@ -59,40 +62,96 @@ abstract class SizeLayoutDelegate {
       'relayout must implement Listenable',
     );
   }
-  getSize(constraints: BoxConstraints): Size {
+  protected get layoutEngine(): TaffySession {
+    const session = scopes.get(this)?.at(-1)?.session;
+    invariant(
+      session && !session.closed,
+      'missing-taffy-session',
+      'Layout delegate requires an open view session',
+    );
+    return session;
+  }
+  getSize(constraints: BoxConstraints): LayoutResult<Size> {
     return constraints.biggest;
   }
   abstract shouldRelayout(oldDelegate: SizeLayoutDelegate): boolean;
 }
 export abstract class SingleChildLayoutDelegate extends SizeLayoutDelegate {
-  getConstraintsForChild(constraints: BoxConstraints): BoxConstraints {
+  getConstraintsForChild(constraints: BoxConstraints): LayoutResult<BoxConstraints> {
     return constraints;
   }
-  getPositionForChild(_size: Size, _childSize: Size): Offset {
+  getPositionForChild(_size: Size, _childSize: Size): LayoutResult<Offset> {
     return { x: 0, y: 0 };
   }
   abstract override shouldRelayout(oldDelegate: SingleChildLayoutDelegate): boolean;
 }
 interface LayoutScope {
   readonly phase: 'size' | 'layout';
+  readonly session?: TaffySession | undefined;
+  readonly context?: ReturnType<typeof captureLayout>;
   readonly children?: KeyMap<RenderBox<RenderObject>>;
   readonly pending?: Set<RenderBox<RenderObject>>;
 }
-const scopes = new WeakMap<MultiChildLayoutDelegate, LayoutScope[]>();
-function withScope<T>(
-  delegate: MultiChildLayoutDelegate,
-  scope: LayoutScope,
-  callback: () => T,
-): T {
+const scopes = new WeakMap<SizeLayoutDelegate, LayoutScope[]>();
+function withScope<T>(delegate: SizeLayoutDelegate, scope: LayoutScope, callback: () => T): T {
   const stack = scopes.get(delegate) ?? [];
   scopes.set(delegate, stack);
-  stack.push(scope);
-  try {
-    return callback();
-  } finally {
-    stack.pop();
+  stack.push({ ...scope, context: captureLayout() });
+  const entry = stack.at(-1)!;
+  const pop = () => {
+    const index = stack.lastIndexOf(entry);
+    if (index >= 0) stack.splice(index, 1);
     if (!stack.length) scopes.delete(delegate);
+  };
+  try {
+    const result = callback();
+    if (result instanceof Promise) return result.finally(pop) as T;
+    pop();
+    return result;
+  } catch (error) {
+    pop();
+    throw error;
   }
+}
+// The same delegate instance may serve two views. Its helpers use its active
+// scope, so an unrelated invocation waits while an async callback owns it.
+const delegateLayouts = new WeakMap<
+  SizeLayoutDelegate,
+  { owner: RenderObject; done: Promise<void> }
+>();
+function invokeDelegate<T>(
+  owner: RenderObject,
+  delegate: SizeLayoutDelegate,
+  scope: LayoutScope,
+  callback: () => LayoutResult<T>,
+): LayoutResult<T> {
+  const running = delegateLayouts.get(delegate);
+  if (running) {
+    let ancestor: RenderObject | undefined = owner;
+    while (ancestor && ancestor !== running.owner) ancestor = ancestor.parent;
+    if (!ancestor) {
+      const context = captureLayout();
+      return running.done.then(() =>
+        inLayout(context, () => invokeDelegate(owner, delegate, scope, callback), undefined),
+      );
+    }
+  }
+  const result = withScope(delegate, scope, callback);
+  if (result instanceof Promise && !running) {
+    const slot = {
+      owner,
+      done: result.then(
+        () => {},
+        () => {},
+      ),
+    };
+    delegateLayouts.set(delegate, slot);
+    // Clear before independent callers queued on done resume.
+    void slot.done.then(() => {
+      if (delegateLayouts.get(delegate) === slot) delegateLayouts.delete(delegate);
+    });
+  }
+  return result;
 }
 export abstract class MultiChildLayoutDelegate extends SizeLayoutDelegate {
   private scope(): LayoutScope {
@@ -107,30 +166,44 @@ export abstract class MultiChildLayoutDelegate extends SizeLayoutDelegate {
   hasChild(id: LayoutIdentifier): boolean {
     return this.scope().children!.has(layoutIdKey(id));
   }
-  layoutChild(id: LayoutIdentifier, constraints: BoxConstraints): Size {
-    const scope = this.scope(),
-      child = scope.children!.get(layoutIdKey(id));
-    invariant(child, 'missing-layout-child', 'Custom layout requested a non-existent child');
-    invariant(
-      constraints instanceof BoxConstraints,
-      'invalid-custom-constraints',
-      'layoutChild requires BoxConstraints',
+  layoutChild(id: LayoutIdentifier, constraints: BoxConstraints): LayoutResult<Size> {
+    const scope = this.scope();
+    return inLayout(
+      scope.context!,
+      () =>
+        layoutSteps(this, function* () {
+          const child = scope.children!.get(layoutIdKey(id));
+          invariant(child, 'missing-layout-child', 'Custom layout requested a non-existent child');
+          invariant(
+            constraints instanceof BoxConstraints,
+            'invalid-custom-constraints',
+            'layoutChild requires BoxConstraints',
+          );
+          constraints.debugAssertIsValid({ isAppliedConstraint: true });
+          invariant(
+            scope.pending!.delete(child),
+            'duplicate-child-layout',
+            'Each custom layout child must be laid out exactly once',
+          );
+          yield* readLayout(child.layout(constraints, { parentUsesSize: true }));
+          return child.size;
+        }),
+      undefined,
     );
-    constraints.debugAssertIsValid({ isAppliedConstraint: true });
-    invariant(
-      scope.pending!.delete(child),
-      'duplicate-child-layout',
-      'Each custom layout child must be laid out exactly once',
-    );
-    child.layout(constraints, { parentUsesSize: true });
-    return child.size;
   }
   positionChild(id: LayoutIdentifier, offset: Offset): void {
-    const child = this.scope().children!.get(layoutIdKey(id));
+    const scope = this.scope();
+    const child = scope.children!.get(layoutIdKey(id));
     invariant(child, 'missing-layout-child', 'Custom layout positioned a non-existent child');
-    child.layoutOffset = position(offset);
+    inLayout(
+      scope.context!,
+      () => {
+        child.layoutOffset = position(offset);
+      },
+      undefined,
+    );
   }
-  abstract performLayout(size: Size): void;
+  abstract performLayout(size: Size): LayoutResult<void>;
   abstract override shouldRelayout(oldDelegate: MultiChildLayoutDelegate): boolean;
   toString(): string {
     return this.constructor.name;
@@ -141,24 +214,6 @@ export class MultiChildLayoutParentData extends ContainerBoxParentData<RenderBox
   override toString(): string {
     return `${super.toString()}; id=${String(this.id)}`;
   }
-}
-function delegateSize(delegate: SizeLayoutDelegate, constraints: BoxConstraints): Size {
-  const compute = () => {
-    const size = delegate.getSize(constraints);
-    invariant(
-      size &&
-        typeof size.width === 'number' &&
-        !Number.isNaN(size.width) &&
-        typeof size.height === 'number' &&
-        !Number.isNaN(size.height),
-      'invalid-custom-size',
-      'Custom layout size must contain numeric dimensions without NaN',
-    );
-    return constraints.constrain(size);
-  };
-  return delegate instanceof MultiChildLayoutDelegate
-    ? withScope(delegate, { phase: 'size' }, compute)
-    : compute();
 }
 interface Subscription {
   readonly source: Listenable;
@@ -293,29 +348,54 @@ abstract class RenderDelegateBox<D extends SizeLayoutDelegate> extends RenderBox
     }
     failures(errors, 'Custom layout teardown failed');
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return delegateSize(this.current, constraints);
+  protected callDelegate<T>(
+    phase: LayoutScope['phase'],
+    callback: (delegate: D) => LayoutResult<T>,
+  ): LayoutResult<T> {
+    const delegate = this.current;
+    return invokeDelegate(this, delegate, { phase, session: this.layoutSession }, () =>
+      callback(delegate),
+    );
   }
-  private intrinsicDimension(dimension: 'width' | 'height', input: number): number {
-    const size = delegateSize(
-        this.current,
-        dimension === 'width'
-          ? BoxConstraints.tightForFinite(Infinity, input)
-          : BoxConstraints.tightForFinite(input, Infinity),
-      ),
-      value = size[dimension];
-    return Number.isFinite(value) ? value : 0;
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return this.callDelegate('size', (delegate) =>
+      afterLayout(delegate.getSize(constraints), (size) => {
+        invariant(
+          size &&
+            typeof size.width === 'number' &&
+            !Number.isNaN(size.width) &&
+            typeof size.height === 'number' &&
+            !Number.isNaN(size.height),
+          'invalid-custom-size',
+          'Custom layout size must contain numeric dimensions without NaN',
+        );
+        if (constraints.constructor !== BoxConstraints) return constraints.constrain(size);
+        return this.requiredLayoutSession.delegateSize({
+          bounds: taffyBounds(constraints),
+          natural: size,
+        });
+      }),
+    );
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
+  private intrinsicDimension(dimension: 'width' | 'height', input: number): LayoutResult<number> {
+    const constraints =
+      dimension === 'width'
+        ? BoxConstraints.tightForFinite(Infinity, input)
+        : BoxConstraints.tightForFinite(input, Infinity);
+    return afterLayout(this.computeDryLayout(constraints), (size) =>
+      Number.isFinite(size[dimension]) ? size[dimension] : 0,
+    );
+  }
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
     return this.intrinsicDimension('width', height);
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
     return this.intrinsicDimension('width', height);
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
     return this.intrinsicDimension('height', width);
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
     return this.intrinsicDimension('height', width);
   }
 }
@@ -333,51 +413,71 @@ export class RenderCustomSingleChildLayoutBox extends RenderDelegateBox<SingleCh
   set child(value: RenderBox<RenderObject> | undefined) {
     this.setChildren(value ? [value] : []);
   }
-  private childConstraints(constraints: BoxConstraints): BoxConstraints {
-    const child = this.delegate.getConstraintsForChild(constraints);
-    invariant(
-      child instanceof BoxConstraints,
-      'invalid-custom-constraints',
-      'Single child delegate must return BoxConstraints',
+  private childConstraints(constraints: BoxConstraints): LayoutResult<BoxConstraints> {
+    return this.callDelegate('layout', (delegate) =>
+      afterLayout(delegate.getConstraintsForChild(constraints), (child) => {
+        invariant(
+          child instanceof BoxConstraints,
+          'invalid-custom-constraints',
+          'Single child delegate must return BoxConstraints',
+        );
+        child.debugAssertIsValid({ isAppliedConstraint: true });
+        return child;
+      }),
     );
-    child.debugAssertIsValid({ isAppliedConstraint: true });
-    return child;
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const size = this.getDryLayout(constraints);
-    this.size = size;
-    const child = this.child;
-    if (child) {
-      const inner = this.childConstraints(constraints);
-      child.layout(inner, { parentUsesSize: !inner.isTight });
-      child.layoutOffset = position(
-        this.delegate.getPositionForChild(size, inner.isTight ? inner.smallest : child.size),
-      );
-    }
-    return size;
+  private childOffset(size: Size, child: Size): LayoutResult<Offset> {
+    return this.callDelegate('layout', (delegate) =>
+      afterLayout(delegate.getPositionForChild(size, child), position),
+    );
+  }
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(this.getDryLayout(constraints));
+      this.size = size;
+      const child = this.child;
+      if (child) {
+        const inner = yield* readLayout(this.childConstraints(constraints));
+        yield* readLayout(child.layout(inner, { parentUsesSize: !inner.isTight }));
+        child.layoutOffset = yield* readLayout(
+          this.childOffset(size, inner.isTight ? inner.smallest : child.size),
+        );
+      }
+      return size;
+    });
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const child = this.child;
-    if (!child) return null;
-    const inner = this.childConstraints(constraints),
-      value = child.getDryBaseline(inner, baseline);
-    return value === null
-      ? null
-      : value +
-          position(
-            this.delegate.getPositionForChild(
-              this.getDryLayout(constraints),
-              inner.isTight ? inner.smallest : child.getDryLayout(inner),
-            ),
-          ).y;
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      if (!child) return null;
+      const inner = yield* readLayout(this.childConstraints(constraints)),
+        value = yield* readLayout(child.getDryBaseline(inner, baseline));
+      if (value === null) return null;
+      const size = yield* readLayout(this.getDryLayout(constraints));
+      const childSize = inner.isTight
+        ? inner.smallest
+        : yield* readLayout(child.getDryLayout(inner));
+      const position = yield* readLayout(this.childOffset(size, childSize));
+      return this.requiredLayoutSession.positionedBaseline([
+        { baseline: value, offset: position.y },
+      ]);
+    });
   }
-  protected override computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
-    const child = this.child,
-      value = child?.getDistanceToActualBaseline(baseline) ?? null;
-    return child && value !== null ? value + child.layoutOffset.y : null;
+  protected override computeDistanceToActualBaseline(
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const child = this.child,
+        value = (yield* readLayout(child?.getDistanceToActualBaseline(baseline))) ?? null;
+      return child && value !== null
+        ? this.requiredLayoutSession.positionedBaseline([
+            { baseline: value, offset: child.layoutOffset.y },
+          ])
+        : null;
+    });
   }
 }
 export class RenderCustomMultiChildLayoutBox extends RenderDelegateBox<MultiChildLayoutDelegate> {
@@ -397,31 +497,43 @@ export class RenderCustomMultiChildLayoutBox extends RenderDelegateBox<MultiChil
     if (!(child.parentData instanceof MultiChildLayoutParentData))
       child.parentData = new MultiChildLayoutParentData();
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const size = this.getDryLayout(constraints);
-    this.size = size;
-    const children = new KeyMap<RenderBox<RenderObject>>(),
-      pending = new Set<RenderBox<RenderObject>>();
-    for (const child of this.children) {
-      const data = child.parentData;
-      invariant(
-        data instanceof MultiChildLayoutParentData && data.id !== undefined,
-        'missing-layout-id',
-        'Every custom multi layout child requires LayoutId',
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(this.getDryLayout(constraints));
+      this.size = size;
+      const children = new KeyMap<RenderBox<RenderObject>>(),
+        pending = new Set<RenderBox<RenderObject>>();
+      for (const child of this.children) {
+        const data = child.parentData;
+        invariant(
+          data instanceof MultiChildLayoutParentData && data.id !== undefined,
+          'missing-layout-id',
+          'Every custom multi layout child requires LayoutId',
+        );
+        const key = layoutIdKey(data.id);
+        invariant(
+          !children.has(key),
+          'duplicate-layout-id',
+          'Custom multi child IDs must be unique',
+        );
+        children.set(key, child);
+        pending.add(child);
+      }
+      const delegate = this.delegate;
+      yield* readLayout(
+        invokeDelegate(
+          this,
+          delegate,
+          { phase: 'layout', children, pending, session: this.layoutSession },
+          () => delegate.performLayout(size),
+        ),
       );
-      const key = layoutIdKey(data.id);
-      invariant(!children.has(key), 'duplicate-layout-id', 'Custom multi child IDs must be unique');
-      children.set(key, child);
-      pending.add(child);
-    }
-    withScope(this.delegate, { phase: 'layout', children, pending }, () => {
-      this.delegate.performLayout(size);
       invariant(
         pending.size === 0,
         'unlaid-custom-children',
         'Each custom layout child must be laid out exactly once',
       );
+      return size;
     });
-    return size;
   }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter rendering/proxy_box.dart at the recorded pin.
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { RenderProxyBox } from './boxes.ts';
 import type { RenderBox, RenderObject, TextBaseline, HitTestEntry } from './object.ts';
@@ -36,38 +37,72 @@ export class RenderOffstage extends RenderProxyBox {
   override get isDisplayed(): boolean {
     return !this.offstage && super.isDisplayed;
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return this.offstage ? 0 : super.computeMinIntrinsicWidth(height);
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    const parentComputeMinIntrinsicWidth = super.computeMinIntrinsicWidth.bind(this);
+    return layoutSteps(this, function* () {
+      return this.offstage ? 0 : yield* readLayout(parentComputeMinIntrinsicWidth(height));
+    });
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return this.offstage ? 0 : super.computeMaxIntrinsicWidth(height);
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    const parentComputeMaxIntrinsicWidth = super.computeMaxIntrinsicWidth.bind(this);
+    return layoutSteps(this, function* () {
+      return this.offstage ? 0 : yield* readLayout(parentComputeMaxIntrinsicWidth(height));
+    });
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return this.offstage ? 0 : super.computeMinIntrinsicHeight(width);
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    const parentComputeMinIntrinsicHeight = super.computeMinIntrinsicHeight.bind(this);
+    return layoutSteps(this, function* () {
+      return this.offstage ? 0 : yield* readLayout(parentComputeMinIntrinsicHeight(width));
+    });
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return this.offstage ? 0 : super.computeMaxIntrinsicHeight(width);
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    const parentComputeMaxIntrinsicHeight = super.computeMaxIntrinsicHeight.bind(this);
+    return layoutSteps(this, function* () {
+      return this.offstage ? 0 : yield* readLayout(parentComputeMaxIntrinsicHeight(width));
+    });
   }
-  protected override computeDistanceToActualBaseline(b: TextBaseline): number | null {
-    return this.offstage ? null : super.computeDistanceToActualBaseline(b);
+  protected override computeDistanceToActualBaseline(b: TextBaseline): LayoutResult<number | null> {
+    const parentComputeDistanceToActualBaseline = super.computeDistanceToActualBaseline.bind(this);
+    return layoutSteps(this, function* () {
+      return this.offstage ? null : yield* readLayout(parentComputeDistanceToActualBaseline(b));
+    });
   }
-  protected override computeDryBaseline(c: BoxConstraints, b: TextBaseline): number | null {
-    return this.offstage ? null : super.computeDryBaseline(c, b);
+  protected override computeDryBaseline(
+    c: BoxConstraints,
+    b: TextBaseline,
+  ): LayoutResult<number | null> {
+    const parentComputeDryBaseline = super.computeDryBaseline.bind(this);
+    return layoutSteps(this, function* () {
+      return this.offstage ? null : yield* readLayout(parentComputeDryBaseline(c, b));
+    });
   }
-  protected override computeDryLayout(c: BoxConstraints): Size {
-    return this.offstage ? c.smallest : super.computeDryLayout(c);
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
+    const parentComputeDryLayout = super.computeDryLayout.bind(this);
+    return layoutSteps(this, function* () {
+      return this.offstage ? c.smallest : yield* readLayout(parentComputeDryLayout(c));
+    });
   }
-  protected override performResize(): void {
-    invariant(this.offstage, 'invalid-offstage-resize', 'Only offstage boxes resize independently');
-    super.performResize();
+  protected override performResize(): LayoutResult<void> {
+    const parentPerformResize = super.performResize.bind(this);
+    return layoutSteps(this, function* () {
+      invariant(
+        this.offstage,
+        'invalid-offstage-resize',
+        'Only offstage boxes resize independently',
+      );
+      yield* readLayout(parentPerformResize());
+    });
   }
-  protected override performLayout(c: BoxConstraints): Size {
-    if (!this.offstage) return super.performLayout(c);
-    if (this.child) {
-      this.child.layout(c);
-      this.child.layoutOffset = { x: 0, y: 0 };
-    }
-    return this.size;
+  protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      if (!this.offstage) return yield* readLayout(parentPerformLayout(c));
+      if (this.child) {
+        yield* readLayout(this.child.layout(c));
+        this.child.layoutOffset = { x: 0, y: 0 };
+      }
+      return this.size;
+    });
   }
   override hitTest(position: Offset, result: HitTestEntry[], toLocal?: TransformMatrix): boolean {
     return !this.offstage && super.hitTest(position, result, toLocal);

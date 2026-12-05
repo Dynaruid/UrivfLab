@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Bounded Overlay/Navigator theater; pinned overlay.dart lays out onstage children.
+import { type LayoutResult } from '../../rendering/layout-result.ts';
 import { invariant } from '../../../foundation/errors.ts';
 import { RenderObjectWidget } from '../framework.ts';
 import type { Widget, BuildContext } from '../framework.ts';
@@ -52,7 +53,7 @@ class RenderTheater extends RenderStack {
       this.markNeedsLayout();
     }
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
     invariant(
       constraints.hasBoundedWidth && constraints.hasBoundedHeight,
       'unbounded-overlay',
@@ -60,7 +61,7 @@ class RenderTheater extends RenderStack {
     );
     return super.computeDryLayout(constraints);
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
     invariant(
       constraints.hasBoundedWidth && constraints.hasBoundedHeight,
       'unbounded-overlay',

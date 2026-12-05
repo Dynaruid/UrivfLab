@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import { layoutSteps, readLayout, type LayoutResult } from '../rendering/layout-result.ts';
 import type { Size } from '../../ui/geometry.ts';
 import type { TextDirection } from '../../ui/typography.ts';
-import { BoxConstraints } from '../rendering/constraints.ts';
+import { BoxConstraints, boxConstraintsFromTaffy } from '../rendering/constraints.ts';
 import { MultiChildLayoutDelegate } from '../rendering/custom-layout.ts';
 import { Directionality } from './app-data.ts';
 import { CustomMultiChildLayout, LayoutId } from './custom-layout.ts';
@@ -62,41 +63,52 @@ class ToolbarLayout extends MultiChildLayoutDelegate {
     super();
   }
 
-  override performLayout({ width, height }: Size): void {
-    const rtl = this.direction === 'rtl';
-    let leadingWidth = 0;
-    let trailingWidth = 0;
-    if (this.hasChild('leading')) {
-      leadingWidth = this.layoutChild(
-        'leading',
-        new BoxConstraints(0, width, height, height),
-      ).width;
-      this.positionChild('leading', { x: rtl ? width - leadingWidth : 0, y: 0 });
-    }
-    if (this.hasChild('trailing')) {
-      const trailing = this.layoutChild('trailing', BoxConstraints.loose({ width, height }));
-      trailingWidth = trailing.width;
-      this.positionChild('trailing', {
-        x: rtl ? 0 : width - trailingWidth,
-        y: (height - trailing.height) / 2,
-      });
-    }
-    if (this.hasChild('middle')) {
-      const maxWidth = Math.max(0, width - leadingWidth - trailingWidth - 2 * this.middleSpacing);
-      const middle = this.layoutChild('middle', new BoxConstraints(0, maxWidth, 0, height));
-      const margin = leadingWidth + this.middleSpacing;
-      let start = margin;
-      if (this.centerMiddle) {
-        start = (width - middle.width) / 2;
-        if (start + middle.width > width - trailingWidth)
-          start = width - trailingWidth - middle.width - this.middleSpacing;
-        else start = Math.max(start, margin);
+  override performLayout({ width, height }: Size): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const rtl = this.direction === 'rtl';
+      const size = { width, height };
+      const leading = this.hasChild('leading')
+        ? yield* readLayout(
+            this.layoutChild('leading', new BoxConstraints(0, width, height, height)),
+          )
+        : null;
+      if (leading) {
+        const start = yield* readLayout(
+          this.layoutEngine.navigationToolbar({
+            size,
+            leading: leading.width,
+            trailing: { width: 0, height: 0 },
+            spacing: this.middleSpacing,
+            center: this.centerMiddle,
+            rtl,
+            middle: null,
+          }),
+        );
+        this.positionChild('leading', start.leading);
       }
-      this.positionChild('middle', {
-        x: rtl ? width - middle.width - start : start,
-        y: (height - middle.height) / 2,
-      });
-    }
+      const trailing = this.hasChild('trailing')
+        ? yield* readLayout(this.layoutChild('trailing', BoxConstraints.loose(size)))
+        : null;
+      const input = {
+        size,
+        leading: leading?.width ?? 0,
+        trailing: trailing ?? { width: 0, height: 0 },
+        spacing: this.middleSpacing,
+        center: this.centerMiddle,
+        rtl,
+      };
+      const plan = yield* readLayout(
+        this.layoutEngine.navigationToolbar({ ...input, middle: null }),
+      );
+      if (trailing) this.positionChild('trailing', plan.trailing);
+      if (this.hasChild('middle')) {
+        const middle = yield* readLayout(
+          this.layoutChild('middle', boxConstraintsFromTaffy(plan.slot)),
+        );
+        const placed = yield* readLayout(this.layoutEngine.navigationToolbar({ ...input, middle }));
+        this.positionChild('middle', placed.middle);
+      }
+    });
   }
 
   override shouldRelayout(old: ToolbarLayout): boolean {

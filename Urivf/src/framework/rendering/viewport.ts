@@ -1,15 +1,31 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import {
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  PublishedLayoutValue,
+  type LayoutResult,
+} from './layout-result.ts';
 import type { Clip } from '../../ui/clip.ts';
+import { supportsPaddedScroll, supportsScrollPlan } from '../../hosting/taffy.ts';
+import {
+  scrollPlanConstraints,
+  matchesScrollResponse,
+  measuredInsets,
+  ScrollLookahead,
+  type PreparedScroll,
+} from './taffy-scroll.ts';
 import { RenderBox, RenderObject } from './object.ts';
 import type {
   PipelineOwner,
   HitTestEntry as LegacyHitTestEntry,
   ShowOnScreenOptions,
 } from './object.ts';
-import { BoxConstraints } from './constraints.ts';
+import { BoxConstraints, taffyBounds } from './constraints.ts';
 import {
   RenderSliver,
+  RenderSliverToBoxAdapter,
   SliverConstraints,
   SliverHitTestResult,
   SliverPhysicalParentData,
@@ -200,6 +216,18 @@ export interface RenderViewportBaseOptions {
   readonly paintOrder?: SliverPaintOrder;
   readonly clipBehavior?: Clip;
 }
+// Only predict from a size actually read after child.layout(parentUsesSize: true).
+const measuredScrollExtents = new WeakMap<RenderSliver, number>();
+function sequenceOptions(plan: import('../../hosting/taffy.generated.ts').SequenceStart) {
+  return {
+    scrollOffset: plan.scroll,
+    overlap: plan.overlap,
+    layoutOffset: plan.layout,
+    remainingPaintExtent: plan.paint,
+    remainingCacheExtent: plan.cache,
+    cacheOrigin: plan.origin,
+  };
+}
 export interface SliverChildSequence {
   readonly child: RenderSliver | null;
   readonly scrollOffset: number;
@@ -295,7 +323,14 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
   private readonly clipRectLayer = new LayerHandle<ClipRectLayer>();
   protected _calculatedCacheExtent = 0;
   private observingOffset = false;
-  private readonly offsetChanged = () => this.markNeedsLayout();
+  protected scrollLookahead?: ScrollLookahead;
+  private readonly offsetChanged = () => {
+    this.markNeedsLayout();
+    if (this.scrollLookahead) {
+      const sample = this.offset._pixelsForScrollPlan();
+      if (sample !== undefined) this.scrollLookahead.onMotion(sample);
+    }
+  };
   constructor({
     axisDirection = AxisDirection.down,
     crossAxisDirection,
@@ -702,6 +737,7 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
       }
   }
   override detach(): void {
+    delete this.scrollLookahead;
     const errors: unknown[] = [];
     if (this.observingOffset) {
       this.observingOffset = false;
@@ -727,7 +763,7 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
       );
     return true;
   }
-  protected override computeMinIntrinsicWidth(_height: number): number {
+  protected override computeMinIntrinsicWidth(_height: number): LayoutResult<number> {
     if (FoundationBuildMode.debug)
       invariant(
         this.debugThrowIfNotCheckingIntrinsics(),
@@ -736,7 +772,7 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
       );
     return 0;
   }
-  protected override computeMaxIntrinsicWidth(_height: number): number {
+  protected override computeMaxIntrinsicWidth(_height: number): LayoutResult<number> {
     if (FoundationBuildMode.debug)
       invariant(
         this.debugThrowIfNotCheckingIntrinsics(),
@@ -745,7 +781,7 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
       );
     return 0;
   }
-  protected override computeMinIntrinsicHeight(_width: number): number {
+  protected override computeMinIntrinsicHeight(_width: number): LayoutResult<number> {
     if (FoundationBuildMode.debug)
       invariant(
         this.debugThrowIfNotCheckingIntrinsics(),
@@ -754,7 +790,7 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
       );
     return 0;
   }
-  protected override computeMaxIntrinsicHeight(_width: number): number {
+  protected override computeMaxIntrinsicHeight(_width: number): LayoutResult<number> {
     if (FoundationBuildMode.debug)
       invariant(
         this.debugThrowIfNotCheckingIntrinsics(),
@@ -763,107 +799,178 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
       );
     return 0;
   }
-  protected layoutChildSequence({
-    child,
-    scrollOffset,
-    overlap,
-    layoutOffset,
-    remainingPaintExtent,
-    mainAxisExtent,
-    crossAxisExtent,
-    growthDirection,
-    advance,
-    remainingCacheExtent,
-    cacheOrigin,
-  }: SliverChildSequence): number {
-    if (FoundationBuildMode.debug)
-      invariant(
-        Number.isFinite(scrollOffset) && scrollOffset >= 0,
-        'invalid-sliver-sequence-offset',
-        'Sequence offset must be finite and nonnegative',
-      );
-    const initialLayoutOffset = layoutOffset,
-      adjusted = applyGrowthDirectionToScrollDirection(
+  private readonly sliverPrefixes = new WeakMap<
+    RenderSliver,
+    PublishedLayoutValue<{ scroll: number; obstruction: number } | undefined>
+  >();
+  protected prefixOf(child: RenderSliver) {
+    return this.sliverPrefixes.get(child)?.value;
+  }
+  protected layoutChildSequence(
+    {
+      child,
+      scrollOffset,
+      overlap,
+      layoutOffset,
+      remainingPaintExtent,
+      mainAxisExtent,
+      crossAxisExtent,
+      growthDirection,
+      advance,
+      remainingCacheExtent,
+      cacheOrigin,
+    }: SliverChildSequence,
+    prepared?: PreparedScroll,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      if (FoundationBuildMode.debug)
+        invariant(
+          Number.isFinite(scrollOffset) && scrollOffset >= 0,
+          'invalid-sliver-sequence-offset',
+          'Sequence offset must be finite and nonnegative',
+        );
+      const adjusted = applyGrowthDirectionToScrollDirection(
         this.offset.userScrollDirection,
         growthDirection,
       );
-    let maxPaintOffset = layoutOffset + overlap,
-      precedingScrollExtent = 0;
-    while (child !== null) {
-      const sliverScrollOffset = scrollOffset <= 0 ? 0 : scrollOffset,
-        correctedCacheOrigin = Math.max(cacheOrigin, -sliverScrollOffset),
-        cacheExtentCorrection = cacheOrigin - correctedCacheOrigin;
-      child.layout(
-        new SliverConstraints({
+      if (child === null) return 0;
+      const session = this.requiredLayoutSession;
+      let step =
+        prepared?.result.begin ??
+        (yield* readLayout(
+          session.viewportStep({
+            start: {
+              scroll: scrollOffset,
+              overlap,
+              layout: layoutOffset,
+              paint: remainingPaintExtent,
+              cache: remainingCacheExtent,
+              origin: cacheOrigin,
+            },
+            cursor: null,
+            geometry: null,
+          }),
+        ));
+      while (child !== null) {
+        const d = step.child;
+        const childConstraints = new SliverConstraints({
           axisDirection: this.axisDirection,
           growthDirection,
           userScrollDirection: adjusted,
-          scrollOffset: sliverScrollOffset,
-          precedingScrollExtent,
-          overlap: maxPaintOffset - layoutOffset,
-          remainingPaintExtent: Math.max(
-            0,
-            remainingPaintExtent - layoutOffset + initialLayoutOffset,
-          ),
+          scrollOffset: d.scroll,
+          precedingScrollExtent: d.preceding,
+          overlap: d.overlap,
+          remainingPaintExtent: d.paint,
           crossAxisExtent,
           crossAxisDirection: this.crossAxisDirection,
           viewportMainAxisExtent: mainAxisExtent,
-          remainingCacheExtent: Math.max(0, remainingCacheExtent + cacheExtentCorrection),
-          cacheOrigin: correctedCacheOrigin,
-        }),
-        { parentUsesSize: true },
-      );
-      const geometry = child.geometry!;
-      if (FoundationBuildMode.debug) geometry.debugAssertIsValid();
-      if (geometry.scrollOffsetCorrection !== null) return geometry.scrollOffsetCorrection;
-      const effectiveLayoutOffset = layoutOffset + geometry.paintOrigin;
-      this.updateChildLayoutOffset(
-        child,
-        geometry.visible || scrollOffset > 0
-          ? effectiveLayoutOffset
-          : -scrollOffset + initialLayoutOffset,
-        growthDirection,
-      );
-      maxPaintOffset = Math.max(effectiveLayoutOffset + geometry.paintExtent, maxPaintOffset);
-      scrollOffset -= geometry.scrollExtent;
-      precedingScrollExtent += geometry.scrollExtent;
-      layoutOffset += geometry.layoutExtent;
-      if (geometry.cacheExtent !== 0) {
-        remainingCacheExtent -= geometry.cacheExtent - cacheExtentCorrection;
-        cacheOrigin = Math.min(correctedCacheOrigin + geometry.cacheExtent, 0);
+          remainingCacheExtent: d.cache,
+          cacheOrigin: d.origin,
+        });
+        if (prepared) scrollPlanConstraints.set(childConstraints, prepared);
+        yield* readLayout(child.layout(childConstraints, { parentUsesSize: true }));
+        const g = child.geometry!;
+        if (FoundationBuildMode.debug) g.debugAssertIsValid();
+        if (g.scrollOffsetCorrection !== null) return g.scrollOffsetCorrection;
+        const preceding = step.cursor.preceding,
+          obstruction = step.cursor.obstruction;
+        const response = {
+          maximum: g.maxPaintExtent,
+          obstruction: g.maxScrollObstructionExtent,
+          axis:
+            this instanceof RenderViewport &&
+            this.computeAbsolutePaintOffset ===
+              RenderViewportBase.prototype.computeAbsolutePaintOffset
+              ? this.paintAxis(mainAxisExtent, growthDirection)
+              : null,
+          correction: g.scrollOffsetCorrection,
+          paint_origin: g.paintOrigin,
+          paint: g.paintExtent,
+          scroll: g.scrollExtent,
+          layout: g.layoutExtent,
+          cache: g.cacheExtent,
+          visible: g.visible,
+        };
+        if (prepared && Object.getPrototypeOf(child) === RenderSliverToBoxAdapter.prototype)
+          measuredScrollExtents.set(child, response.scroll);
+        step =
+          prepared && matchesScrollResponse(prepared, response)
+            ? (prepared.finished ?? prepared.result.placement)!.end
+            : yield* readLayout(
+                session.viewportStep({ start: null, cursor: step.cursor, geometry: response }),
+              );
+        prepared = undefined;
+        if (step.correction !== null) return step.correction;
+        let prefix = this.sliverPrefixes.get(child);
+        if (!prefix)
+          this.sliverPrefixes.set(
+            child,
+            (prefix = new PublishedLayoutValue<{ scroll: number; obstruction: number } | undefined>(
+              undefined,
+            )),
+          );
+        const scroll = growthDirection === GrowthDirection.forward ? preceding : -preceding;
+        if (prefix.value?.scroll !== scroll || prefix.value.obstruction !== obstruction)
+          prefix.value = { scroll, obstruction };
+        if (
+          step.physical &&
+          this.updateChildLayoutOffset === RenderViewport.prototype['updateChildLayoutOffset']
+        )
+          yield* readLayout(
+            this.updateChildLayoutOffset(
+              child,
+              step.offset!,
+              growthDirection,
+              new Offset(step.physical.x, step.physical.y),
+            ),
+          );
+        else yield* readLayout(this.updateChildLayoutOffset(child, step.offset!, growthDirection));
+        // Custom owners retain their original ordered hooks and any additional state.
+        if (
+          this.updateOutOfBandData === RenderViewport.prototype['updateOutOfBandData'] ||
+          this.updateOutOfBandData === RenderShrinkWrappingViewport.prototype['updateOutOfBandData']
+        )
+          this.updateOutOfBandData(growthDirection, g, step.cursor);
+        else this.updateOutOfBandData(growthDirection, g);
+        child = advance(child);
       }
-      this.updateOutOfBandData(growthDirection, geometry);
-      child = advance(child);
-    }
-    return 0;
+      return 0;
+    });
   }
   protected abstract updateOutOfBandData(
     growthDirection: GrowthDirection,
     geometry: SliverGeometry,
+    cursor?: import('../../hosting/taffy.generated.ts').SequenceCursor,
   ): void;
   protected abstract updateChildLayoutOffset(
     child: RenderSliver,
     layoutOffset: number,
     growthDirection: GrowthDirection,
-  ): void;
+    physical?: Offset,
+  ): LayoutResult<void>;
   protected abstract paintOffsetOf(child: RenderSliver): Offset;
+  protected paintAxis(main: number, growth: GrowthDirection) {
+    const axis = applyGrowthDirectionToAxisDirection(this.axisDirection, growth);
+    return {
+      main,
+      horizontal: axisDirectionToAxis(axis) === Axis.horizontal,
+      reverse: axis === AxisDirection.left || axis === AxisDirection.up,
+    };
+  }
   computeAbsolutePaintOffset(
     child: RenderSliver,
     layoutOffset: number,
-    growthDirection: GrowthDirection,
-  ): Offset {
-    switch (applyGrowthDirectionToAxisDirection(this.axisDirection, growthDirection)) {
-      case AxisDirection.up:
-        return new Offset(0, this.size.height - layoutOffset - child.geometry!.paintExtent);
-      case AxisDirection.left:
-        return new Offset(this.size.width - layoutOffset - child.geometry!.paintExtent, 0);
-      case AxisDirection.right:
-        return new Offset(layoutOffset, 0);
-      case AxisDirection.down:
-        return new Offset(0, layoutOffset);
-      default:
-        throw new TypeError('Unknown axis');
-    }
+    growth: GrowthDirection,
+  ): LayoutResult<Offset> {
+    const main = this.axis === Axis.horizontal ? this.size.width : this.size.height;
+    return afterLayout(
+      this.requiredLayoutSession.viewportOffset({
+        axis: this.paintAxis(main, growth),
+        layout: layoutOffset,
+        paint: child.geometry!.paintExtent,
+      }),
+      (point) => new Offset(point.x, point.y),
+    );
   }
   get childrenInPaintOrder(): readonly RenderSliver[] {
     return this.paintOrder === SliverPaintOrder.firstIsTop
@@ -892,6 +999,7 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
     result: LegacyHitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
+    if (!this.hasSize && this.owner?.taffy?.target === 'native') return false;
     invariant(this.hasSize, 'missing-hit-test-size', 'Viewport hit testing requires layout');
     if (!contains({ x: 0, y: 0, ...this.size }, position)) return false;
     let hit = false;
@@ -1026,118 +1134,171 @@ export class RenderViewport extends RenderViewportBase {
     );
     return constraints.biggest;
   }
-  protected override performLayout(_constraints: BoxConstraints): Size {
-    const main = this.axis === Axis.vertical ? this.size.height : this.size.width,
-      cross = this.axis === Axis.vertical ? this.size.width : this.size.height;
-    this.offset.applyViewportDimension(main);
-    if (this.center === null) {
+  protected override performLayout(_constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const main = this.axis === Axis.vertical ? this.size.height : this.size.width,
+        cross = this.axis === Axis.vertical ? this.size.width : this.size.height;
+      this.offset.applyViewportDimension(main);
+      if (this.center === null) {
+        invariant(
+          this.firstChild === null,
+          'missing-viewport-center',
+          'Nonempty viewport requires its actual center sliver',
+        );
+        this._minScrollExtent = 0;
+        this._maxScrollExtent = 0;
+        this._hasVisualOverflow = false;
+        this.offset.applyContentDimensions(0, 0);
+        return this.size;
+      }
       invariant(
-        this.firstChild === null,
-        'missing-viewport-center',
-        'Nonempty viewport requires its actual center sliver',
+        this.center.parent === this,
+        'invalid-viewport-center',
+        'Center must belong to this viewport',
+      );
+      const adjustment = this.center.centerOffsetAdjustment,
+        maxCycles = RenderViewport._maxLayoutCyclesPerChild * this.childCount;
+      let count = 0;
+      do {
+        const correction = yield* readLayout(
+          this._attemptLayout(main, cross, this.offset.pixels + adjustment),
+        );
+        if (correction !== 0) this.offset.correctBy(correction);
+        else {
+          const limits = yield* readLayout(
+            this.requiredLayoutSession.contentExtents({
+              minimum: this._minScrollExtent,
+              maximum: this._maxScrollExtent,
+              viewport: main,
+              anchor: this.anchor,
+            }),
+          );
+          if (this.offset.applyContentDimensions(limits.minimum, limits.maximum)) return this.size;
+        }
+        count++;
+      } while (count < maxCycles);
+      throw new Error('RenderViewport exceeded its maximum number of layout cycles');
+    });
+  }
+  private _attemptLayout(
+    main: number,
+    cross: number,
+    correctedOffset: number,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      invariant(
+        Number.isFinite(main) &&
+          main >= 0 &&
+          Number.isFinite(cross) &&
+          cross >= 0 &&
+          Number.isFinite(correctedOffset),
+        'invalid-viewport-geometry',
+        'Viewport and offset geometry must be finite',
       );
       this._minScrollExtent = 0;
       this._maxScrollExtent = 0;
       this._hasVisualOverflow = false;
-      this.offset.applyContentDimensions(0, 0);
-      return this.size;
-    }
-    invariant(
-      this.center.parent === this,
-      'invalid-viewport-center',
-      'Center must belong to this viewport',
-    );
-    const adjustment = this.center.centerOffsetAdjustment,
-      maxCycles = RenderViewport._maxLayoutCyclesPerChild * this.childCount;
-    let count = 0;
-    do {
-      const correction = this._attemptLayout(main, cross, this.offset.pixels + adjustment);
-      if (correction !== 0) this.offset.correctBy(correction);
-      else if (
-        this.offset.applyContentDimensions(
-          Math.min(0, this._minScrollExtent + main * this.anchor),
-          Math.max(0, this._maxScrollExtent - main * (1 - this.anchor)),
-        )
-      )
-        return this.size;
-      count++;
-    } while (count < maxCycles);
-    throw new Error('RenderViewport exceeded its maximum number of layout cycles');
-  }
-  private _attemptLayout(main: number, cross: number, correctedOffset: number): number {
-    invariant(
-      Number.isFinite(main) &&
-        main >= 0 &&
-        Number.isFinite(cross) &&
-        cross >= 0 &&
-        Number.isFinite(correctedOffset),
-      'invalid-viewport-geometry',
-      'Viewport and offset geometry must be finite',
-    );
-    this._minScrollExtent = 0;
-    this._maxScrollExtent = 0;
-    this._hasVisualOverflow = false;
-    const centerOffset = main * this.anchor - correctedOffset,
-      reversePaint = clampDouble(centerOffset, 0, main),
-      forwardPaint = clampDouble(main - centerOffset, 0, main);
-    this._calculatedCacheExtent = this.scrollCacheExtent._calculateCacheOffset(main);
-    invariant(
-      Number.isFinite(this._calculatedCacheExtent) && this._calculatedCacheExtent >= 0,
-      'invalid-viewport-cache-extent',
-      'Cache extent must be finite and nonnegative',
-    );
-    const fullCache = main + 2 * this._calculatedCacheExtent,
-      centerCache = centerOffset + this._calculatedCacheExtent,
-      reverseCache = clampDouble(centerCache, 0, fullCache),
-      forwardCache = clampDouble(fullCache - centerCache, 0, fullCache),
-      negative = this.childBefore(this.center!);
-    if (negative !== null) {
-      const result = this.layoutChildSequence({
-        child: negative,
-        scrollOffset: Math.max(main, centerOffset) - main,
-        overlap: 0,
-        layoutOffset: forwardPaint,
-        remainingPaintExtent: reversePaint,
-        mainAxisExtent: main,
-        crossAxisExtent: cross,
-        growthDirection: GrowthDirection.reverse,
-        advance: this.childBefore,
-        remainingCacheExtent: reverseCache,
-        cacheOrigin: clampDouble(main - centerOffset, -this._calculatedCacheExtent, 0),
-      });
-      if (result !== 0) return -result;
-    }
-    return this.layoutChildSequence({
-      child: this.center,
-      scrollOffset: Math.max(0, -centerOffset),
-      overlap: negative === null ? Math.min(0, -centerOffset) : 0,
-      layoutOffset: centerOffset >= main ? centerOffset : reversePaint,
-      remainingPaintExtent: forwardPaint,
-      mainAxisExtent: main,
-      crossAxisExtent: cross,
-      growthDirection: GrowthDirection.forward,
-      advance: this.childAfter,
-      remainingCacheExtent: forwardCache,
-      cacheOrigin: clampDouble(centerOffset, -this._calculatedCacheExtent, 0),
+      this._calculatedCacheExtent = this.scrollCacheExtent._calculateCacheOffset(main);
+      invariant(
+        Number.isFinite(this._calculatedCacheExtent) && this._calculatedCacheExtent >= 0,
+        'invalid-viewport-cache-extent',
+        'Cache extent must be finite and nonnegative',
+      );
+      const negative = this.childBefore(this.center!);
+      const session = this.requiredLayoutSession;
+      const request = {
+        main,
+        anchor: this.anchor,
+        offset: correctedOffset,
+        cache: this._calculatedCacheExtent,
+        reverse: negative !== null,
+        shrink: false,
+      };
+      let prepared: PreparedScroll | undefined;
+      const center = this.center;
+      if (
+        !negative &&
+        supportsScrollPlan(session) &&
+        Object.getPrototypeOf(this) === RenderViewport.prototype &&
+        this.layoutChildSequence === RenderViewportBase.prototype['layoutChildSequence'] &&
+        center
+      ) {
+        const extent = measuredScrollExtents.get(center);
+        const axis = this.paintAxis(main, GrowthDirection.forward);
+        const debug = FoundationBuildMode.debug;
+        prepared = yield* readLayout(
+          (this.scrollLookahead ??= new ScrollLookahead()).take({
+            session,
+            insets: supportsPaddedScroll(session) ? measuredInsets.get(center) : undefined,
+            q: {
+              plan: request,
+              extent:
+                extent !== undefined && Number.isFinite(extent) && extent >= 0 ? extent : null,
+              axis,
+              cross,
+              direction: this.axisDirection.index,
+              cross_direction: this.crossAxisDirection.index,
+              debug,
+            },
+          }),
+        );
+      }
+      const plan = prepared?.result.plan ?? (yield* readLayout(session.viewportPlan(request)));
+      if (negative !== null) {
+        const result = yield* readLayout(
+          this.layoutChildSequence({
+            child: negative,
+            ...sequenceOptions(plan.reverse!),
+            mainAxisExtent: main,
+            crossAxisExtent: cross,
+            growthDirection: GrowthDirection.reverse,
+            advance: this.childBefore,
+          }),
+        );
+        if (result !== 0) return -result;
+      }
+      return yield* readLayout(
+        this.layoutChildSequence(
+          {
+            child: this.center,
+            ...sequenceOptions(plan.forward),
+            mainAxisExtent: main,
+            crossAxisExtent: cross,
+            growthDirection: GrowthDirection.forward,
+            advance: this.childAfter,
+          },
+          prepared,
+        ),
+      );
     });
   }
   get hasVisualOverflow(): boolean {
     return this._hasVisualOverflow;
   }
-  protected updateOutOfBandData(growth: GrowthDirection, geometry: SliverGeometry): void {
-    if (growth === GrowthDirection.forward) this._maxScrollExtent += geometry.scrollExtent;
-    else this._minScrollExtent -= geometry.scrollExtent;
+  protected updateOutOfBandData(
+    growth: GrowthDirection,
+    geometry: SliverGeometry,
+    cursor?: import('../../hosting/taffy.generated.ts').SequenceCursor,
+  ): void {
+    if (growth === GrowthDirection.forward)
+      this._maxScrollExtent = cursor?.preceding ?? this._maxScrollExtent + geometry.scrollExtent;
+    else
+      this._minScrollExtent = cursor
+        ? -cursor.preceding
+        : this._minScrollExtent - geometry.scrollExtent;
     if (geometry.hasVisualOverflow) this._hasVisualOverflow = true;
   }
   protected updateChildLayoutOffset(
     child: RenderSliver,
     layoutOffset: number,
     growth: GrowthDirection,
-  ): void {
-    (child.parentData as SliverPhysicalParentData).paintOffset = this.computeAbsolutePaintOffset(
-      child,
-      layoutOffset,
-      growth,
+    physical?: Offset,
+  ): LayoutResult<void> {
+    return afterLayout(
+      physical ?? this.computeAbsolutePaintOffset(child, layoutOffset, growth),
+      (point) => {
+        (child.parentData as SliverPhysicalParentData).paintOffset = point;
+      },
     );
   }
   protected paintOffsetOf(child: RenderSliver): Offset {
@@ -1149,6 +1310,11 @@ export class RenderViewport extends RenderViewportBase {
       'invalid-viewport-scroll-child',
       'Scroll offset requires an owned child and center',
     );
+    const prefix = this.prefixOf(child);
+    if (prefix)
+      return child.constraints.growthDirection === GrowthDirection.forward
+        ? prefix.scroll + withinChild
+        : prefix.scroll - withinChild;
     let total = 0,
       current: RenderSliver | null;
     if (child.constraints.growthDirection === GrowthDirection.forward) {
@@ -1179,6 +1345,8 @@ export class RenderViewport extends RenderViewportBase {
       'invalid-viewport-scroll-child',
       'Obstruction extent requires an owned child and center',
     );
+    const prefix = this.prefixOf(child);
+    if (prefix) return prefix.obstruction;
     let total = 0;
     const forward = child.constraints.growthDirection === GrowthDirection.forward;
     invariant(
@@ -1236,6 +1404,9 @@ export interface RenderShrinkWrappingViewportOptions extends RenderViewportBaseO
 export class RenderShrinkWrappingViewport extends RenderViewportBase {
   private maximumExtent = 0;
   private shrinkWrapExtent = 0;
+  private readonly childPaintOffsets = new PublishedLayoutValue<ReadonlyMap<RenderSliver, Offset>>(
+    new Map(),
+  );
   private visualOverflow = false;
   constructor({ children = [], ...options }: RenderShrinkWrappingViewportOptions) {
     super(options);
@@ -1254,48 +1425,87 @@ export class RenderShrinkWrappingViewport extends RenderViewportBase {
       );
     return true;
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const vertical = this.axis === Axis.vertical;
-    invariant(
-      vertical ? constraints.hasBoundedWidth : constraints.hasBoundedHeight,
-      'unbounded-viewport-cross-axis',
-      'A shrink-wrapping viewport requires a bounded cross axis',
-    );
-    if (this.firstChild === null) {
-      this.offset.applyViewportDimension(0);
-      this.maximumExtent = 0;
-      this.shrinkWrapExtent = 0;
-      this.visualOverflow = false;
-      this.offset.applyContentDimensions(0, 0);
-      return vertical
-        ? { width: constraints.maxWidth, height: constraints.minHeight }
-        : { width: constraints.minWidth, height: constraints.maxHeight };
-    }
-    const main = vertical ? constraints.maxHeight : constraints.maxWidth,
-      cross = vertical ? constraints.maxWidth : constraints.maxHeight,
-      maxCycles = Math.max(10, this.childCount * 10);
-    for (let cycle = 0; cycle < maxCycles; cycle++) {
-      const correction = this.attemptLayout(main, cross, this.offset.pixels);
-      if (correction !== 0) {
-        this.offset.correctBy(correction);
-        continue;
-      }
-      const effective = vertical
-          ? constraints.constrainHeight(this.shrinkWrapExtent)
-          : constraints.constrainWidth(this.shrinkWrapExtent),
-        acceptViewport = this.offset.applyViewportDimension(effective),
-        acceptContent = this.offset.applyContentDimensions(
-          0,
-          Math.max(0, this.maximumExtent - effective),
-        );
-      if (acceptViewport && acceptContent)
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const vertical = this.axis === Axis.vertical;
+      invariant(
+        vertical ? constraints.hasBoundedWidth : constraints.hasBoundedHeight,
+        'unbounded-viewport-cross-axis',
+        'A shrink-wrapping viewport requires a bounded cross axis',
+      );
+      if (this.firstChild === null) {
+        this.offset.applyViewportDimension(0);
+        this.maximumExtent = 0;
+        this.shrinkWrapExtent = 0;
+        this.visualOverflow = false;
+        this.childPaintOffsets.value = new Map();
+        this.offset.applyContentDimensions(0, 0);
         return vertical
-          ? constraints.constrainDimensions(cross, effective)
-          : constraints.constrainDimensions(effective, cross);
-    }
-    throw new Error('RenderShrinkWrappingViewport exceeded its maximum number of layout cycles');
+          ? { width: constraints.maxWidth, height: constraints.minHeight }
+          : { width: constraints.minWidth, height: constraints.maxHeight };
+      }
+      const main = vertical ? constraints.maxHeight : constraints.maxWidth,
+        cross = vertical ? constraints.maxWidth : constraints.maxHeight,
+        maxCycles = Math.max(10, this.childCount * 10);
+      for (let cycle = 0; cycle < maxCycles; cycle++) {
+        const correction = yield* readLayout(this.attemptLayout(main, cross, this.offset.pixels));
+        if (correction !== 0) {
+          this.offset.correctBy(correction);
+          continue;
+        }
+        const children = [...this.children];
+        const standard =
+          this.computeAbsolutePaintOffset ===
+          RenderViewportBase.prototype.computeAbsolutePaintOffset;
+        const slots = children.map(
+          (child) => (child.parentData as SliverLogicalParentData).layoutOffset!,
+        );
+        const metrics = yield* readLayout(
+          this.requiredLayoutSession.shrinkViewport({
+            children: standard
+              ? children.map((child, i) => ({
+                  offset: slots[i]!,
+                  extent: child.geometry!.paintExtent,
+                }))
+              : [],
+            reverse:
+              this.axisDirection === AxisDirection.left || this.axisDirection === AxisDirection.up,
+            bounds: taffyBounds(constraints),
+            vertical,
+            extent: this.shrinkWrapExtent,
+            maximum: this.maximumExtent,
+            cross,
+          }),
+        );
+        const acceptViewport = this.offset.applyViewportDimension(metrics.viewport);
+        const acceptContent = this.offset.applyContentDimensions(0, metrics.maximum);
+        if (acceptViewport && acceptContent) {
+          this.size = metrics.size;
+          const offsets = new Map<RenderSliver, Offset>();
+          for (let i = 0; i < children.length; i++) {
+            const child = children[i]!,
+              point = metrics.offsets[i];
+            offsets.set(
+              child,
+              standard && point
+                ? new Offset(point.x, point.y)
+                : yield* readLayout(
+                    this.computeAbsolutePaintOffset(child, slots[i]!, GrowthDirection.forward),
+                  ),
+            );
+          }
+          this.childPaintOffsets.value = offsets;
+          return metrics.size;
+        }
+      }
+      throw new Error('RenderShrinkWrappingViewport exceeded its maximum number of layout cycles');
+    });
   }
-  private attemptLayout(main: number, cross: number, correctedOffset: number): number {
+  private attemptLayout(
+    main: number,
+    cross: number,
+    correctedOffset: number,
+  ): LayoutResult<number> {
     invariant(
       !Number.isNaN(main) &&
         main >= 0 &&
@@ -1316,31 +1526,41 @@ export class RenderShrinkWrappingViewport extends RenderViewportBase {
       'invalid-viewport-cache-extent',
       'Cache extent must be finite and nonnegative',
     );
-    return this.layoutChildSequence({
-      child: this.firstChild,
-      scrollOffset: Math.max(0, correctedOffset),
-      overlap: Math.min(0, correctedOffset),
-      layoutOffset: Math.max(0, -correctedOffset),
-      remainingPaintExtent: main + Math.min(0, correctedOffset),
-      mainAxisExtent: main,
-      crossAxisExtent: cross,
-      growthDirection: GrowthDirection.forward,
-      advance: this.childAfter,
-      remainingCacheExtent: main + 2 * this._calculatedCacheExtent,
-      cacheOrigin: -this._calculatedCacheExtent,
-    });
+    return afterLayout(
+      this.requiredLayoutSession.viewportPlan({
+        main,
+        anchor: 0,
+        offset: correctedOffset,
+        cache: this._calculatedCacheExtent,
+        reverse: false,
+        shrink: true,
+      }),
+      (plan) =>
+        this.layoutChildSequence({
+          child: this.firstChild,
+          ...sequenceOptions(plan.forward),
+          mainAxisExtent: main,
+          crossAxisExtent: cross,
+          growthDirection: GrowthDirection.forward,
+          advance: this.childAfter,
+        }),
+    );
   }
   get hasVisualOverflow(): boolean {
     return this.visualOverflow;
   }
-  protected updateOutOfBandData(growth: GrowthDirection, geometry: SliverGeometry): void {
+  protected updateOutOfBandData(
+    growth: GrowthDirection,
+    geometry: SliverGeometry,
+    cursor?: import('../../hosting/taffy.generated.ts').SequenceCursor,
+  ): void {
     invariant(
       growth === GrowthDirection.forward,
       'invalid-shrink-viewport-growth',
       'Shrink-wrap children must grow forward',
     );
-    this.maximumExtent += geometry.scrollExtent;
-    this.shrinkWrapExtent += geometry.maxPaintExtent;
+    this.maximumExtent = cursor?.preceding ?? this.maximumExtent + geometry.scrollExtent;
+    this.shrinkWrapExtent = cursor?.shrink ?? this.shrinkWrapExtent + geometry.maxPaintExtent;
     if (geometry.hasVisualOverflow) this.visualOverflow = true;
   }
   protected updateChildLayoutOffset(
@@ -1362,7 +1582,9 @@ export class RenderShrinkWrappingViewport extends RenderViewportBase {
       'unlaid-shrink-viewport-child',
       'Shrink-wrap paint requires its logical child layout offset',
     );
-    return this.computeAbsolutePaintOffset(child, data.layoutOffset, GrowthDirection.forward);
+    const offset = this.childPaintOffsets.value.get(child);
+    invariant(offset, 'unlaid-shrink-viewport-child', 'Paint requires a published child position');
+    return offset;
   }
   protected override childTransform(child: RenderObject): TransformMatrix {
     invariant(
@@ -1379,6 +1601,8 @@ export class RenderShrinkWrappingViewport extends RenderViewportBase {
       'invalid-shrink-viewport-child',
       'Scroll offsets require an owned forward child',
     );
+    const prefix = this.prefixOf(child);
+    if (prefix) return prefix.scroll + scrollOffsetWithinChild;
     let total = 0;
     for (const current of this.children) {
       if (current === child) return total + scrollOffsetWithinChild;
@@ -1392,6 +1616,8 @@ export class RenderShrinkWrappingViewport extends RenderViewportBase {
       'invalid-shrink-viewport-child',
       'Obstruction extents require an owned forward child',
     );
+    const prefix = this.prefixOf(child);
+    if (prefix) return prefix.obstruction;
     let total = 0;
     for (const current of this.children) {
       if (current === child) return total;

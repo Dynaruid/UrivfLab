@@ -2,6 +2,12 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/badge.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
 import {
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
+import {
   StatelessWidget,
   SingleChildRenderObjectWidget,
 } from '@urivf/core/framework/widgets/framework';
@@ -19,7 +25,7 @@ import { StadiumBorder } from '@urivf/core/framework/painting/stadium-border';
 import { ColorShapeDecoration } from '@urivf/core/framework/painting/color-shape-decoration';
 import { RenderAligningShiftedBox } from '@urivf/core/framework/rendering/shifted-box';
 import { RenderProxyBox } from '@urivf/core/framework/rendering/boxes';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
 import type { RenderBox, RenderObject, TextBaseline } from '@urivf/core/framework/rendering/object';
 import type { Size } from '@urivf/core/ui/geometry';
 import { Offset } from '@urivf/core/ui/offset';
@@ -218,24 +224,35 @@ class RenderBadge extends RenderAligningShiftedBox {
     this.hasLabel = hasLabel;
     this.markNeedsLayout();
   }
-  private location(size: Size, height: number): Offset {
-    return this.badgeOffset
-      .add(
-        this.resolvedAlignment.alongOffset(new Offset(size.width - this.widthOffset, size.height)),
-      )
-      .subtract(new Offset(0, this.hasLabel ? height / 2 : 0));
+  private location(size: Size, height: number): LayoutResult<Offset> {
+    return layoutSteps(this, function* () {
+      const alignment = yield* readLayout(
+        this.alignedOffset(size, { width: this.widthOffset, height: 0 }),
+      );
+      const o = yield* readLayout(
+        this.requiredLayoutSession.badgeOffset({
+          base: this.badgeOffset,
+          alignment,
+          height,
+          label: this.hasLabel,
+        }),
+      );
+      return new Offset(o.x, o.y);
+    });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    invariant(
-      constraints.hasBoundedWidth && constraints.hasBoundedHeight,
-      'unbounded-badge',
-      'Badge positioning requires bounded dimensions',
-    );
-    const child = this.child!,
-      size = constraints.biggest;
-    child.layout(new BoxConstraints(), { parentUsesSize: true });
-    child.layoutOffset = this.location(size, child.size.height);
-    return size;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      invariant(
+        constraints.hasBoundedWidth && constraints.hasBoundedHeight,
+        'unbounded-badge',
+        'Badge positioning requires bounded dimensions',
+      );
+      const child = this.child!,
+        size = constraints.biggest;
+      yield* readLayout(child.layout(new BoxConstraints(), { parentUsesSize: true }));
+      child.layoutOffset = yield* readLayout(this.location(size, child.size.height));
+      return size;
+    });
   }
   protected override computeDryLayout(constraints: BoxConstraints): Size {
     return constraints.biggest;
@@ -243,14 +260,22 @@ class RenderBadge extends RenderAligningShiftedBox {
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const child = this.child;
-    if (!child) return null;
-    const loose = new BoxConstraints(),
-      value = child.getDryBaseline(loose, baseline);
-    return value === null
-      ? null
-      : value + this.location(this.getDryLayout(constraints), child.getDryLayout(loose).height).dy;
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      if (!child) return null;
+      const loose = new BoxConstraints(),
+        value = yield* readLayout(child.getDryBaseline(loose, baseline));
+      return value === null
+        ? null
+        : value +
+            (yield* readLayout(
+              this.location(
+                yield* readLayout(this.getDryLayout(constraints)),
+                (yield* readLayout(child.getDryLayout(loose))).height,
+              ),
+            )).dy;
+    });
   }
 }
 class IntrinsicHorizontalStadium extends SingleChildRenderObjectWidget {
@@ -277,47 +302,75 @@ class RenderIntrinsicHorizontalStadium extends RenderProxyBox {
     this.minimum = value;
     this.markNeedsLayout();
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
     return this.getMaxIntrinsicWidth(height);
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return Math.max(this.getMaxIntrinsicHeight(Infinity), super.computeMaxIntrinsicWidth(height));
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    const parentComputeMaxIntrinsicWidth = super.computeMaxIntrinsicWidth.bind(this);
+    return layoutSteps(this, function* () {
+      return Math.max(
+        yield* readLayout(this.getMaxIntrinsicHeight(Infinity)),
+        yield* readLayout(parentComputeMaxIntrinsicWidth(height)),
+      );
+    });
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
     return this.getMaxIntrinsicHeight(width);
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return Math.max(this.minimum, super.computeMaxIntrinsicHeight(width));
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    const parentComputeMaxIntrinsicHeight = super.computeMaxIntrinsicHeight.bind(this);
+    return layoutSteps(this, function* () {
+      return Math.max(this.minimum, yield* readLayout(parentComputeMaxIntrinsicHeight(width)));
+    });
   }
   private childConstraints(
     child: RenderBox<RenderObject>,
     constraints: BoxConstraints,
-  ): BoxConstraints {
-    const height = Math.max(this.minimum, child.getMaxIntrinsicHeight(constraints.maxWidth)),
-      width = child.getMaxIntrinsicWidth(constraints.maxHeight);
-    return constraints.tighten(Math.max(width, height), height);
+  ): LayoutResult<BoxConstraints> {
+    return layoutSteps(this, function* () {
+      const height = yield* readLayout(child.getMaxIntrinsicHeight(constraints.maxWidth));
+      const width = yield* readLayout(child.getMaxIntrinsicWidth(constraints.maxHeight));
+      const b = yield* readLayout(
+        this.requiredLayoutSession.stadiumBounds({
+          bounds: taffyBounds(constraints),
+          minimum: this.minimum,
+          height,
+          width,
+        }),
+      );
+      return new BoxConstraints(b.min_width, b.max_width, b.min_height, b.max_height);
+    });
   }
-  private measure(constraints: BoxConstraints, dry: boolean): Size {
-    const child = this.child!,
-      c = this.childConstraints(child, constraints);
-    if (!dry) {
-      child.layout(c, { parentUsesSize: true });
-      child.layoutOffset = Offset.zero;
-    }
-    const size = dry ? child.getDryLayout(c) : child.size;
-    return size.height > size.width ? { width: size.height, height: size.height } : size;
+  private measure(constraints: BoxConstraints, dry: boolean): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const child = this.child!,
+        c = yield* readLayout(this.childConstraints(child, constraints));
+      if (!dry) {
+        yield* readLayout(child.layout(c, { parentUsesSize: true }));
+        child.layoutOffset = Offset.zero;
+      }
+      const size = dry ? yield* readLayout(child.getDryLayout(c)) : child.size;
+      return this.requiredLayoutSession.stadiumSize(size);
+    });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return this.measure(constraints, false);
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return this.measure(constraints, true);
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    return this.child!.getDryBaseline(this.childConstraints(this.child!, constraints), baseline);
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      return yield* readLayout(
+        this.child!.getDryBaseline(
+          yield* readLayout(this.childConstraints(this.child!, constraints)),
+          baseline,
+        ),
+      );
+    });
   }
 }
 RenderProxyBox._registerGeometryLayoutSemantics(

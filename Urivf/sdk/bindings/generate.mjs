@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
+import { renderTaffy } from './taffy.mjs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -284,6 +285,34 @@ export function generateBindings(crate, { check = false, optional = false } = {}
     check,
   );
   return directory;
+}
+
+export function generateTaffyBindings({
+  check = false,
+  workspace = path.resolve(import.meta.dirname, '../..'),
+} = {}) {
+  const urivf = fs.realpathSync(workspace);
+  const root = fs.realpathSync(path.join(urivf, 'engine/taffy'));
+  const { contract, sources } = readContract(root);
+  validateContract(contract);
+  const generated = renderTaffy(contract, { declarations, file, rustType, tsName, tsType });
+  publish(
+    [
+      [path.join(bindingsDirectory(root, check), 'packet.rs'), generated.rust],
+      [path.join(urivf, 'src/hosting/taffy.generated.ts'), generated.client],
+      [path.join(urivf, 'src/hosting/taffy-web.generated.ts'), generated.wasmAdapter],
+      [path.join(urivf, 'src/hosting/taffy-session.generated.ts'), generated.session],
+      [path.join(urivf, 'sdk/src/backends/generated/taffy.ts'), generated.nativeAdapter],
+      [path.join(urivf, 'platform/tauri/taffy_generated.rs'), generated.native],
+      [path.join(urivf, 'platform/tauri/taffy_permissions.rs'), generated.permissions],
+      [
+        path.join(urivf, 'sdk/tooling/cli/src/taffy-permissions.generated.mjs'),
+        generated.capabilities,
+      ],
+    ],
+    sources,
+    check,
+  );
 }
 
 // Called only by the workspace SDK build with its owned platform-core crate.

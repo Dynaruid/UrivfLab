@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import { PublishedLayoutValue } from './layout-context.ts';
+import type { TaffySession } from '../../hosting/taffy.ts';
+import type { GridPage, TileMetrics } from '../../hosting/taffy.generated.ts';
+import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
   RenderSliverMultiBoxAdaptor,
   SliverMultiBoxAdaptorParentData,
@@ -9,10 +13,10 @@ import { SliverConstraints, SliverGeometry } from './sliver.ts';
 import type { BoxConstraints } from './constraints.ts';
 import type { RenderObject, RenderBox } from './object.ts';
 import { axisDirectionIsReversed } from '../painting/basic-types.ts';
-import { FoundationBuildMode, precisionErrorTolerance } from '../../foundation/constants.ts';
+import { FoundationBuildMode } from '../../foundation/constants.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { diagnosticDoubleString } from '../../foundation/debug.ts';
-import { protect, modulo, truncateDivide } from '../../ui/value-math.ts';
+import { protect } from '../../ui/value-math.ts';
 
 export interface SliverGridGeometryOptions {
   readonly scrollOffset: number;
@@ -52,10 +56,10 @@ export class SliverGridGeometry implements SliverGridGeometryOptions {
   }
 }
 export abstract class SliverGridLayout {
-  abstract getMinChildIndexForScrollOffset(scrollOffset: number): number;
-  abstract getMaxChildIndexForScrollOffset(scrollOffset: number): number;
-  abstract getGeometryForChildIndex(index: number): SliverGridGeometry;
-  abstract computeMaxScrollOffset(childCount: number): number;
+  abstract getMinChildIndexForScrollOffset(scrollOffset: number): LayoutResult<number>;
+  abstract getMaxChildIndexForScrollOffset(scrollOffset: number): LayoutResult<number>;
+  abstract getGeometryForChildIndex(index: number): LayoutResult<SliverGridGeometry>;
+  abstract computeMaxScrollOffset(childCount: number): LayoutResult<number>;
 }
 export interface SliverGridRegularTileLayoutOptions {
   readonly crossAxisCount: number;
@@ -75,14 +79,19 @@ export class SliverGridRegularTileLayout
   readonly childMainAxisExtent: number;
   readonly childCrossAxisExtent: number;
   readonly reverseCrossAxis: boolean;
-  constructor({
-    crossAxisCount,
-    mainAxisStride,
-    crossAxisStride,
-    childMainAxisExtent,
-    childCrossAxisExtent,
-    reverseCrossAxis,
-  }: SliverGridRegularTileLayoutOptions) {
+  private readonly tile: TileMetrics;
+  private page?: GridPage;
+  constructor(
+    {
+      crossAxisCount,
+      mainAxisStride,
+      crossAxisStride,
+      childMainAxisExtent,
+      childCrossAxisExtent,
+      reverseCrossAxis,
+    }: SliverGridRegularTileLayoutOptions,
+    private readonly session: TaffySession,
+  ) {
     super();
     invariant(
       Number.isSafeInteger(crossAxisCount) && crossAxisCount > 0,
@@ -104,6 +113,14 @@ export class SliverGridRegularTileLayout
     this.childMainAxisExtent = childMainAxisExtent;
     this.childCrossAxisExtent = childCrossAxisExtent;
     this.reverseCrossAxis = reverseCrossAxis;
+    this.tile = {
+      count: crossAxisCount,
+      main_stride: mainAxisStride,
+      cross_stride: crossAxisStride,
+      main: childMainAxisExtent,
+      cross: childCrossAxisExtent,
+      reverse: reverseCrossAxis,
+    };
     protect(this, [
       'crossAxisCount',
       'mainAxisStride',
@@ -113,58 +130,125 @@ export class SliverGridRegularTileLayout
       'reverseCrossAxis',
     ]);
   }
-  getMinChildIndexForScrollOffset(scrollOffset: number): number {
-    return this.mainAxisStride > precisionErrorTolerance
-      ? this.crossAxisCount * truncateDivide(scrollOffset, this.mainAxisStride)
-      : 0;
-  }
-  getMaxChildIndexForScrollOffset(scrollOffset: number): number {
-    return this.mainAxisStride > 0
-      ? Math.max(0, this.crossAxisCount * Math.ceil(scrollOffset / this.mainAxisStride) - 1)
-      : 0;
-  }
-  private _getOffsetFromStartInCrossAxis(start: number): number {
-    return this.reverseCrossAxis
-      ? this.crossAxisCount * this.crossAxisStride -
-          start -
-          this.childCrossAxisExtent -
-          (this.crossAxisStride - this.childCrossAxisExtent)
-      : start;
-  }
-  private mainAxisOffsetFor(index: number): number {
-    return truncateDivide(index, this.crossAxisCount) * this.mainAxisStride;
-  }
-  private crossAxisOffsetFor(index: number): number {
-    return this._getOffsetFromStartInCrossAxis(
-      modulo(index, this.crossAxisCount) * this.crossAxisStride,
+  /** Request a bounded page without invoking or materializing child elements. */
+  prepare(from: number, end: number | null): LayoutResult<GridPage> {
+    return afterLayout(
+      this.session.gridPage({
+        tile: this.tile,
+        from,
+        end,
+        child_count: null,
+        page_start: null,
+        page_length: 128,
+      }),
+      (page) => (this.page = page),
     );
   }
-  /** @internal Validate retained offsets without constructing a tile geometry. */
+  getMinChildIndexForScrollOffset(scrollOffset: number): LayoutResult<number> {
+    return afterLayout(
+      this.session.gridPage({
+        tile: this.tile,
+        from: scrollOffset,
+        end: null,
+        child_count: null,
+        page_start: null,
+        page_length: 0,
+      }),
+      (page) => page.first,
+    );
+  }
+  getMaxChildIndexForScrollOffset(scrollOffset: number): LayoutResult<number> {
+    return afterLayout(
+      this.session.gridPage({
+        tile: this.tile,
+        from: 0,
+        end: scrollOffset,
+        child_count: null,
+        page_start: null,
+        page_length: 0,
+      }),
+      (page) => page.last!,
+    );
+  }
   _matchesChildPlacement(index: number, data: SliverGridParentData): boolean {
-    return (
-      data.layoutOffset === this.mainAxisOffsetFor(index) &&
-      data.crossAxisOffset === this.crossAxisOffsetFor(index)
+    const page = this.page,
+      offset = page?.offsets[index - page.page_start];
+    return !!offset && data.layoutOffset === offset.y && data.crossAxisOffset === offset.x;
+  }
+  getGeometryForChildIndex(index: number): LayoutResult<SliverGridGeometry> {
+    const geometry = (page: GridPage) => {
+      const offset = page.offsets[index - page.page_start]!;
+      return new SliverGridGeometry({
+        scrollOffset: offset.y,
+        crossAxisOffset: offset.x,
+        mainAxisExtent: this.childMainAxisExtent,
+        crossAxisExtent: this.childCrossAxisExtent,
+      });
+    };
+    if (this.page?.offsets[index - this.page.page_start]) return geometry(this.page);
+    return afterLayout(
+      this.session.gridPage({
+        tile: this.tile,
+        from: 0,
+        end: null,
+        child_count: null,
+        page_start: Math.floor(index / 128) * 128,
+        page_length: 128,
+      }),
+      (page) => geometry((this.page = page)),
     );
   }
-  getGeometryForChildIndex(index: number): SliverGridGeometry {
-    return new SliverGridGeometry({
-      scrollOffset: this.mainAxisOffsetFor(index),
-      crossAxisOffset: this.crossAxisOffsetFor(index),
-      mainAxisExtent: this.childMainAxisExtent,
-      crossAxisExtent: this.childCrossAxisExtent,
-    });
-  }
-  computeMaxScrollOffset(childCount: number): number {
-    if (childCount === 0) return 0;
-    const mainAxisCount = truncateDivide(childCount - 1, this.crossAxisCount) + 1,
-      spacing = this.mainAxisStride - this.childMainAxisExtent;
-    return this.mainAxisStride * mainAxisCount - spacing;
+  computeMaxScrollOffset(childCount: number): LayoutResult<number> {
+    return afterLayout(
+      this.session.gridPage({
+        tile: this.tile,
+        from: 0,
+        end: null,
+        child_count: childCount,
+        page_start: null,
+        page_length: 0,
+      }),
+      (page) => page.total,
+    );
   }
 }
 const regularTileGeometry = SliverGridRegularTileLayout.prototype.getGeometryForChildIndex;
 export abstract class SliverGridDelegate {
-  abstract getLayout(constraints: SliverConstraints): SliverGridLayout;
+  abstract getLayout(
+    constraints: SliverConstraints,
+    session: TaffySession,
+  ): LayoutResult<SliverGridLayout>;
   abstract shouldRelayout(oldDelegate: SliverGridDelegate): boolean;
+}
+function regularLayout(
+  session: TaffySession,
+  constraints: SliverConstraints,
+  policy: SliverGridDelegateWithFixedCrossAxisCount | SliverGridDelegateWithMaxCrossAxisExtent,
+): LayoutResult<SliverGridLayout> {
+  return afterLayout(
+    session.gridMetrics({
+      cross_extent: constraints.crossAxisExtent,
+      fixed_count: 'crossAxisCount' in policy ? policy.crossAxisCount : null,
+      maximum: 'maxCrossAxisExtent' in policy ? policy.maxCrossAxisExtent : null,
+      main_spacing: policy.mainAxisSpacing,
+      cross_spacing: policy.crossAxisSpacing,
+      ratio: policy.childAspectRatio,
+      main_extent: policy.mainAxisExtent,
+      reverse: axisDirectionIsReversed(constraints.crossAxisDirection),
+    }),
+    (t) =>
+      new SliverGridRegularTileLayout(
+        {
+          crossAxisCount: t.count,
+          mainAxisStride: t.main_stride,
+          crossAxisStride: t.cross_stride,
+          childMainAxisExtent: t.main,
+          childCrossAxisExtent: t.cross,
+          reverseCrossAxis: t.reverse,
+        },
+        session,
+      ),
+  );
 }
 export interface SliverGridDelegateOptions {
   readonly mainAxisSpacing?: number;
@@ -213,7 +297,7 @@ export class SliverGridDelegateWithFixedCrossAxisCount extends SliverGridDelegat
       'mainAxisExtent',
     ]);
   }
-  getLayout(constraints: SliverConstraints): SliverGridLayout {
+  getLayout(constraints: SliverConstraints, session: TaffySession): LayoutResult<SliverGridLayout> {
     if (FoundationBuildMode.debug)
       invariant(
         this.crossAxisCount > 0 &&
@@ -223,20 +307,7 @@ export class SliverGridDelegateWithFixedCrossAxisCount extends SliverGridDelegat
         'invalid-grid-delegate',
         'Invalid fixed-count grid delegate',
       );
-    const usable = Math.max(
-        0,
-        constraints.crossAxisExtent - this.crossAxisSpacing * (this.crossAxisCount - 1),
-      ),
-      cross = usable / this.crossAxisCount,
-      main = this.mainAxisExtent ?? cross / this.childAspectRatio;
-    return new SliverGridRegularTileLayout({
-      crossAxisCount: this.crossAxisCount,
-      mainAxisStride: main + this.mainAxisSpacing,
-      crossAxisStride: cross + this.crossAxisSpacing,
-      childMainAxisExtent: main,
-      childCrossAxisExtent: cross,
-      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
-    });
+    return regularLayout(session, constraints, this);
   }
   shouldRelayout(oldDelegate: SliverGridDelegate): boolean {
     invariant(
@@ -290,7 +361,7 @@ export class SliverGridDelegateWithMaxCrossAxisExtent extends SliverGridDelegate
       'mainAxisExtent',
     ]);
   }
-  getLayout(constraints: SliverConstraints): SliverGridLayout {
+  getLayout(constraints: SliverConstraints, session: TaffySession): LayoutResult<SliverGridLayout> {
     if (FoundationBuildMode.debug)
       invariant(
         constraints.crossAxisExtent > 0 &&
@@ -301,21 +372,7 @@ export class SliverGridDelegateWithMaxCrossAxisExtent extends SliverGridDelegate
         'invalid-grid-delegate',
         'Invalid max-extent grid delegate',
       );
-    const count = Math.max(
-        1,
-        Math.ceil(constraints.crossAxisExtent / (this.maxCrossAxisExtent + this.crossAxisSpacing)),
-      ),
-      usable = Math.max(0, constraints.crossAxisExtent - this.crossAxisSpacing * (count - 1)),
-      cross = usable / count,
-      main = this.mainAxisExtent ?? cross / this.childAspectRatio;
-    return new SliverGridRegularTileLayout({
-      crossAxisCount: count,
-      mainAxisStride: main + this.mainAxisSpacing,
-      crossAxisStride: cross + this.crossAxisSpacing,
-      childMainAxisExtent: main,
-      childCrossAxisExtent: cross,
-      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
-    });
+    return regularLayout(session, constraints, this);
   }
   shouldRelayout(oldDelegate: SliverGridDelegate): boolean {
     invariant(
@@ -333,7 +390,13 @@ export class SliverGridDelegateWithMaxCrossAxisExtent extends SliverGridDelegate
   }
 }
 export class SliverGridParentData extends SliverMultiBoxAdaptorParentData {
-  crossAxisOffset: number | null = null;
+  private readonly publishedCrossAxisOffset = new PublishedLayoutValue<number | null>(null);
+  get crossAxisOffset(): number | null {
+    return this.publishedCrossAxisOffset.value;
+  }
+  set crossAxisOffset(value: number | null) {
+    this.publishedCrossAxisOffset.value = value;
+  }
   override toString(): string {
     return `crossAxisOffset=${this.crossAxisOffset === null ? 'null' : diagnosticDoubleString(this.crossAxisOffset)}; ${super.toString()}`;
   }
@@ -384,179 +447,201 @@ export class RenderSliverGrid extends RenderSliverMultiBoxAdaptor {
     );
     return offset;
   }
-  protected override performLayout(_constraints: SliverConstraints): void {
-    const constraints = this.constraints;
-    const previous = this.childPlacement;
-    this.childPlacement = undefined;
-    this.childManager.didStartLayout();
-    this.childManager.setDidUnderflow(false);
-    const scrollOffset = constraints.scrollOffset + constraints.cacheOrigin,
-      remainingExtent = constraints.remainingCacheExtent,
-      targetEndScrollOffset = scrollOffset + remainingExtent;
-    invariant(
-      scrollOffset >= 0 && remainingExtent >= 0,
-      'invalid-grid-cache-range',
-      'Grid cache offset and extent must be nonnegative',
-    );
-    const layout = this.gridDelegate.getLayout(constraints),
-      firstIndex = layout.getMinChildIndexForScrollOffset(scrollOffset),
-      targetLastIndex = Number.isFinite(targetEndScrollOffset)
-        ? layout.getMaxChildIndexForScrollOffset(targetEndScrollOffset)
-        : null;
-    if (this.firstChild !== null)
-      this.collectGarbage(
-        this.calculateLeadingGarbage({ firstIndex }),
-        targetLastIndex === null
-          ? 0
-          : this.calculateTrailingGarbage({ lastIndex: targetLastIndex }),
+  protected override performLayout(_constraints: SliverConstraints): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const constraints = this.constraints;
+      const previous = this.childPlacement;
+      this.childPlacement = undefined;
+      this.childManager.didStartLayout();
+      this.childManager.setDidUnderflow(false);
+      const scrollOffset = constraints.scrollOffset + constraints.cacheOrigin,
+        remainingExtent = constraints.remainingCacheExtent,
+        targetEndScrollOffset = scrollOffset + remainingExtent;
+      invariant(
+        scrollOffset >= 0 && remainingExtent >= 0,
+        'invalid-grid-cache-range',
+        'Grid cache offset and extent must be nonnegative',
       );
-    else this.collectGarbage(0, 0);
-    // Always ask the delegate. Its result can depend on inherited data even
-    // when the screen and delegate instance have not changed.
-    const regular =
-      this.constructor === RenderSliverGrid &&
-      constraints.constructor === SliverConstraints &&
-      layout instanceof SliverGridRegularTileLayout &&
-      layout.constructor === SliverGridRegularTileLayout &&
-      layout.getGeometryForChildIndex === regularTileGeometry &&
-      Number.isFinite(layout.mainAxisStride) &&
-      layout.mainAxisStride >= 0;
-    const oldLayout = previous?.layout;
-    const samePlacement =
-      regular &&
-      previous &&
-      oldLayout &&
-      this.sameChildLayoutEnvironment(previous.constraints, constraints) &&
-      layout.crossAxisCount === oldLayout.crossAxisCount &&
-      layout.mainAxisStride === oldLayout.mainAxisStride &&
-      layout.crossAxisStride === oldLayout.crossAxisStride &&
-      layout.childMainAxisExtent === oldLayout.childMainAxisExtent &&
-      layout.childCrossAxisExtent === oldLayout.childCrossAxisExtent &&
-      layout.reverseCrossAxis === oldLayout.reverseCrossAxis;
-    const reuse =
-      samePlacement &&
-      this.firstChild !== null &&
-      this.canReuseChildRange(
-        firstIndex,
-        targetLastIndex,
-        previous.revision,
-        previous.box,
-        (data, index) =>
-          data instanceof SliverGridParentData && layout._matchesChildPlacement(index, data),
-      );
-    const firstGeometry = layout.getGeometryForChildIndex(firstIndex);
-    if (
-      this.firstChild === null &&
-      !this.addInitialChild({ index: firstIndex, layoutOffset: firstGeometry.scrollOffset })
-    ) {
-      const max = layout.computeMaxScrollOffset(this.childManager.childCount);
-      this.geometry = new SliverGeometry({ scrollExtent: max, maxPaintExtent: max });
-      this.childManager.didFinishLayout();
-      return;
-    }
-    const sharedConstraints = regular
-      ? samePlacement
-        ? previous.box
-        : firstGeometry.getBoxConstraints(constraints)
-      : undefined;
-    if (sharedConstraints && !samePlacement) Object.freeze(sharedConstraints);
-    const leadingScrollOffset = firstGeometry.scrollOffset;
-    let trailingScrollOffset = reuse
-        ? this.childScrollOffset(this.lastChild!)! + layout.childMainAxisExtent
-        : firstGeometry.trailingScrollOffset,
-      trailingChildWithLayout: RenderBox | null = reuse ? this.lastChild : null,
-      reachedEnd = false;
-    for (let index = this.indexOf(this.firstChild!) - 1; index >= firstIndex; --index) {
-      const geometry = layout.getGeometryForChildIndex(index),
-        child = this.insertAndLayoutLeadingChild(
-          sharedConstraints ?? geometry.getBoxConstraints(constraints),
+      const session = this.layoutSession;
+      invariant(session, 'missing-taffy-session', 'Grid requires a Taffy layout session');
+      const layout = yield* readLayout(this.gridDelegate.getLayout(constraints, session));
+      const finiteEnd = Number.isFinite(targetEndScrollOffset);
+      const page =
+        layout instanceof SliverGridRegularTileLayout &&
+        layout.constructor === SliverGridRegularTileLayout &&
+        layout.getMinChildIndexForScrollOffset ===
+          SliverGridRegularTileLayout.prototype.getMinChildIndexForScrollOffset &&
+        layout.getMaxChildIndexForScrollOffset ===
+          SliverGridRegularTileLayout.prototype.getMaxChildIndexForScrollOffset
+          ? yield* readLayout(
+              layout.prepare(scrollOffset, finiteEnd ? targetEndScrollOffset : null),
+            )
+          : undefined;
+      const firstIndex = page
+        ? page.first
+        : yield* readLayout(layout.getMinChildIndexForScrollOffset(scrollOffset));
+      const targetLastIndex = page
+        ? page.last
+        : finiteEnd
+          ? yield* readLayout(layout.getMaxChildIndexForScrollOffset(targetEndScrollOffset))
+          : null;
+      if (this.firstChild !== null)
+        this.collectGarbage(
+          this.calculateLeadingGarbage({ firstIndex }),
+          targetLastIndex === null
+            ? 0
+            : this.calculateTrailingGarbage({ lastIndex: targetLastIndex }),
         );
-      invariant(
-        child !== null,
-        'missing-grid-leading-child',
-        'Grid layout requires the preceding child',
-      );
-      const data = child.parentData as SliverGridParentData;
-      data.layoutOffset = geometry.scrollOffset;
-      data.crossAxisOffset = geometry.crossAxisOffset;
-      trailingChildWithLayout ??= child;
-      trailingScrollOffset = Math.max(trailingScrollOffset, geometry.trailingScrollOffset);
-    }
-    if (trailingChildWithLayout === null) {
-      this.firstChild!.layout(sharedConstraints ?? firstGeometry.getBoxConstraints(constraints));
-      const data = this.firstChild!.parentData as SliverGridParentData;
-      data.layoutOffset = firstGeometry.scrollOffset;
-      data.crossAxisOffset = firstGeometry.crossAxisOffset;
-      trailingChildWithLayout = this.firstChild;
-    }
-    for (
-      let index = this.indexOf(trailingChildWithLayout!) + 1;
-      targetLastIndex === null || index <= targetLastIndex;
-      ++index
-    ) {
-      const geometry = layout.getGeometryForChildIndex(index),
-        childConstraints = sharedConstraints ?? geometry.getBoxConstraints(constraints);
-      let child = this.childAfter(trailingChildWithLayout!);
-      if (child === null || this.indexOf(child) !== index) {
-        child = this.insertAndLayoutChild(childConstraints, { after: trailingChildWithLayout });
-        if (child === null) {
-          reachedEnd = true;
-          break;
-        }
-      } else child.layout(childConstraints);
-      trailingChildWithLayout = child;
-      const data = child.parentData as SliverGridParentData;
-      data.layoutOffset = geometry.scrollOffset;
-      data.crossAxisOffset = geometry.crossAxisOffset;
-      trailingScrollOffset = Math.max(trailingScrollOffset, geometry.trailingScrollOffset);
-    }
-    const lastIndex = this.indexOf(this.lastChild!);
-    if (FoundationBuildMode.debug) {
-      this.debugAssertChildListIsNonEmptyAndContiguous();
-      invariant(
-        this.indexOf(this.firstChild!) === firstIndex &&
-          (targetLastIndex === null || lastIndex <= targetLastIndex),
-        'invalid-grid-child-range',
-        'Grid child range must match the layout request',
-      );
-    }
-    const estimatedTotalExtent = reachedEnd
-      ? trailingScrollOffset
-      : this.childManager.estimateMaxScrollOffset(constraints, {
+      else this.collectGarbage(0, 0);
+      // Always ask the delegate. Its result can depend on inherited data even
+      // when the screen and delegate instance have not changed.
+      const regular =
+        this.constructor === RenderSliverGrid &&
+        constraints.constructor === SliverConstraints &&
+        layout instanceof SliverGridRegularTileLayout &&
+        layout.constructor === SliverGridRegularTileLayout &&
+        layout.getGeometryForChildIndex === regularTileGeometry &&
+        Number.isFinite(layout.mainAxisStride) &&
+        layout.mainAxisStride >= 0;
+      const oldLayout = previous?.layout;
+      const samePlacement =
+        regular &&
+        previous &&
+        oldLayout &&
+        this.sameChildLayoutEnvironment(previous.constraints, constraints) &&
+        layout.crossAxisCount === oldLayout.crossAxisCount &&
+        layout.mainAxisStride === oldLayout.mainAxisStride &&
+        layout.crossAxisStride === oldLayout.crossAxisStride &&
+        layout.childMainAxisExtent === oldLayout.childMainAxisExtent &&
+        layout.childCrossAxisExtent === oldLayout.childCrossAxisExtent &&
+        layout.reverseCrossAxis === oldLayout.reverseCrossAxis;
+      const reuse =
+        samePlacement &&
+        this.firstChild !== null &&
+        this.canReuseChildRange(
           firstIndex,
-          lastIndex,
-          leadingScrollOffset,
-          trailingScrollOffset,
-        });
-    const paintExtent = this.calculatePaintOffset(constraints, {
-        from: Math.min(constraints.scrollOffset, leadingScrollOffset),
-        to: trailingScrollOffset,
-      }),
-      cacheExtent = this.calculateCacheOffset(constraints, {
-        from: leadingScrollOffset,
-        to: trailingScrollOffset,
-      });
-    this.geometry = new SliverGeometry({
-      scrollExtent: estimatedTotalExtent,
-      paintExtent,
-      maxPaintExtent: estimatedTotalExtent,
-      cacheExtent,
-      hasVisualOverflow:
-        estimatedTotalExtent > paintExtent ||
-        constraints.scrollOffset > 0 ||
-        constraints.overlap !== 0,
-    });
-    if (estimatedTotalExtent === trailingScrollOffset) this.childManager.setDidUnderflow(true);
-    const placement =
-      regular && sharedConstraints
-        ? {
-            constraints,
-            layout,
-            box: sharedConstraints,
-            revision: this._activeChildRevision,
-          }
+          targetLastIndex,
+          previous.revision,
+          previous.box,
+          (data, index) =>
+            data instanceof SliverGridParentData && layout._matchesChildPlacement(index, data),
+        );
+      const firstGeometry = yield* readLayout(layout.getGeometryForChildIndex(firstIndex));
+      if (
+        this.firstChild === null &&
+        !this.addInitialChild({ index: firstIndex, layoutOffset: firstGeometry.scrollOffset })
+      ) {
+        const max = yield* readLayout(layout.computeMaxScrollOffset(this.childManager.childCount));
+        this.geometry = new SliverGeometry({ scrollExtent: max, maxPaintExtent: max });
+        this.childManager.didFinishLayout();
+        return;
+      }
+      const sharedConstraints = regular
+        ? samePlacement
+          ? previous.box
+          : firstGeometry.getBoxConstraints(constraints)
         : undefined;
-    this.childManager.didFinishLayout();
-    this.childPlacement = placement;
+      if (sharedConstraints && !samePlacement) Object.freeze(sharedConstraints);
+      const leadingScrollOffset = firstGeometry.scrollOffset;
+      let trailingScrollOffset = reuse
+          ? this.childScrollOffset(this.lastChild!)! + layout.childMainAxisExtent
+          : firstGeometry.trailingScrollOffset,
+        trailingChildWithLayout: RenderBox | null = reuse ? this.lastChild : null,
+        reachedEnd = false;
+      for (let index = this.indexOf(this.firstChild!) - 1; index >= firstIndex; --index) {
+        const geometry = yield* readLayout(layout.getGeometryForChildIndex(index)),
+          child = yield* readLayout(
+            this.insertAndLayoutLeadingChild(
+              sharedConstraints ?? geometry.getBoxConstraints(constraints),
+            ),
+          );
+        invariant(
+          child !== null,
+          'missing-grid-leading-child',
+          'Grid layout requires the preceding child',
+        );
+        const data = child.parentData as SliverGridParentData;
+        data.layoutOffset = geometry.scrollOffset;
+        data.crossAxisOffset = geometry.crossAxisOffset;
+        trailingChildWithLayout ??= child;
+        trailingScrollOffset = Math.max(trailingScrollOffset, geometry.trailingScrollOffset);
+      }
+      if (trailingChildWithLayout === null) {
+        yield* readLayout(
+          this.firstChild!.layout(
+            sharedConstraints ?? firstGeometry.getBoxConstraints(constraints),
+          ),
+        );
+        const data = this.firstChild!.parentData as SliverGridParentData;
+        data.layoutOffset = firstGeometry.scrollOffset;
+        data.crossAxisOffset = firstGeometry.crossAxisOffset;
+        trailingChildWithLayout = this.firstChild;
+      }
+      for (
+        let index = this.indexOf(trailingChildWithLayout!) + 1;
+        targetLastIndex === null || index <= targetLastIndex;
+        ++index
+      ) {
+        const geometry = yield* readLayout(layout.getGeometryForChildIndex(index)),
+          childConstraints = sharedConstraints ?? geometry.getBoxConstraints(constraints);
+        let child = this.childAfter(trailingChildWithLayout!);
+        if (child === null || this.indexOf(child) !== index) {
+          child = yield* readLayout(
+            this.insertAndLayoutChild(childConstraints, { after: trailingChildWithLayout }),
+          );
+          if (child === null) {
+            reachedEnd = true;
+            break;
+          }
+        } else yield* readLayout(child.layout(childConstraints));
+        trailingChildWithLayout = child;
+        const data = child.parentData as SliverGridParentData;
+        data.layoutOffset = geometry.scrollOffset;
+        data.crossAxisOffset = geometry.crossAxisOffset;
+        trailingScrollOffset = Math.max(trailingScrollOffset, geometry.trailingScrollOffset);
+      }
+      const lastIndex = this.indexOf(this.lastChild!);
+      if (FoundationBuildMode.debug) {
+        this.debugAssertChildListIsNonEmptyAndContiguous();
+        invariant(
+          this.indexOf(this.firstChild!) === firstIndex &&
+            (targetLastIndex === null || lastIndex <= targetLastIndex),
+          'invalid-grid-child-range',
+          'Grid child range must match the layout request',
+        );
+      }
+      const estimatedTotalExtent = reachedEnd
+        ? trailingScrollOffset
+        : yield* readLayout(
+            this.childManager.estimateMaxScrollOffset(constraints, {
+              session,
+              firstIndex,
+              lastIndex,
+              leadingScrollOffset,
+              trailingScrollOffset,
+            }),
+          );
+      this.geometry = yield* readLayout(
+        this.listGeometry(
+          constraints,
+          () => leadingScrollOffset,
+          trailingScrollOffset,
+          estimatedTotalExtent,
+          'Grid',
+        ),
+      );
+      if (estimatedTotalExtent === trailingScrollOffset) this.childManager.setDidUnderflow(true);
+      const placement =
+        regular && sharedConstraints
+          ? {
+              constraints,
+              layout,
+              box: sharedConstraints,
+              revision: this._activeChildRevision,
+            }
+          : undefined;
+      this.childManager.didFinishLayout();
+      this.childPlacement = placement;
+    });
   }
 }

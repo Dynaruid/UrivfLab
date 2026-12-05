@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Pinned rendering/animated_size.dart, with returned-size layout and owned layer adapters.
+import {
+  afterLayout,
+  PublishedLayoutValue,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from './layout-result.ts';
 import { RenderAligningShiftedBox } from './shifted-box.ts';
 import type { RenderAligningShiftedBoxOptions } from './shifted-box.ts';
 import type { PipelineOwner, TextBaseline } from './object.ts';
-import { BoxConstraints } from './constraints.ts';
+import { BoxConstraints, taffyBounds } from './constraints.ts';
 import { AnimationController } from '../animation/animation-controller.ts';
 import { CurvedAnimation } from '../animation/animations.ts';
 import { AnimationStatus } from '../animation/animation.ts';
@@ -13,7 +20,6 @@ import type { Curve } from '../animation/curves.ts';
 import type { TickerProvider } from '../animation/ticker.ts';
 import { LayerHandle, ClipRectLayer } from './layer.ts';
 import type { PaintingContext } from '../painting/context.ts';
-import { Offset } from '../../ui/offset.ts';
 import type { Size } from '../../ui/geometry.ts';
 import type { Clip } from '../../ui/clip.ts';
 import { FoundationBuildMode } from '../../foundation/constants.ts';
@@ -55,7 +61,13 @@ export class RenderAnimatedSize extends RenderAligningShiftedBox {
   private end: Size | null = null;
   private current: Size = { width: 0, height: 0 };
   private lastValue: number | null = null;
-  private overflow = false;
+  private readonly overflowValue = new PublishedLayoutValue(false);
+  private get overflow() {
+    return this.overflowValue.value;
+  }
+  private set overflow(value: boolean) {
+    this.overflowValue.value = value;
+  }
   private retired = false;
   constructor({
     vsync,
@@ -157,105 +169,101 @@ export class RenderAnimatedSize extends RenderAligningShiftedBox {
       if (!this.attached) this.clipLayer.dispose();
     }
   }
-  private get animatedSize(): Size {
-    const value = this.animation.value;
-    return {
-      width: this.begin!.width * (1 - value) + this.end!.width * value,
-      height: this.begin!.height * (1 - value) + this.end!.height * value,
-    };
+  private animatedMeasure(c: BoxConstraints, child: Size | null, dry: boolean) {
+    return this.requiredLayoutSession.animatedSize({
+      bounds: taffyBounds(c),
+      begin: this.begin,
+      end: this.end,
+      current: this.current,
+      progress: this.animation.value,
+      child,
+      state: this.currentState.index,
+      complete: this.controller.value === this.controller.upperBound,
+      dry,
+    });
   }
   private restart(): void {
     this.lastValue = 0;
     this.controller.forward({ from: 0 });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    this.lastValue = this.controller.value;
-    this.overflow = false;
-    const child = this.child;
-    if (!child || constraints.isTight) {
-      this.controller.stop();
-      this.current = this.begin = this.end = constraints.smallest;
-      this.currentState = RenderAnimatedSizeState.start;
-      child?.layout(constraints);
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      this.lastValue = this.controller.value;
+      this.overflow = false;
+      const child = this.child;
+      if (!child || constraints.isTight) {
+        this.controller.stop();
+        this.current = this.begin = this.end = constraints.smallest;
+        this.currentState = RenderAnimatedSizeState.start;
+        yield* readLayout(child?.layout(constraints));
+        return this.current;
+      }
+      yield* readLayout(child.layout(constraints, { parentUsesSize: true }));
+      const childSize = child.size;
+      switch (this.currentState) {
+        case RenderAnimatedSizeState.start:
+          this.begin = this.end = childSize;
+          this.currentState = RenderAnimatedSizeState.stable;
+          break;
+        case RenderAnimatedSizeState.stable:
+          if (!equal(this.end, childSize)) {
+            this.begin = this.current;
+            this.end = childSize;
+            this.restart();
+            this.currentState = RenderAnimatedSizeState.changed;
+          } else if (this.controller.value === this.controller.upperBound) {
+            this.begin = this.end = childSize;
+          } else if (!this.controller.isAnimating) this.controller.forward();
+          break;
+        case RenderAnimatedSizeState.changed:
+          if (!equal(this.end, childSize)) {
+            this.begin = this.end = childSize;
+            this.restart();
+            this.currentState = RenderAnimatedSizeState.unstable;
+          } else {
+            this.currentState = RenderAnimatedSizeState.stable;
+            if (!this.controller.isAnimating) this.controller.forward();
+          }
+          break;
+        case RenderAnimatedSizeState.unstable:
+          if (!equal(this.end, childSize)) {
+            this.begin = this.end = childSize;
+            this.restart();
+          } else {
+            this.controller.stop();
+            this.currentState = RenderAnimatedSizeState.stable;
+          }
+          break;
+      }
+      const measured = yield* readLayout(this.animatedMeasure(constraints, childSize, false));
+      this.current = measured.size;
+      child.layoutOffset = yield* readLayout(this.alignedOffset(this.current, childSize));
+      this.overflow = measured.overflow;
       return this.current;
-    }
-    child.layout(constraints, { parentUsesSize: true });
-    const childSize = child.size;
-    switch (this.currentState) {
-      case RenderAnimatedSizeState.start:
-        this.begin = this.end = childSize;
-        this.currentState = RenderAnimatedSizeState.stable;
-        break;
-      case RenderAnimatedSizeState.stable:
-        if (!equal(this.end, childSize)) {
-          this.begin = this.current;
-          this.end = childSize;
-          this.restart();
-          this.currentState = RenderAnimatedSizeState.changed;
-        } else if (this.controller.value === this.controller.upperBound) {
-          this.begin = this.end = childSize;
-        } else if (!this.controller.isAnimating) this.controller.forward();
-        break;
-      case RenderAnimatedSizeState.changed:
-        if (!equal(this.end, childSize)) {
-          this.begin = this.end = childSize;
-          this.restart();
-          this.currentState = RenderAnimatedSizeState.unstable;
-        } else {
-          this.currentState = RenderAnimatedSizeState.stable;
-          if (!this.controller.isAnimating) this.controller.forward();
-        }
-        break;
-      case RenderAnimatedSizeState.unstable:
-        if (!equal(this.end, childSize)) {
-          this.begin = this.end = childSize;
-          this.restart();
-        } else {
-          this.controller.stop();
-          this.currentState = RenderAnimatedSizeState.stable;
-        }
-        break;
-    }
-    this.current = constraints.constrain(this.animatedSize);
-    child.layoutOffset = this.resolvedAlignment.alongOffset(
-      new Offset(this.current.width - childSize.width, this.current.height - childSize.height),
-    );
-    this.overflow = this.current.width < this.end!.width || this.current.height < this.end!.height;
-    return this.current;
+    });
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    if (!this.child || constraints.isTight) return constraints.smallest;
-    const child = this.child.getDryLayout(constraints);
-    switch (this.currentState) {
-      case RenderAnimatedSizeState.start:
-        return constraints.constrain(child);
-      case RenderAnimatedSizeState.stable:
-        if (!equal(this.end, child)) return constraints.constrain(this.current);
-        if (this.controller.value === this.controller.upperBound)
-          return constraints.constrain(child);
-        break;
-      case RenderAnimatedSizeState.changed:
-      case RenderAnimatedSizeState.unstable:
-        if (!equal(this.end, child)) return constraints.constrain(child);
-        break;
-    }
-    return constraints.constrain(this.animatedSize);
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      if (!this.child || constraints.isTight) return constraints.smallest;
+      const child = yield* readLayout(this.child.getDryLayout(constraints));
+      return afterLayout(this.animatedMeasure(constraints, child, true), (result) => result.size);
+    });
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    if (!this.child) return null;
-    const result = this.child.getDryBaseline(constraints, baseline);
-    if (result === null) return null;
-    const child = this.child.getDryLayout(constraints),
-      size = this.getDryLayout(constraints);
-    return (
-      result +
-      this.resolvedAlignment.alongOffset(
-        new Offset(size.width - child.width, size.height - child.height),
-      ).dy
-    );
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      if (!this.child) return null;
+      const result = yield* readLayout(this.child.getDryBaseline(constraints, baseline));
+      if (result === null) return null;
+      const child = yield* readLayout(this.child.getDryLayout(constraints)),
+        size = yield* readLayout(this.getDryLayout(constraints));
+      const offset = yield* readLayout(this.alignedOffset(size, child));
+      return this.requiredLayoutSession.positionedBaseline([
+        { baseline: result, offset: offset.dy },
+      ]);
+    });
   }
   override paint(context: PaintingContext): void {
     if (this.child && this.clips) {

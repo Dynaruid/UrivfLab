@@ -5,6 +5,7 @@ import { format } from 'oxfmt';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { calendarGridLayouts, adoptCalendarGridLayouts } from './src/calendar-grid-layouts.ts';
 import { emitDart } from './src/dart-emitter.ts';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 if (process.argv.includes('--verify'))
@@ -176,6 +177,9 @@ for (const key of [
   'objectConstantPatterns',
 ])
   if (old[key]) recipe[key] = old[key];
+for (const bindings of [recipe.imports, recipe.typeImports] as Record<string, string>[])
+  for (const [name, module] of Object.entries(bindings))
+    if (module.startsWith('@nelyx/')) bindings[name] = '@urivf/' + module.slice('@nelyx/'.length);
 recipe.importEmission = { policy: 'used-identifiers' };
 delete recipe.methodTypeWitnesses;
 recipe.sourceFlow = { policy: 'resolved-source-flow' };
@@ -1065,9 +1069,19 @@ const errors = [];
 let passed = 0;
 const outputs = new Map<string, string>();
 const outputRoot = 'packages/material/src/generated/date';
+const adoptLayouts = process.argv.includes('--calendar-layouts');
+const calendarOwner = 'packages/material/src/internal/date/calendar_date_picker.generated.ts';
 recipe.typeBindings['package:flutter/src/material/theme_data.dart::ThemeData:CLASS'] = 'ThemeData';
 recipe.imports.ThemeData = './theme-data.ts';
+recipe.adapters[
+  'package:flutter/src/rendering/sliver_grid.dart::SliverGridRegularTileLayout.SliverGridRegularTileLayout.new:CONSTRUCTOR'
+] = {
+  target: 'SliverGridRegularTileLayout',
+  kind: 'new',
+  namedArguments: 'options',
+};
 function normalizeImport(module: string): string {
+  module = module.replace('Nelyx/src/', 'Urivf/src/');
   const coreIndex = module.indexOf('Urivf/src/');
   if (coreIndex >= 0) module = moduleFor(module.slice(coreIndex));
   if (module.startsWith('@urivf/core/')) {
@@ -1083,7 +1097,8 @@ function normalizeImport(module: string): string {
   const target = module.startsWith('../../internal/')
     ? 'packages/material/src/' + module.slice(6)
     : 'packages/material/src/' + module.slice(2);
-  return path.relative(outputRoot, target).replaceAll('\\', '/');
+  const relative = path.relative(outputRoot, target).replaceAll('\\', '/');
+  return relative.startsWith('.') ? relative : './' + relative;
 }
 recipe.imports.sourceStyleRuntimeType = './internal/date/source-values.ts';
 recipe.imports.sourceStyleHash = './internal/date/source-values.ts';
@@ -1323,7 +1338,9 @@ for (const source of new Set(ir.records.map((r: any) => r.source))) {
       (_match, module) => 'from ' + JSON.stringify(normalizeImport(module)) + ';',
     );
     if (source.endsWith('/calendar_date_picker.dart'))
-      output += `
+      output =
+        calendarGridLayouts(output) +
+        `
 // Exact generated owner for Source inherited lookup.
 import { registerDateFocusedType } from "../../internal/date/source-host.ts";
 registerDateFocusedType(_FocusedDate);
@@ -1338,7 +1355,16 @@ registerDateFocusedType(_FocusedDate);
     if (formatted.errors.length) throw Error('Generated TypeScript formatting failed');
     output = formatted.code;
     passed += rows.length;
-    outputs.set(outputRoot + '/' + path.basename(source, '.dart') + '.generated.ts', output);
+    if (!adoptLayouts)
+      outputs.set(outputRoot + '/' + path.basename(source, '.dart') + '.generated.ts', output);
+    else if (source.endsWith('/calendar_date_picker.dart'))
+      outputs.set(
+        calendarOwner,
+        adoptCalendarGridLayouts(
+          fs.readFileSync(calendarOwner, 'utf8').replaceAll('\r\n', '\n'),
+          output,
+        ),
+      );
   } catch (e) {
     errors.push({ symbol: source, error: String(e) });
   }
@@ -1346,10 +1372,26 @@ registerDateFocusedType(_FocusedDate);
 console.log(JSON.stringify({ count: ir.records.length, passed, errors }, null, 2));
 if (errors.length) process.exitCode = 1;
 else if (process.argv.includes('--check')) {
-  for (const [file, output] of outputs)
-    if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== output)
-      throw Error('Generated source differs: ' + file);
+  const differences: string[] = [];
+  for (const [file, output] of outputs) {
+    const actual = fs.existsSync(file)
+      ? fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n').split('\n')
+      : [];
+    const expected = output.split('\n');
+    const line = expected.findIndex((value, i) => value !== actual[i]);
+    if (line !== -1 || actual.length !== expected.length)
+      differences.push(
+        file +
+          ':' +
+          (line < 0 ? expected.length + 1 : line + 1) +
+          '\n  expected ' +
+          (expected[line] ?? '') +
+          '\n  found ' +
+          (actual[line] ?? ''),
+      );
+  }
+  if (differences.length) throw Error(differences.join('\n'));
 } else if (process.argv.includes('--write')) {
-  fs.mkdirSync(outputRoot, { recursive: true });
+  if (!adoptLayouts) fs.mkdirSync(outputRoot, { recursive: true });
   for (const [file, output] of outputs) fs.writeFileSync(file, output);
 }

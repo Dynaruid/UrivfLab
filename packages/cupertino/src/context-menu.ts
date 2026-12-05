@@ -2,6 +2,11 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/cupertino/context_menu.dart
 // Revision: 71e4717a61786faab4c7aa39825989305ed29e8a
+import {
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { invariant } from '@urivf/core/foundation/errors';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
 import { AnimationStatus } from '@urivf/core/framework/animation/animation';
@@ -24,7 +29,10 @@ import { Border } from '@urivf/core/framework/painting/box-border';
 import { BorderSide } from '@urivf/core/framework/painting/borders';
 import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import { RoundedSuperellipseBorder } from '@urivf/core/framework/painting/rounded-superellipse-border';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import {
+  BoxConstraints,
+  boxConstraintsFromTaffy,
+} from '@urivf/core/framework/rendering/constraints';
 import { MultiChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import type { RenderObject } from '@urivf/core/framework/rendering/object';
@@ -461,67 +469,6 @@ class ContextMenuRoute extends PageRoute<void> {
     return child;
   }
 }
-type ContextMenuChild = 'preview' | 'sheet';
-type ContextMenuPlacement = Readonly<Record<ContextMenuChild, Rect>>;
-
-function safeMenuBounds(viewport: Size, padding: EdgeInsets): Rect {
-  return Rect.fromLTRB(
-    padding.left + spacing,
-    padding.top + spacing,
-    Math.max(padding.left + spacing, viewport.width - padding.right - spacing),
-    Math.max(padding.top + spacing, viewport.height - padding.bottom - spacing),
-  );
-}
-
-function placeMenu(
-  route: ContextMenuRoute,
-  safe: Rect,
-  sheet: Size,
-  landscape: boolean,
-): ContextMenuPlacement {
-  const { width: sheetWidth, height: sheetHeight } = sheet;
-  const previewWidth = landscape ? Math.max(0, safe.width - sheetWidth - spacing) : safe.width;
-  const previewHeight = landscape ? safe.height : Math.max(0, safe.height - sheetHeight - spacing);
-  const scale = Math.min(
-    previewWidth / route.originalSize.width,
-    previewHeight / route.originalSize.height,
-  );
-  const width = route.originalSize.width * scale;
-  const height = route.originalSize.height * scale;
-  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
-  if (landscape) {
-    const totalWidth = width + spacing + sheetWidth;
-    const x = safe.center.dx - totalWidth / 2;
-    const top = safe.center.dy - Math.max(height, sheetHeight) / 2;
-    const before = route.location === 'right';
-    return {
-      preview: Rect.fromLTWH(before ? x + sheetWidth + spacing : x, top, width, height),
-      sheet: Rect.fromLTWH(before ? x : x + width + spacing, top, sheetWidth, sheetHeight),
-    };
-  }
-  const x = clamp(route.anchor.center.dx - width / 2, safe.left, safe.right - width);
-  const top = clamp(
-    route.anchor.center.dy - height,
-    safe.top,
-    safe.bottom - height - spacing - sheetHeight,
-  );
-  const aligned =
-    route.location === 'left'
-      ? x
-      : route.location === 'right'
-        ? x + width - sheetWidth
-        : x + (width - sheetWidth) / 2;
-  return {
-    preview: Rect.fromLTWH(x, top, width, height),
-    sheet: Rect.fromLTWH(
-      clamp(aligned, safe.left, safe.right - sheetWidth),
-      top + height + spacing,
-      sheetWidth,
-      sheetHeight,
-    ),
-  };
-}
-
 class ContextMenuLayout extends MultiChildLayoutDelegate {
   constructor(
     readonly route: ContextMenuRoute,
@@ -533,36 +480,38 @@ class ContextMenuLayout extends MultiChildLayoutDelegate {
     super();
   }
 
-  override performLayout(size: Size): void {
-    const safe = safeMenuBounds(size, this.padding);
-    const landscape = size.width > size.height && safe.width > actionWidth + spacing;
-    const width = Math.min(actionWidth, safe.width);
-    const sheet = this.layoutChild(
-      'sheet',
-      new BoxConstraints(width, width, 0, landscape ? safe.height : safe.height * 0.45),
-    );
-    const placement = placeMenu(this.route, safe, sheet, landscape);
-    const { anchor } = this.route;
-    const preview = (
-      Rect.lerp(anchor, placement.preview, this.progress) ?? placement.preview
-    ).shift(this.drag);
-    const previewRect = Rect.fromCenter({
-      center: preview.center,
-      width: Math.max(0, preview.width * this.scale),
-      height: Math.max(0, preview.height * this.scale),
+  override performLayout(size: Size): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const plan = yield* readLayout(
+        this.layoutEngine.contextMenuPlan({
+          size,
+          padding: this.padding,
+          spacing,
+          action_width: actionWidth,
+        }),
+      );
+      const sheet = yield* readLayout(
+        this.layoutChild('sheet', boxConstraintsFromTaffy(plan.sheet)),
+      );
+      const location = this.route.location;
+      const placement = yield* readLayout(
+        this.layoutEngine.contextMenuPlace({
+          safe: plan.safe,
+          landscape: plan.landscape,
+          sheet,
+          anchor: this.route.anchor,
+          original: this.route.originalSize,
+          location: location === 'left' ? 'Start' : location === 'right' ? 'End' : 'Center',
+          spacing,
+          progress: this.progress,
+          drag: this.drag,
+          scale: this.scale,
+        }),
+      );
+      yield* readLayout(this.layoutChild('preview', BoxConstraints.tight(placement.preview.size)));
+      this.positionChild('preview', placement.preview.offset);
+      this.positionChild('sheet', placement.sheet);
     });
-    this.layoutChild('preview', BoxConstraints.tight(previewRect.size));
-    this.positionChild('preview', previewRect.topLeft);
-    const menuStart = Rect.fromLTWH(
-      anchor.center.dx - sheet.width / 2,
-      anchor.bottom,
-      sheet.width,
-      sheet.height,
-    );
-    const sheetRect = (
-      Rect.lerp(menuStart, placement.sheet, this.progress) ?? placement.sheet
-    ).shift(this.drag);
-    this.positionChild('sheet', sheetRect.topLeft);
   }
 
   override shouldRelayout(old: ContextMenuLayout): boolean {

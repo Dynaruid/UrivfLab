@@ -53,7 +53,7 @@ import { ListenableBuilder } from './listenable-builder.ts';
 import { KeyedSubtree, Stack, Positioned, SizedBox } from './basic.ts';
 import { IgnorePointer } from './pointer-blocking.ts';
 import { RenderBox } from '../rendering/object.ts';
-import type { BoxConstraints } from '../rendering/constraints.ts';
+import { type BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
 import type { ItemExtentBuilder } from '../rendering/sliver.ts';
 import { MatrixUtils } from '../painting/matrix-utils.ts';
 import { Matrix4 } from '../../math/matrix4.ts';
@@ -951,8 +951,11 @@ class _RenderReorderFeedback extends RenderBox {
     this.color = color;
     this.markNeedsPaint();
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    return constraints.constrain({ width: 0, height: 0 });
+  protected override performLayout(constraints: BoxConstraints) {
+    return this.requiredLayoutSession.measuredSize({
+      bounds: taffyBounds(constraints),
+      natural: { width: 0, height: 0 },
+    });
   }
   override paint(context: PaintingContext): void {
     if (this.target === null) return;

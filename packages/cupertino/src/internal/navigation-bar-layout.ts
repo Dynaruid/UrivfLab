@@ -2,6 +2,13 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from packages/flutter/lib/src/cupertino/nav_bar.dart at
 // 71e4717a61786faab4c7aa39825989305ed29e8a.
+import {
+  PublishedLayoutValue,
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { AlignmentDirectional } from '@urivf/core/framework/painting/alignment';
 import type { Alignment } from '@urivf/core/framework/painting/alignment';
 import { BoxBorder, Border } from '@urivf/core/framework/painting/box-border';
@@ -10,7 +17,7 @@ import { BoxDecoration } from '@urivf/core/framework/painting/box-decoration';
 import { EdgeInsetsDirectional } from '@urivf/core/framework/painting/edge-insets';
 import { TextScaler } from '@urivf/core/framework/painting/text-scaler';
 import type { TextStyle } from '@urivf/core/framework/painting/text-style';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
 import type { RenderObject, TextBaseline } from '@urivf/core/framework/rendering/object';
 import { RenderShiftedBox } from '@urivf/core/framework/rendering/shifted-box';
 import {
@@ -32,7 +39,7 @@ import { ExcludeSemantics, Semantics } from '@urivf/core/framework/widgets/seman
 import { SystemUiOverlayStyle } from '@urivf/core/services/system-ui-overlay-style';
 import { Color } from '@urivf/core/ui/color';
 import { multiply } from '@urivf/core/ui/geometry';
-import type { Offset, Size, TransformMatrix } from '@urivf/core/ui/geometry';
+import type { Size, TransformMatrix } from '@urivf/core/ui/geometry';
 import { ImageFilter } from '@urivf/core/ui/image-filter';
 
 export const navBarLargeTitleHeight = 52;
@@ -176,7 +183,7 @@ class LargeTitle extends SingleChildRenderObjectWidget {
 }
 
 class RenderLargeTitle extends RenderShiftedBox {
-  private titleScale = 1;
+  private readonly titleScale = new PublishedLayoutValue(1);
 
   constructor(
     private alignment: Alignment,
@@ -193,67 +200,89 @@ class RenderLargeTitle extends RenderShiftedBox {
     this.markNeedsLayout();
   }
 
-  private availableSize(constraints: BoxConstraints, child: Size): Size {
-    return {
-      width: constraints.hasBoundedWidth ? constraints.maxWidth : child.width,
-      height: constraints.hasBoundedHeight ? constraints.maxHeight : child.height,
-    };
+  private titleGeometry(constraints: BoxConstraints, child: Size) {
+    return this.requiredLayoutSession.largeTitle({
+      bounds: taffyBounds(constraints),
+      child,
+      height: this.height,
+      bottom: navBarBottomPadding,
+    });
+  }
+  private availableSize(constraints: BoxConstraints, child: Size): LayoutResult<Size> {
+    return afterLayout(this.titleGeometry(constraints, child), (r) => r.size);
+  }
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      if (!child) return this.availableSize(constraints, constraints.smallest);
+      yield* readLayout(
+        child.layout(new BoxConstraints(0, constraints.maxWidth), { parentUsesSize: true }),
+      );
+      const { size, factor, free } = yield* readLayout(this.titleGeometry(constraints, child.size));
+      const offset = this.alignment.alongSize(free);
+      this.titleScale.value = factor;
+      child.layoutOffset = offset;
+      return size;
+    });
   }
 
-  private titleGeometry(size: Size, child: Size): { offset: Offset; factor: number } {
-    const maxHeight = Math.max(1, this.height - navBarBottomPadding);
-    const widthLimit = child.width > 0 ? Math.max(1, size.width / child.width) : 1.1;
-    const stretchScale = 1 + (0.03 * (size.height - maxHeight)) / maxHeight;
-    const factor = Math.max(1, Math.min(stretchScale, widthLimit, 1.1));
-    return {
-      factor,
-      offset: this.alignment.alongSize({
-        width: size.width - child.width * factor,
-        height: size.height - child.height * factor,
-      }),
-    };
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(
+        this.child?.getDryLayout(new BoxConstraints(0, constraints.maxWidth)),
+      );
+      return this.availableSize(constraints, size ?? constraints.smallest);
+    });
   }
 
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const child = this.child;
-    if (!child) return this.availableSize(constraints, constraints.smallest);
-    child.layout(new BoxConstraints(0, constraints.maxWidth), { parentUsesSize: true });
-    const size = this.availableSize(constraints, child.size);
-    const { factor, offset } = this.titleGeometry(size, child.size);
-    this.titleScale = factor;
-    child.layoutOffset = offset;
-    return size;
-  }
-
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    const size = this.child?.getDryLayout(new BoxConstraints(0, constraints.maxWidth));
-    return this.availableSize(constraints, size ?? constraints.smallest);
-  }
-
-  protected override computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
-    const child = this.child;
-    const base = child?.getDistanceToActualBaseline(baseline) ?? null;
-    return child && base !== null ? base * this.titleScale + child.layoutOffset.y : null;
+  protected override computeDistanceToActualBaseline(
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      const base = (yield* readLayout(child?.getDistanceToActualBaseline(baseline))) ?? null;
+      return child && base !== null
+        ? yield* readLayout(
+            this.requiredLayoutSession.transformedBaseline({
+              distance: base,
+              scale: this.titleScale.value,
+              offset: child.layoutOffset.y,
+            }),
+          )
+        : null;
+    });
   }
 
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const child = this.child;
-    if (!child) return null;
-    const limits = new BoxConstraints(0, constraints.maxWidth);
-    const base = child.getDryBaseline(limits, baseline);
-    if (base === null) return null;
-    const childSize = child.getDryLayout(limits);
-    const { factor, offset } = this.titleGeometry(
-      this.availableSize(constraints, childSize),
-      childSize,
-    );
-    return base * factor + offset.y;
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      if (!child) return null;
+      const limits = new BoxConstraints(0, constraints.maxWidth);
+      const base = yield* readLayout(child.getDryBaseline(limits, baseline));
+      if (base === null) return null;
+      const childSize = yield* readLayout(child.getDryLayout(limits));
+      const { factor, free } = yield* readLayout(this.titleGeometry(constraints, childSize));
+      return yield* readLayout(
+        this.requiredLayoutSession.transformedBaseline({
+          distance: base,
+          scale: factor,
+          offset: this.alignment.alongSize(free).y,
+        }),
+      );
+    });
   }
 
   protected override childTransform(child: RenderObject): TransformMatrix {
-    return multiply(super.childTransform(child), [this.titleScale, 0, 0, this.titleScale, 0, 0]);
+    return multiply(super.childTransform(child), [
+      this.titleScale.value,
+      0,
+      0,
+      this.titleScale.value,
+      0,
+      0,
+    ]);
   }
 }

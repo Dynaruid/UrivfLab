@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { layoutSteps, readLayout, type LayoutResult } from '../rendering/layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import type { ResourceRegistry } from '../../hosting/resources.ts';
 import { textLayoutOptionalHeadroom } from '../../ui/text.ts';
@@ -18,7 +19,8 @@ export type SliverChildPolicy =
   | { readonly mode: 'split' }
   | {
       readonly mode: 'bounded';
-      readonly preparation?: 'disabled' | 'observed-budget';
+      /** idle-build prepares the next finite subtree without a live layout pass. */
+      readonly preparation?: 'disabled' | 'observed-budget' | 'idle-build';
       /** Optional live sections per sliver, within the shared View budget. */ readonly capacity?: number;
       /** Whether a slot can remain optionally attached outside the active range. */
       readonly retain?: (index: number) => boolean;
@@ -59,9 +61,10 @@ export function normalizeSliverChildPolicy(
       value.mode === 'bounded' &&
       (value.preparation === undefined ||
         value.preparation === 'disabled' ||
+        value.preparation === 'idle-build' ||
         value.preparation === 'observed-budget'),
     'invalid-sliver-child-policy',
-    'Choose legacy or bounded with disabled/observed-budget preparation',
+    'Unknown bounded child preparation policy',
   );
   invariant(
     value.capacity === undefined ||
@@ -508,126 +511,128 @@ export class ViewWorkBudget {
     timing: FrameTiming | undefined,
     now: () => number,
     allowed: () => boolean,
-    layout: () => void,
+    layout: () => LayoutResult<void>,
     requestFrame: () => void,
-  ): void {
-    const deadline = timing?.observedDeadline;
-    this.preparationAvailable =
-      Number.isFinite(deadline) &&
-      Number.isFinite(timing?.tick) &&
-      Number.isFinite(timing?.queueDelay) &&
-      timing!.queueDelay >= 0 &&
-      Number.isFinite(timing?.clockUncertainty) &&
-      timing!.clockUncertainty >= 0;
-    if (!this.preparationAvailable) return;
-    if (!allowed()) {
-      this.cancelPreparation();
-      return;
-    }
-    const fits = (candidate: OptionalChildCandidate) =>
-      candidate.valid() &&
-      Number.isFinite(candidate.estimatedMs) &&
-      candidate.estimatedMs >= 0 &&
-      candidate.estimatedMs <= 2 &&
-      this.capacity(candidate) &&
-      now() + candidate.estimatedMs + 4 + timing!.queueDelay + timing!.clockUncertainty <=
-        deadline!;
-    let selected: OptionalChildCandidate | undefined;
-    if (this.sectionLifetime && this.candidates.size) {
-      const candidates = [...this.candidates.values()]
-        .filter(
-          (candidate) =>
-            candidate.valid() &&
-            candidate.elements > 0 &&
-            candidate.elements <= 2048 &&
-            Number.isFinite(candidate.estimatedMs) &&
-            candidate.estimatedMs >= 0,
-        )
-        .slice(0, 16);
-      if (candidates.length) {
-        const packet = new Float64Array(
-          sectionProtocol.header + candidates.length * sectionProtocol.row,
-        );
-        packet.set([
-          sectionProtocol.magic,
-          1,
-          1,
-          this.generation,
-          ++this.sectionRevision,
-          candidates.length,
-          8,
-          this.optional.size,
-          this.chargedElements,
-          Number(this.pressure),
-          0,
-          1,
-          now(),
-          deadline!,
-          timing!.queueDelay,
-          timing!.clockUncertainty,
-        ]);
-        candidates.forEach((candidate, i) =>
-          packet.set(
-            [
-              i + 1,
-              1,
-              0,
-              candidate.elements,
-              candidate.estimatedMs,
-              [...this.optional].filter((record) => record.owner === candidate.owner).length +
-                8 -
-                (candidate.capacity ?? viewChildBudgetLimits.perSliver),
-              0,
-              1,
-            ],
-            sectionProtocol.header + i * sectionProtocol.row,
-          ),
-        );
-        const decision = this.sectionLifetime.run(packet);
-        if (decision[3]) selected = candidates[decision[3]! - 1];
+  ): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const deadline = timing?.observedDeadline;
+      this.preparationAvailable =
+        Number.isFinite(deadline) &&
+        Number.isFinite(timing?.tick) &&
+        Number.isFinite(timing?.queueDelay) &&
+        timing!.queueDelay >= 0 &&
+        Number.isFinite(timing?.clockUncertainty) &&
+        timing!.clockUncertainty >= 0;
+      if (!this.preparationAvailable) return;
+      if (!allowed()) {
+        this.cancelPreparation();
+        return;
       }
-    }
-    for (const [owner, candidate] of this.candidates) {
-      if (!candidate.valid()) {
-        this.cancelOwner(owner);
-        continue;
+      const fits = (candidate: OptionalChildCandidate) =>
+        candidate.valid() &&
+        Number.isFinite(candidate.estimatedMs) &&
+        candidate.estimatedMs >= 0 &&
+        candidate.estimatedMs <= 2 &&
+        this.capacity(candidate) &&
+        now() + candidate.estimatedMs + 4 + timing!.queueDelay + timing!.clockUncertainty <=
+          deadline!;
+      let selected: OptionalChildCandidate | undefined;
+      if (this.sectionLifetime && this.candidates.size) {
+        const candidates = [...this.candidates.values()]
+          .filter(
+            (candidate) =>
+              candidate.valid() &&
+              candidate.elements > 0 &&
+              candidate.elements <= 2048 &&
+              Number.isFinite(candidate.estimatedMs) &&
+              candidate.estimatedMs >= 0,
+          )
+          .slice(0, 16);
+        if (candidates.length) {
+          const packet = new Float64Array(
+            sectionProtocol.header + candidates.length * sectionProtocol.row,
+          );
+          packet.set([
+            sectionProtocol.magic,
+            1,
+            1,
+            this.generation,
+            ++this.sectionRevision,
+            candidates.length,
+            8,
+            this.optional.size,
+            this.chargedElements,
+            Number(this.pressure),
+            0,
+            1,
+            now(),
+            deadline!,
+            timing!.queueDelay,
+            timing!.clockUncertainty,
+          ]);
+          candidates.forEach((candidate, i) =>
+            packet.set(
+              [
+                i + 1,
+                1,
+                0,
+                candidate.elements,
+                candidate.estimatedMs,
+                [...this.optional].filter((record) => record.owner === candidate.owner).length +
+                  8 -
+                  (candidate.capacity ?? viewChildBudgetLimits.perSliver),
+                0,
+                1,
+              ],
+              sectionProtocol.header + i * sectionProtocol.row,
+            ),
+          );
+          const decision = this.sectionLifetime.run(packet);
+          if (decision[3]) selected = candidates[decision[3]! - 1];
+        }
       }
-      if (!this.sectionLifetime && fits(candidate)) {
-        selected = candidate;
-        break;
+      for (const [owner, candidate] of this.candidates) {
+        if (!candidate.valid()) {
+          this.cancelOwner(owner);
+          continue;
+        }
+        if (!this.sectionLifetime && fits(candidate)) {
+          selected = candidate;
+          break;
+        }
       }
-    }
-    if (!selected || !fits(selected) || this.lastPreparationTick === timing!.tick) return;
-    this.lastPreparationTick = timing!.tick;
-    this.candidates.delete(selected.owner);
-    const started = now(),
-      errors: unknown[] = [];
-    try {
-      selected.request();
-      layout();
-    } catch (error) {
-      errors.push(error);
-    } finally {
+      if (!selected || !fits(selected) || this.lastPreparationTick === timing!.tick) return;
+      this.lastPreparationTick = timing!.tick;
+      this.candidates.delete(selected.owner);
+      const started = now(),
+        errors: unknown[] = [];
       try {
-        selected.finish();
-        layout();
+        selected.request();
+        yield* readLayout(layout());
       } catch (error) {
         errors.push(error);
+      } finally {
+        try {
+          selected.finish();
+          yield* readLayout(layout());
+        } catch (error) {
+          errors.push(error);
+        }
+        const elapsed = now() - started;
+        this.preparedPasses++;
+        this.sectionLifetime?.applied(0, 0, 1);
+        this.preparationMs += elapsed;
+        if (elapsed > 2) this.preparationOverruns++;
       }
-      const elapsed = now() - started;
-      this.preparedPasses++;
-      this.sectionLifetime?.applied(0, 0, 1);
-      this.preparationMs += elapsed;
-      if (elapsed > 2) this.preparationOverruns++;
-    }
-    if (errors.length === 1) throw errors[0];
-    if (errors.length)
-      throw new AggregateError(errors, 'Optional layout and mandatory restoration failed');
-    if (!allowed()) {
-      this.cancelPreparation();
-      return;
-    }
-    if ([...this.candidates.values()].some(fits)) requestFrame();
+      if (errors.length === 1) throw errors[0];
+      if (errors.length)
+        throw new AggregateError(errors, 'Optional layout and mandatory restoration failed');
+      if (!allowed()) {
+        this.cancelPreparation();
+        return;
+      }
+      if ([...this.candidates.values()].some(fits)) requestFrame();
+    });
   }
   assertDrained(): void {
     invariant(

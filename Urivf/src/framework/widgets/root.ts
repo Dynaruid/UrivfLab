@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import {
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '../rendering/layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { initializeFoundationBindings } from '../../foundation/binding.ts';
 import { FoundationPlatform } from '../../foundation/platform.ts';
@@ -400,10 +406,19 @@ export class FrameworkRoot implements ViewController {
         if (this.scheduler.phase === 'idle' || this.scheduler.phase === 'post-frame')
           this.scheduler.requestFrame();
       },
-      { mouseIsConnected: () => this.mouseTracker.mouseIsConnected },
+      {
+        mouseIsConnected: () => this.mouseTracker.mouseIsConnected,
+        scheduleUpdate: (update) =>
+          queueMicrotask(() => {
+            if (this.closed) return;
+            if (this.scheduler.phase === 'layout') this.scheduler.addPostFrameCallback(update);
+            else update();
+          }),
+      },
       systemFonts,
     );
     this.pipeline = new PipelineOwner({
+      ...(context.taffy ? { taffy: context.taffy } : {}),
       accessibilityEnabled: options.accessibilityEnabled !== false,
       onNeedVisualUpdate: invalidatePipeline,
       onSemanticsUpdate: (update) => update.dispose(),
@@ -608,782 +623,816 @@ export class FrameworkRoot implements ViewController {
     });
     registerTickerScheduler(this.buildOwner, this.scheduler);
   }
-  build(scene: SceneContext): SceneFrameSource {
-    invariant(!this.closed, 'closed-framework-root', 'Frame after root disposal');
-    if (!this.isViewOpen()) return [];
-    this.preparedFrame = undefined;
-    this.pipelineInvalidatedDuringFrame = false;
-    let preparedFrame: FrameworkRoot['preparedFrame'];
-    const diagnostics = scene.frameDiagnostics;
-    const appDiagnostics = this.buildOwner.appDiagnostics;
-    const measureAppFrame =
-      appDiagnostics && [...appDiagnostics].some((item) => item.measureFrames());
-    let appPhaseStart = 0,
-      appBuild = 0,
-      appLayout = 0,
-      appPaint = 0;
-    let diagnosticAt = diagnostics?.now();
-    const finishDiagnostic = diagnostics
-      ? (
-          stage: import('../../ui/frame-diagnostics.ts').FrameDiagnosticStage,
-          count = 0,
-          bytes = 0,
-        ) => {
-          diagnosticAt = diagnostics.record(scene.token, stage, diagnosticAt!, count, bytes);
+  build(scene: SceneContext): LayoutResult<SceneFrameSource> {
+    return layoutSteps(this, function* () {
+      invariant(!this.closed, 'closed-framework-root', 'Frame after root disposal');
+      if (!this.isViewOpen()) return [];
+      this.preparedFrame = undefined;
+      this.pipelineInvalidatedDuringFrame = false;
+      let preparedFrame: FrameworkRoot['preparedFrame'];
+      const diagnostics = scene.frameDiagnostics;
+      const appDiagnostics = this.buildOwner.appDiagnostics;
+      const measureAppFrame =
+        appDiagnostics && [...appDiagnostics].some((item) => item.measureFrames());
+      let appPhaseStart = 0,
+        appBuild = 0,
+        appLayout = 0,
+        appPaint = 0;
+      let diagnosticAt = diagnostics?.now();
+      const finishDiagnostic = diagnostics
+        ? (
+            stage: import('../../ui/frame-diagnostics.ts').FrameDiagnosticStage,
+            count = 0,
+            bytes = 0,
+          ) => {
+            diagnosticAt = diagnostics.record(scene.token, stage, diagnosticAt!, count, bytes);
+          }
+        : undefined;
+      this.scheduler.beginFrame(scene.token.timing?.tick);
+      let failed = false,
+        buildError: unknown,
+        painting: PaintingContext | undefined,
+        recording: FrameRecording | undefined,
+        platformViews: PlatformViewScene | undefined,
+        geometryCommit: ReturnType<RenderObject['commitTextInputGeometries']> | undefined,
+        sceneComposition:
+          | import('../../hosting/scene-composition.ts').SceneCompositionTransaction
+          | undefined,
+        publishSemantics: (() => void) | undefined;
+      const previousDiagnostics = this.pipeline._frameDiagnostics;
+      if (diagnostics)
+        this.pipeline._frameDiagnostics = { recorder: diagnostics, token: scene.token };
+      try {
+        if (!this.isViewOpen() || this.scheduler.disposed) return [];
+        this.scheduler.runPersistentFrameCallbacks();
+        finishDiagnostic?.('animation');
+        if (!this.isViewOpen() || this.scheduler.disposed) return [];
+        this.scheduler.phase = 'build';
+        if (appDiagnostics) for (const observer of appDiagnostics) observer.beginFrame();
+        if (measureAppFrame) appPhaseStart = this.context.clock.now();
+        if (!this.root) {
+          const root = this.options
+            .createRoot(this.buildOwner.services, this.scheduler)
+            .createElement();
+          this.root = root;
+          root.mount(undefined, this.buildOwner);
         }
-      : undefined;
-    this.scheduler.beginFrame(scene.token.timing?.tick);
-    let failed = false,
-      buildError: unknown,
-      painting: PaintingContext | undefined,
-      recording: FrameRecording | undefined,
-      platformViews: PlatformViewScene | undefined,
-      geometryCommit: ReturnType<RenderObject['commitTextInputGeometries']> | undefined,
-      sceneComposition:
-        | import('../../hosting/scene-composition.ts').SceneCompositionTransaction
-        | undefined,
-      publishSemantics: (() => void) | undefined;
-    const previousDiagnostics = this.pipeline._frameDiagnostics;
-    if (diagnostics)
-      this.pipeline._frameDiagnostics = { recorder: diagnostics, token: scene.token };
-    try {
-      if (!this.isViewOpen() || this.scheduler.disposed) return [];
-      this.scheduler.runPersistentFrameCallbacks();
-      finishDiagnostic?.('animation');
-      if (!this.isViewOpen() || this.scheduler.disposed) return [];
-      this.scheduler.phase = 'build';
-      if (appDiagnostics) for (const observer of appDiagnostics) observer.beginFrame();
-      if (measureAppFrame) appPhaseStart = this.context.clock.now();
-      if (!this.root) {
-        const root = this.options
-          .createRoot(this.buildOwner.services, this.scheduler)
-          .createElement();
-        this.root = root;
-        root.mount(undefined, this.buildOwner);
-      }
-      if (this.builtWidgetRevision !== this.widgetRevision) {
-        this.builtWidgetRevision = this.widgetRevision;
-        const visit = (element: Element) => {
-          if (!element.mounted) return;
-          element.markNeedsBuild();
-          element.visitChildren(visit);
-        };
-        visit(this.root);
-      }
-      const metricsChanged =
-        this.metrics?.viewportGeneration !== scene.token.metrics.viewportGeneration ||
-        this.metrics?.rendererGeneration !== scene.token.metrics.rendererGeneration;
-      const buildRevision = this.buildOwner.buildRevision;
-      if (
-        this.metrics &&
-        (this.metrics.logicalWidth !== scene.token.metrics.logicalWidth ||
-          this.metrics.logicalHeight !== scene.token.metrics.logicalHeight ||
-          this.metrics.physicalWidth !== scene.token.metrics.physicalWidth ||
-          this.metrics.physicalHeight !== scene.token.metrics.physicalHeight)
-      )
-        this.semanticsResizeAt = this.scheduler.currentSystemFrameTimeStamp;
-      if (metricsChanged) {
-        this.buildOwner._cancelPreparation();
-        this.cancelPointers();
-        if (this.metrics?.rendererGeneration !== scene.token.metrics.rendererGeneration) {
+        if (this.builtWidgetRevision !== this.widgetRevision) {
+          this.builtWidgetRevision = this.widgetRevision;
           const visit = (element: Element) => {
+            if (!element.mounted) return;
             element.markNeedsBuild();
-            for (const child of element.children) visit(child);
+            element.visitChildren(visit);
           };
           visit(this.root);
-        } else this.buildOwner._viewMetricsChanged(this.metrics, scene.token.metrics);
-      }
-      this.metrics = scene.token.metrics;
-      this.buildOwner.flushBuild();
-      let render = this.renderRoot();
-      this.pipeline.setRoot(render);
-      this.buildOwner.maybeViewWorkBudget?.enforcePressure();
-      finishDiagnostic?.('build');
-      if (measureAppFrame) {
-        const now = this.context.clock.now();
-        appBuild = now - appPhaseStart;
-        appPhaseStart = now;
-      }
-      if (diagnostics)
-        diagnostics.record(
-          scene.token,
-          'dirty-layout',
-          diagnostics.now(),
-          this.pipeline.debugPendingLayoutCount,
-        );
-      this.scheduler.phase = 'layout';
-      this.flushLayout({
-        width: scene.token.metrics.logicalWidth,
-        height: scene.token.metrics.logicalHeight,
-      });
-      if (metricsChanged && this.buildOwner.focus.primaryFocus) {
-        this.revealingViewportFocus = true;
-        try {
-          this.buildOwner.focus.primaryFocus.showOnScreen();
-          if (this.buildOwner.hasDirty) {
-            this.scheduler.phase = 'build';
-            this.buildOwner.flushBuild();
-            render = this.renderRoot();
-            this.pipeline.setRoot(render);
-          }
-          this.scheduler.phase = 'layout';
+        }
+        const metricsChanged =
+          this.metrics?.viewportGeneration !== scene.token.metrics.viewportGeneration ||
+          this.metrics?.rendererGeneration !== scene.token.metrics.rendererGeneration;
+        const buildRevision = this.buildOwner.buildRevision;
+        if (
+          this.metrics &&
+          (this.metrics.logicalWidth !== scene.token.metrics.logicalWidth ||
+            this.metrics.logicalHeight !== scene.token.metrics.logicalHeight ||
+            this.metrics.physicalWidth !== scene.token.metrics.physicalWidth ||
+            this.metrics.physicalHeight !== scene.token.metrics.physicalHeight)
+        )
+          this.semanticsResizeAt = this.scheduler.currentSystemFrameTimeStamp;
+        if (metricsChanged) {
+          this.buildOwner._cancelPreparation();
+          this.cancelPointers();
+          if (this.metrics?.rendererGeneration !== scene.token.metrics.rendererGeneration) {
+            const visit = (element: Element) => {
+              element.markNeedsBuild();
+              for (const child of element.children) visit(child);
+            };
+            visit(this.root);
+          } else this.buildOwner._viewMetricsChanged(this.metrics, scene.token.metrics);
+        }
+        this.metrics = scene.token.metrics;
+        this.buildOwner.flushBuild();
+        let render = this.renderRoot();
+        this.pipeline.setRoot(render);
+        this.buildOwner.maybeViewWorkBudget?.enforcePressure();
+        finishDiagnostic?.('build');
+        if (measureAppFrame) {
+          const now = this.context.clock.now();
+          appBuild = now - appPhaseStart;
+          appPhaseStart = now;
+        }
+        if (diagnostics)
+          diagnostics.record(
+            scene.token,
+            'dirty-layout',
+            diagnostics.now(),
+            this.pipeline.debugPendingLayoutCount,
+          );
+        this.scheduler.phase = 'layout';
+        yield* readLayout(
           this.flushLayout({
             width: scene.token.metrics.logicalWidth,
             height: scene.token.metrics.logicalHeight,
-          });
-        } finally {
-          this.revealingViewportFocus = false;
-        }
-        if (this.buildOwner.hasDirty) this.scheduler.requestFrame();
-      }
-      const workBudget = this.buildOwner.maybeViewWorkBudget;
-      finishDiagnostic?.('layout');
-      if (measureAppFrame) appLayout = this.context.clock.now() - appPhaseStart;
-      workBudget?.enforcePressure();
-      if (workBudget?.scheduleEvictions()) this.flushLayout();
-      workBudget?.runOptional(
-        scene.token.timing,
-        () => this.context.clock.now(),
-        () =>
-          this.isInputLive() && !this.buildOwner.hasDirty && scene.canRunOptionalWork?.() === true,
-        () => {
-          if (!this.closed && !this.pipeline.debugDisposed) this.flushLayout();
-        },
-        () => this.scheduler.requestFrame(),
-      );
-      if (this.context.requestOptionalWork) this.buildOwner._schedulePreparationOpportunity();
-      else
-        this.buildOwner._runOptionalPreparation(
-          scene.token.timing,
-          () =>
-            this.isInputLive() &&
-            !this.buildOwner.hasDirtyInActiveLayout &&
-            scene.canRunOptionalWork?.() === true,
+          }),
         );
-      finishDiagnostic?.('optional-work');
-      if (!this.isViewOpen() || this.scheduler.disposed) return [];
-      this.buildOwner._preparePreparationPaint();
-      this.pipeline.flushCompositingBits();
-      finishDiagnostic?.('compositing');
-      this.scheduler.phase = 'paint';
-      if (measureAppFrame) appPhaseStart = this.context.clock.now();
-      const paintCounts = diagnostics
-        ? {
-            clock: () => diagnostics.now(),
-            paintChildCalls: 0,
-            boundaryVisits: 0,
-            boundaryRecordings: 0,
-            boundaryReuses: 0,
-            compositionUpdates: 0,
-            compositionVisits: 0,
-            compositionReuses: 0,
-            compositionScopeMisses: 0,
-            compositionStructureMisses: 0,
-          }
-        : undefined;
-      painting = new PaintingContext(null, null, true, paintCounts);
-      render._finishPaintInvalidationBatch();
-      preparedFrame = {
-        token: scene.token,
-        render,
-        paintVersion: render.paintVersion,
-        buildRevision: this.buildOwner.buildRevision,
-      };
-      this.recordPaint(render, painting);
-      finishDiagnostic?.('paint');
-      sceneComposition = this.context.sceneComposition?.begin(scene.token, diagnostics);
-      const viewport = {
-        x: 0,
-        y: 0,
-        width: scene.token.metrics.logicalWidth,
-        height: scene.token.metrics.logicalHeight,
-      };
-      const markers = withRenderPaint(() =>
-        painting!.compose(
-          this.layerRoot.layer!,
-          viewport,
-          this.context.pictures ?? null,
-          sceneComposition,
-        ),
-      );
-      painting.commands.unshift({ op: 'clear', color: this.options.background ?? 0xff101827 });
-      if (markers?.length) {
-        const parts = partitionPlatformViewScene(
-          painting.commands,
-          markers.map((marker) => ({ ...marker, index: marker.index + 1 })),
-          viewport,
-          (resource) => this.context.pictures?.commands(resource),
-        );
-        platformViews = {
-          parts,
-          input: platformViewInput(render, parts, viewport, (point) => this.pointerHitTest(point)),
-        };
-      }
-      finishDiagnostic?.('compose', painting.commands.length);
-      if (measureAppFrame) appPaint = this.context.clock.now() - appPhaseStart;
-      if (diagnostics && paintCounts) {
-        const now = diagnostics.now();
-        diagnostics.record(scene.token, 'paint-visits', now, paintCounts.paintChildCalls + 1);
-        diagnostics.record(scene.token, 'boundary-visits', now, paintCounts.boundaryVisits);
-        diagnostics.record(scene.token, 'boundary-recordings', now, paintCounts.boundaryRecordings);
-        diagnostics.record(scene.token, 'boundary-reuses', now, paintCounts.boundaryReuses);
-        diagnostics.record(scene.token, 'composition-updates', now, paintCounts.compositionUpdates);
-        diagnostics.record(scene.token, 'composition-visits', now, paintCounts.compositionVisits);
-        diagnostics.recordDuration(
-          scene.token,
-          'composition-match',
-          painting.diagnosticCounts?.compositionMatchMs ?? 0,
-        );
-        diagnostics.record(
-          scene.token,
-          'paint-commands',
-          now,
-          painting.diagnosticCounts?.commands ?? 0,
-        );
-        diagnostics.record(
-          scene.token,
-          'composition-command-visits',
-          now,
-          painting.diagnosticCounts?.compositionCommandVisits ?? 0,
-        );
-        diagnostics.record(
-          scene.token,
-          'composition-structure-visits',
-          now,
-          painting.diagnosticCounts?.compositionStructureVisits ?? 0,
-        );
-        diagnostics.record(
-          scene.token,
-          'composition-transform-updates',
-          now,
-          painting.diagnosticCounts?.compositionTransformUpdates ?? 0,
-        );
-        diagnostics.record(scene.token, 'composition-reuses', now, paintCounts.compositionReuses);
-        diagnostics.record(
-          scene.token,
-          'composition-scope-misses',
-          now,
-          paintCounts.compositionScopeMisses,
-        );
-        diagnostics.record(
-          scene.token,
-          'composition-structure-misses',
-          now,
-          paintCounts.compositionStructureMisses,
-        );
-      }
-      const captureSemanticsText = this.context.semantics.captureTextGeometry !== false;
-      geometryCommit = render.commitTextInputGeometries({
-        owner: scene.token.owner,
-        metrics: scene.token.metrics,
-        focusedEditorsOnly:
-          this.context.editing?.focusedGeometryOnly === true &&
-          (!this.sourceSemanticsSnapshot || !captureSemanticsText),
-        ...(this.context.inputGeometry ? { inputGeometry: this.context.inputGeometry } : {}),
-        ...(diagnostics ? { geometryDiagnostics: { diagnostics, token: scene.token } } : {}),
-      });
-      finishDiagnostic?.('input-geometry');
-      if (this.sourceSemanticsSnapshot) {
-        this.scheduler.phase = 'semantics';
-        const rebuilt = this.buildOwner.buildRevision !== buildRevision;
-        const cached = this.semanticsCache,
-          semanticsPipeline = existingPipelineSemantics(this.pipeline),
-          currentTransform = render.localTransform,
-          metrics = scene.token.metrics;
-        const sameTreeScope =
-          !!cached &&
-          cached.render === render &&
-          cached.owner === this.pipeline.semanticsOwner &&
-          cached.viewOwner.id === scene.token.owner.id &&
-          cached.viewOwner.generation === scene.token.owner.generation &&
-          cached.transform.length === currentTransform.length &&
-          currentTransform.every((value, index) => Object.is(value, cached.transform[index]));
-        const sameEnvironment =
-          !!cached && sameSemanticsEnvironment(cached.metrics.environment, metrics.environment);
-        const sameScope =
-          sameTreeScope &&
-          sameEnvironment &&
-          (Object.keys(metrics) as (keyof ViewMetrics)[]).every(
-            (key) => key === 'environment' || cached!.metrics[key] === metrics[key],
-          );
-        const resizeScope =
-          sameTreeScope &&
-          sameEnvironment &&
-          (cached!.metrics.logicalWidth !== metrics.logicalWidth ||
-            cached!.metrics.logicalHeight !== metrics.logicalHeight ||
-            cached!.metrics.physicalWidth !== metrics.physicalWidth ||
-            cached!.metrics.physicalHeight !== metrics.physicalHeight) &&
-          (['scale', 'rendererGeneration', 'nativeContextGeneration'] as const).every(
-            (key) => cached!.metrics[key] === metrics[key],
-          );
-        const semanticsNeedsText =
-          captureSemanticsText &&
-          (geometryCommit.hasInputGeometry ||
-            (cached && this.nodes.some((node) => node.role === 'text-field')));
-        let reuse =
-          sameScope &&
-          !this.sourceSemanticsSnapshot.hasUnpublishedCapture &&
-          !this.semanticsDeferred &&
-          this.pendingSemanticsActions.length === 0 &&
-          !semanticsNeedsText &&
-          this.semanticsFocus === this.buildOwner.focus.primaryFocus &&
-          !semanticsPipeline?.hasPendingChanges;
-        const now = this.scheduler.currentSystemFrameTimeStamp,
-          elapsed =
-            this.semanticsPublishedAt === undefined ? Infinity : now - this.semanticsPublishedAt;
-        const interval = this.options.semanticsUpdateInterval ?? 0,
-          resizeElapsed =
-            this.semanticsResizeAt === undefined ? Infinity : now - this.semanticsResizeAt;
-        const wakeDue = this.semanticsWakeDue;
-        this.semanticsWakeDue = false;
-        const defer =
-          !reuse &&
-          !this.sourceSemanticsSnapshot.hasUnpublishedCapture &&
-          !wakeDue &&
-          this.pendingSemanticsActions.length === 0 &&
-          this.semanticsPublishedAt !== undefined &&
-          ((sameScope &&
-            (!rebuilt || !semanticsPipeline?.hasConfigurationChanges) &&
-            elapsed >= 0 &&
-            elapsed < interval) ||
-            (resizeScope &&
-              !semanticsPipeline?.hasConfigurationChanges &&
-              resizeElapsed >= 0 &&
-              resizeElapsed < interval)) &&
-          (!semanticsNeedsText || semanticsPipeline?.hasPendingChanges === true) &&
-          this.semanticsFocus === this.buildOwner.focus.primaryFocus &&
-          !this.pipeline.semanticsOwner?.hasPendingUpdates;
-        if (defer) {
-          // Keep dirty work queued; actions request an earlier fresh snapshot.
-          // Wake at the existing semantic deadline. Clock-only polling before
-          // then must not keep painting the same deferred accessibility work.
-          if (
-            !this.semanticsDeferred ||
-            this.semanticsMotionRevision !== semanticsPipeline?.updateRevision
-          ) {
-            this.semanticsMotionRevision = semanticsPipeline?.updateRevision;
-            this.semanticsQuietDeadline = now + 100;
-          }
-          this.semanticsDeferred = true;
-          this.sourceSemanticsSnapshot.defer();
-          const deadline =
-            (resizeScope ? this.semanticsResizeAt! : this.semanticsPublishedAt!) + interval;
-          this.scheduleSemanticsWake(
-            interval > 100
-              ? Math.min(
-                  deadline,
-                  this.semanticsPublishedAt! + interval,
-                  this.semanticsQuietDeadline!,
-                )
-              : deadline,
-          );
-        } else {
-          this.cancelSemanticsWake();
-          this.semanticsDeferred = false;
-          if (!sameEnvironment) this.sourceSemanticsSnapshot.invalidate();
-          const flushBegan = diagnostics?.now();
-          withSemanticsGeometry(
-            this.pipeline,
-            this.context.semanticsGeometry,
-            scene.token,
-            diagnostics,
-            () => this.pipeline.flushSemantics(),
-          );
-          if (diagnostics) diagnostics.record(scene.token, 'semantics-flush', flushBegan!);
-          if (reuse && semanticsPipeline?.hasPendingChanges) {
-            reuse = false;
-            this.sourceSemanticsSnapshot.invalidate();
-          }
-          let snapshot: readonly SemanticsNode[],
-            candidate: ReturnType<SemanticsTransportSnapshot['capture']> | undefined;
-          if (reuse) {
-            snapshot = cached!.snapshot;
-          } else {
-            let snapshotBegan = diagnostics?.now();
-            candidate = this.sourceSemanticsSnapshot.capture(
-              render,
-              render.localTransform,
-              captureSemanticsText
-                ? { owner: scene.token.owner, metrics, inputGeometryToken: geometryCommit.token }
-                : undefined,
-              !captureSemanticsText && this.context.semantics.capability === 'dom',
-              diagnostics
-                ? (stage, count) => {
-                    snapshotBegan = diagnostics.record(scene.token, stage, snapshotBegan!, count);
-                  }
-                : undefined,
+        if (!this.pipeline.didPublishLayout || !this.isCurrentFrame(scene.token)) return [];
+        if (metricsChanged && this.buildOwner.focus.primaryFocus) {
+          this.revealingViewportFocus = true;
+          try {
+            this.buildOwner.focus.primaryFocus.showOnScreen();
+            if (this.buildOwner.hasDirty) {
+              this.scheduler.phase = 'build';
+              this.buildOwner.flushBuild();
+              render = this.renderRoot();
+              this.pipeline.setRoot(render);
+            }
+            this.scheduler.phase = 'layout';
+            yield* readLayout(
+              this.flushLayout({
+                width: scene.token.metrics.logicalWidth,
+                height: scene.token.metrics.logicalHeight,
+              }),
             );
-            snapshot = candidate.nodes;
+            if (!this.pipeline.didPublishLayout || !this.isCurrentFrame(scene.token)) return [];
+          } finally {
+            this.revealingViewportFocus = false;
           }
-          // Editable snapshots are never reused: their paragraph/geometry fences
-          // still belong to a captured frame. Retain their scope so motion can
-          // defer accessibility work after input geometry commits independently.
-          const nextCache = reuse
-              ? cached
-              : {
-                  render,
-                  owner: this.pipeline.semanticsOwner,
-                  viewOwner: { ...scene.token.owner },
-                  metrics: { ...metrics },
-                  transform: captureTransform(render.localTransform),
-                  snapshot,
-                  sequence: this.semanticsSequence + 1,
-                },
-            focus = this.buildOwner.focus.primaryFocus;
-          // Preparing a snapshot cannot publish an unsealed or rejected frame.
-          // Input coordinates and host semantics share this CPU commit; GPU
-          // admission remains independent for forced synchronous input queries.
-          publishSemantics = () => {
-            if (candidate ? !candidate.commit() : this.semanticsCache !== cached) return;
-            const sequence = nextCache!.sequence;
-            const revision = { owner: scene.token.owner, sequence };
-            if (!reuse) {
-              this.semanticsSequence = sequence;
-              this.semanticsPublishedAt = now;
-              this.semanticsFocus = focus;
-              this.semanticsCache = nextCache;
+          if (this.buildOwner.hasDirty) this.scheduler.requestFrame();
+        }
+        const workBudget = this.buildOwner.maybeViewWorkBudget;
+        finishDiagnostic?.('layout');
+        if (measureAppFrame) appLayout = this.context.clock.now() - appPhaseStart;
+        workBudget?.enforcePressure();
+        if (workBudget?.scheduleEvictions()) yield* readLayout(this.flushLayout());
+        yield* readLayout(
+          workBudget?.runOptional(
+            scene.token.timing,
+            () => this.context.clock.now(),
+            () =>
+              this.isInputLive() &&
+              !this.buildOwner.hasDirty &&
+              scene.canRunOptionalWork?.() === true,
+            () => {
+              if (!this.closed && !this.pipeline.debugDisposed) return this.flushLayout();
+            },
+            () => this.scheduler.requestFrame(),
+          ),
+        );
+        if (!this.pipeline.didPublishLayout || !this.isCurrentFrame(scene.token)) return [];
+        if (this.context.requestOptionalWork) this.buildOwner._schedulePreparationOpportunity();
+        else
+          this.buildOwner._runOptionalPreparation(
+            scene.token.timing,
+            () =>
+              this.isInputLive() &&
+              !this.buildOwner.hasDirtyInActiveLayout &&
+              scene.canRunOptionalWork?.() === true,
+          );
+        finishDiagnostic?.('optional-work');
+        if (!this.isViewOpen() || this.scheduler.disposed) return [];
+        this.buildOwner._preparePreparationPaint();
+        this.pipeline.flushCompositingBits();
+        finishDiagnostic?.('compositing');
+        this.scheduler.phase = 'paint';
+        if (measureAppFrame) appPhaseStart = this.context.clock.now();
+        const paintCounts = diagnostics
+          ? {
+              clock: () => diagnostics.now(),
+              paintChildCalls: 0,
+              boundaryVisits: 0,
+              boundaryRecordings: 0,
+              boundaryReuses: 0,
+              compositionUpdates: 0,
+              compositionVisits: 0,
+              compositionReuses: 0,
+              compositionScopeMisses: 0,
+              compositionStructureMisses: 0,
             }
-            if (snapshot !== this.semanticsTree) {
-              this.semanticsTree = snapshot;
-              this.semanticsOrder = undefined;
-              this.semanticsActionBinding.updateViewSemantics(
-                this.context.platformView?.viewId ?? this.context.owner.id,
-                snapshot,
-                this.context.owner.id,
-                candidate?.changes !== undefined,
-              );
-            }
-            if (!this.isViewOpen() || this.scheduler.disposed) return;
-            if (this.context.semantics.capability !== 'unavailable') {
-              if (this.semantics?.update) {
-                const patchWrites =
-                  cached && this.semantics.updateGeometry && (reuse || candidate?.changes)
-                    ? this.semantics.updateGeometry({
-                        ...revision,
-                        baseSequence: cached.sequence,
-                        nodes: candidate?.changes ?? [],
-                      })
-                    : false;
-                const writes =
-                  patchWrites === false ? this.semantics.update(snapshot, revision) : patchWrites;
-                if (typeof writes === 'number')
-                  diagnostics?.recordDuration(scene.token, 'semantics-dom-writes', 0, writes);
-              } else {
-                const previous = this.semantics;
-                this.semantics = undefined;
-                previous?.dispose();
-                if (!this.isViewOpen() || this.scheduler.disposed) return;
-                if (snapshot.length) {
-                  const binding = this.context.semantics.bind(
-                    snapshot,
-                    {
-                      dispatchAction: (id, action, perform) => {
-                        if (!this.isInputLive()) return;
-                        const node = this.nodes.find((value) => value.id === id);
-                        if (!node?.enabled) return;
-                        const type = {
-                          activate: SemanticsAction.tap,
-                          focus: SemanticsAction.focus,
-                          'scroll-forward': SemanticsAction.scrollDown,
-                          'scroll-backward': SemanticsAction.scrollUp,
-                          increase: SemanticsAction.increase,
-                          decrease: SemanticsAction.decrease,
-                          'long-press': SemanticsAction.longPress,
-                          'scroll-left': SemanticsAction.scrollLeft,
-                          'scroll-right': SemanticsAction.scrollRight,
-                          'scroll-up': SemanticsAction.scrollUp,
-                          'scroll-down': SemanticsAction.scrollDown,
-                        }[action];
-                        this.semanticsActionBinding.handleSemanticsActionEvent(
-                          new SemanticsActionEvent({
-                            type,
-                            viewId: this.context.owner.id,
-                            nodeId: id,
-                          }),
-                          () => {
-                            if (this.isInputLive()) perform();
-                          },
-                        );
-                      },
-                      dispatchTextAction: (id, action, perform) => {
-                        if (!this.isInputLive()) return;
-                        const node = this.nodes.find((value) => value.id === id);
-                        if (!node?.enabled) return;
-                        const type =
-                            action.kind === 'set-text'
-                              ? SemanticsAction.setText
-                              : action.kind === 'set-selection'
-                                ? SemanticsAction.setSelection
-                                : SemanticsAction.showOnScreen,
-                          args =
-                            action.kind === 'set-text'
-                              ? action.text
-                              : action.kind === 'set-selection'
-                                ? new Map([
-                                    ['base', action.anchor],
-                                    ['extent', action.focus],
-                                  ])
-                                : Object.freeze({
-                                    start: action.start,
-                                    end: action.end,
-                                    alignToTop: action.alignToTop,
-                                  });
-                        this.semanticsActionBinding.handleSemanticsActionEvent(
-                          new SemanticsActionEvent({
-                            type,
-                            arguments: args,
-                            viewId: this.context.owner.id,
-                            nodeId: id,
-                          }),
-                          () => {
-                            if (this.isInputLive()) perform();
-                          },
-                        );
-                      },
-                      // Absolute numeric values are a Urivf transport extension. Keep
-                      // their typed arguments rather than reporting a relative step.
-                      dispatchRangeAction: (id, action, perform) => {
-                        if (
-                          !this.isInputLive() ||
-                          !this.nodes.find((value) => value.id === id)?.enabled
-                        )
-                          return;
-                        this.semanticsActionBinding.handleSemanticsActionEvent(
-                          new SemanticsActionEvent({
-                            type: SemanticsAction.customAction,
-                            arguments: action,
-                            viewId: this.context.owner.id,
-                            nodeId: id,
-                          }),
-                          () => {
-                            if (this.isInputLive()) perform();
-                          },
-                        );
-                      },
-                      observePointer: (event) => {
-                        if (this.isInputLive())
-                          this.pointerRouter.route(
-                            pointerEventFromTransport(
-                              {
-                                ...event,
-                                pointer: 0,
-                                viewportGeneration: this.context.readMetrics().viewportGeneration,
-                              },
-                              { viewId: this.context.owner.id },
-                            ),
-                          );
-                      },
-                    },
-                    revision,
-                  );
-                  if (!this.isViewOpen() || this.scheduler.disposed) binding.dispose();
-                  else this.semantics = binding;
-                }
-              }
-            }
-            if (!this.isViewOpen() || this.scheduler.disposed) return;
-            if (
-              this.focused !== undefined &&
-              candidate &&
-              !candidate.changes &&
-              !this.nodes.some((node) => node.id === this.focused)
-            )
-              this.focused = undefined;
-            if (this.pendingSemanticsActions.length) this.performPendingSemanticsAction();
+          : undefined;
+        painting = new PaintingContext(null, null, true, paintCounts);
+        render._finishPaintInvalidationBatch();
+        preparedFrame = {
+          token: scene.token,
+          render,
+          paintVersion: render.paintVersion,
+          buildRevision: this.buildOwner.buildRevision,
+        };
+        this.recordPaint(render, painting);
+        finishDiagnostic?.('paint');
+        sceneComposition = this.context.sceneComposition?.begin(scene.token, diagnostics);
+        const viewport = {
+          x: 0,
+          y: 0,
+          width: scene.token.metrics.logicalWidth,
+          height: scene.token.metrics.logicalHeight,
+        };
+        const markers = withRenderPaint(() =>
+          painting!.compose(
+            this.layerRoot.layer!,
+            viewport,
+            this.context.pictures ?? null,
+            sceneComposition,
+          ),
+        );
+        painting.commands.unshift({ op: 'clear', color: this.options.background ?? 0xff101827 });
+        if (markers?.length) {
+          const parts = partitionPlatformViewScene(
+            painting.commands,
+            markers.map((marker) => ({ ...marker, index: marker.index + 1 })),
+            viewport,
+            (resource) => this.context.pictures?.commands(resource),
+          );
+          platformViews = {
+            parts,
+            input: platformViewInput(render, parts, viewport, (point) =>
+              this.pointerHitTest(point),
+            ),
           };
         }
-      }
-      // An isolated layout builder can dirty the already-flushed default Widget
-      // scope while BuildOwner is inside that isolated build. Its normal wakeup
-      // is suppressed then, but the pending Widget must run on the next frame.
-      if (this.buildOwner.defaultBuildScope.hasDirty) this.scheduler.requestFrame();
-      this.pipeline._flushPaintRetirements();
-      finishDiagnostic?.('semantics');
-      this.scheduler.addPostFrameCallback(() => {
-        if (!this.closed) {
-          const began = diagnostics?.now();
-          try {
-            this.mouseTracker.updateAllDevices();
-          } finally {
-            if (diagnostics) diagnostics.record(scene.token, 'mouse-tracking', began!);
-          }
+        finishDiagnostic?.('compose', painting.commands.length);
+        if (measureAppFrame) appPaint = this.context.clock.now() - appPhaseStart;
+        if (diagnostics && paintCounts) {
+          const now = diagnostics.now();
+          diagnostics.record(scene.token, 'paint-visits', now, paintCounts.paintChildCalls + 1);
+          diagnostics.record(scene.token, 'boundary-visits', now, paintCounts.boundaryVisits);
+          diagnostics.record(
+            scene.token,
+            'boundary-recordings',
+            now,
+            paintCounts.boundaryRecordings,
+          );
+          diagnostics.record(scene.token, 'boundary-reuses', now, paintCounts.boundaryReuses);
+          diagnostics.record(
+            scene.token,
+            'composition-updates',
+            now,
+            paintCounts.compositionUpdates,
+          );
+          diagnostics.record(scene.token, 'composition-visits', now, paintCounts.compositionVisits);
+          diagnostics.recordDuration(
+            scene.token,
+            'composition-match',
+            painting.diagnosticCounts?.compositionMatchMs ?? 0,
+          );
+          diagnostics.record(
+            scene.token,
+            'paint-commands',
+            now,
+            painting.diagnosticCounts?.commands ?? 0,
+          );
+          diagnostics.record(
+            scene.token,
+            'composition-command-visits',
+            now,
+            painting.diagnosticCounts?.compositionCommandVisits ?? 0,
+          );
+          diagnostics.record(
+            scene.token,
+            'composition-structure-visits',
+            now,
+            painting.diagnosticCounts?.compositionStructureVisits ?? 0,
+          );
+          diagnostics.record(
+            scene.token,
+            'composition-transform-updates',
+            now,
+            painting.diagnosticCounts?.compositionTransformUpdates ?? 0,
+          );
+          diagnostics.record(scene.token, 'composition-reuses', now, paintCounts.compositionReuses);
+          diagnostics.record(
+            scene.token,
+            'composition-scope-misses',
+            now,
+            paintCounts.compositionScopeMisses,
+          );
+          diagnostics.record(
+            scene.token,
+            'composition-structure-misses',
+            now,
+            paintCounts.compositionStructureMisses,
+          );
         }
-      });
-    } catch (error) {
-      this.cancelSemanticsWake();
-      this.pendingSemanticsActions = [];
-      this.semanticsCache = undefined;
-      this.semanticsDeferred = false;
-      this.sourceSemanticsSnapshot?.invalidate();
-      failed = true;
-      buildError = error;
-      throw error;
-    } finally {
-      if (diagnostics) this.pipeline._frameDiagnostics = previousDiagnostics;
-      const errors: unknown[] = [];
-      for (const finish of [() => this.buildOwner.finalizeTree(), () => this.scheduler.endFrame()])
-        try {
-          finish();
-        } catch (error) {
-          this.pendingSemanticsActions = [];
-          errors.push(error);
-        }
-      if (
-        !failed &&
-        !errors.length &&
-        !this.closed &&
-        this.pipelineInvalidatedDuringFrame &&
-        preparedFrame
-      ) {
-        const render = preparedFrame.render;
-        render._finishPaintInvalidationBatch();
-        if (
-          render.needsLayout ||
-          this.pipeline.hasActiveLayoutWork ||
-          render.paintVersion !== preparedFrame.paintVersion ||
-          (!this.semanticsDeferred &&
-            existingPipelineSemantics(this.pipeline)?.hasPendingChanges === true)
-        )
-          this.scheduler.requestFrame();
-      }
-      finishDiagnostic?.('post-frame');
-      // Seal the completed CPU buffer before publishing its input coordinates.
-      // Capture owns Canvas close on success and failure.
-      let captureAttempted = false,
-        captureFailed = false,
-        captureError: unknown;
-      if (!failed && !errors.length && this.isViewOpen() && !this.scheduler.disposed && painting) {
-        captureAttempted = true;
-        try {
-          recording = FrameRecording.capture(scene.token, painting, platformViews);
-          this.context.platformViews?.recordInput(platformViews?.input ?? []);
-          finishDiagnostic?.('capture', recording.commands.length);
-        } catch (error) {
-          captureFailed = true;
-          captureError = error;
-        }
-      }
-      let semanticsFailed = false,
-        semanticsError: unknown,
-        currentScope = false;
-      const phase = this.scheduler.phase;
-      if (!this.scheduler.disposed) this.scheduler.phase = 'post-frame';
-      try {
-        try {
-          if (
-            !failed &&
-            !captureFailed &&
-            !errors.length &&
-            this.isViewOpen() &&
-            !this.scheduler.disposed
-          )
-            currentScope = this.isCurrentFrame(scene.token);
-          if (!currentScope) geometryCommit?.discard();
-          else geometryCommit?.commit();
-          if (currentScope) sceneComposition?.commit();
-          else sceneComposition?.discard();
-          finishDiagnostic?.('geometry-publish');
-        } catch (error) {
-          errors.push(error);
-          try {
-            geometryCommit?.discard();
-            sceneComposition?.discard();
-          } catch (cleanup) {
-            errors.push(cleanup);
-          }
-        }
-        if (
-          !failed &&
-          !captureFailed &&
-          !errors.length &&
-          this.isViewOpen() &&
-          !this.scheduler.disposed &&
-          currentScope
-        )
-          try {
-            currentScope = this.isCurrentFrame(scene.token);
-            if (currentScope) publishSemantics?.();
-            else geometryCommit?.discard();
-            if (currentScope && this.isCurrentFrame(scene.token))
-              this.buildOwner._publishPreparation();
-            finishDiagnostic?.('semantics-publish');
-            if (currentScope && appDiagnostics?.size) {
-              const interval = scene.token.timing?.refreshInterval;
-              const sample = measureAppFrame
-                ? {
-                    build: appBuild,
-                    layout: appLayout,
-                    paint: appPaint,
-                    ...(interval === undefined ? {} : { refreshInterval: interval }),
+        const captureSemanticsText = this.context.semantics.captureTextGeometry !== false;
+        geometryCommit = render.commitTextInputGeometries({
+          owner: scene.token.owner,
+          metrics: scene.token.metrics,
+          focusedEditorsOnly:
+            this.context.editing?.focusedGeometryOnly === true &&
+            (!this.sourceSemanticsSnapshot || !captureSemanticsText),
+          ...(this.context.inputGeometry ? { inputGeometry: this.context.inputGeometry } : {}),
+          ...(diagnostics ? { geometryDiagnostics: { diagnostics, token: scene.token } } : {}),
+        });
+        finishDiagnostic?.('input-geometry');
+        if (this.sourceSemanticsSnapshot) {
+          this.scheduler.phase = 'semantics';
+          const rebuilt = this.buildOwner.buildRevision !== buildRevision;
+          const cached = this.semanticsCache,
+            semanticsPipeline = existingPipelineSemantics(this.pipeline),
+            currentTransform = render.localTransform,
+            metrics = scene.token.metrics;
+          const sameTreeScope =
+            !!cached &&
+            cached.render === render &&
+            cached.owner === this.pipeline.semanticsOwner &&
+            cached.viewOwner.id === scene.token.owner.id &&
+            cached.viewOwner.generation === scene.token.owner.generation &&
+            cached.transform.length === currentTransform.length &&
+            currentTransform.every((value, index) => Object.is(value, cached.transform[index]));
+          const sameEnvironment =
+            !!cached && sameSemanticsEnvironment(cached.metrics.environment, metrics.environment);
+          const sameScope =
+            sameTreeScope &&
+            sameEnvironment &&
+            (Object.keys(metrics) as (keyof ViewMetrics)[]).every(
+              (key) => key === 'environment' || cached!.metrics[key] === metrics[key],
+            );
+          const resizeScope =
+            sameTreeScope &&
+            sameEnvironment &&
+            (cached!.metrics.logicalWidth !== metrics.logicalWidth ||
+              cached!.metrics.logicalHeight !== metrics.logicalHeight ||
+              cached!.metrics.physicalWidth !== metrics.physicalWidth ||
+              cached!.metrics.physicalHeight !== metrics.physicalHeight) &&
+            (['scale', 'rendererGeneration', 'nativeContextGeneration'] as const).every(
+              (key) => cached!.metrics[key] === metrics[key],
+            );
+          const semanticsNeedsText =
+            captureSemanticsText &&
+            (geometryCommit.hasInputGeometry ||
+              (cached && this.nodes.some((node) => node.role === 'text-field')));
+          let reuse =
+            sameScope &&
+            !this.sourceSemanticsSnapshot.hasUnpublishedCapture &&
+            !this.semanticsDeferred &&
+            this.pendingSemanticsActions.length === 0 &&
+            !semanticsNeedsText &&
+            this.semanticsFocus === this.buildOwner.focus.primaryFocus &&
+            !semanticsPipeline?.hasPendingChanges;
+          const now = this.scheduler.currentSystemFrameTimeStamp,
+            elapsed =
+              this.semanticsPublishedAt === undefined ? Infinity : now - this.semanticsPublishedAt;
+          const interval = this.options.semanticsUpdateInterval ?? 0,
+            resizeElapsed =
+              this.semanticsResizeAt === undefined ? Infinity : now - this.semanticsResizeAt;
+          const wakeDue = this.semanticsWakeDue;
+          this.semanticsWakeDue = false;
+          const defer =
+            !reuse &&
+            !this.sourceSemanticsSnapshot.hasUnpublishedCapture &&
+            !wakeDue &&
+            this.pendingSemanticsActions.length === 0 &&
+            this.semanticsPublishedAt !== undefined &&
+            ((sameScope &&
+              (!rebuilt || !semanticsPipeline?.hasConfigurationChanges) &&
+              elapsed >= 0 &&
+              elapsed < interval) ||
+              (resizeScope &&
+                !semanticsPipeline?.hasConfigurationChanges &&
+                resizeElapsed >= 0 &&
+                resizeElapsed < interval)) &&
+            (!semanticsNeedsText || semanticsPipeline?.hasPendingChanges === true) &&
+            this.semanticsFocus === this.buildOwner.focus.primaryFocus &&
+            !this.pipeline.semanticsOwner?.hasPendingUpdates;
+          if (defer) {
+            // Keep dirty work queued; actions request an earlier fresh snapshot.
+            // Wake at the existing semantic deadline. Clock-only polling before
+            // then must not keep painting the same deferred accessibility work.
+            if (
+              !this.semanticsDeferred ||
+              this.semanticsMotionRevision !== semanticsPipeline?.updateRevision
+            ) {
+              this.semanticsMotionRevision = semanticsPipeline?.updateRevision;
+              this.semanticsQuietDeadline = now + 100;
+            }
+            this.semanticsDeferred = true;
+            this.sourceSemanticsSnapshot.defer();
+            const deadline =
+              (resizeScope ? this.semanticsResizeAt! : this.semanticsPublishedAt!) + interval;
+            this.scheduleSemanticsWake(
+              interval > 100
+                ? Math.min(
+                    deadline,
+                    this.semanticsPublishedAt! + interval,
+                    this.semanticsQuietDeadline!,
+                  )
+                : deadline,
+            );
+          } else {
+            this.cancelSemanticsWake();
+            this.semanticsDeferred = false;
+            if (!sameEnvironment) this.sourceSemanticsSnapshot.invalidate();
+            const flushBegan = diagnostics?.now();
+            withSemanticsGeometry(
+              this.pipeline,
+              this.context.semanticsGeometry,
+              scene.token,
+              diagnostics,
+              () => this.pipeline.flushSemantics(),
+            );
+            if (diagnostics) diagnostics.record(scene.token, 'semantics-flush', flushBegan!);
+            if (reuse && semanticsPipeline?.hasPendingChanges) {
+              reuse = false;
+              this.sourceSemanticsSnapshot.invalidate();
+            }
+            let snapshot: readonly SemanticsNode[],
+              candidate: ReturnType<SemanticsTransportSnapshot['capture']> | undefined;
+            if (reuse) {
+              snapshot = cached!.snapshot;
+            } else {
+              let snapshotBegan = diagnostics?.now();
+              candidate = this.sourceSemanticsSnapshot.capture(
+                render,
+                render.localTransform,
+                captureSemanticsText
+                  ? { owner: scene.token.owner, metrics, inputGeometryToken: geometryCommit.token }
+                  : undefined,
+                !captureSemanticsText && this.context.semantics.capability === 'dom',
+                diagnostics
+                  ? (stage, count) => {
+                      snapshotBegan = diagnostics.record(scene.token, stage, snapshotBegan!, count);
+                    }
+                  : undefined,
+              );
+              snapshot = candidate.nodes;
+            }
+            // Editable snapshots are never reused: their paragraph/geometry fences
+            // still belong to a captured frame. Retain their scope so motion can
+            // defer accessibility work after input geometry commits independently.
+            const nextCache = reuse
+                ? cached
+                : {
+                    render,
+                    owner: this.pipeline.semanticsOwner,
+                    viewOwner: { ...scene.token.owner },
+                    metrics: { ...metrics },
+                    transform: captureTransform(render.localTransform),
+                    snapshot,
+                    sequence: this.semanticsSequence + 1,
+                  },
+              focus = this.buildOwner.focus.primaryFocus;
+            // Preparing a snapshot cannot publish an unsealed or rejected frame.
+            // Input coordinates and host semantics share this CPU commit; GPU
+            // admission remains independent for forced synchronous input queries.
+            publishSemantics = () => {
+              if (candidate ? !candidate.commit() : this.semanticsCache !== cached) return;
+              const sequence = nextCache!.sequence;
+              const revision = { owner: scene.token.owner, sequence };
+              if (!reuse) {
+                this.semanticsSequence = sequence;
+                this.semanticsPublishedAt = now;
+                this.semanticsFocus = focus;
+                this.semanticsCache = nextCache;
+              }
+              if (snapshot !== this.semanticsTree) {
+                this.semanticsTree = snapshot;
+                this.semanticsOrder = undefined;
+                this.semanticsActionBinding.updateViewSemantics(
+                  this.context.platformView?.viewId ?? this.context.owner.id,
+                  snapshot,
+                  this.context.owner.id,
+                  candidate?.changes !== undefined,
+                );
+              }
+              if (!this.isViewOpen() || this.scheduler.disposed) return;
+              if (this.context.semantics.capability !== 'unavailable') {
+                if (this.semantics?.update) {
+                  const patchWrites =
+                    cached && this.semantics.updateGeometry && (reuse || candidate?.changes)
+                      ? this.semantics.updateGeometry({
+                          ...revision,
+                          baseSequence: cached.sequence,
+                          nodes: candidate?.changes ?? [],
+                        })
+                      : false;
+                  const writes =
+                    patchWrites === false ? this.semantics.update(snapshot, revision) : patchWrites;
+                  if (typeof writes === 'number')
+                    diagnostics?.recordDuration(scene.token, 'semantics-dom-writes', 0, writes);
+                } else {
+                  const previous = this.semantics;
+                  this.semantics = undefined;
+                  previous?.dispose();
+                  if (!this.isViewOpen() || this.scheduler.disposed) return;
+                  if (snapshot.length) {
+                    const binding = this.context.semantics.bind(
+                      snapshot,
+                      {
+                        dispatchAction: (id, action, perform) => {
+                          if (!this.isInputLive()) return;
+                          const node = this.nodes.find((value) => value.id === id);
+                          if (!node?.enabled) return;
+                          const type = {
+                            activate: SemanticsAction.tap,
+                            focus: SemanticsAction.focus,
+                            'scroll-forward': SemanticsAction.scrollDown,
+                            'scroll-backward': SemanticsAction.scrollUp,
+                            increase: SemanticsAction.increase,
+                            decrease: SemanticsAction.decrease,
+                            'long-press': SemanticsAction.longPress,
+                            'scroll-left': SemanticsAction.scrollLeft,
+                            'scroll-right': SemanticsAction.scrollRight,
+                            'scroll-up': SemanticsAction.scrollUp,
+                            'scroll-down': SemanticsAction.scrollDown,
+                          }[action];
+                          this.semanticsActionBinding.handleSemanticsActionEvent(
+                            new SemanticsActionEvent({
+                              type,
+                              viewId: this.context.owner.id,
+                              nodeId: id,
+                            }),
+                            () => {
+                              if (this.isInputLive()) perform();
+                            },
+                          );
+                        },
+                        dispatchTextAction: (id, action, perform) => {
+                          if (!this.isInputLive()) return;
+                          const node = this.nodes.find((value) => value.id === id);
+                          if (!node?.enabled) return;
+                          const type =
+                              action.kind === 'set-text'
+                                ? SemanticsAction.setText
+                                : action.kind === 'set-selection'
+                                  ? SemanticsAction.setSelection
+                                  : SemanticsAction.showOnScreen,
+                            args =
+                              action.kind === 'set-text'
+                                ? action.text
+                                : action.kind === 'set-selection'
+                                  ? new Map([
+                                      ['base', action.anchor],
+                                      ['extent', action.focus],
+                                    ])
+                                  : Object.freeze({
+                                      start: action.start,
+                                      end: action.end,
+                                      alignToTop: action.alignToTop,
+                                    });
+                          this.semanticsActionBinding.handleSemanticsActionEvent(
+                            new SemanticsActionEvent({
+                              type,
+                              arguments: args,
+                              viewId: this.context.owner.id,
+                              nodeId: id,
+                            }),
+                            () => {
+                              if (this.isInputLive()) perform();
+                            },
+                          );
+                        },
+                        // Absolute numeric values are a Urivf transport extension. Keep
+                        // their typed arguments rather than reporting a relative step.
+                        dispatchRangeAction: (id, action, perform) => {
+                          if (
+                            !this.isInputLive() ||
+                            !this.nodes.find((value) => value.id === id)?.enabled
+                          )
+                            return;
+                          this.semanticsActionBinding.handleSemanticsActionEvent(
+                            new SemanticsActionEvent({
+                              type: SemanticsAction.customAction,
+                              arguments: action,
+                              viewId: this.context.owner.id,
+                              nodeId: id,
+                            }),
+                            () => {
+                              if (this.isInputLive()) perform();
+                            },
+                          );
+                        },
+                        observePointer: (event) => {
+                          if (this.isInputLive())
+                            this.pointerRouter.route(
+                              pointerEventFromTransport(
+                                {
+                                  ...event,
+                                  pointer: 0,
+                                  viewportGeneration: this.context.readMetrics().viewportGeneration,
+                                },
+                                { viewId: this.context.owner.id },
+                              ),
+                            );
+                        },
+                      },
+                      revision,
+                    );
+                    if (!this.isViewOpen() || this.scheduler.disposed) binding.dispose();
+                    else this.semantics = binding;
                   }
-                : undefined;
-              for (const observer of appDiagnostics) observer.endFrame(this.nodes, sample);
-            }
-          } catch (error) {
-            semanticsFailed = true;
-            semanticsError = error;
+                }
+              }
+              if (!this.isViewOpen() || this.scheduler.disposed) return;
+              if (
+                this.focused !== undefined &&
+                candidate &&
+                !candidate.changes &&
+                !this.nodes.some((node) => node.id === this.focused)
+              )
+                this.focused = undefined;
+              if (this.pendingSemanticsActions.length) this.performPendingSemanticsAction();
+            };
+          }
+        }
+        // An isolated layout builder can dirty the already-flushed default Widget
+        // scope while BuildOwner is inside that isolated build. Its normal wakeup
+        // is suppressed then, but the pending Widget must run on the next frame.
+        if (this.buildOwner.defaultBuildScope.hasDirty) this.scheduler.requestFrame();
+        this.pipeline._flushPaintRetirements();
+        finishDiagnostic?.('semantics');
+        this.scheduler.addPostFrameCallback(() => {
+          if (!this.closed) {
+            const began = diagnostics?.now();
             try {
-              geometryCommit?.discard();
-            } catch (cleanup) {
-              errors.push(cleanup);
+              this.mouseTracker.updateAllDevices();
+            } finally {
+              if (diagnostics) diagnostics.record(scene.token, 'mouse-tracking', began!);
             }
           }
-      } finally {
-        if (!this.scheduler.disposed) this.scheduler.phase = phase;
-      }
-      if (
-        failed ||
-        captureFailed ||
-        semanticsFailed ||
-        errors.length ||
-        !this.isViewOpen() ||
-        this.scheduler.disposed ||
-        !currentScope
-      ) {
-        try {
-          this.buildOwner._cancelPreparation();
-        } catch (error) {
-          errors.push(error);
-        }
+        });
+      } catch (error) {
         this.cancelSemanticsWake();
         this.pendingSemanticsActions = [];
         this.semanticsCache = undefined;
         this.semanticsDeferred = false;
         this.sourceSemanticsSnapshot?.invalidate();
-      }
-      // A failed notification cannot strand an already sealed frame's leases.
-      if (
-        failed ||
-        captureFailed ||
-        semanticsFailed ||
-        errors.length ||
-        !this.isViewOpen() ||
-        this.scheduler.disposed
-      )
-        try {
-          if (recording) recording.dispose();
-          else if (!captureAttempted) painting?.dispose();
-        } catch (error) {
-          errors.push(error);
+        failed = true;
+        buildError = error;
+        throw error;
+      } finally {
+        if (diagnostics) this.pipeline._frameDiagnostics = previousDiagnostics;
+        const errors: unknown[] = [];
+        for (const finish of [
+          () => this.buildOwner.finalizeTree(),
+          () => this.scheduler.endFrame(),
+        ])
+          try {
+            finish();
+          } catch (error) {
+            this.pendingSemanticsActions = [];
+            errors.push(error);
+          }
+        if (
+          !failed &&
+          !errors.length &&
+          !this.closed &&
+          this.pipelineInvalidatedDuringFrame &&
+          preparedFrame
+        ) {
+          const render = preparedFrame.render;
+          render._finishPaintInvalidationBatch();
+          if (
+            render.needsLayout ||
+            this.pipeline.hasActiveLayoutWork ||
+            render.paintVersion !== preparedFrame.paintVersion ||
+            (!this.semanticsDeferred &&
+              existingPipelineSemantics(this.pipeline)?.hasPendingChanges === true)
+          )
+            this.scheduler.requestFrame();
         }
-      /* oxlint-disable no-unsafe-finally -- Retirement and finalization failures must propagate, including while unwinding a frame or test. */
-      if (errors.length) {
-        if (semanticsFailed) errors.unshift(semanticsError);
-        if (captureFailed) errors.unshift(captureError);
-        if (failed) errors.unshift(buildError);
-        throw new AggregateError(errors, 'Frame build/finalization failed');
+        finishDiagnostic?.('post-frame');
+        // Seal the completed CPU buffer before publishing its input coordinates.
+        // Capture owns Canvas close on success and failure.
+        let captureAttempted = false,
+          captureFailed = false,
+          captureError: unknown;
+        if (
+          !failed &&
+          !errors.length &&
+          this.isViewOpen() &&
+          !this.scheduler.disposed &&
+          painting
+        ) {
+          captureAttempted = true;
+          try {
+            recording = FrameRecording.capture(scene.token, painting, platformViews);
+            this.context.platformViews?.recordInput(platformViews?.input ?? []);
+            finishDiagnostic?.('capture', recording.commands.length);
+          } catch (error) {
+            captureFailed = true;
+            captureError = error;
+          }
+        }
+        let semanticsFailed = false,
+          semanticsError: unknown,
+          currentScope = false;
+        const phase = this.scheduler.phase;
+        if (!this.scheduler.disposed) this.scheduler.phase = 'post-frame';
+        try {
+          try {
+            if (
+              !failed &&
+              !captureFailed &&
+              !errors.length &&
+              this.isViewOpen() &&
+              !this.scheduler.disposed
+            )
+              currentScope = this.isCurrentFrame(scene.token);
+            if (!currentScope) geometryCommit?.discard();
+            else geometryCommit?.commit();
+            if (currentScope) sceneComposition?.commit();
+            else sceneComposition?.discard();
+            finishDiagnostic?.('geometry-publish');
+          } catch (error) {
+            errors.push(error);
+            try {
+              geometryCommit?.discard();
+              sceneComposition?.discard();
+            } catch (cleanup) {
+              errors.push(cleanup);
+            }
+          }
+          if (
+            !failed &&
+            !captureFailed &&
+            !errors.length &&
+            this.isViewOpen() &&
+            !this.scheduler.disposed &&
+            currentScope
+          )
+            try {
+              currentScope = this.isCurrentFrame(scene.token);
+              if (currentScope) publishSemantics?.();
+              else geometryCommit?.discard();
+              if (currentScope && this.isCurrentFrame(scene.token))
+                this.buildOwner._publishPreparation();
+              finishDiagnostic?.('semantics-publish');
+              if (currentScope && appDiagnostics?.size) {
+                const interval = scene.token.timing?.refreshInterval;
+                const sample = measureAppFrame
+                  ? {
+                      build: appBuild,
+                      layout: appLayout,
+                      paint: appPaint,
+                      ...(interval === undefined ? {} : { refreshInterval: interval }),
+                    }
+                  : undefined;
+                for (const observer of appDiagnostics) observer.endFrame(this.nodes, sample);
+              }
+            } catch (error) {
+              semanticsFailed = true;
+              semanticsError = error;
+              try {
+                geometryCommit?.discard();
+              } catch (cleanup) {
+                errors.push(cleanup);
+              }
+            }
+        } finally {
+          if (!this.scheduler.disposed) this.scheduler.phase = phase;
+        }
+        if (
+          failed ||
+          captureFailed ||
+          semanticsFailed ||
+          errors.length ||
+          !this.isViewOpen() ||
+          this.scheduler.disposed ||
+          !currentScope
+        ) {
+          try {
+            this.buildOwner._cancelPreparation();
+          } catch (error) {
+            errors.push(error);
+          }
+          this.cancelSemanticsWake();
+          this.pendingSemanticsActions = [];
+          this.semanticsCache = undefined;
+          this.semanticsDeferred = false;
+          this.sourceSemanticsSnapshot?.invalidate();
+        }
+        // A failed notification cannot strand an already sealed frame's leases.
+        if (
+          failed ||
+          captureFailed ||
+          semanticsFailed ||
+          errors.length ||
+          !this.isViewOpen() ||
+          this.scheduler.disposed
+        )
+          try {
+            if (recording) recording.dispose();
+            else if (!captureAttempted) painting?.dispose();
+          } catch (error) {
+            errors.push(error);
+          }
+        /* oxlint-disable no-unsafe-finally -- Retirement and finalization failures must propagate, including while unwinding a frame or test. */
+        if (errors.length) {
+          if (semanticsFailed) errors.unshift(semanticsError);
+          if (captureFailed) errors.unshift(captureError);
+          if (failed) errors.unshift(buildError);
+          throw new AggregateError(errors, 'Frame build/finalization failed');
+        }
+        /* oxlint-enable no-unsafe-finally */
+        /* oxlint-disable no-unsafe-finally -- Retirement and finalization failures must propagate, including while unwinding a frame or test. */
+        if (semanticsFailed) throw semanticsError;
+        /* oxlint-enable no-unsafe-finally */
+        /* oxlint-disable no-unsafe-finally -- Retirement and finalization failures must propagate, including while unwinding a frame or test. */
+        if (captureFailed) throw captureError;
+        /* oxlint-enable no-unsafe-finally */
       }
-      /* oxlint-enable no-unsafe-finally */
-      /* oxlint-disable no-unsafe-finally -- Retirement and finalization failures must propagate, including while unwinding a frame or test. */
-      if (semanticsFailed) throw semanticsError;
-      /* oxlint-enable no-unsafe-finally */
-      /* oxlint-disable no-unsafe-finally -- Retirement and finalization failures must propagate, including while unwinding a frame or test. */
-      if (captureFailed) throw captureError;
-      /* oxlint-enable no-unsafe-finally */
-    }
-    if (!this.isViewOpen() || this.scheduler.disposed) return [];
-    if (recording) this.preparedFrame = preparedFrame;
-    return recording ?? [];
+      if (!this.isViewOpen() || this.scheduler.disposed) return [];
+      if (recording) this.preparedFrame = preparedFrame;
+      return recording ?? [];
+    });
   }
   private isCurrentFrame(token: FrameBuildToken): boolean {
     const current = this.context.readMetrics(),
@@ -1397,8 +1446,27 @@ export class FrameworkRoot implements ViewController {
       current.nativeSurfaceGeneration === built.nativeSurfaceGeneration
     );
   }
-  private flushLayout(size?: { width: number; height: number }): void {
-    this.buildOwner._withPreparationResources(() => this.pipeline.flushLayout(size));
+  private flushLayout(size?: { width: number; height: number }): LayoutResult<void> {
+    const metrics = this.context.readMetrics();
+    return afterLayout(
+      this.buildOwner._withPreparationResources(() =>
+        this.pipeline.flushLayout(size, () => {
+          const current = this.context.readMetrics();
+          return (
+            this.isViewOpen() &&
+            current.viewportGeneration === metrics.viewportGeneration &&
+            current.rendererGeneration === metrics.rendererGeneration &&
+            current.nativeContextGeneration === metrics.nativeContextGeneration &&
+            current.nativeSurfaceGeneration === metrics.nativeSurfaceGeneration
+          );
+        }),
+      ),
+      () => {
+        // Invalidations received during layout defer scheduling until the frame ends.
+        // A discarded first layout has no prepared frame to drive that wakeup.
+        if (!this.pipeline.didPublishLayout && this.isViewOpen()) this.scheduler.requestFrame();
+      },
+    );
   }
   /** One recording boundary, separate from retained layer composition. */
   private recordPaint(render: RenderObject, painting: PaintingContext): void {
@@ -1503,7 +1571,7 @@ export class FrameworkRoot implements ViewController {
   private pointerHitTest(position: Offset): readonly HitTestEntry[] {
     const root = this.pipeline.root,
       path: HitTestEntry[] = [];
-    if (root instanceof RenderBox) {
+    if (root instanceof RenderBox && root.hasSize) {
       const matrix = inversePaintTransform(root.localTransform);
       if (matrix) root.hitTest(transform(matrix, position), path, matrix);
     }
@@ -1785,7 +1853,7 @@ export class FrameworkRoot implements ViewController {
     if (errors.length) throw new AggregateError(errors, 'View input visibility transition failed');
   }
   shouldSubmitFrame(): boolean {
-    return this.scheduler.sendFramesToEngine;
+    return this.scheduler.sendFramesToEngine && this.pipeline.didPublishLayout;
   }
   queueWidgetRebuild(revision: number): void {
     if (!this.isViewOpen() || revision <= this.widgetRevision) return;

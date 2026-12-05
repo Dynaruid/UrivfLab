@@ -105,6 +105,9 @@ export abstract class ScrollPosition extends ScrollMetricsMixin(ViewportOffset) 
   private minimum: number | null = null;
   private maximum: number | null = null;
   private currentPixels: number | null = null;
+  override _pixelsForScrollPlan(): number | undefined {
+    return this.currentPixels ?? undefined;
+  }
   private viewport: number | null = null;
   private dimensions = false;
   private impliedVelocity = 0;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { testLayoutSession } from './taffy-test-session.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FoundationBuildMode } from '../dist/foundation/constants.js';
@@ -31,7 +32,7 @@ test(
         super.assembleSemanticsNode(node, config, children);
       }
     }
-    const pipeline = new PipelineOwner(),
+    const pipeline = new PipelineOwner({ taffy: testLayoutSession() }),
       child = new Boundary(),
       parent = new Boundary(child);
     pipeline.rootNode = parent;

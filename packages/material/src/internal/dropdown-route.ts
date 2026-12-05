@@ -14,7 +14,16 @@ import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import { ImageConfiguration } from '@urivf/core/framework/painting/image-configuration';
 import type { TextStyle } from '@urivf/core/framework/painting/text-style';
 import { hashValues, valueEquals } from '@urivf/core/framework/painting/value-equality';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import type { TaffySession } from '@urivf/core/hosting/taffy';
+import {
+  afterLayout,
+  PublishedLayoutValue,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
+import {
+  BoxConstraints,
+  boxConstraintsFromTaffy,
+} from '@urivf/core/framework/rendering/constraints';
 import { CustomPainter } from '@urivf/core/framework/rendering/custom-paint';
 import { SingleChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
@@ -28,7 +37,7 @@ import { Focus } from '@urivf/core/framework/widgets/focus-scope';
 import { Element, State, StatefulWidget } from '@urivf/core/framework/widgets/framework';
 import type { BuildContext, Widget } from '@urivf/core/framework/widgets/framework';
 import type { CapturedThemes } from '@urivf/core/framework/widgets/inherited-theme';
-import { LayoutBuilder } from '@urivf/core/framework/widgets/layout-builder';
+import { MeasuredLayoutBuilder } from '@urivf/core/framework/widgets/layout-builder';
 import type { NavigatorController } from '@urivf/core/framework/widgets/navigation';
 import { PageRoute } from '@urivf/core/framework/widgets/pages';
 import { ScrollConfiguration } from '@urivf/core/framework/widgets/scroll-configuration';
@@ -68,13 +77,21 @@ const fadeInterval = new Interval(0, 0.25);
 const reverseFadeInterval = new Interval(0.75, 1);
 const visible = new Threshold(0);
 
-interface MenuLimits {
-  readonly top: number;
-  readonly bottom: number;
-  readonly height: number;
-  readonly scrollOffset: number;
+class DropdownViewMetrics {
+  constructor(
+    readonly size: Size,
+    readonly session: TaffySession,
+    readonly scroll: number,
+  ) {}
+  equals(other: unknown): boolean {
+    return (
+      other instanceof DropdownViewMetrics &&
+      this.session === other.session &&
+      this.size.width === other.size.width &&
+      this.size.height === other.size.height
+    );
+  }
 }
-
 export class DropdownRouteResult<T> {
   constructor(readonly result: T | null) {}
   equals(other: unknown): boolean {
@@ -167,50 +184,28 @@ export class DropdownRoute<T> extends PageRoute<DropdownRouteResult<T>> {
       this.options.navigator.pop(new DropdownRouteResult(item.value));
   }
 
-  itemOffset(index: number): number {
-    let offset = kMaterialListPadding.top;
-    for (let i = 0; i < index; ++i) offset += this.itemHeights[i]!;
-    return offset;
-  }
-
-  maxHeight(height: number): number {
-    return Math.max(
-      0,
-      Math.min(height - 2 * minimumItemHeight, this.options.menuMaxHeight ?? Infinity),
-    );
-  }
-
-  menuLimits(button: Rect, height: number, index: number, menuHeight?: number): MenuLimits {
-    const selectedHeight = this.itemHeights[this.options.selectedIndex]!;
-    const itemOffset = this.itemOffset(index);
-    const preferredHeight = this.itemOffset(this.itemHeights.length) + kMaterialListPadding.bottom;
-    const maximumHeight = this.maxHeight(height);
-    const visibleHeight = Math.min(maximumHeight, menuHeight ?? preferredHeight);
-    const buttonBottom = Math.min(height, button.bottom);
-    const topLimit = Math.min(minimumItemHeight, button.top);
-    const bottomLimit = Math.max(height - minimumItemHeight, buttonBottom);
-    let top = button.top - itemOffset - (selectedHeight - button.height) / 2;
-    let bottom = top + visibleHeight;
-    if (top < topLimit) {
-      top = topLimit;
-      bottom = top + visibleHeight;
-    }
-    if (bottom > bottomLimit) {
-      bottom = bottomLimit;
-      top = bottom - visibleHeight;
-    }
-    const minimumBottom = buttonBottom - button.height / 2 + selectedHeight / 2;
-    if (bottom < minimumBottom) {
-      bottom = minimumBottom;
-      top = bottom - visibleHeight;
-    }
-    top = Math.min(Math.max(0, top), Math.max(0, height - visibleHeight));
-    bottom = top + visibleHeight;
-    const scrollOffset =
-      preferredHeight <= maximumHeight
-        ? 0
-        : Math.min(Math.max(0, itemOffset - (button.top - top)), preferredHeight - visibleHeight);
-    return { top, bottom, height: visibleHeight, scrollOffset };
+  readonly selectedOffset = new PublishedLayoutValue(kMaterialListPadding.top);
+  panel(
+    session: TaffySession,
+    screen: Size,
+    button: Rect,
+    direction: TextDirection,
+    index = this.options.selectedIndex,
+    child: Size | null = null,
+  ) {
+    return session.dropdownPanel({
+      screen,
+      anchor: button,
+      heights: this.itemHeights,
+      selected: this.options.selectedIndex,
+      index,
+      minimum: minimumItemHeight,
+      padding: kMaterialListPadding,
+      rtl: direction === 'rtl',
+      max_height: this.options.menuMaxHeight,
+      menu_width: this.options.menuWidth,
+      child,
+    });
   }
 
   override buildPage(context: BuildContext, animation: Animation<number>): Widget {
@@ -234,17 +229,27 @@ export class DropdownRoute<T> extends PageRoute<DropdownRouteResult<T>> {
       removeBottom: true,
       removeLeft: true,
       removeRight: true,
-      child: new LayoutBuilder((_context, constraints) => {
-        const size = constraints.biggest;
-        const landscape = size.width > size.height;
-        this.landscape ??= landscape;
-        if (landscape !== this.landscape) this.dismiss();
-        if (this.dismissing) return new SizedBox();
-        return new CustomSingleChildLayout(
-          this.options.theme.wrap(new DropdownRoutePage(this, animation, button, size.height)),
-          new DropdownRouteLayout(this, button, direction),
-        );
-      }),
+      child: new MeasuredLayoutBuilder(
+        (constraints, session) => {
+          const size = constraints.biggest;
+          return afterLayout(
+            this.panel(session, size, button, direction),
+            (plan) => new DropdownViewMetrics(size, session, plan.scroll),
+          );
+        },
+        (_context, { size, session, scroll }) => {
+          const landscape = size.width > size.height;
+          this.landscape ??= landscape;
+          if (landscape !== this.landscape) this.dismiss();
+          if (this.dismissing) return new SizedBox();
+          return new CustomSingleChildLayout(
+            this.options.theme.wrap(
+              new DropdownRoutePage(this, animation, button, size, session, direction, scroll),
+            ),
+            new DropdownRouteLayout(this, button, direction),
+          );
+        },
+      ),
     });
   }
 }
@@ -257,19 +262,27 @@ class DropdownRouteLayout<T> extends SingleChildLayoutDelegate {
   ) {
     super();
   }
-  override getConstraintsForChild(outer: BoxConstraints): BoxConstraints {
-    const width = Math.min(outer.maxWidth, this.route.options.menuWidth ?? this.button.width);
-    return new BoxConstraints(width, width, 0, this.route.maxHeight(outer.maxHeight));
+  override getConstraintsForChild(outer: BoxConstraints): LayoutResult<BoxConstraints> {
+    return afterLayout(
+      this.route.panel(this.layoutEngine, outer.biggest, this.button, this.direction),
+      (p) => boxConstraintsFromTaffy(p.slot),
+    );
   }
-  override getPositionForChild(size: Size, child: Size): Offset {
-    const x = this.direction === 'rtl' ? this.button.right - child.width : this.button.left;
-    const top = this.route.menuLimits(
-      this.button,
-      size.height,
-      this.route.options.selectedIndex,
-      child.height,
-    ).top;
-    return new Offset(Math.max(0, Math.min(x, size.width - child.width)), top);
+  override getPositionForChild(size: Size, child: Size): LayoutResult<Offset> {
+    return afterLayout(
+      this.route.panel(
+        this.layoutEngine,
+        size,
+        this.button,
+        this.direction,
+        this.route.options.selectedIndex,
+        child,
+      ),
+      (p) => {
+        this.route.selectedOffset.value = p.selected_offset;
+        return new Offset(p.offset.x, p.offset.y);
+      },
+    );
   }
   override shouldRelayout(old: SingleChildLayoutDelegate): boolean {
     return (
@@ -298,10 +311,7 @@ class DropdownMenuPainter<T> extends CustomPainter {
   override paint(canvas: Canvas, size: Size): void {
     const start = Math.max(
       0,
-      Math.min(
-        this.route.itemOffset(this.route.options.selectedIndex),
-        size.height - minimumItemHeight,
-      ),
+      Math.min(this.route.selectedOffset.value, size.height - minimumItemHeight),
     );
     const end = Math.min(size.height, start + minimumItemHeight);
     const resize = this.resize.value;
@@ -328,7 +338,10 @@ class DropdownRoutePage<T> extends StatefulWidget {
     readonly route: DropdownRoute<T>,
     readonly animation: Animation<number>,
     readonly button: Rect,
-    readonly height: number,
+    readonly screen: Size,
+    readonly session: TaffySession,
+    readonly direction: TextDirection,
+    readonly initialScroll: number,
   ) {
     super();
   }
@@ -343,13 +356,14 @@ class DropdownRoutePageState<T> extends State<DropdownRoutePage<T>> {
   private resize!: CurvedAnimation;
   private itemOpacities: readonly Animation<number>[] = [];
   private painter: DropdownMenuPainter<T> | null = null;
+  private focusRequest: { index: number } | undefined;
 
   override initState(): void {
     super.initState();
-    const { route, animation, button, height } = this.widget;
+    const { route, animation, initialScroll } = this.widget;
     const { selectedIndex, items } = route.options;
     this.controller = new ScrollController({
-      initialScrollOffset: route.menuLimits(button, height, selectedIndex).scrollOffset,
+      initialScrollOffset: initialScroll,
       keepScrollOffset: false,
     });
     this.fade = new CurvedAnimation({
@@ -378,7 +392,7 @@ class DropdownRoutePageState<T> extends State<DropdownRoutePage<T>> {
     touchMode: boolean,
     focusColor: Color,
   ): Widget {
-    const { route, button, height } = this.widget;
+    const { route, button, screen, direction, session } = this.widget;
     const { selectedIndex, itemHeight, mouseCursor, enableFeedback } = route.options;
     const selected = index === selectedIndex;
     let child: Widget = new MenuItemMeasure(new Padding(menuItemPadding, item), (size) => {
@@ -392,22 +406,36 @@ class DropdownRoutePageState<T> extends State<DropdownRoutePage<T>> {
         enableFeedback,
         onTap: () => route.select(item),
         onFocusChange: (focused) => {
+          if (!focused) {
+            if (this.focusRequest?.index === index) this.focusRequest = undefined;
+            return;
+          }
+          const request = (this.focusRequest = { index });
           const context = this.context;
           if (
-            !focused ||
             !this.controller.hasClients ||
             !this.controller.position.hasContentDimensions ||
             (context instanceof Element &&
               context.owner.focus.highlightMode === FocusHighlightMode.touch)
           )
             return;
-          const offset = route.menuLimits(button, height, index).scrollOffset;
-          const target = Math.min(offset, this.controller.position.maxScrollExtent);
-          if (target !== this.controller.offset)
-            void this.controller.animateTo(target, {
-              duration: 100,
-              curve: Curves.easeInOut,
-            });
+          const result = afterLayout(
+            route.panel(session, screen, button, direction, index),
+            (plan) => {
+              if (
+                !this.mounted ||
+                this.focusRequest !== request ||
+                !this.controller.hasClients ||
+                !this.controller.position.hasContentDimensions
+              )
+                return;
+              const target = Math.min(plan.scroll, this.controller.position.maxScrollExtent);
+              if (target !== this.controller.offset)
+                void this.controller.animateTo(target, { duration: 100, curve: Curves.easeInOut });
+            },
+          );
+          if (result instanceof Promise)
+            void result.catch((error) => context.services.reportError?.(error));
         },
         child: touchMode && selected ? new Ink({ color: focusColor, child }) : child,
       });

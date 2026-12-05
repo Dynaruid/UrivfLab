@@ -2,6 +2,14 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Generated from packages/flutter/lib/src/rendering/sliver_tree.dart; SHA256 8296931c4f365bf4dee6fb15ddf7d3281beeb604364c2c2b56384323319672f5
 // Adopted product owner: nominal checks use the classes declared here.
+import type { AnimatedRow, TreeClipEdge } from '../../hosting/taffy.generated.ts';
+import {
+  afterLayout,
+  PublishedLayoutValue,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from './layout-result.ts';
 import { UniqueKey } from '../../foundation/key.ts';
 import { RenderObject } from '../rendering/object.ts';
 import { RenderBox } from '../rendering/object.ts';
@@ -255,7 +263,7 @@ export class SourceRenderTreeSliver extends TreeRenderHost {
     this._dart_7b9586d3cedbce5e_indentation = value;
     this.markNeedsLayout();
   }
-  _dart_7b9586d3cedbce5e_updateAnimationCache(): void {
+  _dart_7b9586d3cedbce5e_updateAnimationCache(): LayoutResult<void> {
     this._dart_7b9586d3cedbce5e_animationLeadingIndices.clear();
     this._dart_7b9586d3cedbce5e_activeAnimations.forEach(
       (key: UniqueKey, animation: TreeSliverNodesAnimation): void => {
@@ -314,392 +322,220 @@ export class SourceRenderTreeSliver extends TreeRenderHost {
     );
     super.dispose();
   }
-  override performLayout(): void {
-    if (FoundationBuildMode.debug)
-      invariant(
-        this.constraints.axisDirection === AxisDirection.down,
-        'generated-source-assert',
-        `TreeSliver is only supported in Viewports with an AxisDirection.down. The current axis direction is: ${treeAxisString(this.constraints.axisDirection)}.`,
+  override performLayout(): LayoutResult<void> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      if (FoundationBuildMode.debug)
+        invariant(
+          this.constraints.axisDirection === AxisDirection.down,
+          'generated-source-assert',
+          `TreeSliver is only supported in Viewports with an AxisDirection.down. The current axis direction is: ${treeAxisString(this.constraints.axisDirection)}.`,
+        );
+      yield* readLayout(this._dart_7b9586d3cedbce5e_updateAnimationCache());
+      yield* readLayout(parentPerformLayout());
+      yield* readLayout(this.prepareTreeClips());
+    });
+  }
+
+  protected get cumulativeTreeTravel(): boolean {
+    return true;
+  }
+  protected animationRange(key: UniqueKey) {
+    const entry = this.activeAnimations.get(key)!;
+    return {
+      from: castSourceDartInt(
+        dartNamedRecordRead(entry, 'fromIndex', 0, ['fromIndex', 'toIndex', 'value']),
+      ),
+      to: castSourceDartInt(
+        dartNamedRecordRead(entry, 'toIndex', 0, ['fromIndex', 'toIndex', 'value']),
+      ),
+      value: castSourceDartDouble(
+        dartNamedRecordRead(entry, 'value', 0, ['fromIndex', 'toIndex', 'value']),
+      ),
+    };
+  }
+  protected captureTreeDistance(
+    key: UniqueKey,
+    position: number,
+    prefix?: number[],
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const range = this.animationRange(key);
+      const scroll = this.constraints.scrollOffset,
+        cache = this.constraints.remainingCacheExtent;
+      const session = this.requiredLayoutSession;
+      let step = yield* readLayout(
+        session.treeDistanceStep({ position, total: 0, extent: 0, scroll, cache }),
       );
-    this._dart_7b9586d3cedbce5e_updateAnimationCache();
-    super.performLayout();
-  }
-  /**
-   * @dartParam scrollOffset double
-   * @dartParamOrigin scrollOffset explicit
-   * @dartParam itemExtent double
-   * @dartParamOrigin itemExtent explicit
-   * @dartReturn int
-   * @dartReturnOrigin explicit
-   */
-  override getMinChildIndexForScrollOffset(scrollOffset: number, itemExtent: number): number {
-    return checkedInteger(this._dart_7b9586d3cedbce5e_getChildIndexForScrollOffset(scrollOffset));
-  }
-  /**
-   * @dartParam scrollOffset double
-   * @dartParamOrigin scrollOffset explicit
-   * @dartParam itemExtent double
-   * @dartParamOrigin itemExtent explicit
-   * @dartReturn int
-   * @dartReturnOrigin explicit
-   */
-  override getMaxChildIndexForScrollOffset(scrollOffset: number, itemExtent: number): number {
-    return checkedInteger(this._dart_7b9586d3cedbce5e_getChildIndexForScrollOffset(scrollOffset));
-  }
-  /**
-   * @dartParam scrollOffset double
-   * @dartParamOrigin scrollOffset explicit
-   * @dartReturn int
-   * @dartReturnOrigin explicit
-   */
-  _dart_7b9586d3cedbce5e_getChildIndexForScrollOffset(scrollOffset: number): number {
-    if (scrollOffset === 0) {
-      return 0;
-    }
-    /**
-     * @dartType double
-     * @dartTypeOrigin inferred
-     */
-    let position: number = 0;
-    /**
-     * @dartType int
-     * @dartTypeOrigin inferred
-     */
-    let index: number = 0;
-    /**
-     * @dartType double
-     * @dartTypeOrigin inferred
-     */
-    let totalAnimationOffset: number = 0;
-    /**
-     * @dartType double?
-     * @dartTypeOrigin explicit
-     */
-    let itemExtent: number | null = null;
-    /**
-     * @dartType int?
-     * @dartTypeOrigin explicit
-     */
-    const childCount: number | null = this.childManager.estimatedChildCount;
-    while (position < scrollOffset) {
-      if (
-        childCount !== null &&
-        checkedInteger(index) > checkedInteger(checkedInteger(childCount as number) - 1)
-      ) {
-        break;
+      for (let index = range.from; index <= range.to && step.more; index++) {
+        const extent = this.itemExtentBuilder(index, this.layoutDimensions);
+        if (extent === null) throw new TypeError('Missing animated tree item extent');
+        step = yield* readLayout(
+          session.treeDistanceStep({
+            position: step.position,
+            total: step.total,
+            extent,
+            scroll,
+            cache,
+          }),
+        );
+        prefix?.push(step.total);
       }
-      itemExtent = this.itemExtentBuilder(checkedInteger(index), this.layoutDimensions);
-      if (itemExtent === null) {
-        break;
-      }
-      if (
-        this._dart_7b9586d3cedbce5e_animationLeadingIndices.keys.contains(
-          boxSourceDartInt(checkedInteger(index)),
-        )
-      ) {
-        const animationKey: UniqueKey = (() => {
-          const _dartTemporary10 = dartMapRead(
-            this._dart_7b9586d3cedbce5e_animationLeadingIndices,
-            boxSourceDartInt(checkedInteger(index)),
+      return step.total;
+    });
+  }
+  _dart_7b9586d3cedbce5e_computeAnimationOffsetFor(
+    key: UniqueKey,
+    position: number,
+  ): LayoutResult<void> {
+    return afterLayout(this.captureTreeDistance(key, position), (total) => {
+      this._dart_7b9586d3cedbce5e_animationOffsets.set(key, boxSourceDartDouble(total));
+    });
+  }
+  private measuredTreeRow(
+    index: number,
+    extent: number,
+    position: number | null,
+  ): LayoutResult<AnimatedRow> {
+    return layoutSteps(this, function* () {
+      const key = this._dart_7b9586d3cedbce5e_animationLeadingIndices.get(boxSourceDartInt(index));
+      if (key === null) return { extent, distance: 0, value: 1 };
+      if (position !== null && this._dart_7b9586d3cedbce5e_animationOffsets.get(key) === null)
+        yield* readLayout(this._dart_7b9586d3cedbce5e_computeAnimationOffsetFor(key, position));
+      const distance = this._dart_7b9586d3cedbce5e_animationOffsets.get(key);
+      if (distance === null) throw new Error('Missing animated tree travel distance');
+      return {
+        extent,
+        distance: castSourceDartDouble(distance),
+        value: this.animationRange(key).value,
+      };
+    });
+  }
+  override getMinChildIndexForScrollOffset(
+    scrollOffset: number,
+    _itemExtent: number,
+  ): LayoutResult<number> {
+    return this._dart_7b9586d3cedbce5e_getChildIndexForScrollOffset(scrollOffset);
+  }
+  override getMaxChildIndexForScrollOffset(
+    scrollOffset: number,
+    _itemExtent: number,
+  ): LayoutResult<number> {
+    return this._dart_7b9586d3cedbce5e_getChildIndexForScrollOffset(scrollOffset);
+  }
+  _dart_7b9586d3cedbce5e_getChildIndexForScrollOffset(target: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      if (target === 0) return 0;
+      const count = this.childManager.estimatedChildCount;
+      let index = 0,
+        position = 0,
+        collapsed = 0;
+      while (position < target && (count === null || index < count)) {
+        if (!this.cumulativeTreeTravel)
+          invariant(
+            index < 1_000_000,
+            'tree-extent-query-budget',
+            'Tree extent lookup exceeded the Core varied-extent query budget',
           );
-          if (_dartTemporary10 === null)
-            throw new TypeError('Null check operator used on a null value');
-          return _dartTemporary10!;
-        })();
-        if (
-          (() => {
-            const _dartTemporary11 = dartMapRead(
-              this._dart_7b9586d3cedbce5e_animationOffsets,
-              animationKey,
-            );
-            return _dartTemporary11 === null ? null : castSourceDartDouble(_dartTemporary11);
-          })() === null
-        ) {
-          this._dart_7b9586d3cedbce5e_computeAnimationOffsetFor(animationKey, position);
-        }
-        totalAnimationOffset +=
-          (() => {
-            const _dartTemporary13 = (() => {
-              const _dartTemporary12 = dartMapRead(
-                this._dart_7b9586d3cedbce5e_animationOffsets,
-                animationKey,
-              );
-              return _dartTemporary12 === null ? null : castSourceDartDouble(_dartTemporary12);
-            })();
-            if (_dartTemporary13 === null)
-              throw new TypeError('Null check operator used on a null value');
-            return _dartTemporary13!;
-          })() *
-          (1 -
-            castSourceDartDouble(
-              dartNamedRecordRead(
-                (() => {
-                  const _dartTemporary14 = dartMapRead(
-                    this._dart_7b9586d3cedbce5e_activeAnimations,
-                    animationKey,
-                  );
-                  if (_dartTemporary14 === null)
-                    throw new TypeError('Null check operator used on a null value');
-                  return _dartTemporary14!;
-                })(),
-                'value',
-                0,
-                ['fromIndex', 'toIndex', 'value'],
-              ),
-            ));
-      }
-      position += (itemExtent as number) - totalAnimationOffset;
-      checkedInteger(
-        (() => {
-          const _dartTemporary15 = checkedInteger(index);
-          const _dartTemporary16 = checkedInteger(_dartTemporary15 + 1);
-          index = _dartTemporary16;
-          return _dartTemporary16;
-        })(),
-      );
-    }
-    return checkedInteger(checkedInteger(index) - 1);
-  }
-  /**
-   * @dartParam position double
-   * @dartParamOrigin position explicit
-   */
-  _dart_7b9586d3cedbce5e_computeAnimationOffsetFor(key: UniqueKey, position: number): void {
-    if (FoundationBuildMode.debug)
-      invariant(
-        dartMapRead(this._dart_7b9586d3cedbce5e_activeAnimations, key) !== null,
-        'generated-source-assert',
-        'Pinned Dart assertion failed',
-      );
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const targetPosition: number =
-      this.constraints.scrollOffset + this.constraints.remainingCacheExtent;
-    /**
-     * @dartType double
-     * @dartTypeOrigin inferred
-     */
-    let currentPosition: number = position;
-    /**
-     * @dartType int
-     * @dartTypeOrigin explicit
-     */
-    const startingIndex: number = checkedInteger(
-      castSourceDartInt(
-        dartNamedRecordRead(
-          (() => {
-            const _dartTemporary17 = dartMapRead(this._dart_7b9586d3cedbce5e_activeAnimations, key);
-            if (_dartTemporary17 === null)
-              throw new TypeError('Null check operator used on a null value');
-            return _dartTemporary17!;
-          })(),
-          'fromIndex',
-          0,
-          ['fromIndex', 'toIndex', 'value'],
-        ),
-      ),
-    );
-    /**
-     * @dartType int
-     * @dartTypeOrigin explicit
-     */
-    const lastIndex: number = checkedInteger(
-      castSourceDartInt(
-        dartNamedRecordRead(
-          (() => {
-            const _dartTemporary18 = dartMapRead(this._dart_7b9586d3cedbce5e_activeAnimations, key);
-            if (_dartTemporary18 === null)
-              throw new TypeError('Null check operator used on a null value');
-            return _dartTemporary18!;
-          })(),
-          'toIndex',
-          0,
-          ['fromIndex', 'toIndex', 'value'],
-        ),
-      ),
-    );
-    /**
-     * @dartType int
-     * @dartTypeOrigin inferred
-     */
-    let currentIndex: number = checkedInteger(startingIndex);
-    /**
-     * @dartType double
-     * @dartTypeOrigin inferred
-     */
-    let totalAnimatingOffset: number = 0;
-    while (
-      checkedInteger(currentIndex) <= checkedInteger(lastIndex) &&
-      currentPosition < targetPosition
-    ) {
-      /**
-       * @dartType double
-       * @dartTypeOrigin explicit
-       */
-      const itemExtent: number = (() => {
-        const _dartTemporary19 = this.itemExtentBuilder(
-          checkedInteger(currentIndex),
-          this.layoutDimensions,
+        const extent = this.itemExtentBuilder(index, this.layoutDimensions);
+        if (extent === null) break;
+        const row = yield* readLayout(this.measuredTreeRow(index, extent, position));
+        const step = yield* readLayout(
+          this.requiredLayoutSession.treeRankStep({
+            position,
+            collapsed,
+            target,
+            row,
+            source: this.cumulativeTreeTravel,
+          }),
         );
-        if (_dartTemporary19 === null)
-          throw new TypeError('Null check operator used on a null value');
-        return _dartTemporary19!;
-      })();
-      totalAnimatingOffset += itemExtent;
-      currentPosition += itemExtent;
-      checkedInteger(
-        (() => {
-          const _dartTemporary20 = checkedInteger(currentIndex);
-          const _dartTemporary21 = checkedInteger(_dartTemporary20 + 1);
-          currentIndex = _dartTemporary21;
-          return _dartTemporary20;
-        })(),
-      );
-    }
-    castSourceDartDouble(
-      (() => {
-        const _dartTemporary24 = this._dart_7b9586d3cedbce5e_animationOffsets;
-        const _dartTemporary22 = key;
-        const _dartTemporary23 = boxSourceDartDouble(totalAnimatingOffset);
-        dartMapWrite(_dartTemporary24, _dartTemporary22, _dartTemporary23);
-        return _dartTemporary23;
-      })(),
-    );
-  }
-  /**
-   * @dartReturn double
-   * @dartReturnOrigin explicit
-   */
-  override childCrossAxisPosition(child: RenderObject): number {
-    if (!isWheelRenderObject(child)) throw new TypeError('Invalid covariant argument: child');
-    const parentData: SourceTreeSliverNodeParentData = castTreeParentData(
-      (() => {
-        const _dartTemporary25 = child.parentData;
-        if (_dartTemporary25 === null)
-          throw new TypeError('Null check operator used on a null value');
-        return _dartTemporary25!;
-      })(),
-    );
-    return checkedInteger(parentData.depth) * this.indentation;
-  }
-  /**
-   * @dartParam itemExtent double
-   * @dartParamOrigin itemExtent explicit
-   * @dartParam index int
-   * @dartParamOrigin index explicit
-   * @dartReturn double
-   * @dartReturnOrigin explicit
-   */
-  override indexToLayoutOffset(itemExtent: number, index: number): number {
-    checkedInteger(index);
-    {
-      /**
-       * @dartType double
-       * @dartTypeOrigin inferred
-       */
-      let position: number = 0;
-      /**
-       * @dartType int
-       * @dartTypeOrigin inferred
-       */
-      let currentIndex: number = 0;
-      /**
-       * @dartType double
-       * @dartTypeOrigin inferred
-       */
-      let totalAnimationOffset: number = 0;
-      /**
-       * @dartType double?
-       * @dartTypeOrigin explicit
-       */
-      let itemExtent: number | null = null;
-      /**
-       * @dartType int?
-       * @dartTypeOrigin explicit
-       */
-      const childCount: number | null = this.childManager.estimatedChildCount;
-      while (checkedInteger(currentIndex) < checkedInteger(index)) {
-        if (
-          childCount !== null &&
-          checkedInteger(currentIndex) > checkedInteger(checkedInteger(childCount as number) - 1)
-        ) {
-          break;
-        }
-        itemExtent = this.itemExtentBuilder(checkedInteger(currentIndex), this.layoutDimensions);
-        if (itemExtent === null) {
-          break;
-        }
-        if (
-          this._dart_7b9586d3cedbce5e_animationLeadingIndices.keys.contains(
-            boxSourceDartInt(checkedInteger(currentIndex)),
-          )
-        ) {
-          const animationKey: UniqueKey = (() => {
-            const _dartTemporary26 = dartMapRead(
-              this._dart_7b9586d3cedbce5e_animationLeadingIndices,
-              boxSourceDartInt(checkedInteger(currentIndex)),
-            );
-            if (_dartTemporary26 === null)
-              throw new TypeError('Null check operator used on a null value');
-            return _dartTemporary26!;
-          })();
-          if (FoundationBuildMode.debug)
-            invariant(
-              (() => {
-                const _dartTemporary27 = dartMapRead(
-                  this._dart_7b9586d3cedbce5e_animationOffsets,
-                  animationKey,
-                );
-                return _dartTemporary27 === null ? null : castSourceDartDouble(_dartTemporary27);
-              })() !== null,
-              'generated-source-assert',
-              'Pinned Dart assertion failed',
-            );
-          totalAnimationOffset +=
-            (() => {
-              const _dartTemporary29 = (() => {
-                const _dartTemporary28 = dartMapRead(
-                  this._dart_7b9586d3cedbce5e_animationOffsets,
-                  animationKey,
-                );
-                return _dartTemporary28 === null ? null : castSourceDartDouble(_dartTemporary28);
-              })();
-              if (_dartTemporary29 === null)
-                throw new TypeError('Null check operator used on a null value');
-              return _dartTemporary29!;
-            })() *
-            (1 -
-              castSourceDartDouble(
-                dartNamedRecordRead(
-                  (() => {
-                    const _dartTemporary30 = dartMapRead(
-                      this._dart_7b9586d3cedbce5e_activeAnimations,
-                      animationKey,
-                    );
-                    if (_dartTemporary30 === null)
-                      throw new TypeError('Null check operator used on a null value');
-                    return _dartTemporary30!;
-                  })(),
-                  'value',
-                  0,
-                  ['fromIndex', 'toIndex', 'value'],
-                ),
-              ));
-        }
-        position += itemExtent as number;
-        checkedInteger(
-          (() => {
-            const _dartTemporary31 = checkedInteger(currentIndex);
-            const _dartTemporary32 = checkedInteger(_dartTemporary31 + 1);
-            currentIndex = _dartTemporary32;
-            return _dartTemporary31;
-          })(),
-        );
+        index++;
+        position = step.position;
+        collapsed = step.collapsed;
+        if (!step.more) break;
       }
-      return position - totalAnimationOffset;
-    }
+      return this.cumulativeTreeTravel ? index - 1 : Math.max(0, index - 1);
+    });
+  }
+  override indexToLayoutOffset(_itemExtent: number, index: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      checkedInteger(index);
+      const count = this.childManager.estimatedChildCount;
+      let cursor = { position: 0, collapsed: 0, offset: 0 },
+        rows: AnimatedRow[] = [];
+      const advance = () =>
+        this.requiredLayoutSession.treeRowOffset({
+          position: cursor.position,
+          collapsed: cursor.collapsed,
+          rows,
+        });
+      for (let i = 0; i < index && (count === null || i < count); i++) {
+        const extent = this.itemExtentBuilder(i, this.layoutDimensions);
+        if (extent === null) break;
+        rows.push(yield* readLayout(this.measuredTreeRow(i, extent, null)));
+        if (rows.length === 128) {
+          cursor = yield* readLayout(advance());
+          rows = [];
+        }
+      }
+      if (rows.length) cursor = yield* readLayout(advance());
+      return cursor.offset;
+    });
+  }
+
+  private readonly clipGeometry = new PublishedLayoutValue<ReadonlyMap<number, TreeClipEdge>>(
+    new Map(),
+  );
+  protected readonly paintedParents = new PublishedLayoutValue<ReadonlyMap<number, UniqueKey>>(
+    new Map(),
+  );
+  protected readonly paintedRange = new PublishedLayoutValue<
+    { first: number; last: number } | undefined
+  >(undefined);
+  protected clipRowIndices(_first: number, _last: number): number[] {
+    return [...this._dart_7b9586d3cedbce5e_animationLeadingIndices.keys].map(castSourceDartInt);
+  }
+  protected paintRowEdge(index: number): TreeClipEdge {
+    const edge = this.clipGeometry.value.get(index);
+    if (!edge) throw new Error('Tree clip has no published row edge');
+    return edge;
+  }
+  private prepareTreeClips(): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const range =
+        this.firstChild && this.lastChild
+          ? { first: this.indexOf(this.firstChild), last: this.indexOf(this.lastChild) }
+          : undefined;
+      this.paintedRange.value = range;
+      const parents = new Map<number, UniqueKey>();
+      if (range)
+        for (const key of this._dart_7b9586d3cedbce5e_animationLeadingIndices.keys) {
+          const value = this._dart_7b9586d3cedbce5e_animationLeadingIndices.get(key);
+          if (value) parents.set(castSourceDartInt(key), value);
+        }
+      this.paintedParents.value = parents;
+      if (!this.firstChild || !this.lastChild || this.activeAnimations.isEmpty) {
+        if (this.clipGeometry.value.size) this.clipGeometry.value = new Map();
+        return;
+      }
+      const last = this.indexOf(this.lastChild);
+      const indices = new Set(this.clipRowIndices(this.indexOf(this.firstChild), last));
+      if (!indices.size) {
+        this.clipGeometry.value = new Map();
+        return;
+      }
+      indices.add(last);
+      const rows = [];
+      for (const index of indices) {
+        const offset = yield* readLayout(this.indexToLayoutOffset(0, index));
+        const extent = this.itemExtentBuilder(index, this.layoutDimensions);
+        if (extent === null) throw new Error('Missing animated tree clip extent');
+        rows.push({ index, offset, extent });
+      }
+      const ranges = [...this.activeAnimations.keys].map((key) => this.animationRange(key));
+      const edges = yield* readLayout(this.requiredLayoutSession.treeClipEdges({ rows, ranges }));
+      this.clipGeometry.value = new Map(edges.map((edge) => [edge.index, edge]));
+    });
   }
   override sourcePaint(context: PaintingContext, offset: Offset): void {
     if (this.firstChild === null) {
@@ -759,7 +595,7 @@ export class SourceRenderTreeSliver extends TreeRenderHost {
       }
       nextChild = child;
     };
-    if (this._dart_7b9586d3cedbce5e_animationLeadingIndices.isEmpty) {
+    if (!this.paintedParents.value.size) {
       paintUpTo(
         checkedInteger(
           this.indexOf(
@@ -797,7 +633,7 @@ export class SourceRenderTreeSliver extends TreeRenderHost {
      */
     const animationIndices: DartMutableList<DartInt> = (() => {
       const _dartTemporary37 = treePaintAnimationIndices(
-        this._dart_7b9586d3cedbce5e_animationLeadingIndices.keys,
+        [...this.paintedParents.value.keys()].map((value) => boxSourceDartInt(value)),
       );
       treeSortIndices(_dartTemporary37);
       return _dartTemporary37;
@@ -911,52 +747,17 @@ export class SourceRenderTreeSliver extends TreeRenderHost {
        * @dartType double
        * @dartTypeOrigin explicit
        */
-      const leadingOffset: number =
-        this.indexToLayoutOffset(0, checkedInteger(parentIndex)) +
-        (() => {
-          const _dartTemporary39 = this.itemExtentBuilder(
-            checkedInteger(parentIndex),
-            this.layoutDimensions,
-          );
-          if (_dartTemporary39 === null)
-            throw new TypeError('Null check operator used on a null value');
-          return _dartTemporary39!;
-        })();
-      /**
-       * @dartType double
-       * @dartTypeOrigin explicit
-       */
-      const trailingOffset: number =
-        this.indexToLayoutOffset(
-          0,
-          checkedInteger(
-            castSourceDartInt(
-              dartNamedRecordRead(segment, 'trailingIndex', 0, ['leadingIndex', 'trailingIndex']),
-            ),
-          ),
-        ) +
-        (() => {
-          const _dartTemporary40 = this.itemExtentBuilder(
-            checkedInteger(
-              castSourceDartInt(
-                dartNamedRecordRead(segment, 'trailingIndex', 0, ['leadingIndex', 'trailingIndex']),
-              ),
-            ),
-            this.layoutDimensions,
-          );
-          if (_dartTemporary40 === null)
-            throw new TypeError('Null check operator used on a null value');
-          return _dartTemporary40!;
-        })();
+      const leadingOffset = this.paintRowEdge(parentIndex).end;
+      const trailingIndex = castSourceDartInt(
+        dartNamedRecordRead(segment, 'trailingIndex', 0, ['leadingIndex', 'trailingIndex']),
+      );
+      const trailingOffset = this.paintRowEdge(trailingIndex).end;
       const rect: Rect = Rect.fromPoints(
         new Offset(0, leadingOffset),
         new Offset(this.constraints.crossAxisExtent, trailingOffset),
       );
       const key: UniqueKey = (() => {
-        const _dartTemporary41 = dartMapRead(
-          this._dart_7b9586d3cedbce5e_animationLeadingIndices,
-          boxSourceDartInt(checkedInteger(parentIndex)),
-        );
+        const _dartTemporary41 = this.paintedParents.value.get(parentIndex) ?? null;
         if (_dartTemporary41 === null)
           throw new TypeError('Null check operator used on a null value');
         return _dartTemporary41!;

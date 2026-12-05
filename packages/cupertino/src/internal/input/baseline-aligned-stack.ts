@@ -2,13 +2,18 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/cupertino/text_field.dart
 // Revision: 71e4717a61786faab4c7aa39825989305ed29e8a
+import {
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { MultiChildRenderObjectWidget } from '@urivf/core/framework/widgets/framework';
 import type { Widget, BuildContext } from '@urivf/core/framework/widgets/framework';
 import { KeyedSubtree } from '@urivf/core/framework/widgets/basic';
 import { ValueKey } from '@urivf/core/foundation/key';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import type { RenderObject, TextBaseline } from '@urivf/core/framework/rendering/object';
-import type { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { type BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
 import type { Size } from '@urivf/core/ui/geometry';
 import type { TextAlignVertical } from '@urivf/core/framework/painting/text-align-vertical';
 import { invariant } from '@urivf/core/foundation/errors';
@@ -75,80 +80,99 @@ class RenderBaselineAlignedStack extends RenderBox {
   private measure(
     constraints: BoxConstraints,
     dry: boolean,
-  ): { size: Size; editorBaseline: number; placeholderBaseline: number | null; editorSize: Size } {
-    const editor = this.editor,
-      placeholder = this.placeholder,
-      c = this.configuration;
-    const layout = (child: RenderBox<RenderObject>): Size =>
-      dry
-        ? child.getDryLayout(constraints)
-        : (child.layout(constraints, { parentUsesSize: true }), child.size);
-    const baseline = (child: RenderBox<RenderObject>, size: Size, kind: TextBaseline): number =>
-      (dry ? child.getDryBaseline(constraints, kind) : child.getDistanceToBaseline(kind)) ??
-      size.height;
-    const editorSize = layout(editor),
-      editorBaseline = baseline(editor, editorSize, c.editorBaseline);
-    let width = Math.max(constraints.minWidth, editorSize.width),
-      height = Math.max(constraints.minHeight, editorSize.height),
-      placeholderBaseline: number | null = null;
-    if (placeholder) {
-      const size = layout(placeholder);
-      placeholderBaseline = baseline(placeholder, size, c.placeholderBaseline);
-      width = Math.max(width, size.width);
-      height = Math.max(
-        height,
-        Math.max(editorBaseline, placeholderBaseline) +
-          Math.max(editorSize.height - editorBaseline, size.height - placeholderBaseline),
+  ): LayoutResult<{
+    size: Size;
+    editor_y: number;
+    hint_y: number;
+  }> {
+    return layoutSteps(this, function* () {
+      const editor = this.editor,
+        placeholder = this.placeholder,
+        c = this.configuration;
+      const layout = (child: RenderBox<RenderObject>): LayoutResult<Size> =>
+        layoutSteps(this, function* () {
+          return dry
+            ? yield* readLayout(child.getDryLayout(constraints))
+            : (yield* readLayout(child.layout(constraints, { parentUsesSize: true })), child.size);
+        });
+      const baseline = (
+        child: RenderBox<RenderObject>,
+        size: Size,
+        kind: TextBaseline,
+      ): LayoutResult<number> =>
+        layoutSteps(this, function* () {
+          return (
+            (dry
+              ? yield* readLayout(child.getDryBaseline(constraints, kind))
+              : yield* readLayout(child.getDistanceToBaseline(kind))) ?? size.height
+          );
+        });
+      const editorSize = yield* readLayout(layout(editor)),
+        editorBaseline = yield* readLayout(baseline(editor, editorSize, c.editorBaseline));
+      let hint = null;
+      if (placeholder) {
+        const size = yield* readLayout(layout(placeholder));
+        hint = {
+          size,
+          baseline: yield* readLayout(baseline(placeholder, size, c.placeholderBaseline)),
+        };
+      }
+      return this.requiredLayoutSession.editorStack({
+        bounds: taffyBounds(constraints),
+        editor: { size: editorSize, baseline: editorBaseline },
+        hint,
+        vertical: c.vertical.y,
+      });
+    });
+  }
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      invariant(
+        constraints.hasTightWidth,
+        'loose-cupertino-editor-stack',
+        'Cupertino baseline stack requires tight width',
       );
-    }
-    return {
-      size: constraints.constrain({ width, height }),
-      editorBaseline,
-      placeholderBaseline,
-      editorSize,
-    };
+      const value = yield* readLayout(this.measure(constraints, false));
+      this.editor.layoutOffset = { x: 0, y: value.editor_y };
+      if (this.placeholder) this.placeholder.layoutOffset = { x: 0, y: value.hint_y };
+      return value.size;
+    });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    invariant(
-      constraints.hasTightWidth,
-      'loose-cupertino-editor-stack',
-      'Cupertino baseline stack requires tight width',
-    );
-    const value = this.measure(constraints, false),
-      y = ((value.size.height - value.editorSize.height) * (this.configuration.vertical.y + 1)) / 2;
-    this.editor.layoutOffset = { x: 0, y };
-    if (this.placeholder)
-      this.placeholder.layoutOffset = {
-        x: 0,
-        y: y + value.editorBaseline - value.placeholderBaseline!,
-      };
-    return value.size;
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      return (yield* readLayout(this.measure(constraints, true))).size;
+    });
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return this.measure(constraints, true).size;
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.stackIntrinsic([
+        yield* readLayout(this.editor.getMinIntrinsicWidth(height)),
+        (yield* readLayout(this.placeholder?.getMinIntrinsicWidth(height))) ?? 0,
+      ]);
+    });
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return Math.max(
-      this.editor.getMinIntrinsicWidth(height),
-      this.placeholder?.getMinIntrinsicWidth(height) ?? 0,
-    );
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.stackIntrinsic([
+        yield* readLayout(this.editor.getMaxIntrinsicWidth(height)),
+        (yield* readLayout(this.placeholder?.getMaxIntrinsicWidth(height))) ?? 0,
+      ]);
+    });
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return Math.max(
-      this.editor.getMaxIntrinsicWidth(height),
-      this.placeholder?.getMaxIntrinsicWidth(height) ?? 0,
-    );
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.stackIntrinsic([
+        yield* readLayout(this.editor.getMinIntrinsicHeight(width)),
+        (yield* readLayout(this.placeholder?.getMinIntrinsicHeight(width))) ?? 0,
+      ]);
+    });
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return Math.max(
-      this.editor.getMinIntrinsicHeight(width),
-      this.placeholder?.getMinIntrinsicHeight(width) ?? 0,
-    );
-  }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return Math.max(
-      this.editor.getMaxIntrinsicHeight(width),
-      this.placeholder?.getMaxIntrinsicHeight(width) ?? 0,
-    );
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.stackIntrinsic([
+        yield* readLayout(this.editor.getMaxIntrinsicHeight(width)),
+        (yield* readLayout(this.placeholder?.getMaxIntrinsicHeight(width))) ?? 0,
+      ]);
+    });
   }
 }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import { afterLayout, type LayoutResult } from '../rendering/layout-result.ts';
+import type { TaffySession } from '../../hosting/taffy.ts';
 import { Widget, RenderObjectWidget, RenderObjectElement, BuildScope } from './framework.ts';
 import type { BuildContext, BuildOwner, Element, WidgetOptions } from './framework.ts';
 import { RenderBox } from '../rendering/object.ts';
@@ -152,7 +154,8 @@ export abstract class SliverMultiBoxAdaptorWidget extends SliverWithKeepAliveWid
     lastIndex: number,
     leadingScrollOffset: number,
     trailingScrollOffset: number,
-  ): number | null {
+    _session?: TaffySession,
+  ): LayoutResult<number | null> {
     return this.delegate.estimateMaxScrollOffset(
       firstIndex,
       lastIndex,
@@ -245,7 +248,12 @@ export class SliverMultiBoxAdaptorElement
   }
   private get splitProductionEnabled(): boolean {
     const policy = this.adaptorWidget.childPolicy;
-    return this.deferColdCache || (policy !== 'legacy' && policy.mode === 'split');
+    return (
+      this.deferColdCache ||
+      (policy !== 'legacy' &&
+        (policy.mode === 'split' ||
+          (policy.mode === 'bounded' && policy.preparation === 'idle-build')))
+    );
   }
   private readonly requestBudgetLayout = () => {
     if (this.active) this.renderObject.markNeedsLayout();
@@ -653,7 +661,13 @@ export class SliverMultiBoxAdaptorElement
       const started = diagnostics?.recorder.now();
       this._currentlyUpdatingChildIndex = index;
       try {
-        const child = split.preparation.adopt(index);
+        // Adoption activates each element in parent-first order. Count it in
+        // the real row's budget during that walk, without a second subtree scan.
+        const child = this.boundedChildren
+          ? this.owner.viewWorkBudget.withChild(this, undefined, this.requestBudgetLayout, () =>
+              split.preparation.adopt(index),
+            )
+          : split.preparation.adopt(index);
         this.setChildAt(index, child);
         this.owner._didRequireColdChild(true);
         this.splitChild = undefined;
@@ -1020,8 +1034,9 @@ export class SliverMultiBoxAdaptorElement
       lastIndex,
       leadingScrollOffset,
       trailingScrollOffset,
+      session,
     }: EstimateMaxScrollOffsetOptions,
-  ): number {
+  ): LayoutResult<number> {
     const childCount = this.estimatedChildCount;
     if (childCount === null) return Infinity;
     invariant(
@@ -1038,14 +1053,17 @@ export class SliverMultiBoxAdaptorElement
       lastIndex,
       leadingScrollOffset,
       trailingScrollOffset,
+      session,
     );
-    if (estimate !== null) return estimate;
-    if (lastIndex === childCount - 1) return trailingScrollOffset;
-    return (
-      trailingScrollOffset +
-      ((trailingScrollOffset - leadingScrollOffset) / (lastIndex - firstIndex + 1)) *
-        (childCount - lastIndex - 1)
-    );
+    return afterLayout(estimate, (value) => {
+      if (value !== null) return value;
+      if (lastIndex === childCount - 1) return trailingScrollOffset;
+      return (
+        trailingScrollOffset +
+        ((trailingScrollOffset - leadingScrollOffset) / (lastIndex - firstIndex + 1)) *
+          (childCount - lastIndex - 1)
+      );
+    });
   }
   override visitChildren(visitor: (child: Element) => void): void {
     for (const [, child] of this._childElements.orderedEntries())
@@ -1418,7 +1436,8 @@ export class SliverGrid extends SliverMultiBoxAdaptorWidget {
     lastIndex: number,
     leadingScrollOffset: number,
     trailingScrollOffset: number,
-  ): number {
+    session?: TaffySession,
+  ): LayoutResult<number> {
     const estimate = super.estimateMaxScrollOffset(
       constraints,
       firstIndex,
@@ -1426,14 +1445,18 @@ export class SliverGrid extends SliverMultiBoxAdaptorWidget {
       leadingScrollOffset,
       trailingScrollOffset,
     );
-    if (estimate !== null) return estimate;
-    invariant(
-      constraints !== null && this.delegate.estimatedChildCount !== null,
-      'missing-grid-estimate-inputs',
-      'Grid total estimate requires constraints and a finite child count',
-    );
-    return this.gridDelegate
-      .getLayout(constraints)
-      .computeMaxScrollOffset(this.delegate.estimatedChildCount);
+    return afterLayout(estimate, (value) => {
+      if (value !== null) return value;
+      invariant(
+        constraints !== null && this.delegate.estimatedChildCount !== null,
+        'missing-grid-estimate-inputs',
+        'Grid total estimate requires constraints and a finite child count',
+      );
+      invariant(session, 'missing-taffy-session', 'Grid estimate requires a Taffy layout session');
+      const count = this.delegate.estimatedChildCount;
+      return afterLayout(this.gridDelegate.getLayout(constraints, session), (layout) =>
+        layout.computeMaxScrollOffset(count),
+      );
+    });
   }
 }

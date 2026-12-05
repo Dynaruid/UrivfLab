@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import type { DomEditorPresentation } from '../../hosting/interaction.ts';
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Reviewed adaptation of selected Doroti Widgets/editable_text.cs controller/session ownership.
 import { bindSingleDomSelection, domSelectionPaintOwner } from './dom-selection-paragraph.ts';
@@ -797,7 +798,6 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       !this.mounted ||
       !(this.context instanceof Element) ||
       !this.context.active ||
-      this.context.dirty ||
       this.context.services.readStatus() !== 'open'
     )
       return null;
@@ -806,7 +806,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     if (
       !render?.attached ||
       !render.hasSize ||
-      render.needsLayout ||
+      ((render.needsLayout || this.context.dirty) && !render.hasPublishedInputLayout) ||
       metrics.viewportGeneration !== this.layoutViewportGeneration
     )
       return null;
@@ -3808,6 +3808,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     this.attachedController = controller;
     const connection = ++this.connection;
     let paintedEditor: ReturnType<typeof domSelectionPaintOwner> | undefined;
+    let lastPresentation: { render: RenderEditable; value: DomEditorPresentation } | undefined;
     // One readonly view per connection. Availability is read from its actual
     // owners, without allocating another state snapshot for each IME query.
     const state = this,
@@ -4047,13 +4048,18 @@ export class EditableTextState extends State<EditableText> implements TextSelect
               !isCurrentRoute(this.context) ||
               !render?.attached ||
               !render.hasSize ||
-              render.needsLayout ||
               !render.isDisplayed
-            )
+            ) {
+              lastPresentation = undefined;
               return null;
+            }
+            // A composition edit invalidates layout before the host returns the
+            // replacement frame. Hiding the live input here closes Android's IME.
+            if (render.needsLayout || render.owner?.readingPublishedLayout)
+              return lastPresentation?.render === render ? lastPresentation.value : null;
             const { width, height } = render.size;
             const bounds = projectSelectionRect(render, SourceRect.fromLTWH(0, 0, width, height));
-            return {
+            const value: DomEditorPresentation = {
               bounds,
               visible: this.editorVisibleBounds(render),
               width,
@@ -4063,6 +4069,8 @@ export class EditableTextState extends State<EditableText> implements TextSelect
               lines: render.textLines,
               style: render.semantics?.editorStyle,
             };
+            lastPresentation = { render, value };
+            return value;
           },
           scrollChanged: (offset) => {
             const render = this.editableRender();

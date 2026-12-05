@@ -2,6 +2,11 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Material defaults and modal policy based on Flutter bottom_sheet.dart at
 // 71e4717a61786faab4c7aa39825989305ed29e8a.
+import {
+  PublishedLayoutValue,
+  layoutSteps,
+  readLayout,
+} from '@urivf/core/framework/rendering/layout-result';
 import { invariant } from '@urivf/core/foundation/errors';
 import { ValueNotifier } from '@urivf/core/foundation/notifier';
 import type { ValueListenable } from '@urivf/core/foundation/notifier';
@@ -551,7 +556,14 @@ class SheetSizeListener extends SingleChildRenderObjectWidget {
 }
 
 class RenderSheetSizeListener extends RenderProxyBox {
-  private height = -1;
+  private readonly height = new PublishedLayoutValue(-1, () => {
+    if (this.queued) return;
+    this.queued = true;
+    this.postFrame(() => {
+      this.queued = false;
+      if (this.attached) this.onHeightChanged(this.height.value);
+    });
+  });
   private queued = false;
   constructor(
     public onHeightChanged: (height: number) => void,
@@ -560,18 +572,12 @@ class RenderSheetSizeListener extends RenderProxyBox {
     super();
   }
   protected override performLayout(constraints: BoxConstraints) {
-    const size = super.performLayout(constraints);
-    if (size.height !== this.height) {
-      this.height = size.height;
-      if (!this.queued) {
-        this.queued = true;
-        this.postFrame(() => {
-          this.queued = false;
-          if (this.attached) this.onHeightChanged(this.height);
-        });
-      }
-    }
-    return size;
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(parentPerformLayout(constraints));
+      this.height.value = size.height;
+      return size;
+    });
   }
 }
 

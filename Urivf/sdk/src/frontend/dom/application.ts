@@ -412,7 +412,10 @@ async function openWebApplication(
   let clipboard: ReturnType<BackendConnection['clipboard']> | undefined;
   const deviceScope = new DeviceScope();
   let deviceServices;
+  let taffy: Awaited<ReturnType<NonNullable<BackendConnection['openTaffy']>>> | undefined;
   try {
+    taffy = await options.backend?.openTaffy?.();
+    if (taffy) deviceScope.own(() => taffy!.close());
     const persistent = definition.restoration;
     const windowScoped = persistent?.scope === 'window';
     const restorationKey = persistent
@@ -509,6 +512,7 @@ async function openWebApplication(
   }
   const initializing = bootstrapApplication(binding.definition, {
     ...binding.services,
+    ...(taffy ? { taffy } : {}),
     ...(options.enableDialogWindows
       ? {
           dialogWindows: webDialogWindows(

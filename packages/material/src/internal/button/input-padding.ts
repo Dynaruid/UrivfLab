@@ -2,11 +2,20 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/button_style_button.dart and button.dart
 // Revision: 71e4717a61786faab4c7aa39825989305ed29e8a
+import {
+  managedBoxLayout,
+  registerTaffyBox,
+} from '@urivf/core/internal/framework/rendering/taffy-tree';
+import {
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { SingleChildRenderObjectWidget } from '@urivf/core/framework/widgets/framework';
 import type { Widget, BuildContext } from '@urivf/core/framework/widgets/framework';
 import { RenderShiftedBox } from '@urivf/core/framework/rendering/shifted-box';
 import type { HitTestEntry, TextBaseline } from '@urivf/core/framework/rendering/object';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
 import type { Size, Offset, TransformMatrix } from '@urivf/core/ui/geometry';
 import { contains, identity, multiply } from '@urivf/core/ui/geometry';
 type PaddingAxis = 'horizontal' | 'vertical';
@@ -28,6 +37,11 @@ export class ButtonInputPadding extends SingleChildRenderObjectWidget {
   }
 }
 export class RenderButtonInputPadding extends RenderShiftedBox {
+  static {
+    registerTaffyBox(this.prototype, (node) => ({
+      minimum: { width: node.minSize.width, height: node.minSize.height },
+    }));
+  }
   constructor(
     private minimum: Size,
     public groupAxis: PaddingAxis | null = null,
@@ -45,58 +59,101 @@ export class RenderButtonInputPadding extends RenderShiftedBox {
   }
   /** @dartParam height double
    * @dartReturn double */
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return this.child ? Math.max(this.child.getMinIntrinsicWidth(height), this.minimum.width) : 0;
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(
+            this.requiredLayoutSession.stackIntrinsic([
+              yield* readLayout(this.child.getMinIntrinsicWidth(height)),
+              this.minimum.width,
+            ]),
+          )
+        : 0;
+    });
   }
   /** @dartParam height double
    * @dartReturn double */
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return this.child ? Math.max(this.child.getMaxIntrinsicWidth(height), this.minimum.width) : 0;
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(
+            this.requiredLayoutSession.stackIntrinsic([
+              yield* readLayout(this.child.getMaxIntrinsicWidth(height)),
+              this.minimum.width,
+            ]),
+          )
+        : 0;
+    });
   }
   /** @dartParam width double
    * @dartReturn double */
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return this.child ? Math.max(this.child.getMinIntrinsicHeight(width), this.minimum.height) : 0;
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(
+            this.requiredLayoutSession.stackIntrinsic([
+              yield* readLayout(this.child.getMinIntrinsicHeight(width)),
+              this.minimum.height,
+            ]),
+          )
+        : 0;
+    });
   }
   /** @dartParam width double
    * @dartReturn double */
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return this.child ? Math.max(this.child.getMaxIntrinsicHeight(width), this.minimum.height) : 0;
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(
+            this.requiredLayoutSession.stackIntrinsic([
+              yield* readLayout(this.child.getMaxIntrinsicHeight(width)),
+              this.minimum.height,
+            ]),
+          )
+        : 0;
+    });
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    const size = this.child?.getDryLayout(constraints);
-    return size
-      ? constraints.constrain({
-          width: Math.max(size.width, this.minimum.width),
-          height: Math.max(size.height, this.minimum.height),
-        })
-      : { width: 0, height: 0 };
+  private placement(constraints: BoxConstraints, child: Size) {
+    return this.requiredLayoutSession.buttonPadding({
+      bounds: taffyBounds(constraints),
+      minimum: this.minimum,
+      child,
+    });
+  }
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const managed = managedBoxLayout(this, constraints, true, this.requiredLayoutSession);
+    if (managed !== undefined) return managed;
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(this.child?.getDryLayout(constraints));
+      return size
+        ? (yield* readLayout(this.placement(constraints, size))).size
+        : { width: 0, height: 0 };
+    });
   }
   /** @dartReturn double? */
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const child = this.child,
-      value = child?.getDryBaseline(constraints, baseline) ?? null;
-    if (!child || value === null) return null;
-    return (
-      value + (this.getDryLayout(constraints).height - child.getDryLayout(constraints).height) / 2
-    );
-  }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const child = this.child;
-    if (!child) return { width: 0, height: 0 };
-    child.layout(constraints, { parentUsesSize: true });
-    const size = constraints.constrain({
-      width: Math.max(child.size.width, this.minimum.width),
-      height: Math.max(child.size.height, this.minimum.height),
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const child = this.child,
+        value = (yield* readLayout(child?.getDryBaseline(constraints, baseline))) ?? null;
+      if (!child || value === null) return null;
+      const childSize = yield* readLayout(child.getDryLayout(constraints));
+      return value + (yield* readLayout(this.placement(constraints, childSize))).offset.y;
     });
-    child.layoutOffset = {
-      x: (size.width - child.size.width) / 2,
-      y: (size.height - child.size.height) / 2,
-    };
-    return size;
+  }
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const managed = managedBoxLayout(this, constraints, false, this.requiredLayoutSession);
+    if (managed !== undefined) return managed;
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      if (!child) return { width: 0, height: 0 };
+      yield* readLayout(child.layout(constraints, { parentUsesSize: true }));
+      const result = yield* readLayout(this.placement(constraints, child.size));
+      child.layoutOffset = result.offset;
+      return result.size;
+    });
   }
   protected fallbackHitPoint(_position: Offset, size: Size): Offset {
     return { x: size.width / 2, y: size.height / 2 };

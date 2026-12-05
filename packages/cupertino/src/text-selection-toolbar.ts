@@ -2,6 +2,12 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/cupertino/text_selection_toolbar.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
 import {
+  PublishedLayoutValue,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
+import {
   StatelessWidget,
   StatefulWidget,
   State,
@@ -21,7 +27,11 @@ import { MediaQuery } from '@urivf/core/framework/widgets/app-data';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import { RenderProxyBox } from '@urivf/core/framework/rendering/boxes';
 import type { RenderObject, HitTestEntry } from '@urivf/core/framework/rendering/object';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import {
+  BoxConstraints,
+  boxConstraintsFromTaffy,
+  taffyBounds,
+} from '@urivf/core/framework/rendering/constraints';
 import { ClipPathLayer, LayerHandle } from '@urivf/core/framework/rendering/layer';
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import { Offset } from '@urivf/core/ui/offset';
@@ -172,7 +182,11 @@ class ToolbarContentState extends TickerProviderStateMixin<ToolbarContent> {
   private page = 0;
   private nextPage: number | null = null;
   private controller!: AnimationController;
-  private readonly paging: Paging = { page: 0, next: false, previous: false };
+  private readonly paging = new PublishedLayoutValue<Paging>({
+    page: 0,
+    next: false,
+    previous: false,
+  });
   override initState(): void {
     super.initState();
     this.controller = new AnimationController({
@@ -191,8 +205,11 @@ class ToolbarContentState extends TickerProviderStateMixin<ToolbarContent> {
     this.controller.removeStatusListener(this.statusChanged);
   };
   private move(delta: number): void {
-    if (this.nextPage === null && (delta > 0 ? this.paging.next : this.paging.previous)) {
-      this.nextPage = this.paging.page + delta;
+    if (
+      this.nextPage === null &&
+      (delta > 0 ? this.paging.value.next : this.paging.value.previous)
+    ) {
+      this.nextPage = this.paging.value.page + delta;
       this.controller.addStatusListener(this.statusChanged);
       this.controller.reverse();
     }
@@ -280,8 +297,11 @@ class RenderChevron extends RenderBox {
     this.color = color;
     this.markNeedsPaint();
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    return constraints.constrain({ width: chevronSize, height: chevronSize });
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return this.requiredLayoutSession.measuredSize({
+      bounds: taffyBounds(constraints),
+      natural: { width: chevronSize, height: chevronSize },
+    });
   }
   protected override computeMinIntrinsicWidth(): number {
     return chevronSize;
@@ -316,7 +336,7 @@ class ToolbarItems extends MultiChildRenderObjectWidget {
   constructor(
     children: readonly Widget[],
     readonly page: number,
-    readonly paging: Paging,
+    readonly paging: PublishedLayoutValue<Paging>,
     readonly divider: number,
     readonly color: number,
   ) {
@@ -332,10 +352,10 @@ class ToolbarItems extends MultiChildRenderObjectWidget {
   }
 }
 class RenderToolbarItems extends RenderBox {
-  private visible = new Set<RenderObject>();
+  private readonly visible = new PublishedLayoutValue(new Set<RenderObject>());
   constructor(
     private page: number,
-    private paging: Paging,
+    private paging: PublishedLayoutValue<Paging>,
     private divider: number,
     private color: number,
   ) {
@@ -350,88 +370,78 @@ class RenderToolbarItems extends RenderBox {
       this.markNeedsLayout();
     }
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const [back, next, ...items] = this.children;
-    const before = this.visible;
-    this.visible = new Set();
-    if (!back || !next) return constraints.smallest;
-    let height = 0;
-    for (const child of this.children)
-      height = Math.max(height, child.getMaxIntrinsicHeight(constraints.maxWidth));
-    height = constraints.constrainHeight(height);
-    const slot = new BoxConstraints(0, constraints.maxWidth, height, height);
-    back.layout(slot, { parentUsesSize: true });
-    next.layout(slot, { parentUsesSize: true });
-    let x = 0;
-    let current = 0;
-    let hasNext = false;
-    const pageItems: RenderObject[] = [];
-    for (let i = 0; i < items.length; i++) {
-      const child = items[i]!,
-        reserved =
-          current === 0
-            ? i === items.length - 1
-              ? 0
-              : next.size.width
-            : back.size.width + next.size.width;
-      child.layout(
-        new BoxConstraints(0, Math.max(0, constraints.maxWidth - reserved), height, height),
-        { parentUsesSize: true },
-      );
-      if (pageItems.length > 0 && x + reserved + child.size.width > constraints.maxWidth) {
-        if (current === this.page) {
-          hasNext = true;
-          break;
-        }
-        current++;
-        pageItems.length = 0;
-        x = back.size.width + this.divider;
-        child.layout(
-          new BoxConstraints(
-            0,
-            Math.max(0, constraints.maxWidth - back.size.width - next.size.width),
-            height,
-            height,
-          ),
-          { parentUsesSize: true },
-        );
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const [back, next, ...items] = this.children;
+      if (!back || !next) {
+        this.visible.value = new Set();
+        return constraints.smallest;
       }
-      child.layoutOffset = { x, y: 0 };
-      x += child.size.width + this.divider;
-      pageItems.push(child);
-    }
-    for (const child of pageItems) this.visible.add(child);
-    let width = Math.max(0, x - this.divider);
-    if (hasNext) {
-      next.layoutOffset = { x, y: 0 };
-      this.visible.add(next);
-      width = x + next.size.width;
-    }
-    if (current > 0) {
-      back.layoutOffset = { x: 0, y: 0 };
-      this.visible.add(back);
-    }
-    this.paging.page = current;
-    this.paging.next = hasNext;
-    this.paging.previous = current > 0;
-    for (const child of this.children) {
-      if (child instanceof RenderTextSelectionToolbarItem)
-        child.setVisible(this.visible.has(child));
-    }
-    if (
-      before.size !== this.visible.size ||
-      [...before].some((child) => !this.visible.has(child))
-    ) {
-      this.markNeedsSemanticsUpdate();
-    }
-    return constraints.constrain({ width, height });
+      const session = this.requiredLayoutSession;
+      const bounds = taffyBounds(constraints);
+      const heights: number[] = [];
+      for (const child of this.children)
+        heights.push(yield* readLayout(child.getMaxIntrinsicHeight(constraints.maxWidth)));
+      const row = yield* readLayout(session.toolbarRow({ bounds, heights }));
+      const slot = boxConstraintsFromTaffy(row);
+      yield* readLayout(back.layout(slot, { parentUsesSize: true }));
+      yield* readLayout(next.layout(slot, { parentUsesSize: true }));
+      const input = {
+        bounds,
+        row,
+        back: back.size.width,
+        next: next.size.width,
+        divider: this.divider,
+        count: items.length,
+        requested: this.page,
+      };
+      let step = yield* readLayout(
+        session.toolbarPage({
+          ...input,
+          cursor: { index: 0, first: 0, page: 0, x: 0, repeat: false },
+          measured: null,
+        }),
+      );
+      while (step.slot) {
+        const child = items[step.cursor.index]!;
+        yield* readLayout(
+          child.layout(boxConstraintsFromTaffy(step.slot), { parentUsesSize: true }),
+        );
+        step = yield* readLayout(
+          session.toolbarPage({ ...input, cursor: step.cursor, measured: child.size.width }),
+        );
+        if (step.position) child.layoutOffset = step.position;
+      }
+      const visible = new Set<RenderObject>(items.slice(step.cursor.first, step.cursor.index));
+      if (step.has_next) {
+        next.layoutOffset = { x: step.cursor.x, y: 0 };
+        visible.add(next);
+      }
+      if (step.cursor.page > 0) {
+        back.layoutOffset = { x: 0, y: 0 };
+        visible.add(back);
+      }
+      this.paging.value = {
+        page: step.cursor.page,
+        next: step.has_next,
+        previous: step.cursor.page > 0,
+      };
+      const before = this.visible.value;
+      this.visible.value = visible;
+      for (const child of this.children) {
+        if (child instanceof RenderTextSelectionToolbarItem) child.setVisible(visible.has(child));
+      }
+      if (before.size !== visible.size || [...before].some((child) => !visible.has(child)))
+        this.markNeedsSemanticsUpdate();
+      return step.size;
+    });
   }
   override paintsChild(child: RenderObject): boolean {
-    return this.visible.has(child);
+    return this.visible.value.has(child);
   }
   override paint(context: PaintingContext): void {
     for (const child of this.children)
-      if (this.visible.has(child)) {
+      if (this.visible.value.has(child)) {
         context.paintChild(child, this.childTransform(child));
         const x = child.layoutOffset.x;
         if (x > 0)
@@ -463,7 +473,7 @@ class RenderToolbarItems extends RenderBox {
     )
       return false;
     for (const child of [...this.children].reverse())
-      if (this.visible.has(child)) {
+      if (this.visible.value.has(child)) {
         const matrix = inversePaintTransform(this.childTransform(child));
         if (matrix && child.hitTest(transform(matrix, position), result, multiply(matrix, toLocal)))
           return true;
@@ -471,7 +481,7 @@ class RenderToolbarItems extends RenderBox {
     return false;
   }
   override visitChildrenForSemantics(visitor: (child: RenderObject) => void): void {
-    for (const child of this.children) if (this.visible.has(child)) visitor(child);
+    for (const child of this.children) if (this.visible.value.has(child)) visitor(child);
   }
   override collectSemantics(
     output: SemanticsNode[],
@@ -479,7 +489,7 @@ class RenderToolbarItems extends RenderBox {
     clip?: Bounds,
   ): void {
     for (const child of this.children)
-      if (this.visible.has(child))
+      if (this.visible.value.has(child))
         child.collectSemantics(output, multiply(matrix, this.childTransform(child)), clip);
   }
 }
@@ -523,38 +533,50 @@ class RenderToolbarShape extends RenderProxyBox {
     }
   }
 
-  private childConstraints(constraints: BoxConstraints): BoxConstraints {
-    return new BoxConstraints(toolbarMinimumWidth).enforce(constraints.loosen());
-  }
-
-  private isAbove(childHeight: number): boolean {
-    return this.above.dy >= childHeight - toolbarArrowHeight;
+  private readonly arrowAbove = new PublishedLayoutValue(false);
+  private arrowPlan(
+    constraints: BoxConstraints,
+    child: Size | null = null,
+    baseline: number | null = null,
+  ) {
+    return this.requiredLayoutSession.arrowToolbar({
+      bounds: taffyBounds(constraints),
+      minimum: toolbarMinimumWidth,
+      arrow: toolbarArrowHeight,
+      anchor: this.above.dy,
+      child,
+      baseline,
+    });
   }
 
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const child = this.child;
-    if (!child) return null;
-    const inner = this.childConstraints(constraints);
-    const result = child.getDryBaseline(inner, baseline);
-    if (result === null) return null;
-    return result - (this.isAbove(child.getDryLayout(inner).height) ? toolbarArrowHeight : 0);
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      if (!child) return null;
+      const inner = boxConstraintsFromTaffy(
+        (yield* readLayout(this.arrowPlan(constraints))).bounds,
+      );
+      const result = yield* readLayout(child.getDryBaseline(inner, baseline));
+      if (result === null) return null;
+      const size = yield* readLayout(child.getDryLayout(inner));
+      return (yield* readLayout(this.arrowPlan(constraints, size, result))).baseline;
+    });
   }
 
-  protected override performLayout(constraints: BoxConstraints): Size {
-    if (!this.child) return constraints.smallest;
-    this.child.layout(this.childConstraints(constraints), {
-      parentUsesSize: true,
-    });
-    this.child.layoutOffset = {
-      x: 0,
-      y: this.isAbove(this.child.size.height) ? -toolbarArrowHeight : 0,
-    };
-    return constraints.constrain({
-      width: this.child.size.width,
-      height: Math.max(0, this.child.size.height - toolbarArrowHeight),
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      if (!this.child) return constraints.smallest;
+      const inner = boxConstraintsFromTaffy(
+        (yield* readLayout(this.arrowPlan(constraints))).bounds,
+      );
+      yield* readLayout(this.child.layout(inner, { parentUsesSize: true }));
+      const plan = yield* readLayout(this.arrowPlan(constraints, this.child.size));
+      this.arrowAbove.value = plan.above;
+      this.child.layoutOffset = plan.offset;
+      return plan.size;
     });
   }
   override paint(context: PaintingContext): void {
@@ -562,7 +584,7 @@ class RenderToolbarShape extends RenderProxyBox {
       this.pathLayer.dispose();
       return;
     }
-    const above = this.isAbove(this.child.size.height),
+    const above = this.arrowAbove.value,
       anchor = above ? this.above : this.below,
       tipMargin = toolbarRadius + toolbarArrowHalfWidth,
       tip = Math.max(

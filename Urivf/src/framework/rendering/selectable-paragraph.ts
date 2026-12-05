@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { type LayoutResult } from './layout-result.ts';
 import { RenderParagraph, captureRichParagraphConfiguration } from './paragraph.ts';
 import type { RichParagraphConfiguration } from './paragraph.ts';
 import type { ParagraphContext } from '../../ui/paragraph.ts';
@@ -109,7 +110,7 @@ export class RenderSelectableParagraph extends RenderParagraph implements Gestur
   override handleEvent(event: PointerEvent, _entry: HitTestEntry): void {
     this.pointer(event);
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
     this.preferredX = undefined;
     return super.performLayout(constraints);
   }

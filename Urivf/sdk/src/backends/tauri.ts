@@ -16,6 +16,10 @@ import { createAndroidBack } from './tauri-android-back.ts';
 import { tauriDeviceServices } from './tauri-devices.ts';
 import { tauriBuiltins } from './generated/builtins.ts';
 import { commands } from './generated/tauri.ts';
+import { tauriCommands } from './generated/taffy.ts';
+import { measuredHost } from './taffy-bytes.ts';
+import { createTaffySession, prepareLayoutPolicy } from '@urivf/core/hosting/taffy';
+import { taffyVersion } from '@urivf/core/hosting/taffy.generated';
 import type { SystemChromeHost } from '../runtime/os-services.ts';
 import type { TauriScrollEdgeEffects } from '../runtime/config.ts';
 import type { RestorationCheckpoint } from '../runtime/restoration-store.ts';
@@ -178,6 +182,31 @@ export async function openTauriBackend(
       : undefined;
   return {
     host: { target: 'native', os, backend },
+    async openTaffy() {
+      const session = crypto.randomUUID();
+      const version = await invoke<number>('plugin:urivf-platform|taffy_open', {
+        session,
+        version: taffyVersion,
+      });
+      const close = () => invoke<void>('plugin:urivf-platform|taffy_close', { session });
+      try {
+        signal.throwIfAborted();
+        if (version !== taffyVersion) throw new Error('Native Taffy ABI mismatch');
+        const transport = measuredHost((name, bytes) => {
+          signal.throwIfAborted();
+          return invoke(name, bytes, { headers: { 'x-urivf-taffy': session } });
+        });
+        const view = createTaffySession('native', tauriCommands(transport.send), close);
+        await prepareLayoutPolicy(view);
+        signal.throwIfAborted();
+        return Object.assign(view, {
+          measureHost: transport.measureHost,
+        });
+      } catch (error) {
+        await close();
+        throw error;
+      }
+    },
     restoration(id, perWindow) {
       const checkpoint = (
         operation: { kind: 'read' } | { kind: 'write'; revision: number; data: string },

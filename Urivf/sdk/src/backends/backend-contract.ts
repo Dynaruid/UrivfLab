@@ -47,6 +47,9 @@ export interface FrontendHost {
 }
 
 export interface BackendConnection {
+  openTaffy?():
+    | import('@urivf/core/hosting/taffy').TaffySession
+    | Promise<import('@urivf/core/hosting/taffy').TaffySession>;
   readonly host: FrontendHost;
   invoke(command: string, input?: unknown): Promise<unknown>;
   clipboard(view: Window): ClipboardBinding;

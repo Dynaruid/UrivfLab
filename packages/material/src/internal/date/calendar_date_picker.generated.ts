@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Generated from packages/flutter/lib/src/material/calendar_date_picker.dart; SHA256 f318c0cab6f4f61d45e79dea0edbe6f149f31ee659fe4dbd5a2010103d42ad79
+import { afterLayout as afterCalendarGridLayout } from '@urivf/core/framework/rendering/layout-result';
 import { protect } from '@urivf/core/internal/ui/value-math';
 import { checkedInteger } from '@urivf/core/internal/ui/value-math';
 import { invariant } from '@urivf/core/foundation/errors';
@@ -2254,61 +2255,45 @@ export class _DayPickerGridDelegate extends SliverGridDelegate {
     this.context = _initialField0;
     _dartTemporary68(this);
   }
-  override getLayout(constraints: SliverConstraints): SliverGridLayout {
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const textScaleFactor: number =
-      MediaQuery.textScalerOf(this.context).clamp({ maxScaleFactor: 3 }).scale(_fontSizeToScale) /
-      _fontSizeToScale;
-    const orientation: Orientation = dateOrientationOf(this.context);
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const dayPickerRowHeight: number =
+  override getLayout(
+    constraints: SliverConstraints,
+    session: import('@urivf/core/hosting/taffy').TaffySession,
+  ): import('@urivf/core/framework/rendering/layout-result').LayoutResult<SliverGridLayout> {
+    const font = MediaQuery.textScalerOf(this.context)
+      .clamp({ maxScaleFactor: 3 })
+      .scale(_fontSizeToScale);
+    const orientation = dateOrientationOf(this.context);
+    const row =
       SourceDateTheme.of(this.context).useMaterial3 &&
       scrollbarRawObjectEquals(orientation, 'portrait')
         ? _dayPickerRowHeightM3
         : _dayPickerRowHeightM2;
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const scaledRowHeight: number =
-      textScaleFactor > 1.3 ? (textScaleFactor - 1) * 30 + dayPickerRowHeight : dayPickerRowHeight;
-    /**
-     * @dartType int
-     * @dartTypeOrigin explicit
-     */
-    const columnCount: number = checkedInteger(DateTime.daysPerWeek);
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const tileWidth: number = constraints.crossAxisExtent / checkedInteger(columnCount);
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const tileHeight: number = castSourceDartDouble(
-      minSourceDartNum(
-        boxSourceDartDouble(scaledRowHeight),
-        boxSourceDartDouble(
-          constraints.viewportMainAxisExtent /
-            checkedInteger(checkedInteger(_maxDayPickerRowCount) + 1),
+    return afterCalendarGridLayout(
+      session.calendarGrid({
+        day: true,
+        font,
+        reference: _fontSizeToScale,
+        row,
+        columns: DateTime.daysPerWeek,
+        rows: _maxDayPickerRowCount,
+        spacing: 0,
+        cross: constraints.crossAxisExtent,
+        viewport: constraints.viewportMainAxisExtent,
+        reverse: axisDirectionIsReversed(constraints.crossAxisDirection),
+      }),
+      (tile) =>
+        new SliverGridRegularTileLayout(
+          {
+            childCrossAxisExtent: tile.cross,
+            childMainAxisExtent: tile.main,
+            crossAxisCount: tile.count,
+            crossAxisStride: tile.cross_stride,
+            mainAxisStride: tile.main_stride,
+            reverseCrossAxis: tile.reverse,
+          },
+          session,
         ),
-      ),
     );
-    return new SliverGridRegularTileLayout({
-      childCrossAxisExtent: tileWidth,
-      childMainAxisExtent: tileHeight,
-      crossAxisCount: checkedInteger(columnCount),
-      crossAxisStride: tileWidth,
-      mainAxisStride: tileHeight,
-      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
-    });
   }
   override shouldRelayout(oldDelegate: _DayPickerGridDelegate): boolean {
     if (!(oldDelegate instanceof _DayPickerGridDelegate))
@@ -2736,52 +2721,41 @@ export class _YearPickerGridDelegate extends SliverGridDelegate {
     this.context = _initialField0;
     _dartTemporary90(this);
   }
-  override getLayout(constraints: SliverConstraints): SliverGridLayout {
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const textScaleFactor: number =
-      MediaQuery.textScalerOf(this.context).clamp({ maxScaleFactor: 3 }).scale(_fontSizeToScale) /
-      _fontSizeToScale;
-    /**
-     * @dartType int
-     * @dartTypeOrigin explicit
-     */
-    const scaledYearPickerColumnCount: number = checkedInteger(
-      textScaleFactor > 1.65
-        ? checkedInteger(checkedInteger(_yearPickerColumnCount) - 1)
-        : checkedInteger(_yearPickerColumnCount),
-    );
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const tileWidth: number = castSourceDartDouble(
-      maxSourceDartNum(
-        boxSourceDartDouble(
-          (constraints.crossAxisExtent -
-            checkedInteger(checkedInteger(scaledYearPickerColumnCount) - 1) *
-              _yearPickerRowSpacing) /
-            checkedInteger(scaledYearPickerColumnCount),
+  override getLayout(
+    constraints: SliverConstraints,
+    session: import('@urivf/core/hosting/taffy').TaffySession,
+  ): import('@urivf/core/framework/rendering/layout-result').LayoutResult<SliverGridLayout> {
+    const font = MediaQuery.textScalerOf(this.context)
+      .clamp({ maxScaleFactor: 3 })
+      .scale(_fontSizeToScale);
+
+    const row = _yearPickerRowHeight;
+    return afterCalendarGridLayout(
+      session.calendarGrid({
+        day: false,
+        font,
+        reference: _fontSizeToScale,
+        row,
+        columns: _yearPickerColumnCount,
+        rows: 0,
+        spacing: _yearPickerRowSpacing,
+        cross: constraints.crossAxisExtent,
+        viewport: constraints.viewportMainAxisExtent,
+        reverse: axisDirectionIsReversed(constraints.crossAxisDirection),
+      }),
+      (tile) =>
+        new SliverGridRegularTileLayout(
+          {
+            childCrossAxisExtent: tile.cross,
+            childMainAxisExtent: tile.main,
+            crossAxisCount: tile.count,
+            crossAxisStride: tile.cross_stride,
+            mainAxisStride: tile.main_stride,
+            reverseCrossAxis: tile.reverse,
+          },
+          session,
         ),
-        boxSourceDartDouble(0),
-      ),
     );
-    /**
-     * @dartType double
-     * @dartTypeOrigin explicit
-     */
-    const scaledYearPickerRowHeight: number =
-      textScaleFactor > 1 ? _yearPickerRowHeight + (textScaleFactor - 1) * 9 : _yearPickerRowHeight;
-    return new SliverGridRegularTileLayout({
-      childCrossAxisExtent: tileWidth,
-      childMainAxisExtent: scaledYearPickerRowHeight,
-      crossAxisCount: checkedInteger(scaledYearPickerColumnCount),
-      crossAxisStride: tileWidth + _yearPickerRowSpacing,
-      mainAxisStride: scaledYearPickerRowHeight,
-      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
-    });
   }
   override shouldRelayout(oldDelegate: _YearPickerGridDelegate): boolean {
     if (!(oldDelegate instanceof _YearPickerGridDelegate))

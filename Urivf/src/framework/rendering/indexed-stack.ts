@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter rendering/stack.dart at the recorded pin.
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import {
   identity,
@@ -65,40 +66,29 @@ export class RenderIndexedStack extends RenderStack {
     const child = this._childAtIndex();
     if (child) visitor(child);
   }
-  protected override computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
-    const child = this._childAtIndex(),
-      value = child?.getDistanceToActualBaseline(baseline);
-    return value == null ? null : value + child!.layoutOffset.y;
+  protected override computeDistanceToActualBaseline(
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const child = this._childAtIndex(),
+        value = yield* readLayout(child?.getDistanceToActualBaseline(baseline));
+      return value == null
+        ? null
+        : this.requiredLayoutSession.positionedBaseline([
+            { baseline: value, offset: child!.layoutOffset.y },
+          ]);
+    });
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const child = this._childAtIndex();
-    if (!child) return null;
-    const inner =
-        this.fit === 'loose'
-          ? constraints.loosen()
-          : this.fit === 'expand'
-            ? BoxConstraints.tight(constraints.biggest)
-            : constraints,
-      alignment = this.alignment.resolve(this.textDirection),
-      size = this.getDryLayout(constraints),
-      data = child.parentData as StackParentData,
-      childConstraints = data.isPositioned ? data.positionedChildConstraints(size) : inner,
-      value = child.getDryBaseline(childConstraints, baseline);
-    if (value === null) return null;
-    const y =
-      data.top ??
-      (data.bottom !== undefined
-        ? size.height - data.bottom - child.getDryLayout(childConstraints).height
-        : alignment.alongOffset(
-            new OffsetValue(
-              size.width - child.getDryLayout(childConstraints).width,
-              size.height - child.getDryLayout(childConstraints).height,
-            ),
-          ).dy);
-    return value + y;
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const child = this._childAtIndex();
+      return child
+        ? yield* readLayout(this.dryStackBaseline(constraints, baseline, [child]))
+        : null;
+    });
   }
   hitTestChildren(
     position: Offset,
@@ -117,6 +107,7 @@ export class RenderIndexedStack extends RenderStack {
     result: HitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
+    if (!this.hasSize && this.owner?.taffy?.target === 'native') return false;
     invariant(this.hasSize, 'missing-hit-test-size', 'Hit testing requires a laid-out size');
     if (!contains({ x: 0, y: 0, ...this.size }, position)) return false;
     let hit = this.hitTestChildren(position, result, toLocal);

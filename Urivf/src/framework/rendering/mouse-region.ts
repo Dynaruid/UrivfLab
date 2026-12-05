@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import { registerTaffyBox } from './taffy-tree.ts';
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { RenderProxyBox } from './boxes.ts';
 import type { RenderBox, RenderObject, HitTestEntry, PipelineOwner } from './object.ts';
 import { invariant } from '../../foundation/errors.ts';
@@ -27,6 +29,14 @@ export interface RenderMouseRegionOptions {
   readonly hitTestBehavior?: MouseHitTestBehavior | null;
 }
 export class RenderMouseRegion extends RenderProxyBox implements MouseTrackerAnnotation {
+  static {
+    registerTaffyBox(
+      this.prototype,
+      () => ({}),
+      undefined,
+      (node) => !!node.child,
+    );
+  }
   private mouseAnnotationChanged(): void {
     if (this.hasDefaultPaintSemantics(RenderMouseRegion.prototype)) this.markNeedsPaintOnly();
     else this.markNeedsPaint();
@@ -122,11 +132,19 @@ export class RenderMouseRegion extends RenderProxyBox implements MouseTrackerAnn
   protected override hitTestSelf(_position: Offset): boolean {
     return this.behavior === 'opaque';
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return this.child ? super.computeDryLayout(constraints) : constraints.biggest;
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentComputeDryLayout = super.computeDryLayout.bind(this);
+    return layoutSteps(this, function* () {
+      return this.child
+        ? yield* readLayout(parentComputeDryLayout(constraints))
+        : constraints.biggest;
+    });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    return this.child ? super.performLayout(constraints) : constraints.biggest;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      return this.child ? yield* readLayout(parentPerformLayout(constraints)) : constraints.biggest;
+    });
   }
   override hitTest(
     position: Offset,

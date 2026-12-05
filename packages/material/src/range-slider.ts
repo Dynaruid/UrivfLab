@@ -2,6 +2,13 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Pinned RangeSlider interaction/render contracts on the existing Core owners.
 import {
+  PublishedLayoutValue,
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
+import {
   StatefulWidget,
   LeafRenderObjectWidget,
   MultiChildRenderObjectWidget,
@@ -64,7 +71,7 @@ import {
   RelayoutWhenSystemFontsChangeMixin,
 } from '@urivf/core/framework/rendering/object';
 import type { RenderObject } from '@urivf/core/framework/rendering/object';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import { SemanticsConfiguration } from '@urivf/core/framework/semantics/semantics';
 import type { SemanticsTransportProperties } from '@urivf/core/internal/framework/rendering/semantics-transport';
@@ -82,6 +89,9 @@ import { Path } from '@urivf/core/ui/path';
 import { clampDouble } from '@urivf/core/ui/math';
 import { PointerDeviceKind } from '@urivf/core/ui/pointer';
 import { captureSourceSize } from '@urivf/core/ui/size-source';
+import { FoundationBuildMode } from '@urivf/core/foundation/constants';
+import type { TaffySession } from '@urivf/core/hosting/taffy';
+import type { RangeThumbRequest } from '@urivf/core/hosting/taffy.generated';
 import { invariant } from '@urivf/core/foundation/errors';
 import { Theme } from './theme.ts';
 import { SliderTheme, SliderThemeData, ShowValueIndicator, Thumb } from './slider-theme.ts';
@@ -225,6 +235,31 @@ export function materialRangeSemanticValues(values: RangeValues, unit: number, s
     decreasedEnd: decreasedEnd >= values.start + separation ? decreasedEnd : values.end,
   });
 }
+function thumbRequest(
+  theme: SliderThemeData,
+  rect: Rect,
+  values: RangeValues,
+  direction: 'ltr' | 'rtl',
+  enabled: boolean,
+  discrete: boolean,
+): RangeThumbRequest {
+  const rounded = theme.rangeTrackShape!.isRounded;
+  const thumb = theme.rangeThumbShape!.getPreferredSize(enabled, discrete);
+  return {
+    track: rect,
+    rounded,
+    thumb_width: thumb.width,
+    start: values.start,
+    end: values.end,
+    rtl: direction === 'rtl',
+    discrete,
+    extent: thumbSemanticsSize,
+    debug: FoundationBuildMode.debug,
+  };
+}
+function thumbPoints(points: readonly { x: number; y: number }[]): readonly [Offset, Offset] {
+  return [new Offset(points[0]!.x, points[0]!.y), new Offset(points[1]!.x, points[1]!.y)];
+}
 export function materialRangeThumbCenters(
   theme: SliderThemeData,
   rect: Rect,
@@ -232,18 +267,12 @@ export function materialRangeThumbCenters(
   direction: 'ltr' | 'rtl',
   enabled: boolean,
   discrete: boolean,
-): readonly [Offset, Offset] {
-  const padding = theme.rangeTrackShape!.isRounded ? rect.height : 0,
-    thumb = theme.rangeThumbShape!.getPreferredSize(enabled, discrete),
-    inset = padding > thumb.width / 2 ? padding / 2 : 0;
-  const center = (value: number) => {
-    const visual = direction === 'rtl' ? 1 - value : value,
-      x = discrete
-        ? rect.left + visual * (rect.width - padding) + padding / 2
-        : rect.left + visual * rect.width;
-    return new Offset(clampDouble(x, rect.left + inset, rect.right - inset), rect.center.dy);
-  };
-  return [center(values.start), center(values.end)];
+  session: TaffySession,
+): LayoutResult<readonly [Offset, Offset]> {
+  return afterLayout(
+    session.rangeThumbs(thumbRequest(theme, rect, values, direction, enabled, discrete)),
+    (geometry) => thumbPoints(geometry.centers),
+  );
 }
 function shouldShowOnDrag(theme: SliderThemeData, discrete: boolean): boolean {
   const mode = theme.showValueIndicator;
@@ -267,7 +296,7 @@ interface RangePaintModel {
   readonly screen: Size;
   readonly scale: number;
   readonly textContext: ParagraphContext | null;
-  readonly preferred: Size;
+  readonly preferred: { thumb: Size; overlay: Size; tick: Size; track: number; padded: boolean };
 }
 class MaterialRangeSliderState extends TickerProviderStateMixin<RangeSlider> {
   readonly startFocusNode = new FocusNode({ debugLabel: 'RangeSlider start' });
@@ -966,15 +995,13 @@ class MaterialRangeSliderState extends TickerProviderStateMixin<RangeSlider> {
             scale: context.services.readMetrics('scale').scale,
           }
         : null,
-      preferred: new Size(
-        144 + Math.max(thumb.width, overlay.width, tick.width),
-        Math.max(
-          effective.trackHeight ?? 0,
-          thumb.height,
-          effective.padding === null ? overlay.height : thumb.height,
-          tick.height,
-        ),
-      ),
+      preferred: {
+        thumb,
+        overlay,
+        tick,
+        track: effective.trackHeight ?? 0,
+        padded: effective.padding !== null,
+      },
     };
     let content: Widget = new RawGestureDetector(new RangePaintWidget(model, this.surfaceKey), {
       gestures: this.recognizers(),
@@ -1047,30 +1074,60 @@ class MaterialRangeSliderRender extends RelayoutWhenSystemFontsChangeMixin(Range
       this.endLabel = new TextPainter({}, model.textContext);
     }
     this.updateLabels(old.textContext ? model.textContext : null);
-    if (!old.preferred.equals(model.preferred)) this.markNeedsLayout();
+    const previous = old.preferred,
+      next = model.preferred;
+    if (
+      !previous.thumb.equals(next.thumb) ||
+      !previous.overlay.equals(next.overlay) ||
+      !previous.tick.equals(next.tick) ||
+      previous.track !== next.track ||
+      previous.padded !== next.padded
+    )
+      this.markNeedsLayout();
     if (old.id !== model.id || old.enabled !== model.enabled) this.markNeedsSemanticsUpdate();
     this.updateThumbs();
     model.owner.markIndicatorPaint();
   }
+  private readonly thumbs = new PublishedLayoutValue<
+    { input: RangeThumbRequest; centers: readonly [Offset, Offset] } | undefined
+  >(undefined);
+  private pendingThumbs:
+    | { input: RangeThumbRequest; size: Pick<Size, 'width' | 'height'>; model: RangePaintModel }
+    | undefined;
+  private thumbRevision = 0;
   updateThumbs(): void {
-    // The semantic hit boxes have fixed constraints. Move their offsets when
-    // only the thumb positions change so the surrounding card stays laid out.
-    if (this.hasSize && !this.needsLayout) this.positionSemanticThumbs();
+    this.thumbRevision++;
+    this.pendingThumbs = undefined;
+    if (this.hasSize && !this.needsLayout) {
+      const input = this.thumbInput();
+      if (!this.matchesThumbs(input)) {
+        this.pendingThumbs = { input, size: this.size, model: this.model };
+        this.markNeedsLayout();
+      }
+    }
     this.markNeedsPaintOnly();
   }
   markHoverPaint(): void {
     this.markNeedsPaintOnly();
   }
   hasCurrentThumbBounds(): boolean {
-    if (this.needsLayout) return false;
-    // A custom track can move the thumbs while its overlay animates. The
-    // existing child positions must still agree with the current track.
-    const centers = this.centers(),
-      half = thumbSemanticsSize / 2;
-    return this.children.every((child, index) => {
-      const center = centers[index]!;
-      return child.layoutOffset.x === center.dx - half && child.layoutOffset.y === center.dy - half;
-    });
+    return !this.needsLayout && this.matchesThumbs(this.thumbInput());
+  }
+  private matchesThumbs(input: RangeThumbRequest): boolean {
+    const old = this.thumbs.value?.input;
+    return (
+      !!old &&
+      old.track.left === input.track.left &&
+      old.track.top === input.track.top &&
+      old.track.right === input.track.right &&
+      old.track.bottom === input.track.bottom &&
+      old.thumb_width === input.thumb_width &&
+      old.start === input.start &&
+      old.end === input.end &&
+      old.rtl === input.rtl &&
+      old.rounded === input.rounded &&
+      old.discrete === input.discrete
+    );
   }
   private updateLabels(context: ParagraphContext | null = null): void {
     const m = this.model,
@@ -1105,41 +1162,59 @@ class MaterialRangeSliderRender extends RelayoutWhenSystemFontsChangeMixin(Range
     this.model.owner.markIndicatorPaint();
     super.systemFontsDidChange();
   }
-  protected override computeMinIntrinsicWidth(_height: number): number {
-    return this.model.preferred.width;
+  private sliderSize(constraints: BoxConstraints | null) {
+    return this.requiredLayoutSession.rangeSliderSize({
+      ...this.model.preferred,
+      bounds: constraints ? taffyBounds(constraints) : null,
+    });
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return this.computeMinIntrinsicWidth(height);
+  protected override computeMinIntrinsicWidth(): LayoutResult<number> {
+    return afterLayout(this.sliderSize(null), (s) => s.width);
   }
-  protected override computeMinIntrinsicHeight(_width: number): number {
-    return this.model.preferred.height;
+  protected override computeMaxIntrinsicWidth(): LayoutResult<number> {
+    return this.computeMinIntrinsicWidth();
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return this.computeMinIntrinsicHeight(width);
+  protected override computeMinIntrinsicHeight(): LayoutResult<number> {
+    return afterLayout(this.sliderSize(null), (s) => s.height);
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    const p = this.model.preferred,
-      v = constraints.constrain({
-        width: Number.isFinite(constraints.maxWidth) ? constraints.maxWidth : p.width,
-        height: Number.isFinite(constraints.maxHeight) ? constraints.maxHeight : p.height,
+  protected override computeMaxIntrinsicHeight(): LayoutResult<number> {
+    return this.computeMinIntrinsicHeight();
+  }
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return afterLayout(this.sliderSize(constraints), (s) => new Size(s.width, s.height));
+  }
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(this.computeDryLayout(constraints));
+      this.size = size;
+      const extent = thumbSemanticsSize;
+      const thumbConstraints = new BoxConstraints(extent, extent, extent, extent);
+      for (const child of this.children)
+        yield* readLayout((child as RenderBox).layout(thumbConstraints));
+      yield* readLayout(this.positionSemanticThumbs());
+      return size;
+    });
+  }
+  private positionSemanticThumbs(): LayoutResult<void> {
+    const revision = this.thumbRevision;
+    const pending = this.pendingThumbs;
+    this.pendingThumbs = undefined;
+    const input =
+      pending &&
+      pending.model === this.model &&
+      pending.size.width === this.size.width &&
+      pending.size.height === this.size.height
+        ? pending.input
+        : this.thumbInput();
+    return afterLayout(this.requiredLayoutSession.rangeThumbs(input), ({ centers, offsets }) => {
+      if (revision !== this.thumbRevision) {
+        this.markNeedsLayout();
+        return;
+      }
+      this.children.forEach((child, i) => {
+        child.layoutOffset = new Offset(offsets[i]!.x, offsets[i]!.y);
       });
-    return new Size(v.width, v.height);
-  }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const size = this.computeDryLayout(constraints);
-    this.size = size;
-    const extent = thumbSemanticsSize;
-    const thumbConstraints = new BoxConstraints(extent, extent, extent, extent);
-    for (const child of this.children) (child as RenderBox).layout(thumbConstraints);
-    this.positionSemanticThumbs();
-    return size;
-  }
-  private positionSemanticThumbs(): void {
-    // The centers already follow text direction; the children follow thumb identity.
-    const centers = this.centers(),
-      half = thumbSemanticsSize / 2;
-    this.children.forEach((child, index) => {
-      child.layoutOffset = new Offset(centers[index]!.dx - half, centers[index]!.dy - half);
+      this.thumbs.value = { input, centers: thumbPoints(centers) };
     });
   }
   inputTrackRect(): Rect {
@@ -1157,9 +1232,14 @@ class MaterialRangeSliderRender extends RelayoutWhenSystemFontsChangeMixin(Range
     });
   }
   centers(): readonly [Offset, Offset] {
+    const data = this.thumbs.value;
+    invariant(data, 'unlaid-range-slider', 'Thumb positions require a completed layout');
+    return data.centers;
+  }
+  private thumbInput(): RangeThumbRequest {
     const m = this.model,
       o = m.owner;
-    return materialRangeThumbCenters(
+    return thumbRequest(
       m.theme,
       this.trackRect(),
       new RangeValues(o.startPosition.value, o.endPosition.value),

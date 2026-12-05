@@ -1,6 +1,23 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed port of selected Doroti Rendering/object.cs and box.cs ownership/layout semantics.
+import { flushTaffyTrees, forgetTaffyBox, markTaffyChange } from './taffy-tree.ts';
+import {
+  decideLayout,
+  prepareLayoutPolicy,
+  type LayoutPolicy,
+} from '../../hosting/taffy-pipeline.ts';
+import type { BoxGeometry } from '../../hosting/taffy.generated.ts';
+import {
+  captureLayout,
+  execution,
+  inLayout,
+  LayoutDraft,
+  PublishedLayoutValue,
+  type LayoutQueryKind,
+  type IntrinsicQueryKind,
+} from './layout-context.ts';
 import { invariant } from '../../foundation/errors.ts';
+import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { DiagnosticableTreeMixin } from '../../foundation/diagnosticable.ts';
 import { DiagnosticsProperty } from '../../foundation/diagnostics.ts';
 import type {
@@ -78,7 +95,7 @@ import type { PointerEvent } from '../../ui/input.ts';
 import type { PointerEvent as SourcePointerEvent } from '../gestures/events.ts';
 import type { HitTestEntry as SourceHitTestEntry } from '../gestures/hit-test.ts';
 import type { HitTestTarget } from '../gestures/hit-test.ts';
-import { BoxConstraints } from './constraints.ts';
+import { boxConstraintsFromTaffy, BoxConstraints } from './constraints.ts';
 import type { Constraints } from './constraints.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import type { Curve } from '../animation/curves.ts';
@@ -118,6 +135,10 @@ interface CommittedInputGeometry {
   readonly value: TextInputGeometry;
 }
 const committedInputGeometries = new WeakMap<RenderObject, CommittedInputGeometry>();
+const preparedInputGeometries = new WeakMap<
+  RenderObject,
+  { scope: InputGeometryScope; entry: CommittedInputGeometry | undefined }
+>();
 let nextInputGeometryEpoch = 0;
 // Projection closures belong only to editors, not every node in the tree walk.
 function captureInputGeometry(
@@ -276,7 +297,7 @@ export function ContainerParentDataMixin<Base extends ParentDataConstructor>(
 /** @internal Shared phase guard for spatial parent-data implementations. */
 export function assertParentDataOffsetMutation(): void {
   assertOutsideRenderPaint();
-  if (layoutQueries.length)
+  if (execution.queries.length)
     invariant(
       false,
       'render-mutation-during-measurement',
@@ -289,16 +310,21 @@ export class BoxParentData extends ParentData {
     super();
     pointerBoxParentData.add(this);
   }
+  private static publishOffset(offset: Offset, data: BoxParentData) {
+    data.position = offset;
+  }
   private position: Offset = Object.freeze({ x: 0, y: 0 });
   get offset(): Offset {
-    return this.position;
+    return execution.draft?.read(this, 'offset', this.position) ?? this.position;
   }
   set offset(value: Offset) {
     assertParentDataOffsetMutation();
     const { x, y } = value;
     if (!(Number.isFinite(x) && Number.isFinite(y)))
       invariant(false, 'invalid-render-offset', 'Child offsets must be finite');
-    this.position = Object.freeze({ x, y });
+    const next = Object.freeze({ x, y });
+    if (execution.draft) execution.draft.write(this, 'offset', next, BoxParentData.publishOffset);
+    else this.position = next;
   }
 }
 export class ContainerBoxParentData<T extends RenderObject = RenderObject> extends BoxParentData {
@@ -334,6 +360,7 @@ export abstract class PipelineManifold extends Listenable {
   abstract requestVisualUpdate(): void;
 }
 export interface PipelineOwnerOptions {
+  readonly taffy?: import('../../hosting/taffy.ts').TaffySession;
   /** @internal Isolated CPU production; never a View's published pipeline. */
   readonly detachedPreparation?: boolean;
   /** Hard startup opt-out; explicit semantics requests cannot override it. */
@@ -397,16 +424,18 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
       'invalid-preparation-pipeline',
       'Preparation requires its explicitly isolated pipeline',
     );
-    activeLayoutCallbacks.push({ root: this.root, owner: this });
+    execution.callbacks.push({ root: this.root, owner: this });
     try {
       return perform();
     } finally {
-      activeLayoutCallbacks.pop();
+      execution.callbacks.pop();
     }
   }
   private readonly detachedPreparation: boolean;
-  /** Optional owner-scoped experiment, absent in the ordinary TS pipeline. */
-  flexLayout?: import('../../hosting/flex-layout.ts').FlexLayoutService;
+  private readonly ownTaffy?: import('../../hosting/taffy.ts').TaffySession | undefined;
+  get taffy(): import('../../hosting/taffy.ts').TaffySession | undefined {
+    return this.ownTaffy ?? this.parentOwner?.taffy;
+  }
   pointerTargets?: import('../../hosting/pointer-targets.ts').PointerTargetsService;
   private currentRoot: RenderObject | undefined;
   private dead = false;
@@ -414,7 +443,9 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
   [treeTransitionDepth] = 0;
   private readonly dirtyLayout = new Set<RenderObject>();
   private readonly layoutCallbacks = new Set<RenderObject>();
-  // Synchronous pass scratch only. Clear even when a virtual layout hook fails.
+  // Before awaiting the planner, remove this pass's entries from the live queue.
+  // New requests arriving during the wait belong to the following pass.
+  private readonly layoutOrders = new Map<string, readonly number[]>();
   private readonly layoutBatch: RenderObject[] = [];
   private readonly layoutBatchCallbacks = new Set<RenderObject>();
   private layoutWorkRevision = 0;
@@ -506,6 +537,7 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
     super();
     const settings: PipelineOwnerOptions =
       typeof options === 'function' ? { onNeedVisualUpdate: options, systemFonts } : options;
+    this.ownTaffy = settings.taffy;
     this.detachedPreparation = settings.detachedPreparation === true;
     this.accessibilityEnabled = settings.accessibilityEnabled !== false;
     this.onNeedVisualUpdate = settings.onNeedVisualUpdate ?? null;
@@ -536,7 +568,7 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
     return this.dead;
   }
   get debugDoingLayout(): boolean {
-    return this.flushingLayout || activeLayout?.owner === this;
+    return this.flushingLayout || execution.active?.owner === this;
   }
   /** Diagnostic queue size, not a count of every node laid out recursively. */
   get debugPendingLayoutCount(): number {
@@ -649,7 +681,7 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
         !this.flushingSemantics &&
         !this.changingRoot &&
         this[treeTransitionDepth] === 0 &&
-        !layoutQueries.length
+        !execution.queries.length
       )
     )
       invariant(false, 'invalid-semantics-flush', 'Semantics flush requires an idle live pipeline');
@@ -742,7 +774,7 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
         !this.changingRoot &&
         !this.flushingLayout &&
         this[treeTransitionDepth] === 0 &&
-        !layoutQueries.length
+        !execution.queries.length
       )
     )
       invariant(false, 'invalid-pipeline-mutation', 'Pipeline is closed, active or being measured');
@@ -794,100 +826,204 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
     this.layoutWorkRevision++;
     this.layoutCallbacks.add(node);
   }
-  flushLayout(size?: Size): void {
-    assertOutsideRenderPaint();
-    this.layoutWorkRevision++;
-    if (
-      !(
-        !this.dead &&
-        !this.flushingLayout &&
-        !this.changingRoot &&
-        this[treeTransitionDepth] === 0 &&
-        !layoutQueries.length
-      )
-    )
-      invariant(
-        false,
-        'reentrant-layout-flush',
-        'Pipeline is closed or layout/root mutation/measurement is active',
-      );
-    this.flushingLayout = true;
-    this._paintInvalidationBatch = {};
+  private pendingDraft: LayoutDraft | undefined;
+  /** @internal Invalidate an IPC layout when the tree changes outside its continuation. */
+  private publishedLayout = true;
+  /** @internal Input arriving between native responses reads the last published frame. */
+  get readingPublishedLayout(): boolean {
+    return this.pendingDraft
+      ? execution.draft !== this.pendingDraft
+      : this.parentOwner?.readingPublishedLayout === true;
+  }
+  get didPublishLayout(): boolean {
+    return this.publishedLayout;
+  }
+  _invalidatePendingGeometry(): boolean {
+    if (!this.pendingDraft) return this.parentOwner?._invalidatePendingGeometry() ?? false;
+    if (execution.draft === this.pendingDraft) return false;
+    this.pendingDraft.stale = true;
+    return true;
+  }
+  flushLayout(size?: Size, current: () => boolean = () => true): LayoutResult<void> {
+    if (execution.draft) return this.flushLayoutSteps(size);
+    if (this.pendingDraft) throw new Error('Reentrant Taffy layout');
+    const draft = new LayoutDraft(current);
+    this.pendingDraft = draft;
+    const scope = { ...captureLayout(), draft };
+    const finish = (success: boolean) => {
+      this.pendingDraft = undefined;
+      this.publishedLayout = success && !this.dead && !draft.obsolete;
+      draft.finish(this.publishedLayout);
+    };
     try {
-      if (this.root) {
-        if (size) {
-          if (!(this.root instanceof RenderBox))
-            invariant(false, 'invalid-render-root', 'View layout requires a RenderBox root');
-          this.root.layout(BoxConstraints.tight(size));
-        } else if (this.root.needsLayout) this.root.layoutWithoutResize();
-      }
-      let passes = 0;
-      while (this.dirtyLayout.size || this.layoutCallbacks.size) {
-        // Covered theaters keep attached LayoutBuilders and their isolated
-        // scopes. A pending callback must stay queued until it can run: its
-        // render-side pending flag prevents a later request from re-enqueuing.
-        const nodes = this.layoutBatch,
-          callbacks = this.layoutBatchCallbacks;
-        nodes.length = 0;
-        callbacks.clear();
-        for (const node of this.dirtyLayout) nodes.push(node);
-        // Preserve Set-union order for equal depths: dirty nodes, then callbacks
-        // that were not already dirty. Suppressed callbacks remain queued.
-        for (const node of this.layoutCallbacks) if (!this.dirtyLayout.has(node)) nodes.push(node);
-        // Snapshot membership before invoking virtual admission hooks. A hook
-        // may enqueue a shallower node, which belongs to the next pass.
-        let kept = 0;
-        for (let index = 0; index < nodes.length; index++) {
-          const node = nodes[index]!;
-          if (node.owner !== this || !node.needsLayout || !node.layoutSuppressedByAncestor)
-            nodes[kept++] = node;
-        }
-        nodes.length = kept;
-        nodes.sort((a, b) => a.depth - b.depth);
-        if (!nodes.length) break;
-        if (!(++passes <= 30))
-          invariant(false, 'layout-did-not-converge', 'Layout remained dirty after 30 passes');
-        for (const node of nodes) {
-          this.dirtyLayout.delete(node);
-          if (this.layoutCallbacks.delete(node)) callbacks.add(node);
-        }
-        for (let index = 0; index < nodes.length; index++)
-          try {
-            const node = nodes[index]!;
-            if (node.owner === this && node.needsLayout && node.layoutSuppressedByAncestor) {
-              this.dirtyLayout.add(node);
-              if (callbacks.has(node)) this.layoutCallbacks.add(node);
-              continue;
-            }
-            if (
-              node.owner === this &&
-              node.needsLayout &&
-              (node.isRelayoutBoundary || callbacks.has(node))
-            )
-              node.layoutWithoutResize();
-          } catch (error) {
-            this.restoreLayoutBatch(nodes, index, callbacks);
-            throw error;
-          }
-      }
-      const deferred = FoundationBuildMode.debug ? new Set(this.dirtyLayout) : null;
-      this.flushingChildLayout = true;
-      this.visitChildren((child) => child.flushLayout());
-      if (deferred) {
-        if (![...this.dirtyLayout].every((node) => deferred.has(node)))
-          invariant(
-            false,
-            'child-dirtied-parent-layout',
-            'Child PipelineOwners must not dirty nodes in their parent',
-          );
-      }
-    } finally {
-      this.layoutBatch.length = 0;
-      this.layoutBatchCallbacks.clear();
-      this._paintInvalidationBatch = null;
-      this.flushingLayout = false;
-      this.flushingChildLayout = false;
+      const result = inLayout(scope, (size) => this.flushLayoutSteps(size), size);
+      if (result instanceof Promise)
+        return result.then(
+          () => finish(true),
+          (error) => {
+            finish(false);
+            if (!draft.interrupted(error)) throw error;
+          },
+        );
+      finish(true);
+    } catch (error) {
+      finish(false);
+      if (!draft.interrupted(error)) throw error;
     }
+  }
+  private geometryObservers: Set<() => LayoutResult<void>> | undefined;
+  /** @internal Overlay anchors depend on the final transforms of both branches. */
+  _observeLayoutGeometry(callback: () => LayoutResult<void>): () => void {
+    (this.geometryObservers ??= new Set()).add(callback);
+    return () => {
+      this.geometryObservers?.delete(callback);
+    };
+  }
+  private flushLayoutSteps(size?: Size): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      assertOutsideRenderPaint();
+      this.layoutWorkRevision++;
+      if (
+        !(
+          !this.dead &&
+          !this.flushingLayout &&
+          !this.changingRoot &&
+          this[treeTransitionDepth] === 0 &&
+          !execution.queries.length
+        )
+      )
+        invariant(
+          false,
+          'reentrant-layout-flush',
+          'Pipeline is closed or layout/root mutation/measurement is active',
+        );
+      this.flushingLayout = true;
+      this._paintInvalidationBatch = {};
+      const draft = execution.draft!;
+      try {
+        if (this.root) {
+          if (size) {
+            if (!(this.root instanceof RenderBox))
+              invariant(false, 'invalid-render-root', 'View layout requires a RenderBox root');
+            yield* readLayout(this.root.layout(BoxConstraints.tight(size)));
+          } else if (this.root.needsLayout) yield* readLayout(this.root.layoutWithoutResize());
+        }
+        let passes = 0;
+        while ((this.dirtyLayout.size || this.layoutCallbacks.size) && !draft.obsolete) {
+          // Covered theaters keep attached LayoutBuilders and their isolated
+          // scopes. A pending callback must stay queued until it can run: its
+          // render-side pending flag prevents a later request from re-enqueuing.
+          const nodes = this.layoutBatch,
+            callbacks = this.layoutBatchCallbacks;
+          nodes.length = 0;
+          callbacks.clear();
+          for (const node of this.dirtyLayout) nodes.push(node);
+          // Preserve Set-union order for equal depths: dirty nodes, then callbacks
+          // that were not already dirty. Suppressed callbacks remain queued.
+          for (const node of this.layoutCallbacks)
+            if (!this.dirtyLayout.has(node)) nodes.push(node);
+          // Snapshot membership before invoking virtual admission hooks. A hook
+          // may enqueue a shallower node, which belongs to the next pass.
+          let kept = 0,
+            hasWork = false;
+          for (let index = 0; index < nodes.length; index++) {
+            const node = nodes[index]!;
+            const dirty = node.owner === this && node.needsLayout;
+            if (!dirty || !node.layoutSuppressedByAncestor) {
+              nodes[kept++] = node;
+              hasWork ||= dirty;
+            }
+          }
+          nodes.length = kept;
+          if (!nodes.length) break;
+          if (!(++passes <= 30))
+            invariant(false, 'layout-did-not-converge', 'Layout remained dirty after 30 passes');
+          for (const node of nodes) {
+            this.dirtyLayout.delete(node);
+            if (this.layoutCallbacks.delete(node)) callbacks.add(node);
+          }
+          if (hasWork && nodes.length > 1) {
+            try {
+              const depths = nodes.map((node) => node.depth);
+              const key = depths.length <= 256 ? depths.join(',') : undefined;
+              let order = key === undefined ? undefined : this.layoutOrders.get(key);
+              if (!order) {
+                const engine = this.taffy;
+                invariant(
+                  engine,
+                  'missing-taffy-session',
+                  'Scheduling multiple layout boundaries requires a view session',
+                );
+                order = yield* readLayout(engine.layoutOrder(depths));
+                if (key !== undefined) {
+                  if (this.layoutOrders.size >= 128)
+                    this.layoutOrders.delete(this.layoutOrders.keys().next().value!);
+                  this.layoutOrders.set(key, order);
+                }
+              }
+              const original = nodes.slice();
+              for (let i = 0; i < order.length; i++) nodes[i] = original[order[i]!]!;
+            } catch (error) {
+              this.restoreLayoutBatch(nodes, 0, callbacks);
+              throw error;
+            }
+          }
+          for (let index = 0; index < nodes.length; index++)
+            try {
+              if (draft.obsolete) {
+                this.restoreLayoutBatch(nodes, index, callbacks);
+                break;
+              }
+              const node = nodes[index]!;
+              if (node.owner === this && node.needsLayout && node.layoutSuppressedByAncestor) {
+                this.dirtyLayout.add(node);
+                if (callbacks.has(node)) this.layoutCallbacks.add(node);
+                continue;
+              }
+              if (
+                node.owner === this &&
+                node.needsLayout &&
+                (node.isRelayoutBoundary || callbacks.has(node))
+              )
+                yield* readLayout(node.layoutWithoutResize());
+            } catch (error) {
+              this.restoreLayoutBatch(nodes, index, callbacks);
+              throw error;
+            }
+        }
+        const deferred = FoundationBuildMode.debug ? new Set(this.dirtyLayout) : null;
+        this.flushingChildLayout = true;
+        const children: PipelineOwner[] = [];
+        this.visitChildren((child) => children.push(child));
+        for (const child of children) {
+          if (draft.obsolete) break;
+          yield* readLayout(child.flushLayout());
+        }
+        if (this.geometryObservers?.size)
+          for (const observe of [...this.geometryObservers])
+            if (!draft.obsolete && this.geometryObservers.has(observe)) yield* readLayout(observe());
+        // A branch may already have installed a Rust forecast in the mirror.
+        // Complete those commits before discarding this generation's JS draft.
+        yield* readLayout(flushTaffyTrees(this.taffy));
+        if (deferred && !draft.obsolete) {
+          if (![...this.dirtyLayout].every((node) => deferred.has(node)))
+            invariant(
+              false,
+              'child-dirtied-parent-layout',
+              'Child PipelineOwners must not dirty nodes in their parent',
+            );
+        }
+      } catch (error) {
+        if (draft.interrupted(error)) yield* readLayout(flushTaffyTrees(this.taffy));
+        throw error;
+      } finally {
+        this.layoutBatch.length = 0;
+        this.layoutBatchCallbacks.clear();
+        this._paintInvalidationBatch = null;
+        this.flushingLayout = false;
+        this.flushingChildLayout = false;
+      }
+    });
   }
   private restoreLayoutBatch(
     nodes: readonly RenderObject[],
@@ -919,7 +1055,7 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
         !this.flushingSemantics &&
         !this.flushingCompositing &&
         this[treeTransitionDepth] === 0 &&
-        !layoutQueries.length
+        !execution.queries.length
       )
     )
       invariant(false, 'invalid-pipeline-mutation', 'Cannot dispose an active pipeline');
@@ -941,6 +1077,8 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
     this.layoutCallbacks.clear();
     this.paintRetirements.clear();
     this.dirtyCompositing.clear();
+    this.geometryObservers?.clear();
+    this.layoutOrders.clear();
     if (root) RenderObject._detachSubtree(root, errors);
     throwFailures(errors, 'Pipeline teardown failed');
   }
@@ -1012,20 +1150,9 @@ class RenderChildStore implements ChildEntry {
 export interface LayoutOptions {
   readonly parentUsesSize?: boolean;
 }
-let activeLayout: RenderObject | undefined;
-const activeLayoutCallbacks: { root: RenderObject; owner: PipelineOwner }[] = [];
-type IntrinsicQueryKind = 'minWidth' | 'maxWidth' | 'minHeight' | 'maxHeight';
-type LayoutQueryKind = IntrinsicQueryKind | 'dry' | 'dryBaseline' | 'baseline';
-const layoutQueries: {
-  readonly render: RenderBox<RenderObject>;
-  readonly kind: LayoutQueryKind;
-}[] = [];
 /** Shared render ownership/tree contract. Geometry belongs to RenderBox or a specialized renderer. */
 export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
   /** @internal Bypass public owner getters while selecting a pure numeric phase. */
-  static _flexLayoutFor(node: RenderObject) {
-    return node.pipelineOwner?.flexLayout;
-  }
   static _pointerTargetsFor(node: RenderObject) {
     return node.pipelineOwner?.pointerTargets;
   }
@@ -1422,11 +1549,19 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
   }
   protected dead = false;
   private lastConstraints: Constraints | undefined;
+  private readonly publishedConstraints = new PublishedLayoutValue<Constraints | undefined>(
+    undefined,
+  );
   private parentUsesSize = false;
+  private layoutPolicy: LayoutPolicy | undefined;
   private boundary: boolean | undefined;
   private doingLayout = false;
   private doingLayoutCallback = false;
   private layoutRevision = 0;
+  /** @internal Revision consumed by the per-view Rust tree mirror. */
+  get _taffyRevision(): number {
+    return this.layoutRevision;
+  }
   private inputGeometryOwnWork = 0;
   private inputGeometryBranches = 0;
   private inputGeometryProvider = false;
@@ -1520,9 +1655,10 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     return this.renderDepth;
   }
   get constraints(): Constraints {
-    if (!this.lastConstraints)
+    const constraints = this.publishedConstraints.value;
+    if (!constraints)
       invariant(false, 'missing-constraints', 'Render object has not received constraints');
-    return this.lastConstraints;
+    return constraints;
   }
   get debugNeedsLayout(): boolean {
     return this.needsLayout;
@@ -1530,8 +1666,34 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
   get debugDoingThisLayout(): boolean {
     return this.doingLayout;
   }
+  private standaloneLayout: import('../../hosting/taffy.ts').TaffySession | undefined;
+  /** Attach an engine to a standalone Core render tree before its first query. */
+  setLayoutSession(session: import('../../hosting/taffy.ts').TaffySession): void {
+    this.assertCanMutateLayoutProperty();
+    invariant(
+      !this.owner && !this.parent,
+      'attached-layout-session',
+      'Standalone session requires a detached root',
+    );
+    if (session === this.standaloneLayout) return;
+    this.standaloneLayout = session;
+    const invalidate = (node: RenderObject) => {
+      node.markNeedsLayout();
+      node.visitChildren(invalidate);
+    };
+    invalidate(this);
+  }
+  protected get layoutSession(): import('../../hosting/taffy.ts').TaffySession | undefined {
+    if (this.owner) return this.owner.taffy;
+    return this.parent?.layoutSession ?? this.standaloneLayout;
+  }
+  protected get requiredLayoutSession(): import('../../hosting/taffy.ts').TaffySession {
+    const session = this.layoutSession;
+    invariant(session, 'missing-taffy-session', 'Layout requires a Taffy session');
+    return session;
+  }
   protected get hasLayoutConstraints(): boolean {
-    return this.lastConstraints !== undefined;
+    return this.publishedConstraints.value !== undefined;
   }
   get debugCanParentUseSize(): boolean {
     return this.parentUsesSize;
@@ -1543,18 +1705,20 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     return false;
   }
   abstract get paintBounds(): Rect;
-  layout(constraints: Constraints, options: LayoutOptions = {}): void {
-    this.runLayout(constraints, options);
+  layout(constraints: Constraints, options: LayoutOptions = {}): LayoutResult<void> {
+    return this.runLayout(constraints, options);
   }
   /** Invoked only after the clean-layout fast return, without a per-call closure. */
-  protected performLayoutInScope(constraints: Constraints): void {
-    if (this.sizedByParent) this.performResize();
-    this.performLayout(constraints);
+  protected performLayoutInScope(constraints: Constraints): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      if (this.sizedByParent) yield* readLayout(this.performResize());
+      yield* readLayout(this.performLayout(constraints));
+    });
   }
-  protected performResize(): void {
+  protected performResize(): LayoutResult<void> {
     throw new Error(`${this.constructor.name} must implement performResize when sizedByParent`);
   }
-  protected performLayout(_constraints: Constraints): unknown {
+  protected performLayout(_constraints: Constraints): LayoutResult<unknown> {
     throw new Error(`${this.constructor.name} must implement performLayout`);
   }
   protected clearCachedLayoutData(): void {}
@@ -1576,8 +1740,8 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
   }
   /** Layout properties must reject changes before mutating state during measurement or a tree transition. */
   private layoutMutationAllowed(): boolean {
-    if (!activeLayout || (!this.owner && !this.parent?.owner)) return true;
-    const scope = activeLayoutCallbacks.at(-1);
+    if (!execution.active || (!this.owner && !this.parent?.owner)) return true;
+    const scope = execution.callbacks.at(-1);
     if (!scope || this.owner !== scope.owner) return false;
     let node: RenderObject | undefined = this;
     while (node) {
@@ -1591,12 +1755,14 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     if (
       !(
         !this.dead &&
-        (!this.doingLayout || this.doingLayoutCallback) &&
+        (!this.doingLayout ||
+          this.doingLayoutCallback ||
+          this.owner?._invalidatePendingGeometry()) &&
         this.layoutMutationAllowed() &&
         !this.changingChildren &&
         !this.changingAttachment &&
         !this.treeTransition &&
-        !layoutQueries.length
+        !execution.queries.length
       )
     )
       invariant(
@@ -1612,7 +1778,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
         !this.changingChildren &&
         !this.changingAttachment &&
         !this.treeTransition &&
-        !layoutQueries.length &&
+        !execution.queries.length &&
         !this.owner?.debugDoingSemantics,
       'invalid-hit-test-property-update',
       'Cannot update hit testing during measurement, a tree transition or semantics collection',
@@ -1627,7 +1793,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
         !this.dead &&
         this.doingLayout &&
         !this.doingLayoutCallback &&
-        !layoutQueries.length &&
+        !execution.queries.length &&
         owner &&
         !owner.debugDisposed
       )
@@ -1638,11 +1804,11 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
         'Layout callback requires a live attached object performing layout',
       );
     this.doingLayoutCallback = true;
-    activeLayoutCallbacks.push({ root: this, owner });
+    execution.callbacks.push({ root: this, owner });
     try {
       callback(this.constraints as T);
     } finally {
-      activeLayoutCallbacks.pop();
+      execution.callbacks.pop();
       this.doingLayoutCallback = false;
     }
   }
@@ -1653,7 +1819,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     }
   }
   protected registerLayoutQuery(): void {
-    const caller = layoutQueries.at(-1)?.render ?? activeLayout;
+    const caller = execution.queries.at(-1)?.render ?? execution.active;
     caller?.dependOnLayoutOf(this);
   }
   private clearLayoutDependencies(): void {
@@ -1665,13 +1831,57 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
   protected runLayout(
     constraints: Constraints,
     options: LayoutOptions,
-    perform?: () => void,
-  ): void {
+    perform?: () => LayoutResult<void>,
+    projected = false,
+  ): LayoutResult<void> {
+    const rules = prepareLayoutPolicy(this.requiredLayoutSession);
+    if (rules instanceof Promise)
+      return afterLayout(rules, (policy) =>
+        this.runPolicyLayout(policy, constraints, options, perform, projected),
+      );
+    return this.runPolicyLayout(rules, constraints, options, perform, projected);
+  }
+  private static boundaryFact(node: RenderObject, constraints: Constraints, fact: number): boolean {
+    switch (fact) {
+      case 0:
+        return node.parentUsesSize;
+      case 1:
+        return node.sizedByParent;
+      case 2:
+        return constraints.isTight;
+      default:
+        return !!node.parent;
+    }
+  }
+  private static invalidationFact(node: RenderObject, wasDirty: boolean, fact: number): boolean {
+    switch (fact) {
+      case 0:
+        return !!node.parent;
+      case 1:
+        return node.boundary === true;
+      case 2:
+        return wasDirty;
+      case 3:
+        return node.doingLayout;
+      default:
+        return !!node.parent?.needsLayout;
+    }
+  }
+  private awaitingConstraints = false;
+  private runPolicyLayout(
+    policy: LayoutPolicy,
+    constraints: Constraints,
+    options: LayoutOptions,
+    perform: (() => LayoutResult<void>) | undefined,
+    projected: boolean,
+    comparison?: boolean,
+  ): LayoutResult<void> {
     assertOutsideRenderPaint();
     if (
       !(
         !this.dead &&
         !this.doingLayout &&
+        !this.awaitingConstraints &&
         !this.changingChildren &&
         !this.changingAttachment &&
         !this.treeTransition
@@ -1682,38 +1892,85 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
         'reentrant-layout',
         'Layout on disposed, active or transitioning render object',
       );
-    if (layoutQueries.length)
+    if (execution.queries.length)
       invariant(
         false,
         'wet-layout-during-measurement',
         'Dry/intrinsic measurement cannot invoke wet layout',
       );
-    constraints.debugAssertIsValid({ isAppliedConstraint: true });
+    if (!projected && comparison === undefined) {
+      const verdict = constraints._compareLayout(this.lastConstraints, this.requiredLayoutSession);
+      if (verdict instanceof Promise) {
+        this.awaitingConstraints = true;
+        return afterLayout(
+          verdict.finally(() => {
+            this.awaitingConstraints = false;
+          }),
+          (same) => this.runPolicyLayout(policy, constraints, options, perform, projected, same),
+        );
+      }
+      comparison = verdict;
+      if (comparison === undefined) constraints.debugAssertIsValid({ isAppliedConstraint: true });
+    }
     this.parentUsesSize = options.parentUsesSize ?? false;
-    this.boundary =
-      !this.parentUsesSize || this.sizedByParent || constraints.isTight || !this.parent;
-    const same = this.lastConstraints !== undefined && constraints.equals(this.lastConstraints);
-    if (!this.needsLayout && same) return;
+    this.layoutPolicy = policy;
+    this.boundary = decideLayout(policy.boundary, this, constraints, RenderObject.boundaryFact);
+    if (
+      !projected &&
+      this.lastConstraints !== undefined &&
+      (comparison ?? constraints.equals(this.lastConstraints)) &&
+      !this.needsLayout
+    )
+      return;
+    execution.draft?.visited.add(this);
     this.clearCachedLayoutData();
     this.clearLayoutDependencies();
     this.lastConstraints = constraints;
-    const previous = activeLayout,
+    this.publishedConstraints.value = constraints;
+    const previous = execution.active,
       revision = this.layoutRevision;
-    activeLayout = this;
+    execution.active = this;
     this.doingLayout = true;
+    let pending = false;
     try {
-      if (perform) perform();
-      else this.performLayoutInScope(constraints);
-      this.layoutDirty = this.layoutRevision !== revision;
-      if (this.needsLayout) this.owner?.requestLayout(this);
-      this.markNeedsPaintAfterLayout();
+      const result = perform ? perform() : this.performLayoutInScope(constraints);
+      if (result instanceof Promise) {
+        pending = true;
+        const scope = captureLayout();
+        return result
+          .then(() => inLayout(scope, () => this.finishLayoutRevision(revision), undefined))
+          .catch((error) => {
+            this.layoutDirty = true;
+            throw error;
+          })
+          .finally(() => {
+            this.doingLayout = false;
+          });
+      }
+      this.finishLayoutRevision(revision);
     } catch (error) {
       this.layoutDirty = true;
       throw error;
     } finally {
-      activeLayout = previous;
-      this.doingLayout = false;
+      execution.active = previous;
+      if (!pending) this.doingLayout = false;
     }
+  }
+  private finishLayoutRevision(revision: number): void {
+    this.layoutDirty = this.layoutRevision !== revision;
+    if (this.needsLayout) this.owner?.requestLayout(this);
+    this.markNeedsPaintAfterLayout();
+  }
+  protected previousEngineBounds(b: BoxGeometry['bounds']): BoxConstraints | undefined {
+    const c = this.lastConstraints;
+    if (!(c instanceof BoxConstraints) || c.constructor !== BoxConstraints) return;
+    if (
+      Object.is(c.minWidth, b.min_width) &&
+      Object.is(c.maxWidth, b.max_width) &&
+      Object.is(c.minHeight, b.min_height) &&
+      Object.is(c.maxHeight, b.max_height)
+    )
+      return c;
   }
   /** A clean child can keep its last layout and size dependency under equal constraints. */
   protected canReuseLayout(constraints: BoxConstraints, parentUsesSize = false): boolean {
@@ -1728,9 +1985,9 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     );
   }
   /** Pipeline-only re-layout preserves the parent's size dependency. */
-  layoutWithoutResize(): void {
+  layoutWithoutResize(): LayoutResult<void> {
     if (this.lastConstraints)
-      this.layout(this.lastConstraints, { parentUsesSize: this.parentUsesSize });
+      return this.layout(this.lastConstraints, { parentUsesSize: this.parentUsesSize });
   }
   markParentNeedsLayout(): void {
     if (!this.parent) invariant(false, 'missing-render-parent', 'Parent layout requires a parent');
@@ -1851,7 +2108,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
         !this.treeTransition &&
         (!this.doingLayout || this.doingLayoutCallback) &&
         this.layoutMutationAllowed() &&
-        !layoutQueries.length
+        !execution.queries.length
       )
     )
       invariant(
@@ -2041,7 +2298,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
         !this.dead &&
         !owner.debugDisposed &&
         !this.changingAttachment &&
-        !layoutQueries.length &&
+        !execution.queries.length &&
         (!this.owner || this.owner === owner) &&
         (!this.parent || this.parent.owner === owner)
       )
@@ -2060,6 +2317,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
       owner._scheduleCompositingBits(this);
       this.layoutDirty = true;
       this.boundary = undefined;
+      preparedInputGeometries.delete(this);
       committedInputGeometries.delete(this);
       this.refreshInputGeometryWork();
       this.clearCachedLayoutData();
@@ -2085,7 +2343,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     if (
       !(
         !this.changingAttachment &&
-        !layoutQueries.length &&
+        !execution.queries.length &&
         (!this.parent?.owner || this.recoveringDetach)
       )
     )
@@ -2100,6 +2358,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     let errors: unknown[] | undefined;
     if (owner) owner[treeTransitionDepth]++;
     try {
+      if (this instanceof RenderBox) forgetTaffyBox(this);
       this.pipelineOwner = undefined;
       owner?._forgetPaintRetirement(this);
       try {
@@ -2113,6 +2372,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
       this.paintBatch = this.paintContentsBatch = null;
       this.boundary = undefined;
       this.layoutDirty = true;
+      preparedInputGeometries.delete(this);
       committedInputGeometries.delete(this);
       owner?._forgetLayout(this);
       if (owner) {
@@ -2164,9 +2424,11 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
       }
       return errors;
     }
+    this.owner?._invalidatePendingGeometry();
     const wasDirty = this.layoutDirty;
     this.layoutDirty = true;
     this.layoutRevision++;
+    if (this instanceof RenderBox) markTaffyChange(this);
     this.paintVersion++;
     try {
       this.clearCachedLayoutData();
@@ -2186,20 +2448,20 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
         errors = dependent.invalidateLayout(visited, errors);
       }
     }
-    if (this.parent && this.boundary !== true) {
-      // The first invalidation already scheduled the size-dependent ancestor
-      // chain. Wheel bursts and multi-property Widget updates can invalidate a
-      // child repeatedly before layout; do not walk that chain for every input.
-      // Query dependents above are still refreshed even while dirty. Active
-      // layout and a clean parent must also observe a subsequent invalidation.
-      if (!wasDirty || this.doingLayout || !this.parent.needsLayout) {
-        if (!visited) {
-          visited = new Set();
-          visited.add(this);
-        }
-        errors = this.parent.invalidateLayout(visited, errors);
+    // Newly attached nodes have no measured boundary yet. Invalidate their
+    // ancestors until reaching an owner or a previously measured boundary.
+    const route = this.layoutPolicy
+      ? decideLayout(this.layoutPolicy.invalidate, this, wasDirty, RenderObject.invalidationFact)
+      : this.parent
+        ? 'Parent'
+        : 'Queue';
+    if (route === 'Parent' && this.parent) {
+      if (!visited) {
+        visited = new Set();
+        visited.add(this);
       }
-    } else if (this.owner && !this.owner.debugDisposed) {
+      errors = this.parent.invalidateLayout(visited, errors);
+    } else if (route === 'Queue' && this.owner && !this.owner.debugDisposed) {
       try {
         this.owner!.requestLayout(this);
       } catch (error) {
@@ -2210,7 +2472,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
   }
   markNeedsLayout(): void {
     assertOutsideRenderPaint();
-    if (!(!this.dead && !layoutQueries.length))
+    if (!(!this.dead && !execution.queries.length))
       invariant(
         false,
         'render-mutation-during-measurement',
@@ -2234,17 +2496,23 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
   /** Static semantic configurations may keep their cache when only layout
    * geometry changes. A changed semantic child list still rebuilds the tree. */
   protected markNeedsPaintAfterGeometryLayout(): void {
-    const children: RenderObject[] = [];
-    this.visitChildrenForSemantics((child) => children.push(child));
     const previous = this.geometryLayoutChildren;
-    this.geometryLayoutChildren = children;
-    if (
-      previous &&
-      previous.length === children.length &&
-      children.every((child, index) => child === previous[index])
-    )
+    let changed: RenderObject[] | undefined;
+    let index = 0;
+    this.visitChildrenForSemantics((child) => {
+      if (changed) changed.push(child);
+      else if (previous?.[index] !== child) {
+        changed = previous ? previous.slice(0, index) : [];
+        changed.push(child);
+      }
+      index++;
+    });
+    if (!changed && previous?.length === index) {
       this.markNeedsPaintAfterGeometryChange();
-    else this.markNeedsPaint();
+      return;
+    }
+    this.geometryLayoutChildren = changed ?? previous?.slice(0, index) ?? emptyRenderChildren;
+    this.markNeedsPaint();
   }
   /** A transform keeps child membership and configuration, but changes the
    * visible semantic geometry of its complete descendant subtree. */
@@ -2258,7 +2526,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     } else this.markNeedsPaint();
   }
   private invalidatePaint(updateSemantics: boolean): void {
-    if (!(!this.dead && !layoutQueries.length))
+    if (!(!this.dead && !execution.queries.length))
       invariant(
         false,
         'render-mutation-during-measurement',
@@ -2346,7 +2614,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
   }
   private invalidateSemantics(geometryOnly: boolean): void {
     if (this.owner?.accessibilityEnabled === false) return;
-    if (!(!this.dead && !layoutQueries.length))
+    if (!(!this.dead && !execution.queries.length))
       invariant(
         false,
         'render-mutation-during-measurement',
@@ -2690,6 +2958,23 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
       render.getTransformTo !== RenderObject.prototype.getTransformTo
         ? render.getTransformTo(null)
         : paintTransformToView(render);
+    const staged = new Set<RenderObject>();
+    const stage = (render: RenderObject, entry: CommittedInputGeometry | undefined) => {
+      staged.add(render);
+      preparedInputGeometries.set(render, { scope, entry });
+    };
+    const finishInput = (publish: boolean) => {
+      for (const render of staged) {
+        const candidate = preparedInputGeometries.get(render);
+        if (candidate?.scope !== scope) continue;
+        preparedInputGeometries.delete(render);
+        if (publish) {
+          if (candidate.entry) committedInputGeometries.set(render, candidate.entry);
+          else committedInputGeometries.delete(render);
+        }
+      }
+      staged.clear();
+    };
     let hasInputGeometry = false,
       parentDisplayed = true;
     // Keep provider-only locals out of the per-node recursive activation.
@@ -2709,9 +2994,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
         core && (render.inputGeometryProvider || displayedInCommit(render))
           ? captureInputGeometry(render, core, frame, previous, transformToView)
           : undefined;
-      if (captured)
-        committedInputGeometries.set(render, { scope, root, paintVersion, ...captured });
-      else committedInputGeometries.delete(render);
+      stage(render, captured ? { scope, root, paintVersion, ...captured } : undefined);
     };
     const visit = (render: RenderObject): void => {
       if (trace) geometryVisits++;
@@ -2727,7 +3010,6 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
         if (trace && visible && render.inputGeometryProvider) geometryProviders++;
         const core = visible ? render.coreEditingGeometry : null;
         if (core !== null || previous !== undefined) updateGeometry(render, core, previous);
-        else committedInputGeometries.delete(render);
         if (render.didCommitTextInputGeometry !== RenderObject.emptyInputGeometryCommit)
           notifications.push(render);
         render.visitChildren(visit);
@@ -2795,8 +3077,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
           // A reentrant newer commit owns its entries. An old calculation may
           // neither replace them nor silence discard notifications.
           if (!current) continue;
-          if (value) committedInputGeometries.set(render, { scope, root, paintVersion, ...value });
-          else committedInputGeometries.delete(render);
+          stage(render, value ? { scope, root, paintVersion, ...value } : undefined);
         }
         if (trace)
           trace.record(diagnostic!.token, 'input-geometry-apply', applyBegan!, pending.length);
@@ -2808,6 +3089,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     } catch (error) {
       const errors: unknown[] = [error];
       if (numericBatch) attempt(errors, () => numericBatch!.discard());
+      finishInput(false);
       throwFailures(errors, 'Input geometry preparation failed');
     }
     const notify = () => {
@@ -2826,6 +3108,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
           if (numericCandidate) accepted = numericCandidate.commit();
         } catch (error) {
           scope.aborted = true;
+          finishInput(false);
           const errors: unknown[] = [error];
           if (numericCandidate) attempt(errors, () => numericCandidate!.discard());
           attempt(errors, notify);
@@ -2833,16 +3116,19 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
         }
         if (!accepted) {
           scope.aborted = true;
+          finishInput(false);
           notify();
           return;
         }
         scope.committed = true;
+        finishInput(true);
         notify();
       },
       discard() {
         if (scope.aborted) return;
         scope.aborted = true;
         scope.committed = false;
+        finishInput(false);
         const errors: unknown[] = [];
         if (numericCandidate) attempt(errors, () => numericCandidate!.discard());
         attempt(errors, notify);
@@ -2850,22 +3136,34 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
       },
     };
   }
-  /** Dirty paint/layout and a different View/viewport cannot reuse recorded OS coordinates. */
+  protected get committedInputToken(): object | undefined {
+    const entry = committedInputGeometries.get(this);
+    return entry?.scope.committed && !entry.scope.aborted ? entry.scope.token : undefined;
+  }
+  /** A suspended layout can still serve an admitted query from its captured paragraph. */
   readTextInputGeometry(
     owner: ViewOwner,
     metrics: ViewMetrics,
     pendingFrameToken?: object,
   ): TextInputGeometry | null {
-    const committed = committedInputGeometries.get(this),
-      value = committed?.value;
+    const candidate = pendingFrameToken ? preparedInputGeometries.get(this) : undefined;
+    const committed =
+      candidate && candidate.scope.token === pendingFrameToken
+        ? candidate.entry
+        : committedInputGeometries.get(this);
+    const value = committed?.value;
+    const published =
+      this.owner?.readingPublishedLayout &&
+      committed?.scope.committed &&
+      this.owner.root === committed.root;
     if (
       !committed ||
       !value ||
       committed.scope.aborted ||
       (!committed.scope.committed && committed.scope.token !== pendingFrameToken) ||
       !this.attached ||
-      this.needsLayout ||
-      committed.root.paintVersion !== committed.paintVersion ||
+      (!published &&
+        (this.needsLayout || committed.root.paintVersion !== committed.paintVersion)) ||
       value.owner.id !== owner.id ||
       value.owner.generation !== owner.generation ||
       value.viewportGeneration !== metrics.viewportGeneration ||
@@ -2873,6 +3171,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
       value.scale !== metrics.scale
     )
       return null;
+    if (published) return value;
     for (let parent = this.parent; parent; parent = parent.parent)
       if (parent.needsLayout) return null;
     if (!this.inputGeometryDisplayed()) return null;
@@ -2932,7 +3231,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
         !this.changingChildren &&
         !this.changingAttachment &&
         !this.treeTransition &&
-        !layoutQueries.length
+        !execution.queries.length
       )
     )
       invariant(
@@ -3877,7 +4176,7 @@ export abstract class RenderBox<
     };
     // The ordinary size getter enforces live layout dependency rules. Do not
     // bypass them for descendants while a layout/measurement callback is active.
-    if (activeLayout || layoutQueries.length) return fallback('layout-query');
+    if (execution.active || execution.queries.length) return fallback('layout-query');
     if (!isOwnedPointerPosition(position)) return fallback('foreign-position');
     const px = Object.getOwnPropertyDescriptor(position, 'x'),
       py = Object.getOwnPropertyDescriptor(position, 'y');
@@ -4113,7 +4412,7 @@ export abstract class RenderBox<
   }
   set layoutOffset(value: Offset) {
     assertOutsideRenderPaint();
-    if (layoutQueries.length)
+    if (execution.queries.length)
       invariant(
         false,
         'render-mutation-during-measurement',
@@ -4143,32 +4442,76 @@ export abstract class RenderBox<
   set offset(value: any) {
     this.layoutOffset = value;
   }
+  /** @internal Install a built-in child result inside the current layout transaction. */
+  _acceptTaffyGeometry(
+    geometry: BoxGeometry,
+    beforeSize?: (box: RenderBox<RenderObject>, size: Size) => void,
+  ): void {
+    const b = geometry.bounds;
+    const previous = this.previousEngineBounds(b);
+    const known = previous && this._sizeForPaintProjection();
+    if (
+      !known ||
+      !Object.is(known.width, geometry.size.width) ||
+      !Object.is(known.height, geometry.size.height) ||
+      !super.canReuseLayout(previous!, true)
+    ) {
+      const done = this.runLayout(
+        previous ?? boxConstraintsFromTaffy(b, true),
+        { parentUsesSize: true },
+        () => {
+          beforeSize?.(this, geometry.size);
+          this.size = geometry.size;
+        },
+        true,
+      );
+      invariant(
+        !done,
+        'async-geometry-publication',
+        'Installing computed geometry must finish synchronously',
+      );
+    }
+    this.layoutOffset = geometry.offset;
+  }
+  private static publishSize(size: Size, box: RenderBox<RenderObject>) {
+    box.measuredSize = size;
+  }
   private measuredSize: Size | undefined;
+  /** @internal Optional input to paint-position projection. Callers must verify the live extent before using the result. */
+  _sizeForPaintProjection(): Size | undefined {
+    return execution.draft?.read(this, 'size', this.measuredSize) ?? this.measuredSize;
+  }
   get hasSize(): boolean {
-    return this.measuredSize !== undefined;
+    return this._sizeForPaintProjection() !== undefined;
   }
   get size(): Size {
-    if (!(!layoutQueries.length || layoutQueries.at(-1)!.kind === 'baseline'))
+    if (!(!execution.queries.length || execution.queries.at(-1)!.kind === 'baseline'))
       invariant(
         false,
         'wet-size-during-measurement',
         'Dry/intrinsic measurement cannot read wet size',
       );
-    if (!(activeLayout !== this.parent || !activeLayout || this.debugCanParentUseSize))
+    if (!(execution.active !== this.parent || !execution.active || this.debugCanParentUseSize))
       invariant(
         false,
         'undeclared-size-dependency',
         'A parent reading child size must pass parentUsesSize true',
       );
-    if (!this.measuredSize)
+    const size = execution.draft?.read(this, 'size', this.measuredSize) ?? this.measuredSize;
+    if (!size)
       invariant(false, 'missing-render-size', `${this.constructor.name} has not been laid out`);
-    return this.measuredSize;
+    return size;
   }
   protected set size(value: Size) {
     assertOutsideRenderPaint();
-    if (layoutQueries.length)
+    if (execution.queries.length)
       invariant(false, 'render-mutation-during-measurement', 'Measurement cannot change wet size');
-    this.measuredSize = validSize(value);
+    const old = execution.draft?.read(this, 'size', this.measuredSize) ?? this.measuredSize;
+    const { width, height } = value;
+    if (old && Object.is(old.width, width) && Object.is(old.height, height)) return;
+    const next = validSize({ width, height });
+    if (execution.draft) execution.draft.write(this, 'size', next, RenderBox.publishSize);
+    else this.measuredSize = next;
   }
   override get paintBounds(): Rect {
     return { x: 0, y: 0, ...this.size };
@@ -4185,7 +4528,7 @@ export abstract class RenderBox<
   }
   set semantics(value: Omit<SemanticsNode, 'bounds'> | undefined) {
     if (this.semanticProperties === value) return;
-    if (layoutQueries.length)
+    if (execution.queries.length)
       invariant(
         false,
         'render-mutation-during-measurement',
@@ -4251,12 +4594,16 @@ export abstract class RenderBox<
       return;
     super.visitChildrenForSemantics(visitor);
   }
-  override layout(constraints: BoxConstraints, options: LayoutOptions = {}): void {
+  override layout(constraints: BoxConstraints, options: LayoutOptions = {}): LayoutResult<void> {
     if (!(constraints instanceof BoxConstraints))
       invariant(false, 'invalid-box-constraints', 'RenderBox requires BoxConstraints');
-    this.runLayout(constraints, options);
+    return this.runLayout(constraints, options);
   }
   private static readonly standardLayout = RenderBox.prototype.layout;
+  /** @internal A known constraint may be supplied to the ordinary layout method before IPC. */
+  get _usesDefaultBoxLayout(): boolean {
+    return this.layout === RenderBox.standardLayout;
+  }
   /** @internal Used by a sliver that verified the current slot and placement. */
   _canReuseSliverLayout(constraints: BoxConstraints, parentUsesSize = false): boolean {
     return (
@@ -4265,9 +4612,22 @@ export abstract class RenderBox<
       this.canReuseLayout(constraints, parentUsesSize)
     );
   }
-  protected override performLayoutInScope(constraints: BoxConstraints): void {
-    if (this.sizedByParent) this.performResize();
-    this.size = this.performLayout(constraints);
+  protected override performLayoutInScope(constraints: BoxConstraints): LayoutResult<void> {
+    if (this.sizedByParent) {
+      const resize = this.performResize();
+      if (resize instanceof Promise)
+        return afterLayout(resize, () => this.layoutBoxUnderConstraints(constraints));
+    }
+    return this.layoutBoxUnderConstraints(constraints);
+  }
+  private layoutBoxUnderConstraints(constraints: BoxConstraints): LayoutResult<void> {
+    const measured = this.performLayout(constraints);
+    if (measured instanceof Promise)
+      return afterLayout(measured, (size) => this.finishMeasuredBox(constraints, size));
+    this.finishMeasuredBox(constraints, measured);
+  }
+  private finishMeasuredBox(constraints: BoxConstraints, size: Size): void {
+    this.size = size;
     if (!constraints.isSatisfiedBy(this.size))
       invariant(
         false,
@@ -4275,7 +4635,7 @@ export abstract class RenderBox<
         `${this.constructor.name} returned size outside constraints`,
       );
   }
-  protected override performLayout(_constraints: BoxConstraints): Size {
+  protected override performLayout(_constraints: BoxConstraints): LayoutResult<Size> {
     if (!this.sizedByParent)
       invariant(
         false,
@@ -4284,10 +4644,14 @@ export abstract class RenderBox<
       );
     return this.size;
   }
-  protected override performResize(): void {
-    this.size = this.getDryLayout(this.constraints);
+  protected override performResize(): LayoutResult<void> {
+    return afterLayout(this.getDryLayout(this.constraints), (size) => {
+      this.size = size;
+    });
   }
+  private measurementRevision = 0;
   protected override clearCachedLayoutData(): void {
+    this.measurementRevision++;
     this.layoutCache?.clear();
     this.cachedConstraints.length = 0;
     this.nextConstraintKey = 0;
@@ -4297,10 +4661,10 @@ export abstract class RenderBox<
     key: string,
     input: number | BoxConstraints | TextBaseline,
     baseline?: TextBaseline,
-  ): Size | number | null {
+  ): LayoutResult<Size | number | null> {
     if (this.dead) invariant(false, 'disposed-render-object', 'Measurement after dispose');
     this.registerLayoutQuery();
-    for (const query of layoutQueries)
+    for (const query of execution.queries)
       if (query.render === this && query.kind === kind)
         invariant(
           false,
@@ -4309,89 +4673,92 @@ export abstract class RenderBox<
         );
     const shouldCache = !FoundationBuildMode.debug || !RenderObject.debugCheckingIntrinsics;
     if (shouldCache && this.layoutCache?.has(key)) return this.layoutCache.get(key)!;
-    layoutQueries.push({ render: this, kind });
+    execution.queries.push({ render: this, kind });
     try {
       // Dispatch only after cache admission. Cache hits allocate no compute
       // closures and do not read an overridable compute hook. Keeping the kind
       // alongside the stack entry also avoids splitting every ancestor's key.
-      let result: Size | number | null;
-      switch (kind) {
-        case 'dry': {
-          const constraints = input as BoxConstraints;
-          result = validSize(this.computeDryLayout(constraints));
-          if (!constraints.isSatisfiedBy(result))
-            invariant(
-              false,
-              'constraint-violation',
-              'Dry layout returned a size outside constraints',
-            );
-          break;
-        }
-        case 'dryBaseline':
-          result = this.validateBaseline(
-            this.computeDryBaseline(input as BoxConstraints, baseline!),
-          );
-          break;
-        case 'baseline':
-          result = this.validateBaseline(
-            this.computeDistanceToActualBaseline(input as TextBaseline),
-          );
-          break;
-        default:
-          switch (kind) {
-            case 'minWidth':
-              result = this.computeMinIntrinsicWidth(input as number);
-              break;
-            case 'maxWidth':
-              result = this.computeMaxIntrinsicWidth(input as number);
-              break;
-            case 'minHeight':
-              result = this.computeMinIntrinsicHeight(input as number);
-              break;
-            case 'maxHeight':
-              result = this.computeMaxIntrinsicHeight(input as number);
-              break;
+      const revision = this.measurementRevision;
+      return layoutSteps(this, function* () {
+        let result: Size | number | null;
+        switch (kind) {
+          case 'dry': {
+            const constraints = input as BoxConstraints;
+            result = validSize(yield* readLayout(this.computeDryLayout(constraints)));
+            if (!constraints.isSatisfiedBy(result))
+              invariant(
+                false,
+                'constraint-violation',
+                'Dry layout returned a size outside constraints',
+              );
+            break;
           }
-          if (!(result >= 0 && !Number.isNaN(result)))
-            invariant(false, 'invalid-intrinsic-result', 'Intrinsic size must be nonnegative');
-      }
-      if (shouldCache) {
-        const cache = (this.layoutCache ??= new Map());
-        if (cache.size >= 64) cache.delete(cache.keys().next().value!);
-        cache.set(key, result);
-      }
-      return result;
+          case 'dryBaseline':
+            result = this.validateBaseline(
+              yield* readLayout(this.computeDryBaseline(input as BoxConstraints, baseline!)),
+            );
+            break;
+          case 'baseline':
+            result = this.validateBaseline(
+              yield* readLayout(this.computeDistanceToActualBaseline(input as TextBaseline)),
+            );
+            break;
+          default:
+            switch (kind) {
+              case 'minWidth':
+                result = yield* readLayout(this.computeMinIntrinsicWidth(input as number));
+                break;
+              case 'maxWidth':
+                result = yield* readLayout(this.computeMaxIntrinsicWidth(input as number));
+                break;
+              case 'minHeight':
+                result = yield* readLayout(this.computeMinIntrinsicHeight(input as number));
+                break;
+              case 'maxHeight':
+                result = yield* readLayout(this.computeMaxIntrinsicHeight(input as number));
+                break;
+            }
+            if (!(result >= 0 && !Number.isNaN(result)))
+              invariant(false, 'invalid-intrinsic-result', 'Intrinsic size must be nonnegative');
+        }
+        if (shouldCache && !this.dead && revision === this.measurementRevision) {
+          const cache = (this.layoutCache ??= new Map());
+          if (cache.size >= 64) cache.delete(cache.keys().next().value!);
+          cache.set(key, result);
+        }
+        return result;
+      });
     } finally {
-      layoutQueries.pop();
+      execution.queries.pop();
     }
   }
-  private intrinsic(kind: IntrinsicQueryKind, input: number): number {
+  private intrinsic(kind: IntrinsicQueryKind, input: number): LayoutResult<number> {
     if (!(input >= 0 && !Number.isNaN(input)))
       invariant(false, 'invalid-intrinsic-input', 'Intrinsic dimension must be nonnegative');
-    return this.query(kind, `${kind}:${input}`, input) as number;
+    return this.query(kind, `${kind}:${input}`, input) as LayoutResult<number>;
   }
-  getMinIntrinsicWidth(height: number): number {
+  getMinIntrinsicWidth(height: number): LayoutResult<number> {
     return this.intrinsic('minWidth', height);
   }
-  getMaxIntrinsicWidth(height: number): number {
+  getMaxIntrinsicWidth(height: number): LayoutResult<number> {
     return this.intrinsic('maxWidth', height);
   }
-  getMinIntrinsicHeight(width: number): number {
+  getMinIntrinsicHeight(width: number): LayoutResult<number> {
     return this.intrinsic('minHeight', width);
   }
-  getMaxIntrinsicHeight(width: number): number {
+  getMaxIntrinsicHeight(width: number): LayoutResult<number> {
     return this.intrinsic('maxHeight', width);
   }
-  protected computeMinIntrinsicWidth(_height: number): number {
+  protected computeMinIntrinsicWidth(_height: number): LayoutResult<number> {
     return 0;
   }
-  protected computeMaxIntrinsicWidth(_height: number): number {
+  protected computeMaxIntrinsicWidth(_height: number): LayoutResult<number> {
     return 0;
   }
-  protected computeMinIntrinsicHeight(_width: number): number {
+  protected computeMinIntrinsicHeight(_width: number): LayoutResult<number> {
     return 0;
   }
-  protected computeMaxIntrinsicHeight(_width: number): number {
+  protected computeMaxIntrinsicHeight(_width: number): LayoutResult<number> {
     return 0;
   }
   private constraintKey(constraints: BoxConstraints): string {
@@ -4407,11 +4774,15 @@ export abstract class RenderBox<
     this.cachedConstraints.push({ constraints, key });
     return key;
   }
-  getDryLayout(constraints: BoxConstraints): Size {
+  getDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
     constraints.debugAssertIsValid({ isAppliedConstraint: true });
-    return this.query('dry', 'dry:' + this.constraintKey(constraints), constraints) as Size;
+    return this.query(
+      'dry',
+      'dry:' + this.constraintKey(constraints),
+      constraints,
+    ) as LayoutResult<Size>;
   }
-  protected computeDryLayout(_constraints: BoxConstraints): Size {
+  protected computeDryLayout(_constraints: BoxConstraints): LayoutResult<Size> {
     throw new Error(`${this.constructor.name} does not support dry layout`);
   }
   private validateBaseline(value: number | null): number | null {
@@ -4419,7 +4790,7 @@ export abstract class RenderBox<
       invariant(false, 'invalid-baseline', 'Baseline must be finite or null');
     return value;
   }
-  getDryBaseline(constraints: BoxConstraints, baseline: TextBaseline): number | null {
+  getDryBaseline(constraints: BoxConstraints, baseline: TextBaseline): LayoutResult<number | null> {
     constraints.debugAssertIsValid({ isAppliedConstraint: true });
     if (!(baseline === 'alphabetic' || baseline === 'ideographic'))
       invariant(false, 'invalid-baseline', 'Unknown baseline');
@@ -4428,31 +4799,32 @@ export abstract class RenderBox<
       `dryBaseline:${baseline}:${this.constraintKey(constraints)}`,
       constraints,
       baseline,
-    ) as number | null;
+    ) as LayoutResult<number | null>;
   }
   protected computeDryBaseline(
     _constraints: BoxConstraints,
     _baseline: TextBaseline,
-  ): number | null {
+  ): LayoutResult<number | null> {
     return null;
   }
   getDistanceToBaseline(
     baseline: TextBaseline,
     options: { readonly onlyReal?: boolean } = {},
-  ): number | null {
+  ): LayoutResult<number | null> {
     if (!(this.hasSize && !this.needsLayout))
       invariant(false, 'stale-baseline', 'Actual baseline requires a current layout');
-    const result = this.getDistanceToActualBaseline(baseline);
-    return result === null && !options.onlyReal ? this.size.height : result;
+    return afterLayout(this.getDistanceToActualBaseline(baseline), (result) =>
+      result === null && !options.onlyReal ? this.size.height : result,
+    );
   }
-  getDistanceToActualBaseline(baseline: TextBaseline): number | null {
+  getDistanceToActualBaseline(baseline: TextBaseline): LayoutResult<number | null> {
     if (!(this.hasSize && !this.needsLayout))
       invariant(false, 'stale-baseline', 'Actual baseline requires a current layout');
     if (!(baseline === 'alphabetic' || baseline === 'ideographic'))
       invariant(false, 'invalid-baseline', 'Unknown baseline');
-    return this.query('baseline', 'baseline:' + baseline, baseline) as number | null;
+    return this.query('baseline', 'baseline:' + baseline, baseline) as LayoutResult<number | null>;
   }
-  protected computeDistanceToActualBaseline(_baseline: TextBaseline): number | null {
+  protected computeDistanceToActualBaseline(_baseline: TextBaseline): LayoutResult<number | null> {
     return null;
   }
   localToGlobal(point: Offset, options: { readonly ancestor?: RenderObject } = {}): Offset {
@@ -4466,6 +4838,7 @@ export abstract class RenderBox<
     return !!(this.onPointer || this.semantics);
   }
   hitTest(position: Offset, result: HitTestEntry[], toLocal: TransformMatrix = identity): boolean {
+    if (!this.hasSize && this.owner?.taffy?.target === 'native') return false;
     if (!this.hasSize)
       invariant(false, 'missing-hit-test-size', 'Hit testing requires a laid-out size');
     const size = this.size;

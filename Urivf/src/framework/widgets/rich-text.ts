@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import {
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '../rendering/layout-result.ts';
 import { StatelessWidget, RenderObjectWidget, MultiChildRenderObjectElement } from './framework.ts';
 import type { Widget, BuildContext } from './framework.ts';
 import type { TextOptions } from './basic.ts';
@@ -38,7 +44,7 @@ import { TextParentData, PlaceholderSpanIndexSemanticsTag } from '../rendering/p
 import { Semantics } from './semantics.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
 import type { RenderObject } from '../rendering/object.ts';
-import { BoxConstraints } from '../rendering/constraints.ts';
+import { BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
 import type { Size, TransformMatrix } from '../../ui/geometry.ts';
 import { multiply, fullTransform } from '../../ui/geometry.ts';
 import { LayerHandle, TransformLayer } from '../rendering/layer.ts';
@@ -363,63 +369,86 @@ class RenderScaledInlineWidget extends RenderProxyBox {
     this._scale = value;
     this.markNeedsLayout();
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return (this.child?.getMinIntrinsicWidth(height / this.scale) ?? 0) * this.scale;
+  private scaleExtent(value: number, divide = false): LayoutResult<number> {
+    return this.requiredLayoutSession.scaleExtent({ value, scale: this.scale, divide });
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return (this.child?.getMaxIntrinsicWidth(height / this.scale) ?? 0) * this.scale;
+  private inlineIntrinsic(
+    cross: number,
+    query: (child: RenderBox<RenderObject>, cross: number) => LayoutResult<number>,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      if (!this.child) return 0;
+      const inner = yield* readLayout(this.scaleExtent(cross, true));
+      const value = yield* readLayout(query(this.child, inner));
+      return this.scaleExtent(value);
+    });
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return (this.child?.getMinIntrinsicHeight(width / this.scale) ?? 0) * this.scale;
+  protected override computeMinIntrinsicWidth(height: number) {
+    return this.inlineIntrinsic(height, (c, h) => c.getMinIntrinsicWidth(h));
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return (this.child?.getMaxIntrinsicHeight(width / this.scale) ?? 0) * this.scale;
+  protected override computeMaxIntrinsicWidth(height: number) {
+    return this.inlineIntrinsic(height, (c, h) => c.getMaxIntrinsicWidth(h));
   }
-  protected override computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
-    const value = this.child?.getDistanceToActualBaseline(baseline);
-    return value == null ? null : value * this.scale;
+  protected override computeMinIntrinsicHeight(width: number) {
+    return this.inlineIntrinsic(width, (c, w) => c.getMinIntrinsicHeight(w));
+  }
+  protected override computeMaxIntrinsicHeight(width: number) {
+    return this.inlineIntrinsic(width, (c, w) => c.getMaxIntrinsicHeight(w));
+  }
+  protected override computeDistanceToActualBaseline(
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return afterLayout(this.child?.getDistanceToActualBaseline(baseline), (v) =>
+      v == null ? null : this.scaleExtent(v),
+    );
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const value = this.child?.getDryBaseline(
-      new BoxConstraints(0, constraints.maxWidth / this.scale),
-      baseline,
-    );
-    return value == null ? null : value * this.scale;
-  }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    if (FoundationBuildMode.debug)
-      invariant(
-        !constraints.hasBoundedHeight,
-        'bounded-inline-height',
-        'Inline widget height must be unbounded',
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      if (!this.child) return null;
+      const width = yield* readLayout(this.scaleExtent(constraints.maxWidth, true));
+      const v = yield* readLayout(
+        this.child.getDryBaseline(new BoxConstraints(0, width), baseline),
       );
-    const size = this.child?.getDryLayout(
-      new BoxConstraints(0, constraints.maxWidth / this.scale),
-    ) ?? { width: 0, height: 0 };
-    return constraints.constrain({
-      width: size.width * this.scale,
-      height: size.height * this.scale,
+      return v === null ? null : this.scaleExtent(v);
     });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    if (!this.child) return constraints.smallest;
-    if (FoundationBuildMode.debug)
-      invariant(
-        !constraints.hasBoundedHeight,
-        'bounded-inline-height',
-        'Inline widget height must be unbounded',
-      );
-    this.child.layout(new BoxConstraints(0, constraints.maxWidth / this.scale), {
-      parentUsesSize: true,
+  private inlineSize(constraints: BoxConstraints, dry: boolean): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      if (!child && !dry) return constraints.smallest;
+      if (FoundationBuildMode.debug)
+        invariant(
+          !constraints.hasBoundedHeight,
+          'bounded-inline-height',
+          'Inline widget height must be unbounded',
+        );
+      let size = { width: 0, height: 0 };
+      if (child) {
+        const width = yield* readLayout(this.scaleExtent(constraints.maxWidth, true));
+        const inner = new BoxConstraints(0, width);
+        if (dry) size = yield* readLayout(child.getDryLayout(inner));
+        else {
+          yield* readLayout(child.layout(inner, { parentUsesSize: true }));
+          child.layoutOffset = { x: 0, y: 0 };
+          size = child.size;
+        }
+      }
+      return this.requiredLayoutSession.widgetBox({
+        bounds: taffyBounds(constraints),
+        child: size,
+        scale: { width: this.scale, height: this.scale },
+        expand: false,
+      });
     });
-    this.child.layoutOffset = { x: 0, y: 0 };
-    return constraints.constrain({
-      width: this.child.size.width * this.scale,
-      height: this.child.size.height * this.scale,
-    });
+  }
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
+    return this.inlineSize(c, true);
+  }
+  protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
+    return this.inlineSize(c, false);
   }
   private get scaleTransform(): TransformMatrix {
     return [this.scale, 0, 0, this.scale, 0, 0];

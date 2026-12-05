@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Source owns layout/paint/child selection; this module binds actual Core ownership.
+import { layoutSteps, readLayout, type LayoutResult } from '../rendering/layout-result.ts';
 import {
   Element,
   RenderObjectElement,
@@ -173,7 +174,7 @@ export abstract class TwoDimensionalRenderHost extends RenderAbstractViewport<Re
   constructor() {
     super({ childType: RenderBox });
   }
-  abstract sourcePerformLayout(): void;
+  abstract sourcePerformLayout(): LayoutResult<void>;
   abstract sourcePaint(context: PaintingContext, offset: Offset): void;
   abstract sourceHitTestChildren(
     result: TwoDimensionalHitTestResult,
@@ -208,35 +209,37 @@ export abstract class TwoDimensionalRenderHost extends RenderAbstractViewport<Re
   get sourceRuntimeType(): Function {
     return this.constructor;
   }
-  protected override performLayout(_constraints: BoxConstraints): GeometrySize {
-    const owner = layoutOwners.get(this);
-    try {
-      if (owner) this.invokeLayoutCallback(() => owner.prepareSourceLayout());
-      this.sourcePerformLayout();
-      return this.size;
-    } catch (error) {
-      const errors: unknown[] = [error];
+  protected override performLayout(_constraints: BoxConstraints): LayoutResult<GeometrySize> {
+    return layoutSteps(this, function* () {
+      const owner = layoutOwners.get(this);
       try {
-        this.invokeLayoutCallback(() => {
-          try {
-            owner?.abortSourceLayout();
-          } catch (failure) {
-            errors.push(failure);
-          }
-          try {
-            RenderObject.prototype.setChildren.call(this, []);
-          } catch (failure) {
-            errors.push(failure);
-          }
-          this.clearSourceReferences();
-        });
-      } catch (failure) {
-        errors.push(failure);
+        if (owner) this.invokeLayoutCallback(() => owner.prepareSourceLayout());
+        yield* readLayout(this.sourcePerformLayout());
+        return this.size;
+      } catch (error) {
+        const errors: unknown[] = [error];
+        try {
+          this.invokeLayoutCallback(() => {
+            try {
+              owner?.abortSourceLayout();
+            } catch (failure) {
+              errors.push(failure);
+            }
+            try {
+              RenderObject.prototype.setChildren.call(this, []);
+            } catch (failure) {
+              errors.push(failure);
+            }
+            this.clearSourceReferences();
+          });
+        } catch (failure) {
+          errors.push(failure);
+        }
+        if (errors.length > 1)
+          throw new AggregateError(errors, 'Two-dimensional layout and owner recovery failed');
+        throw error;
       }
-      if (errors.length > 1)
-        throw new AggregateError(errors, 'Two-dimensional layout and owner recovery failed');
-      throw error;
-    }
+    });
   }
   /** A failed source pass is not commit-able. Retire the local window and retry
    * from the same offsets/delegate instead of reusing half-moved slot maps. */

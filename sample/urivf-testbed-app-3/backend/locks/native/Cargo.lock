@@ -3892,6 +3892,7 @@ dependencies = [
  "tauri-plugin",
  "tauri-plugin-fs",
  "urivf-platform-core",
+ "urivf-taffy",
  "webview2-com",
  "windows",
 ]
@@ -4413,6 +4414,10 @@ dependencies = [
  "urivf-platform-core",
  "urivf-platform-views",
 ]
+
+[[package]]
+name = "urivf-taffy"
+version = "0.1.0"
 
 [[package]]
 name = "url"

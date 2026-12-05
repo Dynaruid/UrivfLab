@@ -65,3 +65,13 @@ pub fn clipboard_policy(input: ClipboardInput) -> Result<ClipboardPolicy, Backen
 `index.html`에 스타일시트 `<link>`를 추가하고 위젯의 `TextStyle`에서 `@font-face`의 글꼴 이름을 사용합니다. DOM 프런트엔드는 시작할 때 해당 URL의 폰트를 CanvasKit에 등록합니다. CDN은 스타일시트와 폰트 파일에 CORS를 허용해야 합니다. 앱에서 `defaultFont`를 생략하면 로드에 성공한 첫 번째 스타일시트 폰트가 기본이 됩니다. 스타일시트 폰트를 불러오지 못하면 첫 번째 번들 폰트를 사용합니다.
 
 Tauri에서는 `urivf.targets.native.webFontOrigins`에 스타일시트와 폰트 파일을 제공하는 HTTPS 출처를 적습니다. 생성되는 스타일·폰트·연결 정책에 해당 출처가 추가됩니다. [Cupertino App 2 예시](../../sample/urivf-cupertino-app-2/README.ko.md)
+
+## 레이아웃 세션과 사용자 delegate
+
+SDK는 뷰를 빌드하기 전에 Taffy 세션을 연다. 웹에서는 WASM 호출이 동기로 끝날 수 있고 네이티브 뷰는 Tauri 호스트의 Rust 응답을 기다린다. 단독 Core에서는 `new PipelineOwner({ taffy: session })`으로 세션을 전달하거나 분리된 렌더 트리의 루트에 `root.setLayoutSession(session)`을 호출한다. 게시된 크기와 좌표는 `await owner.flushLayout(size)` 이후 읽는다. 뷰 사용을 마치면 세션을 닫는다. [파이프라인](../src/framework/rendering/object.ts) · [웹 세션 생성](../src/hosting/taffy-web.ts)
+
+다중 자식 delegate에는 `async performLayout(size)`를 구현할 수 있다. 다음 자식의 제약이나 위치가 앞 자식의 크기에 의존하면 `await this.layoutChild(id, constraints)`로 측정을 마친 뒤 `this.positionChild(id, offset)`을 호출한다. 필요한 각 자식은 한 번씩 측정한다. Rust 내장 연산을 추가한 뒤에는 저장소 루트에서 `npm run generate:backend-bindings`와 `npm run check:backend-bindings`를 실행한다. [Delegate 계약](../src/framework/rendering/custom-layout.ts) · [엔진과 바인딩 생성](../engine/README.md#taffy-layout)
+
+단일 자식 delegate의 `getSize`, `getConstraintsForChild`, `getPositionForChild`와 Flow의 크기·제약 콜백은 값 또는 Promise를 반환할 수 있다. `RenderBox` 하위 클래스에서 여러 비동기 자식의 크기·좌표를 읽고 쓸 때는 `layoutSteps`와 `readLayout`을 사용해 각 재개 시점에 같은 배치 문맥을 복원한다. 테이블 밖에서 내장 열 너비 정책을 직접 호출할 때는 `minIntrinsicWidth(cells, width, session)`, `maxIntrinsicWidth(cells, width, session)` 또는 `flex(cells, session)`로 뷰 세션을 전달한다. [배치 결과와 순차 실행](../src/framework/rendering/layout-result.ts) · [테이블 열 정책](../src/framework/rendering/table.ts)
+
+단독 섹션 인덱스에서 행을 찾을 때는 `await index.indexAtOffset(offset, session)`을 사용한다. 여러 오프셋은 `index.ranks(offsets, session)`으로 한 번에 조회할 수 있다. [섹션 인덱스](../src/framework/rendering/section-extent-index.ts)

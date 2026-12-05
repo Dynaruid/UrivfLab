@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Pinned Cupertino/Material slider policies on the existing View gesture/focus/ticker owners.
+import { layoutSteps, readLayout, type LayoutResult } from '../rendering/layout-result.ts';
 import { StatefulWidget, State, Element, SingleChildRenderObjectWidget } from './framework.ts';
 import type { Widget, WidgetOptions, BuildContext } from './framework.ts';
 import { TickerProviderStateMixin } from './ticker-provider.ts';
@@ -33,7 +34,7 @@ import type { DragUpdateDetails } from '../gestures/drag-details.ts';
 import { HitTestBehavior } from '../rendering/pointer-listener.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
 import type { RenderBox, RenderObject, HitTestEntry } from '../rendering/object.ts';
-import { BoxConstraints } from '../rendering/constraints.ts';
+import { BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
 import { Semantics } from './semantics.ts';
 import { Directionality, MediaQuery } from './app-data.ts';
 import { GlobalKey } from './global-key.ts';
@@ -823,23 +824,21 @@ class SliderSurfaceRender extends RenderProxyBox {
   protected override computeMaxIntrinsicHeight(width: number): number {
     return this.computeMinIntrinsicHeight(width);
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return constraints.constrain({
-      width:
-        this.geometry.expand && Number.isFinite(constraints.maxWidth)
-          ? constraints.maxWidth
-          : this.geometry.width,
-      height:
-        this.geometry.expand && Number.isFinite(constraints.maxHeight)
-          ? constraints.maxHeight
-          : this.geometry.height,
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return this.requiredLayoutSession.widgetBox({
+      bounds: taffyBounds(constraints),
+      child: { width: this.geometry.width, height: this.geometry.height },
+      scale: { width: 1, height: 1 },
+      expand: this.geometry.expand ?? false,
     });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const size = this.computeDryLayout(constraints);
-    this.child?.layout(BoxConstraints.tight(size), { parentUsesSize: true });
-    if (this.child) this.child.layoutOffset = { x: 0, y: 0 };
-    return size;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(this.computeDryLayout(constraints));
+      yield* readLayout(this.child?.layout(BoxConstraints.tight(size), { parentUsesSize: true }));
+      if (this.child) this.child.layoutOffset = { x: 0, y: 0 };
+      return size;
+    });
   }
   override hitTest(
     position: Offset,

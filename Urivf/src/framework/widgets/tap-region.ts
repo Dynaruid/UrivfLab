@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Source widgets/tap_region.dart with actual retained render hit paths and View arena.
+import { layoutSteps, readLayout, type LayoutResult } from '../rendering/layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { FoundationBuildMode } from '../../foundation/constants.ts';
 import { Key, KeyMap } from '../../foundation/key.ts';
@@ -338,13 +339,16 @@ export class RenderTapRegion extends RenderProxyBoxWithHitTestBehavior {
     this.isRegistered = false;
     this.registryValue!.unregisterTapRegion(this);
   }
-  override layout(constraints: BoxConstraints, options: LayoutOptions = {}): void {
-    super.layout(constraints, options);
-    this.unregister();
-    if (this.registryValue && this.enabledValue) {
-      this.registryValue.registerTapRegion(this);
-      this.isRegistered = true;
-    }
+  override layout(constraints: BoxConstraints, options: LayoutOptions = {}): LayoutResult<void> {
+    const parentLayout = super.layout.bind(this);
+    return layoutSteps(this, function* () {
+      yield* readLayout(parentLayout(constraints, options));
+      this.unregister();
+      if (this.registryValue && this.enabledValue) {
+        this.registryValue.registerTapRegion(this);
+        this.isRegistered = true;
+      }
+    });
   }
   override detach(): void {
     try {

@@ -2,6 +2,13 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/dropdown_menu.dart
 // Revision: 71e4717a61786faab4c7aa39825989305ed29e8a
+import {
+  mapLayout,
+  PublishedLayoutValue,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
@@ -32,7 +39,7 @@ export class DropdownMenuBody extends MultiChildRenderObjectWidget {
 }
 
 class RenderDropdownMenuBody extends RenderBox {
-  private lastItemWidth = 0;
+  private readonly lastItemWidth = new PublishedLayoutValue(0);
   constructor(
     private width: number | null,
     private measuringItems: boolean,
@@ -52,59 +59,91 @@ class RenderDropdownMenuBody extends RenderBox {
     return child instanceof RenderBox ? child : null;
   }
 
-  private measureItems(height: number): number {
-    let width = 0;
-    for (const child of this.children.slice(1)) {
-      width = Math.max(width, child.getMaxIntrinsicWidth(height));
-    }
-    return width;
-  }
-
-  private preferredWidth(height: number, itemWidth?: number): number {
-    if (this.width !== null) return this.width;
-    const item =
-      itemWidth ?? (this.measuringItems ? this.measureItems(height) : this.lastItemWidth);
-    const field = this.field;
-    const widths = field ? findInputDecoration(field)?.dropdownWidths(height) : undefined;
-    return Math.max(
-      minimumDropdownWidth,
-      Math.max(item, widths?.label ?? 0) + (widths?.accessories ?? 0),
-    );
-  }
-
-  private fieldConstraints(constraints: BoxConstraints, itemWidth?: number): BoxConstraints {
-    return constraints.tighten(
-      constraints.constrainWidth(this.preferredWidth(constraints.maxHeight, itemWidth)),
-    );
-  }
-
-  protected override performLayout(constraints: BoxConstraints): Size {
-    if (this.measuringItems) {
-      this.lastItemWidth = this.measureItems(constraints.maxHeight);
-    }
-    const inner = this.fieldConstraints(constraints, this.lastItemWidth);
-    const field = this.field;
-    field?.layout(inner, { parentUsesSize: true });
-    this.children.slice(1).forEach((probe) => {
-      if (probe instanceof RenderBox) probe.layout(inner.loosen(), { parentUsesSize: true });
+  private measureItems(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const widths = yield* readLayout(
+        mapLayout(this.children.slice(1), (child) => child.getMaxIntrinsicWidth(height)),
+      );
+      return yield* readLayout(this.requiredLayoutSession.stackIntrinsic(widths));
     });
-    return field?.size ?? inner.smallest;
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    const inner = this.fieldConstraints(constraints);
-    return this.field?.getDryLayout(inner) ?? inner.smallest;
+
+  private preferredWidth(height: number, itemWidth?: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      if (this.width !== null) return this.width;
+      const item =
+        itemWidth ??
+        (this.measuringItems
+          ? yield* readLayout(this.measureItems(height))
+          : this.lastItemWidth.value);
+      const field = this.field;
+      const widths = field
+        ? yield* readLayout(findInputDecoration(field)?.dropdownWidths(height))
+        : undefined;
+      return yield* readLayout(
+        this.requiredLayoutSession.dropdownField({
+          minimum: minimumDropdownWidth,
+          item,
+          label: widths?.label ?? 0,
+          accessories: widths?.accessories ?? 0,
+        }),
+      );
+    });
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
+
+  private fieldConstraints(
+    constraints: BoxConstraints,
+    itemWidth?: number,
+  ): LayoutResult<BoxConstraints> {
+    return layoutSteps(this, function* () {
+      return constraints.tighten(
+        constraints.constrainWidth(
+          yield* readLayout(this.preferredWidth(constraints.maxHeight, itemWidth)),
+        ),
+      );
+    });
+  }
+
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      if (this.measuringItems) {
+        this.lastItemWidth.value = yield* readLayout(this.measureItems(constraints.maxHeight));
+      }
+      const inner = yield* readLayout(this.fieldConstraints(constraints, this.lastItemWidth.value));
+      const field = this.field;
+      yield* readLayout(field?.layout(inner, { parentUsesSize: true }));
+      yield* readLayout(
+        mapLayout(this.children.slice(1), (probe) => {
+          return layoutSteps(this, function* () {
+            if (probe instanceof RenderBox)
+              yield* readLayout(probe.layout(inner.loosen(), { parentUsesSize: true }));
+          });
+        }),
+      );
+      return field?.size ?? inner.smallest;
+    });
+  }
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const inner = yield* readLayout(this.fieldConstraints(constraints));
+      return (yield* readLayout(this.field?.getDryLayout(inner))) ?? inner.smallest;
+    });
+  }
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
     return this.preferredWidth(height);
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
     return this.preferredWidth(height);
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return this.field?.getMinIntrinsicHeight(width) ?? 0;
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return (yield* readLayout(this.field?.getMinIntrinsicHeight(width))) ?? 0;
+    });
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return this.field?.getMaxIntrinsicHeight(width) ?? 0;
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return (yield* readLayout(this.field?.getMaxIntrinsicHeight(width))) ?? 0;
+    });
   }
   override paintsChild(child: RenderObject): boolean {
     return this.field === child;

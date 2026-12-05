@@ -2,6 +2,14 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter widgets/raw_tooltip.dart at 71e4717a61786faab4c7aa39825989305ed29e8a.
 // Existing bounded OverlayEntry transports the overlay; the State owns its lifetime.
+import type { TaffySession } from '../../hosting/taffy.ts';
+import {
+  afterLayout,
+  PublishedLayoutValue,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '../rendering/layout-result.ts';
 import { StatefulWidget, Element, SingleChildRenderObjectWidget } from './framework.ts';
 import type { BuildContext, Widget, WidgetOptions, BuildOwner } from './framework.ts';
 import { SingleTickerProviderStateMixin } from './ticker-provider.ts';
@@ -40,7 +48,7 @@ import { scrollChromeTimer } from './scroll-chrome-timers.ts';
 import type { Disposable } from '../../foundation/disposable.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
 import { RenderBox } from '../rendering/object.ts';
-import type { RenderObject, HitTestEntry } from '../rendering/object.ts';
+import type { RenderObject, HitTestEntry, PipelineOwner } from '../rendering/object.ts';
 import { BoxConstraints } from '../rendering/constraints.ts';
 import { Offset } from '../../ui/offset.ts';
 import { Size } from '../../ui/size.ts';
@@ -55,7 +63,6 @@ import {
   transform,
 } from '../../ui/geometry.ts';
 import { Matrix4 } from '../../math/matrix4.ts';
-import { positionDependentBox } from '../painting/geometry.ts';
 import { protect } from '../../ui/value-math.ts';
 import { valueEquals, hashValues } from '../painting/value-equality.ts';
 import { invariant } from '../../foundation/errors.ts';
@@ -67,9 +74,10 @@ export type TooltipComponentBuilder = (
   context: BuildContext,
   animation: Animation<number>,
 ) => Widget;
-export type TooltipPositionDelegate = (context: TooltipPositionContext) => Offset;
+export type TooltipPositionDelegate = (context: TooltipPositionContext) => LayoutResult<Offset>;
 export type TooltipTriggeredCallback = () => void;
 export class TooltipPositionContext {
+  readonly #session: TaffySession | undefined;
   readonly target: Offset;
   readonly targetSize: Size;
   readonly tooltipSize: Size;
@@ -77,21 +85,25 @@ export class TooltipPositionContext {
   /** @dartType double */ readonly verticalOffset: number;
   readonly preferBelow: boolean;
   /** @dartParam verticalOffset double */
-  constructor({
-    target,
-    targetSize,
-    tooltipSize,
-    verticalOffset,
-    preferBelow = true,
-    overlaySize = Size.infinite,
-  }: {
-    readonly target: Offset;
-    readonly targetSize: Size;
-    readonly tooltipSize: Size;
-    readonly verticalOffset: number;
-    readonly preferBelow?: boolean;
-    readonly overlaySize?: Size;
-  }) {
+  constructor(
+    {
+      target,
+      targetSize,
+      tooltipSize,
+      verticalOffset,
+      preferBelow = true,
+      overlaySize = Size.infinite,
+    }: {
+      readonly target: Offset;
+      readonly targetSize: Size;
+      readonly tooltipSize: Size;
+      readonly verticalOffset: number;
+      readonly preferBelow?: boolean;
+      readonly overlaySize?: Size;
+    },
+    session?: TaffySession,
+  ) {
+    this.#session = session;
     this.target = target;
     this.targetSize = targetSize;
     this.tooltipSize = tooltipSize;
@@ -106,6 +118,27 @@ export class TooltipPositionContext {
       'preferBelow',
       'overlaySize',
     ]);
+  }
+  withPlacement(verticalOffset: number, preferBelow: boolean): TooltipPositionContext {
+    return new TooltipPositionContext({ ...this, verticalOffset, preferBelow }, this.#session);
+  }
+  defaultPosition(): LayoutResult<Offset> {
+    invariant(
+      this.#session,
+      'missing-taffy-session',
+      'Default tooltip placement requires a layout session',
+    );
+    return afterLayout(
+      this.#session.tooltipPosition({
+        size: this.overlaySize,
+        child: this.tooltipSize,
+        target: this.target,
+        vertical_offset: this.verticalOffset,
+        prefer_below: this.preferBelow,
+        margin: 10,
+      }),
+      (p) => new Offset(p.x, p.y),
+    );
   }
   equals(other: unknown): boolean {
     return (
@@ -359,8 +392,26 @@ class TooltipPositionWidget extends SingleChildRenderObjectWidget {
   }
 }
 class RenderTooltipPosition extends RenderProxyBox {
-  private cachedKey: readonly unknown[] | null = null;
-  private cachedOffset = Offset.zero;
+  private readonly placement = new PublishedLayoutValue<{
+    key: readonly unknown[];
+    offset: Offset;
+  } | null>(null);
+  private removeObserver: (() => void) | undefined;
+  override attach(owner: PipelineOwner): void {
+    super.attach(owner);
+    this.removeObserver ??= owner._observeLayoutGeometry(() => this.preparePosition());
+  }
+  override detach(): void {
+    try {
+      super.detach();
+    } finally {
+      if (!this.attached) {
+        this.removeObserver?.();
+        this.removeObserver = undefined;
+        this.placement.value = null;
+      }
+    }
+  }
   constructor(
     public target: () => RenderBox | null,
     public positionDelegate: TooltipPositionDelegate | null,
@@ -370,24 +421,29 @@ class RenderTooltipPosition extends RenderProxyBox {
   protected override computeDryLayout(c: BoxConstraints): SizeLike {
     return c.biggest;
   }
-  protected override performLayout(c: BoxConstraints): SizeLike {
-    invariant(
-      c.hasBoundedWidth && c.hasBoundedHeight,
-      'unbounded-tooltip',
-      'Tooltip overlay requires its actual bounded View',
-    );
-    this.child?.layout(c.loosen(), { parentUsesSize: true });
-    this.cachedKey = null;
-    return c.biggest;
+  protected override performLayout(c: BoxConstraints): LayoutResult<SizeLike> {
+    return layoutSteps(this, function* () {
+      invariant(
+        c.hasBoundedWidth && c.hasBoundedHeight,
+        'unbounded-tooltip',
+        'Tooltip overlay requires its actual bounded View',
+      );
+      yield* readLayout(this.child?.layout(c.loosen(), { parentUsesSize: true }));
+      this.placement.value = null;
+      return c.biggest;
+    });
   }
-  private position(): Offset | null {
+  private preparePosition(): LayoutResult<void> {
+    const hide = () => {
+      this.placement.value = null;
+    };
     const target = this.target(),
       child = this.child;
-    if (!target?.attached || !target.hasSize || !child?.hasSize || !this.hasSize) return null;
+    if (!target?.attached || !target.hasSize || !child?.hasSize || !this.hasSize) return hide();
     for (let node: RenderObject = target; node.parent; node = node.parent)
-      if (!node.parent.paintsChild(node)) return null;
+      if (!node.parent.paintsChild(node)) return hide();
     const matrix = target.getTransformTo(this);
-    if (Matrix4.fromList(fullTransform(matrix)).determinant() === 0) return null;
+    if (Matrix4.fromList(fullTransform(matrix)).determinant() === 0) return hide();
     const point = transform(matrix, { x: target.size.width / 2, y: target.size.height / 2 }),
       key = [
         point.x,
@@ -400,55 +456,56 @@ class RenderTooltipPosition extends RenderProxyBox {
         this.size.height,
         this.positionDelegate,
       ];
-    if (!this.cachedKey || key.some((v, i) => v !== this.cachedKey![i])) {
-      const context = new TooltipPositionContext({
-        target: new Offset(point.x, point.y),
-        targetSize: new Size(target.size.width, target.size.height),
-        tooltipSize: new Size(child.size.width, child.size.height),
-        overlaySize: new Size(this.size.width, this.size.height),
-        verticalOffset: 0,
-      });
-      const offset =
-        this.positionDelegate?.(context) ??
-        positionDependentBox({
-          size: this.size,
-          childSize: child.size,
-          target: context.target,
-          preferBelow: true,
-        });
-      invariant(
-        Number.isFinite(offset.x) && Number.isFinite(offset.y),
-        'invalid-tooltip-position',
-        'Tooltip position must be finite',
+    const previous = this.placement.value;
+    if (!previous || key.some((v, i) => v !== previous.key[i])) {
+      const context = new TooltipPositionContext(
+        {
+          target: new Offset(point.x, point.y),
+          targetSize: new Size(target.size.width, target.size.height),
+          tooltipSize: new Size(child.size.width, child.size.height),
+          overlaySize: new Size(this.size.width, this.size.height),
+          verticalOffset: 0,
+        },
+        this.requiredLayoutSession,
       );
-      this.cachedOffset = offset;
-      this.cachedKey = key;
+      return afterLayout(
+        this.positionDelegate?.(context) ?? context.defaultPosition(),
+        (offset) => {
+          invariant(
+            Number.isFinite(offset.x) && Number.isFinite(offset.y),
+            'invalid-tooltip-position',
+            'Tooltip position must be finite',
+          );
+          this.placement.value = { key, offset };
+        },
+      );
     }
-    return this.cachedOffset;
   }
   protected override childTransform(child: RenderObject): TransformMatrix {
-    const p = this.position();
+    const p = this.placement.value?.offset ?? null;
     return multiply(translate(p?.x ?? 0, p?.y ?? 0), child.localTransform);
   }
   override paint(context: Parameters<RenderProxyBox['paint']>[0]): void {
-    if (this.position()) super.paint(context);
+    if (this.placement.value?.offset ?? null) super.paint(context);
   }
   override hitTest(
     position: Offset,
     result: HitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
-    return this.position() !== null && super.hitTest(position, result, toLocal);
+    return (
+      (this.placement.value?.offset ?? null) !== null && super.hitTest(position, result, toLocal)
+    );
   }
   override visitChildrenForSemantics(visitor: (child: RenderObject) => void): void {
-    if (this.position()) super.visitChildrenForSemantics(visitor);
+    if (this.placement.value?.offset ?? null) super.visitChildrenForSemantics(visitor);
   }
   override collectSemantics(
     output: SemanticsNode[],
     matrix: TransformMatrix = identity,
     clip?: Rect,
   ): void {
-    if (this.position()) super.collectSemantics(output, matrix, clip);
+    if (this.placement.value?.offset ?? null) super.collectSemantics(output, matrix, clip);
   }
 }
 const triggerDevices = new Set([

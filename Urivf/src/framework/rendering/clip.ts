@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed Flutter rendering/proxy_box.dart at the exact upstream pin.
+import { registerTaffyBox } from './taffy-tree.ts';
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import type { Listenable } from '../../foundation/notifier.ts';
 import type { Clip } from '../../ui/clip.ts';
@@ -135,6 +137,23 @@ function shouldReclip<T>(next: CustomClipper<T>, previous: CustomClipper<T>): bo
 }
 
 abstract class RenderCustomClip<T, Captured extends T = T> extends RenderProxyBox {
+  static {
+    registerTaffyBox(
+      this.prototype,
+      () => ({}),
+      undefined,
+      undefined,
+      false,
+      (node, size) => node.invalidateClipSize(size),
+    );
+  }
+  private invalidateClipSize(size: Size): void {
+    const old = this.hasSize ? this.size : undefined;
+    if (!old || old.width !== size.width || old.height !== size.height) {
+      this.cached = undefined;
+      this.revision++;
+    }
+  }
   private current: CustomClipper<T> | null;
   private clipping: Clip;
   private cached: Captured | undefined;
@@ -312,14 +331,13 @@ abstract class RenderCustomClip<T, Captured extends T = T> extends RenderProxyBo
     }
     failures(errors, 'Clip teardown failed');
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const old = this.hasSize ? this.size : undefined,
-      size = super.performLayout(constraints);
-    if (!old || old.width !== size.width || old.height !== size.height) {
-      this.cached = undefined;
-      this.revision++;
-    }
-    return size;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(parentPerformLayout(constraints));
+      this.invalidateClipSize(size);
+      return size;
+    });
   }
   describeApproximatePaintClip(_child: RenderObject): Rect | null {
     return this.clipping === 'none'

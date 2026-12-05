@@ -31,7 +31,7 @@ import type { InlineSpan } from '@urivf/core/framework/painting/inline-span';
 import type { TextStyle } from '@urivf/core/framework/painting/text-style';
 import type { TextAlign } from '@urivf/core/ui/typography';
 import type { Offset } from '@urivf/core/ui/offset';
-import { positionDependentBox } from '@urivf/core/framework/painting/geometry';
+import type { LayoutResult } from '@urivf/core/framework/rendering/layout-result';
 import { protect } from '@urivf/core/internal/ui/value-math';
 import { invariant } from '@urivf/core/foundation/errors';
 import { DiagnosticsProperty, StringProperty } from '@urivf/core/foundation/diagnostics';
@@ -206,24 +206,11 @@ export class TooltipState extends State<Tooltip> {
     this.visible = TooltipVisibility.of(this.context);
     this.theme = TooltipTheme.of(this.context);
   }
-  private readonly position = (context: TooltipPositionContext): Offset => {
+  private readonly position = (context: TooltipPositionContext): LayoutResult<Offset> => {
     const verticalOffset = this.widget.verticalOffset ?? this.theme.verticalOffset ?? 24,
       preferBelow = this.widget.preferBelow ?? this.theme.preferBelow ?? true,
-      resolved = new TooltipPositionContext({
-        ...context,
-        verticalOffset,
-        preferBelow,
-      });
-    return (
-      this.widget.positionDelegate?.(resolved) ??
-      positionDependentBox({
-        size: context.overlaySize,
-        childSize: context.tooltipSize,
-        target: context.target,
-        verticalOffset,
-        preferBelow,
-      })
-    );
+      resolved = context.withPlacement(verticalOffset, preferBelow);
+    return this.widget.positionDelegate?.(resolved) ?? resolved.defaultPosition();
   };
   build(context: BuildContext): Widget {
     const w = this.widget,

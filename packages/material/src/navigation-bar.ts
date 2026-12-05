@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/navigation_bar.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
+import {
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { invariant } from '@urivf/core/foundation/errors';
 import { LocalKey } from '@urivf/core/foundation/key';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
@@ -428,13 +433,22 @@ class NavigationTileLayout extends MultiChildLayoutDelegate {
     super({ relayout: visibility });
   }
 
-  override performLayout(size: Size): void {
-    const loose = BoxConstraints.loose(size);
-    const icon = this.layoutChild('icon', loose);
-    const label = this.layoutChild('label', loose);
-    const top = (size.height - icon.height - label.height * this.visibility.value) / 2;
-    this.positionChild('icon', { x: (size.width - icon.width) / 2, y: top });
-    this.positionChild('label', { x: (size.width - label.width) / 2, y: top + icon.height });
+  override performLayout(size: Size): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const loose = BoxConstraints.loose(size);
+      const icon = yield* readLayout(this.layoutChild('icon', loose));
+      const label = yield* readLayout(this.layoutChild('label', loose));
+      const offsets = yield* readLayout(
+        this.layoutEngine.navigationTile({
+          size,
+          icon,
+          label,
+          visibility: this.visibility.value,
+        }),
+      );
+      this.positionChild('icon', offsets.icon);
+      this.positionChild('label', offsets.label);
+    });
   }
 
   override shouldRelayout(old: NavigationTileLayout): boolean {

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Based on Flutter 71e4717a61786faab4c7aa39825989305ed29e8a, cupertino/refresh.dart.
+import {
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { invariant } from '@urivf/core/foundation/errors';
 import { FlutterErrorDetails } from '@urivf/core/foundation/assertions';
 import { AxisDirection } from '@urivf/core/framework/painting/basic-types';
@@ -8,6 +13,7 @@ import {
   GrowthDirection,
   RenderSliverSingleBoxAdapter,
   SliverGeometry,
+  sliverGeometry,
 } from '@urivf/core/framework/rendering/sliver';
 import type { SliverConstraints } from '@urivf/core/framework/rendering/sliver';
 import { Curves } from '@urivf/core/framework/animation/curves';
@@ -227,48 +233,52 @@ class RenderRefreshSliver extends RenderSliverSingleBoxAdapter {
     this.retainedExtent = value;
     this.markNeedsLayout();
   }
-  protected override performLayout(constraints: SliverConstraints): void {
-    invariant(
-      constraints.axisDirection === AxisDirection.down &&
-        constraints.growthDirection === GrowthDirection.forward,
-      'invalid-cupertino-refresh-direction',
-      'CupertinoSliverRefreshControl requires downward, forward sliver layout',
-    );
-    const extent = this.retainedExtent;
-    if (extent !== this.compensatedExtent) {
-      // Transfer space between overscroll and content without moving the following slivers.
-      this.geometry = new SliverGeometry({
-        scrollOffsetCorrection: extent - this.compensatedExtent,
-      });
-      this.compensatedExtent = extent;
-      return;
-    }
-    const overscroll = Math.max(0, -constraints.overlap);
-    const child = this.child;
-    child?.layout(constraints.asBoxConstraints({ maxExtent: extent + overscroll }), {
-      parentUsesSize: true,
-    });
-    if (extent + overscroll === 0) {
-      this.geometry = SliverGeometry.zero;
-      return;
-    }
-    const paintOrigin = -overscroll - constraints.scrollOffset;
-    const maxPaintExtent = Math.max(
-      0,
-      Math.max(child?.size.height ?? 0, extent) - constraints.scrollOffset,
-    );
-    const availablePaint = constraints.remainingPaintExtent - paintOrigin;
-    this.geometry = new SliverGeometry({
-      scrollExtent: extent,
-      paintOrigin,
-      paintExtent: Math.min(maxPaintExtent, availablePaint),
-      maxPaintExtent,
-      layoutExtent: Math.min(
-        Math.max(0, extent - constraints.scrollOffset),
-        constraints.remainingPaintExtent,
-      ),
-      hitTestExtent: 0,
-      hasVisualOverflow: constraints.scrollOffset > 0 || maxPaintExtent > availablePaint,
+  protected override performLayout(constraints: SliverConstraints): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      invariant(
+        constraints.axisDirection === AxisDirection.down &&
+          constraints.growthDirection === GrowthDirection.forward,
+        'invalid-cupertino-refresh-direction',
+        'CupertinoSliverRefreshControl requires downward, forward sliver layout',
+      );
+      const extent = this.retainedExtent;
+      const session = this.requiredLayoutSession;
+      const plan = yield* readLayout(
+        session.refreshStep({
+          retained: extent,
+          compensated: this.compensatedExtent,
+          overlap: constraints.overlap,
+        }),
+      );
+      if (plan.correction !== 0) {
+        // Transfer space between overscroll and content without moving the following slivers.
+        this.geometry = new SliverGeometry({
+          scrollOffsetCorrection: plan.correction,
+        });
+        this.compensatedExtent = extent;
+        return;
+      }
+      const child = this.child;
+      yield* readLayout(
+        child?.layout(constraints.asBoxConstraints({ maxExtent: plan.maximum }), {
+          parentUsesSize: true,
+        }),
+      );
+      if (plan.maximum === 0) {
+        this.geometry = SliverGeometry.zero;
+        return;
+      }
+      this.geometry = sliverGeometry(
+        yield* readLayout(
+          session.refreshLayout({
+            retained: extent,
+            overscroll: plan.overscroll,
+            child: child?.size.height ?? 0,
+            scroll: constraints.scrollOffset,
+            paint: constraints.remainingPaintExtent,
+          }),
+        ),
+      );
     });
   }
 }

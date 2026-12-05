@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from pinned proxy_box.dart leader/follower render objects.
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { RenderProxyBox } from './boxes.ts';
 import { LayerHandle, LayerLink, LeaderLayer, FollowerLayer } from './layer.ts';
@@ -67,11 +68,14 @@ export class RenderLeaderLayer extends RenderProxyBox {
   get alwaysNeedsCompositing(): boolean {
     return true;
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const size = super.performLayout(constraints);
-    this.previousLayoutSize = size;
-    this.connection.leaderSize = size;
-    return size;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      const size = yield* readLayout(parentPerformLayout(constraints));
+      this.previousLayoutSize = size;
+      this.connection.leaderSize = size;
+      return size;
+    });
   }
   override paint(context: PaintingContext): void {
     const layer = this.retained.layer ?? new LeaderLayer({ link: this.connection }),

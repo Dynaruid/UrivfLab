@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import { layoutSteps, readLayout, type LayoutResult } from '../rendering/layout-result.ts';
 import { SliverMultiBoxAdaptorWidget, SliverMultiBoxAdaptorElement } from './sliver.ts';
 import { SliverChildBuilderDelegate, SliverChildListDelegate } from './scroll-delegate.ts';
 import type {
@@ -179,16 +180,21 @@ class _RenderSliverPrototypeExtentList extends RenderSliverFixedExtentBoxAdaptor
       if (child === this._child && child.parent !== this) this._child = null;
     }
   }
-  protected override performLayout(constraints: SliverConstraints): void {
-    // Queued builds must admit/update the prototype before its first measure.
-    this.childManager.didStartLayout();
-    invariant(
-      this.child !== null,
-      'missing-prototype-child',
-      'Prototype must be built before list layout',
-    );
-    this.child.layout(constraints.asBoxConstraints(), { parentUsesSize: true });
-    super.performLayout(constraints);
+  protected override performLayout(constraints: SliverConstraints): LayoutResult<void> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      // Queued builds must admit/update the prototype before its first measure.
+      this.childManager.didStartLayout();
+      invariant(
+        this.child !== null,
+        'missing-prototype-child',
+        'Prototype must be built before list layout',
+      );
+      yield* readLayout(
+        this.child.layout(constraints.asBoxConstraints(), { parentUsesSize: true }),
+      );
+      yield* readLayout(parentPerformLayout(constraints));
+    });
   }
   override visitChildren(visitor: (child: RenderObject) => void): void {
     if (this._child) visitor(this._child);

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/scaffold.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
+import {
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { AppTheme, Directionality, MediaQuery } from '@urivf/core/framework/widgets/app-data';
 import { invariant } from '@urivf/core/foundation/errors';
 import type { Disposable } from '@urivf/core/foundation/disposable';
@@ -1214,127 +1219,165 @@ class ScaffoldLayout extends MultiChildLayoutDelegate {
     super({ relayout: fabMotion?.animation ?? null });
   }
 
-  override performLayout({ width, height }: Size): void {
-    const fullWidth = new BoxConstraints(width, width, 0, height);
-    let top = 0;
-    if (this.hasChild('appBar')) {
-      top = this.layoutChild('appBar', fullWidth).height;
-      this.positionChild('appBar', { x: 0, y: 0 });
-    }
-    let bottom = 0;
-    let barTop: number | null = null;
-    if (this.hasChild('bottomNavigationBar')) {
-      bottom = this.layoutChild('bottomNavigationBar', fullWidth).height;
-      barTop = height - bottom;
-      this.positionChild('bottomNavigationBar', { x: 0, y: barTop });
-    }
-    let bodyTop = this.extendBodyBehindAppBar ? 0 : top;
-    if (this.hasChild('persistentFooter')) {
-      bottom += this.layoutChild(
-        'persistentFooter',
-        new BoxConstraints(width, width, 0, Math.max(0, height - bodyTop - bottom)),
-      ).height;
-      this.positionChild('persistentFooter', { x: 0, y: height - bottom });
-    }
-    let bannerSize: Size = SourceSize.zero;
-    if (this.hasChild('materialBanner')) {
-      bannerSize = this.layoutChild(
-        'materialBanner',
-        new BoxConstraints(width, width, 0, height - top),
+  override performLayout({ width, height }: Size): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const fullWidth = new BoxConstraints(width, width, 0, height);
+      let top = 0;
+      if (this.hasChild('appBar')) {
+        top = (yield* readLayout(this.layoutChild('appBar', fullWidth))).height;
+        this.positionChild('appBar', { x: 0, y: 0 });
+      }
+      const frame = {
+        size: { width, height },
+        top,
+        bar: 0,
+        footer: 0,
+        banner: 0,
+        inset: this.minInsets.bottom,
+        view_padding: this.minViewPadding.bottom,
+        behind_app: this.extendBodyBehindAppBar,
+        behind_banner: this.bodyBehindBanner,
+        extend: this.extendBody,
+        floating: this.floatingSnack,
+      };
+      let barTop: number | null = null;
+      if (this.hasChild('bottomNavigationBar')) {
+        frame.bar = (yield* readLayout(this.layoutChild('bottomNavigationBar', fullWidth))).height;
+      }
+      let areas = yield* readLayout(this.layoutEngine.scaffoldAreas(frame));
+      if (this.hasChild('bottomNavigationBar')) {
+        barTop = areas.bar_top;
+        this.positionChild('bottomNavigationBar', { x: 0, y: barTop });
+      }
+      if (this.hasChild('persistentFooter')) {
+        frame.footer = (yield* readLayout(
+          this.layoutChild(
+            'persistentFooter',
+            new BoxConstraints(width, width, 0, areas.footer_limit),
+          ),
+        )).height;
+        areas = yield* readLayout(this.layoutEngine.scaffoldAreas(frame));
+        this.positionChild('persistentFooter', { x: 0, y: areas.footer_top });
+      }
+      let bannerSize: Size = SourceSize.zero;
+      if (this.hasChild('materialBanner')) {
+        bannerSize = yield* readLayout(
+          this.layoutChild(
+            'materialBanner',
+            new BoxConstraints(width, width, 0, areas.banner_limit),
+          ),
+        );
+        this.positionChild('materialBanner', { x: 0, y: top });
+        frame.banner = bannerSize.height;
+        areas = yield* readLayout(this.layoutEngine.scaffoldAreas(frame));
+      }
+      const {
+        content_bottom: contentBottom,
+        body_top: bodyTop,
+        body_height: bodyHeight,
+        extended: extendedBottom,
+      } = areas;
+      yield* readLayout(
+        this.layoutChild(
+          'body',
+          new BodyBoxConstraints(width, bodyHeight, extendedBottom, areas.top_padding),
+        ),
       );
-      this.positionChild('materialBanner', { x: 0, y: top });
-      if (!this.bodyBehindBanner) bodyTop += bannerSize.height;
-    }
-    const contentBottom = Math.max(0, height - Math.max(bottom, this.minInsets.bottom));
-    const bodyBottom = Math.max(bodyTop, contentBottom);
-    const extendedBottom = this.extendBody && this.minInsets.bottom <= bottom ? bottom : 0;
-    const bodyHeight = Math.min(height - bodyTop, bodyBottom - bodyTop + extendedBottom);
-    this.layoutChild(
-      'body',
-      new BodyBoxConstraints(width, bodyHeight, extendedBottom, top + bannerSize.height),
-    );
-    this.positionChild('body', { x: 0, y: bodyTop });
-    if (this.hasChild('bodyScrim')) {
-      this.layoutChild('bodyScrim', BoxConstraints.tight({ width, height: contentBottom }));
-      this.positionChild('bodyScrim', { x: 0, y: 0 });
-    }
+      this.positionChild('body', { x: 0, y: bodyTop });
+      if (this.hasChild('bodyScrim')) {
+        yield* readLayout(
+          this.layoutChild('bodyScrim', BoxConstraints.tight({ width, height: contentBottom })),
+        );
+        this.positionChild('bodyScrim', { x: 0, y: 0 });
+      }
 
-    const hasSnack = this.hasChild('snackBar');
-    const fixedSnack =
-      hasSnack && !this.floatingSnack
-        ? this.layoutChild(
-            'snackBar',
-            new BoxConstraints(width, width, 0, Math.max(0, bodyBottom - top)),
-          )
-        : SourceSize.zero;
-    let snackBottom = this.floatingSnack
-      ? Math.min(bodyBottom, height - this.minViewPadding.bottom)
-      : bodyBottom;
-    let sheetSize: Size = SourceSize.zero;
-    if (this.hasChild('bottomSheet')) {
-      sheetSize = this.layoutChild(
-        'bottomSheet',
-        new BoxConstraints(0, width, 0, Math.max(0, contentBottom - bodyTop)),
-      );
-      this.positionChild('bottomSheet', {
-        x: (width - sheetSize.width) / 2,
-        y: contentBottom - sheetSize.height,
-      });
-    }
-    let buttonArea: Rect | null = null;
-    if (this.hasChild('floatingActionButton')) {
-      const button = this.layoutChild(
-        'floatingActionButton',
-        BoxConstraints.loose({ width, height }),
-      );
-      const location = this.fabLocation ?? FloatingActionButtonLocation.endFloat;
-      const geometry = new ScaffoldPrelayoutGeometry({
-        floatingActionButtonSize: new SourceSize(button.width, button.height),
-        bottomSheetSize: new SourceSize(sheetSize.width, sheetSize.height),
-        contentBottom,
-        contentTop: top,
-        minInsets: this.minInsets,
-        minViewPadding: this.minViewPadding,
-        scaffoldSize: new SourceSize(width, height),
-        snackBarSize: new SourceSize(fixedSnack.width, fixedSnack.height),
-        materialBannerSize: new SourceSize(bannerSize.width, bannerSize.height),
-        textDirection: this.direction,
-      });
-      const motion = this.fabMotion;
-      const end = location.getOffset(geometry);
-      const offset =
-        motion?.previousLocation && motion.animation.value < 1
-          ? motion.animator.getOffset({
-              begin: motion.previousLocation.getOffset(geometry),
-              end,
-              progress: motion.animation.value,
-            })
-          : end;
-      const y = this.fabLocation ? offset.dy : Math.max(top, offset.dy);
-      const x = this.fabLocation
-        ? offset.dx
-        : Math.max(0, Math.min(width - button.width, offset.dx));
-      this.positionChild('floatingActionButton', { x, y });
-      if (button.width > 0 && button.height > 0)
-        buttonArea = Rect.fromLTWH(x, y, button.width, button.height);
-      if (
-        this.floatingSnack &&
-        button.width > 0 &&
-        button.height > 0 &&
-        !isTopFabLocation(location)
-      )
-        snackBottom = Math.min(snackBottom, y);
-    }
-    if (hasSnack) {
-      const snack = this.floatingSnack
-        ? this.layoutChild(
-            'snackBar',
-            new BoxConstraints(width, width, 0, Math.max(0, snackBottom - top)),
-          )
-        : fixedSnack;
-      this.positionChild('snackBar', { x: 0, y: snackBottom - snack.height });
-    }
-    this.geometry.updateLayout(barTop, buttonArea);
+      const hasSnack = this.hasChild('snackBar');
+      const fixedSnack =
+        hasSnack && !this.floatingSnack
+          ? yield* readLayout(
+              this.layoutChild('snackBar', new BoxConstraints(width, width, 0, areas.snack_limit)),
+            )
+          : SourceSize.zero;
+      const overlay = {
+        size: { width, height },
+        top,
+        content: contentBottom,
+        snack_bottom: areas.snack_bottom,
+        sheet: { width: 0, height: 0 },
+        button: { width: 0, height: 0 },
+        offset: { x: 0, y: 0 },
+        clamp_button: !this.fabLocation,
+        snack_above_button: false,
+        snack_height: 0,
+      };
+      let sheetSize: Size = SourceSize.zero;
+      if (this.hasChild('bottomSheet')) {
+        sheetSize = yield* readLayout(
+          this.layoutChild('bottomSheet', new BoxConstraints(0, width, 0, areas.sheet_limit)),
+        );
+        this.positionChild('bottomSheet', {
+          ...(yield* readLayout(
+            this.layoutEngine.scaffoldOverlay({ ...overlay, sheet: sheetSize }),
+          )).sheet,
+        });
+      }
+      let buttonArea: Rect | null = null;
+      if (this.hasChild('floatingActionButton')) {
+        const button = yield* readLayout(
+          this.layoutChild('floatingActionButton', BoxConstraints.loose({ width, height })),
+        );
+        const location = this.fabLocation ?? FloatingActionButtonLocation.endFloat;
+        const geometry = new ScaffoldPrelayoutGeometry({
+          floatingActionButtonSize: new SourceSize(button.width, button.height),
+          bottomSheetSize: new SourceSize(sheetSize.width, sheetSize.height),
+          contentBottom,
+          contentTop: top,
+          minInsets: this.minInsets,
+          minViewPadding: this.minViewPadding,
+          scaffoldSize: new SourceSize(width, height),
+          snackBarSize: new SourceSize(fixedSnack.width, fixedSnack.height),
+          materialBannerSize: new SourceSize(bannerSize.width, bannerSize.height),
+          textDirection: this.direction,
+        });
+        const motion = this.fabMotion;
+        const end = location.getOffset(geometry);
+        const offset =
+          motion?.previousLocation && motion.animation.value < 1
+            ? motion.animator.getOffset({
+                begin: motion.previousLocation.getOffset(geometry),
+                end,
+                progress: motion.animation.value,
+              })
+            : end;
+        overlay.button = button;
+        overlay.offset = offset;
+        overlay.snack_above_button = this.floatingSnack && !isTopFabLocation(location);
+        const {
+          button: { x, y },
+        } = yield* readLayout(this.layoutEngine.scaffoldOverlay(overlay));
+        this.positionChild('floatingActionButton', { x, y });
+        if (button.width > 0 && button.height > 0)
+          buttonArea = Rect.fromLTWH(x, y, button.width, button.height);
+      }
+      if (hasSnack) {
+        const overlayPlan = yield* readLayout(this.layoutEngine.scaffoldOverlay(overlay));
+        const snack = this.floatingSnack
+          ? yield* readLayout(
+              this.layoutChild(
+                'snackBar',
+                new BoxConstraints(width, width, 0, overlayPlan.snack_limit),
+              ),
+            )
+          : fixedSnack;
+        this.positionChild('snackBar', {
+          x: 0,
+          y: (yield* readLayout(
+            this.layoutEngine.scaffoldOverlay({ ...overlay, snack_height: snack.height }),
+          )).snack_y,
+        });
+      }
+      this.geometry.updateLayout(barTop, buttonArea);
+    });
   }
 
   override shouldRelayout(old: ScaffoldLayout): boolean {

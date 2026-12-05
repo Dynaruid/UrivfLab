@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 import { SingleChildLayoutDelegate } from '../rendering/custom-layout.ts';
+import {
+  afterLayout,
+  PublishedLayoutValue,
+  type LayoutResult,
+} from '../rendering/layout-result.ts';
 import { BoxConstraints } from '../rendering/constraints.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
 import { Offset } from '../../ui/offset.ts';
@@ -59,17 +64,18 @@ class ToolbarItemFocus extends SingleChildRenderObjectWidget {
 
 /** @internal The toolbar calls this after determining which children it can display. */
 export class RenderTextSelectionToolbarItem extends RenderProxyBox {
-  private visible = false;
+  private readonly visible = new PublishedLayoutValue(false, (visible) => {
+    this.focusNode.descendantsAreFocusable = visible;
+  });
   constructor(private readonly focusNode: FocusNode) {
     super();
   }
 
   setVisible(visible: boolean): void {
-    this.visible = visible;
-    this.focusNode.descendantsAreFocusable = visible;
+    this.visible.value = visible;
   }
   override get isDisplayed(): boolean {
-    return this.visible && super.isDisplayed;
+    return this.visible.value && super.isDisplayed;
   }
 }
 
@@ -99,15 +105,17 @@ export class TextSelectionToolbarLayoutDelegate extends SingleChildLayoutDelegat
   override getConstraintsForChild(constraints: BoxConstraints): BoxConstraints {
     return constraints.loosen();
   }
-  override getPositionForChild(size: Size, childSize: Size): Offset {
-    const above = this.fitsAbove ?? this.anchorAbove.dy >= childSize.height,
-      anchor = above ? this.anchorAbove : this.anchorBelow;
-    return new Offset(
-      TextSelectionToolbarLayoutDelegate.centerOn(anchor.dx, childSize.width, size.width),
-      Math.min(
-        Math.max(0, size.height - childSize.height),
-        Math.max(0, above ? anchor.dy - childSize.height : anchor.dy),
-      ),
+  override getPositionForChild(size: Size, child: Size): LayoutResult<Offset> {
+    return afterLayout(
+      this.layoutEngine.toolbarPosition({
+        kind: 'Selection',
+        size,
+        child,
+        above: this.anchorAbove,
+        below: this.anchorBelow,
+        fits_above: this.fitsAbove,
+      }),
+      (point) => new Offset(point.x, point.y),
     );
   }
   override shouldRelayout(old: SingleChildLayoutDelegate): boolean {

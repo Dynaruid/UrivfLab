@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { RenderSliverVariedExtentList } from './sliver-fixed-extent-list.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import { Offset } from '../../ui/offset.ts';
@@ -34,8 +35,9 @@ export function fixedTreeExtent(builder: Function): number | null {
 /** Core owns construction/layout; the complete generated source owns painting. */
 export abstract class TreeRenderHost extends RenderSliverVariedExtentList {
   abstract sourcePaint(context: PaintingContext, offset: Offset): void;
-  protected override performLayout(): void {
-    super.performLayout(this.constraints);
+  protected override performLayout(): LayoutResult<void> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return parentPerformLayout(this.constraints);
   }
   override paint(context: PaintingContext): void {
     this.sourcePaint(context, Offset.zero);

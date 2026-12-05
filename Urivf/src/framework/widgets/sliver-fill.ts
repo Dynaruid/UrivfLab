@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Reviewed port: Flutter 71e4717a, widgets/sliver_fill.dart, viewport and fractional padding.
+import { layoutSteps, readLayout, type LayoutResult } from '../rendering/layout-result.ts';
 import { StatelessWidget, SingleChildRenderObjectWidget } from './framework.ts';
 import type { BuildContext, WidgetOptions } from './framework.ts';
 import { SliverMultiBoxAdaptorWidget, SliverMultiBoxAdaptorElement } from './sliver.ts';
@@ -131,15 +132,24 @@ class RenderSliverFractionalPadding extends RenderSliverEdgeInsetsPadding {
   get resolvedPadding(): EdgeInsets | null {
     return this.padding;
   }
-  override performLayout(): void {
-    if (this.padding === null || !this.lastResolvedConstraints?.equals(this.constraints)) {
-      const value = this.constraints.viewportMainAxisExtent * this.viewportFraction;
-      this.lastResolvedConstraints = this.constraints;
-      this.padding =
-        this.constraints.axis === Axis.horizontal
-          ? EdgeInsets.symmetric({ horizontal: value })
-          : EdgeInsets.symmetric({ vertical: value });
-    }
-    super.performLayout(this.constraints);
+  override performLayout(): LayoutResult<void> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      if (this.padding === null || !this.lastResolvedConstraints?.equals(this.constraints)) {
+        const value = yield* readLayout(
+          this.requiredLayoutSession.scaleExtent({
+            value: this.constraints.viewportMainAxisExtent,
+            scale: this.viewportFraction,
+            divide: false,
+          }),
+        );
+        this.lastResolvedConstraints = this.constraints;
+        this.padding =
+          this.constraints.axis === Axis.horizontal
+            ? EdgeInsets.symmetric({ horizontal: value })
+            : EdgeInsets.symmetric({ vertical: value });
+      }
+      yield* readLayout(parentPerformLayout(this.constraints));
+    });
   }
 }

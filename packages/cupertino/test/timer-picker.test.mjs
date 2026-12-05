@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { testLayoutSession } from '../../../Urivf/tests/taffy-test-session.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ValueKey } from '@urivf/core/foundation/key';
@@ -40,7 +41,11 @@ function* descendants(element) {
   for (const child of element.children) yield* descendants(child);
 }
 
-async function mount(widget, verify, { rtl = false, width = 400, height = 300 } = {}) {
+async function mount(
+  widget,
+  verify,
+  { rtl = false, width = 400, height = 300, session = testLayoutSession() } = {},
+) {
   const media = {
     width: 400,
     height: 300,
@@ -92,7 +97,7 @@ async function mount(widget, verify, { rtl = false, width = 400, height = 300 } 
     async () => {},
     (callback) => scheduler.addPostFrame(callback),
   );
-  const pipeline = new PipelineOwner({ accessibilityEnabled: false });
+  const pipeline = new PipelineOwner({ accessibilityEnabled: false, taffy: session });
   const tree = (child) =>
     new MediaQuery(
       media,
@@ -103,9 +108,12 @@ async function mount(widget, verify, { rtl = false, width = 400, height = 300 } 
     now = time;
     scheduler.handleBeginFrame(now);
     owner.flushBuild();
-    pipeline.flushLayout({ width: media.width, height: media.height });
-    scheduler.handleDrawFrame();
-    assert.deepEqual(errors, []);
+    const complete = pipeline.flushLayout({ width: media.width, height: media.height });
+    const finish = () => {
+      scheduler.handleDrawFrame();
+      assert.deepEqual(errors, []);
+    };
+    return complete instanceof Promise ? complete.then(finish) : finish();
   };
   const elements = (type) => [...descendants(root)].filter((e) => e.widget instanceof type);
   const gestureLease = owner.bindGestureBinding(
@@ -122,14 +130,15 @@ async function mount(widget, verify, { rtl = false, width = 400, height = 300 } 
     root.mount(undefined, owner);
     owner.flushBuild();
     pipeline.rootNode = root.renderObjects[0];
-    flush();
+    const initial = flush();
+    if (initial instanceof Promise) await initial;
     await verify({
       elements,
       wheels: () => elements(CupertinoPicker).map((e) => e.widget),
       flush,
       update: (child) => {
         root.update(tree(child));
-        flush();
+        return flush();
       },
     });
   } finally {
@@ -397,3 +406,33 @@ test('combined and month-year modes preserve their civil date precision', { time
   assert.equal(korean.datePickerHour(9), '09');
   assert.equal(korean.datePickerMinuteSemanticsLabel(15), '15분');
 });
+
+test(
+  'a picker waits for its native wheel window and slot geometry before publishing',
+  { timeout },
+  async () => {
+    const wasm = testLayoutSession();
+    let windows = 0,
+      placements = 0;
+    const session = {
+      ...wasm,
+      target: 'native',
+      wheelWindow: async (q) => {
+        windows++;
+        return wasm.wheelWindow(q);
+      },
+      wheelChild: async (q) => {
+        placements++;
+        return wasm.wheelChild(q);
+      },
+    };
+    await mount(
+      picker(),
+      ({ wheels }) => {
+        assert.ok(windows >= wheels().length);
+        assert.ok(placements >= windows);
+      },
+      { session },
+    );
+  },
+);

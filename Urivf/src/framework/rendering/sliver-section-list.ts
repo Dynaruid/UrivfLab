@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2026 phantom. All rights reserved.
 // Adapted from Doroti RenderSectionList. See licenses/section-list-sources.json.
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
   RenderSliverMultiBoxAdaptor,
   SliverMultiBoxAdaptorParentData,
@@ -21,6 +22,7 @@ export class RenderSliverSectionList extends RenderSliverMultiBoxAdaptor {
   private index: SectionExtentIndex;
   private revision: object | null;
   private configured = false;
+  private preparationLimits: readonly number[] = [0, 0];
   private environment: SectionExtentEnvironment | null;
   private readonly changed = () => this.markNeedsLayout();
   constructor({
@@ -84,12 +86,7 @@ export class RenderSliverSectionList extends RenderSliverMultiBoxAdaptor {
     direction: number,
     eligible: (index: number) => boolean,
   ): number {
-    const c = this.constraints;
-    const viewportLimit = this.index.indexAtOffset(
-      direction > 0
-        ? c.scrollOffset + c.remainingPaintExtent + c.viewportMainAxisExtent
-        : Math.max(0, c.scrollOffset - c.viewportMainAxisExtent),
-    );
+    const viewportLimit = this.preparationLimits[direction > 0 ? 1 : 0]!;
     // A dense run of tiny sections must not turn an optional candidate search
     // into a scan of the whole list during required layout.
     const limit =
@@ -112,142 +109,210 @@ export class RenderSliverSectionList extends RenderSliverMultiBoxAdaptor {
     if (trailing < anchor - 1 || this.childCount !== trailing - leading + 1) return anchor;
     return Math.max(cacheStart, Math.min(anchor, leading));
   }
-  private layoutSection(child: RenderBox, box: BoxConstraints, index: number): void {
-    const diagnostics = this.owner?._frameDiagnostics;
-    const started = diagnostics?.recorder.now();
-    child.layout(box, { parentUsesSize: true });
-    diagnostics?.recorder.recordSection(diagnostics.token, 'section-layout', index, started!);
+  private layoutSection(child: RenderBox, box: BoxConstraints, index: number): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const diagnostics = this.owner?._frameDiagnostics;
+      const started = diagnostics?.recorder.now();
+      yield* readLayout(child.layout(box, { parentUsesSize: true }));
+      diagnostics?.recorder.recordSection(diagnostics.token, 'section-layout', index, started!);
+    });
   }
-  protected override performLayout(_constraints: SliverConstraints): void {
-    const c = this.constraints;
-    this.childManager.didStartLayout();
-    this.childManager.setDidUnderflow(false);
-    // The canonical manager flushes queued Widget updates in didStartLayout;
-    // that callback can replace this index and the metric environment.
-    const index = this.index;
-    invariant(
-      this.childManager.estimatedChildCount === index.count,
-      'section-count-mismatch',
-      'Section delegate count must match its extent index',
-    );
-    if (index.count === 0) {
-      this.collectGarbage(this.childCount, 0);
-      this.geometry = SliverGeometry.zero;
-      this.childManager.didFinishLayout();
-      return;
-    }
-    const oldAnchor = index.indexAtOffset(c.scrollOffset),
-      oldInside = c.scrollOffset - index.prefix(oldAnchor),
-      changed = index._configure(c.crossAxisExtent, this.revision, this.environment, c.axis);
-    const request =
-      index._takeRequest() ??
-      (this.configured && changed ? { index: oldAnchor, offset: oldInside } : null);
-    this.configured = true;
-    if (request) {
-      const correction = index.prefix(request.index) + request.offset - c.scrollOffset;
-      if (Math.abs(correction) > 0.001) {
-        this.geometry = new SliverGeometry({ scrollOffsetCorrection: correction });
+  protected override performLayout(_constraints: SliverConstraints): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const c = this.constraints;
+      this.childManager.didStartLayout();
+      this.childManager.setDidUnderflow(false);
+      // The canonical manager flushes queued Widget updates in didStartLayout;
+      // that callback can replace this index and the metric environment.
+      const index = this.index;
+      invariant(
+        this.childManager.estimatedChildCount === index.count,
+        'section-count-mismatch',
+        'Section delegate count must match its extent index',
+      );
+      if (index.count === 0) {
+        this.collectGarbage(this.childCount, 0);
+        this.geometry = SliverGeometry.zero;
+        this.childManager.didFinishLayout();
         return;
       }
-    }
-    const cacheOrigin = this.childManager.boundedChildren ? 0 : c.cacheOrigin,
-      remainingExtent = this.childManager.boundedChildren
-        ? c.remainingPaintExtent
-        : c.remainingCacheExtent;
-    const prepared = this.childManager.boundedChildren ? this.childManager.preparationIndex : null;
-    const deferColdCache = this.childManager.deferColdCache === true;
-    const anchor = changed ? index.indexAtOffset(c.scrollOffset) : oldAnchor,
-      inside = changed ? c.scrollOffset - index.prefix(anchor) : oldInside,
-      cacheStart = index.indexAtOffset(Math.max(0, c.scrollOffset + cacheOrigin)),
-      requiredStart = deferColdCache ? this.startFromAttachedCache(anchor, cacheStart) : cacheStart,
-      start = prepared == null ? requiredStart : Math.min(requiredStart, prepared),
-      target = c.scrollOffset + cacheOrigin + remainingExtent,
-      paintTarget = c.scrollOffset + c.remainingPaintExtent;
-    invariant(
-      Number.isFinite(target) && target >= 0,
-      'invalid-section-cache-range',
-      'Section lists require a finite viewport/cache extent',
-    );
-    // Prepend the missing leading range without retiring overlapping State.
-    // A far seek still creates only its destination; trailing collection drops
-    // the old disjoint range after actual coverage has been measured.
-    if (this.firstChild !== null)
-      this.collectGarbage(this.calculateLeadingGarbage({ firstIndex: start }), 0);
-    // Keyed remapping can leave a hole at the cache's leading edge even when
-    // start was inside the previous active range. Materialize that exact slot;
-    // the next retained child is not necessarily the requested starting index.
-    if (this.firstChild !== null && this.indexOf(this.firstChild) !== start)
-      this._createOrObtainChild(start, { after: null });
-    if (this.firstChild === null)
-      invariant(
-        this.addInitialChild({ index: start, layoutOffset: index.prefix(start) }),
-        'missing-section-child',
-        'Section builder must provide every indexed section',
+      const session = this.requiredLayoutSession;
+      const stable = index._stableScroll(
+        c.crossAxisExtent,
+        this.revision,
+        this.environment,
+        c.axis,
+        session,
       );
-    let child = this.firstChild!,
-      end = index.prefix(start),
-      last = start;
-    const box = c.asBoxConstraints();
-    for (let i = start; i < index.count; i++) {
-      // Leading sections can change the anchor's absolute position. Correct
-      // it before creating any rows for the viewport at the old offset.
-      if (i === anchor) {
-        const correction = index.prefix(anchor) + inside - c.scrollOffset;
-        if (Math.abs(correction) > 0.001) {
+      const oldAnchor = stable
+          ? undefined
+          : yield* readLayout(index.indexAtOffset(c.scrollOffset, session)),
+        oldInside =
+          oldAnchor === undefined
+            ? undefined
+            : (yield* readLayout(
+                session.sectionAnchor({
+                  scroll: c.scrollOffset,
+                  prefix: index.prefix(oldAnchor),
+                  within: null,
+                }),
+              )).inside,
+        changed = yield* readLayout(
+          index._configure(c.crossAxisExtent, this.revision, this.environment, c.axis, session),
+        );
+      const request =
+        index._takeRequest() ??
+        (this.configured && changed && oldAnchor !== undefined
+          ? { index: oldAnchor, offset: oldInside! }
+          : null);
+      this.configured = true;
+      if (request) {
+        const { correction } = yield* readLayout(
+          session.sectionAnchor({
+            scroll: c.scrollOffset,
+            prefix: index.prefix(request.index),
+            within: request.offset,
+          }),
+        );
+        if (correction !== null) {
           this.geometry = new SliverGeometry({ scrollOffsetCorrection: correction });
           return;
         }
       }
-      if (i === start) {
-        if (!child._canReuseSliverLayout(box, true)) this.layoutSection(child, box, i);
-      } else {
-        let next = this.childAfter(child);
-        if (next === null || this.indexOf(next) !== i) {
-          // The viewport is fully covered. A missing cache-only row belongs
-          // to the optional producer; layout still owns every visible row.
-          if (deferColdCache && i > anchor && end >= paintTarget) break;
-          invariant(
-            this.childManager.debugAssertChildListLocked(),
-            'invalid-following-sliver-child',
-            'Following child requires an unlocked child list',
-          );
-          this._createOrObtainChild(i, { after: child });
-          next = this.childAfter(child);
-          if (next !== null && this.indexOf(next) === i) this.layoutSection(next, box, i);
-          else this.childManager.setDidUnderflow(true);
-        } else if (!next._canReuseSliverLayout(box, true)) this.layoutSection(next, box, i);
-        if (next === null || this.indexOf(next) !== i)
-          invariant(
-            false,
-            'missing-section-child',
-            `Section builder must provide indexed section ${i} (received ${next === null ? 'null' : this.indexOf(next)}, start=${start}, count=${index.count}, offset=${c.scrollOffset})`,
-          );
-        child = next;
+      const cacheOrigin = this.childManager.boundedChildren ? 0 : c.cacheOrigin,
+        remainingExtent = this.childManager.boundedChildren
+          ? c.remainingPaintExtent
+          : c.remainingCacheExtent;
+      const prepared = this.childManager.boundedChildren
+        ? this.childManager.preparationIndex
+        : null;
+      const deferColdCache = this.childManager.deferColdCache === true;
+      const view = {
+        scroll: c.scrollOffset,
+        origin: cacheOrigin,
+        cache: remainingExtent,
+        paint: c.remainingPaintExtent,
+        viewport: c.viewportMainAxisExtent,
+      };
+      const reply = stable && (yield* readLayout(stable.read(view)));
+      const planned = stable?.current() ? reply : undefined;
+      const window = planned?.window ?? (yield* readLayout(session.sectionWindow(view)));
+      const [rank, cacheStart] = planned
+        ? [planned.anchor, planned.start]
+        : yield* readLayout(index.ranks([c.scrollOffset, window.start], session));
+      const anchor = changed || oldAnchor === undefined ? rank! : oldAnchor,
+        inside =
+          planned?.inside ??
+          (changed || oldInside === undefined
+            ? (yield* readLayout(
+                session.sectionAnchor({
+                  scroll: c.scrollOffset,
+                  prefix: index.prefix(anchor),
+                  within: null,
+                }),
+              )).inside
+            : oldInside),
+        requiredStart = deferColdCache
+          ? this.startFromAttachedCache(anchor, cacheStart!)
+          : cacheStart!,
+        start = prepared == null ? requiredStart : Math.min(requiredStart, prepared),
+        target = window.end,
+        paintTarget = window.paint_end;
+      // Prepend the missing leading range without retiring overlapping State.
+      // A far seek still creates only its destination; trailing collection drops
+      // the old disjoint range after actual coverage has been measured.
+      if (this.firstChild !== null)
+        this.collectGarbage(this.calculateLeadingGarbage({ firstIndex: start }), 0);
+      // Keyed remapping can leave a hole at the cache's leading edge even when
+      // start was inside the previous active range. Materialize that exact slot;
+      // the next retained child is not necessarily the requested starting index.
+      if (this.firstChild !== null && this.indexOf(this.firstChild) !== start)
+        this._createOrObtainChild(start, { after: null });
+      if (this.firstChild === null)
+        invariant(
+          this.addInitialChild({ index: start, layoutOffset: index.prefix(start) }),
+          'missing-section-child',
+          'Section builder must provide every indexed section',
+        );
+      let child = this.firstChild!,
+        end = index.prefix(start),
+        last = start;
+      const box = c.asBoxConstraints();
+      for (let i = start; i < index.count; i++) {
+        // Leading sections can change the anchor's absolute position. Correct
+        // it before creating any rows for the viewport at the old offset.
+        if (i === anchor) {
+          const prefix = index.prefix(anchor);
+          const { correction } =
+            planned && Object.is(prefix, planned.prefix)
+              ? planned
+              : yield* readLayout(
+                  session.sectionAnchor({
+                    scroll: c.scrollOffset,
+                    prefix,
+                    within: inside,
+                  }),
+                );
+          if (correction !== null) {
+            this.geometry = new SliverGeometry({ scrollOffsetCorrection: correction });
+            return;
+          }
+        }
+        if (i === start) {
+          if (!child._canReuseSliverLayout(box, true))
+            yield* readLayout(this.layoutSection(child, box, i));
+        } else {
+          let next = this.childAfter(child);
+          if (next === null || this.indexOf(next) !== i) {
+            // The viewport is fully covered. A missing cache-only row belongs
+            // to the optional producer; layout still owns every visible row.
+            if (deferColdCache && i > anchor && end >= paintTarget) break;
+            invariant(
+              this.childManager.debugAssertChildListLocked(),
+              'invalid-following-sliver-child',
+              'Following child requires an unlocked child list',
+            );
+            this._createOrObtainChild(i, { after: child });
+            next = this.childAfter(child);
+            if (next !== null && this.indexOf(next) === i)
+              yield* readLayout(this.layoutSection(next, box, i));
+            else this.childManager.setDidUnderflow(true);
+          } else if (!next._canReuseSliverLayout(box, true))
+            yield* readLayout(this.layoutSection(next, box, i));
+          if (next === null || this.indexOf(next) !== i)
+            invariant(
+              false,
+              'missing-section-child',
+              `Section builder must provide indexed section ${i} (received ${next === null ? 'null' : this.indexOf(next)}, start=${start}, count=${index.count}, offset=${c.scrollOffset})`,
+            );
+          child = next;
+        }
+        (child.parentData as SliverMultiBoxAdaptorParentData).layoutOffset = end;
+        const extent = this.paintExtentOf(child);
+        yield* readLayout(index._measure(i, extent, session));
+        end = index.prefix(i + 1);
+        last = i;
+        if (end >= target && i >= anchor && (prepared == null || i >= prepared)) break;
+        // A run of zero-height/off-cache children must not consume the owner's
+        // active-child budget while locating the first visible section.
+        if (this.childCount >= 128 && end <= window.edge)
+          this.collectGarbage(this.childCount - 1, 0);
       }
-      (child.parentData as SliverMultiBoxAdaptorParentData).layoutOffset = end;
-      const extent = this.paintExtentOf(child);
-      index._measure(i, extent);
-      end += extent;
-      last = i;
-      if (end >= target && i >= anchor && (prepared == null || i >= prepared)) break;
-      // A run of zero-height/off-cache children must not consume the owner's
-      // active-child budget while locating the first visible section.
-      if (this.childCount >= 128 && end <= c.scrollOffset + cacheOrigin)
-        this.collectGarbage(this.childCount - 1, 0);
-    }
-    this.collectGarbage(0, this.calculateTrailingGarbage({ lastIndex: last }));
-    index._didLayout(anchor, inside);
-    const total = index.totalExtent;
-    this.geometry = new SliverGeometry({
-      scrollExtent: total,
-      maxPaintExtent: total,
-      paintExtent: this.calculatePaintOffset(c, { from: index.prefix(start), to: end }),
-      cacheExtent: this.calculateCacheOffset(c, { from: index.prefix(start), to: end }),
-      hasVisualOverflow: c.scrollOffset > 0 || end > c.scrollOffset + c.remainingPaintExtent,
+      this.collectGarbage(0, this.calculateTrailingGarbage({ lastIndex: last }));
+      index._didLayout(anchor, inside);
+      const total = index.totalExtent;
+      this.geometry = yield* readLayout(
+        this.listGeometry(c, () => index.prefix(start), end, total),
+      );
+      const diagnostics = this.owner?._frameDiagnostics;
+      diagnostics?.recorder.recordSectionScrollOffset(diagnostics.token, c.scrollOffset);
+      if (this.childManager.deferColdCache || this.childManager.boundedChildren)
+        this.preparationLimits =
+          planned && stable?.current()
+            ? [planned.before, planned.after]
+            : yield* readLayout(index.ranks([window.before, window.after], session));
+      this.childManager.setDidUnderflow(last === index.count - 1);
+      this.childManager.didFinishLayout();
     });
-    const diagnostics = this.owner?._frameDiagnostics;
-    diagnostics?.recorder.recordSectionScrollOffset(diagnostics.token, c.scrollOffset);
-    this.childManager.setDidUnderflow(last === index.count - 1);
-    this.childManager.didFinishLayout();
   }
 }

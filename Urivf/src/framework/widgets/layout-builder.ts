@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter widgets/layout_builder.dart at the recorded pin.
+import { layoutMeasurements, type TaffySession } from '../../hosting/taffy.ts';
+import {
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '../rendering/layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import type { Constraints } from '../rendering/constraints.ts';
-import { BoxConstraints } from '../rendering/constraints.ts';
+import { BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
 import { RenderBox } from '../rendering/object.ts';
 import type { RenderObject, TextBaseline } from '../rendering/object.ts';
@@ -255,8 +262,8 @@ export class LayoutBuilder extends ConstrainedLayoutBuilder<BoxConstraints> {
     return new _RenderLayoutBuilder();
   }
 }
-class _RenderLayoutBuilder extends RenderAbstractLayoutBuilderMixin<
-  BoxConstraints,
+abstract class BaseLayoutBuilderRender extends RenderAbstractLayoutBuilderMixin<
+  unknown,
   RenderBox<RenderObject>
 >()(RenderObjectWithLayoutCallbackMixin(RenderProxyBox)) {
   protected override computeMinIntrinsicWidth(_height: number): number {
@@ -289,13 +296,67 @@ class _RenderLayoutBuilder extends RenderAbstractLayoutBuilderMixin<
     throw new Error('LayoutBuilder cannot compute dry baseline without speculative tree mutation');
   }
   protected override performLayout(constraints: BoxConstraints) {
-    this.runLayoutCallback();
-    if (this.child) {
-      this.child.layout(constraints, { parentUsesSize: true });
-      this.child.layoutOffset = { x: 0, y: 0 };
-      return constraints.constrain(this.child.size);
-    }
-    return constraints.biggest;
+    return layoutSteps(this, function* () {
+      this.runLayoutCallback();
+      let natural = { width: Infinity, height: Infinity };
+      if (this.child) {
+        yield* readLayout(this.child.layout(constraints, { parentUsesSize: true }));
+        this.child.layoutOffset = { x: 0, y: 0 };
+        natural = this.child.size;
+      }
+      if (
+        constraints.constructor !== BoxConstraints ||
+        Object.hasOwn(constraints, 'constrain') ||
+        Object.hasOwn(constraints, 'biggest')
+      )
+        return this.child ? constraints.constrain(natural) : constraints.biggest;
+      return layoutMeasurements(this.requiredLayoutSession).measuredSize({
+        bounds: taffyBounds(constraints),
+        natural,
+      });
+    });
   }
 }
-RenderBox._registerGeometryLayoutSemantics(_RenderLayoutBuilder.prototype);
+class _RenderLayoutBuilder extends BaseLayoutBuilderRender {
+  override get layoutInfo(): BoxConstraints {
+    return this.constraints as BoxConstraints;
+  }
+}
+type MeasureLayout<I> = (constraints: BoxConstraints, session: TaffySession) => LayoutResult<I>;
+/** Builds from a completed engine measurement within the ordinary layout builder scope. */
+export class MeasuredLayoutBuilder<I> extends AbstractLayoutBuilder<I> {
+  constructor(
+    readonly measure: MeasureLayout<I>,
+    readonly builder: (context: BuildContext, value: I) => Widget,
+    options: WidgetOptions = {},
+  ) {
+    super(options);
+  }
+  override createRenderObject(): RenderBox & AbstractLayoutBuilderRender<I> {
+    return new MeasuredBuilderRender(this.measure);
+  }
+  override updateRenderObject(_context: BuildContext, render: MeasuredBuilderRender<I>): void {
+    render.measure = this.measure;
+  }
+}
+class MeasuredBuilderRender<I> extends BaseLayoutBuilderRender {
+  private info!: I;
+  constructor(public measure: MeasureLayout<I>) {
+    super();
+  }
+  override get layoutInfo(): I {
+    return this.info;
+  }
+  protected override performLayout(
+    constraints: BoxConstraints,
+  ): LayoutResult<import('../../ui/geometry.ts').Size> {
+    return afterLayout(this.measure(constraints, this.requiredLayoutSession), (value) => {
+      this.info = value;
+      return super.performLayout(constraints);
+    });
+  }
+}
+RenderBox._registerGeometryLayoutSemantics(
+  _RenderLayoutBuilder.prototype,
+  MeasuredBuilderRender.prototype,
+);

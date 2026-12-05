@@ -10,7 +10,12 @@ import type { ShapeBorder } from '@urivf/core/framework/painting/borders';
 import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import type { EdgeInsetsGeometry } from '@urivf/core/framework/painting/edge-insets';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
-import type { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { afterLayout, type LayoutResult } from '@urivf/core/framework/rendering/layout-result';
+import {
+  BoxConstraints,
+  taffyBounds,
+  boxConstraintsFromTaffy,
+} from '@urivf/core/framework/rendering/constraints';
 import { SingleChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
 import { OrdinalSortKey } from '@urivf/core/framework/semantics/semantics';
 import {
@@ -139,11 +144,26 @@ class ToolbarContainerLayout extends SingleChildLayoutDelegate {
   override getSize(constraints: BoxConstraints): Size {
     return { width: constraints.maxWidth, height: this.height };
   }
-  override getConstraintsForChild(constraints: BoxConstraints): BoxConstraints {
-    return constraints.tighten(undefined, this.height);
+  override getConstraintsForChild(constraints: BoxConstraints): LayoutResult<BoxConstraints> {
+    if (constraints.tighten !== BoxConstraints.prototype.tighten)
+      return constraints.tighten(undefined, this.height);
+    return afterLayout(
+      this.layoutEngine.titleBarBounds({
+        bounds: taffyBounds(constraints),
+        height: this.height,
+        padding: EdgeInsets.zero,
+      }),
+      boxConstraintsFromTaffy,
+    );
   }
-  override getPositionForChild(size: Size, child: Size): Offset {
-    return { x: 0, y: size.height - child.height };
+  override getPositionForChild(size: Size, child: Size): LayoutResult<Offset> {
+    return this.layoutEngine.titleBarOffset({
+      size,
+      child,
+      rtl: false,
+      padding: EdgeInsets.zero,
+      maximum: Infinity,
+    });
   }
   override shouldRelayout(old: ToolbarContainerLayout): boolean {
     return this.height !== old.height;

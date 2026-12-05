@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter rendering/proxy_box.dart at the recorded upstream pin.
+import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { Size } from '../../ui/size.ts';
 import { Rect } from '../../ui/rect.ts';
@@ -20,7 +21,7 @@ import { Alignment, AlignmentGeometry } from '../painting/alignment.ts';
 import { applyBoxFit } from '../painting/box-fit.ts';
 import type { BoxFit } from '../painting/box-fit.ts';
 import type { PaintingContext } from '../painting/context.ts';
-import { BoxConstraints } from './constraints.ts';
+import { BoxConstraints, taffyBounds } from './constraints.ts';
 import { RenderProxyBox } from './boxes.ts';
 import type { RenderBox, RenderObject, TextBaseline, HitTestEntry } from './object.ts';
 
@@ -144,26 +145,41 @@ export class RenderFittedBox extends RenderProxyBox {
     this._clipBehavior = value;
     this.markNeedsPaint();
   }
-  protected override computeDryLayout(c: BoxConstraints): SizeInput {
-    if (!this.child) return c.smallest;
-    const childSize = this.child.getDryLayout(new BoxConstraints());
-    return this.fit === 'scaleDown'
-      ? c.constrain(c.loosen().constrainSizeAndAttemptToPreserveAspectRatio(childSize))
-      : c.constrainSizeAndAttemptToPreserveAspectRatio(childSize);
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<SizeInput> {
+    return layoutSteps(this, function* () {
+      if (!this.child) return c.smallest;
+      const childSize = yield* readLayout(this.child.getDryLayout(new BoxConstraints()));
+      return this.requiredLayoutSession.fittedSize({
+        bounds: taffyBounds(c),
+        child: childSize,
+        scale_down: this.fit === 'scaleDown',
+      });
+    });
   }
-  protected override computeDryBaseline(_c: BoxConstraints, b: TextBaseline): number | null {
-    return this.child?.getDryBaseline(new BoxConstraints(), b) ?? null;
+  protected override computeDryBaseline(
+    _c: BoxConstraints,
+    b: TextBaseline,
+  ): LayoutResult<number | null> {
+    return afterLayout(
+      this.child?.getDryBaseline(new BoxConstraints(), b),
+      (value) => value ?? null,
+    );
   }
-  protected override performLayout(c: BoxConstraints): SizeInput {
-    if (!this.child) return c.smallest;
-    this.child.layout(new BoxConstraints(), { parentUsesSize: true });
-    this.child.layoutOffset = { x: 0, y: 0 };
-    const size =
-      this.fit === 'scaleDown'
-        ? c.constrain(c.loosen().constrainSizeAndAttemptToPreserveAspectRatio(this.child.size))
-        : c.constrainSizeAndAttemptToPreserveAspectRatio(this.child.size);
-    this._clearPaintData();
-    return size;
+  protected override performLayout(c: BoxConstraints): LayoutResult<SizeInput> {
+    return layoutSteps(this, function* () {
+      if (!this.child) return c.smallest;
+      yield* readLayout(this.child.layout(new BoxConstraints(), { parentUsesSize: true }));
+      this.child.layoutOffset = { x: 0, y: 0 };
+      const size = yield* readLayout(
+        this.requiredLayoutSession.fittedSize({
+          bounds: taffyBounds(c),
+          child: this.child.size,
+          scale_down: this.fit === 'scaleDown',
+        }),
+      );
+      this._clearPaintData();
+      return size;
+    });
   }
   private _clearPaintData(): void {
     this._hasVisualOverflow = undefined;

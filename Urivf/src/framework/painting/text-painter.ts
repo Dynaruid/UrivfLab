@@ -267,6 +267,29 @@ export class TextPainter {
       invariant(false, 'unbound-text-painter', 'TextPainter has no paragraph context');
     return this.context;
   }
+  /** @internal Preserve the shaped painter for input while preparing a replacement. */
+  _copyConfiguration(): TextPainter {
+    const copy = new TextPainter(
+      {
+        text: this.text,
+        textAlign: this.textAlign,
+        textDirection: this.textDirection,
+        textScaler: this.textScaler,
+        maxLines: this.maxLines,
+        ellipsis: this.ellipsis,
+        locale: this.locale,
+        strutStyle: this.strutStyle,
+        textWidthBasis: this.textWidthBasis,
+        textHeightBehavior: this.textHeightBehavior,
+        hyphens: this.hyphens,
+      },
+      this._paragraphContext,
+    );
+    copy.setPlaceholderDimensions(this.placeholderDimensions);
+    copy.domPaintedSelection = this.domPaintedSelection;
+    copy.debugPaintTextLayoutBoxes = this.debugPaintTextLayoutBoxes;
+    return copy;
+  }
   _layoutSnapshot(): TextLayout {
     return this.laidOut();
   }

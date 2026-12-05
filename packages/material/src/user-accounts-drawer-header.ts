@@ -2,6 +2,11 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter packages/flutter/lib/src/material/user_accounts_drawer_header.dart
 // at 71e4717a61786faab4c7aa39825989305ed29e8a.
+import {
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { AnimationController } from '@urivf/core/framework/animation/animation-controller';
 import type { Animation } from '@urivf/core/framework/animation/animation';
 import { CurvedAnimation } from '@urivf/core/framework/animation/animations';
@@ -11,7 +16,10 @@ import { BoxDecoration } from '@urivf/core/framework/painting/box-decoration';
 import type { Decoration } from '@urivf/core/framework/painting/decoration';
 import { EdgeInsets, EdgeInsetsDirectional } from '@urivf/core/framework/painting/edge-insets';
 import type { EdgeInsetsGeometry } from '@urivf/core/framework/painting/edge-insets';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import {
+  BoxConstraints,
+  boxConstraintsFromTaffy,
+} from '@urivf/core/framework/rendering/constraints';
 import { MultiChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
 import { Directionality } from '@urivf/core/framework/widgets/app-data';
 import {
@@ -138,34 +146,29 @@ class AccountDetailsLayout extends MultiChildLayoutDelegate {
     super();
   }
 
-  override performLayout(size: BoxSize): void {
-    let reservedHeight = accountDetailsHeight;
-    let availableWidth = size.width;
-    if (this.hasChild('arrow')) {
-      const arrow = this.layoutChild('arrow', BoxConstraints.loose(size));
-      this.positionChild('arrow', {
-        x: this.direction === 'ltr' ? size.width - arrow.width : 0,
-        y: size.height - arrow.height,
-      });
-      reservedHeight = arrow.height;
-      availableWidth -= arrow.width;
-    }
-    const bottom = this.hasChild('email') ? 'email' : this.hasChild('name') ? 'name' : null;
-    if (!bottom) return;
-    const constraints = new BoxConstraints(0, availableWidth, 0, size.height);
-    const bottomSize = this.layoutChild(bottom, constraints);
-    const y = size.height - (reservedHeight + bottomSize.height) / 2;
-    this.positionChild(bottom, {
-      x: this.direction === 'ltr' ? 0 : size.width - bottomSize.width,
-      y,
+  override performLayout(size: BoxSize): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const rtl = this.direction === 'rtl';
+      const arrow = this.hasChild('arrow')
+        ? yield* readLayout(this.layoutChild('arrow', BoxConstraints.loose(size)))
+        : null;
+      const plan = yield* readLayout(
+        this.layoutEngine.accountHeader({ size, arrow, rtl, reserved: accountDetailsHeight }),
+      );
+      if (arrow) this.positionChild('arrow', plan.arrow);
+      const bottom = this.hasChild('email') ? 'email' : this.hasChild('name') ? 'name' : null;
+      if (!bottom) return;
+      const constraints = boxConstraintsFromTaffy(plan.labels);
+      const bottomSize = yield* readLayout(this.layoutChild(bottom, constraints));
+      const labels = { size, reserved: plan.reserved, bottom: bottomSize, rtl };
+      const first = yield* readLayout(this.layoutEngine.accountLabels({ ...labels, name: null }));
+      this.positionChild(bottom, first.bottom);
+      if (bottom === 'email' && this.hasChild('name')) {
+        const name = yield* readLayout(this.layoutChild('name', constraints));
+        const offsets = yield* readLayout(this.layoutEngine.accountLabels({ ...labels, name }));
+        this.positionChild('name', offsets.name!);
+      }
     });
-    if (bottom === 'email' && this.hasChild('name')) {
-      const name = this.layoutChild('name', constraints);
-      this.positionChild('name', {
-        x: this.direction === 'ltr' ? 0 : size.width - name.width,
-        y: y - name.height,
-      });
-    }
   }
 
   override shouldRelayout(old: AccountDetailsLayout): boolean {

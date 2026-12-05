@@ -1,8 +1,20 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import { PublishedLayoutValue } from './layout-context.ts';
+import {
+  scrollPlanConstraints,
+  measuredInsets,
+  sameFields,
+  innerScrollConstraints,
+  type InnerScroll,
+} from './taffy-scroll.ts';
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
   RenderSliver,
   SliverGeometry,
+  sliverShape,
+  sliverGeometry,
+  sliverMetrics,
   SliverPhysicalParentData,
   applyGrowthDirectionToAxisDirection,
 } from './sliver.ts';
@@ -60,6 +72,7 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
     );
     return padding;
   }
+  private readonly beforePaint = new PublishedLayoutValue(0);
   get beforePadding(): number {
     const padding = this.paddingValue;
     switch (
@@ -110,112 +123,155 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
       ? this.paddingValue.vertical
       : this.paddingValue.horizontal;
   }
-  protected override performLayout(_constraints: SliverConstraints): void {
-    const constraints = this.constraints,
-      padding = this.paddingValue,
-      beforePadding = this.beforePadding,
-      mainAxisPadding = this.mainAxisPadding,
-      crossAxisPadding = this.crossAxisPadding;
-    const paintOffset = (from: number, to: number) =>
-        this.calculatePaintOffset(constraints, { from, to }),
-      cacheOffset = (from: number, to: number) =>
-        this.calculateCacheOffset(constraints, { from, to });
-    const child = this.child;
-    if (child === null) {
-      const paintExtent = paintOffset(0, mainAxisPadding),
-        cacheExtent = cacheOffset(0, mainAxisPadding);
-      this.geometry = new SliverGeometry({
-        scrollExtent: mainAxisPadding,
-        paintExtent: Math.min(paintExtent, constraints.remainingPaintExtent),
-        maxPaintExtent: mainAxisPadding,
-        cacheExtent,
+  protected override performLayout(_constraints: SliverConstraints): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const constraints = this.constraints,
+        padding = this.paddingValue,
+        beforePadding = this.beforePadding,
+        mainAxisPadding = this.mainAxisPadding,
+        crossAxisPadding = this.crossAxisPadding;
+      const paintOffset = (from: number, to: number) =>
+          this.calculatePaintOffset(constraints, { from, to }),
+        cacheOffset = (from: number, to: number) =>
+          this.calculateCacheOffset(constraints, { from, to });
+      const child = this.child;
+      const view = sliverMetrics(constraints);
+      const customPaint = this.calculatePaintOffset !== RenderSliver.prototype.calculatePaintOffset;
+      const customCache = this.calculateCacheOffset !== RenderSliver.prototype.calculateCacheOffset;
+      const first = child === null ? mainAxisPadding : beforePadding;
+      const outer = scrollPlanConstraints.get(constraints);
+      const dims = { before: beforePadding, main: mainAxisPadding, cross: crossAxisPadding };
+      const std =
+        !!outer &&
+        child !== null &&
+        !customPaint &&
+        !customCache &&
+        Object.getPrototypeOf(this) === RenderSliverPadding.prototype;
+      if (std) {
+        const prev = measuredInsets.get(this);
+        if (!prev || !sameFields(prev, dims)) measuredInsets.set(this, dims);
+      } else measuredInsets.delete(this);
+      const match =
+        std &&
+        outer.padded &&
+        sameFields(outer.padded.insets, dims) &&
+        constraints.axisDirection.index === outer.result.record.direction &&
+        constraints.growthDirection.index === outer.result.record.growth &&
+        Object.is(constraints.crossAxisExtent, outer.result.record.cross) &&
+        Object.is(view.scroll, outer.result.record.scroll) &&
+        Object.is(view.cache_origin, outer.result.record.origin) &&
+        Object.is(view.cache, outer.result.record.cache) &&
+        Object.is(view.paint, outer.result.record.paint) &&
+        Object.is(view.overlap, outer.result.record.overlap) &&
+        Object.is(view.preceding, outer.result.record.preceding) &&
+        Object.is(view.viewport, outer.result.record.viewport) &&
+        outer.session === this.requiredLayoutSession
+          ? outer.padded.start
+          : undefined;
+      const plan =
+        match?.padding ??
+        (yield* readLayout(
+          this.requiredLayoutSession.paddedSliverPlan({
+            view,
+            cross_extent: constraints.crossAxisExtent,
+            before: beforePadding,
+            main: mainAxisPadding,
+            cross: crossAxisPadding,
+            empty: child === null,
+            before_paint: customPaint ? yield* readLayout(paintOffset(0, first)) : null,
+            child_paint:
+              customPaint && child !== null ? yield* readLayout(paintOffset(0, first)) : null,
+            child_cache: customCache ? yield* readLayout(cacheOffset(0, first)) : null,
+          }),
+        ));
+      if (child === null) {
+        this.geometry = sliverGeometry(plan.empty!);
+        return;
+      }
+      this.beforePaint.value = plan.before.paint;
+      const next = plan.child;
+      const innerConstraints = constraints.copyWith({
+        scrollOffset: next.scroll,
+        cacheOrigin: next.cache_origin,
+        overlap: next.overlap,
+        remainingPaintExtent: next.paint,
+        remainingCacheExtent: next.cache,
+        crossAxisExtent: plan.cross,
+        precedingScrollExtent: next.preceding,
       });
-      return;
-    }
-    const beforePaddingPaintExtent = paintOffset(0, beforePadding);
-    let overlap = constraints.overlap;
-    if (overlap > 0) overlap = Math.max(0, constraints.overlap - beforePaddingPaintExtent);
-    child.layout(
-      constraints.copyWith({
-        scrollOffset: Math.max(0, constraints.scrollOffset - beforePadding),
-        cacheOrigin: Math.min(0, constraints.cacheOrigin + beforePadding),
-        overlap,
-        remainingPaintExtent: constraints.remainingPaintExtent - paintOffset(0, beforePadding),
-        remainingCacheExtent: constraints.remainingCacheExtent - cacheOffset(0, beforePadding),
-        crossAxisExtent: Math.max(0, constraints.crossAxisExtent - crossAxisPadding),
-        precedingScrollExtent: beforePadding + constraints.precedingScrollExtent,
-      }),
-      { parentUsesSize: true },
-    );
-    const childGeometry = child.geometry!;
-    if (childGeometry.scrollOffsetCorrection !== null) {
-      this.geometry = new SliverGeometry({
-        scrollOffsetCorrection: childGeometry.scrollOffsetCorrection,
-      });
-      return;
-    }
-    const scrollExtent = childGeometry.scrollExtent,
-      beforePaddingCacheExtent = cacheOffset(0, beforePadding),
-      afterPaddingCacheExtent = cacheOffset(
-        beforePadding + scrollExtent,
-        mainAxisPadding + scrollExtent,
-      ),
-      afterPaddingPaintExtent = paintOffset(
-        beforePadding + scrollExtent,
-        mainAxisPadding + scrollExtent,
-      ),
-      mainAxisPaddingCacheExtent = beforePaddingCacheExtent + afterPaddingCacheExtent,
-      mainAxisPaddingPaintExtent = beforePaddingPaintExtent + afterPaddingPaintExtent;
-    const paintExtent = Math.min(
-      beforePaddingPaintExtent +
-        Math.max(childGeometry.paintExtent, childGeometry.layoutExtent + afterPaddingPaintExtent),
-      constraints.remainingPaintExtent,
-    );
-    this.geometry = new SliverGeometry({
-      paintOrigin: childGeometry.paintOrigin,
-      scrollExtent: mainAxisPadding + scrollExtent,
-      paintExtent,
-      layoutExtent: Math.min(mainAxisPaddingPaintExtent + childGeometry.layoutExtent, paintExtent),
-      cacheExtent: Math.min(
-        mainAxisPaddingCacheExtent + childGeometry.cacheExtent,
-        constraints.remainingCacheExtent,
-      ),
-      maxPaintExtent: mainAxisPadding + childGeometry.maxPaintExtent,
-      hitTestExtent: Math.max(
-        mainAxisPaddingPaintExtent + childGeometry.paintExtent,
-        beforePaddingPaintExtent + childGeometry.hitTestExtent,
-      ),
-      hasVisualOverflow: childGeometry.hasVisualOverflow,
+      const inner: InnerScroll | undefined =
+        match && outer ? { outer, insets: dims, view, start: match } : undefined;
+      if (inner) innerScrollConstraints.set(innerConstraints, inner);
+      try {
+        yield* readLayout(child.layout(innerConstraints, { parentUsesSize: true }));
+      } finally {
+        innerScrollConstraints.delete(innerConstraints);
+      }
+      const childGeometry = child.geometry!;
+      if (childGeometry.scrollOffsetCorrection !== null) {
+        this.geometry = new SliverGeometry({
+          scrollOffsetCorrection: childGeometry.scrollOffsetCorrection,
+        });
+        return;
+      }
+      const scrollExtent = childGeometry.scrollExtent;
+      const fused = inner?.finish;
+      if (fused && outer && sameFields(fused.list.shape, sliverShape(childGeometry))) {
+        this.geometry = sliverGeometry(fused.placement.shape);
+        (child.parentData as SliverPhysicalParentData).paintOffset =
+          constraints.axis === Axis.horizontal
+            ? new Offset(fused.offset, padding.top)
+            : new Offset(padding.left, fused.offset);
+        outer.finished = fused.placement;
+        return;
+      }
+      const from = beforePadding + scrollExtent,
+        to = mainAxisPadding + scrollExtent;
+      const leading = {
+        paint: plan.before.paint,
+        cache: customCache ? yield* readLayout(cacheOffset(0, beforePadding)) : plan.before.cache,
+      };
+      this.geometry = sliverGeometry(
+        yield* readLayout(
+          this.requiredLayoutSession.paddedSliver({
+            view,
+            before: beforePadding,
+            main: mainAxisPadding,
+            leading,
+            child: sliverShape(childGeometry),
+            custom_cache: customCache ? yield* readLayout(cacheOffset(from, to)) : null,
+            custom_paint: customPaint ? yield* readLayout(paintOffset(from, to)) : null,
+          }),
+        ),
+      );
+      let calculatedOffset: number;
+      switch (
+        applyGrowthDirectionToAxisDirection(constraints.axisDirection, constraints.growthDirection)
+      ) {
+        case AxisDirection.up:
+          calculatedOffset = yield* readLayout(
+            paintOffset(padding.bottom + scrollExtent, padding.vertical + scrollExtent),
+          );
+          break;
+        case AxisDirection.left:
+          calculatedOffset = yield* readLayout(
+            paintOffset(padding.right + scrollExtent, padding.horizontal + scrollExtent),
+          );
+          break;
+        case AxisDirection.right:
+          calculatedOffset = yield* readLayout(paintOffset(0, padding.left));
+          break;
+        case AxisDirection.down:
+          calculatedOffset = yield* readLayout(paintOffset(0, padding.top));
+          break;
+        default:
+          throw new TypeError('Unknown axis');
+      }
+      (child.parentData as SliverPhysicalParentData).paintOffset =
+        constraints.axis === Axis.horizontal
+          ? new Offset(calculatedOffset, padding.top)
+          : new Offset(padding.left, calculatedOffset);
     });
-    let calculatedOffset: number;
-    switch (
-      applyGrowthDirectionToAxisDirection(constraints.axisDirection, constraints.growthDirection)
-    ) {
-      case AxisDirection.up:
-        calculatedOffset = paintOffset(
-          padding.bottom + scrollExtent,
-          padding.vertical + scrollExtent,
-        );
-        break;
-      case AxisDirection.left:
-        calculatedOffset = paintOffset(
-          padding.right + scrollExtent,
-          padding.horizontal + scrollExtent,
-        );
-        break;
-      case AxisDirection.right:
-        calculatedOffset = paintOffset(0, padding.left);
-        break;
-      case AxisDirection.down:
-        calculatedOffset = paintOffset(0, padding.top);
-        break;
-      default:
-        throw new TypeError('Unknown axis');
-    }
-    (child.parentData as SliverPhysicalParentData).paintOffset =
-      constraints.axis === Axis.horizontal
-        ? new Offset(calculatedOffset, padding.top)
-        : new Offset(padding.left, calculatedOffset);
   }
   protected override hitTestChildren(
     result: SliverHitTestResult,
@@ -238,7 +294,7 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
       'invalid-padding-sliver-child',
       'Position requires this padding child',
     );
-    return this.calculatePaintOffset(this.constraints, { from: 0, to: this.beforePadding });
+    return this.beforePaint.value;
   }
   protected override childCrossAxisPosition(child: RenderSliver): number {
     invariant(
@@ -327,9 +383,12 @@ export class RenderSliverPadding extends RenderSliverEdgeInsetsPadding {
     this._textDirection = value;
     this._markNeedsResolution();
   }
-  protected override performLayout(constraints: SliverConstraints): void {
-    this._resolve();
-    super.performLayout(constraints);
+  protected override performLayout(constraints: SliverConstraints): LayoutResult<void> {
+    const parentPerformLayout = super.performLayout.bind(this);
+    return layoutSteps(this, function* () {
+      this._resolve();
+      yield* readLayout(parentPerformLayout(constraints));
+    });
   }
   override debugFillProperties(properties: DiagnosticPropertiesBuilder): void {
     super.debugFillProperties(properties);

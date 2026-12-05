@@ -2,6 +2,13 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/cupertino/sliding_segmented_control.dart
 // Revision: 71e4717a61786faab4c7aa39825989305ed29e8a
+import {
+  mapLayout,
+  PublishedLayoutValue,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
 import { invariant } from '@urivf/core/foundation/errors';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
 import type { Animation } from '@urivf/core/framework/animation/animation';
@@ -27,7 +34,7 @@ import type { EdgeInsetsGeometry } from '@urivf/core/framework/painting/edge-ins
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import { valueEquals } from '@urivf/core/framework/painting/value-equality';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import type { RenderObject } from '@urivf/core/framework/rendering/object';
 import { ShapeBorderClipper } from '@urivf/core/framework/rendering/shape-border-clipper';
@@ -609,9 +616,9 @@ class SlidingStrip extends MultiChildRenderObjectWidget {
 }
 
 class SlidingRender extends RenderBox {
-  private thumbFrom: Rect | null = null;
-  private thumbTarget: Rect | null = null;
-  private thumbStart = 0;
+  private readonly thumbFrom = new PublishedLayoutValue<Rect | null>(null);
+  private readonly thumbTarget = new PublishedLayoutValue<Rect | null>(null);
+  private readonly thumbStart = new PublishedLayoutValue(0);
   constructor(private options: StripOptions) {
     super();
   }
@@ -627,127 +634,165 @@ class SlidingRender extends RenderBox {
     )
       this.markNeedsLayout();
     if (old.highlighted !== options.highlighted) {
-      this.thumbFrom = current;
-      this.thumbTarget = this.targetThumb();
-      this.thumbStart = 0;
-      if (this.thumbFrom && this.thumbTarget) playSpring(options.animation, options.reduceMotion);
+      this.thumbFrom.value = current;
+      this.thumbTarget.value = this.targetThumb();
+      this.thumbStart.value = 0;
+      if (this.thumbFrom.value && this.thumbTarget.value)
+        playSpring(options.animation, options.reduceMotion);
     }
     this.markNeedsPaint();
   }
 
-  private measure(constraints: BoxConstraints): { size: Size; widths: number[]; gap: number } {
-    const { padding, proportional } = this.options;
-    const count = this.children.length;
-    const inner = constraints.deflate(padding);
-    const gap = Math.min(separatorWidth, inner.maxWidth / Math.max(count - 1, 1));
-    const separators = Math.max(0, count - 1) * gap;
-    const intrinsic = this.children.map((child) => child.getMaxIntrinsicWidth(Infinity));
-    const maximum = Math.max(0, ...intrinsic);
-    const requested = proportional ? intrinsic : intrinsic.map(() => maximum);
-    const sum = requested.reduce((total, width) => total + width, 0);
-    const available = Math.max(0, inner.constrainWidth(sum + separators) - separators);
-    const widths = requested.map((width) =>
-      sum > 0 ? (available * width) / sum : available / count,
-    );
-    const height = Math.max(
-      28,
-      ...this.children.map((child, i) => child.getMaxIntrinsicHeight(widths[i]!)),
-    );
-    return {
-      size: constraints.constrain({
-        width: available + separators + padding.horizontal,
-        height: height + padding.vertical,
-      }),
-      widths,
-      gap,
-    };
+  private measure(constraints: BoxConstraints): LayoutResult<{
+    size: Size;
+    widths: number[];
+    height: number;
+    offsets: { x: number; y: number }[];
+  }> {
+    return layoutSteps(this, function* () {
+      const { padding, proportional } = this.options;
+      const inner = constraints.deflate(padding);
+      const session = this.requiredLayoutSession;
+      const widths = yield* readLayout(
+        mapLayout(this.children, (child) => child.getMaxIntrinsicWidth(Infinity)),
+      );
+      const plan = yield* readLayout(
+        session.slidingWidths({
+          bounds: taffyBounds(inner),
+          widths,
+          proportional,
+          separator: separatorWidth,
+        }),
+      );
+      const heights = yield* readLayout(
+        mapLayout(this.children, (child, i) => child.getMaxIntrinsicHeight(plan.widths[i]!)),
+      );
+      const result = yield* readLayout(
+        session.slidingSlots({
+          bounds: taffyBounds(constraints),
+          plan,
+          heights,
+          padding,
+          rtl: this.options.rtl,
+        }),
+      );
+      return { ...result, widths: plan.widths };
+    });
   }
 
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return this.measure(constraints).size;
+  protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      return (yield* readLayout(this.measure(constraints))).size;
+    });
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
     return this.intrinsicWidth(height, (child, cross) => child.getMinIntrinsicWidth(cross));
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
     return this.intrinsicWidth(height, (child, cross) => child.getMaxIntrinsicWidth(cross));
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return this.measure(new BoxConstraints(0, width)).size.height;
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return (yield* readLayout(this.measure(new BoxConstraints(0, width)))).size.height;
+    });
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
     return this.computeMinIntrinsicHeight(width);
   }
 
   private highestBaseline(
-    query: (child: RenderBox<RenderObject>, index: number) => number | null,
-  ): number | null {
-    let result: number | null = null;
-    this.children.forEach((child, index) => {
-      const offset = query(child, index);
-      if (offset !== null) result = result === null ? offset : Math.min(result, offset);
+    query: (child: RenderBox<RenderObject>, index: number) => LayoutResult<number | null>,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      let result: number | null = null;
+      yield* readLayout(
+        mapLayout(this.children, (child, index) => {
+          return layoutSteps(this, function* () {
+            const offset = yield* readLayout(query(child, index));
+            if (offset !== null) result = result === null ? offset : Math.min(result, offset);
+          });
+        }),
+      );
+      return result;
     });
-    return result;
   }
 
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const { size, widths } = this.measure(constraints);
-    const { padding } = this.options;
-    const height = Math.max(0, size.height - padding.vertical);
-    const result = this.highestBaseline((child, index) =>
-      child.getDryBaseline(BoxConstraints.tightFor(widths[index]!, height), baseline),
-    );
-    return result === null ? null : result + padding.top;
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const { height, widths } = yield* readLayout(this.measure(constraints));
+      const { padding } = this.options;
+      const result = yield* readLayout(
+        this.highestBaseline((child, index) =>
+          child.getDryBaseline(BoxConstraints.tightFor(widths[index]!, height), baseline),
+        ),
+      );
+      return result === null ? null : result + padding.top;
+    });
   }
 
-  protected override computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
+  protected override computeDistanceToActualBaseline(
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
     return this.highestBaseline((child) => {
-      const result = child.getDistanceToActualBaseline(baseline);
-      return result === null ? null : result + child.layoutOffset.y;
+      return layoutSteps(this, function* () {
+        const result = yield* readLayout(child.getDistanceToActualBaseline(baseline));
+        return result === null ? null : result + child.layoutOffset.y;
+      });
     });
   }
 
   private intrinsicWidth(
     height: number,
-    query: (child: RenderBox<RenderObject>, cross: number) => number,
-  ): number {
-    const { padding, proportional } = this.options;
-    const widths = this.children.map((child) =>
-      query(child, Math.max(0, height - padding.vertical)),
-    );
-    const childWidth = proportional
-      ? widths.reduce((total, width) => total + width, 0)
-      : Math.max(0, ...widths) * widths.length;
-    return childWidth + Math.max(0, widths.length - 1) * separatorWidth + padding.horizontal;
-  }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const current = this.currentThumb();
-    const { size, widths, gap } = this.measure(constraints);
-    const { rtl, padding } = this.options;
-    let x = rtl ? size.width - padding.right : padding.left;
-    this.children.forEach((child, i) => {
-      const width = widths[i]!;
-      child.layout(BoxConstraints.tightFor(width, Math.max(0, size.height - padding.vertical)), {
-        parentUsesSize: true,
-      });
-      child.layoutOffset = { x: rtl ? x - width : x, y: padding.top };
-      x += (rtl ? -1 : 1) * (width + gap);
+    query: (child: RenderBox<RenderObject>, cross: number) => LayoutResult<number>,
+  ): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const { padding, proportional } = this.options;
+      const widths = yield* readLayout(
+        mapLayout(this.children, (child) => query(child, Math.max(0, height - padding.vertical))),
+      );
+      return yield* readLayout(
+        this.requiredLayoutSession.slidingIntrinsic({
+          widths,
+          proportional,
+          separator: separatorWidth,
+          padding: padding.horizontal,
+        }),
+      );
     });
-    const target = this.targetThumb();
-    if (
-      current &&
-      target &&
-      this.options.animation.isAnimating &&
-      !target.equals(this.thumbTarget)
-    ) {
-      this.thumbFrom = current;
-      this.thumbStart = this.options.animation.value;
-    }
-    this.thumbTarget = target;
-    return size;
+  }
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const current = this.currentThumb();
+      const { size, widths, offsets, height } = yield* readLayout(this.measure(constraints));
+      yield* readLayout(
+        mapLayout(this.children, (child, i) => {
+          return layoutSteps(this, function* () {
+            const width = widths[i]!;
+            yield* readLayout(
+              child.layout(BoxConstraints.tightFor(width, height), {
+                parentUsesSize: true,
+              }),
+            );
+            child.layoutOffset = offsets[i]!;
+          });
+        }),
+      );
+      const target = this.targetThumb();
+      if (
+        current &&
+        target &&
+        this.options.animation.isAnimating &&
+        !target.equals(this.thumbTarget.value)
+      ) {
+        this.thumbFrom.value = current;
+        this.thumbStart.value = this.options.animation.value;
+      }
+      this.thumbTarget.value = target;
+      return size;
+    });
   }
 
   closestSegment(x: number): number {
@@ -772,12 +817,16 @@ class SlidingRender extends RenderBox {
   }
 
   private currentThumb(): Rect | null {
-    if (this.thumbTarget === null || this.thumbFrom === null || !this.options.animation.isAnimating)
-      return this.thumbTarget;
+    if (
+      this.thumbTarget.value === null ||
+      this.thumbFrom.value === null ||
+      !this.options.animation.isAnimating
+    )
+      return this.thumbTarget.value;
     const t =
-      (this.options.animation.value - this.thumbStart) /
-      Math.max(1 - this.thumbStart, Number.EPSILON);
-    return Rect.lerp(this.thumbFrom, this.thumbTarget, Math.max(0, Math.min(1, t)));
+      (this.options.animation.value - this.thumbStart.value) /
+      Math.max(1 - this.thumbStart.value, Number.EPSILON);
+    return Rect.lerp(this.thumbFrom.value, this.thumbTarget.value, Math.max(0, Math.min(1, t)));
   }
 
   override paint(context: PaintingContext): void {

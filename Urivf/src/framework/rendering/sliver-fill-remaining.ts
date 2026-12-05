@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Urivf fill-remaining contract: bounded inner viewport or intrinsic non-scroll content.
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import {
   RenderSliverSingleBoxAdapter,
-  SliverGeometry,
+  RenderSliver,
+  sliverMetrics,
+  sliverGeometry,
   SliverPhysicalParentData,
 } from './sliver.ts';
 import type { SliverConstraints } from './sliver.ts';
@@ -53,68 +56,61 @@ export class RenderSliverFillRemaining extends RenderSliverSingleBoxAdapter {
   get fillOverscroll(): boolean {
     return this.overscroll;
   }
-  protected override performLayout(constraints: SliverConstraints): void {
-    const child = this.child,
-      extra = this.overscroll ? Math.max(0, -constraints.overlap) : 0;
-    let scrollExtent: number, childExtent: number;
-    if (this.scrollBody) {
-      childExtent = Math.max(
-        0,
-        constraints.remainingPaintExtent - Math.min(0, constraints.overlap),
-      );
-      scrollExtent = constraints.viewportMainAxisExtent;
-    } else {
-      const intrinsic = child
-        ? constraints.axis === Axis.vertical
-          ? child.getMaxIntrinsicHeight(constraints.crossAxisExtent)
-          : child.getMaxIntrinsicWidth(constraints.crossAxisExtent)
-        : 0;
+  protected override performLayout(constraints: SliverConstraints): LayoutResult<void> {
+    return layoutSteps(this, function* () {
+      const child = this.child;
+      const intrinsic =
+        !this.scrollBody && child
+          ? yield* readLayout(
+              constraints.axis === Axis.vertical
+                ? child.getMaxIntrinsicHeight(constraints.crossAxisExtent)
+                : child.getMaxIntrinsicWidth(constraints.crossAxisExtent),
+            )
+          : 0;
       invariant(
         Number.isFinite(intrinsic) && intrinsic >= 0,
         'unbounded-fill-content',
         'Non-scroll fill content requires finite intrinsic extent',
       );
-      scrollExtent = Math.max(
-        0,
-        constraints.viewportMainAxisExtent - constraints.precedingScrollExtent,
-        intrinsic,
+      const plan = yield* readLayout(
+        this.requiredLayoutSession.fillRemaining({
+          view: sliverMetrics(constraints),
+          scroll_body: this.scrollBody,
+          overscroll: this.overscroll,
+          intrinsic,
+          upright: this._getRightWayUp(constraints),
+        }),
       );
-      childExtent = scrollExtent + extra;
-    }
-    if (child)
-      child.layout(
-        constraints.asBoxConstraints({ minExtent: childExtent, maxExtent: childExtent }),
-        { parentUsesSize: true },
-      );
-    const origin = this.overscroll ? Math.min(0, constraints.overlap) : 0,
-      painted = Math.min(
-        Math.max(0, childExtent - constraints.scrollOffset),
-        constraints.remainingPaintExtent - origin,
-      );
-    this.geometry = new SliverGeometry({
-      scrollExtent,
-      paintOrigin: origin,
-      paintExtent: painted,
-      layoutExtent: Math.min(
-        painted,
-        this.calculatePaintOffset(constraints, { from: 0, to: scrollExtent }),
-      ),
-      maxPaintExtent: childExtent,
-      cacheExtent: this.calculateCacheOffset(constraints, { from: 0, to: scrollExtent }),
-      hasVisualOverflow: constraints.scrollOffset > 0 || painted < childExtent,
+      const childExtent = plan.extent;
+      if (child)
+        yield* readLayout(
+          child.layout(
+            constraints.asBoxConstraints({ minExtent: childExtent, maxExtent: childExtent }),
+            { parentUsesSize: true },
+          ),
+        );
+      const g = plan.geometry;
+      if (this.calculatePaintOffset !== RenderSliver.prototype.calculatePaintOffset)
+        g.layout = Math.min(
+          g.paint,
+          yield* readLayout(this.calculatePaintOffset(constraints, { from: 0, to: g.scroll })),
+        );
+      if (this.calculateCacheOffset !== RenderSliver.prototype.calculateCacheOffset)
+        g.cache = yield* readLayout(
+          this.calculateCacheOffset(constraints, { from: 0, to: g.scroll }),
+        );
+      this.geometry = sliverGeometry(g);
+      if (child) {
+        const position = plan.position,
+          data = child.parentData;
+        invariant(
+          data instanceof SliverPhysicalParentData,
+          'invalid-fill-parent-data',
+          'Fill child requires physical sliver parent data',
+        );
+        data.paintOffset =
+          constraints.axis === Axis.vertical ? new Offset(0, position) : new Offset(position, 0);
+      }
     });
-    if (child) {
-      const position = this._getRightWayUp(constraints)
-          ? -constraints.scrollOffset
-          : painted - childExtent + constraints.scrollOffset,
-        data = child.parentData;
-      invariant(
-        data instanceof SliverPhysicalParentData,
-        'invalid-fill-parent-data',
-        'Fill child requires physical sliver parent data',
-      );
-      data.paintOffset =
-        constraints.axis === Axis.vertical ? new Offset(0, position) : new Offset(position, 0);
-    }
   }
 }

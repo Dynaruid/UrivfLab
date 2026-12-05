@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter rendering/shifted_box.dart at the recorded upstream pin.
+import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import {
   contains,
@@ -33,29 +34,37 @@ export abstract class RenderShiftedBox extends RenderBox {
     this.assertCanMutateLayoutProperty();
     this.setChildren(value ? [value] : []);
   }
-  protected abstract override performLayout(constraints: BoxConstraints): Size;
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return this.child?.getMinIntrinsicWidth(height) ?? 0;
+  protected abstract override performLayout(constraints: BoxConstraints): LayoutResult<Size>;
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    return afterLayout(this.child?.getMinIntrinsicWidth(height), (value) => value ?? 0);
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return this.child?.getMaxIntrinsicWidth(height) ?? 0;
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return afterLayout(this.child?.getMaxIntrinsicWidth(height), (value) => value ?? 0);
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return this.child?.getMinIntrinsicHeight(width) ?? 0;
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return afterLayout(this.child?.getMinIntrinsicHeight(width), (value) => value ?? 0);
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return this.child?.getMaxIntrinsicHeight(width) ?? 0;
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return afterLayout(this.child?.getMaxIntrinsicHeight(width), (value) => value ?? 0);
   }
-  protected override computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
-    const child = this.child,
-      value = child?.getDistanceToActualBaseline(baseline) ?? null;
-    return value === null || !child ? null : value + child.layoutOffset.y;
+  protected override computeDistanceToActualBaseline(
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const child = this.child,
+        value = (yield* readLayout(child?.getDistanceToActualBaseline(baseline))) ?? null;
+      return value === null || !child
+        ? null
+        : this.requiredLayoutSession.positionedBaseline([
+            { baseline: value, offset: child.layoutOffset.y },
+          ]);
+    });
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    return this.child?.getDryBaseline(constraints, baseline) ?? null;
+  ): LayoutResult<number | null> {
+    return afterLayout(this.child?.getDryBaseline(constraints, baseline), (value) => value ?? null);
   }
   override paint(context: PaintingContext): void {
     const child = this.child;
@@ -66,6 +75,7 @@ export abstract class RenderShiftedBox extends RenderBox {
     result: HitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
+    if (!this.hasSize && this.owner?.taffy?.target === 'native') return false;
     invariant(this.hasSize, 'missing-hit-test-size', 'Hit testing requires a laid-out size');
     if (!contains({ x: 0, y: 0, ...this.size }, position)) return false;
     let hit = this.hitTestChildren(position, result, toLocal);
@@ -152,17 +162,24 @@ export abstract class RenderAligningShiftedBox extends RenderShiftedBox {
     this._textDirection = value;
     this._markNeedResolution();
   }
-  protected alignChild(): void {
+  protected alignedOffset(size: Size, child: Size): LayoutResult<OffsetValue> {
+    const a = this.resolvedAlignment;
+    if (a.alongOffset !== Alignment.prototype.alongOffset)
+      return a.alongOffset(new OffsetValue(size.width - child.width, size.height - child.height));
+    return afterLayout(
+      this.requiredLayoutSession.alignedOffset({ parent: size, child, x: a.x, y: a.y }),
+      (offset) => new OffsetValue(offset.x, offset.y),
+    );
+  }
+  protected alignChild(): LayoutResult<void> {
     const child = this.child;
     invariant(
       child && child.hasSize && !child.needsLayout && this.hasSize,
       'unlaid-aligned-child',
       'alignChild requires current child and parent sizes',
     );
-    const size = this.size,
-      childSize = child.size;
-    child.layoutOffset = this.resolvedAlignment.alongOffset(
-      new OffsetValue(size.width - childSize.width, size.height - childSize.height),
-    );
+    return afterLayout(this.alignedOffset(this.size, child.size), (offset) => {
+      child.layoutOffset = offset;
+    });
   }
 }

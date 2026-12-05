@@ -35,6 +35,7 @@ export interface TextServiceFactory<TText extends TextLayoutService = TextLayout
   create(resources: ResourceRegistry): TText;
 }
 export interface BackendServices<TText extends TextLayoutService = TextLayoutService> {
+  readonly taffy?: import('./taffy.ts').TaffySession;
   readonly platformViews?: import('./platform-views.ts').PlatformViewRegistry;
   readonly setViewLocale?: (locale: string, textDirection: 'ltr' | 'rtl') => void;
   readonly dialogWindows?: DialogWindowHost;

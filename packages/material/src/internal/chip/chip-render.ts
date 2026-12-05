@@ -2,6 +2,13 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/chip.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
 import {
+  PublishedLayoutValue,
+  afterLayout,
+  layoutSteps,
+  readLayout,
+  type LayoutResult,
+} from '@urivf/core/framework/rendering/layout-result';
+import {
   MultiChildRenderObjectWidget,
   SingleChildRenderObjectWidget,
 } from '@urivf/core/framework/widgets/framework';
@@ -14,7 +21,7 @@ import type {
   TextBaseline,
 } from '@urivf/core/framework/rendering/object';
 import { RenderConstrainedBox, RenderProxyBox } from '@urivf/core/framework/rendering/boxes';
-import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
 import { LayerHandle, type OpacityLayer } from '@urivf/core/framework/rendering/layer';
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import type { SemanticsConfiguration } from '@urivf/core/framework/semantics/semantics';
@@ -53,15 +60,6 @@ export interface ChipRenderOptions {
   readonly avatarBorder: ShapeBorder;
   readonly avatarBoxConstraints: BoxConstraints | null;
   readonly deleteIconBoxConstraints: BoxConstraints | null;
-}
-interface ChipSizes {
-  readonly overall: Size /** @dartType double */;
-  readonly content: number;
-  readonly densityY: number;
-  readonly avatar: Size;
-  readonly label: Size;
-  readonly deleteIcon: Size;
-  readonly labelConstraints: BoxConstraints;
 }
 export class ChipRenderWidget extends MultiChildRenderObjectWidget {
   constructor(readonly options: ChipRenderOptions) {
@@ -105,8 +103,8 @@ export function hitIsOnDeleteIcon(
 export class RenderChip extends RenderBox {
   private options: ChipRenderOptions;
   private direction: 'ltr' | 'rtl';
-  private deleteRect = Rect.zero;
-  private pressRect = Rect.zero;
+  private readonly deleteRect = new PublishedLayoutValue(Rect.zero);
+  private readonly pressRect = new PublishedLayoutValue(Rect.zero);
   private readonly avatarOpacity = new LayerHandle<OpacityLayer>();
   private readonly labelOpacity = new LayerHandle<OpacityLayer>();
   private readonly deleteOpacity = new LayerHandle<OpacityLayer>();
@@ -205,203 +203,132 @@ export class RenderChip extends RenderBox {
       this.deleteOpacity.dispose();
     }
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return (
-      this.theme.padding.horizontal +
-      this.theme.labelPadding.horizontal +
-      this.avatar.getMinIntrinsicWidth(height) +
-      this.label.getMinIntrinsicWidth(height) +
-      this.deleteIcon.getMinIntrinsicWidth(height)
-    );
-  }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return (
-      this.theme.padding.horizontal +
-      this.theme.labelPadding.horizontal +
-      this.avatar.getMaxIntrinsicWidth(height) +
-      this.label.getMaxIntrinsicWidth(height) +
-      this.deleteIcon.getMaxIntrinsicWidth(height)
-    );
-  }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return Math.max(
-      32,
-      this.theme.padding.vertical +
-        this.theme.labelPadding.vertical +
-        this.label.getMinIntrinsicHeight(width),
-    );
-  }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return this.computeMinIntrinsicHeight(width);
-  }
-  protected override computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
-    const value = this.label.getDistanceToActualBaseline(baseline);
-    return value === null ? null : value + this.label.layoutOffset.y;
-  }
-  private sizes(constraints: BoxConstraints, dry: boolean): ChipSizes {
-    const t = this.theme,
-      o = this.options,
-      inner = constraints.loosen(),
-      raw = this.label.getDryLayout(inner),
-      content = Math.max(
-        32 - t.padding.vertical + t.labelPadding.vertical,
-        raw.height + t.labelPadding.vertical,
-      ),
-      layout = (child: RenderBox<RenderObject>, c: BoxConstraints): Size => {
-        if (dry) return child.getDryLayout(c);
-        child.layout(c, { parentUsesSize: true });
-        return child.size;
-      },
-      avatarBox = layout(
-        this.avatar,
-        o.avatarBoxConstraints ?? BoxConstraints.tightFor(content, content),
-      ),
-      avatar = {
-        width:
-          !t.showCheckmark && !t.showAvatar
-            ? 0
-            : (t.showAvatar ? avatarBox.width : content) * o.avatarDrawerAnimation.value,
-        height: !t.showCheckmark && !t.showAvatar ? content : avatarBox.height,
-      },
-      deleteBox = layout(
-        this.deleteIcon,
-        o.deleteIconBoxConstraints ?? BoxConstraints.tightFor(content, content),
-      ),
-      deleteIcon = {
-        width: this.deleteIconShowing ? deleteBox.width * o.deleteDrawerAnimation.value : 0,
-        height: this.deleteIconShowing ? deleteBox.height : content,
-      },
-      free = Math.max(
-        0,
-        inner.maxWidth -
-          avatar.width -
-          deleteIcon.width -
-          t.labelPadding.horizontal -
-          t.padding.horizontal,
-      ),
-      labelConstraints = new BoxConstraints(
-        0,
-        Number.isFinite(free) ? free : raw.width,
-        raw.height,
-        content,
-      ),
-      labelBox = layout(this.label, labelConstraints),
-      label = {
-        width: labelBox.width + t.labelPadding.horizontal,
-        height: labelBox.height + t.labelPadding.vertical,
-      },
-      densityY = t.visualDensity.baseSizeAdjustment.dy / 2;
-    return {
-      overall: { width: avatar.width + label.width + deleteIcon.width, height: content + densityY },
-      content,
-      densityY,
-      avatar,
-      label,
-      deleteIcon,
-      labelConstraints,
-    };
-  }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    const s = this.sizes(constraints, true);
-    return constraints.constrain({
-      width: s.overall.width + this.theme.padding.horizontal,
-      height: s.overall.height + this.theme.padding.vertical,
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const extents = [
+        yield* readLayout(this.avatar.getMinIntrinsicWidth(height)),
+        yield* readLayout(this.label.getMinIntrinsicWidth(height)),
+        yield* readLayout(this.deleteIcon.getMinIntrinsicWidth(height)),
+      ];
+      return this.requiredLayoutSession.chipIntrinsic({
+        horizontal: true,
+        padding: this.theme.padding.horizontal,
+        label_padding: this.theme.labelPadding.horizontal,
+        extents,
+      });
     });
   }
-  protected override computeDryBaseline(
-    constraints: BoxConstraints,
-    baseline: TextBaseline,
-  ): number | null {
-    const s = this.sizes(constraints, true),
-      value = this.label.getDryBaseline(s.labelConstraints, baseline);
-    return value === null
-      ? null
-      : value +
-          (s.content - s.label.height + s.densityY) / 2 +
-          this.theme.padding.top +
-          this.theme.labelPadding.top;
-  }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const s = this.sizes(constraints, false),
-      t = this.theme,
-      center = (size: Size, x: number) => ({
-        x: x - (this.direction === 'rtl' ? size.width : 0),
-        y: (s.content - size.height + s.densityY) / 2,
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      const extents = [
+        yield* readLayout(this.avatar.getMaxIntrinsicWidth(height)),
+        yield* readLayout(this.label.getMaxIntrinsicWidth(height)),
+        yield* readLayout(this.deleteIcon.getMaxIntrinsicWidth(height)),
+      ];
+      return this.requiredLayoutSession.chipIntrinsic({
+        horizontal: true,
+        padding: this.theme.padding.horizontal,
+        label_padding: this.theme.labelPadding.horizontal,
+        extents,
       });
-    let avatar = { x: 0, y: 0 },
-      label = { x: 0, y: 0 },
-      deleteIcon = { x: 0, y: 0 };
-    if (this.direction === 'rtl') {
-      let start = s.overall.width;
-      if (t.showCheckmark || t.showAvatar) {
-        avatar = center(s.avatar, start);
-        start -= s.avatar.width;
-      }
-      label = center(s.label, start);
-      start -= s.label.width;
-      if (this.deleteIconShowing) {
-        this.deleteRect = Rect.fromLTWH(
-          0,
-          0,
-          s.deleteIcon.width + t.padding.right,
-          s.overall.height + t.padding.vertical,
-        );
-        deleteIcon = center(s.deleteIcon, start);
-      } else this.deleteRect = Rect.zero;
-      this.pressRect = t.canTapBody
-        ? Rect.fromLTWH(
-            this.deleteRect.width,
-            0,
-            s.overall.width - this.deleteRect.width + t.padding.horizontal,
-            s.overall.height + t.padding.vertical,
-          )
-        : Rect.zero;
-    } else {
-      let start = 0;
-      if (t.showCheckmark || t.showAvatar) {
-        avatar = center(s.avatar, start - this.avatar.size.width + s.avatar.width);
-        start += s.avatar.width;
-      }
-      label = center(s.label, start);
-      start += s.label.width;
-      this.pressRect = t.canTapBody
-        ? Rect.fromLTWH(
-            0,
-            0,
-            this.deleteIconShowing
-              ? start + t.padding.left
-              : s.overall.width + t.padding.horizontal,
-            s.overall.height + t.padding.vertical,
-          )
-        : Rect.zero;
-      start -= this.deleteIcon.size.width - s.deleteIcon.width;
-      if (this.deleteIconShowing) {
-        deleteIcon = center(s.deleteIcon, start);
-        this.deleteRect = Rect.fromLTWH(
-          start + t.padding.left,
-          0,
-          s.deleteIcon.width + t.padding.right,
-          s.overall.height + t.padding.vertical,
-        );
-      } else this.deleteRect = Rect.zero;
-    }
-    label.y += (s.label.height - t.labelPadding.vertical - this.label.size.height) / 2;
-    this.avatar.layoutOffset = { x: t.padding.left + avatar.x, y: t.padding.top + avatar.y };
-    this.label.layoutOffset = {
-      x: t.padding.left + label.x + t.labelPadding.left,
-      y: t.padding.top + label.y + t.labelPadding.top,
-    };
-    this.deleteIcon.layoutOffset = {
-      x: t.padding.left + deleteIcon.x,
-      y: t.padding.top + deleteIcon.y,
-    };
-    return constraints.constrain({
-      width: s.overall.width + t.padding.horizontal,
-      height: s.overall.height + t.padding.vertical,
+    });
+  }
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.requiredLayoutSession.chipIntrinsic({
+        horizontal: false,
+        padding: this.theme.padding.vertical,
+        label_padding: this.theme.labelPadding.vertical,
+        extents: [yield* readLayout(this.label.getMinIntrinsicHeight(width))],
+      });
+    });
+  }
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return this.computeMinIntrinsicHeight(width);
+  }
+  protected override computeDistanceToActualBaseline(
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const value = yield* readLayout(this.label.getDistanceToActualBaseline(baseline));
+      return value === null ? null : value + this.label.layoutOffset.y;
+    });
+  }
+  private sizes(constraints: BoxConstraints, dry: boolean) {
+    return layoutSteps(this, function* () {
+      const t = this.theme,
+        o = this.options,
+        raw = yield* readLayout(this.label.getDryLayout(constraints.loosen()));
+      const style = {
+        padding: t.padding,
+        label_padding: t.labelPadding,
+        density: t.visualDensity.baseSizeAdjustment.dy,
+        avatar: t.showAvatar,
+        checkmark: t.showCheckmark,
+        delete: this.deleteIconShowing,
+        body: t.canTapBody,
+        rtl: this.direction === 'rtl',
+        avatar_progress: o.avatarDrawerAnimation.value,
+        delete_progress: o.deleteDrawerAnimation.value,
+      };
+      const input = {
+        bounds: taffyBounds(constraints),
+        style,
+        raw,
+        avatar: null as Size | null,
+        delete: null as Size | null,
+        label: null as Size | null,
+      };
+      const measure = (child: RenderBox<RenderObject>, box: BoxConstraints) =>
+        dry
+          ? child.getDryLayout(box)
+          : afterLayout(child.layout(box, { parentUsesSize: true }), () => child.size);
+      const session = this.requiredLayoutSession;
+      const { icon_extent } = yield* readLayout(session.layoutChip(input));
+      const icons = BoxConstraints.tightFor(icon_extent, icon_extent);
+      input.avatar = yield* readLayout(measure(this.avatar, o.avatarBoxConstraints ?? icons));
+      input.delete = yield* readLayout(
+        measure(this.deleteIcon, o.deleteIconBoxConstraints ?? icons),
+      );
+      const b = (yield* readLayout(session.layoutChip(input))).label_bounds!;
+      const labelConstraints = new BoxConstraints(
+        b.min_width,
+        b.max_width,
+        b.min_height,
+        b.max_height,
+      );
+      input.label = yield* readLayout(measure(this.label, labelConstraints));
+      const placement = (yield* readLayout(session.layoutChip(input))).placement!;
+      return { placement, labelConstraints };
+    });
+  }
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
+    return afterLayout(this.sizes(c, true), (s) => s.placement.size);
+  }
+  protected override computeDryBaseline(
+    c: BoxConstraints,
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const s = yield* readLayout(this.sizes(c, true));
+      const value = yield* readLayout(this.label.getDryBaseline(s.labelConstraints, baseline));
+      return this.requiredLayoutSession.positionedBaseline([
+        { offset: s.placement.dry_label_y, baseline: value },
+      ]);
+    });
+  }
+  protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
+    return afterLayout(this.sizes(c, false), ({ placement: g }) => {
+      this.avatar.layoutOffset = g.avatar;
+      this.label.layoutOffset = g.label;
+      this.deleteIcon.layoutOffset = g.delete;
+      this.pressRect.value = Rect.fromLTWH(g.press.x, 0, g.press.width, g.press.height);
+      this.deleteRect.value = Rect.fromLTWH(g.remove.x, 0, g.remove.width, g.remove.height);
+      return g.size;
     });
   }
   protected override hitTestSelf(position: { readonly x: number; readonly y: number }): boolean {
-    return this.deleteRect.contains(position) || this.pressRect.contains(position);
+    return this.deleteRect.value.contains(position) || this.pressRect.value.contains(position);
   }
   override hitTest(
     position: {

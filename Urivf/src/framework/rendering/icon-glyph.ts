@@ -2,11 +2,12 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // The Icon owns its glyph, fixed box, centering and semantics as one render
 // primitive. There is no user Widget/State boundary inside this composition.
+import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { RenderProxyBox } from './boxes.ts';
 import { RenderParagraph } from './paragraph.ts';
 import type { RichParagraphConfiguration } from './paragraph.ts';
 import type { RenderObject, TextBaseline } from './object.ts';
-import { BoxConstraints } from './constraints.ts';
+import { BoxConstraints, taffyBounds } from './constraints.ts';
 import type { ParagraphContext } from '../../ui/paragraph.ts';
 import type { Size } from '../../ui/geometry.ts';
 import { multiply } from '../../ui/geometry.ts';
@@ -69,33 +70,59 @@ export class RenderIconGlyph extends RenderProxyBox {
   protected override computeMaxIntrinsicHeight(_width: number): number {
     return this.additional.minHeight;
   }
-  protected override computeDryLayout(constraints: BoxConstraints): Size {
-    return this.additional.enforce(constraints).smallest;
+  private glyphPlan(c: BoxConstraints, glyph: Size | null = null) {
+    return this.requiredLayoutSession.iconBox({
+      bounds: taffyBounds(c),
+      preferred: taffyBounds(this.additional),
+      glyph,
+    });
+  }
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
+    return afterLayout(this.glyphPlan(c), (v) => v.size);
   }
   protected override computeDryBaseline(
     constraints: BoxConstraints,
     baseline: TextBaseline,
-  ): number | null {
-    const box = this.additional.enforce(constraints),
-      inner = box.loosen(),
-      value = this.paragraph.getDryBaseline(inner, baseline);
-    return value === null
-      ? null
-      : value + (box.minHeight - this.paragraph.getDryLayout(inner).height) / 2;
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const { measure: b } = yield* readLayout(this.glyphPlan(constraints));
+      const inner = new BoxConstraints(b.min_width, b.max_width, b.min_height, b.max_height);
+      const value = yield* readLayout(this.paragraph.getDryBaseline(inner, baseline));
+      if (value === null) return null;
+      const glyph = yield* readLayout(this.paragraph.getDryLayout(inner));
+      const { offset } = yield* readLayout(this.glyphPlan(constraints, glyph));
+      return yield* readLayout(
+        this.requiredLayoutSession.positionedBaseline([{ baseline: value, offset: offset.y }]),
+      );
+    });
   }
-  protected override computeDistanceToActualBaseline(baseline: TextBaseline): number | null {
-    const value = this.paragraph.getDistanceToActualBaseline(baseline);
-    return value === null ? null : value + this.paragraph.layoutOffset.y;
+  protected override computeDistanceToActualBaseline(
+    baseline: TextBaseline,
+  ): LayoutResult<number | null> {
+    return layoutSteps(this, function* () {
+      const value = yield* readLayout(this.paragraph.getDistanceToActualBaseline(baseline));
+      return value === null
+        ? null
+        : yield* readLayout(
+            this.requiredLayoutSession.positionedBaseline([
+              { baseline: value, offset: this.paragraph.layoutOffset.y },
+            ]),
+          );
+    });
   }
-  protected override performLayout(constraints: BoxConstraints): Size {
-    const box = this.additional.enforce(constraints),
-      size = box.smallest;
-    this.paragraph.layout(box.loosen(), { parentUsesSize: true });
-    this.paragraph.layoutOffset = {
-      x: (size.width - this.paragraph.size.width) / 2,
-      y: (size.height - this.paragraph.size.height) / 2,
-    };
-    return size;
+  protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
+    return layoutSteps(this, function* () {
+      const { measure: b } = yield* readLayout(this.glyphPlan(constraints));
+      yield* readLayout(
+        this.paragraph.layout(
+          new BoxConstraints(b.min_width, b.max_width, b.min_height, b.max_height),
+          { parentUsesSize: true },
+        ),
+      );
+      const result = yield* readLayout(this.glyphPlan(constraints, this.paragraph.size));
+      this.paragraph.layoutOffset = result.offset;
+      return result.size;
+    });
   }
   // Mirroring affects glyph paint only. Hit tests and baseline/semantics retain
   // the same geometry as Transform.scale(transformHitTests:false).

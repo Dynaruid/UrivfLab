@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { testLayoutSession } from '../../../Urivf/tests/taffy-test-session.mjs';
+import { BorderRadius } from '@urivf/core/framework/painting/border-radius';
+import { RoundedSuperellipseBorder } from '@urivf/core/framework/painting/rounded-superellipse-border';
+import { Radius } from '@urivf/core/ui/radius';
+import { Rect } from '@urivf/core/ui/rect';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
@@ -72,7 +77,7 @@ async function exercise(widget, verify, { rtl = false, width, height } = {}) {
     async () => {},
     (callback) => scheduler.addPostFrame(callback),
   );
-  const pipeline = new PipelineOwner({ accessibilityEnabled: false });
+  const pipeline = new PipelineOwner({ accessibilityEnabled: false, taffy: testLayoutSession() });
   const gestures = new GestureBinding({
     devicePixelRatioForView: () => 1,
     gestureArena: owner.gestures,
@@ -120,7 +125,7 @@ async function exercise(widget, verify, { rtl = false, width, height } = {}) {
   const paints = () => {
     const commands = [];
     strip().paint({
-      canvas: { drawRRect: (rect, paint) => commands.push({ rect, ...paint.snapshot() }) },
+      drawPath: (path, paint) => commands.push({ path: path.snapshot(), ...paint.snapshot() }),
       paintChild() {},
     });
     return commands;
@@ -202,18 +207,20 @@ test(
         assert.deepEqual(
           paints()
             .filter((paint) => paint.style === 'stroke')
-            .map(({ rect, strokeWidth }) => [
-              rect.left,
-              rect.right,
-              rect.tlRadiusX,
-              rect.trRadiusX,
-              strokeWidth,
-            ]),
-          [
-            [90, 135, 0, 3, 1],
-            [45, 90, 0, 0, 1],
-            [0, 45, 3, 0, 1],
-          ],
+            .map(({ path, strokeWidth }) => ({ path, strokeWidth })),
+          [90, 45, 0].map((x) => {
+            const corner = Radius.circular(3);
+            const borderRadius =
+              x === 90
+                ? BorderRadius.only({ topRight: corner, bottomRight: corner })
+                : x === 0
+                  ? BorderRadius.only({ topLeft: corner, bottomLeft: corner })
+                  : BorderRadius.zero;
+            const path = new RoundedSuperellipseBorder({ borderRadius }).getOuterPath(
+              Rect.fromLTWH(x, 0, 45, 35),
+            );
+            return { path: path.snapshot(), strokeWidth: 1 };
+          }),
         );
       },
       { rtl: true },

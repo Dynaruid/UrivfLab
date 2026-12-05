@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from pinned rendering/image.dart; the setter takes ownership of its Image handle.
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
+import { taffyBounds } from './taffy-tree.ts';
 import { invariant } from '../../foundation/errors.ts';
 import type { ValueListenable } from '../../foundation/notifier.ts';
 import type { DiagnosticPropertiesBuilder } from '../../foundation/diagnostics.ts';
@@ -320,36 +322,54 @@ export class RenderImage extends RenderBox {
     this.resolvedAlignment = this.positioning.resolve(this.direction);
     this.flipHorizontally = this.directional && this.direction === 'rtl';
   }
-  private sizeForConstraints(constraints: BoxConstraints): Size {
-    constraints = BoxConstraints.tightFor(this.w, this.h).enforce(constraints);
-    return this.value === null
-      ? constraints.smallest
-      : constraints.constrainSizeAndAttemptToPreserveAspectRatio({
-          width: this.value.width / this.density,
-          height: this.value.height / this.density,
-        });
+  private sizeForConstraints(constraints: BoxConstraints): LayoutResult<Size> {
+    const session = this.layoutSession;
+    invariant(session, 'missing-taffy-session', 'Image requires a Taffy layout session');
+    return session.layoutImage({
+      bounds: taffyBounds(constraints),
+      width: this.w,
+      height: this.h,
+      pixels: this.value ? { width: this.value.width, height: this.value.height } : null,
+      scale: this.density,
+    });
   }
-  protected override computeDryLayout(c: BoxConstraints): Size {
+  protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
     return this.sizeForConstraints(c);
   }
-  protected override performLayout(c: BoxConstraints): Size {
+  protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
     return this.sizeForConstraints(c);
   }
-  protected override computeMinIntrinsicWidth(height: number): number {
-    return this.w === null && this.h === null
-      ? 0
-      : this.sizeForConstraints(BoxConstraints.tightForFinite(Infinity, height)).width;
+  protected override computeMinIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.w === null && this.h === null
+        ? 0
+        : (yield* readLayout(
+            this.sizeForConstraints(BoxConstraints.tightForFinite(Infinity, height)),
+          )).width;
+    });
   }
-  protected override computeMaxIntrinsicWidth(height: number): number {
-    return this.sizeForConstraints(BoxConstraints.tightForFinite(Infinity, height)).width;
+  protected override computeMaxIntrinsicWidth(height: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return (yield* readLayout(
+        this.sizeForConstraints(BoxConstraints.tightForFinite(Infinity, height)),
+      )).width;
+    });
   }
-  protected override computeMinIntrinsicHeight(width: number): number {
-    return this.w === null && this.h === null
-      ? 0
-      : this.sizeForConstraints(BoxConstraints.tightForFinite(width, Infinity)).height;
+  protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return this.w === null && this.h === null
+        ? 0
+        : (yield* readLayout(
+            this.sizeForConstraints(BoxConstraints.tightForFinite(width, Infinity)),
+          )).height;
+    });
   }
-  protected override computeMaxIntrinsicHeight(width: number): number {
-    return this.sizeForConstraints(BoxConstraints.tightForFinite(width, Infinity)).height;
+  protected override computeMaxIntrinsicHeight(width: number): LayoutResult<number> {
+    return layoutSteps(this, function* () {
+      return (yield* readLayout(
+        this.sizeForConstraints(BoxConstraints.tightForFinite(width, Infinity)),
+      )).height;
+    });
   }
   protected override hitTestSelf(_position: Offset): boolean {
     return true;
