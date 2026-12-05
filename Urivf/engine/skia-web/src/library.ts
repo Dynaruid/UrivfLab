@@ -1,5 +1,6 @@
 import { readWebImageBytes } from './image-bytes.ts';
-import { browserWebPSize, decodeBrowserWebP, resizeBrowserWebP } from './webp-decode.ts';
+import { browserWebPSize, decodeBrowserWebP } from './webp-decode.ts';
+import type { BrowserWebP } from './webp-decode.ts';
 import { createEnginePath } from './path.ts';
 import { invariant } from '@urivf/core/foundation/errors';
 import type { PathSnapshot, PathQueryService } from '@urivf/core/ui/path';
@@ -643,42 +644,25 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
     options: ImageDecodeOptions,
   ): NativeImageCodec | Promise<NativeImageCodec> {
     this.ensureOpen();
-    const source = browserWebPSize(bytes);
-    if (!source) return this.instantiateImageCodec(bytes, options);
-
-    const target = imageTargetSize(source.width, source.height, options);
-    const resize = target.width !== source.width || target.height !== source.height;
-    const cost = target.width * target.height * 4;
-    // A browser may transiently decode at source size, even when returning a resized bitmap.
-    const reserved = resize
-      ? source.width * source.height * 4 + cost * 4 + bytes.byteLength * 2
-      : cost * 3 + bytes.byteLength;
-    if (this.codecBytes + this.dynamicImageBytes + reserved <= webImageByteBudget) {
-      if (!resize && typeof ImageDecoder === 'function')
-        return this.instantiateWebP(bytes, target, cost, reserved, () =>
-          decodeBrowserWebP(bytes, source),
-        );
-      if (
-        resize &&
-        target.width <= source.width &&
-        target.height <= source.height &&
-        typeof createImageBitmap === 'function'
-      )
-        return this.instantiateWebP(bytes, target, cost, reserved, () =>
-          resizeBrowserWebP(bytes, target),
-        );
+    // Keep target-size callbacks and resampling on the established codec path.
+    const size =
+      options.targetWidth == null && options.targetHeight == null && !options.getTargetSize
+        ? browserWebPSize(bytes)
+        : null;
+    if (size) {
+      const cost = size.width * size.height * 4;
+      const reserved = cost * 3 + bytes.byteLength;
+      if (this.codecBytes + this.dynamicImageBytes + reserved <= webImageByteBudget)
+        return this.instantiateWebP(bytes, options, size, cost, reserved);
     }
-    return this.instantiateImageCodec(bytes, {
-      targetWidth: target.width,
-      targetHeight: target.height,
-    });
+    return this.instantiateImageCodec(bytes, options);
   }
   private async instantiateWebP(
     bytes: Uint8Array,
-    size: { width: number; height: number },
+    options: ImageDecodeOptions,
+    size: BrowserWebP,
     cost: number,
     reserved: number,
-    decode: () => Promise<Uint8Array<ArrayBuffer> | null>,
   ): Promise<NativeImageCodec> {
     const info = {
       width: size.width,
@@ -691,7 +675,7 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
     let image: Image | null = null;
     let retainedPixels: Uint8Array<ArrayBuffer> | null = null;
     try {
-      const pixels = await decode();
+      const pixels = await decodeBrowserWebP(bytes, size);
       this.ensureOpen();
       if (pixels) {
         // CanvasKit can upload these immutable browser bytes straight into
@@ -703,11 +687,7 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
     } finally {
       this.codecBytes -= reserved;
     }
-    if (!image)
-      return this.instantiateImageCodec(bytes, {
-        targetWidth: size.width,
-        targetHeight: size.height,
-      });
+    if (!image) return this.instantiateImageCodec(bytes, options);
 
     this.codecBytes += cost;
     // A codec and each published frame hold independent lifetime references.

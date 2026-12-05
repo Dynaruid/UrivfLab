@@ -2,7 +2,7 @@
 import { imageLimits } from '@urivf/core/hosting/images';
 
 type ImageSize = { readonly width: number; readonly height: number };
-export type BrowserWebP = ImageSize & { readonly profile?: Uint8Array };
+export type BrowserWebP = ImageSize & { readonly legacyProfile?: Uint8Array };
 
 // The 456-byte sRGB profile published by Google Inc. in 2016. Chromium 109
 // can return packed RGB without reporting the color space on VideoFrame.
@@ -46,7 +46,7 @@ function supportsRgbaCopy(): boolean {
 /** Admit one opaque VP8 frame, with an optional ICC profile. Other WebP
  * features use the CanvasKit codec. Bound the decoded size before enqueueing. */
 export function browserWebPSize(bytes: Uint8Array): BrowserWebP | null {
-  if (bytes.length < 30) return null;
+  if (typeof ImageDecoder !== 'function' || bytes.length < 30) return null;
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const u32 = (at: number) => data.getUint32(at, true);
   if (
@@ -94,52 +94,19 @@ export function browserWebPSize(bytes: Uint8Array): BrowserWebP | null {
     pixels < 512 * 512
   )
     return null;
-  return profile ? { width, height, profile } : { width, height };
-}
-
-/** Decode and resize asynchronously, then retain only target-sized sRGB pixels. */
-export async function resizeBrowserWebP(
-  bytes: Uint8Array,
-  { width, height }: ImageSize,
-): Promise<Uint8Array<ArrayBuffer> | null> {
-  let bitmap: ImageBitmap | undefined;
-  let canvas: HTMLCanvasElement | OffscreenCanvas | undefined;
-  try {
-    bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/webp' }), {
-      resizeWidth: width,
-      resizeHeight: height,
-      resizeQuality: 'high',
-    });
-    if (bitmap.width !== width || bitmap.height !== height) return null;
-    canvas =
-      typeof document === 'undefined'
-        ? new OffscreenCanvas(width, height)
-        : document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext('2d', { colorSpace: 'srgb', willReadFrequently: true });
-    if (!context || !('getImageData' in context)) return null;
-    context.drawImage(bitmap, 0, 0);
-    const { data } = context.getImageData(0, 0, width, height);
-    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-  } catch {
-    return null;
-  } finally {
-    bitmap?.close();
-    if (canvas) canvas.width = canvas.height = 0;
-  }
+  if (supportsRgbaCopy()) return { width, height };
+  return profile?.byteLength === 456 && globalThis.crypto?.subtle
+    ? { width, height, legacyProfile: profile }
+    : null;
 }
 
 export async function decodeBrowserWebP(
   bytes: Uint8Array,
-  { width, height, profile }: BrowserWebP,
+  { width, height, legacyProfile }: BrowserWebP,
 ): Promise<Uint8Array<ArrayBuffer> | null> {
   let decoder: ImageDecoder | undefined;
   let frame: VideoFrame | undefined;
   try {
-    const modern = supportsRgbaCopy();
-    if (!modern && (profile?.byteLength !== 456 || !globalThis.crypto?.subtle)) return null;
-    const legacyProfile = modern ? undefined : profile;
     if (legacyProfile) {
       const hash = new Uint8Array(
         await crypto.subtle.digest('SHA-256', new Uint8Array(legacyProfile)),

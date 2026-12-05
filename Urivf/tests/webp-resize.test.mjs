@@ -6,7 +6,7 @@ import CanvasKitInit from 'canvaskit-wasm';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { WebSkiaLibrary } from '@urivf/skia-web/library';
 
-test('an ignored bitmap resize falls back at the requested size and calls the size callback once', async (t) => {
+test('CanvasKit resizes a WebP to the requested size without requesting a browser bitmap', async (t) => {
   const bytes = await readFile(
     new URL('../../sample/urivf-testbed-app-3/assets/component-image.webp', import.meta.url),
   );
@@ -22,15 +22,12 @@ test('an ignored bitmap resize falls back at the requested size and calls the si
     registry.dispose();
   });
 
-  let closed = 0;
+  let bitmapRequests = 0;
   const previous = globalThis.createImageBitmap;
-  globalThis.createImageBitmap = async () => ({
-    width: 960,
-    height: 1440,
-    close() {
-      closed++;
-    },
-  });
+  globalThis.createImageBitmap = async () => {
+    bitmapRequests++;
+    throw new Error('Unexpected browser bitmap request');
+  };
   t.after(() => {
     if (previous) globalThis.createImageBitmap = previous;
     else delete globalThis.createImageBitmap;
@@ -46,7 +43,8 @@ test('an ignored bitmap resize falls back at the requested size and calls the si
   try {
     const frame = await codec.getNextFrame();
     try {
-      assert.deepEqual([requests, closed, frame.width, frame.height], [1, 1, 320, 480]);
+      assert.equal(bitmapRequests, 0);
+      assert.deepEqual([requests, frame.width, frame.height], [1, 320, 480]);
       assert.equal((await frame.readBytes('rawRgba')).length, 320 * 480 * 4);
     } finally {
       frame.retire();
