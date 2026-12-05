@@ -26,7 +26,16 @@ export interface WebSkiaSurfaceOptions {
   readonly retainedBackingPixelLimit?: number;
 }
 
-export const webGpuResourceCacheBytes = 48 * 1024 * 1024;
+/** Reservation estimate for the pinned CanvasKit build when no context limit can be queried. */
+export const webGpuResourceCacheBytes = 256 * 1024 * 1024;
+
+export function readGpuCacheLimit(context: GrDirectContext): number | undefined {
+  // CanvasKit 0.42's public wrapper selects the GL context but drops the native return value.
+  const native = context as GrDirectContext & { _getResourceCacheLimitBytes?(): number };
+  const limit = context.getResourceCacheLimitBytes() ?? native._getResourceCacheLimitBytes?.();
+  return Number.isSafeInteger(limit) && limit >= 0 ? limit : undefined;
+}
+
 export function webBackingSize(
   metrics: Pick<
     WebSurfaceMetrics,
@@ -55,7 +64,7 @@ export class WebSkiaSurface {
   private handle: WebGLContextHandle | undefined;
   private gl: WebGL2RenderingContext | undefined;
   private backdrops: WebGL2Backdrop | undefined;
-  private parked = false;
+  private parkedCacheLimit: number | undefined;
   private backingScale: number | undefined;
   private backingLimit: { width: number; height: number } | undefined;
 
@@ -67,9 +76,9 @@ export class WebSkiaSurface {
 
   prepare(): GrDirectContext {
     if (this.context) {
-      if (this.parked) {
-        this.context.setResourceCacheLimitBytes(webGpuResourceCacheBytes);
-        this.parked = false;
+      if (this.parkedCacheLimit !== undefined) {
+        this.context.setResourceCacheLimitBytes(this.parkedCacheLimit);
+        this.parkedCacheLimit = undefined;
       }
       return this.context;
     }
@@ -87,7 +96,6 @@ export class WebSkiaSurface {
       if (!gl || gl.isContextLost()) throw new Error('WebGL2 fence API unavailable');
       context = this.ck.MakeWebGLContext(handle);
       if (!context) throw new Error('CanvasKit GPU context failed');
-      context.setResourceCacheLimitBytes(webGpuResourceCacheBytes);
       if (this.options.retainedBackingPixelLimit) {
         const viewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array;
         const limit = Math.min(
@@ -230,13 +238,18 @@ export class WebSkiaSurface {
   /** The caller has retired all fences before releasing the backing. */
   park(): void {
     if (!this.context) return;
-    this.context.setResourceCacheLimitBytes(0);
+    if (this.parkedCacheLimit === undefined) {
+      const limit = readGpuCacheLimit(this.context);
+      if (limit !== undefined) {
+        this.context.setResourceCacheLimitBytes(0);
+        this.parkedCacheLimit = limit;
+      }
+    }
     this.surface?.delete();
     this.surface = undefined;
     this.backingScale = undefined;
     this.canvas.width = 1;
     this.canvas.height = 1;
-    this.parked = true;
   }
 
   reset(abandon: boolean, close = false): void {
@@ -257,7 +270,7 @@ export class WebSkiaSurface {
     this.gl = undefined;
     this.backingLimit = undefined;
     this.backingScale = undefined;
-    this.parked = false;
+    this.parkedCacheLimit = undefined;
     if (close && gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 }

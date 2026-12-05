@@ -200,7 +200,6 @@ export class BrowserRenderer implements Renderer {
     workerReserved = this.workerReserved = true;
     this.telemetry.reservedBytes =
       this.options.canvasKitManifest.initialMemoryBytes * 2 +
-      webGpuResourceCacheBytes * 2 +
       workerBackingBytes +
       workerResourceBytes * 2 +
       sharedBufferBytes;
@@ -262,7 +261,7 @@ export class BrowserRenderer implements Renderer {
       const canvas = this.canvas.transferControlToOffscreen();
       this.transferred = true;
       stage = 'worker-attach';
-      await port.request(
+      const attached = await port.request(
         { kind: 'attach', canvas, useShared: !!shared },
         'attached',
         stage,
@@ -270,6 +269,8 @@ export class BrowserRenderer implements Renderer {
         signal,
       );
       this.checkOpening();
+      // The worker and main readback contexts use the same CanvasKit build.
+      this.telemetry.reservedBytes += (attached.gpuCacheLimitBytes ?? webGpuResourceCacheBytes) * 2;
       port.post({ kind: 'visibility', visible: this.visible });
       const connection: RenderWorkerFrames = new RenderWorkerFrames(
         port,

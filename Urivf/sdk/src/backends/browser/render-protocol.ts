@@ -161,7 +161,8 @@ export type RenderReply = RenderSession &
     | { readonly kind: 'stage'; readonly stage: RenderFailureStage }
     | { readonly kind: 'ready'; readonly isolated: boolean }
     | { readonly kind: 'checked-shared'; readonly shared: boolean }
-    | { readonly kind: 'attached' | 'closed' }
+    | { readonly kind: 'attached'; readonly gpuCacheLimitBytes: number | undefined }
+    | { readonly kind: 'closed' }
     | {
         readonly kind: 'registered';
         readonly resources: readonly RegisteredRenderResource[];

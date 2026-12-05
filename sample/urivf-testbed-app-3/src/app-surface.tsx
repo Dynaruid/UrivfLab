@@ -99,6 +99,8 @@ export function App({ options }: FrontendProps) {
     () =>
       defineApp({
         id: 'urivf.testbed-3',
+        // Images are resolved on demand by the gallery's image providers.
+        assets: options.manifest.filter(({ kind }) => kind === 'font'),
         restoration: {
           id: window.urivfTestbedCheckpointProbe?.('testbed-3') ?? 'testbed-3',
           scope: host?.target === 'native' ? 'window' : 'application',
@@ -132,7 +134,16 @@ export function App({ options }: FrontendProps) {
                   activeApplication,
                 ),
       }),
-    [acrylic, host?.target, managedWindow, nativeEditor, nativeHost, webTarget, activeApplication],
+    [
+      acrylic,
+      host?.target,
+      managedWindow,
+      nativeEditor,
+      nativeHost,
+      webTarget,
+      activeApplication,
+      options.manifest,
+    ],
   );
 
   return (

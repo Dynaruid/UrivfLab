@@ -203,7 +203,7 @@ function attach(request: Extract<RenderRequest, { kind: 'attach' }>): void {
   resources = new RenderResourceReceiver(library, registry);
   library.bind(registry);
   canvas.addEventListener('webglcontextlost', contextLost);
-  library.prepareDisplay();
+  const gpuCacheLimitBytes = library.prepareDisplay();
   library.observe((event) => {
     if (stopping || failed || event.kind === 'submitted') return;
     if (event.kind === 'failed') {
@@ -225,7 +225,7 @@ function attach(request: Extract<RenderRequest, { kind: 'attach' }>): void {
       fenceMs: performance.now() - started,
     });
   });
-  reply({ kind: 'attached' });
+  reply({ kind: 'attached', gpuCacheLimitBytes });
 }
 
 function setMetrics(next: WebSurfaceMetrics): void {
