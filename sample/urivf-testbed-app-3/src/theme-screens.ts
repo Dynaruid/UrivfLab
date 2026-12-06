@@ -8,14 +8,15 @@ import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import {
   Align,
+  AspectRatio,
   Column,
   DecoratedBox,
   Expanded,
+  IndexedSemantics,
   Padding,
   Positioned,
   Row,
   SizedBox,
-  SliverPadding,
   SliverToBoxAdapter,
   Stack,
   Text,
@@ -31,8 +32,8 @@ import {
 import { Icon } from '@urivf/core/framework/widgets/icon';
 import { LayoutBuilder } from '@urivf/core/framework/widgets/layout-builder';
 import { MouseRegion } from '@urivf/core/framework/widgets/mouse-region';
+import { RepaintBoundary } from '@urivf/core/framework/widgets/repaint-boundary';
 import { CustomScrollView, ListView } from '@urivf/core/framework/widgets/scroll-view';
-import { SliverGrid } from '@urivf/core/framework/widgets/sliver';
 import { Clipboard, ClipboardData } from '@urivf/core/services/clipboard';
 import { Color } from '@urivf/core/ui/color';
 import { FontWeight } from '@urivf/core/ui/typography';
@@ -407,7 +408,23 @@ export class ColorScreen extends StatelessWidget {
         if (wide) children.push(schemePreview(title, scheme, theme), new SizedBox(undefined, 16));
         else children.push(...compactScheme(title, scheme));
       }
-      const view = new ListView({ padding: EdgeInsets.all(wide ? 8 : 0), children });
+      // The compact palette is a finite, static chart. Keep its measured cards
+      // and painting together as the viewport moves across color groups.
+      const view = wide
+        ? new ListView({ padding: EdgeInsets.all(8), children })
+        : new CustomScrollView({
+            semanticChildCount: children.length,
+            slivers: [
+              new SliverToBoxAdapter({
+                child: new RepaintBoundary(
+                  new Column(
+                    children.map((child, index) => new IndexedSemantics({ index, child })),
+                    { mainSize: 'min', crossAlign: 'stretch' },
+                  ),
+                ),
+              }),
+            ],
+          });
       previous = { wide, view };
       return view;
     });
@@ -426,12 +443,10 @@ export class ElevationScreen extends StatelessWidget {
   override build(context: BuildContext): Widget {
     const { colorScheme, textTheme } = M.Theme.of(context);
     const sections = elevationModes.map(({ title, tint, shadow }, group) => ({
-      title: new SliverToBoxAdapter({
-        child: new Padding(
-          EdgeInsets.fromLTRB(16, group === 0 ? 20 : 18, 16, 0),
-          new Text(title, { style: textTheme.titleLarge ?? undefined }),
-        ),
-      }),
+      title: new Padding(
+        EdgeInsets.fromLTRB(16, group === 0 ? 20 : 18, 16, 0),
+        new Text(title, { style: textTheme.titleLarge ?? undefined }),
+      ),
       tiles: elevations.map(
         (elevation, index) =>
           new Padding(
@@ -470,14 +485,32 @@ export class ElevationScreen extends StatelessWidget {
       ),
     }));
     const grid = (columns: number) =>
-      new CustomScrollView({
-        slivers: sections.flatMap(({ title, tiles }) => [
-          title,
-          new SliverPadding({
-            padding: EdgeInsets.all(8),
-            sliver: SliverGrid.count({ crossAxisCount: columns, children: tiles }),
-          }),
-        ]),
+      new ListView({
+        padding: EdgeInsets.zero,
+        addSemanticIndexes: false,
+        semanticChildCount: sections.length * elevations.length,
+        children: sections.map(({ title, tiles }, group) => {
+          const rows: Widget[] = [];
+          for (let first = 0; first < tiles.length; first += columns) {
+            const cells = tiles.slice(first, first + columns).map(
+              (tile, i) =>
+                new Expanded(
+                  new AspectRatio(
+                    new IndexedSemantics({
+                      index: group * elevations.length + first + i,
+                      child: tile,
+                    }),
+                    1,
+                  ),
+                ),
+            );
+            rows.push(new Row(cells));
+          }
+          return new Column([title, new Padding(EdgeInsets.all(8), new Column(rows))], {
+            mainSize: 'min',
+            crossAlign: 'stretch',
+          });
+        }),
       });
     const narrow = grid(3);
     const wide = grid(6);

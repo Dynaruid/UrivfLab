@@ -159,12 +159,46 @@ pub fn padded_start(q: PaddedScrollRequest) -> Result<PaddedScrollStart, Backend
         Some(hint) => padded_fixed_list(hint, view, &padding, p, axis, scroll.begin.cursor)?,
         None => None,
     };
+    // Calculate the projection for the last measured rows at this offset.
+    // The live sliver verifies every span and the delegate's new estimate.
+    let measured = match q.measured {
+        Some(hint) if fixed.is_none() && hint.children.len() <= 64 => {
+            let list = ListGeometry {
+                children: hint.children,
+                range: SliverRange {
+                    scroll: v.scroll,
+                    paint_extent: v.paint,
+                    cache_origin: v.cache_origin,
+                    cache_extent: v.cache,
+                    from: hint.from,
+                    to: hint.to,
+                },
+                extent: hint.extent,
+                clipped: None,
+                policy: ListOverflow::List,
+                overlap: 0.0,
+                last_index: 0.0,
+                paint_last: None,
+            };
+            padded_finish(PaddedListRequest {
+                list,
+                view,
+                insets: p,
+                leading: padding.before,
+                axis,
+                cursor: scroll.begin.cursor,
+            })
+            .ok()
+        }
+        _ => None,
+    };
     Ok(PaddedScrollStart {
         scroll,
         padding,
         record,
         valid_users: valid_directions(record, debug)?,
         fixed,
+        measured,
     })
 }
 

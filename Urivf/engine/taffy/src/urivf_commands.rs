@@ -897,6 +897,13 @@ pub struct PaddedScrollRequest {
     pub scroll: ScrollPlanRequest,
     pub insets: ScrollInsets,
     pub fixed: Option<FixedListHint>,
+    pub measured: Option<MeasuredListHint>,
+}
+pub struct MeasuredListHint {
+    pub children: Vec<ChildSpan>,
+    pub from: f64,
+    pub to: f64,
+    pub extent: f64,
 }
 pub struct FixedListHint {
     pub extent: f64,
@@ -913,6 +920,7 @@ pub struct PaddedScrollStart {
     pub record: SliverRecord,
     pub valid_users: Vec<bool>,
     pub fixed: Option<PaddedFixedList>,
+    pub measured: Option<PaddedListResult>,
 }
 pub fn padded_scroll_start(q: PaddedScrollRequest) -> Result<PaddedScrollStart, BackendError> {
     crate::viewport::padded_start(q)

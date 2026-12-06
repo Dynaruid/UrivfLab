@@ -979,6 +979,13 @@ export interface MaterialToolbarPlan {
   "stretch": Bounds | null;
 }
 
+export interface MeasuredListHint {
+  "children": Array<ChildSpan>;
+  "from": number;
+  "to": number;
+  "extent": number;
+}
+
 export interface MeasuredSize {
   "bounds": Bounds;
   "natural": Size;
@@ -1157,6 +1164,7 @@ export interface PaddedScrollRequest {
   "scroll": ScrollPlanRequest;
   "insets": ScrollInsets;
   "fixed": FixedListHint | null;
+  "measured": MeasuredListHint | null;
 }
 
 export interface PaddedScrollStart {
@@ -1165,6 +1173,7 @@ export interface PaddedScrollStart {
   "record": SliverRecord;
   "valid_users": Array<boolean>;
   "fixed": PaddedFixedList | null;
+  "measured": PaddedListResult | null;
 }
 
 export interface PaddedSliverPlan {
@@ -2328,7 +2337,7 @@ export interface WrapResult {
   "offsets": Array<Offset>;
 }
 
-export const taffyVersion = 3320258748;
+export const taffyVersion = 1489345651;
 
 function readAbsorbedSpace(r: PacketReader): AbsorbedSpace {
   return {
@@ -3506,6 +3515,13 @@ function readMaterialToolbarPlan(r: PacketReader): MaterialToolbarPlan {
   };
 }
 
+function writeMeasuredListHint(w: PacketWriter, value: MeasuredListHint): void {
+  w.list(value["children"], (w, item) => writeChildSpan(w, item));
+  w.f64(value["from"]);
+  w.f64(value["to"]);
+  w.f64(value["extent"]);
+}
+
 function writeMeasuredSize(w: PacketWriter, value: MeasuredSize): void {
   writeBounds(w, value["bounds"]);
   writeSize(w, value["natural"]);
@@ -3715,6 +3731,7 @@ function writePaddedScrollRequest(w: PacketWriter, value: PaddedScrollRequest): 
   writeScrollPlanRequest(w, value["scroll"]);
   writeScrollInsets(w, value["insets"]);
   w.optional(value["fixed"], (w, item) => writeFixedListHint(w, item));
+  w.optional(value["measured"], (w, item) => writeMeasuredListHint(w, item));
 }
 
 function readPaddedScrollStart(r: PacketReader): PaddedScrollStart {
@@ -3724,6 +3741,7 @@ function readPaddedScrollStart(r: PacketReader): PaddedScrollStart {
     "record": readSliverRecord(r),
     "valid_users": r.list(4, (r) => r.bool()),
     "fixed": r.optional((r) => readPaddedFixedList(r)),
+    "measured": r.optional((r) => readPaddedListResult(r)),
   };
 }
 

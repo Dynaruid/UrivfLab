@@ -12,6 +12,7 @@ import {
   scrollPlanConstraints,
   innerScrollConstraints,
   matchingFixedList,
+  finishInnerList,
 } from './taffy-scroll.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { Constraints, BoxConstraints, compareLayoutRecord } from './constraints.ts';
@@ -518,21 +519,17 @@ export abstract class RenderSliver extends RenderObject {
       const inner = innerScrollConstraints.get(c);
       const fused =
         inner && inner.outer.session === this.requiredLayoutSession
-          ? (matchingFixedList(inner.fixed, list) ??
-            (yield* readLayout(
-              inner.outer.session.paddedListFinish({
-                list,
-                view: inner.view,
-                insets: inner.insets,
-                leading: inner.start.padding.before,
-                axis: inner.outer.axis,
-                cursor: inner.outer.result.begin.cursor,
-              }),
-            )))
+          ? yield* readLayout(finishInnerList(this, inner, list))
           : undefined;
       if (inner && fused) inner.finish = fused;
+      const direct =
+        prepared?.directFixed && prepared.session === this.requiredLayoutSession
+          ? matchingFixedList(prepared.directFixed, list)
+          : undefined;
+      if (prepared && direct) prepared.finished = direct.placement;
       const placed =
         fused?.list ??
+        direct?.list ??
         this.preparedListPlacement?.(list) ??
         (yield* readLayout(this.requiredLayoutSession.listGeometry(list)));
       spans?.apply(placed.positions, placed.shape.paint);

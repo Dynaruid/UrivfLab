@@ -334,6 +334,11 @@ test('scroll lookahead bounds in-flight work and checks the latest viewport on c
     lookahead.onMotion(13);
     assert.equal((await lookahead.take(request(13))).result.record.scroll, 13);
     assert.deepEqual(offsets, [0, 4, 9, 13, 13]);
+    lookahead.onMotion(15);
+    await new Promise(resolve => setImmediate(resolve));
+    const settled = lookahead.take(request(15));
+    assert.ok(!(settled instanceof Promise));
+    assert.equal(settled.result.record.scroll, 15);
     const carousel = (offset, count) => {
       const input = request(offset);
       input.q.plan.cache = 0;
@@ -347,7 +352,7 @@ test('scroll lookahead bounds in-flight work and checks the latest viewport on c
   } finally { held?.resolve(); await session.close(); engine.close(); }
 });
 
-test('padded prototype rows reuse a prepared scroll and remeasure when wrapping changes their height', async () => {
+async function checkPrototypeScroll(padded) {
   const { BuildOwner } = await import('@urivf/core/framework/widgets/framework');
   const { Directionality } = await import('@urivf/core/framework/widgets/app-data');
   const { Viewport } = await import('@urivf/core/framework/widgets/viewport');
@@ -367,25 +372,23 @@ test('padded prototype rows reuse a prepared scroll and remeasure when wrapping 
     () => {},
   );
   let available = 60;
+  const rows = SliverPrototypeExtentList.builder({
+    prototypeItem: new LayoutBuilder(
+      (_, c) => new SizedBox(undefined, c.maxWidth < 100 ? 62 : 40),
+    ),
+    itemCount: 60,
+    itemBuilder: (_, index) => index < available ? new SizedBox() : null,
+    addAutomaticKeepAlives: false,
+    addRepaintBoundaries: false,
+    addSemanticIndexes: false,
+  });
   const viewport = new Viewport({
     offset,
     crossAxisDirection: AxisDirection.right,
     cacheExtent: 10,
-    slivers: [
-      new SliverPadding({
-        padding: EdgeInsets.fromLTRB(4, 3, 4, 13),
-        sliver: SliverPrototypeExtentList.builder({
-          prototypeItem: new LayoutBuilder(
-            (_, c) => new SizedBox(undefined, c.maxWidth < 100 ? 62 : 40),
-          ),
-          itemCount: 60,
-          itemBuilder: (_, index) => index < available ? new SizedBox() : null,
-          addAutomaticKeepAlives: false,
-          addRepaintBoundaries: false,
-          addSemanticIndexes: false,
-        }),
-      }),
-    ],
+    slivers: [padded
+      ? new SliverPadding({ padding: EdgeInsets.fromLTRB(4, 3, 4, 13), sliver: rows })
+      : rows],
   });
   const element = new Directionality('ltr', viewport).createElement();
   try {
@@ -397,10 +400,10 @@ test('padded prototype rows reuse a prepared scroll and remeasure when wrapping 
       offset.correctBy(pixels - offset.pixels);
       root.markNeedsLayout();
       await pipeline.flushLayout({ width, height: 120 });
-      const list = root.center.child;
+      const list = padded ? root.center.child : root.center;
       assert.equal(list.child.size.height, expectedHeight);
       assert.equal(list.firstChild.size.height, expectedHeight);
-      assert.equal(root.center.geometry.scrollExtent, 16 + expectedHeight * available);
+      assert.equal(root.center.geometry.scrollExtent, (padded ? 16 : 0) + expectedHeight * available);
       assert.equal(
         list.childScrollOffset(list.firstChild),
         list.indexOf(list.firstChild) * expectedHeight,
@@ -409,14 +412,15 @@ test('padded prototype rows reuse a prepared scroll and remeasure when wrapping 
     await layout(120, 0, 40);
     await layout(120, 59, 40);
     assert.ok(calls.includes('padded_scroll_start'));
-    assert.ok(!calls.includes('extent_page') && !calls.includes('padded_list_finish'));
+    const finish = padded ? 'padded_list_finish' : 'list_geometry';
+    assert.ok(!calls.includes('extent_page') && !calls.includes(finish) && !calls.includes('viewport_step'));
     await layout(78, 65, 62);
-    assert.ok(calls.includes('extent_page') && calls.includes('padded_list_finish'));
+    assert.ok(calls.includes('extent_page') && calls.includes(finish));
     await layout(78, 14, 62);
-    assert.ok(!calls.includes('extent_page') && !calls.includes('padded_list_finish'));
+    assert.ok(!calls.includes('extent_page') && !calls.includes(finish));
     available = 5;
     await layout(78, 225, 62);
-    assert.ok(calls.includes('padded_list_finish'), 'An early end must use the actual child spans');
+    assert.ok(calls.includes(finish), 'An early end must use the actual child spans');
   } finally {
     pipeline.rootNode = null;
     if (element.mounted) element.unmount();
@@ -425,7 +429,10 @@ test('padded prototype rows reuse a prepared scroll and remeasure when wrapping 
     await session.close();
     engine.close();
   }
-});
+}
+
+test('padded prototype rows reuse a prepared scroll and remeasure on resize', () => checkPrototypeScroll(true));
+test('unpadded prototype rows reuse a prepared scroll and remeasure on resize', () => checkPrototypeScroll(false));
 
 test('prepared scrolls match the individual engine operations across axis and cache boundaries', () => {
   const engine = webTaffySession(module);
@@ -2858,21 +2865,20 @@ test('a section viewport preserves the anchor inside its row when a leading sect
   }
 });
 
-test('keyed variable rows retain the live child across reverse scrolling, insertion and deletion', async () => {
+async function checkVariableRowScroll(padded) {
   const { BuildOwner } = await import('@urivf/core/framework/widgets/framework');
+  const { Directionality } = await import('@urivf/core/framework/widgets/app-data');
   const { Viewport } = await import('@urivf/core/framework/widgets/viewport');
   const { SliverList, KeepAlive } = await import('@urivf/core/framework/widgets/sliver');
-  const { SizedBox } = await import('@urivf/core/framework/widgets/basic');
+  const { SizedBox, SliverPadding } = await import('@urivf/core/framework/widgets/basic');
+  const { EdgeInsets } = await import('@urivf/core/framework/painting/edge-insets');
   const { ValueKey } = await import('@urivf/core/foundation/key');
   const { FrameScheduler } = await import('@urivf/core/framework/scheduler/scheduler');
   const { registerTickerScheduler, unregisterTickerScheduler } =
     await import('@urivf/core/internal/framework/widgets/ticker-scheduler');
   const engine = webTaffySession(module);
-  const session = {
-    ...engine,
-    target: 'native',
-    listAdvance: (q) => Promise.resolve(engine.listAdvance(q)),
-  };
+  const calls = [];
+  const session = tracedNativeSession(engine, calls);
   const pipeline = new PipelineOwner({ taffy: session }),
     offset = ViewportOffset.zero();
   const rows = Array.from({ length: 24 }, (_, i) => ({ id: i, height: 14 + (i % 3) * 5 }));
@@ -2895,13 +2901,14 @@ test('keyed variable rows retain the live child across reverse scrolling, insert
     async () => {},
     (cb) => scheduler.addPostFrame(cb),
   );
+  const wrap = child => padded ? new SliverPadding({ padding: EdgeInsets.fromLTRB(3, 0, 4, 0), sliver: child }) : child;
   const build = () =>
-    new Viewport({
+    new Directionality('ltr', new Viewport({
       crossAxisDirection: AxisDirection.right,
       offset,
       cacheExtent: 0,
       slivers: [
-        SliverList.builder({
+        wrap(SliverList.builder({
           itemCount: rows.length,
           addAutomaticKeepAlives: false,
           addRepaintBoundaries: false,
@@ -2916,17 +2923,17 @@ test('keyed variable rows retain the live child across reverse scrolling, insert
               keepAlive: rows[i].id === 0,
               child: new SizedBox(undefined, rows[i].height),
             }),
-        }),
+        })),
       ],
-    });
+    }));
   const element = build().createElement();
   registerTickerScheduler(owner, scheduler);
   try {
     element.mount(undefined, owner);
     owner.flushBuild();
-    pipeline.rootNode = element.renderObjects[0];
+    pipeline.rootNode = element.findRenderObject();
     const root = pipeline.rootNode,
-      sliver = root.firstChild;
+      sliver = padded ? root.firstChild.child : root.firstChild;
     const flush = async () => {
       owner.flushBuild();
       await pipeline.flushLayout(dimensions);
@@ -2934,7 +2941,45 @@ test('keyed variable rows retain the live child across reverse scrolling, insert
     await flush();
     const first = sliver.firstChild;
     assert.equal(sliver.indexOf(first), 0);
-    offset.correctBy(170);
+    calls.length = 0;
+    offset.correctBy(1);
+    root.markNeedsLayout();
+    await flush();
+    assert.ok(!calls.includes('list_advance'));
+    assert.equal(sliver.indexOf(sliver.lastChild), 2);
+    for (const [pixels, last] of [[7, 2], [7.125, 3]]) {
+      calls.length = 0;
+      offset.correctBy(pixels - offset.pixels);
+      root.markNeedsLayout();
+      await flush();
+      assert.equal(sliver.indexOf(sliver.lastChild), last);
+      if (padded) {
+        assert.ok(calls.includes('padded_scroll_start'));
+        assert.equal(calls.includes('padded_list_finish'), last === 3);
+        for (let row = sliver.firstChild; row !== null; row = sliver.childAfter(row)) {
+          assert.equal(sliver.childMainAxisPosition(row), sliver.childScrollOffset(row) - pixels);
+        }
+      }
+    }
+    for (const [pixels, index] of [[14, 0], [14.125, 1], [1, 0]]) {
+      offset.correctBy(pixels - offset.pixels);
+      root.markNeedsLayout();
+      await flush();
+      assert.equal(sliver.indexOf(sliver.firstChild), index);
+    }
+    // Keep the total range and estimate unchanged; the interior spans differ.
+    rows[0].height = 20;
+    rows[1].height = 13;
+    calls.length = 0;
+    element.update(build());
+    await flush();
+    assert.equal(sliver.childScrollOffset(sliver.childAfter(first)), 20);
+    if (padded) assert.ok(calls.includes('padded_list_finish'));
+    rows[0].height = 14;
+    rows[1].height = 19;
+    element.update(build());
+    await flush();
+    offset.correctBy(169);
     root.markNeedsLayout();
     await flush();
     assert.ok(sliver.indexOf(sliver.firstChild) > 0);
@@ -2959,9 +3004,14 @@ test('keyed variable rows retain the live child across reverse scrolling, insert
     pipeline.dispose();
     unregisterTickerScheduler(owner);
     offset.dispose();
+    await session.close();
     engine.close();
   }
-});
+}
+test('keyed variable rows retain the live child across reverse scrolling, insertion and deletion',
+  () => checkVariableRowScroll(false));
+test('padded variable rows validate their measured spans across boundary crossings and edits',
+  () => checkVariableRowScroll(true));
 
 test('input decoration groups independent measurements in their original callback order', () => {
   const session = webTaffySession(module);

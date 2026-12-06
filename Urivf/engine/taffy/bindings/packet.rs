@@ -2,7 +2,7 @@
 use crate::wire::{dispatch, Wire};
 use crate::BackendError;
 
-pub const VERSION: u32 = 3320258748;
+pub const VERSION: u32 = 1489345651;
 
 impl Wire for crate::urivf_commands::AbsorbedSpace {
     const MIN: usize = 16;
@@ -2708,6 +2708,24 @@ impl Wire for crate::urivf_commands::MaterialToolbarPlan {
     }
 }
 
+impl Wire for crate::urivf_commands::MeasuredListHint {
+    const MIN: usize = 28;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            children: Wire::read(bytes)?,
+            from: Wire::read(bytes)?,
+            to: Wire::read(bytes)?,
+            extent: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.children.write(bytes);
+        self.from.write(bytes);
+        self.to.write(bytes);
+        self.extent.write(bytes);
+    }
+}
+
 impl Wire for crate::urivf_commands::MeasuredSize {
     const MIN: usize = 48;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
@@ -3169,23 +3187,25 @@ impl Wire for crate::urivf_commands::PaddedListResult {
 }
 
 impl Wire for crate::urivf_commands::PaddedScrollRequest {
-    const MIN: usize = 112;
+    const MIN: usize = 116;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             scroll: Wire::read(bytes)?,
             insets: Wire::read(bytes)?,
             fixed: Wire::read(bytes)?,
+            measured: Wire::read(bytes)?,
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
         self.scroll.write(bytes);
         self.insets.write(bytes);
         self.fixed.write(bytes);
+        self.measured.write(bytes);
     }
 }
 
 impl Wire for crate::urivf_commands::PaddedScrollStart {
-    const MIN: usize = 456;
+    const MIN: usize = 460;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             scroll: Wire::read(bytes)?,
@@ -3193,6 +3213,7 @@ impl Wire for crate::urivf_commands::PaddedScrollStart {
             record: Wire::read(bytes)?,
             valid_users: Wire::read(bytes)?,
             fixed: Wire::read(bytes)?,
+            measured: Wire::read(bytes)?,
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
@@ -3201,6 +3222,7 @@ impl Wire for crate::urivf_commands::PaddedScrollStart {
         self.record.write(bytes);
         self.valid_users.write(bytes);
         self.fixed.write(bytes);
+        self.measured.write(bytes);
     }
 }
 

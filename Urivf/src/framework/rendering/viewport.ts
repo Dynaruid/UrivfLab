@@ -14,6 +14,7 @@ import {
   matchesScrollResponse,
   measuredPadding,
   measuredFixedLists,
+  measuredLists,
   ScrollLookahead,
   type PreparedScroll,
 } from './taffy-scroll.ts';
@@ -1232,7 +1233,10 @@ export class RenderViewport extends RenderViewportBase {
           (this.scrollLookahead ??= new ScrollLookahead()).take({
             session,
             insets: padding?.insets,
-            fixed: padding && measuredFixedLists.get(padding.child),
+            measured: padding && measuredLists.get(padding.child),
+            fixed: supportsPaddedScroll(session)
+              ? measuredFixedLists.get(padding?.child ?? center)
+              : undefined,
             q: {
               plan: request,
               carousel: center._fixedCarouselConfig?.() ?? null,

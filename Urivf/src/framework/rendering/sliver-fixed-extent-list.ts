@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 import { execution } from './layout-context.ts';
-import { innerScrollConstraints, measuredFixedLists } from './taffy-scroll.ts';
+import {
+  innerScrollConstraints,
+  measuredFixedLists,
+  scrollPlanConstraints,
+} from './taffy-scroll.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
   RenderSliverMultiBoxAdaptor,
@@ -333,31 +337,33 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
       const paintEnd = constraints.scrollOffset + constraints.remainingPaintExtent;
       const base = RenderSliverFixedExtentBoxAdaptor.prototype;
       const inner = innerScrollConstraints.get(constraints);
+      const outer = scrollPlanConstraints.get(constraints);
       const extent =
         this.supportsFixedChildLayoutReuse && constraints.constructor === SliverConstraints
           ? mainExtent
           : null;
       const fixed = extent !== null && Number.isFinite(extent) && extent > 0;
       const predictPage = fixed && !this.childManager.boundedChildren;
-      if (inner && predictPage) {
-        const predicted = inner?.start.fixed,
-          r = inner?.start.record;
-        if (
-          predicted &&
-          r &&
-          Object.is(predicted.extent, mainExtent) &&
-          Object.is(constraints.scrollOffset, r.scroll) &&
-          Object.is(constraints.cacheOrigin, r.origin) &&
-          Object.is(constraints.remainingCacheExtent, r.cache) &&
-          Object.is(constraints.remainingPaintExtent, r.paint)
-        )
-          inner.fixed = predicted;
-      }
+      const predicted = inner?.start.fixed ?? outer?.directFixed;
+      const r = inner?.start.record ?? outer?.result.record;
+      const fixedPage =
+        predictPage &&
+        predicted &&
+        r &&
+        Object.is(predicted.extent, mainExtent) &&
+        Object.is(constraints.scrollOffset, r.scroll) &&
+        Object.is(constraints.cacheOrigin, r.origin) &&
+        Object.is(constraints.remainingCacheExtent, r.cache) &&
+        Object.is(constraints.remainingPaintExtent, r.paint)
+          ? predicted
+          : undefined;
+      if (inner && fixedPage) inner.fixed = fixedPage;
+      if (outer?.directFixed && !fixedPage) delete outer.directFixed;
       const page =
         mainExtent !== null &&
         this.getMinChildIndexForScrollOffset === base.getMinChildIndexForScrollOffset &&
         this.getMaxChildIndexForScrollOffset === base.getMaxChildIndexForScrollOffset
-          ? (inner?.fixed?.page ??
+          ? (fixedPage?.page ??
             (yield* readLayout(
               this.fixedPage(
                 mainExtent,

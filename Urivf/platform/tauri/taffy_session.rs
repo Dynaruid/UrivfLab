@@ -137,6 +137,16 @@ pub(crate) fn dispatch<R: Runtime>(
     {
         return Err("retired native Taffy result".into());
     }
+    // Android's Tauri message bridge fetches binary replies of 1024 bytes or
+    // more in a second IPC. The same packet as a JSON byte array fits in the
+    // inline callback up to 2047 bytes (at most 4 * len + 1 JSON characters).
+    // This includes viewport plans with their sliver and child placements.
+    #[cfg(target_os = "android")]
+    if (1024..2048).contains(&result.len()) {
+        return serde_json::to_string(&result)
+            .map(Response::new)
+            .map_err(|e| e.to_string());
+    }
     Ok(Response::new(result))
 }
 
