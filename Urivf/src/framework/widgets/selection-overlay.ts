@@ -305,6 +305,7 @@ export class SelectionOverlay {
     else this.startDragInProgress = true;
     if (end) this.endDrag = details.kind === PointerDeviceKind.touch;
     else this.startDrag = details.kind === PointerDeviceKind.touch;
+    this.markNeedsBuild();
     (end ? this.onEndHandleDragStart : this.onStartHandleDragStart)?.(details);
   }
   private handleDragUpdate(end: boolean, details: DragUpdateDetails): void {
@@ -329,7 +330,11 @@ export class SelectionOverlay {
     else this.startDrag = false;
     if (end) this.endDragInProgress = false;
     else this.startDragInProgress = false;
-    return wasDragging && this.handles !== null && !this.retired;
+    if (wasDragging && this.handles !== null && !this.retired) {
+      this.markNeedsBuild();
+      return true;
+    }
+    return false;
   }
   get selectionEndpoints(): readonly TextSelectionPoint[] {
     return this.endpoints;
@@ -339,7 +344,9 @@ export class SelectionOverlay {
       value.length !== this.endpoints.length ||
       value.some((point, i) => !point.equals(this.endpoints[i]))
     ) {
-      this.markNeedsBuild();
+      // Handle positions follow the editable's composited layer links.
+      if ((!this.startDragInProgress && !this.endDragInProgress) || this.toolbarIsVisible)
+        this.markNeedsBuild();
       if (
         (this.startDrag || this.endDrag) &&
         FoundationPlatform.defaultTargetPlatform === 'android'

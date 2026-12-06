@@ -4,7 +4,7 @@ import test from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
 import { AppSession } from '@urivf/core/hosting/runtime';
 
-function host() {
+function host({ paintableAfterMove = false, reusable = true } = {}) {
   const ticks = new Set(),
     builds = [],
     moves = [],
@@ -29,10 +29,10 @@ function host() {
           },
           pointer(event) {
             moves.push(event.timestamp);
-            valid = false;
+            valid = paintableAfterMove;
             ctx.requestFrame();
           },
-          canSubmitPreparedFrame: () => valid,
+          canSubmitPreparedFrame: () => valid && reusable,
           shouldSubmitFrame: () => valid,
           dispose() {},
         };
@@ -125,6 +125,16 @@ test('motion wakes during pending layout and a continuous drag allows a recovery
     assert.deepEqual(h.submissions, [2]);
     h.tick();
     assert.deepEqual(h.moves, [1, 2]);
+    h.view.dispatchPointer(h.move(3));
+    assert.deepEqual(h.moves, [1, 2]);
+    await h.finish();
+    assert.deepEqual(h.submissions, [2, 3]);
+    h.tick();
+    assert.deepEqual(h.moves, [1, 2, 3]);
+    // Contact boundaries still flush the final pending move before release.
+    h.view.dispatchPointer(h.move(4));
+    h.view.dispatchPointer({ ...h.move(5), kind: 'up', buttons: 0 });
+    assert.deepEqual(h.moves, [1, 2, 3, 4, 5]);
   } finally {
     if (h.builds.length) await h.finish();
     await h.app.dispose();
@@ -148,6 +158,42 @@ test('an asynchronous animation submits on completion and keeps its frame across
     h.tick();
     assert.deepEqual(h.submissions, [1, 2]);
     assert.equal(h.builds.length, 2);
+  } finally {
+    await h.app.dispose();
+  }
+});
+
+test('a paintable asynchronous frame superseded by a drag yields a submission slot to the next one', async () => {
+  const h = host({ paintableAfterMove: true });
+  try {
+    h.view.requestFrame();
+    h.tick();
+    h.view.dispatchPointer(h.move(1));
+    await h.finish();
+    h.tick();
+    h.view.dispatchPointer(h.move(2));
+    await h.finish();
+    assert.deepEqual(h.moves, [1]);
+    assert.deepEqual(h.submissions, [2]);
+    h.tick();
+    assert.deepEqual(h.moves, [1, 2]);
+  } finally {
+    await h.finish();
+    await h.app.dispose();
+  }
+});
+
+test('post-frame overlay work does not starve the scene just painted for a touch', async () => {
+  const h = host({ reusable: false });
+  try {
+    h.view.dispatchPointer(h.move(1));
+    h.tick();
+    h.view.requestFrame();
+    await h.finish();
+    assert.deepEqual(h.submissions, [1]);
+    h.tick();
+    await h.finish();
+    assert.deepEqual(h.submissions, [1, 2]);
   } finally {
     await h.app.dispose();
   }

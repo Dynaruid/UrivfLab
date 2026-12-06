@@ -883,15 +883,18 @@ export class ViewRuntime implements Disposable {
           const renderer = this.options.renderer;
           const captured = this.pending?.frame.token.sequence === token.sequence;
           const recovering = this.deferMotionUntilBuilt;
-          if (captured) this.deferMotionUntilBuilt = false;
-          else if (
+          // If touch moves kept arriving during recovery, protect the following
+          // layout too instead of discarding every other drag frame.
+          if (
             this.metrics === token.metrics &&
             token.inputSequence !== this.inputSequence &&
-            this.controller?.shouldSubmitFrame?.() === false
+            (captured ? this.dirty : this.controller?.shouldSubmitFrame?.() === false)
           )
-            // Let one retry finish during a continuous drag. The next tick
-            // delivers every buffered sample, in order, against that geometry.
+            // A still-paintable frame can also miss admission when later input
+            // has already requested its replacement.
             this.deferMotionUntilBuilt = true;
+          else if (captured)
+            this.deferMotionUntilBuilt = recovering && this.pointerMailbox.length > 0;
           // The direct host reserved this tick for this build. Its synchronous
           // path submits on completion too. A busy GPU retries on the clock.
           if (
@@ -903,8 +906,7 @@ export class ViewRuntime implements Disposable {
             !renderer.latestInputAdmission &&
             (recovering || !this.pointerMailbox.length) &&
             token.inputSequence === this.inputSequence &&
-            renderer.canBuildFrame?.() === true &&
-            (!this.dirty || this.controller?.canSubmitPreparedFrame?.(token) === true)
+            renderer.canBuildFrame?.() === true
           ) {
             const result = this.pump();
             if (result?.status === 'unknown')

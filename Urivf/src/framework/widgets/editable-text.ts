@@ -1287,6 +1287,9 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       ? this.context.owner.focus.currentFocusRequest
       : undefined;
   }
+  private get draggingSelectionHandle(): boolean {
+    return this.selectionDrag?.kind === 'start-handle' || this.selectionDrag?.kind === 'end-handle';
+  }
   private selectionScrollTicker: Ticker | undefined;
   private selectionScrollElapsed = 0;
   private selectionScrollAncestors(): readonly ScrollableState[] {
@@ -2442,7 +2445,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     )
       overlay.hideHandles();
     else overlay.showHandles();
-    overlay.markNeedsBuild();
+    if (!this.draggingSelectionHandle) overlay.markNeedsBuild();
     const drag = this.selectionDrag;
     if (drag && drag.kind !== 'pointer') this.updateSelectionMagnifier(render, drag);
     const refreshToolbar = this.toolbarContextDirty || !overlay.toolbarIsVisible;
@@ -2618,7 +2621,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
   private applyHandleDrag(end: boolean, global: SourceOffset): void {
     if (!this.mounted || !this.selectionEnabled || this.widget.controller.isComposing) return;
     const render = this.editableRender();
-    if (!render?.hasSize || render.needsLayout) return;
+    if (!render?.hasSize || (render.needsLayout && !this.currentInputGeometry())) return;
     const local = this.dragPosition(render, global, this.handleDragDy);
     if (!local) {
       this.stopSelectionDrag();
@@ -3004,7 +3007,15 @@ export class EditableTextState extends State<EditableText> implements TextSelect
         cause === SelectionChangedCause.longPress ||
         cause === SelectionChangedCause.keyboard
       ) {
-        if (cause !== SelectionChangedCause.keyboard) this.requestKeyboard();
+        if (
+          cause !== SelectionChangedCause.keyboard &&
+          !(
+            cause === SelectionChangedCause.drag &&
+            this.focus?.hasPrimaryFocus &&
+            this.draggingSelectionHandle
+          )
+        )
+          this.requestKeyboard();
         if (!this.isCurrentEditingOwner(identity) || controller.revision !== accepted) return;
         this.overlayRequested = true;
         this.queueSelectionOverlay();
@@ -3619,7 +3630,8 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       )
         this.hideToolbar(false);
     }
-    this.selectionOverlay?.markNeedsBuild();
+    if (!this.draggingSelectionHandle || this.selectionOverlay?.toolbarIsVisible)
+      this.selectionOverlay?.markNeedsBuild();
     this.queueSelectionOverlay();
     if (this.context.owner.building)
       this.context.owner.postFrame(() => {
@@ -4641,8 +4653,7 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       });
     }
     const currentSelection = this.widget.controller.selection,
-      handleDrag =
-        this.selectionDrag?.kind === 'start-handle' || this.selectionDrag?.kind === 'end-handle',
+      handleDrag = this.draggingSelectionHandle,
       apple =
         handleDrag &&
         (FoundationPlatform.defaultTargetPlatform === 'iOS' ||

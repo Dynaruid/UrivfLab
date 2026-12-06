@@ -34,6 +34,9 @@ import type { DiagnosticPropertiesBuilder } from '../../foundation/diagnostics.t
 
 export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
   abstract get resolvedPadding(): EdgeInsets | null;
+  protected get supportsPreparedPadding(): boolean {
+    return false;
+  }
   protected override get childCountLimit(): number {
     return 1;
   }
@@ -142,11 +145,7 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
       const outer = scrollPlanConstraints.get(constraints);
       const dims = { before: beforePadding, main: mainAxisPadding, cross: crossAxisPadding };
       const std =
-        !!outer &&
-        child !== null &&
-        !customPaint &&
-        !customCache &&
-        Object.getPrototypeOf(this) === RenderSliverPadding.prototype;
+        !!outer && child !== null && !customPaint && !customCache && this.supportsPreparedPadding;
       if (std) {
         const prev = measuredInsets.get(this);
         if (!prev || !sameFields(prev, dims)) measuredInsets.set(this, dims);
@@ -327,6 +326,9 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
   }
 }
 export class RenderSliverPadding extends RenderSliverEdgeInsetsPadding {
+  protected override get supportsPreparedPadding(): boolean {
+    return Object.getPrototypeOf(this) === RenderSliverPadding.prototype;
+  }
   private _padding: EdgeInsetsGeometry;
   private _textDirection: 'ltr' | 'rtl' | null;
   private _resolvedPadding: EdgeInsets | null = null;

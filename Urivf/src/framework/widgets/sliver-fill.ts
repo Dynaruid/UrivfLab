@@ -9,7 +9,6 @@ import type { SliverChildDelegate } from './scroll-delegate.ts';
 import type { SliverChildPolicy } from './view-work-budget.ts';
 import { RenderSliverFillViewport } from '../rendering/sliver-fill.ts';
 import { RenderSliverEdgeInsetsPadding } from '../rendering/sliver-padding.ts';
-import type { SliverConstraints } from '../rendering/sliver.ts';
 import { Axis } from '../painting/basic-types.ts';
 import { EdgeInsets } from '../painting/edge-insets.ts';
 import { clampDouble } from '../../ui/math.ts';
@@ -108,7 +107,8 @@ class SliverFractionalPadding extends SingleChildRenderObjectWidget {
 }
 class RenderSliverFractionalPadding extends RenderSliverEdgeInsetsPadding {
   private fraction: number;
-  private lastResolvedConstraints: SliverConstraints | null = null;
+  private resolvedExtent: number | undefined;
+  private resolvedAxis: Axis | undefined;
   private padding: EdgeInsets | null = null;
   constructor(viewportFraction = 0) {
     super();
@@ -132,20 +132,26 @@ class RenderSliverFractionalPadding extends RenderSliverEdgeInsetsPadding {
   get resolvedPadding(): EdgeInsets | null {
     return this.padding;
   }
+  protected override get supportsPreparedPadding(): boolean {
+    return Object.getPrototypeOf(this) === RenderSliverFractionalPadding.prototype;
+  }
   override performLayout(): LayoutResult<void> {
     const parentPerformLayout = super.performLayout.bind(this);
     return layoutSteps(this, function* () {
-      if (this.padding === null || !this.lastResolvedConstraints?.equals(this.constraints)) {
+      const extent = this.constraints.viewportMainAxisExtent,
+        axis = this.constraints.axis;
+      if (this.padding === null || this.resolvedExtent !== extent || this.resolvedAxis !== axis) {
         const value = yield* readLayout(
           this.requiredLayoutSession.scaleExtent({
-            value: this.constraints.viewportMainAxisExtent,
+            value: extent,
             scale: this.viewportFraction,
             divide: false,
           }),
         );
-        this.lastResolvedConstraints = this.constraints;
+        this.resolvedExtent = extent;
+        this.resolvedAxis = axis;
         this.padding =
-          this.constraints.axis === Axis.horizontal
+          axis === Axis.horizontal
             ? EdgeInsets.symmetric({ horizontal: value })
             : EdgeInsets.symmetric({ vertical: value });
       }

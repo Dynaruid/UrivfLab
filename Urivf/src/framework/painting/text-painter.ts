@@ -309,26 +309,29 @@ export class TextPainter {
     this.laidOut();
     return this.paintOffsetX;
   }
-  _updateContext(value: ParagraphContext): void {
+  _hasSameContext(value: ParagraphContext): boolean {
     this.live();
     const previous = this._paragraphContext;
-    if (!(value.text === previous.text && value.resources === previous.resources))
-      invariant(
-        false,
-        'foreign-text-painter-owner',
-        'A painter cannot move between application text owners',
-      );
+    if (value.text !== previous.text || value.resources !== previous.resources) return false;
     if (!value.resources.has(value.font))
       invariant(false, 'stale-resource', 'Paragraph font is foreign or retired');
-    if (
+    return (
       value.font.id === previous.font.id &&
       value.font.generation === previous.font.generation &&
       value.scale === previous.scale &&
       String(value.locale) === String(previous.locale) &&
       value.color === previous.color &&
       value.transient === previous.transient
-    )
-      return;
+    );
+  }
+  _updateContext(value: ParagraphContext): void {
+    if (this._hasSameContext(value)) return;
+    invariant(
+      value.text === this._paragraphContext.text &&
+        value.resources === this._paragraphContext.resources,
+      'foreign-text-painter-owner',
+      'A painter cannot move between application text owners',
+    );
     const errors: unknown[] = [];
     try {
       this.clearTemplate();

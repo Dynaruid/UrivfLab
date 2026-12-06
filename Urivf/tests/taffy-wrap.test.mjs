@@ -170,6 +170,35 @@ test('padded scrolling prepares the exact input before layout and preserves real
   }
 });
 
+test('horizontal page padding reuses its measured extent during a drag and updates on resize', async () => {
+  const { SliverFillViewport } = await import('@urivf/core/framework/widgets/sliver-fill');
+  const engine = webTaffySession(module), calls = [];
+  const session = tracedNativeSession(engine, calls);
+  const padding = new SliverFillViewport({ viewportFraction: 0.8 }).build().createRenderObject();
+  padding.child = new RenderSliverToBoxAdapter({ child: new Fixed(450, 80) });
+  const root = new RenderViewport({
+    axisDirection: AxisDirection.right, crossAxisDirection: AxisDirection.down,
+    offset: ViewportOffset.zero(), children: [padding],
+  });
+  const owner = new PipelineOwner({ taffy: session });
+  try {
+    owner.setRoot(root);
+    const size = { width: 100, height: 80 };
+    await owner.flushLayout(size);
+    root.offset = ViewportOffset.fixed(30);
+    calls.length = 0;
+    await owner.flushLayout(size);
+    assert.ok(calls.includes('padded_list_finish'));
+    assert.ok(!calls.includes('padded_sliver_plan') && !calls.includes('scale_extent'));
+    assert.equal(padding.geometry.scrollExtent, 470);
+    await owner.flushLayout({ width: 150, height: 80 });
+    assert.ok(calls.includes('scale_extent'));
+    assert.equal(padding.geometry.scrollExtent, 480);
+  } finally {
+    owner.setRoot(undefined); owner.dispose(); await session.close(); engine.close();
+  }
+});
+
 test('scroll lookahead bounds in-flight work and checks the latest viewport on consumption', async () => {
   const { ScrollLookahead } = await import('../dist/framework/rendering/taffy-scroll.js');
   const engine = webTaffySession(module);
@@ -1320,13 +1349,14 @@ test('focused IME queries use the last painted paragraph while native layout sha
     nativeSurfaceGeneration: null,
   };
   try {
-    editor.textLayout = {
+    const layout = {
       context: { resources, font, text, scale: 1 },
       options: { text: new TextSpan({ text: 'x' }), textDirection: 'ltr' },
       expands: true,
       maxLines: null,
       minLines: null,
     };
+    editor.textLayout = layout;
     editor.editingValue = {
       selection: { anchor: 0, focus: 0 },
       composing: { status: 'none' },
@@ -1340,6 +1370,15 @@ test('focused IME queries use the last painted paragraph while native layout sha
       rect = editor.getCharacterBounds(0, 1)[0];
     assert.ok(original);
     assert.equal(rect.x, 20);
+    editor.textLayout = {
+      ...layout,
+      options: { ...layout.options, text: new TextSpan({ text: 'x' }) },
+    };
+    editor.editingValue = {
+      selection: { anchor: 0, focus: 1 }, composing: { status: 'none' },
+      focused: true, cursorVisible: false,
+    };
+    assert.equal(editor.needsLayout, false, 'moving a handle must retain the shaped paragraph');
     hold = true;
     const pending = owner.flushLayout({ width: 120, height: 30 });
     assert.equal(typeof release, 'function');

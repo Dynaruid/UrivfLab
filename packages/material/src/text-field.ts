@@ -303,6 +303,13 @@ class TextFieldState extends RestorationMixin<TextField> {
   private ownsFocus = false;
   private readonly hovering = new ValueNotifier(false);
   private queued = false;
+  private lastTextRevision = 0;
+  private readonly controllerChanged = () => {
+    const revision = this.controller.textRevision;
+    if (revision === this.lastTextRevision && !this.widget.options.buildCounter) return;
+    this.lastTextRevision = revision;
+    this.changed();
+  };
   private editorCache:
     | {
         readonly widget: TextField;
@@ -342,7 +349,8 @@ class TextFieldState extends RestorationMixin<TextField> {
       ? null
       : new EditorTextRestoration(previous?.text, previous?.selection);
     this.controller = this.widget.controller ?? this.localText!.controller;
-    this.controller.addListener(this.changed);
+    this.lastTextRevision = this.controller.textRevision;
+    this.controller.addListener(this.controllerChanged);
   }
   private connectFocus(): void {
     this.ownsFocus = this.widget.options.focusNode == null;
@@ -370,7 +378,7 @@ class TextFieldState extends RestorationMixin<TextField> {
     invariant(context instanceof Element, 'invalid-field-context', 'TextField requires an Element');
     if (changedController) {
       const previous = this.controller;
-      previous.removeListener(this.changed);
+      previous.removeListener(this.controllerChanged);
       this.connectController(previous);
       if (retiredText) context.owner.postFrame(() => retiredText.dispose());
       if (this.localText) this.registerForRestoration(this.localText, 'controller');
@@ -385,7 +393,7 @@ class TextFieldState extends RestorationMixin<TextField> {
   }
   override dispose(): void {
     try {
-      this.controller.removeListener(this.changed);
+      this.controller.removeListener(this.controllerChanged);
       this.focus.removeListener(this.changed);
       this.localText?.dispose();
       if (this.ownsFocus) this.focus.dispose();

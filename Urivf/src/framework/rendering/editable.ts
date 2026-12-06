@@ -8,7 +8,7 @@ import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { RenderObject as NumericGeometryRenderObject } from './object.ts';
 import { Offset } from '../../ui/offset.ts';
 import { protect } from '../../ui/value-math.ts';
-import { hashValues } from '../painting/value-equality.ts';
+import { hashValues, valueEquals } from '../painting/value-equality.ts';
 import { RenderBox, RelayoutWhenSystemFontsChangeMixin } from './object.ts';
 import type { PipelineOwner } from './object.ts';
 import { ViewportOffset } from './viewport-offset.ts';
@@ -404,10 +404,9 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
     this.markNeedsLayout();
   }
   set textLayout(value: EditableTextLayout | null) {
-    this.preserveInputPainter();
     if (value === null) {
       if (this.layoutValue === null) return;
-      this.measurements?.dispose();
+      if (this.measurements !== this.publishedInput?.painter) this.measurements?.dispose();
       this.measurements = undefined;
       this.paragraph = undefined;
       this.localEditingGeometry = undefined;
@@ -425,23 +424,38 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
       this.measurements._paragraphContext.text !== context.text ||
       this.measurements._paragraphContext.resources !== context.resources
     ) {
-      this.measurements?.dispose();
+      if (this.measurements !== this.publishedInput?.painter) this.measurements?.dispose();
       this.measurements = new TextPainter({}, context);
       this.paragraph = undefined;
     }
-    const painter = this.measurements;
-    painter._updateContext(context);
-    painter.text = o.text ?? null;
-    painter.textAlign = o.textAlign ?? 'start';
-    painter.textDirection = o.textDirection ?? null;
-    painter.textScaler = o.textScaler ?? TextScaler.linear(o.textScaleFactor ?? 1);
-    painter.maxLines = value.maxLines === 1 ? 1 : null;
-    painter.ellipsis = null;
-    painter.locale = o.locale ?? null;
-    painter.strutStyle = o.strutStyle ?? null;
-    painter.textWidthBasis = o.textWidthBasis ?? 'parent';
-    painter.textHeightBehavior = o.textHeightBehavior ?? null;
-    painter.hyphens = o.hyphens ?? 'manual';
+    const config = {
+      text: o.text ?? null,
+      textAlign: o.textAlign ?? 'start',
+      textDirection: o.textDirection ?? null,
+      textScaler: o.textScaler ?? TextScaler.linear(o.textScaleFactor ?? 1),
+      maxLines: value.maxLines === 1 ? 1 : null,
+      ellipsis: null,
+      locale: o.locale ?? null,
+      strutStyle: o.strutStyle ?? null,
+      textWidthBasis: o.textWidthBasis ?? 'parent',
+      textHeightBehavior: o.textHeightBehavior ?? null,
+      hyphens: o.hyphens ?? 'manual',
+    } satisfies TextPainterOptions;
+    let painter = this.measurements;
+    // Selection updates rebuild the widget with equivalent spans. Keep its shaped
+    // paragraph available to both paint and input until shaping inputs change.
+    if (
+      painter !== this.publishedInput?.painter ||
+      !painter._hasSameContext(context) ||
+      (Object.keys(config) as (keyof typeof config)[]).some(
+        (key) => !valueEquals(painter[key], config[key]),
+      )
+    ) {
+      this.preserveInputPainter();
+      painter = this.measurements!;
+      painter._updateContext(context);
+      Object.assign(painter, config);
+    }
     const changed =
       !previous ||
       previous.minLines !== value.minLines ||
@@ -1169,9 +1183,8 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
         demand.measure === 'HardLines'
           ? 1 + hardLineBreaks(this.plainText)
           : this.geometry(width)!.height;
-      return (yield* readLayout(
-        layoutMeasurements(session).editorHeight({ ...request, natural }),
-      )).height;
+      return (yield* readLayout(layoutMeasurements(session).editorHeight({ ...request, natural })))
+        .height;
     });
   }
   /** Measured from the application's paragraph engine, independent of host caret observations. */

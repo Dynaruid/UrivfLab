@@ -3,8 +3,8 @@
 // Pinned material/magnifier.dart: geometry, constants, line-jump timing and listener lifetime.
 import { StatelessWidget, StatefulWidget, State } from '@urivf/core/framework/widgets/framework';
 import type { BuildContext, Widget, WidgetOptions } from '@urivf/core/framework/widgets/framework';
-import { AnimatedPositioned } from '@urivf/core/framework/widgets/implicit-animations';
-import { ColoredBox, SizedBox } from '@urivf/core/framework/widgets/basic';
+import { AnimatedSlide } from '@urivf/core/framework/widgets/implicit-animations';
+import { ColoredBox, Positioned, SizedBox } from '@urivf/core/framework/widgets/basic';
 import {
   RawMagnifier,
   MagnifierDecoration,
@@ -193,12 +193,17 @@ class TextMagnifierState extends State<TextMagnifier> {
   };
   build(_context: BuildContext): Widget {
     if (!this.position) return SizedBox.shrink();
-    return new AnimatedPositioned({
-      left: this.position.dx,
-      top: this.position.dy,
-      duration: this.timer === null ? 0 : TextMagnifier.jumpBetweenLinesAnimationDuration,
-      child: new Magnifier({ additionalFocalPointOffset: this.focal }),
-    });
+    // The lens has fixed dimensions. Moving it during a drag only changes
+    // its paint transform, so the parent Overlay keeps its published layout.
+    const size = Magnifier.kDefaultMagnifierSize;
+    return new Positioned(
+      new AnimatedSlide({
+        offset: new Offset(this.position.dx / size.width, this.position.dy / size.height),
+        duration: this.timer === null ? 0 : TextMagnifier.jumpBetweenLinesAnimationDuration,
+        child: new Magnifier({ additionalFocalPointOffset: this.focal }),
+      }),
+      { left: 0, top: 0, width: size.width, height: size.height },
+    );
   }
   override dispose(): void {
     this.generation++;

@@ -15,7 +15,7 @@ import { Overlay, OverlayEntry } from './overlay.ts';
 import type { BuildContext, Widget, WidgetOptions } from './framework.ts';
 import { InheritedTheme } from './inherited-theme.ts';
 import { StatelessWidget, SingleChildRenderObjectWidget } from './framework.ts';
-import { Builder, Positioned, SizedBox } from './basic.ts';
+import { Builder, Positioned, SizedBox, Transform } from './basic.ts';
 import { Directionality, MediaQuery } from './app-data.ts';
 import { ListenableBuilder } from './listenable-builder.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
@@ -387,12 +387,15 @@ export const defaultTextMagnifierConfiguration = new TextMagnifierConfiguration(
         bounds,
       });
       return new Positioned(
-        new RawMagnifier({
-          size: { width, height },
-          magnificationScale: 1.25,
-          focalPointOffset: new Offset(x - rect.center.dx, y - rect.center.dy),
-        }),
-        { left: rect.left, top: rect.top },
+        Transform.translate(
+          new RawMagnifier({
+            size: { width, height },
+            magnificationScale: 1.25,
+            focalPointOffset: new Offset(x - rect.center.dx, y - rect.center.dy),
+          }),
+          rect.topLeft,
+        ),
+        { left: 0, top: 0, width, height },
       );
     }),
 });
