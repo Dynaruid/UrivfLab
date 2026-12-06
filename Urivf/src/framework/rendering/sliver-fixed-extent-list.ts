@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 import { execution } from './layout-context.ts';
+import { innerScrollConstraints, measuredFixedLists } from './taffy-scroll.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
   RenderSliverMultiBoxAdaptor,
@@ -30,7 +31,7 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
       'unsupported-preparation-extent',
       'Cold preparation requires a fixed positive extent',
     );
-    return this._getChildConstraints(index);
+    return this.getChildConstraints(index);
   }
   constructor({ childManager }: { readonly childManager: RenderSliverBoxChildManager }) {
     super({ childManager });
@@ -232,7 +233,7 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
       return cursor.rank;
     });
   }
-  private _getChildConstraints(index: number): BoxConstraints {
+  protected getChildConstraints(index: number): BoxConstraints {
     const extent =
       this.itemExtentBuilder === null
         ? this.itemExtent
@@ -331,11 +332,33 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
       const mainExtent = this.itemExtentBuilder === null ? this.itemExtent : null;
       const paintEnd = constraints.scrollOffset + constraints.remainingPaintExtent;
       const base = RenderSliverFixedExtentBoxAdaptor.prototype;
+      const inner = innerScrollConstraints.get(constraints);
+      const extent =
+        this.supportsFixedChildLayoutReuse && constraints.constructor === SliverConstraints
+          ? mainExtent
+          : null;
+      const fixed = extent !== null && Number.isFinite(extent) && extent > 0;
+      const predictPage = fixed && !this.childManager.boundedChildren;
+      if (inner && predictPage) {
+        const predicted = inner?.start.fixed,
+          r = inner?.start.record;
+        if (
+          predicted &&
+          r &&
+          Object.is(predicted.extent, mainExtent) &&
+          Object.is(constraints.scrollOffset, r.scroll) &&
+          Object.is(constraints.cacheOrigin, r.origin) &&
+          Object.is(constraints.remainingCacheExtent, r.cache) &&
+          Object.is(constraints.remainingPaintExtent, r.paint)
+        )
+          inner.fixed = predicted;
+      }
       const page =
         mainExtent !== null &&
         this.getMinChildIndexForScrollOffset === base.getMinChildIndexForScrollOffset &&
         this.getMaxChildIndexForScrollOffset === base.getMaxChildIndexForScrollOffset
-          ? yield* readLayout(
+          ? (inner?.fixed?.page ??
+            (yield* readLayout(
               this.fixedPage(
                 mainExtent,
                 scrollOffset,
@@ -344,7 +367,7 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
                 null,
                 128,
               ),
-            )
+            )))
           : undefined;
       if (page && mainExtent !== null) this.extentPage = { extent: mainExtent, page };
       let firstIndex = page
@@ -374,13 +397,6 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
             : 0,
         );
       else this.collectGarbage(0, 0);
-      const extent =
-        this.supportsFixedChildLayoutReuse &&
-        this.itemExtentBuilder === null &&
-        constraints.constructor === SliverConstraints
-          ? this.itemExtent
-          : null;
-      const fixed = extent !== null && Number.isFinite(extent) && extent > 0;
       const samePlacement =
         fixed &&
         previous?.extent === extent &&
@@ -421,7 +437,7 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
       let trailingChildWithLayout: RenderBox | null = reuse ? this.lastChild : null;
       for (let index = this.indexOf(this.firstChild!) - 1; index >= firstIndex; --index) {
         const child = yield* readLayout(
-          this.insertAndLayoutLeadingChild(childConstraints ?? this._getChildConstraints(index)),
+          this.insertAndLayoutLeadingChild(childConstraints ?? this.getChildConstraints(index)),
         );
         if (child === null) {
           this.geometry = new SliverGeometry({
@@ -439,7 +455,7 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
       if (trailingChildWithLayout === null) {
         yield* readLayout(
           this.firstChild!.layout(
-            childConstraints ?? this._getChildConstraints(this.indexOf(this.firstChild!)),
+            childConstraints ?? this.getChildConstraints(this.indexOf(this.firstChild!)),
           ),
         );
         (this.firstChild!.parentData as SliverMultiBoxAdaptorParentData).layoutOffset =
@@ -455,7 +471,7 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
         let child = this.childAfter(trailingChildWithLayout!);
         if (child === null || this.indexOf(child) !== index) {
           child = yield* readLayout(
-            this.insertAndLayoutChild(childConstraints ?? this._getChildConstraints(index), {
+            this.insertAndLayoutChild(childConstraints ?? this.getChildConstraints(index), {
               after: trailingChildWithLayout,
             }),
           );
@@ -463,8 +479,7 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
             exhausted = true;
             break;
           }
-        } else
-          yield* readLayout(child.layout(childConstraints ?? this._getChildConstraints(index)));
+        } else yield* readLayout(child.layout(childConstraints ?? this.getChildConstraints(index)));
         trailingChildWithLayout = child;
         (child.parentData as SliverMultiBoxAdaptorParentData).layoutOffset = yield* readLayout(
           this.indexToLayoutOffset(deprecatedExtraItemExtent, this.indexOf(child)),
@@ -528,6 +543,14 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
           : undefined;
       this.childManager.didFinishLayout();
       this.childPlacement = placement;
+      // Use the delegate's observed estimate, including custom delegates,
+      // without invoking its count or estimate hooks during input lookahead.
+      const count = predictPage ? Math.round(estimatedMaxScrollOffset / extent) : 0;
+      if (count > 0 && Number.isSafeInteger(count) && extent !== null) {
+        const previousHint = measuredFixedLists.get(this);
+        if (previousHint?.extent !== extent || previousHint.count !== count)
+          measuredFixedLists.set(this, { extent, count });
+      } else measuredFixedLists.delete(this);
     });
   }
 }

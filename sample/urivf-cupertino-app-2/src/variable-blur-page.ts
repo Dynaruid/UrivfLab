@@ -8,6 +8,7 @@ import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import { HitTestBehavior } from '@urivf/core/framework/rendering/pointer-listener';
 import { BackdropFilter } from '@urivf/core/framework/widgets/backdrop-filter';
 import {
+  Builder,
   ClipRect,
   Column,
   Expanded,
@@ -80,6 +81,8 @@ class VariableBlurState extends State<VariableBlurPage> {
       controller: this.scroll,
       padding: EdgeInsets.only({ left: 16, right: 16, bottom: 24 }),
       itemCount: 60,
+      prototypeItem: new Builder((context) => blurRow(context, 0)),
+      addAutomaticKeepAlives: false,
       itemBuilder: blurRow,
     }),
   );

@@ -2,7 +2,7 @@
 use crate::wire::{dispatch, Wire};
 use crate::BackendError;
 
-pub const VERSION: u32 = 972077554;
+pub const VERSION: u32 = 3320258748;
 
 impl Wire for crate::urivf_commands::AbsorbedSpace {
     const MIN: usize = 16;
@@ -525,7 +525,7 @@ impl Wire for crate::urivf_commands::CalendarGrid {
 }
 
 impl Wire for crate::urivf_commands::CarouselInput {
-    const MIN: usize = 44;
+    const MIN: usize = 48;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             viewport: Wire::read(bytes)?,
@@ -535,6 +535,7 @@ impl Wire for crate::urivf_commands::CarouselInput {
             weights: Wire::read(bytes)?,
             consume: Wire::read(bytes)?,
             shrink: Wire::read(bytes)?,
+            window: Wire::read(bytes)?,
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
@@ -545,11 +546,12 @@ impl Wire for crate::urivf_commands::CarouselInput {
         self.weights.write(bytes);
         self.consume.write(bytes);
         self.shrink.write(bytes);
+        self.window.write(bytes);
     }
 }
 
 impl Wire for crate::urivf_commands::CarouselLookup {
-    const MIN: usize = 104;
+    const MIN: usize = 108;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             plan: Wire::read(bytes)?,
@@ -566,8 +568,24 @@ impl Wire for crate::urivf_commands::CarouselLookup {
     }
 }
 
+impl Wire for crate::urivf_commands::CarouselPage {
+    const MIN: usize = 84;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            rows: Wire::read(bytes)?,
+            trailing: Wire::read(bytes)?,
+            placement: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.rows.write(bytes);
+        self.trailing.write(bytes);
+        self.placement.write(bytes);
+    }
+}
+
 impl Wire for crate::urivf_commands::CarouselPlan {
-    const MIN: usize = 88;
+    const MIN: usize = 92;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             weighted: Wire::read(bytes)?,
@@ -582,6 +600,7 @@ impl Wire for crate::urivf_commands::CarouselPlan {
             terminal: Wire::read(bytes)?,
             last_weight: Wire::read(bytes)?,
             slots: Wire::read(bytes)?,
+            page: Wire::read(bytes)?,
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
@@ -597,6 +616,7 @@ impl Wire for crate::urivf_commands::CarouselPlan {
         self.terminal.write(bytes);
         self.last_weight.write(bytes);
         self.slots.write(bytes);
+        self.page.write(bytes);
     }
 }
 
@@ -624,6 +644,22 @@ impl Wire for crate::urivf_commands::CarouselQuery {
     }
 }
 
+impl Wire for crate::urivf_commands::CarouselRow {
+    const MIN: usize = 48;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            offset: Wire::read(bytes)?,
+            extent: Wire::read(bytes)?,
+            bounds: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.offset.write(bytes);
+        self.extent.write(bytes);
+        self.bounds.write(bytes);
+    }
+}
+
 impl Wire for crate::urivf_commands::CarouselSlot {
     const MIN: usize = 24;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
@@ -637,6 +673,22 @@ impl Wire for crate::urivf_commands::CarouselSlot {
         self.index.write(bytes);
         self.extent.write(bytes);
         self.offset.write(bytes);
+    }
+}
+
+impl Wire for crate::urivf_commands::CarouselWindow {
+    const MIN: usize = 20;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            count: Wire::read(bytes)?,
+            cross: Wire::read(bytes)?,
+            horizontal: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.count.write(bytes);
+        self.cross.write(bytes);
+        self.horizontal.write(bytes);
     }
 }
 
@@ -1651,6 +1703,36 @@ impl Wire for crate::urivf_commands::FittedSize {
         self.bounds.write(bytes);
         self.child.write(bytes);
         self.scale_down.write(bytes);
+    }
+}
+
+impl Wire for crate::urivf_commands::FixedCarouselConfig {
+    const MIN: usize = 24;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            count: Wire::read(bytes)?,
+            item: Wire::read(bytes)?,
+            shrink: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.count.write(bytes);
+        self.item.write(bytes);
+        self.shrink.write(bytes);
+    }
+}
+
+impl Wire for crate::urivf_commands::FixedListHint {
+    const MIN: usize = 16;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            extent: Wire::read(bytes)?,
+            count: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.extent.write(bytes);
+        self.count.write(bytes);
     }
 }
 
@@ -3032,6 +3114,22 @@ impl Wire for crate::urivf_commands::PaddedExtent {
     }
 }
 
+impl Wire for crate::urivf_commands::PaddedFixedList {
+    const MIN: usize = 324;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            extent: Wire::read(bytes)?,
+            page: Wire::read(bytes)?,
+            finish: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.extent.write(bytes);
+        self.page.write(bytes);
+        self.finish.write(bytes);
+    }
+}
+
 impl Wire for crate::urivf_commands::PaddedListRequest {
     const MIN: usize = 280;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
@@ -3071,27 +3169,30 @@ impl Wire for crate::urivf_commands::PaddedListResult {
 }
 
 impl Wire for crate::urivf_commands::PaddedScrollRequest {
-    const MIN: usize = 104;
+    const MIN: usize = 112;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             scroll: Wire::read(bytes)?,
             insets: Wire::read(bytes)?,
+            fixed: Wire::read(bytes)?,
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
         self.scroll.write(bytes);
         self.insets.write(bytes);
+        self.fixed.write(bytes);
     }
 }
 
 impl Wire for crate::urivf_commands::PaddedScrollStart {
-    const MIN: usize = 448;
+    const MIN: usize = 456;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             scroll: Wire::read(bytes)?,
             padding: Wire::read(bytes)?,
             record: Wire::read(bytes)?,
             valid_users: Wire::read(bytes)?,
+            fixed: Wire::read(bytes)?,
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
@@ -3099,6 +3200,7 @@ impl Wire for crate::urivf_commands::PaddedScrollStart {
         self.padding.write(bytes);
         self.record.write(bytes);
         self.valid_users.write(bytes);
+        self.fixed.write(bytes);
     }
 }
 
@@ -3911,10 +4013,11 @@ impl Wire for crate::urivf_commands::ScrollLimits {
 }
 
 impl Wire for crate::urivf_commands::ScrollPlanRequest {
-    const MIN: usize = 80;
+    const MIN: usize = 84;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             plan: Wire::read(bytes)?,
+            carousel: Wire::read(bytes)?,
             extent: Wire::read(bytes)?,
             axis: Wire::read(bytes)?,
             cross: Wire::read(bytes)?,
@@ -3925,6 +4028,7 @@ impl Wire for crate::urivf_commands::ScrollPlanRequest {
     }
     fn write(&self, bytes: &mut Vec<u8>) {
         self.plan.write(bytes);
+        self.carousel.write(bytes);
         self.extent.write(bytes);
         self.axis.write(bytes);
         self.cross.write(bytes);
@@ -3935,10 +4039,11 @@ impl Wire for crate::urivf_commands::ScrollPlanRequest {
 }
 
 impl Wire for crate::urivf_commands::ScrollPlanResult {
-    const MIN: usize = 280;
+    const MIN: usize = 284;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             plan: Wire::read(bytes)?,
+            carousel: Wire::read(bytes)?,
             begin: Wire::read(bytes)?,
             record: Wire::read(bytes)?,
             valid_users: Wire::read(bytes)?,
@@ -3947,6 +4052,7 @@ impl Wire for crate::urivf_commands::ScrollPlanResult {
     }
     fn write(&self, bytes: &mut Vec<u8>) {
         self.plan.write(bytes);
+        self.carousel.write(bytes);
         self.begin.write(bytes);
         self.record.write(bytes);
         self.valid_users.write(bytes);

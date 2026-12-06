@@ -711,6 +711,7 @@ pub struct SliverRange {
     pub from: f64,
     pub to: f64,
 }
+#[derive(Clone, Copy)]
 pub struct ClippedRange {
     pub paint: f64,
     pub cache: f64,
@@ -862,6 +863,7 @@ pub fn viewport_step(q: SequenceInput) -> Result<SequenceResult, BackendError> {
 
 pub struct ScrollPlanRequest {
     pub plan: ViewportPlan,
+    pub carousel: Option<FixedCarouselConfig>,
     pub extent: Option<f64>,
     pub axis: PaintAxis,
     pub cross: f64,
@@ -871,6 +873,7 @@ pub struct ScrollPlanRequest {
 }
 pub struct ScrollPlanResult {
     pub plan: ViewportSequences,
+    pub carousel: Option<CarouselPlan>,
     pub begin: SequenceResult,
     pub record: SliverRecord,
     pub valid_users: Vec<bool>,
@@ -893,12 +896,23 @@ pub struct ScrollInsets {
 pub struct PaddedScrollRequest {
     pub scroll: ScrollPlanRequest,
     pub insets: ScrollInsets,
+    pub fixed: Option<FixedListHint>,
+}
+pub struct FixedListHint {
+    pub extent: f64,
+    pub count: f64,
+}
+pub struct PaddedFixedList {
+    pub extent: f64,
+    pub page: ExtentPage,
+    pub finish: PaddedListResult,
 }
 pub struct PaddedScrollStart {
     pub scroll: ScrollPlanResult,
     pub padding: PaddedSliverPlan,
     pub record: SliverRecord,
     pub valid_users: Vec<bool>,
+    pub fixed: Option<PaddedFixedList>,
 }
 pub fn padded_scroll_start(q: PaddedScrollRequest) -> Result<PaddedScrollStart, BackendError> {
     crate::viewport::padded_start(q)
@@ -1920,6 +1934,27 @@ pub struct CarouselInput {
     pub weights: Vec<f64>,
     pub consume: bool,
     pub shrink: f64,
+    pub window: Option<CarouselWindow>,
+}
+pub struct CarouselWindow {
+    pub count: f64,
+    pub cross: f64,
+    pub horizontal: bool,
+}
+pub struct FixedCarouselConfig {
+    pub count: f64,
+    pub item: f64,
+    pub shrink: f64,
+}
+pub struct CarouselRow {
+    pub offset: f64,
+    pub extent: f64,
+    pub bounds: Bounds,
+}
+pub struct CarouselPage {
+    pub rows: Vec<CarouselRow>,
+    pub trailing: f64,
+    pub placement: ListPlacement,
 }
 pub struct CarouselSlot {
     pub index: f64,
@@ -1939,6 +1974,7 @@ pub struct CarouselPlan {
     pub terminal: f64,
     pub last_weight: f64,
     pub slots: Vec<CarouselSlot>,
+    pub page: Option<CarouselPage>,
 }
 pub fn carousel_plan(q: CarouselInput) -> Result<CarouselPlan, BackendError> {
     crate::carousel::plan(q)

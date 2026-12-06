@@ -12,7 +12,8 @@ import { supportsPaddedScroll, supportsScrollPlan } from '../../hosting/taffy.ts
 import {
   scrollPlanConstraints,
   matchesScrollResponse,
-  measuredInsets,
+  measuredPadding,
+  measuredFixedLists,
   ScrollLookahead,
   type PreparedScroll,
 } from './taffy-scroll.ts';
@@ -1226,12 +1227,15 @@ export class RenderViewport extends RenderViewportBase {
         const extent = measuredScrollExtents.get(center);
         const axis = this.paintAxis(main, GrowthDirection.forward);
         const debug = FoundationBuildMode.debug;
+        const padding = supportsPaddedScroll(session) ? measuredPadding.get(center) : undefined;
         prepared = yield* readLayout(
           (this.scrollLookahead ??= new ScrollLookahead()).take({
             session,
-            insets: supportsPaddedScroll(session) ? measuredInsets.get(center) : undefined,
+            insets: padding?.insets,
+            fixed: padding && measuredFixedLists.get(padding.child),
             q: {
               plan: request,
+              carousel: center._fixedCarouselConfig?.() ?? null,
               extent:
                 extent !== undefined && Number.isFinite(extent) && extent >= 0 ? extent : null,
               axis,

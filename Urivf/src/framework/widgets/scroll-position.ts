@@ -272,9 +272,16 @@ export abstract class ScrollPosition extends ScrollMetricsMixin(ViewportOffset) 
   }
   setPixels(newPixels: number): number {
     this.ensureScrollAlive();
+    const phase = this.scheduler.phase;
+    // Host input between native replies sees the last published geometry. The
+    // viewport invalidates the pending draft when its scroll position changes.
+    const betweenLayoutSteps =
+      phase === 'layout' &&
+      this.context.storageContext.findRenderObject()?.owner?.readingPublishedLayout === true;
     invariant(
       this.hasPixels &&
-        !['persistent', 'build', 'layout', 'paint', 'semantics'].includes(this.scheduler.phase),
+        (betweenLayoutSteps ||
+          !['persistent', 'build', 'layout', 'paint', 'semantics'].includes(phase)),
       'invalid-scroll-position-phase',
       'setPixels requires initial pixels and must run outside build/layout/paint',
     );

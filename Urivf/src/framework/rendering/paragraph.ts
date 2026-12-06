@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { layoutMeasurements } from '../../hosting/taffy.ts';
 // Copyright 2014 The Flutter Authors. All rights reserved.
-import { taffyBounds } from './taffy-tree.ts';
+import { paragraphMeasurementPrototypes, taffyBounds } from './taffy-tree.ts';
 import type { ParagraphDemand } from '../../hosting/taffy.generated.ts';
 import { execution, PublishedLayoutValue } from './layout-context.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
@@ -1537,6 +1537,9 @@ function sourceConfiguration(
 }
 /** Source RenderParagraph API with explicit application text-engine ownership. */
 export class RenderParagraph extends RelayoutWhenSystemFontsChangeMixin(RenderRichParagraph) {
+  static {
+    paragraphMeasurementPrototypes.add(this.prototype);
+  }
   private pixelRatio: number;
   constructor(
     text: InlineSpan,

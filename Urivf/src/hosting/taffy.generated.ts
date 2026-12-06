@@ -205,6 +205,7 @@ export interface CarouselInput {
   "weights": Array<number>;
   "consume": boolean;
   "shrink": number;
+  "window": CarouselWindow | null;
 }
 
 export interface CarouselLookup {
@@ -212,6 +213,12 @@ export interface CarouselLookup {
   "kind": CarouselQuery;
   "value": number;
   "exhausted": boolean;
+}
+
+export interface CarouselPage {
+  "rows": Array<CarouselRow>;
+  "trailing": number;
+  "placement": ListPlacement;
 }
 
 export interface CarouselPlan {
@@ -227,14 +234,27 @@ export interface CarouselPlan {
   "terminal": number;
   "last_weight": number;
   "slots": Array<CarouselSlot>;
+  "page": CarouselPage | null;
 }
 
 export type CarouselQuery = "Offset" | "Minimum" | "Maximum" | "Trailing" | "Total";
+
+export interface CarouselRow {
+  "offset": number;
+  "extent": number;
+  "bounds": Bounds;
+}
 
 export interface CarouselSlot {
   "index": number;
   "extent": number;
   "offset": number;
+}
+
+export interface CarouselWindow {
+  "count": number;
+  "cross": number;
+  "horizontal": boolean;
 }
 
 export type CellAlignment = "Top" | "Middle" | "Bottom" | "Baseline" | "Fill" | "IntrinsicHeight";
@@ -609,6 +629,17 @@ export interface FittedSize {
   "bounds": Bounds;
   "child": Size;
   "scale_down": boolean;
+}
+
+export interface FixedCarouselConfig {
+  "count": number;
+  "item": number;
+  "shrink": number;
+}
+
+export interface FixedListHint {
+  "extent": number;
+  "count": number;
 }
 
 export type FlexCross = "Start" | "End" | "Center" | "Stretch" | "Baseline";
@@ -1101,6 +1132,12 @@ export interface PaddedExtent {
   "deflate": boolean;
 }
 
+export interface PaddedFixedList {
+  "extent": number;
+  "page": ExtentPage;
+  "finish": PaddedListResult;
+}
+
 export interface PaddedListRequest {
   "list": ListGeometry;
   "view": SliverMetrics;
@@ -1119,6 +1156,7 @@ export interface PaddedListResult {
 export interface PaddedScrollRequest {
   "scroll": ScrollPlanRequest;
   "insets": ScrollInsets;
+  "fixed": FixedListHint | null;
 }
 
 export interface PaddedScrollStart {
@@ -1126,6 +1164,7 @@ export interface PaddedScrollStart {
   "padding": PaddedSliverPlan;
   "record": SliverRecord;
   "valid_users": Array<boolean>;
+  "fixed": PaddedFixedList | null;
 }
 
 export interface PaddedSliverPlan {
@@ -1440,6 +1479,7 @@ export interface ScrollLimits {
 
 export interface ScrollPlanRequest {
   "plan": ViewportPlan;
+  "carousel": FixedCarouselConfig | null;
   "extent": number | null;
   "axis": PaintAxis;
   "cross": number;
@@ -1450,6 +1490,7 @@ export interface ScrollPlanRequest {
 
 export interface ScrollPlanResult {
   "plan": ViewportSequences;
+  "carousel": CarouselPlan | null;
   "begin": SequenceResult;
   "record": SliverRecord;
   "valid_users": Array<boolean>;
@@ -2287,7 +2328,7 @@ export interface WrapResult {
   "offsets": Array<Offset>;
 }
 
-export const taffyVersion = 972077554;
+export const taffyVersion = 3320258748;
 
 function readAbsorbedSpace(r: PacketReader): AbsorbedSpace {
   return {
@@ -2519,6 +2560,7 @@ function writeCarouselInput(w: PacketWriter, value: CarouselInput): void {
   w.list(value["weights"], (w, item) => w.f64(item));
   w.bool(value["consume"]);
   w.f64(value["shrink"]);
+  w.optional(value["window"], (w, item) => writeCarouselWindow(w, item));
 }
 
 function writeCarouselLookup(w: PacketWriter, value: CarouselLookup): void {
@@ -2526,6 +2568,20 @@ function writeCarouselLookup(w: PacketWriter, value: CarouselLookup): void {
   writeCarouselQuery(w, value["kind"]);
   w.f64(value["value"]);
   w.bool(value["exhausted"]);
+}
+
+function writeCarouselPage(w: PacketWriter, value: CarouselPage): void {
+  w.list(value["rows"], (w, item) => writeCarouselRow(w, item));
+  w.f64(value["trailing"]);
+  writeListPlacement(w, value["placement"]);
+}
+
+function readCarouselPage(r: PacketReader): CarouselPage {
+  return {
+    "rows": r.list(48, (r) => readCarouselRow(r)),
+    "trailing": r.f64(),
+    "placement": readListPlacement(r),
+  };
 }
 
 function writeCarouselPlan(w: PacketWriter, value: CarouselPlan): void {
@@ -2541,6 +2597,7 @@ function writeCarouselPlan(w: PacketWriter, value: CarouselPlan): void {
   w.f64(value["terminal"]);
   w.f64(value["last_weight"]);
   w.list(value["slots"], (w, item) => writeCarouselSlot(w, item));
+  w.optional(value["page"], (w, item) => writeCarouselPage(w, item));
 }
 
 function readCarouselPlan(r: PacketReader): CarouselPlan {
@@ -2557,11 +2614,26 @@ function readCarouselPlan(r: PacketReader): CarouselPlan {
     "terminal": r.f64(),
     "last_weight": r.f64(),
     "slots": r.list(24, (r) => readCarouselSlot(r)),
+    "page": r.optional((r) => readCarouselPage(r)),
   };
 }
 
 function writeCarouselQuery(w: PacketWriter, value: CarouselQuery): void {
   w.u32(["Offset","Minimum","Maximum","Trailing","Total"].indexOf(value));
+}
+
+function writeCarouselRow(w: PacketWriter, value: CarouselRow): void {
+  w.f64(value["offset"]);
+  w.f64(value["extent"]);
+  writeBounds(w, value["bounds"]);
+}
+
+function readCarouselRow(r: PacketReader): CarouselRow {
+  return {
+    "offset": r.f64(),
+    "extent": r.f64(),
+    "bounds": readBounds(r),
+  };
 }
 
 function writeCarouselSlot(w: PacketWriter, value: CarouselSlot): void {
@@ -2576,6 +2648,12 @@ function readCarouselSlot(r: PacketReader): CarouselSlot {
     "extent": r.f64(),
     "offset": r.f64(),
   };
+}
+
+function writeCarouselWindow(w: PacketWriter, value: CarouselWindow): void {
+  w.f64(value["count"]);
+  w.f64(value["cross"]);
+  w.bool(value["horizontal"]);
 }
 
 function writeCellAlignment(w: PacketWriter, value: CellAlignment): void {
@@ -3009,6 +3087,17 @@ function writeFittedSize(w: PacketWriter, value: FittedSize): void {
   w.bool(value["scale_down"]);
 }
 
+function writeFixedCarouselConfig(w: PacketWriter, value: FixedCarouselConfig): void {
+  w.f64(value["count"]);
+  w.f64(value["item"]);
+  w.f64(value["shrink"]);
+}
+
+function writeFixedListHint(w: PacketWriter, value: FixedListHint): void {
+  w.f64(value["extent"]);
+  w.f64(value["count"]);
+}
+
 function writeFlexCross(w: PacketWriter, value: FlexCross): void {
   w.u32(["Start","End","Center","Stretch","Baseline"].indexOf(value));
 }
@@ -3387,6 +3476,11 @@ function writeListOverflow(w: PacketWriter, value: ListOverflow): void {
   w.u32(["List","BoxAdapter","Grid","Fixed"].indexOf(value));
 }
 
+function writeListPlacement(w: PacketWriter, value: ListPlacement): void {
+  writeSliverShape(w, value["shape"]);
+  w.list(value["positions"], (w, item) => writeProjectedSpan(w, item));
+}
+
 function readListPlacement(r: PacketReader): ListPlacement {
   return {
     "shape": readSliverShape(r),
@@ -3592,6 +3686,14 @@ function writePaddedExtent(w: PacketWriter, value: PaddedExtent): void {
   w.bool(value["deflate"]);
 }
 
+function readPaddedFixedList(r: PacketReader): PaddedFixedList {
+  return {
+    "extent": r.f64(),
+    "page": readExtentPage(r),
+    "finish": readPaddedListResult(r),
+  };
+}
+
 function writePaddedListRequest(w: PacketWriter, value: PaddedListRequest): void {
   writeListGeometry(w, value["list"]);
   writeSliverMetrics(w, value["view"]);
@@ -3612,6 +3714,7 @@ function readPaddedListResult(r: PacketReader): PaddedListResult {
 function writePaddedScrollRequest(w: PacketWriter, value: PaddedScrollRequest): void {
   writeScrollPlanRequest(w, value["scroll"]);
   writeScrollInsets(w, value["insets"]);
+  w.optional(value["fixed"], (w, item) => writeFixedListHint(w, item));
 }
 
 function readPaddedScrollStart(r: PacketReader): PaddedScrollStart {
@@ -3620,6 +3723,7 @@ function readPaddedScrollStart(r: PacketReader): PaddedScrollStart {
     "padding": readPaddedSliverPlan(r),
     "record": readSliverRecord(r),
     "valid_users": r.list(4, (r) => r.bool()),
+    "fixed": r.optional((r) => readPaddedFixedList(r)),
   };
 }
 
@@ -3791,6 +3895,12 @@ function writePrioritySections(w: PacketWriter, value: PrioritySections): void {
   w.f64(value["bottom"]);
   w.f64(value["limit"]);
   w.f64(value["reserve"]);
+}
+
+function writeProjectedSpan(w: PacketWriter, value: ProjectedSpan): void {
+  w.f64(value["main"]);
+  w.f64(value["reverse"]);
+  w.bool(value["visible"]);
 }
 
 function readProjectedSpan(r: PacketReader): ProjectedSpan {
@@ -3971,6 +4081,7 @@ function readScrollLimits(r: PacketReader): ScrollLimits {
 
 function writeScrollPlanRequest(w: PacketWriter, value: ScrollPlanRequest): void {
   writeViewportPlan(w, value["plan"]);
+  w.optional(value["carousel"], (w, item) => writeFixedCarouselConfig(w, item));
   w.optional(value["extent"], (w, item) => w.f64(item));
   writePaintAxis(w, value["axis"]);
   w.f64(value["cross"]);
@@ -3982,6 +4093,7 @@ function writeScrollPlanRequest(w: PacketWriter, value: ScrollPlanRequest): void
 function readScrollPlanResult(r: PacketReader): ScrollPlanResult {
   return {
     "plan": readViewportSequences(r),
+    "carousel": r.optional((r) => readCarouselPlan(r)),
     "begin": readSequenceResult(r),
     "record": readSliverRecord(r),
     "valid_users": r.list(4, (r) => r.bool()),

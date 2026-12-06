@@ -10,7 +10,9 @@ import type {
   CarouselInput,
   CarouselPlan,
   CarouselQuery,
+  ListGeometry,
 } from '@urivf/core/hosting/taffy.generated';
+import { boxConstraintsFromTaffy } from '@urivf/core/framework/rendering/constraints';
 import { precisionErrorTolerance } from '@urivf/core/foundation/constants';
 import { invariant } from '@urivf/core/foundation/errors';
 import { Curves } from '@urivf/core/framework/animation/curves';
@@ -21,9 +23,12 @@ import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import { RoundedRectangleBorder } from '@urivf/core/framework/painting/rounded-rectangle-border';
 import type { Simulation } from '@urivf/core/framework/physics/simulation';
 import { ScrollSpringSimulation } from '@urivf/core/framework/physics/spring-simulation';
-import type { ItemExtentBuilder, SliverConstraints } from '@urivf/core/framework/rendering/sliver';
+import { SliverConstraints, type ItemExtentBuilder } from '@urivf/core/framework/rendering/sliver';
 import { RenderSliverFixedExtentBoxAdaptor } from '@urivf/core/framework/rendering/sliver-fixed-extent-list';
-import type { RenderSliverBoxChildManager } from '@urivf/core/framework/rendering/sliver-multi-box-adaptor';
+import type {
+  EstimateMaxScrollOffsetOptions,
+  RenderSliverBoxChildManager,
+} from '@urivf/core/framework/rendering/sliver-multi-box-adaptor';
 import { ScrollCacheExtent } from '@urivf/core/framework/rendering/viewport';
 import type { ViewportAnimationOptions } from '@urivf/core/framework/rendering/viewport-offset';
 import { Padding, Stack } from '@urivf/core/framework/widgets/basic';
@@ -356,17 +361,26 @@ abstract class RenderCarouselLayout extends RenderSliverFixedExtentBoxAdaptor {
   private readonly profile = new PublishedLayoutValue<CarouselPlan | undefined>(undefined);
   protected abstract carouselInput(c: SliverConstraints): CarouselInput;
   protected override prepareExtentLayout(c: SliverConstraints): LayoutResult<void> {
-    return afterLayout(this.requiredLayoutSession.carouselPlan(this.carouselInput(c)), (plan) => {
-      this.profile.value = plan;
-    });
+    return afterLayout(
+      this.preparedFixedCarousel ?? this.requiredLayoutSession.carouselPlan(this.carouselInput(c)),
+      (plan) => {
+        this.profile.value = plan;
+      },
+    );
   }
-  private get plan() {
+  protected get plan() {
     const p = this.profile.value;
     invariant(p, 'unlaid-carousel', 'Carousel extents require a viewport');
     return p;
   }
   private lookup(kind: CarouselQuery, value: number, exhausted = false) {
-    return this.requiredLayoutSession.carouselLookup({ plan: this.plan, kind, value, exhausted });
+    const plan = this.plan;
+    return this.requiredLayoutSession.carouselLookup({
+      plan: plan.page ? { ...plan, page: null } : plan,
+      kind,
+      value,
+      exhausted,
+    });
   }
   get itemExtent(): null {
     return null;
@@ -382,17 +396,28 @@ abstract class RenderCarouselLayout extends RenderSliverFixedExtentBoxAdaptor {
     return slot?.extent ?? (index < p.first ? p.before : p.after);
   };
   protected override indexToLayoutOffset(_extent: number, index: number) {
-    const p = this.plan,
-      slot = p.weighted ? p.slots[index - p.first] : p.slots.find((item) => item.index === index);
+    const p = this.plan;
+    const row = p.page?.rows[index - p.first];
+    if (row) return row.offset;
+    const slot = p.weighted
+      ? p.slots[index - p.first]
+      : p.slots.find((item) => item.index === index);
     return slot?.offset ?? this.lookup('Offset', index);
   }
   protected override getMinChildIndexForScrollOffset(offset: number) {
+    if (!this.plan.weighted && offset === this.constraints.scrollOffset) return this.plan.first;
     return this.lookup('Minimum', offset);
   }
   protected override getMaxChildIndexForScrollOffset(offset: number) {
+    const c = this.constraints;
+    if (!this.plan.weighted && offset === c.scrollOffset + c.remainingPaintExtent)
+      return this.plan.last;
     return this.lookup('Maximum', offset);
   }
   protected override trailingLayoutOffset(lastIndex: number, exhausted: boolean) {
+    const plan = this.plan;
+    if (plan.page && lastIndex === plan.first + plan.page.rows.length - 1)
+      return plan.page.trailing;
     return this.lookup(
       'Trailing',
       lastIndex,
@@ -419,8 +444,13 @@ class RenderFixedCarousel extends RenderCarouselLayout {
     this.shrink = shrink;
     this.markNeedsLayout();
   }
+  override _fixedCarouselConfig() {
+    const count = this.childManager.estimatedChildCount;
+    return count === null ? null : { count, item: this.extent, shrink: this.shrink };
+  }
 
   protected carouselInput(c: SliverConstraints): CarouselInput {
+    const count = this.childManager.estimatedChildCount;
     return {
       viewport: c.viewportMainAxisExtent,
       paint: c.remainingPaintExtent,
@@ -429,7 +459,50 @@ class RenderFixedCarousel extends RenderCarouselLayout {
       weights: [],
       consume: false,
       shrink: this.shrink,
+      window:
+        count !== null &&
+        c.constructor === SliverConstraints &&
+        c.cacheOrigin === 0 &&
+        c.remainingCacheExtent === c.remainingPaintExtent
+          ? { count, cross: c.crossAxisExtent, horizontal: c.axis === Axis.horizontal }
+          : null,
     };
+  }
+
+  protected override getChildConstraints(index: number) {
+    const plan = this.plan;
+    const row = plan.page?.rows[index - plan.first];
+    return row ? boxConstraintsFromTaffy(row.bounds, true) : super.getChildConstraints(index);
+  }
+
+  protected override estimateMaxScrollOffset(
+    c: SliverConstraints,
+    options: EstimateMaxScrollOffsetOptions,
+  ) {
+    return this.plan.page?.placement.shape.scroll ?? super.estimateMaxScrollOffset(c, options);
+  }
+
+  protected override preparedListPlacement(list: ListGeometry) {
+    const { page, first, last } = this.plan;
+    if (
+      !page ||
+      list.clipped ||
+      list.paint_last !== last ||
+      list.last_index !== first + page.rows.length - 1 ||
+      list.extent !== page.placement.shape.scroll ||
+      list.range.from !== page.rows[0]!.offset ||
+      list.range.to !== page.trailing ||
+      list.children.length !== page.rows.length
+    )
+      return;
+    // A builder may end early. Only install positions for the boxes actually laid out.
+    if (
+      list.children.every(
+        (child, i) =>
+          child.offset === page.rows[i]!.offset && child.extent === page.rows[i]!.extent,
+      )
+    )
+      return page.placement;
   }
 }
 
@@ -487,6 +560,7 @@ class RenderWeightedCarousel extends RenderCarouselLayout {
       weights: [...weights.values],
       consume: consumeMaxWeight,
       shrink,
+      window: null,
     };
   }
   protected override get includesLeadingLayoutSpace() {

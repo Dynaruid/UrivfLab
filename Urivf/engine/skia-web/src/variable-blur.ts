@@ -127,6 +127,13 @@ export function createVariableBlurShader(
     yy = localToCapture[4]!;
   const scaleX = Math.hypot(xx, yx);
   const scaleY = Math.hypot(xy, yy);
+  const axisAligned =
+    xy === 0 &&
+    yx === 0 &&
+    localToCapture[6] === 0 &&
+    localToCapture[7] === 0 &&
+    localToCapture[8] === 1;
+  const rampTranslation = localToCapture[vertical ? 5 : 2]!;
   const deviceScale = vertical ? scaleY : scaleX;
   const maxSigma = Math.max(startSigma, endSigma) * deviceScale;
   const minSigma = Math.min(startSigma, endSigma) * deviceScale;
@@ -145,13 +152,13 @@ export function createVariableBlurShader(
   function toLocal(w: number, h: number): number[] {
     return ck.Matrix.multiply(captureToLocal, ck.Matrix.scaled(width / w, height / h));
   }
-  function sample(image: Image): Shader {
+  function sample(image: Image, matrix = toLocal(image.width(), image.height())): Shader {
     const shader = image.makeShaderOptions(
       ck.TileMode.Clamp,
       ck.TileMode.Clamp,
       ck.FilterMode.Linear,
       ck.MipmapMode.None,
-      toLocal(image.width(), image.height()),
+      matrix,
     );
     if (!shader) throw new Error('CanvasKit could not sample the variable blur capture');
     ownedShaders.add(shader);
@@ -163,7 +170,7 @@ export function createVariableBlurShader(
     ownedShaders.add(shader);
     return shader;
   }
-  function raster(shader: Shader, w: number, h: number): Image {
+  function raster(shader: Shader, w: number, h: number, matrix = toLocal(w, h)): Image {
     const target = surface.makeSurface({
       width: w,
       height: h,
@@ -176,7 +183,7 @@ export function createVariableBlurShader(
       const paint = new ck.Paint();
       try {
         const canvas = target.getCanvas();
-        canvas.concat(ck.Matrix.invert(toLocal(w, h))!);
+        canvas.concat(ck.Matrix.invert(matrix)!);
         paint.setBlendMode(ck.BlendMode.Src);
         paint.setShader(shader);
         canvas.drawPaint(paint);
@@ -208,6 +215,37 @@ export function createVariableBlurShader(
     retire(input);
     return output;
   }
+  function gaussianTarget(w: number, h: number, band: readonly [number, number]) {
+    const matrix = toLocal(w, h);
+    const full = { w, h, matrix };
+    // The second pass samples perpendicular to the ramp. On an axis-aligned
+    // capture it never needs a neighbouring row (column for horizontal ramps).
+    if (!axisAligned) return full;
+    const origin = vertical ? bounds.y : bounds.x;
+    const length = vertical ? bounds.height : bounds.width;
+    if (length < 0.001) return full;
+    const start = startSigma * deviceScale,
+      delta = (endSigma - startSigma) * deviceScale;
+    const levelLength = vertical ? h : w;
+    const scale = levelLength / (vertical ? height : width);
+    const axisScale = vertical ? yy : xx;
+    const levelPixel = (t: number) =>
+      ((origin + length * Math.max(0, Math.min(1, t))) * axisScale + rampTranslation) * scale;
+    const a = levelPixel(delta === 0 ? 0 : (band[0] - start) / delta);
+    const b = levelPixel(delta === 0 ? 1 : (band[1] - start) / delta);
+    // Keep the original texel grid and the neighbours used by linear sampling.
+    const from = Math.max(0, Math.floor(Math.min(a, b)) - 1);
+    const to = Math.min(levelLength, Math.ceil(Math.max(a, b)) + 1);
+    if (from >= to || (from === 0 && to === levelLength)) return full;
+    return {
+      w: vertical ? w : to - from,
+      h: vertical ? to - from : h,
+      matrix: ck.Matrix.multiply(
+        matrix,
+        ck.Matrix.translated(vertical ? 0 : from, vertical ? from : 0),
+      ),
+    };
+  }
   function gaussianLevel(
     source: Image,
     band: readonly [number, number],
@@ -228,18 +266,19 @@ export function createVariableBlurShader(
       );
 
     // Blur along the gradient first. The cross pass then samples a constant sigma.
+    const target = gaussianTarget(w, h, band);
     const firstInput = sample(source);
     const along = pass(firstInput, firstDirection, vertical ? pixelsY : pixelsX);
-    const intermediate = raster(along, w, h);
+    const intermediate = raster(along, target.w, target.h, target.matrix);
     retire(along);
     retire(firstInput);
-    const acrossInput = sample(intermediate);
+    const acrossInput = sample(intermediate, target.matrix);
     const across = pass(acrossInput, secondDirection, vertical ? pixelsX : pixelsY);
-    const output = raster(across, w, h);
+    const output = raster(across, target.w, target.h, target.matrix);
     retire(across);
     retire(acrossInput);
     retire(intermediate);
-    return sample(output);
+    return sample(output, target.matrix);
   }
   const mix = (fine: Shader, coarse: Shader, low: number, high: number, variance = false) =>
     bind(mixLevels, [...parameters, deviceScale, low, high, Number(variance)], [fine, coarse]);

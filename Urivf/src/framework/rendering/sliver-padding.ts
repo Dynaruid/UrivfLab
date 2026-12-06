@@ -3,7 +3,7 @@
 import { PublishedLayoutValue } from './layout-context.ts';
 import {
   scrollPlanConstraints,
-  measuredInsets,
+  measuredPadding,
   sameFields,
   innerScrollConstraints,
   type InnerScroll,
@@ -147,9 +147,10 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
       const std =
         !!outer && child !== null && !customPaint && !customCache && this.supportsPreparedPadding;
       if (std) {
-        const prev = measuredInsets.get(this);
-        if (!prev || !sameFields(prev, dims)) measuredInsets.set(this, dims);
-      } else measuredInsets.delete(this);
+        const prev = measuredPadding.get(this);
+        if (prev?.child !== child || !sameFields(prev.insets, dims))
+          measuredPadding.set(this, { insets: dims, child });
+      } else measuredPadding.delete(this);
       const match =
         std &&
         outer.padded &&

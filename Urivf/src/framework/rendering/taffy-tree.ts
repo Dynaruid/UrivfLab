@@ -43,6 +43,10 @@ type Policy = {
   constrained?: Bounds;
 };
 type LinearShape = { policy: string; id: number; box: Box; boxes: Box[] };
+type RowMeasurement = { index: number; bounds: Bounds; size: Size };
+type SiblingMeasurements = { outer: Bounds; nodes: BoxNode[]; waves: RowMeasurement[][] };
+/** Only ordinary childless paragraphs may be premeasured for a new sibling. */
+export const paragraphMeasurementPrototypes = new WeakSet<object>();
 const coordinate = (n: number) => (Object.is(n, -0) ? '-0' : String(n));
 type Entry = {
   shape?: LinearShape | null | undefined;
@@ -200,13 +204,8 @@ function equalPolicy(a: object | null, b: object | null): boolean {
     })
   );
 }
-function equalSpec(a: BoxNode | undefined, b: BoxNode, allowExternalRevision = false): boolean {
+function sameLayoutPolicies(a: BoxNode, b: BoxNode): boolean {
   return (
-    !!a &&
-    (a.external_revision === b.external_revision ||
-      (allowExternalRevision && a.external_revision !== null && b.external_revision !== null)) &&
-    a.children.length === b.children.length &&
-    a.children.every((value, index) => value === b.children[index]) &&
     equalPolicy(a.minimum, b.minimum) &&
     equalPolicy(a.flex, b.flex) &&
     equalPolicy(a.stack, b.stack) &&
@@ -214,6 +213,16 @@ function equalSpec(a: BoxNode | undefined, b: BoxNode, allowExternalRevision = f
     equalPolicy(a.wrap, b.wrap) &&
     equalPolicy(a.padding, b.padding) &&
     equalPolicy(a.constrained, b.constrained)
+  );
+}
+function equalSpec(a: BoxNode | undefined, b: BoxNode, allowExternalRevision = false): boolean {
+  return (
+    !!a &&
+    (a.external_revision === b.external_revision ||
+      (allowExternalRevision && a.external_revision !== null && b.external_revision !== null)) &&
+    a.children.length === b.children.length &&
+    a.children.every((value, index) => value === b.children[index]) &&
+    sameLayoutPolicies(a, b)
   );
 }
 
@@ -314,6 +323,9 @@ type BranchPlacement = {
 };
 type ScopedForecast = { forecast: TreeForecast; boxes: Box[]; members: Set<number> };
 class Mirror {
+  // Each lazy list holds only the last cold sibling's numeric layout policies
+  // and measurement order. No elements, paragraphs or render boxes are retained.
+  private readonly siblingMeasurements = new WeakMap<RenderObject, SiblingMeasurements>();
   private readonly forecasts = new Map<number, ScopedForecast>();
   private readonly scopes = new Map<number, { boxes: Box[]; members: Set<number> }>();
   private readonly lastUsedForecast = new Map<number, TreeForecast>();
@@ -585,6 +597,7 @@ class Mirror {
     session: TaffySession,
   ): LayoutResult<TreeResult> | undefined {
     const dry = query !== 'Layout';
+    let hasRegisteredChild = false;
     const changed: BoxNode[] = [];
     const visited: {
       box: Box;
@@ -606,7 +619,10 @@ class Mirror {
         !box.needsLayout &&
         !entry.needsPublication &&
         entry.children === box.children;
-      if (clean && box !== root) return entry!.id;
+      if (clean && box !== root) {
+        hasRegisteredChild = true;
+        return entry!.id;
+      }
       const adapter = boxAdapter(box);
       const external = !adapter;
       if ((external && box === root) || (dry && adapter?.wetOnly)) return;
@@ -728,6 +744,41 @@ class Mirror {
       !!execution.draft &&
       (session.target === 'native' || isEngineLayoutSession(session));
     const outer = bounds(constraints);
+    const rowParent =
+      branchEligible &&
+      session.target === 'native' &&
+      root.parent &&
+      !hasRegisteredChild &&
+      changed.length === visited.length &&
+      visited.length <= 64 &&
+      visited.some((v) => v.spec.external_revision !== null) &&
+      visited.every(
+        (v) =>
+          !v.entry.spec &&
+          (v.adapter ||
+            (v.box.children.length === 0 &&
+              paragraphMeasurementPrototypes.has(Object.getPrototypeOf(v.box)) &&
+              !layoutHooks.some((key) => Object.hasOwn(v.box, key)))),
+      )
+        ? root.parent
+        : undefined;
+    const previousRow = rowParent && this.siblingMeasurements.get(rowParent);
+    // Ordered postorder and child arity determine the edges of a fresh tree.
+    const matchingRow =
+      previousRow &&
+      equalPolicy(previousRow.outer, outer) &&
+      previousRow.nodes.length === changed.length &&
+      changed.every((node, i) => {
+        const old = previousRow.nodes[i]!;
+        return (
+          (node.external_revision === null) === (old.external_revision === null) &&
+          node.children.length === old.children.length &&
+          sameLayoutPolicies(node, old)
+        );
+      })
+        ? previousRow
+        : undefined;
+    let measuredWaves: RowMeasurement[][] | undefined = rowParent ? [] : undefined;
     const lease =
       branchEligible && !changed.length && !removed.length ? this.forecasts.get(id) : undefined;
     const forecast = lease?.forecast;
@@ -752,6 +803,32 @@ class Mirror {
     return afterLayout(
       layoutSteps(this, function* () {
         const ready: ReadyBox[] = [];
+        if (matchingRow) {
+          for (const wave of matchingRow.waves) {
+            const actual: RowMeasurement[] = [];
+            let sameSizes = true;
+            for (const leaf of wave) {
+              execution.draft?.checkContinuation();
+              const { box, spec } = visited[leaf.index]!;
+              const demand: NodeDemand = {
+                id: spec.id,
+                bounds: leaf.bounds,
+                kind: 'Layout',
+                argument: 0,
+              };
+              const size = (yield* readLayout(externalMeasurement(box, demand))).size!;
+              ready.push({ id: spec.id, bounds: leaf.bounds, size });
+              actual.push({ index: leaf.index, bounds: leaf.bounds, size });
+              sameSizes &&=
+                Object.is(size.width, leaf.size.width) && Object.is(size.height, leaf.size.height);
+            }
+            measuredWaves!.push(actual);
+            // Later constraints may depend on these sizes. Let Rust request
+            // them again as soon as a measured paragraph differs.
+            if (!sameSizes) break;
+          }
+          execution.draft?.checkContinuation();
+        }
         if (
           branchEligible &&
           revisionOnly &&
@@ -959,6 +1036,25 @@ class Mirror {
             }
             throw error;
           }
+          if (measuredWaves) {
+            const wave: RowMeasurement[] = [];
+            for (const [i, demand] of result.demands.entries()) {
+              const size = measured[i]!.size;
+              const index = visited.findIndex((v) => v.spec.id === demand.id);
+              if (
+                demand.kind !== 'Layout' ||
+                !size ||
+                index < 0 ||
+                wave.some((m) => m.index === index) ||
+                measuredWaves.some((w) => w.some((m) => m.index === index))
+              ) {
+                measuredWaves = undefined;
+                break;
+              }
+              wave.push({ index, bounds: demand.bounds, size });
+            }
+            measuredWaves?.push(wave);
+          }
           const reply = { handle: result.handle, measured, cancel: false };
           result = yield* readLayout(
             this.submit((prepared) =>
@@ -1037,6 +1133,9 @@ class Mirror {
             draft.visited.add(box);
           }
           draft.checkContinuation();
+        }
+        if (rowParent && measuredWaves?.length) {
+          this.siblingMeasurements.set(rowParent, { outer, nodes: changed, waves: measuredWaves });
         }
         // The Rust diff is against its own last result. If the frontend discards
         // this frame, Rust may omit an identical offset when the frame is retried.

@@ -10,6 +10,9 @@ import type {
   PaddedListResult,
   SliverMetrics,
   ScrollPlanRequest,
+  FixedListHint,
+  PaddedFixedList,
+  ListGeometry,
 } from '../../hosting/taffy.generated.ts';
 import { canPrefetchScroll } from '../../hosting/taffy.ts';
 import { afterLayout, type LayoutResult } from './layout-result.ts';
@@ -18,6 +21,7 @@ import type { SliverConstraints } from './sliver.ts';
 
 export type PreparedScroll = {
   result: ScrollPlanResult;
+  carousel: ScrollPlanRequest['carousel'];
   axis: PaintAxis;
   session: TaffySession;
   debug: boolean;
@@ -25,13 +29,15 @@ export type PreparedScroll = {
   finished?: BoxScrollPlacement;
 };
 export const scrollPlanConstraints = new WeakMap<SliverConstraints, PreparedScroll>();
-export const measuredInsets = new WeakMap<object, ScrollInsets>();
+export const measuredPadding = new WeakMap<object, { insets: ScrollInsets; child: object }>();
+export const measuredFixedLists = new WeakMap<object, FixedListHint>();
 export type InnerScroll = {
   outer: PreparedScroll;
   insets: ScrollInsets;
   view: SliverMetrics;
   start: PaddedScrollStart;
   finish?: PaddedListResult;
+  fixed?: PaddedFixedList;
 };
 export const innerScrollConstraints = new WeakMap<SliverConstraints, InnerScroll>();
 
@@ -39,15 +45,23 @@ export function sameFields<T extends object>(a: T, b: T): boolean {
   return (Object.keys(a) as (keyof T)[]).every((key) => Object.is(a[key], b[key]));
 }
 
-type Request = { session: TaffySession; q: ScrollPlanRequest; insets?: ScrollInsets | undefined };
-function run({ session, q, insets }: Request): LayoutResult<PreparedScroll> {
-  const base = { session, axis: q.axis, debug: q.debug };
+type Request = {
+  session: TaffySession;
+  q: ScrollPlanRequest;
+  insets?: ScrollInsets | undefined;
+  fixed?: FixedListHint | undefined;
+};
+function run({ session, q, insets, fixed }: Request): LayoutResult<PreparedScroll> {
+  const base = { session, axis: q.axis, debug: q.debug, carousel: q.carousel };
   return insets
-    ? afterLayout(session.paddedScrollStart({ scroll: q, insets }), (start) => ({
-        ...base,
-        result: start.scroll,
-        padded: { start, insets },
-      }))
+    ? afterLayout(
+        session.paddedScrollStart({ scroll: q, insets, fixed: fixed ?? null }),
+        (start) => ({
+          ...base,
+          result: start.scroll,
+          padded: { start, insets },
+        }),
+      )
     : afterLayout(session.scrollPlan(q), (result) => ({ ...base, result }));
 }
 /** Use the time between input delivery and layout for one read-only host call.
@@ -84,6 +98,9 @@ export class ScrollLookahead {
       prev &&
       prev.session === request.session &&
       prev.insets === request.insets &&
+      prev.fixed === request.fixed &&
+      (prev.q.carousel === q.carousel ||
+        (!!prev.q.carousel && !!q.carousel && sameFields(prev.q.carousel, q.carousel))) &&
       sameFields(prev.q.plan, q.plan) &&
       sameFields(prev.q.axis, q.axis) &&
       Object.is(prev.q.extent, q.extent) &&
@@ -95,6 +112,28 @@ export class ScrollLookahead {
       return saved.value.then((plan) => plan ?? run(request));
     return run(request);
   }
+}
+
+export function matchingFixedList(fixed: PaddedFixedList | undefined, list: ListGeometry) {
+  if (!fixed || list.policy !== 'Fixed' || list.clipped) return;
+  const { page, finish, extent } = fixed;
+  const offsets = page.offsets;
+  const count = offsets.length - 1;
+  if (
+    list.last_index !== page.first + count - 1 ||
+    list.paint_last !== page.paint_last ||
+    list.children.length !== count ||
+    !Object.is(list.range.from, offsets[0]) ||
+    !Object.is(list.range.to, offsets[count]) ||
+    !Object.is(list.extent, finish.list.shape.scroll)
+  )
+    return;
+  if (
+    list.children.every(
+      (child, i) => Object.is(child.offset, offsets[i]) && Object.is(child.extent, extent),
+    )
+  )
+    return finish;
 }
 
 export function approvedScrollRecord(

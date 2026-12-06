@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 import { execution, PublishedLayoutValue } from './layout-context.ts';
+import type {
+  FixedCarouselConfig,
+  ListGeometry,
+  ListPlacement,
+} from '../../hosting/taffy.generated.ts';
 import {
   approvedScrollRecord,
+  sameFields,
   scrollPlanConstraints,
   innerScrollConstraints,
+  matchingFixedList,
 } from './taffy-scroll.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { Constraints, BoxConstraints, compareLayoutRecord } from './constraints.ts';
@@ -277,6 +284,14 @@ export class SliverPhysicalContainerParentData extends SliverPhysicalParentData 
 }
 /** Genuine non-box layout protocol; a Viewport supplies SliverConstraints. */
 export abstract class RenderSliver extends RenderObject {
+  /** @internal Allows a fixed carousel's first child sequence to share its viewport request. */
+  _fixedCarouselConfig?(): FixedCarouselConfig | null;
+  protected get preparedFixedCarousel() {
+    const scroll = scrollPlanConstraints.get(this.constraints);
+    if (!scroll?.result.carousel || !scroll.carousel) return;
+    const current = this._fixedCarouselConfig?.();
+    if (current && sameFields(current, scroll.carousel)) return scroll.result.carousel;
+  }
   protected override markNeedsPaintAfterLayout(): void {
     if (
       this.markNeedsPaint === RenderObject.prototype.markNeedsPaint &&
@@ -483,7 +498,7 @@ export abstract class RenderSliver extends RenderObject {
         )
           return sliverGeometry(prepared.result.placement.shape);
       }
-      const list = {
+      const list: ListGeometry = {
         children: spans?.children ?? [],
         range: {
           scroll: c.scrollOffset,
@@ -503,7 +518,8 @@ export abstract class RenderSliver extends RenderObject {
       const inner = innerScrollConstraints.get(c);
       const fused =
         inner && inner.outer.session === this.requiredLayoutSession
-          ? yield* readLayout(
+          ? (matchingFixedList(inner.fixed, list) ??
+            (yield* readLayout(
               inner.outer.session.paddedListFinish({
                 list,
                 view: inner.view,
@@ -512,15 +528,20 @@ export abstract class RenderSliver extends RenderObject {
                 axis: inner.outer.axis,
                 cursor: inner.outer.result.begin.cursor,
               }),
-            )
+            )))
           : undefined;
       if (inner && fused) inner.finish = fused;
       const placed =
-        fused?.list ?? (yield* readLayout(this.requiredLayoutSession.listGeometry(list)));
+        fused?.list ??
+        this.preparedListPlacement?.(list) ??
+        (yield* readLayout(this.requiredLayoutSession.listGeometry(list)));
       spans?.apply(placed.positions, placed.shape.paint);
       return sliverGeometry(placed.shape);
     });
   }
+
+  /** An extent plan can already contain the placement for the actual child spans. */
+  protected preparedListPlacement?(list: ListGeometry): ListPlacement | undefined;
 
   calculatePaintOffset(
     c: SliverConstraints,

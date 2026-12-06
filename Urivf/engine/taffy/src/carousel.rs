@@ -22,6 +22,80 @@ fn last(at: f64, step: f64) -> f64 {
         (near(at / step) - 1.0).ceil().max(0.0)
     }
 }
+
+// A fixed carousel has tight children and a zero-cache viewport. Solve the
+// visible boxes and their paint positions alongside the shrinking edge slots.
+// Keep the ordinary lookup path for unbounded builders and very small items.
+fn fixed_page(
+    window: CarouselWindow,
+    scroll: f64,
+    paint: f64,
+    step: f64,
+    first: &CarouselSlot,
+    last: &CarouselSlot,
+) -> Result<Option<CarouselPage>, BackendError> {
+    let end = last.index.min(window.count - 1.0);
+    let length = end - first.index + 1.0;
+    if !(1.0..=128.0).contains(&length) || !window.cross.is_finite() || window.cross < 0.0 {
+        return Ok(None);
+    }
+    let mut rows = Vec::with_capacity(length as usize);
+    let mut children = Vec::with_capacity(length as usize);
+    for i in 0..length as usize {
+        let index = first.index + i as f64;
+        let (offset, extent) = if index == first.index {
+            (first.offset, first.extent)
+        } else if index == last.index {
+            (last.offset, last.extent)
+        } else {
+            (index * step, step)
+        };
+        let (width, height) = if window.horizontal {
+            (extent, window.cross)
+        } else {
+            (window.cross, extent)
+        };
+        let bounds = Bounds {
+            min_width: width,
+            max_width: width,
+            min_height: height,
+            max_height: height,
+        };
+        if !bounds.valid(true) {
+            return Ok(None);
+        }
+        rows.push(CarouselRow {
+            offset,
+            extent,
+            bounds,
+        });
+        children.push(ChildSpan { offset, extent });
+    }
+    let trailing = (end + 1.0) * step;
+    let placement = list_geometry(ListGeometry {
+        children,
+        range: SliverRange {
+            scroll,
+            paint_extent: paint,
+            cache_origin: 0.0,
+            cache_extent: paint,
+            from: first.offset,
+            to: trailing,
+        },
+        extent: window.count * step,
+        clipped: None,
+        policy: ListOverflow::Fixed,
+        overlap: 0.0,
+        last_index: end,
+        paint_last: Some(last.index),
+    })?;
+    Ok(Some(CarouselPage {
+        rows,
+        trailing,
+        placement,
+    }))
+}
+
 pub fn plan(q: CarouselInput) -> Result<CarouselPlan, BackendError> {
     let v = q.viewport;
     let scroll = q.scroll;
@@ -47,6 +121,17 @@ pub fn plan(q: CarouselInput) -> Result<CarouselPlan, BackendError> {
                 offset: step * last,
             });
         }
+        let page = match q.window {
+            Some(window) => fixed_page(
+                window,
+                scroll,
+                q.paint,
+                step,
+                &slots[0],
+                slots.last().unwrap(),
+            )?,
+            None => None,
+        };
         return Ok(CarouselPlan {
             weighted: false,
             viewport: v,
@@ -60,6 +145,7 @@ pub fn plan(q: CarouselInput) -> Result<CarouselPlan, BackendError> {
             terminal: 0.0,
             last_weight: 0.0,
             slots,
+            page,
         });
     }
     let w = q.weights;
@@ -141,6 +227,7 @@ pub fn plan(q: CarouselInput) -> Result<CarouselPlan, BackendError> {
         },
         last_weight: w[n - 1] * unit,
         slots,
+        page: None,
     })
 }
 pub fn lookup(q: CarouselLookup) -> Result<f64, BackendError> {

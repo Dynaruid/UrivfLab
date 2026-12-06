@@ -151,6 +151,9 @@ class _SliverPrototypeExtentListElement extends SliverMultiBoxAdaptorElement {
  * list/paint/hit/semantics data. Base attach/detach see it exactly once. */
 class _RenderSliverPrototypeExtentList extends RenderSliverFixedExtentBoxAdaptor {
   private _child: RenderBox | null = null;
+  protected override get supportsFixedChildLayoutReuse(): boolean {
+    return this.constructor === _RenderSliverPrototypeExtentList;
+  }
   constructor(childManager: _SliverPrototypeExtentListElement) {
     super({ childManager });
   }
