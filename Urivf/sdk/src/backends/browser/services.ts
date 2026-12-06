@@ -248,7 +248,8 @@ export function createWebServices(
     let current = metrics(),
       observer: ResizeObserver | undefined,
       media: MediaQueryList | undefined;
-    let canvasPosition = centerCanvas ? 'center' : 'left top';
+    const defaultCanvasPosition = nativeIosViewport ? 'center top' : 'center';
+    let canvasPosition = centerCanvas ? defaultCanvasPosition : 'left top';
     function fitCanvas(scale: number, target = canvas): void {
       if (!canvasViewport) return;
       const rasterScale = Math.min(scale, options?.maxRasterScale ?? Infinity);
@@ -266,7 +267,7 @@ export function createWebServices(
         : `${100 * rasterScale}%`;
       style.height = `${100 * rasterScale}%`;
       style.objectFit = 'none';
-      // While iOS changes the viewport, clip the previous frame around its center.
+      // Native rotation keeps the outgoing content at its original top edge.
       style.objectPosition = target === canvas ? canvasPosition : 'left top';
       style.transformOrigin = '0 0';
       style.transform = rasterScale === 1 ? '' : `scale(${1 / rasterScale})`;
@@ -275,7 +276,8 @@ export function createWebServices(
     let attachedView: ViewRuntime | undefined;
     let stopInput: ReturnType<typeof bindCanvasInput> | undefined,
       stopSafeArea: (() => void) | undefined;
-    const resize = (): boolean => {
+    let scheduledResize: ReturnType<ViewRuntime['requestFrameAt']> | undefined;
+    const updateSize = (deferUntilFrame: boolean): boolean => {
       if (closed || !notify) return false;
       const next = metrics(),
         backingChanged =
@@ -286,6 +288,18 @@ export function createWebServices(
         environmentChanged =
           JSON.stringify(next.environment) !== JSON.stringify(current.environment);
       if (!backingChanged && !environmentChanged) return false;
+      const wasLandscape = current.logicalWidth > current.logicalHeight;
+      const isLandscape = next.logicalWidth > next.logicalHeight;
+      // UIKit supplies the destination at rotation start. Start that layout immediately.
+      if (deferUntilFrame && attachedView && wasLandscape === isLandscape) {
+        // Each published generation invalidates layout, including a layout awaiting native IPC.
+        // Let it finish, then sample the latest size and safe area together before the next build.
+        scheduledResize ??= attachedView.requestFrameAt(0, () => {
+          scheduledResize = undefined;
+          updateSize(false);
+        });
+        return backingChanged;
+      }
       const scaleChanged = next.scale !== current.scale;
       current = Object.freeze({
         ...next,
@@ -301,6 +315,7 @@ export function createWebServices(
       notify({ kind: 'metrics', metrics: current });
       return backingChanged;
     };
+    const resize = () => updateSize(nativeIosViewport);
     const resizeViewport = () => {
       if (resize()) frames.offerResize();
     };
@@ -394,6 +409,8 @@ export function createWebServices(
       canvas.removeEventListener('webglcontextrestored', restored);
     }
     const stop = () => {
+      scheduledResize?.dispose();
+      scheduledResize = undefined;
       detachCanvas();
       attachedView = undefined;
       stopSafeArea?.();
@@ -417,7 +434,7 @@ export function createWebServices(
         ? {
             setPlatformViewComposition(active: boolean) {
               // Platform views and their foregrounds use the same top-left origin.
-              const position = active ? 'left top' : 'center';
+              const position = active ? 'left top' : defaultCanvasPosition;
               if (canvasPosition === position) return;
               canvasPosition = position;
               canvas.style.objectPosition = position;
@@ -631,7 +648,7 @@ export function createWebServices(
           document.addEventListener('visibilitychange', visibility);
           watchDpi();
           stopSafeArea = safeArea?.subscribe(resize);
-          resize();
+          updateSize(false);
           let alive = true;
           return {
             dispose() {

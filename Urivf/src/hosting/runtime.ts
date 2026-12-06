@@ -611,7 +611,8 @@ export class ViewRuntime implements Disposable {
     this.dirty = true;
     this.schedulePump();
   }
-  private requestFrameAt(notBefore: number, callback: () => void): Disposable {
+  /** Run before building the next eligible frame, after any asynchronous layout finishes. */
+  requestFrameAt(notBefore: number, callback: () => void): Disposable {
     if (this.state !== 'open') return { dispose() {} };
     invariant(
       Number.isFinite(notBefore),
