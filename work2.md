@@ -1,51 +1,42 @@
 # Urivf Taffy 프레임 단위 레이아웃 예약
 
-2026-12-06 · 상태 **기획 완료 / 구현 전**
+2026-12-06 · **구현 대기**
 
-**판정은 추진이다.** 첫 목표는 Testbed 3 Elevation을 원래의 `CustomScrollView`와 `SliverGrid.count`로 구성하고, Galaxy S25에서 현재 목록 버전에 가까운 스크롤 성능을 내는 것이다. WebView가 레이아웃 요청을 예약할 때 연산 사이의 의존성까지 전달하면, Rust가 앞선 결과를 사용해 다음 Sliver를 바로 계산할 수 있다. 원형 그리드의 최종 FPS는 구현 후 측정한다.
+첫 적용 대상은 Testbed 3의 Elevation이다. 제목 세 개와 패딩된 그리드 세 개를 원래의 `CustomScrollView`에 배치하고, 제목 높이와 타일 제약이 유효한 스크롤 프레임에서는 Rust가 여섯 Sliver를 한 요청으로 계산하게 한다. **첫 작업은 원형 화면 복원과 이 화면이 실제로 호출할 Rust 명령 구현이다.**
 
-## 1. 기존 그리드에서 효과를 기대할 수 있는 이유
+## 1. 현재 코드에서 줄일 왕복
 
-원형 화면에는 제목 세 개와 패딩된 그리드 세 개가 있다. 한 그리드는 타일 여섯 개를 좁은 화면에서 3열, 넓은 화면에서 6열로 배치한다. 현재 뷰포트는 자식 하나를 배치하고 그 결과로 `viewportStep`을 실행한 뒤 다음 자식으로 넘어간다. 그 사이에 패딩 계산, 그리드 행 범위 조회, 자식 위치 계산이 WebView와 호스트를 오간다. 그리드 정책과 제목 실측값이 유효한 동안에는 이 계산에 필요한 데이터가 이미 있다. [뷰포트 순회](Urivf/src/framework/rendering/viewport.ts) · [그리드 배치](Urivf/src/framework/rendering/sliver-grid.ts) · [Rust 그리드 계산](Urivf/engine/taffy/src/grid.rs)
+`RenderViewport._attemptLayout`은 중앙 Sliver 하나에 대해 스크롤을 준비한다. `layoutChildSequence`는 첫 자식 뒤에 `prepared = undefined`로 준비 결과를 비운다. 이후에는 자식의 geometry를 읽을 때마다 `viewportStep`으로 다음 제약을 받고, 순회가 끝나면 `performLayout`에서 `contentExtents`도 요청한다. 그리드 내부에는 이미 타일 배치를 재사용하는 코드가 있지만, 내장 delegate의 `getLayout`, 페이지 조회, 전체 길이 추정은 여전히 각각 호스트를 호출할 수 있다. 네이티브 세션은 이 호출들을 순서대로 실행한다. 따라서 예약할 위치는 **첫 자식의 결과를 기다리기 전인 뷰포트**다. [뷰포트 순회](Urivf/src/framework/rendering/viewport.ts) · [그리드 배치](Urivf/src/framework/rendering/sliver-grid.ts) · [그리드 길이 추정](Urivf/src/framework/widgets/sliver.ts) · [세션 호출 순서](Urivf/src/hosting/taffy.ts)
 
-| Galaxy S25에서 이미 측정한 Elevation | WebView 합성 FPS | 프레임 간격 p95 | 별도 450ms 추적의 Taffy 호출 |
-| --- | ---: | ---: | ---: |
-| 원형 그리드, 기존 호출 경로 | 40 | 25.23ms | 582회 |
-| 현재 세 섹션 목록 | 120 | 8.66ms | 71회 |
-| 원형 그리드, 프레임 예약 경로 | 구현 후 측정 | 구현 후 측정 | 구현 후 측정 |
+Galaxy S25의 기존 기록은 원형 그리드 **40 FPS / p95 25.23ms**, 현재 세 섹션 목록 **120 FPS / p95 8.66ms**다. 별도 450ms 추적에서 Taffy 호출은 각각 582회와 71회였다. 기획 당시 WASM에서는 3열·6열의 개별 연산과 결합한 연산의 좌표·geometry·다음 커서가 일치했다. 화면 구조도 함께 바뀐 기기 기록이므로 예약의 효과는 구현 후 같은 그리드에서 비교한다. [기존 실기기 측정](work.md#testbed-3-elevation-및-color-후속-측정)
 
-582회와 71회는 각각 **450ms 전체의 합계**다. 목록으로 바꾸면서 호출과 자식 배치 방식이 함께 달라졌다. 예약 자체의 효과는 **같은 원형 그리드에서 실행 경로만 바꾸는 A/B**로 판정한다. [기존 실기기 측정](work.md#testbed-3-elevation-및-color-후속-측정)
+## 2. 구현 순서
 
-기획 검토에서는 현재 Rust WASM으로 수치 의존성도 확인했다. 논리 너비 360·720, 스크롤 오프셋 0·64, 뷰포트 높이 420에서, 알려진 제목 높이 42·56·44와 그룹당 여섯 타일을 사용했다. 각 경우에 제목 → 패딩 → 그리드 → 다음 제목으로 여섯 Sliver를 순회했고, 개별 계산과 기존 `paddedListFinish`의 자식 위치·SliverGeometry·다음 커서가 일치했다. 이 확인의 범위는 수치 계산이며, 실제 문단 측정·Widget 생성·Tauri 전송 비용은 아래 구현 및 실기기 검증에 포함한다.
+### 1단계. 원형 화면과 Rust의 연속 배치
 
-## 2. 예약을 실행하는 방식
+- `84a2367`의 `ElevationScreen`에서 제목과 `SliverPadding(SliverGrid.count)`을 교대로 배치하는 부분을 복원한다. 각 그룹의 타일 여섯 개, 기존 그림자와 tint, `maxWidth - 16 < 450`에 따른 3열·6열 전환을 유지한다. 현재 목록은 타일에 접근성 인덱스 0~17을 부여하지만 `SliverGrid.count`는 그룹마다 0부터 시작한다. `count`에 선택적인 `semanticIndexOffset`을 받아 기존 `SliverChildListDelegate`에 전달하고, 샘플은 그룹별로 0·6·12와 전체 개수 18을 지정한다. [샘플 화면](sample/urivf-testbed-app-3/src/theme-screens.ts) · [그리드 생성자](Urivf/src/framework/widgets/sliver.ts) · [접근성 인덱스 처리](Urivf/src/framework/widgets/scroll-delegate.ts)
+- Rust 명령의 입력은 뷰포트 제약·오프셋과 순서 있는 Sliver 구성이다. 첫 구현이 받는 구성은 **실측 높이가 있는 제목**과 **자식 수가 알려진 패딩된 고정 열 그리드** 두 가지다. Rust에서 현재 커서로 패딩 안쪽 제약을 구하고 타일 크기·페이지·Sliver geometry를 계산한다. 그 결과로 다음 커서를 전진시키고 마지막에 스크롤 한계를 구한다. 기존 Rust 함수를 조합하고, 응답에는 공통 제약을 한 번만 싣고, Sliver별 변경분과 화면·캐시 안에서 쓸 타일 범위·좌표를 담는다. Android에서는 2,048바이트 이상인 바이너리 응답에 추가 fetch가 생기므로 이전 배치와 같은 좌표는 재사용한다. [뷰포트 및 패딩 연산](Urivf/engine/taffy/src/viewport.rs) · [그리드 연산](Urivf/engine/taffy/src/grid.rs) · [Android 응답 전송](Urivf/platform/tauri/taffy_session.rs)
+- 명령을 `urivf_commands.rs`에 정의하고 `node Urivf/eng/build-bindings.mjs`로 패킷과 Web WASM·Tauri 바인딩을 함께 생성한다. **이 단계의 산출물**은 복원된 그리드와, 실측값을 주면 최종 스크롤 한계까지 반환하는 공통 명령이다. [Rust 계약](Urivf/engine/taffy/src/urivf_commands.rs) · [바인딩 생성기](Urivf/sdk/bindings/generate.mjs)
 
-1. **프레임 시작.** 뷰의 `PipelineOwner.flushLayout`이 현재 레이아웃 초안에 예약을 연결한다. 최초 배치에는 순서가 있는 Sliver 구성과 그리드 정책을 등록한다. 다음 스크롤에는 최신 오프셋, 바뀐 제약·노드·측정값만 보낸다. 같은 초안에서 전송 전에 새 스크롤 입력이 들어오면 아직 실행하지 않은 동일 뷰포트의 순수 계산을 최신 값으로 교체한다. 입력 이벤트와 사용자 콜백은 원래 순서로 전달한다.
-2. **Rust에서 의존 연산 실행.** 예약에는 연산 종류, 입력, 선행 결과 참조를 담는다. 첫 구현은 순서가 정해진 뷰포트·Sliver 연산을 지원한다. 예를 들어 제목의 실제 높이로 다음 커서를 만들고, 패딩 결과의 가로 폭으로 `grid_metrics`를 구하고, 그 결과로 `grid_page`와 배치를 실행한다. 중간값은 Rust 안에 둔다. WebView에는 필요한 자식 범위, 변경된 제약·좌표, 최종 스크롤 범위를 반환한다. 수식은 기존 Rust 함수를 공유한다. [뷰포트 및 패딩 결합의 선례](Urivf/engine/taffy/src/viewport.rs)
-3. **필요한 순간 전송.** 독립적인 작업과 Rust에서 연결 가능한 작업을 등록한 후, WebView가 결과를 처음 읽어야 하는 지점 또는 현재 레이아웃의 게시 직전에 즉시 전송한다. 별도 타이머나 다음 화면 갱신을 기다리면 120Hz에서 약 8.33ms를 추가로 쓸 수 있다. 현재 세션은 진행 중인 비동기 호출 뒤에 다음 호출을 직렬화하므로, 예약 수집은 개별 `invoke`와 첫 `await`에 도달하기 전에 이루어져야 한다. [세션 호출 순서](Urivf/src/hosting/taffy.ts)
-4. **외부 측정에서 재개.** 제목이 새 폭에서 줄바꿈되거나 새 타일을 만들어야 하면 Rust가 해당 위치와 제약을 요청한다. WebView는 기존 순서로 builder·delegate를 호출하고 CanvasKit에서 문단을 측정한다. 같은 단계에서 필요한 답을 함께 보내면 Rust는 저장한 커서부터 재개한다. 앞선 측정에 따라 달라지는 자식 요청은 그 값이 정해진 후에 발행한다. 제목 높이, 타일 수, 축, 텍스트 배율 또는 자식 순서가 바뀌면 영향받는 구간부터 다시 계산한다. [기존 측정·재개 계약](Urivf/engine/taffy/src/tree.rs)
-5. **완료와 취소.** 레이아웃 초안 ID와 세션의 패킷 세대를 구분한다. 한 초안의 재개 패킷도 현행 호스트 계약에 맞게 더 큰 세대를 사용한다. 응답은 뷰·초안·재개 핸들에 연결하고, 유효한 최종 결과만 paint·hit test·semantics에 함께 게시한다. 초안 교체·예외·뷰 종료 시 대기 중인 측정을 해제한다. 응답 유실로 Rust가 이미 반영했을 수 있는 변경은 기존 재등록 경로와 일관되게 복구한다. 기존 준비 배치와 입력 선행 요청도 같은 세션 순서에 넣어 중복 실행·이중 게시를 방지한다. [초안 수명](Urivf/src/framework/rendering/layout-context.ts) · [준비된 Box 배치와 복구](Urivf/src/framework/rendering/taffy-tree.ts) · [스크롤 선행 요청](Urivf/src/framework/rendering/taffy-scroll.ts)
+### 2단계. 실제 스크롤에서 준비 결과 소비
 
-**최소 전송 계약.** 시작 요청에는 초안 ID, 구성 리비전, 변경 노드, 스크롤 입력과 순서가 있는 예약을 담는다. 응답은 완료된 배치 변경분 또는 재개 핸들과 측정 요청 목록이다. 완료 응답은 그 패킷에 포함한 준비 배치의 승인도 함께 반환한다. 재개 요청은 핸들과 실측값을 전달한다. Rust는 앞선 연산의 같은 초안 결과만 참조하도록 검사하고, 중복 재개와 취소 후 재개를 거부한다. 응답 유실 후 재시도해도 같은 변경이 두 번 적용되지 않아야 한다.
+- 표준 `RenderViewport`의 정방향 Sliver 순회에서 지원 구성을 수집해 기존 `ScrollLookahead.take`보다 먼저 경로를 선택한다. 같은 뷰포트에 대한 선행 요청과 예약은 한쪽만 발행한다. 최초 배치에서 기존 자식 배치로 얻은 제목 크기와 그리드 정책을 저장하고, 다음 드래그부터는 같은 구성을 재사용한다. Rust 세션에 구성 리비전을 등록해 오프셋만 바뀐 프레임은 그 리비전과 새 뷰포트 입력만 보낸다. [뷰포트](Urivf/src/framework/rendering/viewport.ts) · [스크롤 선행 요청](Urivf/src/framework/rendering/taffy-scroll.ts)
+- 준비된 제약과 결과를 각 자식의 기존 `layout`에 전달한다. 제목은 Box 실측과 일치할 때 geometry를 쓰고, 패딩은 안쪽 제약을 전달하며, 그리드는 타일 범위·좌표·전체 길이를 기존 자식 재사용 및 생성 루프에서 소비한다. Sliver 제약 검사, 자식 위치, 마지막 `contentExtents`까지 같은 응답을 사용해야 개별 호출이 다시 생기지 않는다. builder와 delegate 호출, keep-alive, 자식 정리 순서는 기존 구현이 담당한다. [Sliver 제약과 제목](Urivf/src/framework/rendering/sliver.ts) · [패딩](Urivf/src/framework/rendering/sliver-padding.ts) · [그리드 자식 배치](Urivf/src/framework/rendering/sliver-grid.ts)
+- **이 단계의 완료 조건**은 실제 Elevation 드래그에서 측정값과 자식 범위가 그대로인 프레임의 레이아웃 호스트 왕복이 1회 이내이고, 레이아웃할 변경이 없는 뷰는 0회인 것이다. 너비·텍스트 배율·내용·자식 순서가 바뀌거나 사용자 정의 delegate·보정값을 만나면 그 지점부터 기존 배치를 실행한다. 이미 실행한 자식 콜백은 다시 호출하지 않는다.
 
-**왕복 목표.** 변경이 없는 뷰는 0회, 제약과 자식 측정값이 유효한 표준 그리드의 스크롤 프레임은 1회 이내를 목표로 한다. 최초 배치나 동적 콜백이 있는 프레임은 실제 외부 측정 의존 단계마다 추가 왕복을 허용한다. 500개 연산이 있어도 패킷에는 화면·캐시에 필요한 인덱스와 변경분을 담는다. 패킷 바이트와 미완료 작업의 메모리 상한을 두고, 한도를 만나면 같은 초안의 커서부터 이어서 처리한다. 분할로 생긴 추가 왕복도 측정에 포함한다.
+### 3단계. 실측 재개와 프레임 게시
 
-## 3. 구현 순서
+- 처음 만나는 타일이나 줄바꿈된 제목은 WebView가 기존 순서로 생성·측정한다. Rust는 처음 막힌 Sliver의 커서와 필요한 제약을 보관하고 재개 핸들을 돌려준다. 같은 커서에서 확정할 수 있는 실측값만 묶어 보내고, 이어지는 구간은 갱신된 geometry로 계산한다. 패킷과 대기 상태에 상한을 두고, 큰 범위는 같은 커서에서 나누어 처리한다. [트리 측정·재개](Urivf/engine/taffy/src/tree.rs)
+- `PipelineOwner.flushLayout`의 기존 `LayoutDraft`에 예약의 수명을 연결한다. 시작·재개는 같은 뷰와 초안에 귀속시키되 전송마다 세션의 다음 세대를 쓴다. 전송 전에는 최신 스크롤 입력으로 순수 계산을 교체할 수 있다. 취소·예외·뷰 종료 시 핸들을 해제하고 늦거나 중복된 응답은 폐기한다. 준비된 Box 배치가 있으면 같은 전송에서 승인하고, 응답 유실 시에는 기존 트리 재등록과 네이티브 배치 동기화 경로로 복구한다. [프레임 초안](Urivf/src/framework/rendering/layout-context.ts) · [준비 배치 복구](Urivf/src/framework/rendering/taffy-tree.ts) · [네이티브 배치 동기화](Urivf/src/hosting/taffy-batch.ts)
+- **이 단계의 완료 조건**은 크기 변경이나 역방향 입력이 측정 도중 들어와도 마지막으로 확정한 배치로 hit test가 동작하고, 다음 유효한 배치가 paint·hit test·semantics에 함께 반영되는 것이다. 새 자식을 실측하는 프레임에는 필요한 추가 왕복을 허용한다.
 
-| 단계 | 작업 | 완료 증거 |
-| --- | --- | --- |
-| 1. 원형 그리드와 예약 계약 | `84a2367`의 `ElevationScreen`만 가져와 기존 여섯 Sliver를 재현한다. 현재 Color 개선은 보존한다. Rust 계약에 뷰포트 예약·외부 측정 재개·취소를 정의하고 기존 생성기로 패킷, WASM, Tauri 바인딩을 함께 갱신한다. | Web과 네이티브가 같은 입력·결과 형식을 사용한다. 이전 세대, 다른 뷰의 핸들, 범위 밖 참조가 현재 배치를 변경하지 않는다. |
-| 2. 측정이 끝난 그리드 | 내장 `SliverToBoxAdapter`, `SliverPadding`, 고정 열 수 `SliverGrid`를 첫 대상으로 연결한다. 동일 뷰포트의 다음 Sliver까지 Rust 커서를 이어가고, 그리드 정책·자식 개수·실측 제목을 재사용할 조건을 검사한다. | 3열·6열에서 기존 경로와 타일 인덱스, 오프셋, 스크롤 범위, paint/cache 범위가 일치한다. 안정된 드래그에서 호스트 왕복 1회 목표를 확인한다. |
-| 3. 실측과 프레임 수명 | 기존 트리 측정 및 준비 배치를 연결한다. 처음 들어오는 타일, keep-alive 복귀, 삽입·삭제·재정렬, 제목 줄바꿈, 사용자 정의 delegate, 진행 중 반대 방향 입력 및 뷰 종료를 다룬다. 지원 범위 밖 훅은 해당 지점에서 기존 경로로 실행하고 확정된 결과를 이어 쓴다. | builder·layout 콜백의 순서와 횟수, 자식 상태, 최종 geometry가 개별 호출 경로와 같다. 중단된 프레임이 화면에 게시되지 않고 다음 프레임이 정상 완료된다. |
-| 4. 실기기 채택 | 원형 그리드에서 예약을 켠 경로와 끈 경로를 같은 Release 조건으로 비교한다. 현재 목록 구현을 성능·화면 기준으로 추가 비교한다. | 아래 기준을 만족하면 원형 그리드를 제품 샘플로 채택한다. 차이가 남으면 전송 대기, Rust 계산, 자식 생성·문단 측정, paint 중 어느 단계가 프레임 예산을 쓰는지 기록하고 그 단계부터 개선한다. |
-| 5. 공통 경로 확대 | 실측으로 왕복이 많은 가변 높이 목록과 여러 레이아웃 경계의 Box 배치를 다음 대상으로 삼는다. 기존 패딩·목록·준비 트리 결합과 중복되는 전송은 동등성과 성능을 확인한 단위부터 통합한다. | Color·Typography의 고속 스크롤과 첫 진입 비용을 유지하고, 다른 내장 위젯도 동일 예약 계약으로 실행된다. |
+## 3. 구현 후 확인과 채택
 
-계약 원본은 [Rust 레이아웃 명령](Urivf/engine/taffy/src/urivf_commands.rs)에 두고 [SDK 바인딩 생성기](Urivf/sdk/bindings/generate.mjs)를 사용한다. Web은 같은 Rust 코드를 동기 WASM으로, Android는 기존 Tauri 호스트에서 실행한다. 네이티브 쪽은 실제 `invoke`와 큰 응답의 추가 fetch를 분리해 센다. [Tauri 전송](Urivf/sdk/src/backends/tauri.ts) · [호스트 세대 검사와 응답 처리](Urivf/platform/tauri/taffy_session.rs)
+**로컬 통합 후.** `npm run build --workspace @urivf/core`로 코어와 WASM을 갱신하고 `npm run check:backend-bindings`를 실행한다. 기존 테스트에 두 사례를 추가해 함께 실행한다. 테스트 제한 시간은 20분이다. [Taffy 레이아웃 테스트](Urivf/tests/taffy-wrap.test.mjs) · [비동기 프레임 테스트](Urivf/tests/async-frame.test.mjs)
 
-## 4. 성능·정확성 채택 기준
+1. 3열·6열 원형 그리드에서 기존/예약 경로의 활성 타일과 좌표, paint/cache 범위, 스크롤 한계를 비교한다.
+2. 제목을 재측정하는 도중 초안을 교체해 늦은 응답을 버리고 다음 배치를 게시하는지 확인한다.
 
-- **재현 조건.** Galaxy S25, ARM64 Release, 1080×2340 세로 화면, 120Hz 조건에서 같은 Elevation 탭·테마·텍스트 배율을 사용한다. x=780, y=1900→1540을 650ms 드래그하고 접촉 후 100~550ms를 집계한다. 각 경로에서 예열 1회 후 5회를 측정한다. 720 논리 픽셀의 6열은 배치·그림자를 별도로 비교한다. Color의 긴 목록에서는 85ms 스와이프 후 100~1100ms 관성 구간을 회귀 확인한다. [WebView 측정 도구](Urivf/tests/android-webview-scroll.mjs)
-- **제안하는 성능 합격선.** 원형 그리드의 예약 경로가 드래그 중 WebView 합성 FPS 중앙값 **118 이상**, 회차별 프레임 간격 p95의 중앙값 **10ms 이하**를 달성한다. 안정된 프레임의 레이아웃 호스트 왕복 p95는 **1회 이하**다. 새 자식 측정 때문에 추가 전송한 프레임은 따로 표시한다. 이 수치는 120 FPS·8.66ms인 목록 버전을 기준으로 정한 목표다.
-- **지연과 비용.** 입력 시퀀스, 레이아웃 초안, 제출 프레임을 연결해 입력부터 해당 WebView 합성 프레임 제출까지의 p95를 비교한다. CanvasKit 제출과 펜스 완료도 확인한다. 프레임별 전송 바이트·인코딩/디코딩·호스트 대기·Rust 실행·콜백 단계 수를 집계하고, 병합되거나 제출되지 않은 입력과 폐기된 작업도 별도로 센다. 기존 도구의 FPS·프레임 간격 및 채널 fetch 수에 실제 Taffy 호출 계측을 연결해야 한다. [호스트 호출 계측](Urivf/sdk/src/backends/taffy-bytes.ts) · [입력과 제출 프레임 연결](Urivf/sdk/src/backends/browser/render-telemetry.ts)
-- **회귀 판정.** 동일 원형 A/B에서 첫 진입 지연, 새 타일을 처음 만나는 프레임의 최장 간격, 빠른 역방향 스크롤을 함께 비교한다. 전체 타일을 미리 생성해서 얻은 FPS는 지연 생성 그리드의 성과로 집계하지 않는다. 픽셀·터치 위치·접근성 인덱스·자식 생성/폐기 순서가 맞아야 한다. FPS가 목표여도 입력 지연이나 첫 진입 비용이 반복 측정의 변동폭을 넘어 악화되면 채택을 보류한다.
-- **로컬 확인.** Rust 패킷 검사와 `npm run check:backend-bindings`를 실행하고, [Taffy 레이아웃](Urivf/tests/taffy-wrap.test.mjs)과 [비동기 프레임](Urivf/tests/async-frame.test.mjs) 회귀 테스트에 위 경계를 추가한다. 저장소 지침에 따라 테스트 제한 시간은 20분으로 두고 검증용 APK 복사본·추적 파일은 실행 후 정리한다.
+**제품 샘플 채택 전.** 같은 소스의 원형 그리드에서 내부 경로 선택만 바꿔 Galaxy S25 ARM64 Release A/B를 한 번 수행한다. 120Hz 세로 화면에서 같은 테마·배율로 x=780, y=1900→1540을 650ms 드래그한다. 기존 도구의 예열 1회·측정 5회 및 접촉 후 100~550ms 집계를 따른다. 채택 기준은 합성 FPS 중앙값 **118 이상**, 회차별 프레임 간격 p95 중앙값 **10ms 이하**, 실측이 필요 없는 프레임의 레이아웃 왕복 p95 **1회 이하**다. 측정 도구에는 기존 `measureHost`를 레이아웃 프레임별로 연결하고 해당 응답의 추가 fetch도 합산한다. [스크롤 측정 도구](Urivf/tests/android-webview-scroll.mjs) · [호스트 호출 계측](Urivf/sdk/src/backends/taffy-bytes.ts)
+
+수치가 목표에 못 미치면 남은 호스트 명령부터 본다. 왕복이 이미 줄었다면 느린 프레임에서 자식 생성·문단 측정과 paint 중 어디에 시간이 들었는지 추적하고 그 경로를 수정한다. 신규 타일을 만날 때만 끊기면 그 프레임의 실측·생성 비용을 확인한다. Elevation 채택 후에는 가변 높이 목록의 `finishInnerList`와 여러 Box 트리의 준비 배치를 차례로 연결한다. Color·Typography 실기기 비교는 이 공통 경로를 바꿀 때 수행한다.
