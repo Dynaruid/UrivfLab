@@ -47,6 +47,7 @@ export function bindCanvasInput(
   let live = true;
   let rejectedTarget: EventTarget | null = null;
   let handleTouchTarget: EventTarget | null = null;
+  let focusBeforeTouch: Element | null | undefined;
   const pointers = new Set<number>(),
     readingPointers = new Map<
       number,
@@ -255,6 +256,7 @@ export function bindCanvasInput(
   // WebKit's selection gesture also observes touchstart on a focusable canvas.
   // Cancel it on framework hit surfaces while preserving their Pointer Events.
   const canvasTouchStart = (event: TouchEvent) => {
+    focusBeforeTouch = undefined;
     if (handleTouchTarget === event.target) {
       handleTouchTarget = null;
       return;
@@ -263,8 +265,27 @@ export function bindCanvasInput(
       event.target === canvas ||
       options.ownsPlatformViewHitTarget?.(event.target) ||
       options.ownsNativeSelectionTarget?.(event.target)
-    )
+    ) {
+      const doc = canvas.ownerDocument;
+      if (event.touches.length === 1 && !doc.hasFocus()) focusBeforeTouch = doc.activeElement;
       event.preventDefault();
+    }
+  };
+  const canvasTouchEnd = (event: TouchEvent) => {
+    const previous = focusBeforeTouch;
+    focusBeforeTouch = undefined;
+    const editor = canvas.ownerDocument.activeElement;
+    // On a newly opened WebView, pointerup can set activeElement without opening the keyboard.
+    // Complete that tap's focus request while WebKit is handling the corresponding touchend.
+    if (
+      previous !== undefined &&
+      event.touches.length === 0 &&
+      editor !== previous &&
+      (editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement) &&
+      !editor.readOnly &&
+      options.ownsEditingTarget?.(editor)
+    )
+      editor.focus({ preventScroll: true });
   };
   const selectStart = (event: Event) => {
     if (rejectedTarget && event.target === rejectedTarget) {
@@ -484,8 +505,10 @@ export function bindCanvasInput(
   canvas.addEventListener('lostpointercapture', lostCapture);
   canvas.addEventListener('wheel', wheel, { passive: false });
   keySurface.addEventListener('mousedown', mouseDown, true);
-  if (os === 'iOS')
+  if (os === 'iOS') {
     keySurface.addEventListener('touchstart', canvasTouchStart, { capture: true, passive: false });
+    keySurface.addEventListener('touchend', canvasTouchEnd, true);
+  }
   keySurface.addEventListener('keydown', key, true);
   keySurface.addEventListener('keyup', key, true);
   keySurface.addEventListener('selectstart', selectStart, true);
@@ -540,7 +563,10 @@ export function bindCanvasInput(
     canvas.removeEventListener('lostpointercapture', lostCapture);
     canvas.removeEventListener('wheel', wheel);
     keySurface.removeEventListener('mousedown', mouseDown, true);
-    if (os === 'iOS') keySurface.removeEventListener('touchstart', canvasTouchStart, true);
+    if (os === 'iOS') {
+      keySurface.removeEventListener('touchstart', canvasTouchStart, true);
+      keySurface.removeEventListener('touchend', canvasTouchEnd, true);
+    }
     keySurface.removeEventListener('keydown', key, true);
     keySurface.removeEventListener('keyup', key, true);
     keySurface.removeEventListener('selectstart', selectStart, true);
