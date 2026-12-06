@@ -1002,6 +1002,16 @@ export class SliverMultiBoxAdaptorElement
       },
     });
   }
+  _frameGridCount(): number | null {
+    const widget = this.adaptorWidget;
+    if (
+      Object.getPrototypeOf(widget) !== SliverGrid.prototype ||
+      (Object.getPrototypeOf(widget.delegate) !== SliverChildBuilderDelegate.prototype &&
+        Object.getPrototypeOf(widget.delegate) !== SliverChildListDelegate.prototype)
+    )
+      return null;
+    return widget.delegate.estimatedChildCount;
+  }
   get estimatedChildCount(): number | null {
     return this.adaptorWidget.delegate.estimatedChildCount;
   }
@@ -1373,12 +1383,14 @@ export class SliverGrid extends SliverMultiBoxAdaptorWidget {
     crossAxisSpacing = 0,
     childAspectRatio = 1,
     children = [],
+    semanticIndexOffset = 0,
     key = null,
   }: {
     readonly crossAxisCount: number;
     readonly mainAxisSpacing?: number;
     readonly crossAxisSpacing?: number;
     readonly childAspectRatio?: number;
+    readonly semanticIndexOffset?: number;
     readonly children?: readonly Widget[];
     readonly key?: Key | null;
   }): SliverGrid {
@@ -1390,7 +1402,7 @@ export class SliverGrid extends SliverMultiBoxAdaptorWidget {
         crossAxisSpacing,
         childAspectRatio,
       }),
-      delegate: new SliverChildListDelegate(children),
+      delegate: new SliverChildListDelegate(children, { semanticIndexOffset }),
     });
   }
   static extent({

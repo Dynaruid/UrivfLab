@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import { frameChildren, type FrameSource } from './taffy-scroll-frame.ts';
+import type { FrameViewport } from '../../hosting/taffy.generated.ts';
+import { RenderSliverGrid } from './sliver-grid.ts';
 import { PublishedLayoutValue } from './layout-context.ts';
 import {
   scrollPlanConstraints,
@@ -168,7 +171,19 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
         outer.session === this.requiredLayoutSession
           ? outer.padded.start
           : undefined;
+      const context = frameChildren.get(constraints);
+      const candidate = context?.grid;
+      const frame =
+        candidate &&
+        child instanceof RenderSliverGrid &&
+        this.supportsPreparedPadding &&
+        !customPaint &&
+        !customCache &&
+        sameFields(candidate.source.insets, dims)
+          ? candidate
+          : undefined;
       const plan =
+        frame?.grid.padding ??
         match?.padding ??
         (yield* readLayout(
           this.requiredLayoutSession.paddedSliverPlan({
@@ -201,17 +216,32 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
       });
       const inner: InnerScroll | undefined =
         match && outer ? { outer, insets: dims, view, start: match } : undefined;
+      if (frame) {
+        frameChildren.set(innerConstraints, { session: frame.session, grid: frame });
+      }
       if (inner) innerScrollConstraints.set(innerConstraints, inner);
       try {
         yield* readLayout(child.layout(innerConstraints, { parentUsesSize: true }));
       } finally {
         innerScrollConstraints.delete(innerConstraints);
+        if (frame) {
+          frameChildren.delete(innerConstraints);
+        }
       }
       const childGeometry = child.geometry!;
       if (childGeometry.scrollOffsetCorrection !== null) {
         this.geometry = new SliverGeometry({
           scrollOffsetCorrection: childGeometry.scrollOffsetCorrection,
         });
+        return;
+      }
+      if (frame && sameFields(frame.grid.inner, sliverShape(childGeometry))) {
+        this.geometry = sliverGeometry(context!.item!.shape);
+        const offset = frame.grid.padding_offset;
+        (child.parentData as SliverPhysicalParentData).paintOffset =
+          constraints.axis === Axis.horizontal
+            ? new Offset(offset, padding.top)
+            : new Offset(padding.left, offset);
         return;
       }
       const scrollExtent = childGeometry.scrollExtent;
@@ -329,6 +359,21 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
 export class RenderSliverPadding extends RenderSliverEdgeInsetsPadding {
   protected override get supportsPreparedPadding(): boolean {
     return Object.getPrototypeOf(this) === RenderSliverPadding.prototype;
+  }
+  override _scrollFrameSource(view: FrameViewport): FrameSource | undefined {
+    const child = this.child;
+    if (!this.supportsPreparedPadding || !(child instanceof RenderSliverGrid)) return;
+    const grid = child._frameGrid(view);
+    if (!grid) return;
+    const p = this.resolvedPadding ?? (this.padding instanceof EdgeInsets ? this.padding : null);
+    if (!p) return;
+    const before = [p.bottom, p.left, p.top, p.right][view.direction]!;
+    const insets = {
+      before,
+      main: view.axis.horizontal ? p.horizontal : p.vertical,
+      cross: view.axis.horizontal ? p.vertical : p.horizontal,
+    };
+    return { content: child, spec: { extent: null, grid: { ...grid, insets } } };
   }
   private _padding: EdgeInsetsGeometry;
   private _textDirection: 'ltr' | 'rtl' | null;

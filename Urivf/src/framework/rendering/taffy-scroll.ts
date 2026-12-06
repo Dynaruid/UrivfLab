@@ -15,6 +15,7 @@ import type {
   ListGeometry,
   MeasuredListHint,
 } from '../../hosting/taffy.generated.ts';
+import { submitScrollList } from './taffy-tree.ts';
 import { canPrefetchScroll } from '../../hosting/taffy.ts';
 import { afterLayout, type LayoutResult } from './layout-result.ts';
 import type { TaffySession } from '../../hosting/taffy.ts';
@@ -193,7 +194,7 @@ export function finishInnerList(
     return inner.start.measured;
   }
   return afterLayout(
-    inner.outer.session.paddedListFinish({
+    submitScrollList(inner.outer.session, {
       list,
       view: inner.view,
       insets: inner.insets,

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import { frameChildren, projectedGridList, type FrameSource } from './taffy-scroll-frame.ts';
 import { execution, PublishedLayoutValue } from './layout-context.ts';
 import type {
   FixedCarouselConfig,
+  FrameViewport,
   ListGeometry,
   ListPlacement,
 } from '../../hosting/taffy.generated.ts';
@@ -286,6 +288,7 @@ export class SliverPhysicalContainerParentData extends SliverPhysicalParentData 
 /** Genuine non-box layout protocol; a Viewport supplies SliverConstraints. */
 export abstract class RenderSliver extends RenderObject {
   /** @internal Allows a fixed carousel's first child sequence to share its viewport request. */
+  _scrollFrameSource?(view: FrameViewport): FrameSource | undefined;
   _fixedCarouselConfig?(): FixedCarouselConfig | null;
   protected get preparedFixedCarousel() {
     const scroll = scrollPlanConstraints.get(this.constraints);
@@ -478,6 +481,18 @@ export abstract class RenderSliver extends RenderObject {
       }
       const paintLast = getPaintLast ? yield* readLayout(getPaintLast()) : null;
       const spans = this.listPaintSpans(c);
+      const context = frameChildren.get(c);
+      const frame = context?.item;
+      if (
+        frame &&
+        policy === 'BoxAdapter' &&
+        !clipped &&
+        !spans &&
+        start === 0 &&
+        extent === to &&
+        extent === frame.shape.scroll
+      )
+        return sliverGeometry(frame.shape);
       const prepared = scrollPlanConstraints.get(c);
       if (
         prepared?.result.placement &&
@@ -516,6 +531,13 @@ export abstract class RenderSliver extends RenderObject {
         last_index: lastIndex,
         paint_last: paintLast,
       };
+      if (context?.grid && spans && context.session === this.requiredLayoutSession) {
+        const placed = projectedGridList(context.grid, list);
+        if (placed) {
+          spans.apply(placed.positions, placed.shape.paint);
+          return sliverGeometry(placed.shape);
+        }
+      }
       const inner = innerScrollConstraints.get(c);
       const fused =
         inner && inner.outer.session === this.requiredLayoutSession
@@ -723,6 +745,28 @@ export abstract class RenderSliverSingleBoxAdapter extends RenderSliver {
   }
 }
 export class RenderSliverToBoxAdapter extends RenderSliverSingleBoxAdapter {
+  private readonly measured = new PublishedLayoutValue<
+    { child: RenderBox; cross: number; horizontal: boolean; extent: number } | undefined
+  >(undefined);
+  override _scrollFrameSource(view: FrameViewport): FrameSource | undefined {
+    const child = this.child;
+    if (this.constructor !== RenderSliverToBoxAdapter || !child) return;
+    const old = this.measured.value;
+    return {
+      content: child,
+      spec: {
+        grid: null,
+        extent:
+          old?.child === child &&
+          old.cross === view.cross &&
+          old.horizontal === view.axis.horizontal &&
+          !child.debugNeedsLayout &&
+          !this.debugNeedsLayout
+            ? old.extent
+            : null,
+      },
+    };
+  }
   protected override performLayout(_constraints: SliverConstraints): LayoutResult<void> {
     return layoutSteps(this, function* () {
       const child = this.child;
@@ -734,6 +778,20 @@ export class RenderSliverToBoxAdapter extends RenderSliverSingleBoxAdapter {
       yield* readLayout(child.layout(constraints.asBoxConstraints(), { parentUsesSize: true }));
       const childExtent =
         constraints.axis === Axis.horizontal ? child.size.width : child.size.height;
+      const old = this.measured.value;
+      const horizontal = constraints.axis === Axis.horizontal;
+      if (
+        old?.child !== child ||
+        old.cross !== constraints.crossAxisExtent ||
+        old.horizontal !== horizontal ||
+        old.extent !== childExtent
+      )
+        this.measured.value = {
+          child,
+          cross: constraints.crossAxisExtent,
+          horizontal,
+          extent: childExtent,
+        };
       const geometry = yield* readLayout(
         this.listGeometry(constraints, () => 0, childExtent, childExtent, 'BoxAdapter'),
       );
@@ -889,6 +947,7 @@ export class SliverConstraints extends Constraints implements SliverConstraintsO
     const prepared = scrollPlanConstraints.get(this);
     const inner = innerScrollConstraints.get(this);
     if (
+      frameChildren.get(this)?.session === session ||
       (prepared && approvedScrollRecord(prepared, current, session, FoundationBuildMode.debug)) ||
       (inner &&
         approvedScrollRecord(inner.outer, current, session, FoundationBuildMode.debug, inner.start))

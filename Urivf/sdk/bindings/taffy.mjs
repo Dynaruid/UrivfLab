@@ -13,7 +13,7 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
         ? 'wire.' + tsType(t)
         : tsType(t);
   const version = createHash('sha256')
-    .update('urivf-le-v1\n' + JSON.stringify(contract))
+    .update('urivf-le-v1/frame-word-table-v1\n' + JSON.stringify(contract))
     .digest()
     .readUInt32LE(0);
   const rust = [
@@ -24,7 +24,7 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
     '',
   ];
   const client = [
-    "import { PacketReader, PacketWriter } from './taffy-packet.ts';",
+    "import { PacketReader, PacketWriter, expandFramePacket } from './taffy-packet.ts';",
     "export { PurePacketCache } from './taffy-packet.ts';",
     '',
     ...declarations(types),
@@ -303,9 +303,14 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
   }
   for (const { name, input, output } of commands) {
     const command = 'taffy_' + name;
+    const compactFrame = [
+      'scroll_frame',
+      'resume_scroll_frame',
+      'finish_prepared_scroll_list',
+    ].includes(name);
     rust.push(
       `pub fn ${name}(packet: &[u8]) -> Result<Vec<u8>, BackendError> {`,
-      `    dispatch::<${rustType(input, types)}, ${rustType(output, types)}>(packet, crate::urivf_commands::${name})`,
+      `    dispatch::<${rustType(input, types)}, ${rustType(output, types)}>(packet, crate::urivf_commands::${name})${compactFrame ? '.and_then(crate::wire::pack_frame)' : ''}`,
       '}',
       '',
       '#[cfg(target_arch = "wasm32")]',
@@ -321,7 +326,7 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
       '}',
       '',
       `export function decode_${name}(bytes: Uint8Array, generation: number): ${tsType(output)} {`,
-      '  const r = new PacketReader(bytes, taffyVersion, generation);',
+      `  const r = new PacketReader(${compactFrame ? 'expandFramePacket(bytes)' : 'bytes'}, taffyVersion, generation);`,
       `  const result = ${decode(output)};`,
       '  r.finish();',
       '  return result;',

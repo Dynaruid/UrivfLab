@@ -532,5 +532,21 @@ export function tauriCommands(send: (command: string, packet: Uint8Array) => Pro
     viewport_cross(input: wire.ViewportCross, generation: number) {
       return cached("plugin:urivf-platform|taffy_viewport_cross",wire.encode_viewport_cross(input,generation),generation,wire.decode_viewport_cross);
     },
+    async scroll_frame(input: wire.ScrollFrameRequest, generation: number) {
+      const bytes = await send("plugin:urivf-platform|taffy_scroll_frame", wire.encode_scroll_frame(input, generation));
+      return wire.decode_scroll_frame(responseBytes(bytes), generation);
+    },
+    async resume_scroll_frame(input: wire.ScrollFrameResume, generation: number) {
+      const bytes = await send("plugin:urivf-platform|taffy_resume_scroll_frame", wire.encode_resume_scroll_frame(input, generation));
+      return wire.decode_resume_scroll_frame(responseBytes(bytes), generation);
+    },
+    async cancel_scroll_frame(input: number, generation: number) {
+      const bytes = await send("plugin:urivf-platform|taffy_cancel_scroll_frame", wire.encode_cancel_scroll_frame(input, generation));
+      return wire.decode_cancel_scroll_frame(responseBytes(bytes), generation);
+    },
+    async finish_prepared_scroll_list(input: wire.PreparedScrollList, generation: number) {
+      const bytes = await send("plugin:urivf-platform|taffy_finish_prepared_scroll_list", wire.encode_finish_prepared_scroll_list(input, generation));
+      return wire.decode_finish_prepared_scroll_list(responseBytes(bytes), generation);
+    },
   };
 }

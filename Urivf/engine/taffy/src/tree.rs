@@ -68,6 +68,7 @@ pub struct Tree {
     next_batch_state: u32,
     projections: VecDeque<IssuedProjection>,
     next_projection: u32,
+    pub(crate) frames: crate::scroll_frame::Frames,
     pub(crate) sections: crate::sections::Sections,
     pub(crate) flex: crate::flex::FlexJobs,
     next_handle: u32,

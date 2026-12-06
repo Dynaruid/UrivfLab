@@ -172,4 +172,8 @@ export const taffyPermissions = [
   "urivf-platform:allow-taffy-content-extents",
   "urivf-platform:allow-taffy-shrink-viewport",
   "urivf-platform:allow-taffy-viewport-cross",
+  "urivf-platform:allow-taffy-scroll-frame",
+  "urivf-platform:allow-taffy-resume-scroll-frame",
+  "urivf-platform:allow-taffy-cancel-scroll-frame",
+  "urivf-platform:allow-taffy-finish-prepared-scroll-list",
 ];

@@ -4,6 +4,7 @@ import { execution } from './layout-context.ts';
 import {
   isEngineLayoutSession,
   publishLayoutBatch,
+  supportsPreparedScrollList,
   type TaffySession,
 } from '../../hosting/taffy.ts';
 import type {
@@ -21,6 +22,10 @@ import type {
   ExternalRevision,
   PreparedBoxTree,
   PreparedReceipt,
+  PaddedListRequest,
+  PaddedListResult,
+  ScrollListReceipt,
+  ScrollFrameResult,
   ReadyBox,
   NodeMeasurement,
   NodeDemand,
@@ -154,6 +159,34 @@ export function managedBoxLayout(
 /** Await all verified placements before the draft can become visible to input or paint. */
 export function flushTaffyTrees(session: TaffySession | undefined): LayoutResult<void> {
   return session && mirrors.get(session)?.flush(session);
+}
+
+export function submitScrollFrame(
+  session: TaffySession,
+  send: (items: PreparedBoxTree[]) => LayoutResult<ScrollFrameResult>,
+) {
+  return treeFor(session).scrollFrame(send);
+}
+
+/** Fold the verified Box roots into a list finish only when both are pending. */
+export function submitScrollList(
+  session: TaffySession,
+  request: PaddedListRequest,
+): LayoutResult<PaddedListResult> {
+  const mirror = mirrors.get(session);
+  if (!mirror?.hasPrepared || !supportsPreparedScrollList(session))
+    return session.paddedListFinish(request);
+  return afterLayout(
+    mirror.scrollFrame((prepared) =>
+      prepared.length
+        ? session.finishPreparedScrollList({ prepared, request })
+        : afterLayout(session.paddedListFinish(request), (placement) => ({
+            placement,
+            forecasts: [],
+          })),
+    ),
+    (reply) => reply.placement,
+  );
 }
 
 function treeFor(session: TaffySession): Mirror {
@@ -510,7 +543,19 @@ class Mirror {
     );
   }
 
-  private submit<T extends TreeResult | PreparedReceipt>(
+  get hasPrepared() {
+    return this.prepared.length > 0;
+  }
+  scrollFrame<T extends ScrollFrameResult | ScrollListReceipt>(
+    send: (items: PreparedBoxTree[]) => LayoutResult<T>,
+  ) {
+    return afterLayout(this.submit(send), (reply) => {
+      this.receiveForecasts(reply.forecasts);
+      return reply;
+    });
+  }
+
+  private submit<T extends TreeResult | PreparedReceipt | ScrollFrameResult | ScrollListReceipt>(
     send: (items: PreparedBoxTree[]) => LayoutResult<T>,
   ): LayoutResult<T> {
     if (this.publishing) return afterLayout(this.publishing, () => this.submit(send));

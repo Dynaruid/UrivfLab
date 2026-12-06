@@ -2061,6 +2061,65 @@ test('native linear trees share a host publication and keep the old frame readab
       /overlapping|Taffy/,
     );
     assert.equal(wasm.publishPreparedTrees(packets[0]).count, 2);
+    const axis = { main: 80, horizontal: false, reverse: false };
+    const plan = { main: 80, anchor: 0, offset: 10, cache: 50, reverse: false, shrink: false };
+    const viewport = {
+      owner: 1,
+      plan,
+      cross: 40,
+      axis,
+      direction: 2,
+      cross_direction: 1,
+      user: 0,
+      debug: true,
+    };
+    const request = {
+      viewport,
+      revision: 0,
+      basis: 0,
+      prepared: packets[0],
+      slivers: [{ extent: 100, grid: null }],
+    };
+    const jointly = wasm.scrollFrame(request);
+    assert.deepEqual(jointly.limits, { minimum: 0, maximum: 20 });
+    const list = {
+      list: {
+        policy: 'List',
+        children: [{ offset: 0, extent: 100 }],
+        range: {
+          scroll: 10,
+          paint_extent: 80,
+          cache_origin: 0,
+          cache_extent: 130,
+          from: 0,
+          to: 100,
+        },
+        extent: 100,
+        clipped: null,
+        overlap: 0,
+        last_index: 0,
+        paint_last: null,
+      },
+      view: {
+        scroll: 10,
+        paint: 80,
+        cache: 130,
+        cache_origin: 0,
+        preceding: 0,
+        overlap: 0,
+        viewport: 80,
+      },
+      insets: { before: 0, main: 0, cross: 0 },
+      leading: { paint: 0, cache: 0 },
+      axis,
+      cursor: jointly.begin.cursor,
+    };
+    const finished = wasm.finishPreparedScrollList({ request: list, prepared: packets[0] });
+    assert.deepEqual(finished.placement, wasm.paddedListFinish(list));
+    assert.throws(
+      () => wasm.finishPreparedScrollList({ request: list, prepared: [bad] }),
+      /prepared|Taffy/,
+    );
   } finally {
     release?.();
     owner.setRoot(undefined);
@@ -3286,6 +3345,100 @@ test('transparent single boxes forward measured children and keep Rust validatio
     );
   } finally {
     await session.close();
+    wasm.close();
+  }
+});
+
+test('one reserved frame matches the live three- and six-column padded grids through cache and scroll boundaries', async () => {
+  const { scrollFrameFixture } = await import('./scroll-frame-fixture.mjs');
+  for (const columns of [3, 6]) {
+    const legacy = scrollFrameFixture(columns, { reserved: false }),
+      frame = scrollFrameFixture(columns);
+    const size = { width: columns === 3 ? 360 : 720, height: 220 };
+    try {
+      assert.deepEqual(
+        frame.grids.map((grid) => grid.delegate.semanticIndexOffset),
+        [0, 6, 12],
+      );
+      for (const y of [0, 15, 17, 22, 275, 281, 600, 1]) {
+        for (const f of [legacy, frame]) {
+          f.move(y);
+          f.calls.length = 0;
+          await f.pipeline.flushLayout(size);
+        }
+        assert.deepEqual(frame.snapshot(), legacy.snapshot());
+        if (y === 17 || y === 22) assert.deepEqual(frame.calls, ['scroll_frame']);
+      }
+      frame.calls.length = 0;
+      frame.viewport.offset.correctBy(1);
+      frame.viewport.offset.notifyListeners();
+      assert.deepEqual(frame.calls, []);
+      await frame.pipeline.flushLayout(size);
+      assert.deepEqual(frame.calls, ['scroll_frame']);
+      assert.equal(frame.viewport.center.constraints.scrollOffset, 2);
+      frame.calls.length = 0;
+      await frame.pipeline.flushLayout(size);
+      assert.deepEqual(frame.calls, []);
+      const lastGrid = frame.viewport.children.at(-1).child;
+      const BuiltIn = lastGrid.gridDelegate.constructor;
+      let customLayouts = 0;
+      lastGrid.gridDelegate = new (class extends BuiltIn {
+        getLayout(...args) {
+          ++customLayouts;
+          return super.getLayout(...args);
+        }
+      })({ crossAxisCount: columns });
+      for (const f of [frame, legacy]) {
+        f.move(18);
+        f.calls.length = 0;
+        await f.pipeline.flushLayout(size);
+      }
+      assert.equal(customLayouts, 1);
+      assert.deepEqual(frame.snapshot(), legacy.snapshot());
+      assert.ok(frame.calls.includes('scroll_frame') && frame.calls.includes('content_extents'));
+    } finally {
+      await frame.close();
+      await legacy.close();
+    }
+  }
+});
+
+test('scroll cursors split bounded packets and recover an undelivered handle for just the same viewport', () => {
+  const wasm = webTaffySession(module);
+  const start = (owner, slivers) =>
+    wasm.scrollFrame({
+      viewport: {
+        owner,
+        plan: { main: 80, anchor: 0, offset: 10, cache: 50, reverse: false, shrink: false },
+        cross: 40,
+        axis: { main: 80, horizontal: false, reverse: false },
+        direction: 2,
+        cross_direction: 1,
+        user: 1,
+        debug: true,
+      },
+      slivers,
+      revision: 0,
+      basis: 0,
+      prepared: [],
+    });
+  const unknown = { extent: null, grid: null },
+    measured = { extent: 20, grid: null };
+  try {
+    const lost = start(1, [unknown]),
+      other = start(2, [unknown]);
+    let result = start(1, Array(12).fill(measured));
+    assert.ok(result.handle && !result.measure && result.items.length < 12);
+    assert.equal(wasm.cancelScrollFrame(lost.handle), false);
+    assert.equal(wasm.cancelScrollFrame(other.handle), true);
+    const handle = result.handle;
+    result = wasm.resumeScrollFrame({ handle, measured: null, prepared: [] });
+    assert.deepEqual(result.limits, { minimum: 0, maximum: 160 });
+    assert.throws(
+      () => wasm.resumeScrollFrame({ handle, measured: null, prepared: [] }),
+      /expired/,
+    );
+  } finally {
     wasm.close();
   }
 });

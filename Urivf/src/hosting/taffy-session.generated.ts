@@ -173,6 +173,10 @@ export interface Commands<A extends boolean> {
   content_extents(input: wire.ContentExtents, generation: number): Reply<A, wire.ScrollLimits>;
   shrink_viewport(input: wire.ShrinkViewport, generation: number): Reply<A, wire.ShrinkGeometry>;
   viewport_cross(input: wire.ViewportCross, generation: number): Reply<A, wire.Bounds>;
+  scroll_frame(input: wire.ScrollFrameRequest, generation: number): Reply<A, wire.ScrollFrameResult>;
+  resume_scroll_frame(input: wire.ScrollFrameResume, generation: number): Reply<A, wire.ScrollFrameResult>;
+  cancel_scroll_frame(input: number, generation: number): Reply<A, boolean>;
+  finish_prepared_scroll_list(input: wire.PreparedScrollList, generation: number): Reply<A, wire.ScrollListReceipt>;
 }
 
 export interface TaffySession<A extends boolean = boolean> {
@@ -349,6 +353,10 @@ export interface TaffySession<A extends boolean = boolean> {
   contentExtents(input: wire.ContentExtents): Reply<A, wire.ScrollLimits>;
   shrinkViewport(input: wire.ShrinkViewport): Reply<A, wire.ShrinkGeometry>;
   viewportCross(input: wire.ViewportCross): Reply<A, wire.Bounds>;
+  scrollFrame(input: wire.ScrollFrameRequest): Reply<A, wire.ScrollFrameResult>;
+  resumeScrollFrame(input: wire.ScrollFrameResume): Reply<A, wire.ScrollFrameResult>;
+  cancelScrollFrame(input: number): Reply<A, boolean>;
+  finishPreparedScrollList(input: wire.PreparedScrollList): Reply<A, wire.ScrollListReceipt>;
   close(): void | Promise<void>;
 }
 
@@ -530,5 +538,9 @@ export function bindSession(
     contentExtents: input => call(generation => commands.content_extents(input, generation)),
     shrinkViewport: input => call(generation => commands.shrink_viewport(input, generation)),
     viewportCross: input => call(generation => commands.viewport_cross(input, generation)),
+    scrollFrame: input => call(generation => commands.scroll_frame(input, generation)),
+    resumeScrollFrame: input => call(generation => commands.resume_scroll_frame(input, generation)),
+    cancelScrollFrame: input => call(generation => commands.cancel_scroll_frame(input, generation)),
+    finishPreparedScrollList: input => call(generation => commands.finish_prepared_scroll_list(input, generation)),
   };
 }

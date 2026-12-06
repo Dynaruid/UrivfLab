@@ -51,6 +51,11 @@ export function nativeBatchReplay(raw: Commands<boolean>, nextGeneration: () => 
   }
   const commands: Commands<boolean> = {
     ...raw,
+    scroll_frame: (q, g) =>
+      q.prepared.length ? barrier(raw.scroll_frame)(q, g) : raw.scroll_frame(q, g),
+    resume_scroll_frame: (q, g) =>
+      q.prepared.length ? barrier(raw.resume_scroll_frame)(q, g) : raw.resume_scroll_frame(q, g),
+    finish_prepared_scroll_list: barrier(raw.finish_prepared_scroll_list),
     layout_tree: barrier(raw.layout_tree),
     resume_tree: barrier(raw.resume_tree),
     layout_prepared_tree: barrier(raw.layout_prepared_tree),

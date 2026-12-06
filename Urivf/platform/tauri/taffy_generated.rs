@@ -849,6 +849,26 @@ pub(crate) async fn taffy_viewport_cross<R: tauri::Runtime>(webview: tauri::Webv
     super::taffy_session::dispatch(&webview, request, c"urivf.taffy.viewport_cross", urivf_taffy::packet::viewport_cross)
 }
 
+#[tauri::command]
+pub(crate) async fn taffy_scroll_frame<R: tauri::Runtime>(webview: tauri::Webview<R>, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
+    super::taffy_session::dispatch(&webview, request, c"urivf.taffy.scroll_frame", urivf_taffy::packet::scroll_frame)
+}
+
+#[tauri::command]
+pub(crate) async fn taffy_resume_scroll_frame<R: tauri::Runtime>(webview: tauri::Webview<R>, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
+    super::taffy_session::dispatch(&webview, request, c"urivf.taffy.resume_scroll_frame", urivf_taffy::packet::resume_scroll_frame)
+}
+
+#[tauri::command]
+pub(crate) async fn taffy_cancel_scroll_frame<R: tauri::Runtime>(webview: tauri::Webview<R>, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
+    super::taffy_session::dispatch(&webview, request, c"urivf.taffy.cancel_scroll_frame", urivf_taffy::packet::cancel_scroll_frame)
+}
+
+#[tauri::command]
+pub(crate) async fn taffy_finish_prepared_scroll_list<R: tauri::Runtime>(webview: tauri::Webview<R>, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
+    super::taffy_session::dispatch(&webview, request, c"urivf.taffy.finish_prepared_scroll_list", urivf_taffy::packet::finish_prepared_scroll_list)
+}
+
 macro_rules! handlers {
     ($($other:path),* $(,)?) => {
         tauri::generate_handler![$($other,)*
@@ -1024,6 +1044,10 @@ macro_rules! handlers {
             taffy_generated::taffy_content_extents,
             taffy_generated::taffy_shrink_viewport,
             taffy_generated::taffy_viewport_cross,
+            taffy_generated::taffy_scroll_frame,
+            taffy_generated::taffy_resume_scroll_frame,
+            taffy_generated::taffy_cancel_scroll_frame,
+            taffy_generated::taffy_finish_prepared_scroll_list,
         ]
     };
 }

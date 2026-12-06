@@ -702,5 +702,25 @@ export function wasmCommands(instance: TaffyWasmInstance) {
       const packet = wire.encode_viewport_cross(input, generation);
       return cached.execute("viewport_cross",packet,generation,wire.decode_viewport_cross,()=>instance.call("viewport_cross",packet));
     },
+    scroll_frame(input: wire.ScrollFrameRequest, generation: number) {
+      const packet = wire.encode_scroll_frame(input, generation);
+      const bytes = instance.call("scroll_frame",packet);
+      return wire.decode_scroll_frame(bytes, generation);
+    },
+    resume_scroll_frame(input: wire.ScrollFrameResume, generation: number) {
+      const packet = wire.encode_resume_scroll_frame(input, generation);
+      const bytes = instance.call("resume_scroll_frame",packet);
+      return wire.decode_resume_scroll_frame(bytes, generation);
+    },
+    cancel_scroll_frame(input: number, generation: number) {
+      const packet = wire.encode_cancel_scroll_frame(input, generation);
+      const bytes = instance.call("cancel_scroll_frame",packet);
+      return wire.decode_cancel_scroll_frame(bytes, generation);
+    },
+    finish_prepared_scroll_list(input: wire.PreparedScrollList, generation: number) {
+      const packet = wire.encode_finish_prepared_scroll_list(input, generation);
+      const bytes = instance.call("finish_prepared_scroll_list",packet);
+      return wire.decode_finish_prepared_scroll_list(bytes, generation);
+    },
   };
 }

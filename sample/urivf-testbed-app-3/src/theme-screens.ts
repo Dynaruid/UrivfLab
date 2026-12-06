@@ -8,7 +8,7 @@ import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import {
   Align,
-  AspectRatio,
+  SliverPadding,
   Column,
   DecoratedBox,
   Expanded,
@@ -30,6 +30,7 @@ import {
   type Widget,
 } from '@urivf/core/framework/widgets/framework';
 import { Icon } from '@urivf/core/framework/widgets/icon';
+import { SliverGrid } from '@urivf/core/framework/widgets/sliver';
 import { LayoutBuilder } from '@urivf/core/framework/widgets/layout-builder';
 import { MouseRegion } from '@urivf/core/framework/widgets/mouse-region';
 import { RepaintBoundary } from '@urivf/core/framework/widgets/repaint-boundary';
@@ -443,10 +444,12 @@ export class ElevationScreen extends StatelessWidget {
   override build(context: BuildContext): Widget {
     const { colorScheme, textTheme } = M.Theme.of(context);
     const sections = elevationModes.map(({ title, tint, shadow }, group) => ({
-      title: new Padding(
-        EdgeInsets.fromLTRB(16, group === 0 ? 20 : 18, 16, 0),
-        new Text(title, { style: textTheme.titleLarge ?? undefined }),
-      ),
+      title: new SliverToBoxAdapter({
+        child: new Padding(
+          EdgeInsets.fromLTRB(16, group === 0 ? 20 : 18, 16, 0),
+          new Text(title, { style: textTheme.titleLarge ?? undefined }),
+        ),
+      }),
       tiles: elevations.map(
         (elevation, index) =>
           new Padding(
@@ -485,32 +488,19 @@ export class ElevationScreen extends StatelessWidget {
       ),
     }));
     const grid = (columns: number) =>
-      new ListView({
-        padding: EdgeInsets.zero,
-        addSemanticIndexes: false,
+      new CustomScrollView({
         semanticChildCount: sections.length * elevations.length,
-        children: sections.map(({ title, tiles }, group) => {
-          const rows: Widget[] = [];
-          for (let first = 0; first < tiles.length; first += columns) {
-            const cells = tiles.slice(first, first + columns).map(
-              (tile, i) =>
-                new Expanded(
-                  new AspectRatio(
-                    new IndexedSemantics({
-                      index: group * elevations.length + first + i,
-                      child: tile,
-                    }),
-                    1,
-                  ),
-                ),
-            );
-            rows.push(new Row(cells));
-          }
-          return new Column([title, new Padding(EdgeInsets.all(8), new Column(rows))], {
-            mainSize: 'min',
-            crossAlign: 'stretch',
-          });
-        }),
+        slivers: sections.flatMap(({ title, tiles }, group) => [
+          title,
+          new SliverPadding({
+            padding: EdgeInsets.all(8),
+            sliver: SliverGrid.count({
+              crossAxisCount: columns,
+              children: tiles,
+              semanticIndexOffset: group * elevations.length,
+            }),
+          }),
+        ]),
       });
     const narrow = grid(3);
     const wide = grid(6);

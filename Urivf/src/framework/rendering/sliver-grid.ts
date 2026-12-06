@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
+import { frameChildren, type GridFrame } from './taffy-scroll-frame.ts';
+import { sameFields } from './taffy-scroll.ts';
+import type { FrameViewport, GridPolicy } from '../../hosting/taffy.generated.ts';
 import { PublishedLayoutValue } from './layout-context.ts';
 import type { TaffySession } from '../../hosting/taffy.ts';
 import type { GridPage, TileMetrics } from '../../hosting/taffy.generated.ts';
@@ -91,6 +94,7 @@ export class SliverGridRegularTileLayout
       reverseCrossAxis,
     }: SliverGridRegularTileLayoutOptions,
     private readonly session: TaffySession,
+    private readonly frame?: GridFrame,
   ) {
     super();
     invariant(
@@ -132,6 +136,11 @@ export class SliverGridRegularTileLayout
   }
   /** Request a bounded page without invoking or materializing child elements. */
   prepare(from: number, end: number | null): LayoutResult<GridPage> {
+    if (this.frame) {
+      const inner = this.frame.grid.padding.child,
+        start = inner.scroll + inner.cache_origin;
+      if (from === start && end === start + inner.cache) return (this.page = this.frame.grid.page);
+    }
     return afterLayout(
       this.session.gridPage({
         tile: this.tile,
@@ -199,6 +208,7 @@ export class SliverGridRegularTileLayout
     );
   }
   computeMaxScrollOffset(childCount: number): LayoutResult<number> {
+    if (this.frame?.source.children === childCount) return this.frame.grid.page.total;
     return afterLayout(
       this.session.gridPage({
         tile: this.tile,
@@ -225,17 +235,24 @@ function regularLayout(
   constraints: SliverConstraints,
   policy: SliverGridDelegateWithFixedCrossAxisCount | SliverGridDelegateWithMaxCrossAxisExtent,
 ): LayoutResult<SliverGridLayout> {
+  const inputs: GridPolicy = {
+    cross_extent: constraints.crossAxisExtent,
+    fixed_count: 'crossAxisCount' in policy ? policy.crossAxisCount : null,
+    maximum: 'maxCrossAxisExtent' in policy ? policy.maxCrossAxisExtent : null,
+    main_spacing: policy.mainAxisSpacing,
+    cross_spacing: policy.crossAxisSpacing,
+    ratio: policy.childAspectRatio,
+    main_extent: policy.mainAxisExtent,
+    reverse: axisDirectionIsReversed(constraints.crossAxisDirection),
+  };
+  const candidate = frameChildren.get(constraints)?.grid;
+  const frame =
+    candidate?.session === session &&
+    sameFields({ ...candidate.source.policy, cross_extent: candidate.grid.padding.cross }, inputs)
+      ? candidate
+      : undefined;
   return afterLayout(
-    session.gridMetrics({
-      cross_extent: constraints.crossAxisExtent,
-      fixed_count: 'crossAxisCount' in policy ? policy.crossAxisCount : null,
-      maximum: 'maxCrossAxisExtent' in policy ? policy.maxCrossAxisExtent : null,
-      main_spacing: policy.mainAxisSpacing,
-      cross_spacing: policy.crossAxisSpacing,
-      ratio: policy.childAspectRatio,
-      main_extent: policy.mainAxisExtent,
-      reverse: axisDirectionIsReversed(constraints.crossAxisDirection),
-    }),
+    frame?.grid.tile ?? session.gridMetrics(inputs),
     (t) =>
       new SliverGridRegularTileLayout(
         {
@@ -247,6 +264,7 @@ function regularLayout(
           reverseCrossAxis: t.reverse,
         },
         session,
+        frame,
       ),
   );
 }
@@ -402,6 +420,31 @@ export class SliverGridParentData extends SliverMultiBoxAdaptorParentData {
   }
 }
 export class RenderSliverGrid extends RenderSliverMultiBoxAdaptor {
+  _frameGrid(view: FrameViewport) {
+    const d = this.gridDelegate;
+    if (
+      this.constructor !== RenderSliverGrid ||
+      !(d instanceof SliverGridDelegateWithFixedCrossAxisCount) ||
+      d.constructor !== SliverGridDelegateWithFixedCrossAxisCount ||
+      d.getLayout !== SliverGridDelegateWithFixedCrossAxisCount.prototype.getLayout
+    )
+      return;
+    const count = this.childManager._frameGridCount?.();
+    if (count == null || !Number.isSafeInteger(count) || count < 0 || count > 0xffffffff) return;
+    return {
+      children: count,
+      policy: {
+        fixed_count: d.crossAxisCount,
+        maximum: null,
+        main_spacing: d.mainAxisSpacing,
+        cross_spacing: d.crossAxisSpacing,
+        ratio: d.childAspectRatio,
+        main_extent: d.mainAxisExtent,
+        cross_extent: 0,
+        reverse: view.cross_direction === 0 || view.cross_direction === 3,
+      },
+    };
+  }
   private _gridDelegate: SliverGridDelegate;
   private childPlacement:
     | {
@@ -515,12 +558,19 @@ export class RenderSliverGrid extends RenderSliverMultiBoxAdaptor {
         layout.childMainAxisExtent === oldLayout.childMainAxisExtent &&
         layout.childCrossAxisExtent === oldLayout.childCrossAxisExtent &&
         layout.reverseCrossAxis === oldLayout.reverseCrossAxis;
+      // The trailing probe still runs in the normal insertion loop. Reuse the
+      // real children before it when the registered delegate has a finite count.
+      const known = frameChildren.get(constraints)?.grid?.source.children;
+      const liveLast =
+        targetLastIndex !== null && known !== undefined
+          ? Math.min(known - 1, targetLastIndex)
+          : targetLastIndex;
       const reuse =
         samePlacement &&
         this.firstChild !== null &&
         this.canReuseChildRange(
           firstIndex,
-          targetLastIndex,
+          liveLast,
           previous.revision,
           previous.box,
           (data, index) =>

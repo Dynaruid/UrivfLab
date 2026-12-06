@@ -8,7 +8,13 @@ import {
   type LayoutResult,
 } from './layout-result.ts';
 import type { Clip } from '../../ui/clip.ts';
-import { supportsPaddedScroll, supportsScrollPlan } from '../../hosting/taffy.ts';
+import { ViewportFrames, frameChildren, type FrameRun } from './taffy-scroll-frame.ts';
+import type { ScrollLimits } from '../../hosting/taffy.generated.ts';
+import {
+  supportsScrollFrame,
+  supportsPaddedScroll,
+  supportsScrollPlan,
+} from '../../hosting/taffy.ts';
 import {
   scrollPlanConstraints,
   matchesScrollResponse,
@@ -27,6 +33,7 @@ import type {
 import { BoxConstraints, taffyBounds } from './constraints.ts';
 import {
   RenderSliver,
+  sliverShape,
   RenderSliverToBoxAdapter,
   SliverConstraints,
   SliverHitTestResult,
@@ -679,6 +686,7 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
     return children[index + direction] ?? null;
   }
   private syncSiblings(): void {
+    delete this.scrollLookahead;
     this.children.forEach((child, index) => {
       const data = child.parentData;
       if (
@@ -823,6 +831,7 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
       cacheOrigin,
     }: SliverChildSequence,
     prepared?: PreparedScroll,
+    frame?: FrameRun,
   ): LayoutResult<number> {
     return layoutSteps(this, function* () {
       if (FoundationBuildMode.debug)
@@ -838,6 +847,7 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
       if (child === null) return 0;
       const session = this.requiredLayoutSession;
       let step =
+        frame?.reply.begin ??
         prepared?.result.begin ??
         (yield* readLayout(
           session.viewportStep({
@@ -870,7 +880,12 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
           cacheOrigin: d.origin,
         });
         if (prepared) scrollPlanConstraints.set(childConstraints, prepared);
-        yield* readLayout(child.layout(childConstraints, { parentUsesSize: true }));
+        frame?.prepare(child, childConstraints);
+        try {
+          yield* readLayout(child.layout(childConstraints, { parentUsesSize: true }));
+        } finally {
+          if (frame) frameChildren.delete(childConstraints);
+        }
         const g = child.geometry!;
         if (FoundationBuildMode.debug) g.debugAssertIsValid();
         if (g.scrollOffsetCorrection !== null) return g.scrollOffsetCorrection;
@@ -895,12 +910,14 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
         };
         if (prepared && Object.getPrototypeOf(child) === RenderSliverToBoxAdapter.prototype)
           measuredScrollExtents.set(child, response.scroll);
+        const reserved = frame ? yield* readLayout(frame.finish(step, sliverShape(g))) : undefined;
         step =
-          prepared && matchesScrollResponse(prepared, response)
+          reserved ??
+          (prepared && matchesScrollResponse(prepared, response)
             ? (prepared.finished ?? prepared.result.placement)!.end
             : yield* readLayout(
                 session.viewportStep({ start: null, cursor: step.cursor, geometry: response }),
-              );
+              ));
         prepared = undefined;
         if (step.correction !== null) return step.correction;
         let prefix = this.sliverPrefixes.get(child);
@@ -1081,6 +1098,7 @@ export class RenderViewport extends RenderViewportBase {
   static readonly useTwoPaneSemantics = new SemanticsTag('RenderViewport.twoPane');
   static readonly excludeFromScrolling = new SemanticsTag('RenderViewport.excludeFromScrolling');
   private _anchor: number;
+  private readonly frames = new ViewportFrames();
   private _center: RenderSliver | null;
   private _minScrollExtent = 0;
   private _maxScrollExtent = 0;
@@ -1162,19 +1180,22 @@ export class RenderViewport extends RenderViewportBase {
         maxCycles = RenderViewport._maxLayoutCyclesPerChild * this.childCount;
       let count = 0;
       do {
+        const receipt: { limits?: ScrollLimits } = {};
         const correction = yield* readLayout(
-          this._attemptLayout(main, cross, this.offset.pixels + adjustment),
+          this._attemptLayout(main, cross, this.offset.pixels + adjustment, receipt),
         );
         if (correction !== 0) this.offset.correctBy(correction);
         else {
-          const limits = yield* readLayout(
-            this.requiredLayoutSession.contentExtents({
-              minimum: this._minScrollExtent,
-              maximum: this._maxScrollExtent,
-              viewport: main,
-              anchor: this.anchor,
-            }),
-          );
+          const limits =
+            receipt.limits ??
+            (yield* readLayout(
+              this.requiredLayoutSession.contentExtents({
+                minimum: this._minScrollExtent,
+                maximum: this._maxScrollExtent,
+                viewport: main,
+                anchor: this.anchor,
+              }),
+            ));
           if (this.offset.applyContentDimensions(limits.minimum, limits.maximum)) return this.size;
         }
         count++;
@@ -1186,6 +1207,7 @@ export class RenderViewport extends RenderViewportBase {
     main: number,
     cross: number,
     correctedOffset: number,
+    receipt: { limits?: ScrollLimits },
   ): LayoutResult<number> {
     return layoutSteps(this, function* () {
       invariant(
@@ -1218,13 +1240,57 @@ export class RenderViewport extends RenderViewportBase {
       };
       let prepared: PreparedScroll | undefined;
       const center = this.center;
-      if (
+      const standard =
         !negative &&
-        supportsScrollPlan(session) &&
+        center &&
         Object.getPrototypeOf(this) === RenderViewport.prototype &&
         this.layoutChildSequence === RenderViewportBase.prototype['layoutChildSequence'] &&
-        center
-      ) {
+        this.computeAbsolutePaintOffset ===
+          RenderViewportBase.prototype.computeAbsolutePaintOffset &&
+        this.updateOutOfBandData === RenderViewport.prototype.updateOutOfBandData;
+      if (standard && supportsScrollFrame(session)) {
+        const view = {
+          owner: this.frames.id,
+          plan: request,
+          cross,
+          axis: this.paintAxis(main, GrowthDirection.forward),
+          direction: this.axisDirection.index,
+          cross_direction: this.crossAxisDirection.index,
+          user: this.offset.userScrollDirection.index,
+          debug: FoundationBuildMode.debug,
+        };
+        const offset = this.offset;
+        const reservation = this.frames.start(session, view, this.children, () => {
+          const pixels = offset._pixelsForScrollPlan();
+          return pixels === undefined ? undefined : pixels + center.centerOffsetAdjustment;
+        });
+        if (reservation) {
+          delete this.scrollLookahead;
+          const frame = yield* readLayout(reservation);
+          try {
+            const correction = yield* readLayout(
+              this.layoutChildSequence(
+                {
+                  child: center,
+                  ...sequenceOptions(frame.reply.start!),
+                  mainAxisExtent: main,
+                  crossAxisExtent: cross,
+                  growthDirection: GrowthDirection.forward,
+                  advance: this.childAfter,
+                },
+                undefined,
+                frame,
+              ),
+            );
+            const limits = frame.limits();
+            if (limits) receipt.limits = limits;
+            return correction;
+          } finally {
+            frame.cancel();
+          }
+        }
+      }
+      if (standard && supportsScrollPlan(session)) {
         const extent = measuredScrollExtents.get(center);
         const axis = this.paintAxis(main, GrowthDirection.forward);
         const debug = FoundationBuildMode.debug;

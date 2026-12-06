@@ -121,3 +121,32 @@ pub fn dispatch<I: Wire, O: Wire>(
     debug_assert_eq!(generation.to_le_bytes(), bytes[8..12]);
     Ok(bytes)
 }
+
+// Geometry contains many identical IEEE-754 halves (dimensions, zeros and flags).
+// A one-byte reference preserves every bit, including signed zero, while keeping
+// the six-sliver reply on Android's inline transport.
+pub(crate) fn pack_frame(input: Vec<u8>) -> Result<Vec<u8>, BackendError> {
+    use std::collections::HashMap;
+    let mut words = HashMap::<u32, u8>::new();
+    let mut output = Vec::with_capacity(input.len());
+    output.extend_from_slice(&input[..12]);
+    output.extend_from_slice(&(input.len() as u32).to_le_bytes());
+    for bytes in input[12..].chunks_exact(4) {
+        let word = u32::from_le_bytes(bytes.try_into().unwrap());
+        if let Some(index) = words.get(&word) {
+            output.push(*index);
+        } else {
+            if words.len() < 255 {
+                words.insert(word, words.len() as u8);
+            }
+            output.push(255);
+            output.extend_from_slice(bytes);
+        }
+    }
+    if output.len() > MAX_PACKET {
+        return Err("packed scroll frame too large");
+    }
+    let length = (output.len() as u32).to_le_bytes();
+    output[4..8].copy_from_slice(&length);
+    Ok(output)
+}

@@ -546,6 +546,7 @@ pub fn editor_height(input: EditorHeight) -> Result<EditorDemand, BackendError> 
     crate::leaf::editor_height(input)
 }
 
+#[derive(Clone, Copy)]
 pub struct GridPolicy {
     pub cross_extent: f64,
     pub fixed_count: Option<u32>,
@@ -783,6 +784,7 @@ pub struct SequenceStart {
     pub cache: f64,
     pub origin: f64,
 }
+#[derive(Clone, Copy)]
 pub struct ViewportPlan {
     pub main: f64,
     pub anchor: f64,
@@ -842,6 +844,7 @@ pub struct SequenceInput {
     pub cursor: Option<SequenceCursor>,
     pub geometry: Option<SliverResponse>,
 }
+#[derive(Clone, Copy)]
 pub struct SliverDemand {
     pub scroll: f64,
     pub preceding: f64,
@@ -3883,5 +3886,125 @@ pub fn viewport_cross(q: ViewportCross) -> Result<Bounds, BackendError> {
             max_height: h,
             ..b
         }
+    })
+}
+
+#[derive(Clone, Copy)]
+pub struct FrameGrid {
+    pub policy: GridPolicy,
+    pub insets: ScrollInsets,
+    pub children: u32,
+}
+#[derive(Clone, Copy)]
+pub struct FrameSliver {
+    pub extent: Option<f64>,
+    pub grid: Option<FrameGrid>,
+}
+#[derive(Clone, Copy)]
+pub struct FrameViewport {
+    pub owner: u32,
+    pub plan: ViewportPlan,
+    pub cross: f64,
+    pub axis: PaintAxis,
+    pub direction: u32,
+    pub cross_direction: u32,
+    pub user: u32,
+    pub debug: bool,
+}
+pub struct ScrollFrameRequest {
+    pub viewport: FrameViewport,
+    pub revision: u32,
+    pub basis: u32,
+    pub slivers: Vec<FrameSliver>,
+    pub prepared: Vec<PreparedBoxTree>,
+}
+pub struct ScrollFrameResume {
+    pub handle: u32,
+    pub measured: Option<SliverShape>,
+    pub prepared: Vec<PreparedBoxTree>,
+}
+pub struct FrameAdvance {
+    pub mask: u32,
+    pub values: Vec<f64>,
+    pub offset: f64,
+    pub physical: f64,
+}
+pub struct FrameGridPlacement {
+    pub padding: PaddedSliverPlan,
+    pub tile: TileMetrics,
+    pub page: GridPage,
+    pub inner: SliverShape,
+    pub rows: Vec<ProjectedSpan>,
+    pub padding_offset: f64,
+}
+pub struct FramePlacement {
+    pub shape: SliverShape,
+    pub advance: FrameAdvance,
+    pub grid: Option<FrameGridPlacement>,
+}
+pub struct ScrollFrameResult {
+    pub revision: u32,
+    pub basis: u32,
+    pub handle: u32,
+    pub start: Option<SequenceStart>,
+    pub begin: Option<SequenceResult>,
+    pub items: Vec<FramePlacement>,
+    pub measure: bool,
+    pub pending: Option<FramePlacement>,
+    pub limits: Option<ScrollLimits>,
+    pub forecasts: Vec<RootForecast>,
+}
+pub fn scroll_frame(q: ScrollFrameRequest) -> Result<ScrollFrameResult, BackendError> {
+    crate::tree::with_tree(|tree| {
+        let mut result = tree
+            .frames
+            .start(q.viewport, q.revision, q.basis, q.slivers)?;
+        if !q.prepared.is_empty() {
+            match tree.publish_prepared(q.prepared) {
+                Ok(receipt) => result.forecasts = receipt.forecasts,
+                Err(error) => {
+                    tree.frames.cancel(result.handle);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(result)
+    })
+}
+pub fn resume_scroll_frame(q: ScrollFrameResume) -> Result<ScrollFrameResult, BackendError> {
+    crate::tree::with_tree(|tree| {
+        let mut result = tree.frames.resume(q.handle, q.measured)?;
+        if !q.prepared.is_empty() {
+            match tree.publish_prepared(q.prepared) {
+                Ok(receipt) => result.forecasts = receipt.forecasts,
+                Err(error) => {
+                    tree.frames.cancel(result.handle);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(result)
+    })
+}
+pub fn cancel_scroll_frame(handle: u32) -> Result<bool, BackendError> {
+    crate::tree::with_tree(|tree| Ok(tree.frames.cancel(handle)))
+}
+
+pub struct PreparedScrollList {
+    pub request: PaddedListRequest,
+    pub prepared: Vec<PreparedBoxTree>,
+}
+pub struct ScrollListReceipt {
+    pub placement: PaddedListResult,
+    pub forecasts: Vec<RootForecast>,
+}
+pub fn finish_prepared_scroll_list(
+    q: PreparedScrollList,
+) -> Result<ScrollListReceipt, BackendError> {
+    let placement = padded_list_finish(q.request)?;
+    let receipt = publish_prepared_trees(q.prepared)?;
+    Ok(ScrollListReceipt {
+        placement,
+        forecasts: receipt.forecasts,
     })
 }

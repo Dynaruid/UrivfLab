@@ -60,6 +60,37 @@ export class PacketWriter {
   }
 }
 
+export function expandFramePacket(bytes: Uint8Array): Uint8Array {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 16 || bytes.length > limit || view.getUint32(4, true) !== bytes.length)
+    throw Error('Invalid packed scroll frame');
+  const length = view.getUint32(12, true);
+  if (length < 12 || length > limit || length % 4 || (length - 12) / 4 > bytes.length - 16)
+    throw Error('Invalid scroll frame length');
+  const output = new Uint8Array(length),
+    dest = new DataView(output.buffer),
+    words = new Uint32Array(255);
+  output.set(bytes.subarray(0, 12));
+  dest.setUint32(4, length, true);
+  let index = 16,
+    count = 0;
+  for (let pos = 12; pos < length; pos += 4) {
+    const tag = view.getUint8(index++);
+    let word;
+    if (tag === 255) {
+      word = view.getUint32(index, true);
+      index += 4;
+      if (count < 255) words[count++] = word;
+    } else {
+      if (tag >= count) throw Error('Invalid scroll frame word');
+      word = words[tag]!;
+    }
+    dest.setUint32(pos, word, true);
+  }
+  if (index !== bytes.length) throw Error('Trailing scroll frame data');
+  return output;
+}
+
 export class PacketReader {
   private offset = 0;
   private readonly view: DataView;

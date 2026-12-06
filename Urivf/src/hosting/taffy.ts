@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { nativeBatchReplay } from './taffy-batch.ts';
-import type { PreparedBoxTree, PreparedReceipt } from './taffy.generated.ts';
+import type {
+  PreparedBoxTree,
+  PreparedReceipt,
+  ScrollFrameRequest,
+  ScrollFrameResult,
+} from './taffy.generated.ts';
 import { bindSession, type Commands, type TaffySession } from './taffy-session.generated.ts';
 import { admittedParagraphDemand } from './taffy-pipeline.ts';
 export { prepareLayoutPolicy } from './taffy-pipeline.ts';
@@ -25,6 +30,20 @@ export function publishLayoutBatch(session: TaffySession, items: PreparedBoxTree
   return publish ? publish(items) : session.publishPreparedTrees(items);
 }
 const measurementOps = new WeakMap<TaffySession, MeasurementOps>();
+type DeferredFrame = (
+  read: () => ScrollFrameRequest,
+) => ScrollFrameResult | Promise<ScrollFrameResult>;
+const preparedListSessions = new WeakSet<TaffySession>();
+export function supportsPreparedScrollList(session: TaffySession) {
+  return !session.closed && preparedListSessions.has(session);
+}
+const frameSessions = new WeakMap<TaffySession, DeferredFrame>();
+export function requestScrollFrame(session: TaffySession, read: () => ScrollFrameRequest) {
+  return frameSessions.get(session)!(read);
+}
+export function supportsScrollFrame(session: TaffySession) {
+  return !session.closed && frameSessions.has(session);
+}
 const scrollPlanSessions = new WeakSet<TaffySession>();
 const scrollPrefetch = new WeakMap<TaffySession, () => boolean>();
 export function canPrefetchScroll(session: TaffySession): boolean {
@@ -240,6 +259,14 @@ export function createTaffySession(
     typeof commands.padded_list_finish === 'function'
   )
     scrollPrefetch.set(session, () => !closed && !pending);
+  if (
+    typeof commands.scroll_frame === 'function' &&
+    typeof commands.resume_scroll_frame === 'function'
+  )
+    frameSessions.set(session, (read) =>
+      call((g) => (replay?.commands ?? commands).scroll_frame(read(), g)),
+    );
+  if (typeof commands.finish_prepared_scroll_list === 'function') preparedListSessions.add(session);
   if (target === 'native' && typeof commands.section_scroll === 'function')
     sectionScrollSessions.add(session);
   if (target === 'native' && typeof commands.scroll_plan === 'function')

@@ -30,6 +30,8 @@ export interface EstimateMaxScrollOffsetOptions {
   readonly trailingScrollOffset?: number | null;
 }
 export abstract class RenderSliverBoxChildManager {
+  /** Count from a built-in grid child delegate whose estimate can be projected. */
+  _frameGridCount?(): number | null;
   abstract createChild(index: number, options: { readonly after: RenderBox | null }): void;
   abstract removeChild(child: RenderBox): void;
   abstract estimateMaxScrollOffset(
