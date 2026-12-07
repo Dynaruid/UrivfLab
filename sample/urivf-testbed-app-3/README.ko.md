@@ -28,7 +28,7 @@ Texture는 Canvas에 실시간 프레임을 표시합니다. 카메라와 WebCod
 
 ## 실행
 
-저장소 루트에서 실행합니다. [SDK 준비](../../README.ko.md#testbed와-demo-실행)
+저장소 루트에서 실행합니다. [SDK 준비](../../README.ko.md#testbed-3-실행)
 
 ```powershell
 npm run deploy "--" --target web --app Testbed3

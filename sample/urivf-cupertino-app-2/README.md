@@ -12,7 +12,7 @@ A Urivf sample based on `DorotiLab/samples/DorotiCupertinoApp2`. The six tabs sh
 
 ## Run
 
-Use the repository root after installing the [SDK prerequisites](../../README.md#run-testbed-or-demo).
+Use the repository root after installing the [SDK prerequisites](../../README.md#run-testbed-3).
 
 ```powershell
 npm run deploy "--" --target web --app Cupertino2

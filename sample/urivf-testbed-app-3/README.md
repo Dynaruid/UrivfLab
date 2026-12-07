@@ -28,7 +28,7 @@ The **WebView** tab opens in HTML mode with live document blur. It supports the 
 
 ## Run
 
-Run from the repository root. [SDK setup](../../README.md#run-testbed-or-demo)
+Run from the repository root. [SDK setup](../../README.md#run-testbed-3)
 
 ```powershell
 npm run deploy "--" --target web --app Testbed3

@@ -11,11 +11,14 @@ import {
 import assert from 'node:assert/strict';
 const serial = process.argv[2] ?? 'emulator-5554';
 if (!/^emulator-\d+$/.test(serial)) throw Error('Expected an Android emulator serial');
-const editing = process.argv[3] === 'ime';
-const galleryDrag = process.argv[3] === 'drag-gallery';
-const drag = galleryDrag || process.argv[3] === 'drag';
-const wrap = process.argv[3] === 'wrap';
-const grid = process.argv[3] === 'grid',
+const sceneName = process.argv.slice(3).find((arg) => !arg.startsWith('--')) ?? 'grid';
+if (!['grid', 'wrap', 'gallery', 'ime', 'drag-gallery', 'drag', 'burst'].includes(sceneName))
+  throw Error('Unknown scene: ' + sceneName);
+const editing = sceneName === 'ime';
+const galleryDrag = sceneName === 'drag-gallery';
+const drag = galleryDrag || sceneName === 'drag';
+const wrap = sceneName === 'wrap';
+const grid = sceneName === 'grid',
   pkg = 'dev.urivf.urivftestbed' + (grid || wrap ? '3' : '2') + '.tauri';
 const adb = (...args) =>
   execFileSync('adb', ['-s', serial, ...args], {
@@ -470,7 +473,7 @@ try {
       layoutOverBudget: samples.filter((s) => s.layout > (s.refreshInterval ?? 1000 / 60)).length,
     });
   }
-  if (process.argv[3] === 'burst') {
+  if (sceneName === 'burst') {
     await waitFor(() => label('입력·버튼 스크롤'));
     await evaluate(() => {
       const root = window.urivfSceneRoot;

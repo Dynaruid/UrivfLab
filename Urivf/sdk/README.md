@@ -6,7 +6,7 @@
 
 `getFrontendHost()` reports the target, OS, backend identity and window features. Use `invokeAppBackend('app.example', 10)` from `@urivf/sdk/frontend/dom/environment` to call a command registered in the app's Rust library. CanvasKit rendering and frame scheduling run in the DOM.
 
-Set `macosAcrylic: true` or `windowsAcrylic: true` on a window in `urivf.targets.native.windows` to allow a native backdrop. The effect starts off. On a supported window, call `await windowAcrylicFor()?.setEnabled(true)` from the same module and use transparent page and canvas backgrounds to reveal the material. [Demo implementation](../../sample/urivf-demo-app/src/app-surface.tsx)
+Set `macosAcrylic: true` or `windowsAcrylic: true` on a window in `urivf.targets.native.windows` to allow a native backdrop. The effect starts off. On a supported window, call `await windowAcrylicFor()?.setEnabled(true)` from the same module and use transparent page and canvas backgrounds to reveal the material. [Testbed 3 implementation](../../sample/urivf-testbed-app-3/src/app-surface.tsx)
 
 Widgets use the standard `Clipboard` and `HapticFeedback` APIs. On web and PWA, the app backend Wasm binds browser clipboard, permission changes and vibration to the canvas owner's window. Clipboard menus only pre-read text on a desktop browser with a confirmed read grant. On Android and iOS, apps can opt into the Tauri haptics plugin per window. Android windows can also opt into dispatching system Back through the active navigator. The CLI guide shows the window settings and fallback behavior.
 

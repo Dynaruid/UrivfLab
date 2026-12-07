@@ -62,7 +62,7 @@ export function main() {
 }
 ```
 
-Declare `app-font` in the application's `package.json` under `urivf.assets`. Pass `main().definition` to the shared DOM `ApplicationSurface`. [Testbed integration](../sample/urivf-testbed-app-2/src/app-surface.tsx)
+Declare `app-font` in the application's `package.json` under `urivf.assets`. Pass `main().definition` to the shared DOM `ApplicationSurface`. [Testbed 3 integration](../sample/urivf-testbed-app-3/src/app-surface.tsx)
 
 Each View owns its BuildOwner, PipelineOwner, scheduler, focus, and mounted State. Use `StatefulWidget` and `State.setState` from `framework/widgets/framework` for local state, and keys to preserve identity when children move. The `createRoot(context, scheduler)` callback receives View services and the host-driven frame scheduler.
 
@@ -106,7 +106,7 @@ npm run build --workspace @urivf/core
 
 Use `npm run build:sdk` to build the complete package set. When consuming locally packed packages, supply and reinstall the runner after changes; see the [CLI guide](sdk/tooling/cli/README.md#generate-and-supply).
 
-Urivf implements a subset of Flutter's APIs. Check a module's declarations and the [Testbed](../sample/urivf-testbed-app-2/README.md) for available functionality. Platform readiness is described in the [project guide](../README.md#project-status).
+Urivf implements a subset of Flutter's APIs. Check the module declarations and Testbed 3 for available functionality. [Testbed 3](../sample/urivf-testbed-app-3/README.md) · [Deployment guide](../README.md#sample-deployment-helper)
 
 ## License
 

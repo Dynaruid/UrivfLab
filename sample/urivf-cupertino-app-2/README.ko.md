@@ -12,7 +12,7 @@
 
 ## 실행
 
-[SDK 준비 절차](../../README.ko.md#testbed와-demo-실행)를 마친 뒤 저장소 루트에서 실행합니다.
+[SDK 준비 절차](../../README.ko.md#testbed-3-실행)를 마친 뒤 저장소 루트에서 실행합니다.
 
 ```powershell
 npm run deploy "--" --target web --app Cupertino2

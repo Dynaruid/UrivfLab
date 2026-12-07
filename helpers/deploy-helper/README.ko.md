@@ -2,7 +2,7 @@
 
 [English](README.md) | **한국어**
 
-저장소 루트에서 `npm run deploy`를 실행해 플랫폼과 샘플을 선택합니다. Web에서는 Demo, Testbed, Testbed3, Cupertino2, ShallowWater를 고를 수 있습니다. 빌드에 필요한 워크스페이스 패키지가 없으면 루트에서 `npm ci`를 실행합니다. 이어서 SDK를 빌드하고, 앱 의존성을 설치하거나 갱신해야 할 때는 앱 디렉터리에서 `npm install`을 실행합니다. [저장소 준비 절차](../../README.ko.md#testbed와-demo-실행)
+저장소 루트에서 `npm run deploy`를 실행해 플랫폼과 샘플을 선택합니다. Web에서는 Testbed3, Cupertino2, ShallowWater를 고를 수 있습니다. 빌드에 필요한 워크스페이스 패키지가 없으면 루트에서 `npm ci`를 실행합니다. 이어서 SDK를 빌드하고, 앱 의존성을 설치하거나 갱신해야 할 때는 앱 디렉터리에서 `npm install`을 실행합니다. [저장소 준비 절차](../../README.ko.md#testbed-3-실행)
 
 Xcode가 설치된 Mac에서 macOS 데스크톱 앱을 빌드하고 실행하려면 다음 명령을 사용합니다.
 
@@ -23,12 +23,12 @@ PowerShell에서는 배포 옵션이 헬퍼에 전달되도록 구분자를 `"--
 ```powershell
 npm run deploy
 npm run deploy "--" --list
-npm run deploy "--" --target web --app Demo
-npm run deploy "--" --target windows --app Testbed --no-launch
+npm run deploy "--" --target web --app Testbed3
+npm run deploy "--" --target windows --app Testbed3 --no-launch
 npm run deploy "--" --target linux --app Testbed3
 npm run deploy "--" --target web --app ShallowWater --mode release
 npm run deploy "--" --target android --destination emulator --list
-npm run deploy "--" --target android --app Demo --mode release
+npm run deploy "--" --target android --app Testbed3 --mode release
 ```
 
 다른 작업 폴더에서는 `node <UrivfLab 경로>/helpers/deploy-helper/deploy.mjs`에 같은 옵션을 넘깁니다. `--target`과 `--app`을 지정하면 해당 선택 메뉴를 건너뜁니다. 사용할 수 있는 모바일 기기가 하나면 자동으로 선택합니다. 여러 대가 연결됐으면 메뉴에서 선택하거나 `--list`에 나온 ID를 `--device`에 넘깁니다. `q` 또는 Ctrl+C로 취소할 수 있습니다. `--dry-run`은 명령과 산출물 경로를 출력하며, 모바일에서는 먼저 기기 목록을 조회합니다.
@@ -48,7 +48,7 @@ npm run deploy "--" --target android --app Demo --mode release
 - **Windows.** Visual Studio C++ x64 빌드 도구, Windows SDK, Rust MSVC 타깃과 WebView2를 준비합니다. [Tauri 준비](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
 - **Linux와 WSL.** Windows에 Linux 배포판이 설치되어 있으면 메뉴에 `linux (WSL)`이 표시됩니다. 프런트엔드는 Windows에서 빌드하고, 기본 WSL 배포판에서 앱을 패키징하고 실행합니다. `--target linux --list`로 배포판 목록을 보고 `--wsl-distro Ubuntu`로 선택할 수 있습니다. 배포판에 Linux용 Node.js 24.3 이상, npm, Rust, C/C++ 빌드 도구, GTK 3·WebKitGTK 4.1 개발 패키지와 Debian 패키징 도구를 준비하세요. 창을 열려면 WSLg 또는 다른 Linux 디스플레이가 필요합니다. Windows 드라이브의 같은 앱을 다시 배포할 때는 열려 있는 GTK 창을 먼저 닫으세요. Linux 컴퓨터에서는 같은 `--target linux` 명령으로 직접 빌드하고 실행합니다.
 - **macOS.** Apple Silicon에서는 `arm64`, Intel Mac에서는 `x64`를 기본으로 사용합니다. `--architecture`로 아키텍처를 지정할 수 있으며, 해당 Rust 타깃(`aarch64-apple-darwin` 또는 `x86_64-apple-darwin`)이 필요합니다.
-- **Android.** 패키징에 `JAVA_HOME`, `ANDROID_HOME`, `NDK_HOME`을 설정합니다. 목록 조회에는 `ANDROID_HOME` 또는 `ANDROID_SDK_ROOT`를 사용하고, 둘 다 비어 있으면 `PATH`에서 `adb`를 찾습니다. 기기 ABI를 읽어 `arm64` 또는 `x64`를 고릅니다. `--destination device`나 `--destination emulator`로 목록을 좁힐 수 있습니다. [Android 준비](../../sample/urivf-demo-app/README.ko.md#android에서-실행)
+- **Android.** 패키징에 `JAVA_HOME`, `ANDROID_HOME`, `NDK_HOME`을 설정합니다. 목록 조회에는 `ANDROID_HOME` 또는 `ANDROID_SDK_ROOT`를 사용하고, 둘 다 비어 있으면 `PATH`에서 `adb`를 찾습니다. 기기 ABI를 읽어 `arm64` 또는 `x64`를 고릅니다. `--destination device`나 `--destination emulator`로 목록을 좁힐 수 있습니다. [Android 준비](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
 - **iOS.** Xcode와 해당 Rust 타깃을 준비합니다. 시뮬레이터에는 iOS 런타임이 필요합니다. 실기기에는 `rustup target add aarch64-apple-ios`로 Rust 타깃을 추가하고 아이폰의 개발자 모드를 켭니다. `--destination simulator`나 `--destination device`로 목록을 좁힐 수 있습니다. 실기기에는 `arm64`를 사용하고 시뮬레이터는 Mac CPU에 따라 `arm64-sim` 또는 `x64-sim`을 선택합니다. [Tauri 준비](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행) · [Apple 개발자 모드](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
 
 ## Web 미리보기
@@ -57,7 +57,7 @@ npm run deploy "--" --target android --app Demo --mode release
 
 ```powershell
 npm run deploy "--" web
-npm run deploy "--" web --app Demo --mode release
+npm run deploy "--" web --app Testbed3 --mode release
 npm run deploy "--" web --app Testbed3 --mode debug --port 4173 --base /demo/ --no-launch
 npm run deploy "--" web --app Testbed3 --mode release --build-only
 ```

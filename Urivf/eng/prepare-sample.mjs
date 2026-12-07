@@ -242,7 +242,7 @@ if (
     });
     console.log(directory);
   } else if (!args.length || (args[0] === '--app' && args.length === 2)) {
-    await prepareSample(args[1] ?? path.join(root, 'sample/urivf-testbed-app-2'));
+    await prepareSample(args[1] ?? path.join(root, 'sample/urivf-testbed-app-3'));
   } else {
     throw new Error(
       'Use npm run prepare:sample -- --app <app> or npm run pack:sdk -- <archive-directory>',

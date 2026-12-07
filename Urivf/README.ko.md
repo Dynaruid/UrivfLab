@@ -62,7 +62,7 @@ export function main() {
 }
 ```
 
-앱의 `package.json`에서 `urivf.assets`에 `app-font`를 선언합니다. `main().definition`은 공용 DOM `ApplicationSurface`에 전달합니다. [Testbed 연결 예시](../sample/urivf-testbed-app-2/src/app-surface.tsx)
+앱의 `package.json`에서 `urivf.assets`에 `app-font`를 선언합니다. `main().definition`은 공용 DOM `ApplicationSurface`에 전달합니다. [Testbed 3 연결 예시](../sample/urivf-testbed-app-3/src/app-surface.tsx)
 
 각 View는 BuildOwner, PipelineOwner, scheduler, focus와 마운트된 State를 소유합니다. 지역 상태에는 `framework/widgets/framework`의 `StatefulWidget`·`State.setState`를, 자식 이동 중 식별 유지에는 key를 사용합니다. `createRoot(context, scheduler)`는 View 서비스와 호스트 프레임 스케줄러를 받습니다.
 
@@ -106,7 +106,7 @@ npm run build --workspace @urivf/core
 
 전체 패키지 빌드는 `npm run build:sdk`를 사용합니다. 로컬 archive로 소비할 때는 변경 후 runner에 다시 공급하고 설치하세요. [CLI 가이드](sdk/tooling/cli/README.ko.md#앱-생성과-공급)에 절차가 있습니다.
 
-Urivf는 Flutter API의 일부를 구현합니다. 사용할 수 있는 기능은 모듈 선언과 [Testbed](../sample/urivf-testbed-app-2/README.ko.md)를, 플랫폼 준비 수준은 [프로젝트 가이드](../README.ko.md#프로젝트-상태)를 참고하세요.
+Urivf는 Flutter API의 일부를 구현합니다. 사용할 수 있는 기능은 모듈 선언과 Testbed 3에서 확인할 수 있습니다. [Testbed 3](../sample/urivf-testbed-app-3/README.ko.md) · [배포 안내](../README.ko.md#샘플-배포-헬퍼)
 
 ## 라이선스
 

@@ -2,7 +2,7 @@
 
 Material 3 components and themes for Urivf applications. The package builds on the shared Widget/Element/RenderObject framework in `@urivf/core`.
 
-Start with the [project guide](../../README.md) or explore the [Testbed](../../sample/urivf-testbed-app-2/README.md). Component coverage is incomplete; available themes and declarations do not imply every Material component is implemented.
+Start with the [project guide](../../README.md) or explore the [Testbed 3](../../sample/urivf-testbed-app-3/README.md). Component coverage is incomplete; available themes and declarations do not imply every Material component is implemented.
 
 ## Maintaining widgets
 

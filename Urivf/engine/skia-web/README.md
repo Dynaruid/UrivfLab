@@ -22,7 +22,7 @@ The text adapter converts UTF-16 offsets for CanvasKit's line lookup, registers 
 
 The SDK build (`npm run build:sdk` at the repository root) compiles the TypeScript renderer. Sample builds run the SDK build automatically.
 
-Follow the [Web sample guide](../../../sample/urivf-testbed-app-2/README.md#web) to build and serve an app. Full graphics recovery, physical input/IME, screen readers, and performance require further qualification.
+Follow the [Web sample guide](../../../sample/urivf-testbed-app-3/README.md#run) to build and serve an app. Full graphics recovery, physical input/IME, screen readers, and performance require further qualification.
 
 ## License
 

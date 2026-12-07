@@ -10,7 +10,7 @@ const option = args.indexOf('--app');
 if (option !== -1 && (!args[option + 1] || args[option + 1].startsWith('--')))
   throw new Error('--app requires a sample path');
 const app = fs.realpathSync(
-  option < 0 ? path.join(root, 'sample/urivf-testbed-app-2') : args[option + 1],
+  option < 0 ? path.join(root, 'sample/urivf-testbed-app-3') : args[option + 1],
 );
 if (option !== -1) args.splice(option, 2);
 

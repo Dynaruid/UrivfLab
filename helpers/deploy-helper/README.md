@@ -2,7 +2,7 @@
 
 **English** | [한국어](README.ko.md)
 
-Run `npm run deploy` from the repository root to choose a platform and a sample. Web offers Demo, Testbed, Testbed3, Cupertino2, and ShallowWater. If a required workspace package is missing, the build runs `npm ci` at the repository root. It then builds the SDK and runs `npm install` in the app directory when the app needs an installation or update. [Repository setup](../../README.md#run-testbed-or-demo)
+Run `npm run deploy` from the repository root to choose a platform and a sample. Web offers Testbed3, Cupertino2, and ShallowWater. If a required workspace package is missing, the build runs `npm ci` at the repository root. It then builds the SDK and runs `npm install` in the app directory when the app needs an installation or update. [Repository setup](../../README.md#run-testbed-3)
 
 To build and launch the macOS desktop app on a Mac with Xcode, run the following command.
 
@@ -23,12 +23,12 @@ In PowerShell, quote the `"--"` separator to pass options to the deployment help
 ```powershell
 npm run deploy
 npm run deploy "--" --list
-npm run deploy "--" --target web --app Demo
-npm run deploy "--" --target windows --app Testbed --no-launch
+npm run deploy "--" --target web --app Testbed3
+npm run deploy "--" --target windows --app Testbed3 --no-launch
 npm run deploy "--" --target linux --app Testbed3
 npm run deploy "--" --target web --app ShallowWater --mode release
 npm run deploy "--" --target android --destination emulator --list
-npm run deploy "--" --target android --app Demo --mode release
+npm run deploy "--" --target android --app Testbed3 --mode release
 ```
 
 From another directory, run `node <path-to-UrivfLab>/helpers/deploy-helper/deploy.mjs` with the same options. Use `--target` and `--app` to skip their menus. A single available mobile destination is selected automatically. For several destinations, use the menu or pass the ID from `--list` to `--device`. Use `q` or Ctrl+C to cancel, and `--dry-run` to print the commands and output location. Mobile dry runs read the destination list before printing the plan.
@@ -48,7 +48,7 @@ After choosing an app, select **Debug** or **Release**. Pass `--mode debug` or `
 - **Windows.** Install Visual Studio C++ x64 build tools, a Windows SDK, the Rust MSVC target, and WebView2. [Tauri platform setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
 - **Linux and WSL.** On Windows, the platform menu shows `linux (WSL)` when a Linux distribution is installed. The helper builds the frontend on Windows, then packages and runs the app in the default WSL distribution. Use `--target linux --list` to see distributions and `--wsl-distro Ubuntu` to select one. Install Linux Node.js 24.3 or later, npm, Rust, a C/C++ toolchain, GTK 3 and WebKitGTK 4.1 development packages, and Debian packaging tools in the distribution. WSLg or another Linux display is needed to open the window. Close the GTK window before redeploying the same app from a Windows drive. On a Linux host, the same `--target linux` command builds and runs locally.
 - **macOS.** The helper defaults to `arm64` on Apple Silicon and `x64` on Intel. Use `--architecture` to override the default. Install the matching Rust target (`aarch64-apple-darwin` or `x86_64-apple-darwin`).
-- **Android.** Set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` for packaging. `--list` uses `ANDROID_HOME` or `ANDROID_SDK_ROOT`, with `adb` on `PATH` as a fallback. The helper reads the device ABI to choose `arm64` or `x64`. Use `--destination device` or `--destination emulator` to filter the list. Use `build -- --target android` to publish an APK and AAB for distribution. [Android setup](../../sample/urivf-demo-app/README.md#run-on-android)
+- **Android.** Set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` for packaging. `--list` uses `ANDROID_HOME` or `ANDROID_SDK_ROOT`, with `adb` on `PATH` as a fallback. The helper reads the device ABI to choose `arm64` or `x64`. Use `--destination device` or `--destination emulator` to filter the list. Use `build -- --target android` to publish an APK and AAB for distribution. [Android setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
 - **iOS.** Install Xcode and the matching Rust target. Set up an iOS runtime for the simulator. For a physical iPhone, run `rustup target add aarch64-apple-ios` and enable Developer Mode on the device. Use `--destination simulator` or `--destination device` to filter the list. The helper picks `arm64` for a device and `arm64-sim` or `x64-sim` for a simulator according to the Mac CPU. [Tauri platform setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri) · [Apple Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
 
 ## Web preview
@@ -57,7 +57,7 @@ Pass `web` to go directly to the Web action menu and choose **Run on localhost**
 
 ```powershell
 npm run deploy "--" web
-npm run deploy "--" web --app Demo --mode release
+npm run deploy "--" web --app Testbed3 --mode release
 npm run deploy "--" web --app Testbed3 --mode debug --port 4173 --base /demo/ --no-launch
 npm run deploy "--" web --app Testbed3 --mode release --build-only
 ```

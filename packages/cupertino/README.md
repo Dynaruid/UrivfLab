@@ -2,7 +2,7 @@
 
 Cupertino components, themes, and iOS-style route transitions for Urivf applications. The package shares the `@urivf/core` framework with Material and common widgets.
 
-Start with the [project guide](../../README.md) or explore the [Testbed](../../sample/urivf-testbed-app-2/README.md). This package implements a subset of the Cupertino library.
+Start with the [project guide](../../README.md) or explore the [Testbed 3](../../sample/urivf-testbed-app-3/README.md). This package implements a subset of the Cupertino library.
 
 ## Maintaining widgets
 
@@ -83,7 +83,7 @@ From the repository root, after `npm install`:
 npm run build:sdk
 ```
 
-Supply and reinstall the selected runner after changing local packages. The [Testbed](../../sample/urivf-testbed-app-2/README.md) consumes the public components and routes.
+Supply and reinstall the selected runner after changing local packages. The [Testbed 3](../../sample/urivf-testbed-app-3/README.md) consumes the public components and routes.
 
 ## License
 

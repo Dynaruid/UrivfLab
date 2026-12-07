@@ -8,7 +8,7 @@ Urivf brings Flutter's widget and rendering model to TypeScript. React DOM hosts
 
 Select app platforms with `--platforms web,android,windows` at creation. See the [CLI guide](Urivf/sdk/tooling/cli/README.md) for v4 migration and IDE builds.
 
-## Run Testbed or Demo
+## Run Testbed 3
 
 Use Node.js 24.3 or later in the 24.x range and npm 11. `npm install` installs the pinned CanvasKit runtime. To build the SDK, install the Rust Wasm target and wasm-bindgen-cli 0.2.128. [CanvasKit runtime](Urivf/engine/skia-web/README.md)
 
@@ -19,17 +19,17 @@ When passing arguments to an npm script, write `"--"` so PowerShell passes the s
 ```powershell
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.128 --locked
-npm run build "--" --app sample/urivf-demo-app --target web
-npm run build "--" --app sample/urivf-demo-app --target windows
+npm run build "--" --app sample/urivf-testbed-app-3 --target web
+npm run build "--" --app sample/urivf-testbed-app-3 --target windows
 ```
 
 The app root owns the development commands. Run the one for the target you want to open.
 
 ```powershell
-Set-Location sample/urivf-demo-app
+Set-Location sample/urivf-testbed-app-3
 npm run dev:web
 npm run dev "--" --target windows
-npm run run:web "--" --base /demo/
+npm run run:web "--" --base /testbed/
 npm run run "--" --target windows
 ```
 
@@ -37,15 +37,15 @@ Compatible `build()` edits in app-owned TypeScript widgets reload in the current
 
 ### Sample deployment helper
 
-Run `npm run deploy` to choose a platform (Web, Windows, Linux, macOS, Android, or iOS), a sample (Demo, Testbed, Testbed3, Cupertino2, or ShallowWater for Web), and a build mode (Debug or Release). To install an Android Release build from PowerShell, run `npm run deploy "--" --target android --app Demo --mode release`. On Windows with WSL, select `linux (WSL)` to open the GTK app. Use a Mac with Xcode to build a macOS app or install on an iPhone. [Deployment options and prerequisites](helpers/deploy-helper/README.md)
+Run `npm run deploy` to choose a platform (Web, Windows, Linux, macOS, Android, or iOS), a sample (Testbed3, Cupertino2, or ShallowWater for Web), and a build mode (Debug or Release). To install an Android Release build from PowerShell, run `npm run deploy "--" --target android --app Testbed3 --mode release`. On Windows with WSL, select `linux (WSL)` to open the GTK app. Use a Mac with Xcode to build a macOS app or install on an iPhone. [Deployment options and prerequisites](helpers/deploy-helper/README.md)
 
 Both modes consume the same Urivf ESM packages. When bundling the app, Debug keeps framework diagnostics and Release tree-shakes debug-only branches and unused exports. Apps can use `kDebugMode` to apply the same optimization to their own code. [Build modes](Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
 
-To open a Web Release build on another device over HTTPS, run `npm run deploy "--" web --app Demo --tunnel`. [Cloudflare Quick Tunnel](helpers/deploy-helper/README.md#cloudflare-quick-tunnel)
+To open a Web Release build on another device over HTTPS, run `npm run deploy "--" web --app Testbed3 --tunnel`. [Cloudflare Quick Tunnel](helpers/deploy-helper/README.md#cloudflare-quick-tunnel)
 
-### Run Demo on Android
+### Run Testbed 3 on Android
 
-Install the Android prerequisites. Use `--architecture x64` for an x86_64 emulator and `arm64` for an ARM64 phone. Pass the ADB serial to `run`. [Demo Android setup](sample/urivf-demo-app/README.md#run-on-android)
+Install the Android prerequisites. Use `--architecture x64` for an x86_64 emulator and `arm64` for an ARM64 phone. Pass the ADB serial to `run`. [CLI guide for Android builds](Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
 
 ## Create a package
 
@@ -68,7 +68,7 @@ For SDK workspaces with a `public-entries.json`, add each public TypeScript file
 | [Urivf/engine/skia-web](Urivf/engine/skia-web/README.md)                                                                                                                                                 | Pinned CanvasKit supply and rendering          |
 | [CLI](Urivf/sdk/tooling/cli/README.md)                                                                                                                                                                   | Starter, supply and platform commands          |
 | [Material](packages/material/README.md) and [Cupertino](packages/cupertino/README.md)                                                                                                                    | Design packages                                |
-| [Demo](sample/urivf-demo-app/README.md), [Testbed 2](sample/urivf-testbed-app-2/README.md), [Testbed 3](sample/urivf-testbed-app-3/README.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.md), [Shallow water](sample/urivf-shallow-water-app/README.md) | Sample applications                            |
+| [Testbed 3](sample/urivf-testbed-app-3/README.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.md), [Shallow water](sample/urivf-shallow-water-app/README.md) | Sample applications                            |
 | [Web and Tauri build migration](history/26/11/23/work-summary.md)                                                                                                                                        | Build changes and platform results             |
 | [Development history](history/README.md)                                                                                                                                                                 | Previous changes                               |
 

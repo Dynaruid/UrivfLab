@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Run against the CanvasKit and font assets installed with a Release Testbed.
+// Run against the CanvasKit runtime installed with a Release Testbed 3.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +18,7 @@ import { WidgetSpan } from '@urivf/core/framework/widgets/rich-text';
 import { SizedBox } from '@urivf/core/framework/widgets/basic';
 import { TextSelection } from '@urivf/core/services/text-editing';
 
-const root = path.resolve(process.argv[2] ?? 'sample/urivf-testbed-app-2/.urivf/web');
+const root = path.resolve(process.argv[2] ?? 'sample/urivf-testbed-app-3/.urivf/web');
 const glue = path.join(root, 'runtime', 'canvaskit.js');
 const factory = runInThisContext(
   '(function(require,__dirname,__filename){' +
@@ -36,7 +36,9 @@ const library = new WebSkiaLibrary(
   { id: 'paragraph-check', generation: 1 },
 );
 library.bind(resources);
-const fontData = fs.readFileSync(path.join(root, 'assets', 'NotoSansKR.ttf'));
+const fontData = fs.readFileSync(
+  new URL('../sdk/tooling/cli/templates/urivf-app/assets/NotoSansKR.ttf', import.meta.url),
+);
 const font = library.registerFont('Noto Sans KR', fontData);
 library.registerFont(
   'Noto Sans Hebrew',

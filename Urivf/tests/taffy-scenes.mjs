@@ -14,8 +14,10 @@ import {
 import { chromium } from 'playwright';
 
 const root = fs.realpathSync(process.argv[2]);
-const wrap = process.argv[3] === 'wrap';
-const grid = process.argv[3] === 'grid';
+const sceneName = process.argv.slice(3).find((arg) => !arg.startsWith('--')) ?? 'grid';
+if (!['grid', 'wrap', 'gallery'].includes(sceneName)) throw Error('Unknown scene: ' + sceneName);
+const wrap = sceneName === 'wrap';
+const grid = sceneName === 'grid';
 const mime = {
   '.wasm': 'application/wasm',
   '.js': 'text/javascript',

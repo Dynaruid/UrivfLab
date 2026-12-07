@@ -1,8 +1,0 @@
-[package]
-name = "urivf-testbed-app-2-backend"
-version = "0.1.0"
-edition = "2021"
-publish = false
-
-[dependencies]
-urivf-platform-core = { path = "../.urivf/sdk/rust/crates/urivf-platform-core", version = "=0.1.0" }

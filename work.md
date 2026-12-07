@@ -129,7 +129,9 @@ Galaxy S25의 같은 좌표와 제스처로 측정한 WebView 합성 결과다. 
 
 ## 5. 실행 순서
 
-- [x] **T1 · 웹과 네이티브에서 같은 Wrap 배치.** §2의 Rust 계산·생성기와 두 제품 진입점을 한 변경 묶음에 넣는다. `RenderWrap.measure`의 줄 나누기·크기·좌표 수식을 Rust로 교체하고 실제 배치, dry layout, dry baseline이 공유하게 한다. 새 결과를 읽는 부모·질의 호출부부터 `flushLayout`, `FrameworkRoot.build`, 장면 캡처까지 완료 순서를 연결한다. Testbed에서 폭을 바꾸어 웹 WASM과 Windows 호스트의 Tauri 명령 양쪽의 호출과 결과를 §6 기준으로 확인한다. [Wrap 구현](Urivf/src/framework/rendering/wrap.ts) · [Mixed Scroll](sample/urivf-testbed-app-2/src/mixed-scroll.ts) · [Testbed 3 컴포넌트](sample/urivf-testbed-app-3/src/components.ts)
+Testbed 2를 사용한 아래 절차와 결과는 당시 검증 기록이다. 샘플 소스와 전용 측정 도구는 삭제 직전 커밋 `670f036`에서 확인할 수 있다.
+
+- [x] **T1 · 웹과 네이티브에서 같은 Wrap 배치.** §2의 Rust 계산·생성기와 두 제품 진입점을 한 변경 묶음에 넣는다. `RenderWrap.measure`의 줄 나누기·크기·좌표 수식을 Rust로 교체하고 실제 배치, dry layout, dry baseline이 공유하게 한다. 새 결과를 읽는 부모·질의 호출부부터 `flushLayout`, `FrameworkRoot.build`, 장면 캡처까지 완료 순서를 연결한다. Testbed에서 폭을 바꾸어 웹 WASM과 Windows 호스트의 Tauri 명령 양쪽의 호출과 결과를 §6 기준으로 확인한다. [Wrap 구현](Urivf/src/framework/rendering/wrap.ts) · [Testbed 3 컴포넌트](sample/urivf-testbed-app-3/src/components.ts)
 - [x] **T2 · 공통 트리와 질의.** T1의 뷰 세션에 지속되는 노드 트리를 두고 같은 Rust 계약에 노드 변경분, flush, dry/intrinsic/baseline 질의를 추가한다. `PipelineOwner`가 생성된 엔드포인트를 사용하고 `Wrap → Padding → 고정 크기 Box`를 Rust에서 연속 배치한다. 자식 변경 한 건, 깨끗한 다음 프레임, 다중 뷰·detach/reparent·단독 Core 사용에서 방문 노드, WASM 호출 수, 호스트 호출 수를 확인한다. resize 중 늦은 응답과 뷰 종료 후 응답도 확인한다. 준비 중인 서브트리는 현재처럼 실제 부모에서 최초 배치를 수행한다.
 - [x] **T3 · 사용자 delegate와 Box 계열.** 사용자 delegate가 `await layoutChild(...)`로 얻은 크기에서 다음 자식 제약을 정하는 혼합 트리를 연결한다. 중첩 질의·예외에서도 두 타깃의 호출 순서와 횟수를 맞춘다. 그 경계를 통해 Box·Flex·Stack·Wrap의 전체 질의와 Table·Flow를 구현한다. Flex의 loose/tight, baseline, 제한 없는 축과 사용자 훅을 Taffy에 연결하는 변경에서 `FlexLayoutService`, `PipelineOwner.flexLayout`, 이전 패킷을 생성하는 분기를 함께 삭제한다. `@urivf/core/hosting/flex-layout`을 공개 목록과 패키지 exports에서 제거하고 저장소 내 참조를 정리한다. [Core 공개 목록](Urivf/public-entries.json)
 - [x] **T4 · 문단·편집·외부 측정.** CanvasKit에 위임하는 측정을 Taffy 호출 경계에 연결한다. inline 자식의 측정과 배치, font 변경, 한글·RTL·줄바꿈, 편집 중 폭 변경을 검증한다. 같은 문단의 layout·paint·selection이 같은 자원을 참조하는지 확인한다. 이미지 비동기 로딩 및 플랫폼 뷰 resize의 무효화도 이 단계에서 연결한다.
@@ -152,9 +154,9 @@ Galaxy S25의 같은 좌표와 제스처로 측정한 WebView 합성 결과다. 
 
 1. **기능 범위.** Core·Material·Cupertino 각 계열에서 제품 진입점 → Rust 구현 또는 명시적 사용자/외부 측정 콜백 → geometry 소비자의 연결을 확인한다. 내장 수식을 단순히 TS 콜백으로 감싼 계열은 이관 중으로 기록한다. 일반 앱과 단독 Core 모두 새 계산의 완료를 기다릴 수 있고 게시된 geometry는 동기로 읽을 수 있어야 한다. 타깃 선택은 빌드 설정이 결정한다.
 2. **동등성.** 같은 입력에서 자식 순서, 크기, 좌표, baseline, overflow, scroll correction, hit 대상·편집·접근성 좌표를 현재 TS 동작과 대조한다. 이산 결과는 정확히 일치시키고 부동소수 오차는 기존 알고리즘의 경계 판정과 픽셀 결과에 맞춰 다룬다. 예외·재진입·재부착 사례에서는 호출 횟수, 순서, 다음 프레임 복구도 확인한다.
-3. **비교 장면.** Testbed 3에서 Wrap 줄바꿈과 Grid resize, Testbed 2에서 Mixed Scroll 및 Gallery 첫 진입·복귀를 비교한다. 교체 전 리비전의 TS Release와 교체 후 Taffy Release에 같은 데이터·폰트·뷰 크기·DPR·입력 경로·렌더 모드를 적용한다. T1의 독립 측정에서는 같은 유한 제약과 실제 자식 크기를 JSON과 바이너리로 각각 왕복해 요청·응답 바이트와 인코딩·디코딩 시간을 비교한다. 동일 버퍼를 쓰는 TS 계산도 측정해 형식 변경의 효과와 Rust 계산의 효과를 구분한다. 제품 프레임에서의 이득은 아래 기준으로 판단한다. [Testbed 3 Grid](sample/urivf-testbed-app-3/src/app.ts) · [Gallery 섹션](sample/urivf-testbed-app-2/src/gallery-section.ts)
+3. **비교 장면.** Testbed 3에서 Wrap 줄바꿈과 Grid resize, Testbed 2에서 Mixed Scroll 및 Gallery 첫 진입·복귀를 비교한다. 교체 전 리비전의 TS Release와 교체 후 Taffy Release에 같은 데이터·폰트·뷰 크기·DPR·입력 경로·렌더 모드를 적용한다. T1의 독립 측정에서는 같은 유한 제약과 실제 자식 크기를 JSON과 바이너리로 각각 왕복해 요청·응답 바이트와 인코딩·디코딩 시간을 비교한다. 동일 버퍼를 쓰는 TS 계산도 측정해 형식 변경의 효과와 Rust 계산의 효과를 구분한다. 제품 프레임에서의 이득은 아래 기준으로 판단한다. [Testbed 3 Grid](sample/urivf-testbed-app-3/src/app.ts)
 4. **성능 판정.** 각 타깃의 교체 전 TS Release와 비교한다. 웹에서는 WASM 호출 수·메모리 복사·계산 시간, 네이티브에서는 Tauri 명령 왕복 수·요청/응답 바이트·대기 시간·호스트 계산·결과 적용 시간을 기록한다. 각 장면의 layout p50/p95, 프레임 간격 p95, 주사율 예산 초과 비율로 화면에 미치는 영향을 본다. 첫 배치까지의 시간, WASM 크기 또는 호스트 바이너리 증가량과 메모리도 기록한다. Web과 Android x86_64 에뮬레이터 Release에서 기준 변동폭을 넘는 개선이 반복되는지, 작은 화면과 이미 방문한 구간에 회귀가 있는지 확인한다. 프레임 간격이 주사율에 묶이면 CPU 여유와 화면상 개선을 각각 기록한다. 기능 이관과 성능 개선은 별도로 판정한다. [기존 프레임 계측](Urivf/src/framework/widgets/root.ts)
-5. **제품 확인과 작업량.** T1은 저장소 루트에서 `npm run build "--" --app sample/urivf-testbed-app-2 --target web --mode release`로 빌드한 웹 앱을 브라우저에서 연다. 같은 명령의 `--target windows`로 빌드한 앱은 WebView2에서 실행한다. 최종 확인에서는 Android x86_64 에뮬레이터에서 패키지 ABI와 호스트 호출을 확인한다. macOS·Linux·iOS도 타깃별로 빌드 여부와 실제 호스트 명령 실행 여부를 따로 기록한다. 각 단계의 테스트 타임아웃은 20분, 반복은 보통 30회 이내로 하고 임시 프로필·비교 산출물은 실행 종료 시 정리한다. [CLI 빌드 모드](Urivf/sdk/tooling/cli/README.ko.md) · [저장소 작업 지침](.github/copilot-instructions.md)
+5. **제품 확인과 작업량.** T1에서는 저장소 루트의 빌드 명령에 Testbed 2의 경로와 `--target web --mode release`를 전달해 브라우저에서 열었다. `--target windows`로 빌드한 앱은 WebView2에서 실행했다. 최종 확인에서는 Android x86_64 에뮬레이터에서 패키지 ABI와 호스트 호출을 확인한다. macOS·Linux·iOS도 타깃별로 빌드 여부와 실제 호스트 명령 실행 여부를 따로 기록한다. 각 단계의 테스트 타임아웃은 20분, 반복은 보통 30회 이내로 하고 임시 프로필·비교 산출물은 실행 종료 시 정리한다. [CLI 빌드 모드](Urivf/sdk/tooling/cli/README.ko.md) · [저장소 작업 지침](.github/copilot-instructions.md)
 
 ### 배포본 검증
 
@@ -208,7 +210,7 @@ Web에서 처음 열기·이동까지 포함한 WASM export 호출은 Testbed 2�
 | Grid | 16,000 / 23,452 | 1,392 | 15.17 | 3.88 / 66.9 |
 | 버튼 Wrap | 13,736 / 17,072 | 3,016 | 7.86 | 2.00 / 42.1 |
 
-재현에는 [Web 장면 스크립트](Urivf/tests/taffy-scenes.mjs)에 Release 디렉터리를 전달하거나 [Android 장면 스크립트](Urivf/tests/taffy-android-scene.mjs)에 에뮬레이터 시리얼을 전달한다. Testbed 2는 기본 장면, Testbed 3은 `grid` 또는 `wrap`을 선택한다. `--trace-copies`는 Web의 추가 복사를, `--host-trace`는 Android의 Rust 계산과 WebView의 결과 적용을 측정한다.
+재현에는 [Web 장면 스크립트](Urivf/tests/taffy-scenes.mjs)에 Release 디렉터리를 전달하거나 [Android 장면 스크립트](Urivf/tests/taffy-android-scene.mjs)에 에뮬레이터 시리얼을 전달한다. 현재 기본 장면은 Testbed 3의 `grid`이며 `wrap`도 선택할 수 있다. 보관된 Testbed 2 빌드의 Gallery와 Mixed Scroll을 다시 측정하려면 `gallery`를 선택한다. `--trace-copies`는 Web의 추가 복사를, `--host-trace`는 Android의 Rust 계산과 WebView의 결과 적용을 측정한다.
 
 ### Android 반복 레이아웃 후속 수정
 
@@ -259,7 +261,7 @@ Pixel 5 API 33 에뮬레이터의 Mixed Scroll은 수정 전 두 실행에서 IP
 
 패딩이 있는 일반 Sliver 목록에서는 뷰포트와 패딩 자식의 제약을 함께 구한다. 실제 행 크기가 나온 뒤에는 목록 영역, 패딩을 적용한 영역, 자식 페인트 좌표, 뷰포트의 다음 위치를 한 번에 구한다. 사용자 정의 오프셋 계산과 스크롤 보정 요청은 기존 경로를 거친다.
 
-실기기 확인에는 [화면 변화 간격 측정 스크립트](Urivf/tests/android-scroll-cadence.py)를 쓴다. Galaxy S25 세로 화면에서 목록 영역의 픽셀이 바뀐 녹화 프레임 간격을 측정하며, 평균 FPS와 함께 p95·최장 간격 및 16.67ms를 초과한 횟수를 기록한다. 기본 동작은 1초 스와이프와 직후 관성 이동을 포함한다.
+실기기 확인에는 삭제 직전 커밋 `670f036`의 화면 변화 간격 측정 스크립트(`Urivf/tests/android-scroll-cadence.py`)를 사용했다. Galaxy S25 세로 화면에서 목록 영역의 픽셀이 바뀐 녹화 프레임 간격을 측정하며, 평균 FPS와 함께 p95·최장 간격 및 16.67ms를 초과한 횟수를 기록한다. 기본 동작은 1초 스와이프와 직후 관성 이동을 포함한다.
 
 Material·Cupertino Gallery는 `bounded` 정책의 두 행 보관 한도를 유지하면서 `preparation: 'idle-build'`를 사용한다. 다음 유한 섹션의 위젯 생성을 유휴 시간에 나눠 실행한다. 실제 부모가 해당 행을 요청하면 준비 중인 행을 이어받고, 그 시점에 실제 제약으로 배치한다. 스크롤 방향·위젯·제약이 달라져 준비 대상을 사용할 수 없으면 기존 취소 경로에서 정리한다. 입력 이벤트를 의도적으로 늦추는 타이머는 추가하지 않았다.
 

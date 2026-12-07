@@ -8,7 +8,7 @@ Urivf는 Flutter의 위젯과 렌더링 모델을 TypeScript로 구현한 SDK입
 
 앱 생성 시 `--platforms web,android,windows`로 플랫폼을 고릅니다. 기존 앱의 이관과 IDE 빌드 방법은 [CLI 사용법](Urivf/sdk/tooling/cli/README.ko.md)을 참고하세요.
 
-## Testbed와 Demo 실행
+## Testbed 3 실행
 
 Node.js 24.3 이상 24.x와 npm 11을 사용합니다. `npm install`가 고정된 CanvasKit 런타임을 설치합니다. SDK를 빌드하려면 Rust Wasm 타깃과 wasm-bindgen-cli 0.2.128을 설치합니다. [CanvasKit 런타임](Urivf/engine/skia-web/README.ko.md)
 
@@ -19,17 +19,17 @@ npm 스크립트에 인자를 넘길 때는 PowerShell이 구분자를 npm에 �
 ```powershell
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.128 --locked
-npm run build "--" --app sample/urivf-demo-app --target web
-npm run build "--" --app sample/urivf-demo-app --target windows
+npm run build "--" --app sample/urivf-testbed-app-3 --target web
+npm run build "--" --app sample/urivf-testbed-app-3 --target windows
 ```
 
 앱 디렉터리에서 필요한 개발 또는 실행 명령을 사용합니다.
 
 ```powershell
-Set-Location sample/urivf-demo-app
+Set-Location sample/urivf-testbed-app-3
 npm run dev:web
 npm run dev "--" --target windows
-npm run run:web "--" --base /demo/
+npm run run:web "--" --base /testbed/
 npm run run "--" --target windows
 ```
 
@@ -37,15 +37,15 @@ npm run run "--" --target windows
 
 ### 샘플 배포 헬퍼
 
-`npm run deploy`에서 플랫폼(Web, Windows, Linux, macOS, Android, iOS), 샘플 앱(Demo, Testbed, Testbed3, Cupertino2, Web 전용 ShallowWater), 빌드 모드(Debug 또는 Release)를 선택합니다. PowerShell에서 Android Release를 바로 설치하려면 `npm run deploy "--" --target android --app Demo --mode release`를 실행합니다. WSL이 설치된 Windows에서는 `linux (WSL)`을 선택하면 GTK 앱이 열립니다. macOS 앱 빌드와 아이폰 설치는 Xcode가 설치된 Mac에서 실행합니다. [배포 옵션과 준비 절차](helpers/deploy-helper/README.ko.md)
+`npm run deploy`에서 플랫폼(Web, Windows, Linux, macOS, Android, iOS), 샘플 앱(Testbed3, Cupertino2, Web 전용 ShallowWater), 빌드 모드(Debug 또는 Release)를 선택합니다. PowerShell에서 Android Release를 바로 설치하려면 `npm run deploy "--" --target android --app Testbed3 --mode release`를 실행합니다. WSL이 설치된 Windows에서는 `linux (WSL)`을 선택하면 GTK 앱이 열립니다. macOS 앱 빌드와 아이폰 설치는 Xcode가 설치된 Mac에서 실행합니다. [배포 옵션과 준비 절차](helpers/deploy-helper/README.ko.md)
 
 두 모드는 같은 Urivf ESM 패키지를 사용합니다. 앱을 번들링할 때 Debug는 프레임워크 진단을 유지하고, Release는 디버그 전용 분기와 사용하지 않는 export를 트리 셰이킹합니다. 앱 코드에서도 `kDebugMode`로 같은 최적화를 적용할 수 있습니다. [빌드 모드 사용법](Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
 
-다른 기기에서 웹 Release 빌드를 HTTPS로 열려면 `npm run deploy "--" web --app Demo --tunnel`을 실행합니다. [Cloudflare Quick Tunnel](helpers/deploy-helper/README.ko.md#cloudflare-quick-tunnel)
+다른 기기에서 웹 Release 빌드를 HTTPS로 열려면 `npm run deploy "--" web --app Testbed3 --tunnel`을 실행합니다. [Cloudflare Quick Tunnel](helpers/deploy-helper/README.ko.md#cloudflare-quick-tunnel)
 
-### Android에서 Demo 실행
+### Android에서 Testbed 3 실행
 
-Android 도구를 준비한 뒤 x86_64 에뮬레이터에는 `--architecture x64`, ARM64 휴대폰에는 `arm64`를 사용합니다. `run`에 ADB 시리얼을 전달합니다. [Demo Android 준비 및 연결](sample/urivf-demo-app/README.ko.md#android에서-실행)
+Android 도구를 준비한 뒤 x86_64 에뮬레이터에는 `--architecture x64`, ARM64 휴대폰에는 `arm64`를 사용합니다. `run`에 ADB 시리얼을 전달합니다. [CLI의 Android 빌드 및 연결 안내](Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
 
 ## 패키지 만들기
 
@@ -67,7 +67,7 @@ npx.cmd --no-install urivf create-package packages/greetings --name @demo/greeti
 | [렌더링 엔진](Urivf/engine/) · [빌드 도구](Urivf/eng/) | Web·Tauri WebView 공용 CanvasKit 렌더러와 SDK·샘플 빌드 스크립트 |
 | [Skia](Urivf/engine/skia-web/README.ko.md) | CanvasKit 공급과 렌더링 |
 | [CLI](Urivf/sdk/tooling/cli/README.ko.md) | 앱 생성, SDK 공급과 타깃별 명령 |
-| [Demo](sample/urivf-demo-app/README.ko.md), [Testbed 2](sample/urivf-testbed-app-2/README.ko.md), [Testbed 3](sample/urivf-testbed-app-3/README.ko.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.ko.md), [Shallow water](sample/urivf-shallow-water-app/README.ko.md) | 샘플 앱 |
+| [Testbed 3](sample/urivf-testbed-app-3/README.ko.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.ko.md), [Shallow water](sample/urivf-shallow-water-app/README.ko.md) | 샘플 앱 |
 | [Web·Tauri 빌드 개편](history/26/11/23/work-summary.md) | 빌드 개편과 플랫폼 결과 |
 | [작업 이력](history/README.md) | 이전 작업 |
 

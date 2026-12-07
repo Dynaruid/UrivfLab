@@ -23,8 +23,6 @@ import { configuredIosDevelopmentTeam, iosSigningTeams } from './ios-signing.mjs
 const root = path.resolve(import.meta.dirname, '../..');
 const platforms = ['web', 'windows', 'android', 'ios', 'macos', 'linux'];
 const apps = {
-  Demo: 'sample/urivf-demo-app',
-  Testbed: 'sample/urivf-testbed-app-2',
   Testbed3: 'sample/urivf-testbed-app-3',
   Cupertino2: 'sample/urivf-cupertino-app-2',
   ShallowWater: 'sample/urivf-shallow-water-app',

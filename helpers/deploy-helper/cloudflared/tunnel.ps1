@@ -5,7 +5,7 @@ param(
     [ValidateSet('start', 'run', 'stop', 'url', 'status', 'logs', 'validate')]
     [string] $Command = 'start',
 
-    [string] $App = 'sample/urivf-testbed-app-2',
+    [string] $App = 'sample/urivf-testbed-app-3',
 
     [switch] $SkipPublish,
 

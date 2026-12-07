@@ -221,30 +221,22 @@ export function frameworkInventory({
     }, {}),
     declarations,
     unmapped,
-    applications: ['urivf-demo-app', 'urivf-testbed-app-2'].map((name) => {
-      const directory = 'sample/' + name,
-        manifest = read(directory + '/package.json');
-      return {
-        application: manifest.name,
-        entry: path.posix.join(directory, manifest.urivf.appEntry),
-        targets: Object.entries(manifest.urivf.targets).map(([target, settings]) => {
-          const runner = directory + '/' + target + '/runner',
-            installed = read(runner + '/package.json');
-          return {
-            target,
-            runner,
-            component: path.posix.join(directory, settings.component),
-            profile: settings.profile,
-            cohort: settings.cohort ?? null,
-            supply: Object.entries(installed.dependencies ?? {})
-              .filter(([name]) => name.startsWith('@urivf/'))
-              .map(([name, archive]) => ({ name, archive })),
-          };
-        }),
-        behavior:
-          'Declared entries and current supply only; platform execution is recorded in history/26/11/14/work12-summary.md',
-      };
-    }),
+    applications: ['urivf-testbed-app-3', 'urivf-cupertino-app-2', 'urivf-shallow-water-app'].map(
+      (name) => {
+        const directory = 'sample/' + name,
+          manifest = read(directory + '/package.json');
+        return {
+          application: manifest.name,
+          entry: path.posix.join(directory, manifest.urivf.appEntry),
+          targets: Object.keys(manifest.urivf.targets),
+          platforms: manifest.urivf.platforms,
+          supply: Object.entries({ ...manifest.dependencies, ...manifest.devDependencies })
+            .filter(([name]) => name.startsWith('@urivf/'))
+            .map(([name, archive]) => ({ name, archive })),
+          behavior: 'Declared entries and SDK supply from the app manifest',
+        };
+      },
+    ),
     modules,
   };
 }

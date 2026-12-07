@@ -4,10 +4,10 @@ Urivf 샘플을 웹 Release로 빌드하고 Docker의 Nginx와 Cloudflare Quick 
 
 ## 시작과 종료
 
-PowerShell 7, Linux 컨테이너 모드의 Docker, Urivf 웹 빌드 도구가 필요합니다. 저장소 루트에서 배포 헬퍼의 Web 메뉴에서 **Cloudflare Quick Tunnel**을 고르거나 `--tunnel`로 바로 실행합니다. [Urivf 웹 빌드 준비](../../../README.ko.md#testbed와-demo-실행)
+PowerShell 7, Linux 컨테이너 모드의 Docker, Urivf 웹 빌드 도구가 필요합니다. 저장소 루트에서 배포 헬퍼의 Web 메뉴에서 **Cloudflare Quick Tunnel**을 고르거나 `--tunnel`로 바로 실행합니다. [Urivf 웹 빌드 준비](../../../README.ko.md#testbed-3-실행)
 
 ```powershell
-npm run deploy "--" web --app Testbed --tunnel
+npm run deploy "--" web --app Testbed3 --tunnel
 ```
 
 배포 헬퍼는 HTTPS 주소를 출력한 뒤 터널이 실행되는 동안 대기합니다. 같은 터미널에서 Ctrl+C를 누르면 터널 컨테이너, 네트워크, 주소 파일을 정리하고 종료합니다.
@@ -16,7 +16,7 @@ npm run deploy "--" web --app Testbed --tunnel
 
 ## 독립 실행
 
-`start`를 직접 실행하면 주소를 출력한 뒤 터널을 Docker에서 계속 실행합니다. 기본 앱은 `sample/urivf-testbed-app-2`입니다. 다른 샘플을 사용하거나 기존 빌드를 재사용할 수 있습니다. `-App`과 `-PublishRoot`의 상대 경로는 저장소 루트를 기준으로 해석합니다.
+`start`를 직접 실행하면 주소를 출력한 뒤 터널을 Docker에서 계속 실행합니다. 기본 앱은 `sample/urivf-testbed-app-3`입니다. 다른 샘플을 사용하거나 기존 빌드를 재사용할 수 있습니다. `-App`과 `-PublishRoot`의 상대 경로는 저장소 루트를 기준으로 해석합니다.
 
 ```powershell
 pwsh -NoProfile -File ./helpers/deploy-helper/cloudflared/tunnel.ps1 start -App sample/urivf-testbed-app-3
