@@ -2,13 +2,20 @@
 
 **English** | [한국어](README.ko.md)
 
-A full-screen Urivf Web beach. Sunlight catches the faces of long swells as they roll toward the foamy shoreline. Sand and shells show through the clear water.
+A full-screen beach built with Urivf. Sunlight catches the faces of long swells as they roll toward the foamy shoreline. Sand and shells show through the clear water.
 
-Run from the repository root to open the beach in a browser.
+Run the command for your platform from the repository root. The browser and native apps use WebGL2.
 
 ```powershell
 npm run deploy "--" --target web --app ShallowWater --mode release
+npm run deploy "--" --target windows --app ShallowWater --mode release
+npm run deploy "--" --target linux --app ShallowWater --mode release
+npm run deploy "--" --target android --app ShallowWater --mode release
+npm run deploy "--" --target macos --app ShallowWater --mode release
+npm run deploy "--" --target ios --app ShallowWater --mode release --destination simulator
 ```
+
+Use a Linux host or WSLg on Windows for Linux. Building for macOS or iOS requires Xcode on a Mac. If several mobile destinations are available, use `--list` to find their IDs and `--device` to choose one. [Platform prerequisites](../../helpers/deploy-helper/README.md)
 
 - Touch or click the water to make a small depression. Drag to push water ahead of your fingertip and let it flow back into the space behind it. A faster sweep moves more water. After release the disturbance spreads and settles. Grooves drawn on dry sand last until the tide washes over them.
 - Drag and release the life ring or lantern to toss it. Floats carry momentum in water, slow down on sand, bump into each other, and bounce off the edges.
@@ -17,7 +24,7 @@ npm run deploy "--" --target web --app ShallowWater --mode release
 - Tap the **oyster** on the seabed to reveal its pearl. Tap it again to close it. The **bubble valve** on the right releases a plume while open and submerged.
 - Drag **Water level** to move the shoreline, even while paused. At 0% the seabed is exposed, and at 100% the whole beach is underwater. The arrow keys also adjust the slider.
 - **Wave spacing** starts at the midpoint of 260 px. The endpoints are 141 and 480 px. Drag right to spread the crests farther apart.
-- Use **GL quality** in the upper left to change rendering quality while playing or paused. **Low** simplifies foam and ripple reflections and draws the four most recent float wakes. **Medium** draws detailed foam, reflections and all active wakes. Both estimate sand lighting from wave curvature in the water pass. **High** calculates refracted sunlight in a separate sand pass. Android and iOS start on Low, other platforms start on High, and the browser remembers your choice.
+- Use **GL quality** in the upper left to change rendering quality while playing or paused. **Low** simplifies foam and ripple reflections and draws the four most recent float wakes. **Medium** draws detailed foam, reflections and all active wakes. Both estimate sand lighting from wave curvature in the water pass. **High** calculates refracted sunlight in a separate sand pass. Android and iOS start on Low and other platforms start on High. The browser or app remembers your choice.
 - **Shader resolution** independently sets the output dimensions of the water, sand light and touch ripple effects to 25%, 50%, 75% or 100%. At 50%, each effect shades about a quarter of the pixels. Objects and text seen through the water look softer, while the two settings sliders and the floats are drawn at full resolution. Android and iOS default to 50%, other platforms to 100%.
 - **Sand light** controls the sunlight refracted onto submerged sand. It starts at 55%. Pause the waves and compare 0% with 100% to see where the same surface concentrates or spreads the light.
 - The beach opens at 65% water level. The life ring and lantern float on the surface and cast shadows onto the sand. The title, water-level slider and seabed controls are visible through the waves.

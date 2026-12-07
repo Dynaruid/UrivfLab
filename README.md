@@ -37,7 +37,7 @@ Compatible `build()` edits in app-owned TypeScript widgets reload in the current
 
 ### Sample deployment helper
 
-Run `npm run deploy` to choose a platform (Web, Windows, Linux, macOS, Android, or iOS), a sample (Testbed3, Cupertino2, or ShallowWater for Web), and a build mode (Debug or Release). To install an Android Release build from PowerShell, run `npm run deploy "--" --target android --app Testbed3 --mode release`. On Windows with WSL, select `linux (WSL)` to open the GTK app. Use a Mac with Xcode to build a macOS app or install on an iPhone. [Deployment options and prerequisites](helpers/deploy-helper/README.md)
+Run `npm run deploy` to choose a platform (Web, Windows, Linux, macOS, Android, or iOS), a sample (Testbed3, Cupertino2, or ShallowWater), and a build mode (Debug or Release). To install an Android Release build from PowerShell, run `npm run deploy "--" --target android --app Testbed3 --mode release`. On Windows with WSL, select `linux (WSL)` to open the GTK app. Use a Mac with Xcode to build a macOS app or install on an iPhone. [Deployment options and prerequisites](helpers/deploy-helper/README.md)
 
 Both modes consume the same Urivf ESM packages. When bundling the app, Debug keeps framework diagnostics and Release tree-shakes debug-only branches and unused exports. Apps can use `kDebugMode` to apply the same optimization to their own code. [Build modes](Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
 

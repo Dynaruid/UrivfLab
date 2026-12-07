@@ -8,6 +8,11 @@
     "dev:web": "urivf dev --app . --target web",
     "build:web": "urivf build --app . --target web",
     "run:web": "urivf run --app . --target web",
+    "prepare:app": "urivf prepare --app .",
+    "dev": "urivf dev --app .",
+    "build": "urivf build --app .",
+    "pack": "urivf pack --app .",
+    "run": "urivf run --app .",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
@@ -18,6 +23,8 @@
     "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0.tgz",
     "@urivf/platform-core": "file:.urivf/supply/urivf-platform-core-0.1.0.tgz",
     "@urivf/platform-web": "file:.urivf/supply/urivf-platform-web-0.1.0.tgz",
+    "@urivf/platform-tauri": "file:.urivf/supply/urivf-platform-tauri-0.1.0.tgz",
+    "@tauri-apps/api": "2.12.5",
     "react": "19.2.0",
     "react-dom": "19.2.0"
   },
@@ -25,6 +32,7 @@
     "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0.tgz",
     "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0.tgz",
     "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0.tgz",
+    "@tauri-apps/cli": "2.12.6",
     "vite": "8.3.8",
     "typescript": "7.0.2",
     "@types/node": "24.10.1",
@@ -38,7 +46,12 @@
     "appEntry": "./src/index.tsx",
     "appEntryExport": "App",
     "platforms": [
-      "web"
+      "web",
+      "android",
+      "ios",
+      "windows",
+      "macos",
+      "linux"
     ],
     "packages": [
       "@urivf/material"
@@ -80,6 +93,20 @@
           "shortName": "Shallow water",
           "themeColor": "#fffbfe"
         }
+      },
+      "native": {
+        "identifier": "dev.urivf.shallowwater",
+        "html": "./web/index.html",
+        "windows": [
+          {
+            "label": "main",
+            "title": "Shallow water",
+            "useHttpsScheme": true,
+            "width": 1200,
+            "height": 800,
+            "safeArea": true
+          }
+        ]
       }
     }
   }

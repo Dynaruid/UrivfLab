@@ -2,7 +2,7 @@
 
 **English** | [한국어](README.ko.md)
 
-Run `npm run deploy` from the repository root to choose a platform and a sample. Web offers Testbed3, Cupertino2, and ShallowWater. If a required workspace package is missing, the build runs `npm ci` at the repository root. It then builds the SDK and runs `npm install` in the app directory when the app needs an installation or update. [Repository setup](../../README.md#run-testbed-3)
+Run `npm run deploy` from the repository root to choose a platform and a sample (Testbed3, Cupertino2, or ShallowWater). If a required workspace package is missing, the build runs `npm ci` at the repository root. It then builds the SDK and runs `npm install` in the app directory when the app needs an installation or update. [Repository setup](../../README.md#run-testbed-3)
 
 To build and launch the macOS desktop app on a Mac with Xcode, run the following command.
 

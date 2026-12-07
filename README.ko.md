@@ -37,7 +37,7 @@ npm run run "--" --target windows
 
 ### 샘플 배포 헬퍼
 
-`npm run deploy`에서 플랫폼(Web, Windows, Linux, macOS, Android, iOS), 샘플 앱(Testbed3, Cupertino2, Web 전용 ShallowWater), 빌드 모드(Debug 또는 Release)를 선택합니다. PowerShell에서 Android Release를 바로 설치하려면 `npm run deploy "--" --target android --app Testbed3 --mode release`를 실행합니다. WSL이 설치된 Windows에서는 `linux (WSL)`을 선택하면 GTK 앱이 열립니다. macOS 앱 빌드와 아이폰 설치는 Xcode가 설치된 Mac에서 실행합니다. [배포 옵션과 준비 절차](helpers/deploy-helper/README.ko.md)
+`npm run deploy`에서 플랫폼(Web, Windows, Linux, macOS, Android, iOS), 샘플 앱(Testbed3, Cupertino2, ShallowWater), 빌드 모드(Debug 또는 Release)를 선택합니다. PowerShell에서 Android Release를 바로 설치하려면 `npm run deploy "--" --target android --app Testbed3 --mode release`를 실행합니다. WSL이 설치된 Windows에서는 `linux (WSL)`을 선택하면 GTK 앱이 열립니다. macOS 앱 빌드와 아이폰 설치는 Xcode가 설치된 Mac에서 실행합니다. [배포 옵션과 준비 절차](helpers/deploy-helper/README.ko.md)
 
 두 모드는 같은 Urivf ESM 패키지를 사용합니다. 앱을 번들링할 때 Debug는 프레임워크 진단을 유지하고, Release는 디버그 전용 분기와 사용하지 않는 export를 트리 셰이킹합니다. 앱 코드에서도 `kDebugMode`로 같은 최적화를 적용할 수 있습니다. [빌드 모드 사용법](Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
 
