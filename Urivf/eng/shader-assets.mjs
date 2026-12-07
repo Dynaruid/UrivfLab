@@ -3,6 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 
+function isShaderAssetImport(node) {
+  return (
+    ts.isImportDeclaration(node) &&
+    ts.isStringLiteral(node.moduleSpecifier) &&
+    node.moduleSpecifier.text.endsWith('.sksl')
+  );
+}
+
 /** Shared by package emission and the package ownership audit. */
 export function readShaderAsset(packageRoot, importer, specifier) {
   const root = fs.realpathSync(packageRoot),
@@ -28,17 +36,39 @@ export function readShaderAsset(packageRoot, importer, specifier) {
   return { asset, source };
 }
 
+/** Find an imported shader that differs from its embedded JavaScript string. */
+export function staleShaderAsset(packageRoot, importer, sourceText, output) {
+  const imports = ts
+    .createSourceFile(importer, sourceText, ts.ScriptTarget.Latest)
+    .statements.filter(isShaderAssetImport);
+  if (!imports.length) return;
+
+  const emitted = ts.createSourceFile(
+    output,
+    fs.readFileSync(output, 'utf8'),
+    ts.ScriptTarget.Latest,
+  );
+  const embedded = new Map();
+  for (const statement of emitted.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const { name, initializer } of statement.declarationList.declarations)
+      if (ts.isIdentifier(name) && initializer && ts.isStringLiteral(initializer))
+        embedded.set(name.text, initializer.text);
+  }
+  for (const statement of imports) {
+    const specifier = statement.moduleSpecifier.text;
+    const { asset, source } = readShaderAsset(packageRoot, importer, specifier);
+    if (embedded.get(statement.importClause?.name?.text) !== source) return asset;
+  }
+}
+
 /** Embed package-owned SkSL at build time so ESM, Metro and Hermes need no file loader. */
 export function shaderAssetImports(packageRoot) {
   return (context) => {
     const factory = context.factory;
     return (sourceFile) => {
       const visit = (node) => {
-        if (
-          ts.isImportDeclaration(node) &&
-          ts.isStringLiteral(node.moduleSpecifier) &&
-          node.moduleSpecifier.text.endsWith('.sksl')
-        ) {
+        if (isShaderAssetImport(node)) {
           const specifier = node.moduleSpecifier.text,
             clause = node.importClause;
           if (

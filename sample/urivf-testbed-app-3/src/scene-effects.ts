@@ -24,7 +24,7 @@ import type { Canvas } from '@urivf/core/ui/canvas';
 import { ImageFilter } from '@urivf/core/ui/image-filter';
 import { Paint } from '@urivf/core/ui/paint';
 import * as M from '@urivf/material/widgets';
-import tintSource from './tint.sksl?raw';
+import tintSource from '../assets/shaders/tint.sksl?raw';
 import { tintWebGL2 } from './tint.webgl2.ts';
 
 const region = { x: 0, y: 0, width: 280, height: 112 };

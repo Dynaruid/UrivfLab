@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Compiled with variable_blur_ramp.sksl prepended.
+uniform shader fine;
+uniform shader coarse;
+uniform float scale;
+uniform float2 interval;
+uniform float interpolateVariance;
+half4 main(float2 point) {
+  float sigma = sigmaAt(point) * scale;
+  if (sigma <= interval.x) return fine.eval(point);
+  if (sigma >= interval.y) return coarse.eval(point);
+  float weight = interpolateVariance > 0.5
+    ? (sigma * sigma - interval.x * interval.x) /
+      (interval.y * interval.y - interval.x * interval.x)
+    : (sigma - interval.x) / (interval.y - interval.x);
+  return mix(fine.eval(point), coarse.eval(point), half(weight));
+}

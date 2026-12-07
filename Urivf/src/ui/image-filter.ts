@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from dart:ui ImageFilter; native descriptions are recorded values.
+import boundedBlurSource from '../../assets/shaders/bounded_blur.sksl';
+import passthrough from '../../assets/shaders/passthrough.sksl';
 import { freezeImageFilter } from './paint-effects-data.ts';
 import type {
   ImageFilterSnapshot,
@@ -13,33 +15,6 @@ import { encodeWebGL2Effect } from './webgl2-effect.ts';
 import type { WebGL2EffectAssets } from './webgl2-effect.ts';
 export type { VariableBlurQuality } from './paint-effects-data.ts';
 export type { WebGL2EffectAssets } from './webgl2-effect.ts';
-const passthrough =
-  'uniform shader inputImage; half4 main(float2 p) { return inputImage.eval(p); }';
-const variableBlurSource = `
-uniform shader inputImage;
-uniform float4 region;
-uniform float4 sigmas;
-uniform float axis;
-half4 main(float2 point) {
-  float2 location = (point - region.xy) / max(region.zw, float2(0.001));
-  float t = axis < 0.0 ? 0.0 : clamp(axis < 0.5 ? location.x : location.y, 0.0, 1.0);
-  float2 sigma = mix(sigmas.xy, sigmas.zw, t);
-  half4 total = half4(0);
-  float weightSum = 0;
-  for (int y = -2; y <= 2; ++y) {
-    for (int x = -2; x <= 2; ++x) {
-      float2 tap = float2(float(x), float(y));
-      float2 samplePoint = point + tap * sigma * 1.25;
-      if (all(greaterThanEqual(samplePoint, region.xy)) &&
-          all(lessThan(samplePoint, region.xy + region.zw))) {
-        float weight = exp(-0.78125 * dot(tap, tap));
-        total += inputImage.eval(samplePoint) * half(weight);
-        weightSum += weight;
-      }
-    }
-  }
-  return weightSum > 0.0 ? total / half(weightSum) : half4(0);
-}`;
 export abstract class ImageFilter {
   protected constructor() {}
   abstract snapshot(): ImageFilterSnapshot;
@@ -191,7 +166,7 @@ export function boundedBlur(
 ): ImageFilter {
   return ImageFilter.shader(
     {
-      source: variableBlurSource,
+      source: boundedBlurSource,
       uniforms: [bounds.x, bounds.y, bounds.width, bounds.height, x, y, xEnd, yEnd, axis],
     },
     { bounds, samplingRadius: Math.max(x, y, xEnd, yEnd) * 2.5 },

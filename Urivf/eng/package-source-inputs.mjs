@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readPublicExports, verifyPublicOutput } from './public-entries.mjs';
+import { staleShaderAsset } from './shader-assets.mjs';
 const inside = (root, file) => {
   const relative = path.relative(root, file);
   return (
@@ -10,9 +11,7 @@ const inside = (root, file) => {
   );
 };
 
-/** Reject a package built from older source before publishing its archive to a
- * runner. Raw .mjs packages need no emit; this checks the captured TS inputs of
- * emitted JS, not compiler reproducibility or native/image qualification. */
+/** Check captured TypeScript and embedded SkSL before publishing an archive to a runner. */
 export function verifyPackageSourceInputs(directory) {
   const root = fs.realpathSync(directory),
     manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')),
@@ -67,6 +66,9 @@ export function verifyPackageSourceInputs(directory) {
         fail('source escapes its package or is absent: ' + path.relative(root, file));
       if (fs.readFileSync(source, 'utf8') !== map.sourcesContent[0])
         fail('source differs from emitted map: ' + path.relative(root, file));
+      const staleShader = staleShaderAsset(root, source, map.sourcesContent[0], file);
+      if (staleShader)
+        fail('shader differs from emitted source: ' + path.relative(root, staleShader));
       modules++;
     }
   };

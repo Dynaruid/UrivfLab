@@ -12,6 +12,7 @@ import { boundedBlur } from '@urivf/core/ui/image-filter';
 import type { PaintFrame, Rect } from '@urivf/core/ui/types';
 import type { ImageFilterSnapshot, RuntimeFilterSnapshot } from '@urivf/core/ui/paint-effects-data';
 import type { RuntimeProgramCache } from '@urivf/core/hosting/runtime-program-cache';
+import backdropMix from '../assets/shaders/backdrop_mix.sksl';
 import { createVariableBlurShader } from './variable-blur.ts';
 import type { BackdropPixels } from './webgl2-backdrop.ts';
 
@@ -22,13 +23,6 @@ export type RenderWebGL2Backdrop = (
   box: BackdropPixels,
 ) => Image | null;
 const maxCapturePixels = 4 * 1024 * 1024;
-const backdropMix = `
-uniform shader original;
-uniform shader filtered;
-uniform float opacity;
-half4 main(float2 point) {
-  return mix(original.eval(point), filtered.eval(point), half(opacity));
-}`;
 export function isSceneEffect(filter: ImageFilterSnapshot | null | undefined): boolean {
   return (
     filter?.kind === 'runtimeFilter' ||

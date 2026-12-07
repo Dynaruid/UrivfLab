@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: BSD-3-Clause
+uniform shader inputImage;
+half4 main(float2 p) {
+  return inputImage.eval(p);
+}

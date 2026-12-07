@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { readFileSync } from 'node:fs';
 import {
   ArrayInfo,
   StructInfo,
@@ -8,18 +9,10 @@ import {
 } from 'wgsl_reflect/wgsl_reflect.module.js';
 
 export const profile = 'webgl2-fragment';
-export const vertex =
-  '#version 300 es\n' +
-  [
-    'precision highp float;',
-    'smooth out vec2 _vs2fs_location0;',
-    'void main() {',
-    '    vec2 uv = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));',
-    '    _vs2fs_location0 = uv;',
-    '    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);',
-    '}',
-    '',
-  ].join('\n');
+export const vertex = readFileSync(
+  new URL('./assets/shaders/fullscreen.vert.glsl', import.meta.url),
+  'utf8',
+);
 
 const frameFields = [
   [0, 'vec2u'],

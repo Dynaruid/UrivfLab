@@ -2,107 +2,13 @@
 import type { CanvasKit, Image, RuntimeEffect, Shader, Surface } from 'canvaskit-wasm';
 import type { RuntimeProgramCache } from '@urivf/core/hosting/runtime-program-cache';
 import type { VariableBlurFilterSnapshot } from '@urivf/core/ui/paint-effects-data';
+import resample from '../assets/shaders/blur_resample.sksl';
+import gaussianPass from '../assets/shaders/variable_blur.sksl';
+import mixLevelsPass from '../assets/shaders/variable_blur_mix.sksl';
+import ramp from '../assets/shaders/variable_blur_ramp.sksl';
 
-const ramp = `
-uniform float4 region;
-uniform float2 sigmas;
-uniform float vertical;
-float sigmaAt(float2 point) {
-  float2 position = (point - region.xy) / max(region.zw, float2(0.001));
-  return mix(sigmas.x, sigmas.y, clamp(vertical > 0.5 ? position.y : position.x, 0.0, 1.0));
-}`;
-
-const gaussian =
-  ramp +
-  `
-uniform shader inputImage;
-uniform float2 direction;
-uniform float pixelsPerUnit;
-uniform float deviceScale;
-uniform float2 sigmaBand;
-uniform float fast;
-uniform float sigmaCap;
-half4 main(float2 point) {
-  half4 center = inputImage.eval(point);
-  float sigma = min(sigmaAt(point), sigmaCap);
-  float deviceSigma = sigma * deviceScale;
-  if (deviceSigma < sigmaBand.x || deviceSigma > sigmaBand.y) return center;
-  float workingSigma = sigma * pixelsPerUnit;
-  if (workingSigma < 0.2) return center;
-  float radius = 3.0 * sigma;
-  float count = min(64.0, ceil(3.0 * workingSigma));
-  float stepSize = radius / count;
-  float z = 3.0 / count;
-  float ratio = exp(-0.5 * z * z);
-  float ratioStep = ratio * ratio;
-  float weight = 1.0;
-  float total = 1.0;
-  float4 sum = float4(center);
-  bool paired = fast > 0.5 && count >= 4.0;
-  for (int index = 0; index < 64; ++index) {
-    float tap = paired ? 2.0 * float(index) + 1.0 : float(index) + 1.0;
-    if (tap > count) break;
-    weight *= ratio;
-    ratio *= ratioStep;
-    float combined = weight;
-    float position = tap;
-    // Linear sampling combines adjacent weights in a single texture read.
-    if (paired && tap + 1.0 <= count) {
-      weight *= ratio;
-      ratio *= ratioStep;
-      combined += weight;
-      position += weight / combined;
-    }
-    float2 offset = direction * (position * stepSize);
-    sum += combined * (float4(inputImage.eval(point + offset)) +
-                       float4(inputImage.eval(point - offset)));
-    total += 2.0 * combined;
-  }
-  return half4(sum / total);
-}`;
-
-const mixLevels =
-  ramp +
-  `
-uniform shader fine;
-uniform shader coarse;
-uniform float scale;
-uniform float2 interval;
-uniform float interpolateVariance;
-half4 main(float2 point) {
-  float sigma = sigmaAt(point) * scale;
-  if (sigma <= interval.x) return fine.eval(point);
-  if (sigma >= interval.y) return coarse.eval(point);
-  float weight = interpolateVariance > 0.5
-    ? (sigma * sigma - interval.x * interval.x) /
-      (interval.y * interval.y - interval.x * interval.x)
-    : (sigma - interval.x) / (interval.y - interval.x);
-  return mix(fine.eval(point), coarse.eval(point), half(weight));
-}`;
-
-const resample = `
-uniform shader inputImage;
-uniform float4 texel;
-uniform float upsample;
-half4 main(float2 point) {
-  float2 x = texel.xy;
-  float2 y = texel.zw;
-  float4 diagonals;
-  if (upsample < 0.5) {
-    diagonals = float4(inputImage.eval(point + x + y)) +
-                float4(inputImage.eval(point + x - y)) +
-                float4(inputImage.eval(point - x + y)) +
-                float4(inputImage.eval(point - x - y));
-    return half4((4.0 * float4(inputImage.eval(point)) + diagonals) / 8.0);
-  }
-  diagonals = float4(inputImage.eval(point + (x + y) * 0.5)) +
-              float4(inputImage.eval(point + (x - y) * 0.5)) +
-              float4(inputImage.eval(point - (x - y) * 0.5)) +
-              float4(inputImage.eval(point - (x + y) * 0.5));
-  float4 edges = float4(inputImage.eval(point + x)) + float4(inputImage.eval(point - x)) +
-                 float4(inputImage.eval(point + y)) + float4(inputImage.eval(point - y));
-  return half4((2.0 * diagonals + edges) / 12.0);
-}`;
+const gaussian = ramp + '\n' + gaussianPass;
+const mixLevels = ramp + '\n' + mixLevelsPass;
 
 // Reconstruction ends at half resolution for depth 2 and quarter resolution thereafter.
 const kawaseSigmas = [0, 2, 3.5824, 7.1995, 15.2698, 30.9597, 62.1276, 124.3597] as const;

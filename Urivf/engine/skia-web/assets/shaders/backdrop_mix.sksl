@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: BSD-3-Clause
+uniform shader original;
+uniform shader filtered;
+uniform float opacity;
+half4 main(float2 point) {
+  return mix(original.eval(point), filtered.eval(point), half(opacity));
+}
