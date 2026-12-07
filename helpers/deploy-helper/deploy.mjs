@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: BSD-3-Clause
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
@@ -26,6 +27,7 @@ const apps = {
   Testbed: 'sample/urivf-testbed-app-2',
   Testbed3: 'sample/urivf-testbed-app-3',
   Cupertino2: 'sample/urivf-cupertino-app-2',
+  ShallowWater: 'sample/urivf-shallow-water-app',
 };
 const webActions = {
   local: 'Run on localhost',
@@ -368,7 +370,6 @@ async function main(signal) {
     return 0;
   }
   if (options.list && options['dry-run']) throw new Error('Choose either --list or --dry-run');
-  const names = Object.keys(apps);
   const target = optionName(options.target, platforms, '--target');
   if (webShortcut && target && target !== 'web')
     throw new Error('The web shortcut cannot be used with --target ' + target);
@@ -408,6 +409,11 @@ async function main(signal) {
     options.tunnel = action === 'tunnel';
     options['build-only'] = action === 'build-only';
   }
+  const names = Object.keys(apps).filter((name) => {
+    if (!platform) return true;
+    const manifest = JSON.parse(readFileSync(path.join(root, apps[name], 'package.json'), 'utf8'));
+    return manifest.urivf.platforms.includes(platform);
+  });
   const app =
     optionName(options.app, names, '--app') ??
     (options.list ? undefined : await select(names, 'Apps', '--app', signal));

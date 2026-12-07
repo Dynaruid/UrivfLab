@@ -202,11 +202,11 @@ export function drawSceneEffect(
         if (gpuImage) {
           const flip = ck.Matrix.multiply(
             ck.Matrix.translated(left, bottom),
-            ck.Matrix.scaled(1, -1),
+            ck.Matrix.scaled(width / gpuImage.width(), -height / gpuImage.height()),
           );
           shader = gpuImage.makeShaderOptions(
-            ck.TileMode.Decal,
-            ck.TileMode.Decal,
+            ck.TileMode.Clamp,
+            ck.TileMode.Clamp,
             ck.FilterMode.Linear,
             ck.MipmapMode.None,
             ck.Matrix.multiply(inverse, flip),

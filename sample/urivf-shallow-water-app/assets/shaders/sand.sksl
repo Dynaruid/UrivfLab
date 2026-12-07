@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: BSD-3-Clause
+float hash(float2 cell) {
+    float3 p = fract(cell.xyx * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+float noise(float2 p) {
+    float2 c = floor(p);
+    float2 t = fract(p);
+    t = t * t * (3.0 - 2.0 * t);
+    return mix(mix(hash(c), hash(c + float2(1, 0)), t.x),
+               mix(hash(c + float2(0, 1)), hash(c + float2(1, 1)), t.x), t.y);
+}
+
+half4 main(float2 p) {
+    float dune = 0.65 * noise(p / float2(87, 63)) + 0.35 * noise(p / float2(36, 20));
+    float3 sand = mix(float3(0.79, 0.66, 0.47), float3(0.97, 0.87, 0.68), dune);
+    float drift = p.y * 0.17 + p.x * 0.067 + 3.2 * noise(p / 75.0);
+    sand += (sin(drift) + 0.35 * sin(2.0 * drift)) * (dune - 0.27) * 0.063;
+    float2 grain = p / float2(2.3, 1.8);
+    float2 cell = floor(grain);
+    float2 center = 0.25 + 0.5 * float2(hash(cell + 4.1), hash(cell + 23.7));
+    float fleck = 1.0 - smoothstep(0.12, 0.47, length(fract(grain) - center));
+    sand += fleck * (hash(cell) - 0.48) * 0.21 + (noise(p * 1.4) - 0.5) * 0.035;
+    return half4(sand, 1);
+}

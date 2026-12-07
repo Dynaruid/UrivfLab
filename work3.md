@@ -1,14 +1,14 @@
-# Testbed 3 · 얕은 바닷물 아래의 모래와 UI
+# Shallow water · 얕은 바닷물 아래의 모래와 UI
 
-2026-12-07 · **작업 기획 완료, 구현 대기** · 소스 검토 기준 `20ae9aa`
+2026-12-07 · **독립 Web 샘플 앱 구현 및 검증 완료** · 기획 시 소스 검토 기준 `20ae9aa`
 
-모래 위에 놓인 버튼을 얕은 파도가 비스듬히 덮었다가 빠지는 WGSL 예제를 만든다. 한 화면에서 마른 쪽 글자는 선명하게 서 있고, 물에 잠긴 쪽은 글자 획과 모래알이 함께 일렁인다. 햇빛이 물을 통과해 바닥에 모이는 가느다란 밝은 무늬와 물결 마루의 짧은 반짝임을 구분해 표현한다. 첫 구현 대상은 Testbed 3의 Web 화면이다.
+모래 위에 놓인 버튼을 얕은 파도가 비스듬히 덮었다가 빠지는 WGSL 예제를 만든다. 한 화면에서 마른 쪽 글자는 선명하게 서 있고, 물에 잠긴 쪽은 글자 획과 모래알이 함께 일렁인다. 햇빛이 물을 통과해 바닥에 모이는 가느다란 밝은 무늬와 물결 마루의 짧은 반짝임을 구분해 표현한다. 첫 구현 대상은 독립 Web 샘플 앱 ShallowWater의 첫 화면이다.
 
 ## 1. 참고 장면과 Urivf 적용 경로
 
 - TDM(Alexander Alekseev)의 *Seascape*는 수평선까지 이어지는 큰 너울 위에 작은 물결과 밝은 반사를 겹친다. 공개 GLSL은 시선과 파도 높이장의 교점을 구하고, 수면 법선으로 하늘 반사와 물색을 섞는다. 여기서 보이는 물속 색은 셰이더 안에서 계산한다. 이번 예제는 위에서 내려다본 구도로 잡고, 그 자리에 **이미 그린 모래와 위젯의 실제 픽셀**을 읽어 넣는다. 원본 페이지의 실시간 재생은 확인하지 못해 공개 소스 사본과 원본 장면 캡처를 대조했다. 사본에는 CC BY-NC-SA 3.0이 표기되어 있으며, 샘플의 WGSL과 모래 무늬는 새로 작성한다. [Shadertoy 원작](https://www.shadertoy.com/view/Ms2SD1) · [공개 GLSL](https://gist.github.com/matthewjberger/868a0c2596cbb2ba1e72bfdc64dfb6f1) · [장면 캡처](https://www.cs.sjsu.edu/~bruce/images/fall_2016_cs116a/lectures/glsl_opengl_shading_language_part_2_of_2/screenshot_glsl_seascape.png)
 - Evan Wallace의 *WebGL Water*는 **같은 햇빛이 바닥에서 차지하는 면적**으로 집광을 계산한다. 수면 격자의 각 꼭짓점에서 평평한 수면과 물결치는 수면을 통과한 광선의 도착점을 각각 구한다. 물결이 있는 쪽 도착점으로 삼각형을 그리면서 두 위치의 화면 미분으로 면적 비를 추정한다. 좁아진 곳은 밝고 넓어진 곳은 어두워진다. 저자의 데모는 이 밝기를 텍스처에 그린 뒤 수영장 장면에 입힌다. 해변 예제에서는 이 원리를 모래 위에 비치는 햇빛에 적용한다. [저자의 설명](https://medium.com/@evanwallace/rendering-realtime-caustics-in-webgl-2a99a29a0b2c) · [저자의 렌더러](https://github.com/evanw/webgl-water/blob/master/renderer.js#L224-L298) · [WebGL Water 데모](https://madebyevan.com/webgl-water/)
-- Testbed 3의 **Platform views → Open Host services → Open scene effects**에는 두 색의 배경을 WGSL로 변환하는 예제가 있다. 같은 화면에서 **Shallow water**를 눌러 전용 장면을 여는 구성을 채택한다. 기존 예제의 `ImageFilter.webGL2Backdrop`과 `BackdropFilter`를 그대로 쓸 수 있다. 버튼과 글자는 같은 CanvasKit 장면에 그리는 Urivf 위젯으로 구성한다. [갤러리 진입점](sample/urivf-testbed-app-3/src/app.ts) · [장면 라우팅](sample/urivf-testbed-app-3/src/host-services.ts) · [기존 WGSL 예제](sample/urivf-testbed-app-3/src/scene-effects.ts)
+- 샘플 앱의 `MaterialApp.home`에서 해변 장면을 연다. 버튼과 글자는 같은 CanvasKit 장면에 그리는 Urivf 위젯으로 구성하고, 그 위에 `ImageFilter.webGL2Backdrop`과 `BackdropFilter`로 수면을 합성한다. [앱 진입점](sample/urivf-shallow-water-app/src/app-surface.tsx) · [참고한 Testbed 3 WGSL 예제](sample/urivf-testbed-app-3/src/scene-effects.ts)
 - 저장소의 WGSL 컴파일러는 Naga로 GLSL ES 3.00과 바인딩 메타데이터를 생성한다. 런타임은 디스플레이 프레임버퍼의 지정 사각형을 GPU 텍스처로 복사하고 같은 WebGL2 컨텍스트에서 효과를 그린다. 기본 캡처 단위는 패널 한 개로 잡는다. [컴파일러 계약](tools/Urivf.Wgsl/README.md) · [텍스처 복사와 그리기](Urivf/engine/skia-web/src/webgl2-backdrop.ts) · [디스플레이 표면 판정](Urivf/engine/skia-web/src/surface.ts)
 
 ## 2. 화면과 합성 순서
@@ -46,17 +46,17 @@
 
 | 단계 | 변경할 곳과 작업 | 단계 완료 기준 |
 | --- | --- | --- |
-| 1. 모래와 버튼 | Testbed 3의 `src/scene-effects.ts`에 진입 버튼을 추가한다. 새 `src/shallow-water.ts`에 패널과 조개 수 상태를, `assets/shaders/sand.sksl`에 모래 재질을 둔다. | 좁은 창과 넓은 창에서 입자가 보이고 버튼을 누를 때마다 숫자가 한 번씩 오른다. |
+| 1. 모래와 버튼 | 독립 샘플의 첫 화면에 해변을 배치한다. `src/shallow-water.ts`에 패널과 조개 수 상태를, `assets/shaders/sand.sksl`에 모래 재질을 둔다. | 좁은 창과 넓은 창에서 입자가 보이고 버튼을 누를 때마다 숫자가 한 번씩 오른다. |
 | 2. 수면 패스 | 같은 앱의 `assets/shaders/shallow-water.wgsl`과 `shallow-water.effect.json`을 작성한다. 컴파일러 출력 전용 폴더 `assets/shaders/shallow-water-webgl2/`에 생성한 두 GLSL을 `?raw`로, `webgl2-bindings.json`을 JSON으로 가져와 필터에 전달한다. 이 폴더의 배포용 결과를 원본과 함께 관리하고 WGSL 변경 시 아래 명령으로 갱신한다. | 시간값을 고정해도 마른 쪽과 젖은 쪽이 구별되고, 버튼 테두리가 물속에서만 휜다. |
 | 3. 움직임과 조작 | 수면 위젯이 프레임 ticker 하나를 소유하고 경과 밀리초를 초로 변환한다. 수면 필터만 갱신하고 모래 painter와 버튼 상태는 재사용한다. 수면을 끄거나 정지하면 ticker를 멈추고, 재생은 저장한 위상에서 이어간다. 화면 이탈 시 ticker를 해제한다. 시스템의 동작 줄이기 설정에서는 정지 상태로 연다. | 정지한 물 아래에서도 조개 수와 포커스 표시가 즉시 갱신된다. 재생 후 물결이 이어지고 화면을 닫으면 해당 ticker가 종료된다. [Ticker 수명 관리](Urivf/src/framework/widgets/ticker-provider.ts) |
-| 4. 앱 확인과 사용법 | Web의 기본 `direct` 렌더러에서 아래 완료 기준을 확인하고 Testbed 3의 한·영 README에 진입 경로와 조작법을 기록한다. | 실제 확인한 브라우저·렌더러·패널 크기와 판정 결과를 이 문서에 남긴다. |
+| 4. 앱 확인과 사용법 | Web의 기본 `direct` 렌더러에서 아래 완료 기준을 확인하고 독립 앱의 한·영 README에 실행 명령과 조작법을 기록한다. | 실제 확인한 브라우저·렌더러·패널 크기와 판정 결과를 이 문서에 남긴다. |
 
-셰이더 재생성 및 장면 실행 명령은 구현 후 저장소 루트에서 사용한다. `compile`은 WGSL 검증과 바인딩 생성을 포함한다. [컴파일러 CLI](tools/Urivf.Wgsl/cli.ts) · [Testbed 3 실행법](sample/urivf-testbed-app-3/README.ko.md)
+셰이더 재생성 및 장면 실행 명령은 저장소 루트에서 사용한다. `compile`은 WGSL 검증과 바인딩 생성을 포함한다. [컴파일러 CLI](tools/Urivf.Wgsl/cli.ts) · [샘플 앱 실행법](sample/urivf-shallow-water-app/README.ko.md)
 
 ```powershell
-$shaders = 'sample/urivf-testbed-app-3/assets/shaders'
+$shaders = 'sample/urivf-shallow-water-app/assets/shaders'
 npm run wgsl "--" compile "$shaders/shallow-water.wgsl" "$shaders/shallow-water.effect.json" "$shaders/shallow-water-webgl2"
-npm run deploy "--" --target web --app Testbed3
+npm run deploy "--" --target web --app ShallowWater --mode release
 ```
 
 ## 5. 렌더러 제약과 완료 판정
@@ -71,4 +71,35 @@ npm run deploy "--" --target web --app Testbed3
 | 실제 UI | 일부 잠긴 버튼을 포인터와 키보드로 한 번씩 작동시켜 숫자가 정확히 2 증가하는지 본다. 효과를 끄고 켜거나 물결을 정지해도 숫자와 버튼의 접근성 이름이 유지되어야 한다. |
 | 크기와 프레임 비용 | 좁은 고밀도 화면과 넓은 데스크톱 화면에서 해안선 위치, 글자 가독성, 가장자리 번짐을 본다. 각 크기에서 재생 중 실제 캔버스에 제출된 프레임의 간격 p95를 패널 크기·배율과 함께 기록한다. 정지하거나 효과를 끄면 수면이 요청하는 프레임이 멎어야 한다. |
 
-테스트 타임아웃은 저장소 기준인 20분으로 둔다. 현재 완료 범위는 참고 작품 및 제품 코드 검토와 이 계획 작성까지다. 렌더링 결과와 성능 수치는 구현 후 기록한다.
+## 6. Web 구현 및 검증 결과
+
+독립 앱 `ShallowWater`를 실행하면 첫 화면에 모래와 조개 버튼이 나타난다. 앱이 자체 진입점·폰트·셰이더와 패키지 잠금 파일을 소유한다. 2.75초에서 효과 호출 문자열은 5,609 ASCII 문자다. [장면](sample/urivf-shallow-water-app/src/shallow-water.ts) · [WGSL 원본](sample/urivf-shallow-water-app/assets/shaders/shallow-water.wgsl) · [사용법](sample/urivf-shallow-water-app/README.ko.md)
+
+### 독립 앱 릴리스에서 확인한 결과
+
+`npm run deploy "--" --target web --app ShallowWater --mode release --build-only`로 생성한 PWA의 패키지 ID는 `@urivf/shallow-water`다. Web 목록에서 앱을 선택할 수 있고, URL을 직접 열면 `Shells 0`과 `Collect shell`이 첫 화면에 표시된다. WGSL 재컴파일과 앱 타입 검사도 통과했다.
+
+Windows Chrome 158.0.8127.108의 기본 `direct` 렌더러에서 디스플레이 캔버스에 제출된 연속 30개 프레임 간격을 측정했다. 아래 두 크기 모두에서 효과를 껐을 때와 정지한 수면을 비교했다.
+
+| 뷰포트 (논리 px) | 패널 (논리 px) | 배율 | GPU 캡처 (물리 px) | 제출 간격 p95 | 왼쪽 위 마른 영역에서 바뀐 픽셀 |
+| --- | --- | --- | --- | --- | --- |
+| 1280 × 800 | 840 × 440 | 1 | 840 × 440 | 6.43 ms | 0 / 21,412 |
+| 390 × 844, 고밀도 에뮬레이션 | 358 × 440 | 3 | 1074 × 1320 | 12.44 ms | 0 / 81,786 |
+
+데스크톱에서는 동작 줄이기 설정으로 정지한 채 시작했고, 클릭과 키보드 Enter로 조개 수가 0 → 1 → 2로 바뀌었다. 좁은 화면에서는 터치 한 번에 1이 됐다. 두 화면 모두 물을 껐다 켜도 조개 수가 유지됐다. 오른쪽 아래 젖은 영역의 비교 픽셀은 모두 바뀌었고, 정지·끄기 후 안정된 600 ms 동안 캔버스 제출은 0회였다.
+
+Windows Chrome의 창 배율을 125%로 설정하자 수면 재생 중 스크롤바가 점멸하는 현상을 재현했다. 기본 오버플로 설정에서 캔버스의 표시 폭이 1128과 1112.8 논리 픽셀 사이를 오갔다. 문서와 앱 루트에 `overflow: clip`을 적용한 릴리스에서는 같은 창에서 연속 30프레임 동안 1128픽셀을 유지했고, 창을 줄인 뒤에도 979.2픽셀을 유지했다. 두 구간 모두 브라우저 스크롤바가 차지한 공간은 0이었다.
+
+### 장면 최초 검증 (Testbed 3에서 측정)
+
+Windows에서 Chrome 158.0.8127.108을 Playwright로 구동했다. 기본 `direct` CanvasKit 렌더러와 WebGL2를 사용했고 GPU는 Radeon 780M(ANGLE D3D11)이었다. 아래 간격은 재생 중 디스플레이 캔버스에서 프레임 제출 직후의 `fenceSync` 시각을 연속 31개 수집해 구했다. 테스트 타임아웃은 20분이다.
+
+| Chrome 뷰포트 (논리 px) | 패널 (논리 px) | 배율 | 실제 GPU 캡처 (물리 px) | 제출 간격 중앙값 | 제출 간격 p95 |
+| --- | --- | --- | --- | --- | --- |
+| 1280 × 800 | 840 × 440 | 1 | 840 × 440 | 5.97 ms | 8.06 ms |
+| 390 × 844, 고밀도 에뮬레이션 | 358 × 440 | 3 | 1074 × 1320 | 7.55 ms | 12.56 ms |
+
+- **모래와 굴절.** 효과를 끈 원본과 0초·2.75초 프레임을 비교했다. 두 시각에 모두 해안선에서 1 논리 픽셀 이상 마른 쪽의 156,139픽셀이 글자 획까지 원본과 일치했다. 패널 바로 바깥 3픽셀 둘레의 7,716픽셀도 일치했다. 왼쪽 위는 마르고 오른쪽 아래는 잠겼다. 2.75초에 버튼 아래쪽 직선의 아홉 지점에서는 원본 대비 약 −1.74~+1.27 논리 픽셀의 수직 굴절을 측정했다. 두 화면 크기에서 숫자와 버튼을 읽을 수 있었고 가장자리 번짐이나 물가의 흰 선은 보이지 않았다.
+- **바닥의 빛.** 0초에 파도 진폭을 0으로 바꿔 컴파일한 화면과 같은 조건에서 집광 배율까지 1로 고정한 화면이 369,600픽셀 전체에서 일치했다. 수심에 따른 청록색은 남았다. 원래 진폭에서 햇빛의 수평 방향만 뒤집자 오른쪽 아래 모래 구간의 밝은 상위 10% 중 2,298/2,399픽셀이 바뀌었다. 2.75초에 측정한 버튼 윤곽 아홉 지점은 광원을 바꿔도 최대 0.12 논리 픽셀 차이였다.
+- **입력과 수명.** 동작 줄이기를 켜고 열었을 때 0초에 멈춰 있었다. 그 상태에서 포인터와 Enter로 한 번씩 작동시켜 `Shells 0 → 1 → 2`를 확인했다. 효과를 껐다 켜도 숫자와 접근성 이름 `Collect shell`이 유지됐다. Shift+Tab으로 버튼에 포커스를 옮겨 Enter로 다시 작동시켰고, 좁은 화면에서는 터치 한 번에 하나가 증가했다. 재생을 재개할 때 첫 프레임의 시간이 정지했던 0.66662초와 일치했다. 정지·끄기·화면 이탈 후 각각 안정된 600 ms 구간에서 추가 수면 패스와 캔버스 제출은 0회였다.
+- **고밀도 크기 제한.** 정지한 장면을 1000 × 650, 배율 4로 바꾸자 GPU 캡처가 2824 × 1480(4,179,520픽셀)으로 제한됐고 조개 수와 위상이 유지됐다.

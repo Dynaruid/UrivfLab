@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "assetId": "SandLight",
+  "entryPoint": "illuminate_sand",
+  "requiredBackends": ["webgl2-fragment"]
+}

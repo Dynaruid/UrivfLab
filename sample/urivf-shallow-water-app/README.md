@@ -1,0 +1,46 @@
+# Shallow water
+
+**English** | [한국어](README.ko.md)
+
+A full-screen Urivf Web beach. Sunlight catches the faces of long swells as they roll toward the foamy shoreline. Sand and shells show through the clear water.
+
+Run from the repository root to open the beach in a browser.
+
+```powershell
+npm run deploy "--" --target web --app ShallowWater --mode release
+```
+
+- Touch or click the water to make a small depression. Drag to push water ahead of your fingertip and let it flow back into the space behind it. A faster sweep moves more water. After release the disturbance spreads and settles. Grooves drawn on dry sand last until the tide washes over them.
+- Drag and release the life ring or lantern to toss it. Floats carry momentum in water, slow down on sand, bump into each other, and bounce off the edges.
+- Change direction as you drag to leave a curved wake. Pushing slowly piles water up at the bow. A fast throw sends waves to either side, and a passing wake nudges the other float.
+- Tap the life ring in the water for a larger splash. Tap the lantern to switch its light on or off. Move it and its reflection follows across the surrounding waves.
+- Tap the **oyster** on the seabed to reveal its pearl. Tap it again to close it. The **bubble valve** on the right releases a plume while open and submerged.
+- Drag **Water level** to move the shoreline, even while paused. At 0% the seabed is exposed, and at 100% the whole beach is underwater. The arrow keys also adjust the slider.
+- **Wave spacing** starts at the midpoint of 260 px. The endpoints are 141 and 480 px. Drag right to spread the crests farther apart.
+- Use **GL quality** in the upper left to change rendering quality while playing or paused. **Low** simplifies foam and ripple reflections and draws the four most recent float wakes. **Medium** draws detailed foam, reflections and all active wakes. Both estimate sand lighting from wave curvature in the water pass. **High** calculates refracted sunlight in a separate sand pass. Android and iOS start on Low, other platforms start on High, and the browser remembers your choice.
+- **Shader resolution** independently sets the output dimensions of the water, sand light and touch ripple effects to 25%, 50%, 75% or 100%. At 50%, each effect shades about a quarter of the pixels. Objects and text seen through the water look softer, while the two settings sliders and the floats are drawn at full resolution. Android and iOS default to 50%, other platforms to 100%.
+- **Sand light** controls the sunlight refracted onto submerged sand. It starts at 55%. Pause the waves and compare 0% with 100% to see where the same surface concentrates or spreads the light.
+- The beach opens at 65% water level. The life ring and lantern float on the surface and cast shadows onto the sand. The title, water-level slider and seabed controls are visible through the waves.
+- **Reset sand** clears the grooves drawn in the sand and preserves the water level, shell count, seabed controls and float positions.
+- Activate **Collect shell** to add one shell. Tab and Enter also operate the shell button and both floats.
+- **Pause waves** freezes the tide and floats. **Play waves** resumes the scene. Reduced motion starts the scene paused. You can still draw in the sand and position the floats by hand.
+- **Turn water off** exposes the entire beach. **Turn water on** restores the tide with the current shell count and float positions.
+
+### Foam and light
+
+Long breakers arrive obliquely along the shore. Four wave trains travelling in similar directions include a second harmonic that shapes broad troughs and narrow crests. Pointer strokes and moving floats also displace this surface, affecting refraction, reflections, and the forces on nearby floats. [Crest’s boat interaction example](https://crest.readthedocs.io/en/4.9/user/ocean-simulation.html#dynamic-waves) · [Wave Particles research and videos](https://www.cemyuksel.com/research/waveparticles/)
+
+White foam spreads over a broad sheet of water as it runs up the sand. It gathers at the leading edge and thins into patches with sand and water visible between the bubbles. [Cyanilux’s shoreline shader breakdown](https://www.cyanilux.com/tutorials/shoreline-shader-breakdown/)
+
+A drag moves a small patch of pressure across the surface. Its pressure gradient pushes water between neighbouring cells. Where the flows meet, a crest rises and travels on after the pointer has passed. The waves travel more slowly in the shallows and also nudge nearby floats. [Moving-pressure wave model](https://doi.org/10.1063/1.4935961) · [Pointer simulation](src/pointer-water.ts) · [Local refraction shader](assets/shaders/pointer-water.wgsl)
+
+Each wave face brightens as it tilts to reflect the sun toward the viewer. The same surface height and slope refract incoming sunlight. The sand pass gathers the rays landing at each point on the bed, so the light shifts with passing swells and float wakes. [Shared surface and sand lighting shader](assets/shaders/shallow-water.wgsl)
+
+After editing the WGSL, regenerate the WebGL2 shaders and bindings from the repository root. [Water shader](assets/shaders/shallow-water.wgsl) · [Scene widget](src/shallow-water.ts)
+
+```powershell
+$shaders = 'sample/urivf-shallow-water-app/assets/shaders'
+npm run wgsl "--" compile "$shaders/shallow-water.wgsl" "$shaders/shallow-water.effect.json" "$shaders/shallow-water-webgl2"
+npm run wgsl "--" compile "$shaders/shallow-water.wgsl" "$shaders/sand-light.effect.json" "$shaders/sand-light-webgl2"
+npm run wgsl "--" compile "$shaders/pointer-water.wgsl" "$shaders/pointer-water.effect.json" "$shaders/pointer-water-webgl2"
+```

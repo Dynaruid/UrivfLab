@@ -37,7 +37,7 @@ Compatible `build()` edits in app-owned TypeScript widgets reload in the current
 
 ### Sample deployment helper
 
-Run `npm run deploy` to choose a platform (Web, Windows, Linux, macOS, Android, or iOS), a sample (Demo, Testbed, Testbed3, or Cupertino2), and a build mode (Debug or Release). To install an Android Release build from PowerShell, run `npm run deploy "--" --target android --app Demo --mode release`. On Windows with WSL, select `linux (WSL)` to open the GTK app. Use a Mac with Xcode to build a macOS app or install on an iPhone. [Deployment options and prerequisites](helpers/deploy-helper/README.md)
+Run `npm run deploy` to choose a platform (Web, Windows, Linux, macOS, Android, or iOS), a sample (Demo, Testbed, Testbed3, Cupertino2, or ShallowWater for Web), and a build mode (Debug or Release). To install an Android Release build from PowerShell, run `npm run deploy "--" --target android --app Demo --mode release`. On Windows with WSL, select `linux (WSL)` to open the GTK app. Use a Mac with Xcode to build a macOS app or install on an iPhone. [Deployment options and prerequisites](helpers/deploy-helper/README.md)
 
 Both modes consume the same Urivf ESM packages. When bundling the app, Debug keeps framework diagnostics and Release tree-shakes debug-only branches and unused exports. Apps can use `kDebugMode` to apply the same optimization to their own code. [Build modes](Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
 
@@ -68,7 +68,7 @@ For SDK workspaces with a `public-entries.json`, add each public TypeScript file
 | [Urivf/engine/skia-web](Urivf/engine/skia-web/README.md)                                                                                                                                                 | Pinned CanvasKit supply and rendering          |
 | [CLI](Urivf/sdk/tooling/cli/README.md)                                                                                                                                                                   | Starter, supply and platform commands          |
 | [Material](packages/material/README.md) and [Cupertino](packages/cupertino/README.md)                                                                                                                    | Design packages                                |
-| [Demo](sample/urivf-demo-app/README.md), [Testbed 2](sample/urivf-testbed-app-2/README.md), [Testbed 3](sample/urivf-testbed-app-3/README.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.md) | Sample applications                            |
+| [Demo](sample/urivf-demo-app/README.md), [Testbed 2](sample/urivf-testbed-app-2/README.md), [Testbed 3](sample/urivf-testbed-app-3/README.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.md), [Shallow water](sample/urivf-shallow-water-app/README.md) | Sample applications                            |
 | [Web and Tauri build migration](history/26/11/23/work-summary.md)                                                                                                                                        | Build changes and platform results             |
 | [Development history](history/README.md)                                                                                                                                                                 | Previous changes                               |
 

@@ -80,9 +80,17 @@ export class WebGL2Backdrop {
   draw(surface: Surface, encoded: string, box: BackdropPixels): Image | null {
     const gl = this.gl;
     if (gl.isContextLost()) return null;
-    const { program, parameterBytes, time } = JSON.parse(encoded) as WebGL2EffectInvocation;
+    const {
+      program,
+      parameterBytes,
+      time,
+      resolutionScale = 1,
+    } = JSON.parse(encoded) as WebGL2EffectInvocation;
+    if (!(resolutionScale > 0 && resolutionScale <= 1)) return null;
     const linked = this.programs.get(JSON.stringify(program));
     const { left, top, width, height, scale } = box;
+    const outputWidth = Math.max(1, Math.round(width * resolutionScale));
+    const outputHeight = Math.max(1, Math.round(height * resolutionScale));
 
     // CanvasKit wraps framebuffer zero for its display surface. Flush its
     // draws before copying the bounded source rectangle into a texture.
@@ -151,7 +159,7 @@ export class WebGL2Backdrop {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       }
       gl.bindTexture(gl.TEXTURE_2D, output);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, outputWidth, outputHeight);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffer);
@@ -172,8 +180,8 @@ export class WebGL2Backdrop {
           const data = new DataView(source.buffer);
           data.setUint32(0, width, true);
           data.setUint32(4, height, true);
-          data.setUint32(8, width, true);
-          data.setUint32(12, height, true);
+          data.setUint32(8, outputWidth, true);
+          data.setUint32(12, outputHeight, true);
           data.setFloat32(16, left / scale, true);
           data.setFloat32(20, top / scale, true);
           data.setFloat32(24, scale, true);
@@ -188,7 +196,7 @@ export class WebGL2Backdrop {
         gl.bindBufferBase(gl.UNIFORM_BUFFER, slot, block);
       }
       gl.bindVertexArray(vertices);
-      gl.viewport(0, 0, width, height);
+      gl.viewport(0, 0, outputWidth, outputHeight);
       gl.colorMask(true, true, true, true);
       for (const cap of caps) gl.disable(cap);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -214,7 +222,11 @@ export class WebGL2Backdrop {
       gl.deleteVertexArray(vertices);
       try {
         if (rendered && output && !gl.isContextLost())
-          image = surface.makeImageFromTexture(output, { ...surface.imageInfo(), width, height });
+          image = surface.makeImageFromTexture(output, {
+            ...surface.imageInfo(),
+            width: outputWidth,
+            height: outputHeight,
+          });
       } finally {
         if (!image) gl.deleteTexture(output);
       }

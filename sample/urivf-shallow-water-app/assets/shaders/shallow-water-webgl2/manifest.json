@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "generator": "urivf-wgsl",
+  "compiler": {
+    "version": "0.1.0",
+    "nagaWasiCli": "0.1.0"
+  },
+  "assetId": "ShallowWater",
+  "profile": "webgl2-fragment",
+  "sourceEntryPoint": "shade",
+  "entryPoint": "main",
+  "sourceSha256": "69dca83b9c5d289eccebc7c34daeb575ad3b8eba7f0e045c02897a454005364f",
+  "definitionSha256": "fb058df23f2c4a4b814db94a3674763d809b8a3f2ca1541d2d4f96a9411331b4",
+  "files": {
+    "vertex.glsl": "9953cf4496f92d44352092d56ba22b3120b0bb078d2148e0f26047a251da22d2",
+    "fragment.glsl": "ec452d5c47518760cb83185407da7f03c11babc96bd4571001631c075b263019",
+    "webgl2-bindings.json": "1e30700ed0d838be07d042f33882a974054ce09084e44975a1a9f537e93d1e30"
+  }
+}

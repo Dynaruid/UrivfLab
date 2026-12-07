@@ -37,6 +37,7 @@ export interface WebGL2EffectInvocation {
   readonly program: WebGL2EffectProgram;
   readonly parameterBytes: readonly number[];
   readonly time: number;
+  readonly resolutionScale?: number;
 }
 
 export const maxWebGL2EffectLength = 16_384;
@@ -46,6 +47,7 @@ export function encodeWebGL2Effect(
   assets: WebGL2EffectAssets,
   parameters: Uint8Array,
   time: number,
+  resolutionScale = 1,
 ): string {
   const { bindings, vertex, fragment } = assets;
   if (bindings.schema !== 1 || bindings.profile !== 'webgl2-fragment')
@@ -81,12 +83,15 @@ export function encodeWebGL2Effect(
   if (!(parameters instanceof Uint8Array) || parameters.length !== (user?.size ?? 0))
     throw new RangeError('WebGL2 parameter bytes must match the compiler std140 block size');
   if (!Number.isFinite(Math.fround(time))) throw new RangeError('Invalid WebGL2 effect time');
+  if (!(resolutionScale > 0 && resolutionScale <= 1))
+    throw new RangeError('WebGL2 resolution scale must be greater than zero and at most one');
   if (parameters.length > maxWebGL2EffectLength)
     throw new RangeError('WebGL2 parameters are too large');
   const invocation: WebGL2EffectInvocation = {
     program: { vertex, fragment, sampler: sampler?.name ?? null, frame, parameters: user },
     parameterBytes: Array.from(parameters),
     time,
+    ...(resolutionScale === 1 ? {} : { resolutionScale }),
   };
   const encoded = JSON.stringify(invocation);
   if (!validWebGL2EffectText(encoded))

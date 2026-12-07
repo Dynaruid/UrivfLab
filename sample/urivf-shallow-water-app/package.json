@@ -1,0 +1,85 @@
+{
+  "name": "@urivf/shallow-water",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare:web": "urivf prepare --app . --target web",
+    "dev:web": "urivf dev --app . --target web",
+    "build:web": "urivf build --app . --target web",
+    "run:web": "urivf run --app . --target web",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0.tgz",
+    "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0.tgz",
+    "@urivf/material": "file:.urivf/supply/urivf-material-0.2.0.tgz",
+    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0.tgz",
+    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0.tgz",
+    "@urivf/platform-core": "file:.urivf/supply/urivf-platform-core-0.1.0.tgz",
+    "@urivf/platform-web": "file:.urivf/supply/urivf-platform-web-0.1.0.tgz",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": {
+    "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0.tgz",
+    "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0.tgz",
+    "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0.tgz",
+    "vite": "8.3.8",
+    "typescript": "7.0.2",
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2"
+  },
+  "urivf": {
+    "schema": "urivf.app/v5",
+    "name": "ShallowWater",
+    "displayName": "Shallow water",
+    "appEntry": "./src/index.ts",
+    "platforms": [
+      "web"
+    ],
+    "packages": [
+      "@urivf/material"
+    ],
+    "crossOriginIsolated": true,
+    "assets": [
+      {
+        "id": "roboto-regular",
+        "kind": "font",
+        "fontFamily": "Roboto",
+        "path": "./assets/fonts/Roboto-regular.ttf",
+        "notice": {
+          "path": "./assets/fonts/LICENSE.roboto.txt"
+        }
+      },
+      {
+        "id": "roboto-medium",
+        "kind": "font",
+        "fontFamily": "Roboto",
+        "path": "./assets/fonts/Roboto-medium.ttf",
+        "notice": {
+          "path": "./assets/fonts/LICENSE.roboto.txt"
+        }
+      },
+      {
+        "id": "roboto-bold",
+        "kind": "font",
+        "fontFamily": "Roboto",
+        "path": "./assets/fonts/Roboto-bold.ttf",
+        "notice": {
+          "path": "./assets/fonts/LICENSE.roboto.txt"
+        }
+      }
+    ],
+    "targets": {
+      "web": {
+        "pwa": {
+          "id": "/apps/urivf-shallow-water",
+          "shortName": "Shallow water",
+          "themeColor": "#fffbfe"
+        }
+      }
+    }
+  }
+}

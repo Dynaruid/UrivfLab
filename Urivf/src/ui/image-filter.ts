@@ -98,12 +98,15 @@ export abstract class ImageFilter {
     {
       bounds,
       samplingRadius = 0,
+      resolutionScale = 1,
       parameters = new Uint8Array(),
       time = 0,
       fallback = { source: passthrough, uniforms: [] },
     }: {
       readonly bounds: Rect;
       readonly samplingRadius?: number;
+      /** Fraction of the capture dimensions used for fragment output, in (0, 1]. */
+      readonly resolutionScale?: number;
       readonly parameters?: Uint8Array;
       readonly time?: number;
       readonly fallback?: { readonly source: string; readonly uniforms: readonly number[] };
@@ -111,7 +114,7 @@ export abstract class ImageFilter {
   ): ImageFilter {
     return new ValueImageFilter({
       kind: 'runtimeFilter',
-      webGL2: encodeWebGL2Effect(assets, parameters, time),
+      webGL2: encodeWebGL2Effect(assets, parameters, time, resolutionScale),
       source: fallback.source,
       uniforms: fallback.uniforms,
       bounds,

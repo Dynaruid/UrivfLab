@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "generator": "urivf-wgsl",
+  "compiler": {
+    "version": "0.1.0",
+    "nagaWasiCli": "0.1.0"
+  },
+  "assetId": "PointerWater",
+  "profile": "webgl2-fragment",
+  "sourceEntryPoint": "shade",
+  "entryPoint": "main",
+  "sourceSha256": "4191b47084e6e5239d6d45092064f27f3674f19e6fc6eb1db33c64057d0e2edf",
+  "definitionSha256": "c113c65aba4dd5d877749a3e3428cc9b4346bb6ea8347f77638bbe28f5310a2e",
+  "files": {
+    "vertex.glsl": "9953cf4496f92d44352092d56ba22b3120b0bb078d2148e0f26047a251da22d2",
+    "fragment.glsl": "f7fdce5b75013cb28add012e7b677bd22362cda809216b5d841d61a0f2f8209d",
+    "webgl2-bindings.json": "a378231bed380fba198e1d24197be2cf59f4917eb8bc8564b9a8f839f1ba53b3"
+  }
+}

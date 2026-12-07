@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: BSD-3-Clause
+uniform float3 item; // diameter in logical pixels, valve flag, open flag
+
+float disc(float2 p, float radius) {
+    return 1.0 - smoothstep(radius - 0.018, radius + 0.018, length(p));
+}
+
+half4 oyster(float2 p) {
+    p = float2(0.97*p.x + 0.24*p.y, -0.24*p.x + 0.97*p.y);
+    float2 q = (p - float2(0.0, 0.08)) / float2(0.83, 0.66);
+    float angle = atan(q.x, 1.28 - q.y);
+    float fan = cos(32.0 * angle);
+    float shell = disc(q, 0.95 + 0.044 * fan);
+    float rim = 0.5 + 0.5 * cos(32.0 * angle + 0.65);
+    float bands = sin(48.0 * length(q - float2(0.0, 1.18)));
+    float3 stone = mix(float3(0.53, 0.29, 0.21), float3(0.98, 0.79, 0.58), rim);
+    stone += 0.032 * bands - 0.10 * q.y;
+    float3 col = stone;
+    if (item.z > 0.5) {
+        float inner = disc(q + float2(0.0, 0.025), 0.80);
+        float sheen = sin(4.0 * q.x + 5.3 * q.y);
+        float3 nacre = mix(float3(0.48, 0.29, 0.35), float3(0.98, 0.82, 0.76),
+                           0.54 + 0.27 * sheen - 0.15 * q.y);
+        col = mix(stone, nacre, inner);
+        float2 gem = (p - float2(0.04, 0.09)) / 0.26;
+        col *= 1.0 - 0.36 * disc(gem - float2(0.24, 0.28), 1.04);
+        float z = sqrt(max(0.0, 1.0 - dot(gem, gem)));
+        float lighting = max(0.0, dot(float3(gem, z), float3(-0.42, -0.58, 0.69)));
+        float3 pearl = mix(float3(0.53, 0.56, 0.65), float3(1.0, 0.98, 0.87), lighting);
+        pearl += 0.26 * disc(gem + float2(0.28, 0.38), 0.20);
+        col = mix(col, pearl, disc(gem, 1.0));
+    }
+    float shadow = 0.29 * disc(q - float2(0.09, 0.14), 0.99);
+    return half4(col * shell + float3(0.22, 0.17, 0.12) * shadow * (1.0-shell),
+                 shell + shadow * (1.0-shell));
+}
+
+half4 valve(float2 p) {
+    float r = length(p);
+    float a = atan(p.y, p.x);
+    float foot = disc(p - float2(0.02, 0.05), 0.77 + 0.07*sin(3.0*a) + 0.035*sin(7.0*a));
+    float grain = fract(sin(dot(floor(p*68.0), float2(42.1, 15.9))) * 421.7);
+    float3 col = float3(0.40, 0.43, 0.36) - p.y*0.12 + 0.055*grain;
+    col = mix(col, float3(0.17, 0.22, 0.18), disc(p, 0.58));
+    float angle = a + item.z * 0.85;
+    float spokes = (1.0-smoothstep(0.045, 0.082, r*abs(sin(3.0*angle)))) * disc(p, 0.49);
+    float ring = 1.0 - smoothstep(0.073, 0.105, abs(r - 0.48));
+    float bevel = 0.60 + 0.32*cos(a + 2.0) + 0.14*cos(29.0*(r - 0.46));
+    col = mix(col, float3(0.86, 0.52, 0.25) * bevel, max(ring, spokes));
+    col = mix(col, float3(0.86, 0.71, 0.43) - p.y*0.37, disc(p, 0.165));
+    col = mix(col, float3(0.16, 0.19, 0.16), disc(p, 0.085));
+    return half4(col * foot, foot);
+}
+
+half4 main(float2 pos) {
+    float2 p = 2.0 * pos / item.x - 1.0;
+    return item.y > 0.5 ? valve(p) : oyster(p);
+}

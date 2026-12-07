@@ -2,7 +2,7 @@
 
 [English](README.md) | **한국어**
 
-저장소 루트에서 `npm run deploy`를 실행해 플랫폼을 선택하고 Demo, Testbed, Testbed3, Cupertino2 중 하나를 고릅니다. 빌드에 필요한 워크스페이스 패키지가 없으면 루트에서 `npm ci`를 실행합니다. 이어서 SDK를 빌드하고, 앱 의존성을 설치하거나 갱신해야 할 때는 앱 디렉터리에서 `npm install`을 실행합니다. [저장소 준비 절차](../../README.ko.md#testbed와-demo-실행)
+저장소 루트에서 `npm run deploy`를 실행해 플랫폼과 샘플을 선택합니다. Web에서는 Demo, Testbed, Testbed3, Cupertino2, ShallowWater를 고를 수 있습니다. 빌드에 필요한 워크스페이스 패키지가 없으면 루트에서 `npm ci`를 실행합니다. 이어서 SDK를 빌드하고, 앱 의존성을 설치하거나 갱신해야 할 때는 앱 디렉터리에서 `npm install`을 실행합니다. [저장소 준비 절차](../../README.ko.md#testbed와-demo-실행)
 
 Xcode가 설치된 Mac에서 macOS 데스크톱 앱을 빌드하고 실행하려면 다음 명령을 사용합니다.
 
@@ -26,7 +26,7 @@ npm run deploy "--" --list
 npm run deploy "--" --target web --app Demo
 npm run deploy "--" --target windows --app Testbed --no-launch
 npm run deploy "--" --target linux --app Testbed3
-npm run deploy "--" --target web --app Testbed3
+npm run deploy "--" --target web --app ShallowWater --mode release
 npm run deploy "--" --target android --destination emulator --list
 npm run deploy "--" --target android --app Demo --mode release
 ```
