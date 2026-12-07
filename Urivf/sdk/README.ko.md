@@ -2,11 +2,11 @@
 
 [English](README.md) | **한국어**
 
-`src/index.ts`가 React 컴포넌트와 함께 `startFrontend`를 호출합니다. 컴포넌트는 위젯 정의와 전달받은 옵션을 `@urivf/sdk/frontend/dom/surface`의 `ApplicationSurface`에 넘깁니다. 백엔드 식별값을 확인한 뒤 화면을 마운트합니다. 공용 DOM 구현이 캔버스 리소스, 포인터·키보드, IME, 선택과 접근성을 처리합니다.
+`src/index.tsx`는 React 컴포넌트 `App`을 내보냅니다. Vite는 백엔드와 CanvasKit을 준비하는 동안 이 컴포넌트를 불러옵니다. 컴포넌트는 위젯 정의와 전달받은 옵션을 `@urivf/sdk/frontend/dom/surface`의 `ApplicationSurface`에 넘깁니다. 백엔드 식별값을 확인한 뒤 화면을 마운트합니다. 공용 DOM 구현이 캔버스 리소스, 포인터·키보드, IME, 선택과 접근성을 처리합니다.
 
 `getFrontendHost()`는 타깃, OS, 백엔드 식별값과 창 기능을 돌려줍니다. `@urivf/sdk/frontend/dom/environment`의 `invokeAppBackend('app.example', 10)`으로 앱 Rust 라이브러리에서 등록한 명령을 호출할 수 있습니다. CanvasKit 렌더링과 프레임 스케줄링은 DOM에서 처리합니다.
 
-`urivf.targets.native.windows`의 해당 창에 `macosAcrylic: true` 또는 `windowsAcrylic: true`를 지정하면 창 배경에 아크릴 효과를 사용할 수 있습니다. 처음에는 꺼져 있습니다. 지원되는 창에서 같은 모듈의 `await windowAcrylicFor()?.setEnabled(true)`를 호출한 뒤 페이지와 캔버스 배경을 투명하게 하면 창 뒤의 흐림 효과가 보입니다. [Testbed 3 구현](../../sample/urivf-testbed-app-3/src/app-surface.tsx)
+`urivf.targets.native.windows`의 해당 창에 `macosAcrylic: true` 또는 `windowsAcrylic: true`를 지정하면 창 배경에 아크릴 효과를 사용할 수 있습니다. 처음에는 꺼져 있습니다. 지원되는 창에서 같은 모듈의 `await windowAcrylicFor()?.setEnabled(true)`를 호출한 뒤 페이지와 캔버스 배경을 투명하게 하면 창 뒤의 흐림 효과가 보입니다. [Testbed 3 구현](../../sample/urivf-testbed-app-3/src/index.tsx)
 
 위젯에서는 `Clipboard`와 `HapticFeedback`을 사용합니다. 웹과 PWA에서 앱 백엔드 Wasm은 클립보드·권한 변경·진동을 캔버스가 속한 창에 연결합니다. 데스크톱 브라우저의 편집 메뉴는 읽기 권한을 확인한 경우에만 텍스트를 미리 읽습니다. Tauri의 Android·iOS 창은 햅틱 플러그인을 선택적으로 사용하고, Android 창은 시스템 뒤로 가기를 현재 내비게이터에 연결할 수 있습니다. 창 설정과 대체 동작은 CLI 가이드를 참고하세요.
 

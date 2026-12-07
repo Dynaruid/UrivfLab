@@ -46,7 +46,8 @@
     "schema": "urivf.app/v4",
     "packages": ["@urivf/material", "@urivf/cupertino", "@urivf/example-counter"],
     "name": "UrivfTestbed",
-    "appEntry": "./src/index.ts",
+    "appEntry": "./src/index.tsx",
+    "appEntryExport": "App",
     "assets": [
       {
         "id": "sample-font",

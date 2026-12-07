@@ -71,7 +71,7 @@ function populateApp(destination, name, designs, packages, { selected, staticWeb
       if (relative.replaceAll('\\', '/').startsWith('assets/pwa')) return false;
       if (noBackend && top === 'backend') return false;
       if (designs.length < 2 && relative.startsWith('src' + path.sep))
-        return ['index.ts', 'app-surface.tsx', 'style.css'].includes(path.basename(relative));
+        return ['index.tsx', 'style.css'].includes(path.basename(relative));
       return true;
     },
   });

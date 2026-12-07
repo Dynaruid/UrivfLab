@@ -4,7 +4,7 @@
 
 **English** | [한국어](README.ko.md)
 
-Urivf brings Flutter's widget and rendering model to TypeScript. React DOM hosts the shared widget tree and CanvasKit/Ganesh renders it. An app uses `src/index.ts` for its UI and `backend/src/lib.rs` for shared Rust commands. The Web target calls Rust through Wasm. The Tauri target links it into the generated native host.
+Urivf brings Flutter's widget and rendering model to TypeScript. React DOM hosts the shared widget tree and CanvasKit/Ganesh renders it. An app uses `src/index.tsx` for its UI and `backend/src/lib.rs` for shared Rust commands. The Web target calls Rust through Wasm. The Tauri target links it into the generated native host.
 
 Select app platforms with `--platforms web,android,windows` at creation. See the [CLI guide](Urivf/sdk/tooling/cli/README.md) for v4 migration and IDE builds.
 

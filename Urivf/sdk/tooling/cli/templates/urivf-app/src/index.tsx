@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import './style.css';
 import { describeError } from '@urivf/core/foundation/errors';
 import { useMemo, useState } from 'react';
 import { ApplicationSurface } from '@urivf/sdk/frontend/dom/surface';

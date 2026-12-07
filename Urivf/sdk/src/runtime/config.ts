@@ -119,6 +119,8 @@ export interface UrivfConfig {
   readonly name: string;
   readonly displayName?: string;
   readonly appEntry: string;
+  /** React component export to mount. Omit for a self-starting entry module. */
+  readonly appEntryExport?: string;
   readonly packages?: readonly string[];
   readonly assets: readonly AppAsset[];
   readonly crossOriginIsolated?: boolean;
@@ -275,6 +277,12 @@ export function defineConfig(configuration: unknown): UrivfConfig {
     throw new Error('Invalid app displayName');
   /* oxlint-enable no-control-regex */
   localPath(value.appEntry);
+  const { appEntryExport } = value;
+  if (
+    appEntryExport !== undefined &&
+    (typeof appEntryExport !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(appEntryExport))
+  )
+    throw new Error('appEntryExport must name a component export');
   if (
     value.packages !== undefined &&
     (!Array.isArray(value.packages) ||
@@ -354,6 +362,7 @@ export function defineConfig(configuration: unknown): UrivfConfig {
     name,
     ...(displayName === undefined ? {} : { displayName }),
     appEntry,
+    ...(appEntryExport === undefined ? {} : { appEntryExport }),
     ...(value.packages ? { packages: Object.freeze([...value.packages]) } : {}),
     assets,
     crossOriginIsolated: value.crossOriginIsolated ?? true,

@@ -45,7 +45,8 @@
     ],
     "name": "UrivfCupertinoApp2",
     "displayName": "Urivf Cupertino App 2",
-    "appEntry": "./src/index.ts",
+    "appEntry": "./src/index.tsx",
+    "appEntryExport": "App",
     "assets": [
       {
         "id": "roboto-regular",

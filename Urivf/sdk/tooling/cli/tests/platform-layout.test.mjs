@@ -9,6 +9,7 @@ import { once } from 'node:events';
 import { createServer, connect } from 'node:net';
 import { forwardIosDevPort } from '../src/tauri-platforms.mjs';
 import { appPlatforms, defineConfig } from '@urivf/sdk/runtime/config';
+import { createApp } from '../src/create-app.mjs';
 import { changePlatforms } from '../src/platform-changes.mjs';
 import { platformFiles, selectPlatforms } from '../src/platform-projects.mjs';
 import { androidManifest, writeDeviceAndroidLinks } from '../src/tauri-device-host.mjs';
@@ -63,6 +64,20 @@ const manifest = () => ({
     targets: { web: {}, native: { identifier: 'example.app' } },
     backend: { manifest: './shared/Cargo.toml' },
   },
+});
+
+test('generated apps keep the component entry for every design selection', { timeout }, (t) => {
+  const { app } = fixture(t);
+  for (const designs of [[], ['material'], ['cupertino'], ['material', 'cupertino']]) {
+    const directory = path.join(app, designs.join('-') || 'basic');
+    createApp(directory, { designs, platforms: ['web'], noBackend: true });
+    const read = (file) => fs.readFileSync(path.join(directory, file), 'utf8');
+    const { appEntry, appEntryExport } = defineConfig(JSON.parse(read('package.json')).urivf);
+    assert.equal(appEntry, './src/index.tsx');
+    assert.equal(appEntryExport, 'App');
+    assert.match(read(appEntry), /export function App\(/);
+    assert.match(read('web/index.html'), /data-urivf-entry/);
+  }
 });
 
 test('v5 selection, legacy target expansion and platform archives', { timeout }, () => {

@@ -47,6 +47,7 @@ function identity(data) {
     name,
     version,
     appEntry,
+    appEntryExport,
     entry,
     sdkVersion,
     rendererWorker,
@@ -64,6 +65,7 @@ function identity(data) {
     name,
     version,
     appEntry,
+    ...(appEntryExport ? { appEntryExport } : {}),
     entry,
     sdkVersion,
     ...(rendererWorker ? { rendererWorker } : {}),
@@ -284,6 +286,7 @@ export async function buildFrontend(
     name: config.name,
     version,
     appEntry: config.appEntry,
+    appEntryExport: config.appEntryExport,
     entry,
     sdkVersion: readJson(path.join(value.roots['@urivf/sdk'], 'package.json')).version,
     rendererWorker: workers[0],
@@ -353,6 +356,7 @@ export function verifyFrontend(
     data.name !== config.name ||
     data.version !== version ||
     data.appEntry !== config.appEntry ||
+    data.appEntryExport !== config.appEntryExport ||
     typeof data.sdkVersion !== 'string' ||
     (sdk && data.sdkVersion !== sdk.version)
   )

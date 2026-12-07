@@ -62,7 +62,7 @@ export function main() {
 }
 ```
 
-Declare `app-font` in the application's `package.json` under `urivf.assets`. Pass `main().definition` to the shared DOM `ApplicationSurface`. [Testbed 3 integration](../sample/urivf-testbed-app-3/src/app-surface.tsx)
+Declare `app-font` in the application's `package.json` under `urivf.assets`. Pass `main().definition` to the shared DOM `ApplicationSurface`. [Testbed 3 integration](../sample/urivf-testbed-app-3/src/index.tsx)
 
 Each View owns its BuildOwner, PipelineOwner, scheduler, focus, and mounted State. Use `StatefulWidget` and `State.setState` from `framework/widgets/framework` for local state, and keys to preserve identity when children move. The `createRoot(context, scheduler)` callback receives View services and the host-driven frame scheduler.
 

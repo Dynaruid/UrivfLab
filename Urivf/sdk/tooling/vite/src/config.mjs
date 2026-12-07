@@ -4,6 +4,7 @@ import path from 'node:path';
 import { readFeatures } from '@urivf/tooling-contracts/feature-packages';
 import { isBuiltin } from 'node:module';
 import { createHash } from 'node:crypto';
+import react from '@vitejs/plugin-react';
 import { mergeConfig } from 'vite';
 import { frontendHtml, appFiles, inspectRunner, prepareRunnerFiles, readApp } from './runner.mjs';
 import { mediaType } from './content.mjs';
@@ -20,6 +21,8 @@ const within = (directory, file) => {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 };
 const backendId = 'virtual:urivf-backend';
+const frontendEntry = '/__urivf/entry.js';
+const jsxModule = /\.[jt]sx$/;
 const designPackages = ['@urivf/material', '@urivf/cupertino'];
 
 export const crossOriginIsolationHeaders = Object.freeze({
@@ -31,9 +34,14 @@ export function defineAppConfig(directory, overrides = {}) {
   const value = inspectRunner(directory);
   const { app, roots } = value;
   const packages = Object.keys(roots).filter((name) => name !== 'vite');
+  const hasReactPlugin = overrides.plugins
+    ?.flat(Infinity)
+    .some((plugin) => plugin?.name === 'vite:react-refresh');
   return mergeConfig(
     {
       root: app,
+      plugins:
+        value.config.appEntryExport && !hasReactPlugin ? [react({ include: jsxModule })] : [],
       base: './',
       publicDir: false,
       cacheDir: path.join(app, '.urivf/vite'),
@@ -144,8 +152,10 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
     const graph = instance.environments.client.moduleGraph;
     if (file) graph.onFileChange(file.replaceAll('\\', '/'));
     else {
-      const module = graph.getModuleById('\0' + backendId);
-      if (module) graph.invalidateModule(module);
+      for (const id of [backendId, frontendEntry]) {
+        const module = graph.getModuleById('\0' + id);
+        if (module) graph.invalidateModule(module);
+      }
     }
   }
   const updates = dev
@@ -169,9 +179,10 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
             file === path.join(app, 'package-lock.json')
           )
             return 'ignore';
-          if (file === path.resolve(app, value.config.appEntry)) return 'entry';
-          if (fastRefresh && /\.[jt]sx$/.test(file)) return 'vite';
-          return 'widget';
+          const entry = file === path.resolve(app, value.config.appEntry);
+          if (fastRefresh && jsxModule.test(file) && (!entry || value.config.appEntryExport))
+            return 'vite';
+          return entry ? 'entry' : 'widget';
         },
         refresh() {
           pendingAssets = assetInputs(readApp(app).config);
@@ -255,10 +266,21 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
       return { optimizeDeps };
     },
     resolveId(id) {
-      if (id === backendId) return '\0' + id;
+      if (id === backendId || (id === frontendEntry && value.config.appEntryExport))
+        return '\0' + id;
     },
     load(id) {
       if (id === '\0' + backendId) return moduleSource();
+      if (id === '\0' + frontendEntry && value.config.appEntryExport) {
+        const { appEntry, appEntryExport } = value.config;
+        return `import { startLazyFrontend } from '@urivf/vite/client';
+startLazyFrontend(async () => {
+  const module = await import(${JSON.stringify('/' + appEntry.slice(2))});
+  const component = module[${JSON.stringify(appEntryExport)}];
+  if (!component) throw new Error(${JSON.stringify(appEntry + ' must export ' + appEntryExport)});
+  return component;
+});`;
+      }
     },
     configResolved(config) {
       fastRefresh = config.plugins.some(({ name }) => name === 'vite:react-refresh');
@@ -268,11 +290,15 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
       handler(html) {
         const marker = /<script\b[^>]*\bdata-urivf-entry\b[^>]*>\s*<\/script>/i;
         const entry = '/' + value.config.appEntry.slice(2);
+        const src = value.config.appEntryExport ? frontendEntry : entry;
         if (marker.test(html))
-          return html.replace(marker, '<script type="module" src="' + entry + '"></script>');
-        if (!html.includes('src="' + entry + '"') && !html.includes("src='" + entry + "'"))
-          throw new Error('index.html must load the appEntry module: ' + entry);
-        return html;
+          return html.replace(marker, '<script type="module" src="' + src + '"></script>');
+        for (const quote of ['"', "'"]) {
+          const attribute = 'src=' + quote + entry + quote;
+          if (html.includes(attribute))
+            return html.replace(attribute, 'src=' + quote + src + quote);
+        }
+        throw new Error('index.html must load the appEntry module: ' + entry);
       },
     },
     configureServer(instance) {
@@ -340,6 +366,8 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
         const name = request.pathname.slice(1);
         if (
           !/^(?:runtime|assets|icons|licenses)\//.test(name) ||
+          // Vite transforms asset imports (including raw shaders and JSON) into modules.
+          (name.startsWith('assets/') && request.searchParams.has('import')) ||
           !['GET', 'HEAD'].includes(req.method)
         )
           return next();

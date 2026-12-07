@@ -50,7 +50,8 @@
     ],
     "name": "UrivfTestbed3",
     "crossOriginIsolated": true,
-    "appEntry": "./src/index.ts",
+    "appEntry": "./src/index.tsx",
+    "appEntryExport": "App",
     "assets": [
       {
         "id": "roboto-regular",

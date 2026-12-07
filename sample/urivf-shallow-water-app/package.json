@@ -35,7 +35,8 @@
     "schema": "urivf.app/v5",
     "name": "ShallowWater",
     "displayName": "Shallow water",
-    "appEntry": "./src/index.ts",
+    "appEntry": "./src/index.tsx",
+    "appEntryExport": "App",
     "platforms": [
       "web"
     ],
