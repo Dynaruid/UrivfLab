@@ -20,7 +20,9 @@ struct Beach {
     vec4 k;
     vec4 amp;
     vec4 phase;
-    uint quality;
+    uint detailed_foam;
+    uint detailed_reflections;
+    uint refracted_sand_light;
 };
 struct Surface {
     vec3 wave;
@@ -275,7 +277,7 @@ float beach_foam(float distance_, float along_2, float advance, float shoal, flo
     vec2 drift = vec2(((along_2 * 0.052) - (0.15 * t)), ((distance_ * 0.071) + (0.23 * t)));
     float _e37 = noise((2.7 * drift));
     wall = _e37;
-    uint _e41 = _group_1_binding_0_fs.quality;
+    uint _e41 = _group_1_binding_0_fs.detailed_foam;
     if ((_e41 != 0u)) {
         float _e60 = bubble_wall((drift + vec2((1.8 * _e23), ((0.62 * sin(((drift.x * 0.61) + (t * 0.3)))) + (0.22 * _e37)))));
         wall = _e60;

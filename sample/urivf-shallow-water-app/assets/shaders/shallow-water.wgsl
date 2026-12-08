@@ -16,7 +16,9 @@ struct Beach {
     lamp: vec4f,
     packets: array<vec4u, 16>, // pairs of normalized 16-bit values, packed by Beach.parameters()
     dx: vec4f, dy: vec4f, k: vec4f, amp: vec4f, phase: vec4f,
-    quality: u32, // 0 = Low, 1 = Medium, 2 = High
+    detailed_foam: u32,
+    detailed_reflections: u32,
+    refracted_sand_light: u32,
 }
 @group(1) @binding(0) var<uniform> beach: Beach;
 
@@ -212,7 +214,7 @@ fn beach_foam(distance: f32, along: f32, advance: f32, shoal: f32, pixel: f32) -
     let drift = vec2f(along * 0.052 - 0.15*t, distance * 0.071 + 0.23*t);
     let grain = noise(2.7*drift);
     var wall = grain;
-    if (beach.quality != 0u) {
+    if (beach.detailed_foam != 0u) {
         wall = bubble_wall(drift + vec2f(1.8*density, 0.62*sin(drift.x*0.61 + t*0.3) + 0.22*grain));
     }
     // Air piles up at the leading edge. Farther back, holes open in the draining sheet.
@@ -266,7 +268,7 @@ fn shade(@location(0) uv: vec2f) -> @location(0) vec4f {
 
     let submerged = smoothstep(0.0, 34.0, depth);
     var sand = bed.rgb / max(bed.a, 1e-6);
-    if (beach.quality < 2u && beach.lamp.w > 0.0) {
+    if (beach.refracted_sand_light == 0u && beach.lamp.w > 0.0) {
         // Estimate how the wave curvature focuses sunlight on the bed, using
         // the slopes this pass already has. Logical Y runs opposite to GL Y.
         let curvature = dpdx(wave.y)*output_scale.x - dpdy(wave.z)*output_scale.y;
@@ -277,7 +279,7 @@ fn shade(@location(0) uv: vec2f) -> @location(0) vec4f {
     let transmission = exp(-column * 0.0068);
     let water = mix(vec3f(0.37,0.37,0.35), sand, transmission);
     var surface_slope = -wave.yz;
-    if (beach.quality != 0u) {
+    if (beach.detailed_reflections != 0u) {
         surface_slope = optical_slope(p,wave);
     }
     let surface_normal = normalize(vec3f(surface_slope, 1.0));

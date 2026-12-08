@@ -9,11 +9,11 @@
   "profile": "webgl2-fragment",
   "sourceEntryPoint": "illuminate_sand",
   "entryPoint": "main",
-  "sourceSha256": "69dca83b9c5d289eccebc7c34daeb575ad3b8eba7f0e045c02897a454005364f",
+  "sourceSha256": "e44daf6fb60bd7a052c2c24b3a68e6ea7b446ff4c6ecee91ceae7e5e737223a6",
   "definitionSha256": "8802a6ddebab39e9a0dcfe3cfad9220444430f14742f3c617fe0fb4594a77a96",
   "files": {
     "vertex.glsl": "9953cf4496f92d44352092d56ba22b3120b0bb078d2148e0f26047a251da22d2",
-    "fragment.glsl": "09cb26a45111039360dcc4b69beedf66096b1dfd8aff055f51af4232701efb01",
-    "webgl2-bindings.json": "1e30700ed0d838be07d042f33882a974054ce09084e44975a1a9f537e93d1e30"
+    "fragment.glsl": "8f030f8fb95563a62b2ca350d052c9d81e3e0696073633831ea36e514e566579",
+    "webgl2-bindings.json": "06562663e920d72838b7b709686b589b27684dc4fcbda3b616720528a7aefa6c"
   }
 }

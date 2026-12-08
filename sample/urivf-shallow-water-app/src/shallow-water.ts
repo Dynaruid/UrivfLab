@@ -11,9 +11,7 @@ import { BackdropFilter } from '@urivf/core/framework/widgets/backdrop-filter';
 import {
   Center,
   Column,
-  DecoratedBox,
   Expanded,
-  Padding,
   Positioned,
   Row,
   SizedBox,
@@ -34,8 +32,11 @@ import { LayoutBuilder } from '@urivf/core/framework/widgets/layout-builder';
 import { Overlay, OverlayEntry } from '@urivf/core/framework/widgets/overlay';
 import { Listener } from '@urivf/core/framework/widgets/listener';
 import { IgnorePointer } from '@urivf/core/framework/widgets/pointer-blocking';
-import { MergeSemantics, Semantics } from '@urivf/core/framework/widgets/semantics';
 import { RepaintBoundary } from '@urivf/core/framework/widgets/repaint-boundary';
+import { ScrollConfiguration } from '@urivf/core/framework/widgets/scroll-configuration';
+import { ScrollController } from '@urivf/core/framework/widgets/scroll-controller';
+import { SingleBoxScrollView } from '@urivf/core/framework/widgets/scroll-view';
+import { MergeSemantics, Semantics } from '@urivf/core/framework/widgets/semantics';
 import { SingleTickerProviderStateMixin } from '@urivf/core/framework/widgets/ticker-provider';
 import { Wrap } from '@urivf/core/framework/widgets/wrap';
 import { Color } from '@urivf/core/ui/color';
@@ -55,9 +56,11 @@ import { Beach, type FloatBody } from './beach.ts';
 import { FloatPainter, FloatShadowPainter, GroovesPainter, SandPainter } from './beach-paint.ts';
 import {
   glQualities,
+  qualityPresets,
   shaderResolutions,
   initialGLSettings,
   saveGLSettings,
+  wakeLimits,
   type GLSettings,
 } from './gl-quality.ts';
 import { waveSpacingAt } from './swell.ts';
@@ -98,12 +101,17 @@ const ink = new Color(0xff243c35);
 const titleStyle = new TextStyle({ color: ink, fontSize: 32, fontWeight: FontWeight.bold });
 const hintStyle = new TextStyle({ color: ink, fontSize: 15 });
 const countStyle = new TextStyle({ color: ink, fontSize: 28, fontWeight: FontWeight.bold });
+const sectionStyle = new TextStyle({ color: ink, fontSize: 15, fontWeight: FontWeight.bold });
+const subsectionStyle = new TextStyle({ color: ink, fontSize: 13, fontWeight: FontWeight.bold });
+const controlSurface = 0xfffbf4df;
+const controlTrack = new Color(0xffb9c7b7);
 const controlStyle = M.OutlinedButton.styleFrom({
   foregroundColor: ink,
   padding: EdgeInsets.symmetric({ horizontal: 13, vertical: 8 }),
-  backgroundColor: new Color(0xfffbf4df),
+  backgroundColor: new Color(controlSurface),
   side: new BorderSide({ color: 0xff65786a, width: 1 }),
 });
+const formatPercent = (value: number) => Math.round(value * 100) + '%';
 const sand = Positioned.fill(
   new RepaintBoundary(new CustomPaint(undefined, { painter: new SandPainter() })),
 );
@@ -150,14 +158,14 @@ class SubmergedContent extends InheritedWidget {
 class BeachScene extends StatefulWidget {
   constructor(
     readonly size: Size,
+    readonly playArea: Size,
     readonly scale: number,
     readonly waterLevel: number,
     readonly waveSpacing: number,
     readonly sandLight: number,
     readonly gl: GLSettings,
     readonly playing: boolean,
-    readonly controls: Widget,
-    readonly qualityControl: Widget,
+    readonly submergedControls: Widget,
     key: GlobalKey<BeachSceneState>,
   ) {
     super(key);
@@ -186,7 +194,7 @@ class BeachSceneState extends SingleTickerProviderStateMixin<BeachScene> {
 
   override initState(): void {
     super.initState();
-    this.beach = new Beach(this.widget.size);
+    this.beach = new Beach(this.widget.size, this.widget.playArea);
     this.beach.waterLevel = this.widget.waterLevel;
     this.beach.swell.setSpacing(this.widget.waveSpacing);
     this.tiles = waterTiles(this.widget.size, this.widget.scale);
@@ -206,9 +214,9 @@ class BeachSceneState extends SingleTickerProviderStateMixin<BeachScene> {
         onPointerUp: (e) =>
           this.setState(() => {
             this.beach.moveStroke(e.pointer, e.localPosition, e.timeStamp, this.widget.playing);
-            this.beach.endStroke(e.pointer);
+            this.beach.endStroke(e.pointer, this.widget.playing);
           }),
-        onPointerCancel: (e) => this.beach.endStroke(e.pointer),
+        onPointerCancel: (e) => this.beach.endStroke(e.pointer, false),
       }),
     );
     this.ringControl = this.floatControl(this.beach.ring);
@@ -243,14 +251,14 @@ class BeachSceneState extends SingleTickerProviderStateMixin<BeachScene> {
     this.setState(() => {
       this.oysterOpen = !this.oysterOpen;
       this.oyster = seabedControl('oyster', this.oysterOpen, this.toggleOyster);
-      this.beach.disturbSeabed(seabedPosition('oyster', this.beach.size));
+      this.beach.disturbSeabed(seabedPosition('oyster', this.widget.playArea));
     });
 
   private readonly toggleValve = () =>
     this.setState(() => {
       this.valveOpen = !this.valveOpen;
       this.valve = seabedControl('valve', this.valveOpen, this.toggleValve);
-      this.beach.disturbSeabed(seabedPosition('valve', this.beach.size));
+      this.beach.disturbSeabed(seabedPosition('valve', this.widget.playArea));
     });
 
   resetSand(): void {
@@ -326,10 +334,11 @@ class BeachSceneState extends SingleTickerProviderStateMixin<BeachScene> {
 
   override build(): Widget {
     const beach = this.beach;
-    const outlet = seabedPosition('valve', beach.size);
-    const { quality, resolutionScale } = this.widget.gl;
-    const parameters = beach.parameters(this.widget.sandLight, quality);
-    const tiledPass = (effect: typeof waterEffect) =>
+    const playArea = this.widget.playArea;
+    const outlet = seabedPosition('valve', playArea);
+    const settings = this.widget.gl;
+    const parameters = beach.parameters(this.widget.sandLight, settings, this.widget.playing);
+    const tiledPass = (effect: typeof waterEffect, resolutionScale: number) =>
       this.tiles.map((bounds) =>
         Positioned.fill(
           new BackdropFilter({
@@ -343,7 +352,7 @@ class BeachSceneState extends SingleTickerProviderStateMixin<BeachScene> {
           }),
         ),
       );
-    const water = beach.waterOn ? tiledPass(waterEffect) : [];
+    const water = beach.waterOn ? tiledPass(waterEffect, settings.surfaceResolution) : [];
     if (beach.waterOn) {
       for (const patch of beach.pointerWater.patches(beach.shoreOffset)) {
         // Samples on each side share a gradient node. A small input gutter lets
@@ -361,7 +370,7 @@ class BeachSceneState extends SingleTickerProviderStateMixin<BeachScene> {
                 filter: ImageFilter.webGL2Backdrop(pointerEffect, {
                   bounds,
                   samplingRadius: pointerSamplingRadius,
-                  resolutionScale,
+                  resolutionScale: settings.touchRippleResolution,
                   parameters: patch.parameters,
                   time: beach.time,
                 }),
@@ -377,12 +386,14 @@ class BeachSceneState extends SingleTickerProviderStateMixin<BeachScene> {
       Positioned.fill(
         new RepaintBoundary(new CustomPaint(undefined, { painter: new GroovesPainter(beach) })),
       ),
-      beach.waterOn && quality === 'High' && this.widget.sandLight > 0
-        ? Positioned.fill(new IgnorePointer(new Stack(tiledPass(sandLightEffect))))
+      beach.waterOn && settings.refractedSandLight && this.widget.sandLight > 0
+        ? Positioned.fill(
+            new IgnorePointer(new Stack(tiledPass(sandLightEffect, settings.sandLightResolution))),
+          )
         : new SizedBox(),
       this.shoreInput,
-      placeSeabedControl('oyster', beach.size, this.oyster),
-      placeSeabedControl('valve', beach.size, this.valve),
+      placeSeabedControl('oyster', playArea, this.oyster),
+      placeSeabedControl('valve', playArea, this.valve),
       Positioned.fill(
         new IgnorePointer(
           new CustomPaint(undefined, {
@@ -397,14 +408,13 @@ class BeachSceneState extends SingleTickerProviderStateMixin<BeachScene> {
         ),
       ),
       this.valveOpen && beach.wet(outlet.x, outlet.y) ? bubblePlume(outlet, beach) : new SizedBox(),
-      this.widget.controls,
+      this.widget.submergedControls,
     ]);
     return new Stack([
       Positioned.fill(new SubmergedContent(content, this.bedOverlay)),
       Positioned.fill(new IgnorePointer(new Stack(water))),
       this.floating(beach.ring, this.ringControl),
       this.floating(beach.lamp, this.lampControl),
-      this.widget.qualityControl,
     ]);
   }
 
@@ -423,6 +433,7 @@ export class ShallowWaterScreen extends StatefulWidget {
 
 class ShallowWaterState extends State<ShallowWaterScreen> {
   private readonly sceneKey = new GlobalKey<BeachSceneState>('Beach');
+  private readonly settingsScroll = new ScrollController({ keepScrollOffset: false });
   private shells = 0;
   private waterLevel = 0.65;
   private spacingPosition = 0.5;
@@ -432,131 +443,202 @@ class ShallowWaterState extends State<ShallowWaterScreen> {
   private playing: boolean | undefined;
 
   private sliderControl(
-    width: number,
     label: string,
     format: (n: number) => string,
     options: M.SliderOptions,
   ): Widget {
-    const slider = new M.Slider({
-      ...options,
-      semanticFormatterCallback: format,
-      activeColor: ink,
-      inactiveColor: new Color(0xffb9c7b7),
+    const slider = new MergeSemantics({
+      child: new Semantics({
+        label,
+        child: new M.Slider({
+          ...options,
+          semanticFormatterCallback: format,
+          activeColor: ink,
+          inactiveColor: controlTrack,
+        }),
+      }),
     });
-    return new SizedBox(
-      width,
-      44,
-      new DecoratedBox(
-        new Padding(
-          EdgeInsets.symmetric({ horizontal: 12 }),
-          new Row([
-            new Text(label, { style: hintStyle }),
-            new Expanded(new MergeSemantics({ child: new Semantics({ label, child: slider }) })),
-            new SizedBox(50, undefined, new Text(format(options.value), { style: hintStyle })),
-          ]),
-        ),
-        0xfffbf4df,
-        22,
-      ),
-    );
+    const name = new Text(label, { style: hintStyle });
+    const value = new Text(format(options.value), { style: hintStyle });
+    return new Column([new Row([new Expanded(name), value]), slider], {
+      mainSize: 'min',
+      crossAlign: 'stretch',
+    });
   }
 
-  private controlBar(availableWidth: number, buttons: Widget): Widget {
-    const columns = availableWidth >= 730 ? 3 : availableWidth >= 510 ? 2 : 1;
-    const width = Math.min(304, (availableWidth - 8 * (columns - 1)) / columns);
-    const percent = (value: number) => Math.round(value * 100) + '%';
-    return new Wrap(
-      [
-        this.sliderControl(width, 'Water level', percent, {
-          id: 'beach-water-level',
-          value: this.waterLevel,
-          onChangeStart: (value) => {
-            if (value > 0) this.restoreLevel = value;
-          },
-          onChanged: (value) =>
-            this.setState(() => {
-              this.waterLevel = Math.round(value * 100) / 100;
-            }),
-        }),
-        this.sliderControl(width, 'Wave spacing', (value) => waveSpacingAt(value) + ' px', {
-          id: 'beach-wave-spacing',
-          value: this.spacingPosition,
-          onChanged: (value) =>
-            this.setState(() => {
-              this.spacingPosition = value;
-            }),
-        }),
-        this.sliderControl(width, 'Sand light', percent, {
-          id: 'beach-sand-light',
-          value: this.sandLight,
-          onChanged: (value) =>
-            this.setState(() => {
-              this.sandLight = Math.round(value * 100) / 100;
-            }),
-        }),
-        buttons,
-      ],
-      { alignment: 'center', crossAxisAlignment: 'center', spacing: 8, runSpacing: 4 },
-    );
+  private waterControls(): Widget[] {
+    return [
+      this.sliderControl('Water level', formatPercent, {
+        id: 'beach-water-level',
+        value: this.waterLevel,
+        onChangeStart: (value) => {
+          if (value > 0) this.restoreLevel = value;
+        },
+        onChanged: (value) =>
+          this.setState(() => {
+            this.waterLevel = Math.round(value * 100) / 100;
+          }),
+      }),
+      this.sliderControl('Wave spacing', (value) => waveSpacingAt(value) + ' px', {
+        id: 'beach-wave-spacing',
+        value: this.spacingPosition,
+        onChanged: (value) =>
+          this.setState(() => {
+            this.spacingPosition = value;
+          }),
+      }),
+    ];
   }
 
-  private updateGL(settings: GLSettings): void {
-    if (
-      settings.quality === this.gl.quality &&
-      settings.resolutionScale === this.gl.resolutionScale
-    )
-      return;
+  private updateGL(changes: Partial<GLSettings>): void {
+    const keys = Object.keys(changes) as (keyof GLSettings)[];
+    if (keys.every((key) => changes[key] === this.gl[key])) return;
     this.setState(() => {
-      this.gl = settings;
+      this.gl = { ...this.gl, ...changes };
     });
-    saveGLSettings(settings);
+    saveGLSettings(this.gl);
   }
 
-  private glControls(width: number): Widget {
-    const qualityAt = (value: number) => glQualities[Math.round(value)]!;
-    const quality = this.sliderControl(width, 'GL quality', qualityAt, {
-      id: 'beach-gl-quality',
-      value: glQualities.indexOf(this.gl.quality),
-      max: glQualities.length - 1,
-      divisions: glQualities.length - 1,
-      onChanged: (value) => this.updateGL({ ...this.gl, quality: qualityAt(value) }),
+  private effectToggle(
+    label: string,
+    key: 'detailedFoam' | 'detailedReflections' | 'refractedSandLight',
+  ): Widget {
+    return new M.CheckboxListTile({
+      id: `beach-${key}`,
+      title: new Text(label, { style: hintStyle }),
+      value: this.gl[key],
+      onChanged: (value) => this.updateGL({ [key]: value === true }),
+      activeColor: ink,
+      checkColor: new Color(controlSurface),
+      side: new BorderSide({ color: ink.toARGB32(), width: 1.5 }),
+      contentPadding: EdgeInsets.zero,
+      minTileHeight: 48,
     });
-    const resolution = this.sliderControl(
-      width,
-      'Shader resolution',
-      (value) => Math.round(value * 100) + '%',
-      {
-        id: 'beach-shader-resolution',
-        value: this.gl.resolutionScale,
-        min: shaderResolutions[0],
-        max: 1,
-        divisions: shaderResolutions.length - 1,
-        onChanged: (resolutionScale) => this.updateGL({ ...this.gl, resolutionScale }),
-      },
+  }
+
+  private resolutionControl(
+    label: string,
+    key: 'surfaceResolution' | 'sandLightResolution' | 'touchRippleResolution',
+    enabled = true,
+  ): Widget {
+    const resolutionAt = (value: number) => shaderResolutions[Math.round(value)]!;
+    return this.sliderControl(label, (value) => formatPercent(resolutionAt(value)), {
+      id: `beach-${key}`,
+      value: shaderResolutions.indexOf(this.gl[key]),
+      max: shaderResolutions.length - 1,
+      divisions: shaderResolutions.length - 1,
+      onChanged: enabled ? (value) => this.updateGL({ [key]: resolutionAt(value) }) : null,
+    });
+  }
+
+  private renderingControls(): Widget[] {
+    const presets = new Wrap(
+      glQualities.map(
+        (level) =>
+          new M.OutlinedButton({
+            id: `beach-preset-${level.toLowerCase()}`,
+            child: new Text(level),
+            semanticsLabel: `${level} quality preset`,
+            style: controlStyle,
+            onPressed: () => this.updateGL(qualityPresets[level]),
+          }),
+      ),
+      { spacing: 6, runSpacing: 4 },
     );
-    return new Column([quality, resolution], { mainSize: 'min', spacing: 4 });
+    const wakeLimitAt = (value: number) => wakeLimits[Math.round(value)]!;
+    return [
+      this.settingsSection('Presets', [presets], subsectionStyle),
+      this.settingsSection(
+        'Effects',
+        [
+          this.effectToggle('Detailed foam', 'detailedFoam'),
+          this.effectToggle('Ripple reflections', 'detailedReflections'),
+          this.sliderControl('Rendered wakes', (value) => String(wakeLimitAt(value)), {
+            id: 'beach-wake-limit',
+            value: wakeLimits.indexOf(this.gl.wakeLimit),
+            max: wakeLimits.length - 1,
+            divisions: wakeLimits.length - 1,
+            onChanged: (value) => this.updateGL({ wakeLimit: wakeLimitAt(value) }),
+          }),
+          this.effectToggle('Refracted sand light', 'refractedSandLight'),
+          this.sliderControl('Sand light intensity', formatPercent, {
+            id: 'beach-sand-light',
+            value: this.sandLight,
+            onChanged: (value) =>
+              this.setState(() => {
+                this.sandLight = Math.round(value * 100) / 100;
+              }),
+          }),
+        ],
+        subsectionStyle,
+      ),
+      this.settingsSection(
+        'Resolution',
+        [
+          this.resolutionControl('Water surface resolution', 'surfaceResolution'),
+          this.resolutionControl(
+            'Sand light resolution',
+            'sandLightResolution',
+            this.gl.refractedSandLight,
+          ),
+          this.resolutionControl('Touch ripple resolution', 'touchRippleResolution'),
+        ],
+        subsectionStyle,
+      ),
+    ];
+  }
+
+  private settingsSection(label: string, controls: Widget[], style = sectionStyle): Widget {
+    return new Column(
+      [new Semantics({ header: true, child: new Text(label, { style }) }), ...controls],
+      { mainSize: 'min', crossAlign: 'stretch', spacing: 6 },
+    );
+  }
+
+  private settingsContent(context: BuildContext, width: number, buttons: Widget): Widget {
+    const padding = EdgeInsets.all(8);
+    const sections = [
+      this.settingsSection('Water', this.waterControls()),
+      this.settingsSection('Rendering', this.renderingControls()),
+      this.settingsSection('Actions', [buttons]),
+    ];
+    const content =
+      width - padding.horizontal >= 744
+        ? new Row(
+            sections.map((section) => new Expanded(section)),
+            { crossAlign: 'start', spacing: 24 },
+          )
+        : new Column(sections, { mainSize: 'min', crossAlign: 'stretch', spacing: 20 });
+    return new M.Scrollbar({
+      controller: this.settingsScroll,
+      thumbVisibility: true,
+      child: new SingleBoxScrollView({
+        controller: this.settingsScroll,
+        scrollBehavior: ScrollConfiguration.of(context).copyWith({ scrollbars: false }),
+        padding,
+        child: content,
+      }),
+    });
   }
 
   override build(context: BuildContext): Widget {
     const media = MediaQuery.of(context);
     const safe = MediaQuery.viewPaddingOf(context);
     const playing = this.playing ?? !(media.disableAnimations || media.reduceMotion);
-    const collection = Positioned.fill(
-      new Center(
-        new Column(
-          [
-            new IgnorePointer(new Text(`Shells ${this.shells}`, { style: countStyle })),
-            new M.OutlinedButton({
-              child: new Text('Collect shell'),
-              style: controlStyle,
-              onPressed: () =>
-                this.setState(() => {
-                  this.shells++;
-                }),
-            }),
-          ],
-          { mainSize: 'min', spacing: 4 },
-        ),
+    const collection = new Center(
+      new Column(
+        [
+          new IgnorePointer(new Text(`Shells ${this.shells}`, { style: countStyle })),
+          new M.OutlinedButton({
+            child: new Text('Collect shell'),
+            style: controlStyle,
+            onPressed: () =>
+              this.setState(() => {
+                this.shells++;
+              }),
+          }),
+        ],
+        { mainSize: 'min', spacing: 4 },
       ),
     );
     const buttons = new Wrap(
@@ -586,60 +668,62 @@ class ShallowWaterState extends State<ShallowWaterScreen> {
           onPressed: () => this.sceneKey.currentState?.resetSand(),
         }),
       ],
-      { alignment: 'center', spacing: 8, runSpacing: 2 },
+      { spacing: 8, runSpacing: 4 },
     );
     return new M.Scaffold({
-      body: new LayoutBuilder(
-        (_, { maxWidth: width, maxHeight: height }) =>
-          new BeachScene(
-            { width, height },
-            media.scale,
-            this.waterLevel,
-            waveSpacingAt(this.spacingPosition),
-            this.sandLight,
-            this.gl,
-            playing,
-            Positioned.fill(
-              new Stack([
-                collection,
-                new Positioned(
-                  new IgnorePointer(
-                    new Column(
-                      [
-                        new Text('Shallow water', { style: titleStyle }),
-                        new Text(
-                          'Drag a float to make a wake, or tap the oyster and bubble valve.',
-                          {
-                            style: hintStyle,
-                          },
-                        ),
-                      ],
-                      { mainSize: 'min', crossAlign: 'start', spacing: 3 },
-                    ),
+      body: new LayoutBuilder((layoutContext, { maxWidth: width, maxHeight: height }) => {
+        const availableWidth = Math.max(0, width - safe.horizontal);
+        const sideMargin = Math.min(40, availableWidth * 0.075);
+        const settingsWidth = Math.min(1120, availableWidth - sideMargin * 2);
+        const settingsBottom = safe.bottom + 16;
+        const settingsHeight = Math.min(300, Math.max(0, height - safe.vertical - 16) * 0.4);
+        const playArea = { width, height: Math.max(0, height - settingsBottom - settingsHeight) };
+        return new BeachScene(
+          { width, height },
+          playArea,
+          media.scale,
+          this.waterLevel,
+          waveSpacingAt(this.spacingPosition),
+          this.sandLight,
+          this.gl,
+          playing,
+          Positioned.fill(
+            new Stack([
+              Positioned.fill(collection, { bottom: height - playArea.height }),
+              new Positioned(
+                new IgnorePointer(
+                  new Column(
+                    [
+                      new Text('Shallow water', { style: titleStyle }),
+                      new Text('Drag a float to make a wake, or tap the oyster and bubble valve.', {
+                        style: hintStyle,
+                      }),
+                    ],
+                    { mainSize: 'min', crossAlign: 'start', spacing: 3 },
                   ),
-                  {
-                    left: Math.max(safe.left + 12, width * (width >= 650 ? 0.55 : 0.28)),
-                    top: Math.max(safe.top + 8, height * (width >= 650 ? 0.16 : 0.32)),
-                    right: safe.right + 20,
-                  },
                 ),
-                new Positioned(
-                  this.controlBar(Math.max(0, width - safe.left - safe.right - 16), buttons),
-                  {
-                    bottom: safe.bottom + 12,
-                    left: safe.left + 8,
-                    right: safe.right + 8,
-                  },
-                ),
-              ]),
-            ),
-            new Positioned(
-              this.glControls(Math.min(288, Math.max(0, width - safe.left - safe.right - 16))),
-              { top: safe.top + 8, left: safe.left + 8 },
-            ),
-            this.sceneKey,
+                {
+                  left: Math.max(safe.left + 16, width >= 650 ? width * 0.55 : 0),
+                  top: safe.top + 12,
+                  right: safe.right + 16,
+                },
+              ),
+              new Positioned(this.settingsContent(layoutContext, settingsWidth, buttons), {
+                left: safe.left + (availableWidth - settingsWidth) / 2,
+                bottom: settingsBottom,
+                width: settingsWidth,
+                height: settingsHeight,
+              }),
+            ]),
           ),
-      ),
+          this.sceneKey,
+        );
+      }),
     });
+  }
+
+  override dispose(): void {
+    this.settingsScroll.dispose();
+    super.dispose();
   }
 }

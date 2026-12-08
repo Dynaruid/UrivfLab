@@ -20,7 +20,9 @@ struct Beach {
     vec4 k;
     vec4 amp;
     vec4 phase;
-    uint quality;
+    uint detailed_foam;
+    uint detailed_reflections;
+    uint refracted_sand_light;
 };
 struct Surface {
     vec3 wave;
@@ -275,7 +277,7 @@ float beach_foam(float distance_, float along_2, float advance, float shoal, flo
     vec2 drift = vec2(((along_2 * 0.052) - (0.15 * t)), ((distance_ * 0.071) + (0.23 * t)));
     float _e37 = noise((2.7 * drift));
     wall = _e37;
-    uint _e41 = _group_1_binding_0_fs.quality;
+    uint _e41 = _group_1_binding_0_fs.detailed_foam;
     if ((_e41 != 0u)) {
         float _e60 = bubble_wall((drift + vec2((1.8 * _e23), ((0.62 * sin(((drift.x * 0.61) + (t * 0.3)))) + (0.22 * _e37)))));
         wall = _e60;
@@ -342,9 +344,9 @@ void main() {
     vec4 bed = texture(_group_0_binding_0_fs, vec2(sample_uv));
     float submerged = smoothstep(0.0, 34.0, _e92);
     sand = (bed.xyz / vec3(max(bed.w, 1e-6)));
-    uint _e178 = _group_1_binding_0_fs.quality;
+    uint _e178 = _group_1_binding_0_fs.refracted_sand_light;
     float _e184 = _group_1_binding_0_fs.lamp.w;
-    if (((_e178 < 2u) && (_e184 > 0.0))) {
+    if (((_e178 == 0u) && (_e184 > 0.0))) {
         float _e189 = dFdx(wave_5.y);
         float _e193 = dFdy(wave_5.z);
         float curvature = ((_e189 * output_scale.x) - (_e193 * output_scale.y));
@@ -358,7 +360,7 @@ void main() {
     vec3 _e234 = sand;
     vec3 water = mix(vec3(0.37, 0.37, 0.35), _e234, transmission);
     surface_slope = -(wave_5.yz);
-    uint _e241 = _group_1_binding_0_fs.quality;
+    uint _e241 = _group_1_binding_0_fs.detailed_reflections;
     if ((_e241 != 0u)) {
         vec2 _e244 = optical_slope(p_10, wave_5);
         surface_slope = _e244;

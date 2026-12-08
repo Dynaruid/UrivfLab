@@ -42,7 +42,8 @@ export function bindCanvasInput(
 ): (replacing?: boolean) => void {
   const window = canvas.ownerDocument.defaultView!;
   const { HTMLElement, HTMLButtonElement, HTMLInputElement, HTMLTextAreaElement } = window;
-  const { os } = getFrontendHost(window);
+  const { target, os } = getFrontendHost(window);
+  const preventBrowserZoom = target === 'web' && os !== 'iOS' && os !== 'android';
   const viewport = options.viewport ?? canvas;
   let live = true;
   let rejectedTarget: EventTarget | null = null;
@@ -342,8 +343,11 @@ export function bindCanvasInput(
     nativeUp = nativePointer(up),
     nativeCancel = nativePointer(cancel),
     nativeLeave = nativePointer(leave);
+  const cancelBrowserZoom = (event: Event) => {
+    if (live) event.preventDefault();
+  };
   const wheel = (event: WheelEvent) => {
-    if (!live) return;
+    if (!live || (preventBrowserZoom && event.ctrlKey)) return;
     const rect = viewport.getBoundingClientRect(),
       metrics = view.currentMetrics,
       unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? metrics.logicalHeight : 1;
@@ -364,6 +368,12 @@ export function bindCanvasInput(
     });
   };
   const nativeWheel = (event: WheelEvent) => {
+    // Desktop browsers can report a trackpad pinch as Ctrl+wheel. Cancel zoom
+    // in capture so the canvas and its DOM overlays share the same behavior.
+    if (preventBrowserZoom && event.ctrlKey) {
+      cancelBrowserZoom(event);
+      return;
+    }
     if (options.ownsPlatformViewHitTarget?.(event.target)) {
       if (options.platformViewInputMatchesPresentation?.() !== false) wheel(event);
       return;
@@ -519,6 +529,17 @@ export function bindCanvasInput(
   keySurface.addEventListener('pointercancel', nativeCancel, true);
   keySurface.addEventListener('pointerleave', nativeLeave, true);
   keySurface.addEventListener('wheel', nativeWheel, { capture: true, passive: false });
+  if (preventBrowserZoom) {
+    // Safari can deliver the pinch as a gesture instead of a wheel event.
+    keySurface.addEventListener('gesturestart', cancelBrowserZoom, {
+      capture: true,
+      passive: false,
+    });
+    keySurface.addEventListener('gesturechange', cancelBrowserZoom, {
+      capture: true,
+      passive: false,
+    });
+  }
   return (replacing = false) => {
     if (!live) return;
     live = false;
@@ -555,6 +576,10 @@ export function bindCanvasInput(
     keySurface.removeEventListener('pointercancel', nativeCancel, true);
     keySurface.removeEventListener('pointerleave', nativeLeave, true);
     keySurface.removeEventListener('wheel', nativeWheel, true);
+    if (preventBrowserZoom) {
+      keySurface.removeEventListener('gesturestart', cancelBrowserZoom, true);
+      keySurface.removeEventListener('gesturechange', cancelBrowserZoom, true);
+    }
     canvas.removeEventListener('pointerdown', down);
     canvas.removeEventListener('pointermove', move);
     canvas.removeEventListener('pointerup', up);

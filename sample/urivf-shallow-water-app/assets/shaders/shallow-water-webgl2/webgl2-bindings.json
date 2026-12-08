@@ -210,9 +210,31 @@
             }
           },
           {
-            "name": "quality",
+            "name": "detailed_foam",
             "offset": 368,
             "wgslOffset": 368,
+            "layout": {
+              "kind": "scalar",
+              "scalar": "u32",
+              "alignment": 4,
+              "size": 4
+            }
+          },
+          {
+            "name": "detailed_reflections",
+            "offset": 372,
+            "wgslOffset": 372,
+            "layout": {
+              "kind": "scalar",
+              "scalar": "u32",
+              "alignment": 4,
+              "size": 4
+            }
+          },
+          {
+            "name": "refracted_sand_light",
+            "offset": 376,
+            "wgslOffset": 376,
             "layout": {
               "kind": "scalar",
               "scalar": "u32",

@@ -2,10 +2,11 @@
 import type { Offset, Size } from '@urivf/core/ui/geometry';
 import { Swell } from './swell.ts';
 import { PointerWater } from './pointer-water.ts';
-import { glQualities, type GLQuality } from './gl-quality.ts';
+import type { GLEffects } from './gl-quality.ts';
 import { advancePackets, wakeCapacity, wakeLifetime, WavePacket } from './wave-packets.ts';
 
 const grooveLimit = 480;
+const wakeFadeTime = 0.075;
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
 // WebGL's unpackUnorm2x16 reads the low component first.
@@ -40,6 +41,8 @@ interface Brush {
   timestamp: number;
   vx: number;
   vy: number;
+  readonly wake: FloatBody;
+  released: boolean;
 }
 
 export class FloatBody {
@@ -67,6 +70,15 @@ export class Beach {
     if (this.level === value) return;
     this.level = value;
     if (this.waterOn && this.pointerWater.active) this.refreshPointerDepth(true);
+    if (!this.waterOn) {
+      for (const [id, brush] of this.brushes) {
+        if (brush.released) this.brushes.delete(id);
+        else {
+          this.stopSwipe(brush.wake, brush.last);
+          brush.wake.wakeTravel = 0;
+        }
+      }
+    }
   }
   get waterOn(): boolean {
     return this.waterLevel > 0;
@@ -89,15 +101,22 @@ export class Beach {
   readonly grooves: Groove[] = [];
   grooveRevision = 0;
   private readonly brushes = new Map<number, Brush>();
+  private readonly visibleWakes = new Map<WavePacket, number>();
+  private wakeRenderTime = 0;
+  private wakeRenderLimit = -1;
+  private lastRenderedWake: WavePacket | undefined;
   private lastPreviewTime = -Infinity;
   private erosionTime = 0;
 
-  constructor(public size: Size) {
+  constructor(
+    public size: Size,
+    floatPlacement: Size = size,
+  ) {
     this.pointerWater.resize(size);
-    this.ring.x = size.width * 0.37;
-    this.ring.y = size.height * 0.68;
-    this.lamp.x = size.width * 0.76;
-    this.lamp.y = size.height * 0.48;
+    this.ring.x = floatPlacement.width * 0.37;
+    this.ring.y = floatPlacement.height * 0.68;
+    this.lamp.x = floatPlacement.width * 0.76;
+    this.lamp.y = floatPlacement.height * 0.48;
     this.floats.forEach((body) => this.confine(body));
   }
 
@@ -126,6 +145,8 @@ export class Beach {
     }
     this.grooveRevision++;
     this.brushes.clear();
+    this.visibleWakes.clear();
+    this.wakeRenderLimit = -1;
   }
 
   wet(x: number, y: number): boolean {
@@ -171,6 +192,8 @@ export class Beach {
       timestamp,
       vx: 0,
       vy: 0,
+      wake: new FloatBody(p.x, p.y, this.ring.radius),
+      released: false,
     });
     if (wet) {
       this.refreshPointerDepth(!this.pointerWater.active);
@@ -190,7 +213,7 @@ export class Beach {
 
   moveStroke(id: number, point: Offset, timestamp: number, playing = true): void {
     const brush = this.brushes.get(id);
-    if (!brush) return;
+    if (!brush || brush.released) return;
     const end = { x: clamp(point.x, 0, this.size.width), y: clamp(point.y, 0, this.size.height) };
     const dx = end.x - brush.last.x,
       dy = end.y - brush.last.y;
@@ -205,8 +228,8 @@ export class Beach {
     const direction =
       speed < 1 ? { x: dx / length, y: dy / length } : { x: brush.vx / speed, y: brush.vy / speed };
     const energy = speed / (speed + 180);
-    const radius = 13 + 4 * energy;
-    const steps = Math.ceil(length / (0.5 * radius));
+    const contactRadius = 13 + 4 * energy;
+    const steps = Math.ceil(length / (0.5 * contactRadius));
     const segment = length / steps;
     // Pressure head approaches 16 px at high speed. Integrate it over the
     // time spent on this segment using distance = speed * duration.
@@ -219,16 +242,27 @@ export class Beach {
       if (this.wet(centre.x, centre.y)) {
         if (!stirred) this.refreshPointerDepth(!this.pointerWater.active);
         stirred = true;
-        this.pointerWater.press(centre, direction, radius, pressureTime);
+        this.pointerWater.press(centre, direction, contactRadius, pressureTime);
       } else this.groove(prev, p);
       prev = p;
     }
-    if (!playing && stirred) this.previewPointerWater(timestamp, Math.min(dt, 0.08));
+    const wake = brush.wake;
+    if (playing && this.waterOn) {
+      wake.target = end;
+    } else {
+      const oldX = wake.x,
+        oldY = wake.y;
+      this.stopSwipe(wake, end);
+      if (this.waterOn) this.leaveWake(wake, oldX, oldY, dt);
+      if (stirred) this.previewPointerWater(timestamp, Math.min(dt, 0.08));
+    }
     brush.last = end;
   }
 
-  endStroke(id: number): void {
-    this.brushes.delete(id);
+  endStroke(id: number, finishWake = true): void {
+    const brush = this.brushes.get(id);
+    if (finishWake && this.waterOn && brush?.wake.target) brush.released = true;
+    else this.brushes.delete(id);
   }
 
   splashRing(): void {
@@ -329,6 +363,7 @@ export class Beach {
     const speed = distance / dt;
     const spacing = body.radius * 0.85;
     const steps = Math.ceil(distance / spacing);
+    const segment = distance / steps;
     for (let i = 1; i <= steps; i++) {
       const x = oldX + (dx * i) / steps,
         y = oldY + (dy * i) / steps;
@@ -336,9 +371,8 @@ export class Beach {
         body.wakeTravel = 0;
         continue;
       }
-      body.wakeTravel += distance / steps;
-      // Sample slow travel in time and fast travel in space, including turns
-      // and direct positioning while paused. The simulation clock ages both.
+      body.wakeTravel += segment;
+      // Sample slow motion by elapsed time and fast motion by distance.
       if (
         body.wakeTravel < body.radius * 0.22 ||
         (this.time - body.lastWake < (2 * wakeLifetime) / wakeCapacity && body.wakeTravel < spacing)
@@ -360,6 +394,57 @@ export class Beach {
     }
   }
 
+  private advanceMotion(body: FloatBody, dt: number): void {
+    const wet = !body.target && this.wet(body.x, body.y);
+    let ax = 0,
+      ay = 0;
+    if (body.target) {
+      ax = (body.target.x - body.x) * 220;
+      ay = (body.target.y - body.y) * 220;
+    } else if (wet) {
+      const flow = this.swell.velocityAt(body.x, body.y, body.radius);
+      const slope = { x: 0, y: 0 };
+      this.pointerWater.slopeAt(body.x, body.y, slope);
+      for (const packet of this.wakes) packet.slopeAt(body.x, body.y, slope);
+      ax = 1.15 * flow.x - 115 * slope.x;
+      ay = 1.15 * flow.y - 115 * slope.y;
+    }
+    const damping = Math.exp(-dt * (body.target ? 21 : wet ? 1.15 : 8));
+    body.vx = (body.vx + ax * dt) * damping;
+    body.vy = (body.vy + ay * dt) * damping;
+    body.x += body.vx * dt;
+    body.y += body.vy * dt;
+  }
+
+  private stopSwipe(wake: FloatBody, at: Offset): void {
+    wake.x = at.x;
+    wake.y = at.y;
+    wake.vx = wake.vy = 0;
+    wake.target = null;
+  }
+
+  private advanceSwipes(dt: number): void {
+    for (const [id, brush] of this.brushes) {
+      const wake = brush.wake;
+      const target = wake.target;
+      if (!target) continue;
+      const oldX = wake.x,
+        oldY = wake.y;
+      // Follow the latest input at the same simulation cadence as a dragged float.
+      this.advanceMotion(wake, dt);
+      wake.x = clamp(wake.x, 0, this.size.width);
+      wake.y = clamp(wake.y, 0, this.size.height);
+      if (
+        Math.hypot(target.x - wake.x, target.y - wake.y) < 0.5 &&
+        Math.hypot(wake.vx, wake.vy) < 5
+      ) {
+        this.stopSwipe(wake, target);
+        if (brush.released) this.brushes.delete(id);
+      }
+      this.leaveWake(wake, oldX, oldY, dt);
+    }
+  }
+
   private step(dt: number): void {
     if (this.waterOn) {
       this.time += dt;
@@ -368,30 +453,13 @@ export class Beach {
       this.pointerWater.step(dt);
     }
     advancePackets(this.wakes, this.time);
+    if (this.waterOn) this.advanceSwipes(dt);
     const ringX = this.ring.x,
       ringY = this.ring.y,
       lampX = this.lamp.x,
       lampY = this.lamp.y;
     for (const body of this.floats) {
-      const wet = this.wet(body.x, body.y);
-      let ax = 0,
-        ay = 0;
-      if (body.target) {
-        ax = (body.target.x - body.x) * 220;
-        ay = (body.target.y - body.y) * 220;
-      } else if (wet) {
-        const flow = this.swell.velocityAt(body.x, body.y, body.radius);
-        const slope = { x: 0, y: 0 };
-        this.pointerWater.slopeAt(body.x, body.y, slope);
-        for (const packet of this.wakes) packet.slopeAt(body.x, body.y, slope);
-        ax = 1.15 * flow.x - 115 * slope.x;
-        ay = 1.15 * flow.y - 115 * slope.y;
-      }
-      const damping = Math.exp(-dt * (body.target ? 21 : wet ? 1.15 : 8));
-      body.vx = (body.vx + ax * dt) * damping;
-      body.vy = (body.vy + ay * dt) * damping;
-      body.x += body.vx * dt;
-      body.y += body.vy * dt;
+      this.advanceMotion(body, dt);
       this.confine(body);
     }
     this.collide();
@@ -416,35 +484,67 @@ export class Beach {
     }
   }
 
-  parameters(sandLight: number, quality: GLQuality): Uint8Array {
-    // Float wakes stay analytic. Pointer-water gradients travel in local patches.
+  private updateVisibleWakes(limit: number, playing: boolean): void {
+    const first = Math.max(0, this.wakes.length - limit);
+    const latest = this.wakes.at(-1);
+    const change = clamp((this.time - this.wakeRenderTime) / wakeFadeTime, 0, 1);
+    const newPausedWake = !playing && latest !== this.lastRenderedWake;
+    this.wakeRenderTime = this.time;
+    this.lastRenderedWake = latest;
+    if (newPausedWake || limit !== this.wakeRenderLimit) {
+      this.wakeRenderLimit = limit;
+      this.visibleWakes.clear();
+      for (let i = first; i < this.wakes.length; i++) this.visibleWakes.set(this.wakes[i]!, 1);
+      return;
+    }
+    if (!playing) return;
+    // Retire a visible crest before reusing its shader slot.
+    for (const [packet, weight] of this.visibleWakes) {
+      const wanted = this.wakes.indexOf(packet) >= first;
+      const next = clamp(weight + (wanted ? change : -change), 0, 1);
+      if (!wanted && (next === 0 || this.time - packet.born >= packet.lifetime))
+        this.visibleWakes.delete(packet);
+      else this.visibleWakes.set(packet, next);
+    }
+    for (let i = this.wakes.length - 1; i >= first && this.visibleWakes.size < limit; i--) {
+      const packet = this.wakes[i]!;
+      if (!this.visibleWakes.has(packet)) this.visibleWakes.set(packet, 0);
+    }
+  }
+
+  parameters(sandLight: number, effects: GLEffects, playing = true): Uint8Array {
+    // Swipes and floats share the analytic wakes. Contact gradients travel in local patches.
     const spectrumOffset = 8 + 4 * wakeCapacity;
-    const qualityOffset = spectrumOffset + this.swell.spectrum.length;
-    const data = new Float32Array(qualityOffset + 4); // final std140 slot
+    const effectsOffset = spectrumOffset + this.swell.spectrum.length;
+    const data = new Float32Array(effectsOffset + 4); // final std140 slot
     const packed = new Uint32Array(data.buffer);
-    packed[qualityOffset] = glQualities.indexOf(quality);
+    packed[effectsOffset] = +effects.detailedFoam;
+    packed[effectsOffset + 1] = +effects.detailedReflections;
+    packed[effectsOffset + 2] = +effects.refractedSandLight;
     data.set(this.swell.spectrum, spectrumOffset);
-    const firstWake = quality === 'Low' ? Math.max(0, this.wakes.length - 4) : 0;
+    this.updateVisibleWakes(effects.wakeLimit, playing);
     data.set([
       this.size.width,
       this.size.height,
-      this.wakes.length - firstWake,
+      this.visibleWakes.size,
       this.shoreOffset,
       this.lamp.x,
       this.lamp.y,
       +this.lampOn,
       sandLight,
     ]);
-    for (let i = firstWake; i < this.wakes.length; i++) {
-      const p = this.wakes[i]!;
-      const slot = 8 + 4 * (i - firstWake);
+    let slot = 8;
+    for (const [p, weight] of this.visibleWakes) {
+      if (!this.wakes.includes(p)) p.propagate(this.time);
+      const amplitude = p.amplitude * weight * weight * (3 - 2 * weight);
       packed[slot] = packPair(
         p.x / Math.max(1, this.size.width),
         p.y / Math.max(1, this.size.height),
       );
-      packed[slot + 1] = packPair(p.front / 256, p.amplitude / 8);
+      packed[slot + 1] = packPair(p.front / 256, amplitude / 8);
       packed[slot + 2] = packPair(0.5 + p.dirX / 8, 0.5 + p.dirY / 8);
       packed[slot + 3] = packPair(p.bearing / 4, p.inverseWidth * 4);
+      slot += 4;
     }
     return new Uint8Array(data.buffer);
   }
