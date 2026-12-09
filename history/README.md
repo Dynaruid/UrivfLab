@@ -4,6 +4,16 @@
 
 이력의 PASS·PARTIAL·NO_ADOPTION·notVerified·공급 식별은 **당시 범위**이며 현재 제품의 재검증 결과가 아니다. 같은 `workN.md` 이름을 재사용한 문서도 날짜와 주제로 구분한다.
 
+## 2026-12-09 보관한 Taffy 레이아웃과 ShallowWater 작업
+
+12월 5~7일에 작성한 작업 문서 세 개를 작성일 폴더에 보관했다. 원문은 Git 리비전 `121dd08`에서 조회할 수 있다.
+
+| 원문 | 작성·갱신 (KST) | 요약 | 당시 판정 |
+| --- | --- | --- | --- |
+| `work.md` | 12-05 작성 / 12-06 Android 후속 측정 / 12-07 갱신 | [Taffy 레이아웃 이관과 Android 스크롤 개선](26/12/05/work-summary.md) | T1~T7 구현·배포 확인, 기존 TS 대비 종합 성능 기준 미달, Apple 앱 링크·실행 미검증 |
+| `work2.md` | 12-06 작성·검증 | [Taffy 프레임 단위 레이아웃 예약](26/12/06/work2-summary.md) | Elevation 구현 및 Galaxy S25 채택 기준 통과 |
+| `work3.md` | 12-07 작성·검증 | [ShallowWater WGSL 독립 Web 샘플](26/12/07/work3-summary.md) | Web Release 구현 및 Windows Chrome 검증 완료 |
+
 ## 2026-12-05 보관한 WebView·SDK·텍스트 선택 작업
 
 12월 2~4일에 작성한 작업 문서 다섯 개를 작성일 폴더에 보관했다. 원문은 Git 리비전 `2fac5c38`에서 조회할 수 있다.
