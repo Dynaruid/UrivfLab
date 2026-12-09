@@ -1,0 +1,15 @@
+[package]
+name = "tauri-plugin-urivf-file-export"
+version = "1.0.0"
+edition = "2021"
+license = "BSD-3-Clause"
+publish = false
+links = "tauri-plugin-urivf-file-export"
+
+[build-dependencies]
+tauri-plugin = { version = "=2.8.0", features = ["build"] }
+
+[dependencies]
+tauri = { version = "=2.13.0", default-features = false }
+tauri-plugin-dialog = "=2.9.0"
+tempfile = "3"

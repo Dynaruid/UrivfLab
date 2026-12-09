@@ -52,6 +52,8 @@ export type NativeViewEvent =
   | { readonly kind: 'tab'; readonly instanceId: number; readonly backwards: boolean }
   | { readonly kind: 'keyboard'; readonly instanceId: number; readonly bottom: number };
 
+export type GeometryReceipt = 'applied' | 'stale' | 'fallback';
+
 export interface NativePlatformViewSession {
   readonly nativeBackdrop?: boolean;
   readonly backdropScene?: boolean;
@@ -62,8 +64,9 @@ export interface NativePlatformViewSession {
   focus(instanceId?: number): Promise<void>;
   hide(through: number): Promise<void>;
   /** Returns undefined for frames requiring the serialized raster/command path. */
-  presentGeometry?(packet: Uint8Array<ArrayBuffer>): Promise<boolean> | undefined;
-  present(packet: Uint8Array<ArrayBuffer>): Promise<void>;
+  presentGeometry?(packet: Uint8Array<ArrayBuffer>): Promise<GeometryReceipt> | undefined;
+  /** Android reports whether the UI thread accepted the frame. */
+  present(packet: Uint8Array<ArrayBuffer>): Promise<void | boolean>;
   close(): Promise<void>;
 }
 
@@ -205,7 +208,7 @@ export class NativePlatformViews {
   private renderNodeBackdrop = false;
   private queued: NativeViewFrame | undefined;
   private submitted: NativeViewFrame | undefined;
-  private readonly inFlight = new Set<Promise<void>>();
+  private readonly inFlight = new Map<NativeViewFrame, Promise<void>>();
   private serialFrame = false;
   private closed = false;
   private enabledThrough = 0;
@@ -766,7 +769,7 @@ export class NativePlatformViews {
     this.cancelPointer();
     this.view = undefined;
     this.queued = undefined;
-    await Promise.all(this.inFlight);
+    await Promise.all(this.inFlight.values());
     const session = await this.session?.catch(() => undefined);
     if (session) await session.close();
   }
@@ -790,21 +793,26 @@ export class NativePlatformViews {
     this.queued = undefined;
     this.serialFrame = !geometry;
     const pending = this.present(native, frame, geometry).finally(() => {
-      this.inFlight.delete(pending);
+      this.inFlight.delete(frame);
       if (!geometry) this.serialFrame = false;
       this.sendQueued();
     });
-    this.inFlight.add(pending);
+    this.inFlight.set(frame, pending);
   }
 
   private async present(
     native: NativePlatformViewSession,
     frame: NativeViewFrame,
-    geometry?: Promise<boolean>,
+    geometry?: Promise<GeometryReceipt>,
   ): Promise<void> {
     const sequence = frame.token.sequence;
     try {
-      if (!geometry || !(await geometry)) await native.present(frame.packet!);
+      const receipt = geometry ? await geometry : 'fallback';
+      if (
+        receipt === 'stale' ||
+        (receipt === 'fallback' && (await native.present(frame.packet!)) === false)
+      )
+        return;
       if (
         !this.closed &&
         sequence > this.hiddenThrough &&
@@ -853,16 +861,21 @@ export class NativePlatformViews {
       } else this.instances.get(event.instanceId)?.emit(event);
       return;
     }
-    const current = this.submitted;
-    if (!current || !this.view) return;
+    if (!this.view) return;
     if (event.kind === 'cancel') {
       this.cancelPointer();
       return;
     }
-    if (
-      event.viewportGeneration !== this.view.currentMetrics.viewportGeneration ||
-      event.sequence !== current.token.sequence
-    ) {
+    const submitted = this.submitted;
+    // A hit from the Android UI thread for an in-flight scene is itself evidence
+    // of placement. Its event may cross the WebView before the geometry receipt.
+    const current =
+      submitted?.token.sequence === event.sequence
+        ? submitted
+        : event.sequence > Math.max(this.hiddenThrough, submitted?.token.sequence ?? 0)
+          ? [...this.inFlight.keys()].find((frame) => frame.token.sequence === event.sequence)
+          : undefined;
+    if (!current || event.viewportGeneration !== this.view.currentMetrics.viewportGeneration) {
       if (event.kind === 'up') this.cancelPointer();
       return;
     }

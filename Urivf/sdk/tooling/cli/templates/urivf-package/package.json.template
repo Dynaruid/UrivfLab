@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "files": ["NOTICE.txt", "src", "dist", "urivf/Cargo.toml", "urivf/src", "urivf/bindings"],
+  "files": ["NOTICE.txt", "src", "dist", "urivf/Cargo.toml", "urivf/src", "urivf/bindings", "urivf/build.rs", "urivf/permissions"],
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
   },

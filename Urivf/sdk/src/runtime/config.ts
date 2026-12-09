@@ -2,6 +2,8 @@ import type { AssetRef } from '@urivf/core/foundation/assets';
 import { deviceFeatures } from '../devices.ts';
 import type { DeviceFeature } from '../devices.ts';
 
+export const appAssetCountLimit = 4096;
+
 export interface AppAssetNotice {
   readonly path: string;
   readonly sha256?: string;
@@ -90,6 +92,8 @@ export interface TauriWindowConfig {
   readonly linuxPlatformViews?: boolean;
   readonly applePlatformViews?: boolean;
   readonly commands?: readonly string[];
+  /** Exact Tauri permission identifiers declared by installed feature packages. */
+  readonly pluginPermissions?: readonly string[];
 }
 export const appPlatforms = ['web', 'android', 'ios', 'windows', 'macos', 'linux'] as const;
 export type AppPlatform = (typeof appPlatforms)[number];
@@ -194,8 +198,8 @@ function desktopMenu(groups: readonly TauriMenuGroup[]): readonly TauriMenuGroup
   );
 }
 function defineAssets(value: unknown): readonly AppAsset[] {
-  if (!Array.isArray(value) || value.length > 64)
-    throw new Error('App assets must be an array of at most 64 references');
+  if (!Array.isArray(value) || value.length > appAssetCountLimit)
+    throw new Error(`App assets must be an array of at most ${appAssetCountLimit} references`);
   const ids = new Set<string>();
   const assets = (value as AppAsset[]).map((asset) => {
     if (
@@ -585,6 +589,7 @@ function defineTauri(tauri: UrivfTargetConfig): UrivfTargetConfig {
             'linuxPlatformViews',
             'applePlatformViews',
             'commands',
+            'pluginPermissions',
           ].includes(key),
       ) ||
       (window.owner !== undefined &&
@@ -642,6 +647,14 @@ function defineTauri(tauri: UrivfTargetConfig): UrivfTargetConfig {
             (name) =>
               !['urivf.win32.edit', 'urivf.win32.button', 'urivf.win32.webview'].includes(name),
           ))) ||
+      (window.pluginPermissions !== undefined &&
+        (!Array.isArray(window.pluginPermissions) ||
+          new Set(window.pluginPermissions).size !== window.pluginPermissions.length ||
+          window.pluginPermissions.some(
+            (permission) =>
+              typeof permission !== 'string' ||
+              !/^[a-z][a-z0-9-]{0,63}:allow-[a-z][a-z0-9-]*$/.test(permission),
+          ))) ||
       (window.commands !== undefined &&
         (!Array.isArray(window.commands) ||
           new Set(window.commands).size !== window.commands.length ||
@@ -659,6 +672,9 @@ function defineTauri(tauri: UrivfTargetConfig): UrivfTargetConfig {
         ? { scrollEdgeEffects: Object.freeze({ ...window.scrollEdgeEffects }) }
         : {}),
       ...(window.commands ? { commands: Object.freeze([...window.commands]) } : {}),
+      ...(window.pluginPermissions
+        ? { pluginPermissions: Object.freeze([...window.pluginPermissions]) }
+        : {}),
       ...(window.windowsPlatformViews
         ? { windowsPlatformViews: Object.freeze([...window.windowsPlatformViews]) }
         : {}),

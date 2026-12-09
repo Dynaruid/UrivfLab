@@ -30,6 +30,7 @@ interface FrameChild {
   session: TaffySession;
   item?: FramePlacement;
   grid?: GridFrame;
+  resolveBoxExtent?(extent: number): LayoutResult<SliverShape>;
 }
 export const frameChildren = new WeakMap<SliverConstraints, FrameChild>();
 
@@ -116,7 +117,7 @@ function equal(a: Member, b: Member) {
 let nextOwner = 0;
 export class ViewportFrames {
   readonly id = ++nextOwner;
-  private readonly registered = new PublishedLayoutValue<Registration | undefined>(undefined);
+  private readonly registered = new PublishedLayoutValue<readonly Registration[]>([]);
   start(
     session: TaffySession,
     view: FrameViewport,
@@ -131,21 +132,23 @@ export class ViewportFrames {
       members.push({ ...source, node });
     }
     if (members.length < 2 || !members.some((m) => m.spec.grid)) return;
-    const old = this.registered.value;
-    const match =
-      old &&
-      old.session === session &&
-      members.length === old.members.length &&
-      members.every((m, i) => equal(m, old.members[i]!));
+    const registered = this.registered.value;
+    const old = registered.find(
+      (old) =>
+        old.session === session &&
+        members.length === old.members.length &&
+        members.every((m, i) => equal(m, old.members[i]!)),
+    );
     const state: Registration = {
       session,
       members,
-      revision: match ? old.revision : 0,
-      basis: match ? old.basis : 0,
-      pages: match ? old.pages.slice() : [],
+      revision: old?.revision ?? 0,
+      basis: old?.basis ?? 0,
+      pages: old?.pages.slice() ?? [],
     };
     const run = new FrameRun(state, view, sample, () => {
-      this.registered.value = state;
+      const previous = registered.find((entry) => entry !== old && entry.session === session);
+      this.registered.value = previous ? [state, previous] : [state];
     });
     return afterLayout(run.start(), () => run);
   }
@@ -214,11 +217,16 @@ export class FrameRun {
       if (cancelled instanceof Promise) void cancelled.catch(() => {});
     }
   }
-  private resume(shape: SliverShape | null) {
+  private resume(shape: SliverShape | null, extent: number | null = null) {
     const h = this.handle;
     return afterLayout(
       submitScrollFrame(this.state.session, (prepared) =>
-        this.state.session.resumeScrollFrame({ handle: h, measured: shape, prepared }),
+        this.state.session.resumeScrollFrame({
+          handle: h,
+          measured: shape,
+          box_extent: extent,
+          prepared,
+        }),
       ),
       (r) => this.receive(r),
     );
@@ -232,7 +240,17 @@ export class FrameRun {
     const item = this.reply.items[this.slot] ?? this.reply.pending;
     const child: FrameChild = { session: this.state.session };
     frameChildren.set(c, child);
-    if (!item) return;
+    if (!item) {
+      if (this.reply.measure && member.spec.grid === null)
+        child.resolveBoxExtent = (extent) =>
+          afterLayout(this.resume(null, extent), () => {
+            const measured = this.reply.items[0];
+            if (!measured) throw Error('Missing measured box sliver placement');
+            member.spec = { ...member.spec, extent };
+            return measured.shape;
+          });
+      return;
+    }
     child.item = item;
     if (item.grid && member.spec.grid) {
       const page = item.grid.page;

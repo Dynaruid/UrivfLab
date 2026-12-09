@@ -72,50 +72,68 @@ export async function readImageUrl(
     });
     if (!response.ok)
       throw new NetworkImageLoadException({ statusCode: response.status, uri: url });
-    const length = response.headers.get('content-length'),
-      declared = length === null ? NaN : Number(length),
-      expectedTotalBytes = Number.isSafeInteger(declared) && declared >= 0 ? declared : null;
-    if (Number.isFinite(declared) && declared > imageLimits.encodedBytes)
-      throw new Error('Image HTTP byte budget');
-    let bytes: Uint8Array;
-    if (response.body?.getReader) {
-      const reader = response.body.getReader(),
-        parts: Uint8Array[] = [];
-      let count = 0,
-        complete = false;
-      try {
-        while (true) {
-          signal.throwIfCanceled();
-          const next = await reader.read();
-          if (next.done) {
-            complete = true;
-            break;
-          }
-          count += next.value.byteLength;
-          if (count > imageLimits.encodedBytes) throw new Error('Image HTTP byte budget');
-          parts.push(next.value);
-          onProgress?.({ cumulativeBytesLoaded: count, expectedTotalBytes });
-        }
-        bytes = new Uint8Array(count);
-        let offset = 0;
-        for (const part of parts) {
-          bytes.set(part, offset);
-          offset += part.length;
-        }
-      } finally {
-        if (!complete) await reader.cancel().catch(() => {});
-        reader.releaseLock();
-      }
-    } else {
-      bytes = new Uint8Array(await response.arrayBuffer());
-      signal.throwIfCanceled();
-      onProgress?.({ cumulativeBytesLoaded: bytes.length, expectedTotalBytes });
-    }
+    const bytes = await readBoundedAssetResponse(
+      response,
+      imageLimits.encodedBytes,
+      'Image HTTP byte budget',
+      controller.signal,
+      onProgress,
+    );
     signal.throwIfCanceled();
-    if (!bytes.length || bytes.length > imageLimits.encodedBytes)
-      throw new Error('Image HTTP byte budget');
     return bytes;
   } finally {
     binding.dispose();
+  }
+}
+
+export async function readBoundedAssetResponse(
+  response: Response,
+  limit: number,
+  budgetError: string,
+  signal: AbortSignal,
+  onProgress?: ImageReadProgressListener,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const length = response.headers.get('content-length');
+  const declared = length === null ? NaN : Number(length);
+  const expectedTotalBytes = Number.isSafeInteger(declared) && declared >= 0 ? declared : null;
+  if (Number.isFinite(declared) && declared > limit) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(budgetError);
+  }
+  if (!response.body?.getReader) {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    signal.throwIfAborted();
+    if (!bytes.length || bytes.length > limit) throw new Error(budgetError);
+    onProgress?.({ cumulativeBytesLoaded: bytes.length, expectedTotalBytes });
+    return bytes;
+  }
+  const reader = response.body.getReader();
+  const parts: Uint8Array[] = [];
+  let count = 0;
+  let complete = false;
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const next = await reader.read();
+      if (next.done) {
+        complete = true;
+        break;
+      }
+      count += next.value.byteLength;
+      if (count > limit) throw new Error(budgetError);
+      parts.push(next.value);
+      onProgress?.({ cumulativeBytesLoaded: count, expectedTotalBytes });
+    }
+    if (!count) throw new Error(budgetError);
+    const bytes = new Uint8Array(count);
+    let offset = 0;
+    for (const part of parts) {
+      bytes.set(part, offset);
+      offset += part.length;
+    }
+    return bytes;
+  } finally {
+    if (!complete) await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
 }

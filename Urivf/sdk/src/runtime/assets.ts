@@ -5,22 +5,28 @@ import type { ResolvedAppAsset as AppAsset } from './config.ts';
 export interface AssetDecoder {
   decode(asset: AppAsset, bytes: Uint8Array): Promise<ResolvedAsset>;
 }
+
+/** Explicit startup declarations retain their order and have full control of startup IO. */
+export function initialAppAssets(
+  manifest: readonly AppAsset[],
+  declarations?: readonly AssetRef[],
+): readonly AssetRef[] {
+  return declarations ?? manifest.filter(({ kind }) => kind === 'font');
+}
+
 export function selectManifestAssets(
   manifest: readonly AppAsset[],
   declarations: readonly AssetRef[],
 ): readonly AppAsset[] {
   const ids = new Set<string>();
+  const byId = new Map<string, AppAsset | undefined>();
+  for (const asset of manifest) byId.set(asset.id, byId.has(asset.id) ? undefined : asset);
   return declarations.map((ref) => {
-    const match = manifest.filter((asset) => asset.id === ref.id);
-    if (
-      ids.has(ref.id) ||
-      match.length !== 1 ||
-      match[0]!.kind !== ref.kind ||
-      match[0]!.sha256 !== ref.sha256
-    )
+    const match = byId.get(ref.id);
+    if (ids.has(ref.id) || match?.kind !== ref.kind || match.sha256 !== ref.sha256)
       throw new Error(`Invalid asset declaration: ${ref.id}`);
     ids.add(ref.id);
-    return match[0]!;
+    return match;
   });
 }
 /** Paths/URI/native decoded handles stay in the injected target loader and decoder. */

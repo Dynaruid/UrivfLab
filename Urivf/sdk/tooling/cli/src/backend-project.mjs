@@ -157,11 +157,26 @@ export function inspectBackend(value, target, { requireLock = true } = {}) {
       const { kind, directory } = feature.crate;
       if (kind === 'registry') generateBindings(directory, { optional: true, check: true });
       const crate = inspectCrate(value.app, path.join(directory, 'Cargo.toml'));
+      const plugin = feature.plugin;
+      if (
+        plugin &&
+        declaration(path.join(directory, 'Cargo.toml')).package.links !==
+          'tauri-plugin-' + plugin.name
+      )
+        throw new Error(
+          'Native Tauri plugin links must match the declared plugin name: ' + feature.name,
+        );
       return {
         ...crate,
         feature: feature.name,
         kind,
-        alias: kind === 'registry' ? 'urivf_feature_' + index : crate.name,
+        plugin,
+        alias: plugin
+          ? 'urivf_tauri_plugin_' + index
+          : kind === 'registry'
+            ? 'urivf_feature_' + index
+            : crate.name,
+        watch: [...crate.watch, path.join(feature.directory, 'package.json')],
       };
     });
   const kind = target === 'web' ? 'wasm' : 'native';
@@ -209,7 +224,13 @@ export function inspectBackend(value, target, { requireLock = true } = {}) {
         appCrate?.inputs,
         core.id,
         backendProtocol,
-        ...crates.map((crate) => [crate.feature, crate.kind, crate.manifest, crate.inputs]),
+        ...crates.map((crate) => [
+          crate.feature,
+          crate.kind,
+          crate.manifest,
+          crate.inputs,
+          ...(crate.plugin ? [crate.plugin] : []),
+        ]),
       ]),
     },
     watch,

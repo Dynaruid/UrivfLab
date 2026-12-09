@@ -10,12 +10,13 @@ import { resolveAppAssetManifest, verifyAppAssets } from '@urivf/tooling-contrac
 import { assertInstalledSupply } from '@urivf/tooling-contracts/installed-supply';
 import { featureNames } from '@urivf/tooling-contracts/feature-packages';
 import { readWebRuntime } from '@urivf/tooling-contracts/web-runtime';
+import { supplyVersions } from '@urivf/tooling-contracts/supply-versions';
 import { fileTree, localFile } from '@urivf/tooling-contracts/node-files';
 import { generateAppLocalizations } from './localizations.mjs';
 
 export { generateAppLocalizations };
 
-export const viteVersion = '8.3.8';
+export const viteVersion = supplyVersions.vite;
 export const profile = 'ganesh-webgl2';
 export const renderer = 'skia-ganesh';
 const defaults = path.resolve(import.meta.dirname, '../assets');

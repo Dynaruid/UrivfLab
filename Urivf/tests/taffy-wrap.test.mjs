@@ -17,7 +17,10 @@ import { RenderEditable } from '@urivf/core/framework/rendering/editable';
 import { TextSpan } from '@urivf/core/framework/painting/text-span';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { SectionExtentIndex } from '@urivf/core/framework/rendering/section-extent-index';
-import { BoxConstraints, boxConstraintsFromTaffy } from '@urivf/core/framework/rendering/constraints';
+import {
+  BoxConstraints,
+  boxConstraintsFromTaffy,
+} from '@urivf/core/framework/rendering/constraints';
 import {
   RenderFlex,
   RenderPositionedBox,
@@ -61,8 +64,8 @@ function tracedNativeSession(engine, calls) {
   const commands = {};
   for (const [name, run] of Object.entries(engine)) {
     if (typeof run !== 'function') continue;
-    const command = name.replace(/[A-Z]/g, c => '_' + c.toLowerCase());
-    commands[command] = async input => {
+    const command = name.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
+    commands[command] = async (input) => {
       calls.push(command);
       return run(input);
     };
@@ -71,12 +74,16 @@ function tracedNativeSession(engine, calls) {
 }
 
 test('a native box scroll combines viewport and sliver layout and remeasures an edited box', async () => {
-  const wasm = webTaffySession(module), calls = [];
+  const wasm = webTaffySession(module),
+    calls = [];
   const session = tracedNativeSession(wasm, calls);
   const child = new Fixed(100, 400);
   const adapter = new RenderSliverToBoxAdapter({ child });
-  const root = new RenderViewport({ crossAxisDirection: AxisDirection.right, offset: ViewportOffset.zero(),
-    children: [adapter] });
+  const root = new RenderViewport({
+    crossAxisDirection: AxisDirection.right,
+    offset: ViewportOffset.zero(),
+    children: [adapter],
+  });
   const owner = new PipelineOwner({ taffy: session });
   const size = { width: 100, height: 80 };
   try {
@@ -97,7 +104,10 @@ test('a native box scroll combines viewport and sliver layout and remeasures an 
     assert.equal(child.parentData.paintOffset.dy, -62);
     assert.ok(calls.includes('list_geometry') && calls.includes('viewport_step'));
   } finally {
-    owner.setRoot(undefined); owner.dispose(); await session.close(); wasm.close();
+    owner.setRoot(undefined);
+    owner.dispose();
+    await session.close();
+    wasm.close();
   }
 });
 
@@ -205,7 +215,8 @@ test('a drag preserves its distance across a suspended native layout and its ret
 });
 
 test('a section scroll window shares one Rust index revision through ranking and anchor correction', async () => {
-  const wasm = webTaffySession(module), calls = [];
+  const wasm = webTaffySession(module),
+    calls = [];
   const session = tracedNativeSession(wasm, calls);
   const index = new SectionExtentIndex(5, { estimatedExtent: 20 });
   const view = { scroll: 42, origin: -17, cache: 65, paint: 30, viewport: 30 };
@@ -215,7 +226,10 @@ test('a section scroll window shares one Rust index revision through ranking and
     calls.length = 0;
     const response = await plan.read(view);
     assert.deepEqual(calls, ['section_scroll']);
-    assert.deepEqual([response.anchor, response.start, response.before, response.after], [2, 1, 0, 4]);
+    assert.deepEqual(
+      [response.anchor, response.start, response.before, response.after],
+      [2, 1, 0, 4],
+    );
     assert.equal(response.inside, 2);
     assert.equal(response.correction, null);
     await index._measure(0, 29, session);
@@ -225,22 +239,32 @@ test('a section scroll window shares one Rust index revision through ranking and
     const updated = await index._stableScroll(80, null, null, Axis.vertical, session).read(view);
     assert.equal(updated.anchor, 1);
     assert.equal(updated.inside, 13);
-  } finally { await session.close(); wasm.close(); }
+  } finally {
+    await session.close();
+    wasm.close();
+  }
 });
 
 test('padded scrolling prepares the exact input before layout and preserves real child geometry in both directions', async () => {
   const { RenderSliverPadding } = await import('@urivf/core/framework/rendering/sliver-padding');
   const { EdgeInsets } = await import('@urivf/core/framework/painting/edge-insets');
   for (const axisDirection of [AxisDirection.down, AxisDirection.up]) {
-    const engine = webTaffySession(module), calls = [];
+    const engine = webTaffySession(module),
+      calls = [];
     const session = tracedNativeSession(engine, calls);
     const box = new Fixed(95, 450);
     const adapter = new RenderSliverToBoxAdapter({ child: box });
     const padding = new RenderSliverPadding({
-      padding: EdgeInsets.fromLTRB(2, 4, 3, 12), child: adapter,
+      padding: EdgeInsets.fromLTRB(2, 4, 3, 12),
+      child: adapter,
     });
     const offset = ViewportOffset.zero();
-    const root = new RenderViewport({ axisDirection, crossAxisDirection: AxisDirection.right, offset, children: [padding] });
+    const root = new RenderViewport({
+      axisDirection,
+      crossAxisDirection: AxisDirection.right,
+      offset,
+      children: [padding],
+    });
     const owner = new PipelineOwner({ taffy: session });
     try {
       owner.setRoot(root);
@@ -268,20 +292,26 @@ test('padded scrolling prepares the exact input before layout and preserves real
       assert.equal(padding.geometry.scrollExtent, 523);
       assert.ok(calls.includes('padded_sliver_plan'));
     } finally {
-      owner.setRoot(undefined); owner.dispose(); await session.close(); engine.close();
+      owner.setRoot(undefined);
+      owner.dispose();
+      await session.close();
+      engine.close();
     }
   }
 });
 
 test('horizontal page padding reuses its measured extent during a drag and updates on resize', async () => {
   const { SliverFillViewport } = await import('@urivf/core/framework/widgets/sliver-fill');
-  const engine = webTaffySession(module), calls = [];
+  const engine = webTaffySession(module),
+    calls = [];
   const session = tracedNativeSession(engine, calls);
   const padding = new SliverFillViewport({ viewportFraction: 0.8 }).build().createRenderObject();
   padding.child = new RenderSliverToBoxAdapter({ child: new Fixed(450, 80) });
   const root = new RenderViewport({
-    axisDirection: AxisDirection.right, crossAxisDirection: AxisDirection.down,
-    offset: ViewportOffset.zero(), children: [padding],
+    axisDirection: AxisDirection.right,
+    crossAxisDirection: AxisDirection.down,
+    offset: ViewportOffset.zero(),
+    children: [padding],
   });
   const owner = new PipelineOwner({ taffy: session });
   try {
@@ -298,7 +328,10 @@ test('horizontal page padding reuses its measured extent during a drag and updat
     assert.ok(calls.includes('scale_extent'));
     assert.equal(padding.geometry.scrollExtent, 480);
   } finally {
-    owner.setRoot(undefined); owner.dispose(); await session.close(); engine.close();
+    owner.setRoot(undefined);
+    owner.dispose();
+    await session.close();
+    engine.close();
   }
 });
 
@@ -306,20 +339,38 @@ test('scroll lookahead bounds in-flight work and checks the latest viewport on c
   const { ScrollLookahead } = await import('../dist/framework/rendering/taffy-scroll.js');
   const engine = webTaffySession(module);
   const offsets = [];
-  let held, rejectNext = false;
-  const session = createTaffySession('native', {
-    padded_scroll_start: q => engine.paddedScrollStart(q),
-    padded_list_finish: q => engine.paddedListFinish(q),
-    async scroll_plan(q) {
-      offsets.push(q.plan.offset);
-      if (held) await held.promise;
-      if (rejectNext) { rejectNext = false; throw Error('discarded read'); }
-      return engine.scrollPlan(q);
+  let held,
+    rejectNext = false;
+  const session = createTaffySession(
+    'native',
+    {
+      padded_scroll_start: (q) => engine.paddedScrollStart(q),
+      padded_list_finish: (q) => engine.paddedListFinish(q),
+      async scroll_plan(q) {
+        offsets.push(q.plan.offset);
+        if (held) await held.promise;
+        if (rejectNext) {
+          rejectNext = false;
+          throw Error('discarded read');
+        }
+        return engine.scrollPlan(q);
+      },
     },
-  }, async () => {});
-  const request = offset => ({ session, q: { plan: { main: 80, anchor: 0, offset, cache: 30,
-    reverse: false, shrink: false }, carousel: null, extent: null, axis: { main: 80, horizontal: false, reverse: false },
-    cross: 100, direction: 2, cross_direction: 1, debug: true } });
+    async () => {},
+  );
+  const request = (offset) => ({
+    session,
+    q: {
+      plan: { main: 80, anchor: 0, offset, cache: 30, reverse: false, shrink: false },
+      carousel: null,
+      extent: null,
+      axis: { main: 80, horizontal: false, reverse: false },
+      cross: 100,
+      direction: 2,
+      cross_direction: 1,
+      debug: true,
+    },
+  });
   const lookahead = new ScrollLookahead();
   try {
     await lookahead.take(request(0));
@@ -328,14 +379,15 @@ test('scroll lookahead bounds in-flight work and checks the latest viewport on c
     lookahead.onMotion(9);
     const actual = lookahead.take(request(9));
     assert.deepEqual(offsets, [0, 4]);
-    held.resolve(); held = undefined;
+    held.resolve();
+    held = undefined;
     assert.equal((await actual).result.record.scroll, 9);
     rejectNext = true;
     lookahead.onMotion(13);
     assert.equal((await lookahead.take(request(13))).result.record.scroll, 13);
     assert.deepEqual(offsets, [0, 4, 9, 13, 13]);
     lookahead.onMotion(15);
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     const settled = lookahead.take(request(15));
     assert.ok(!(settled instanceof Promise));
     assert.equal(settled.result.record.scroll, 15);
@@ -349,7 +401,11 @@ test('scroll lookahead bounds in-flight work and checks the latest viewport on c
     lookahead.onMotion(16);
     const updated = await lookahead.take(carousel(16, 2));
     assert.equal(updated.result.carousel.page.placement.shape.scroll, 80);
-  } finally { held?.resolve(); await session.close(); engine.close(); }
+  } finally {
+    held?.resolve();
+    await session.close();
+    engine.close();
+  }
 });
 
 async function checkPrototypeScroll(padded) {
@@ -373,11 +429,9 @@ async function checkPrototypeScroll(padded) {
   );
   let available = 60;
   const rows = SliverPrototypeExtentList.builder({
-    prototypeItem: new LayoutBuilder(
-      (_, c) => new SizedBox(undefined, c.maxWidth < 100 ? 62 : 40),
-    ),
+    prototypeItem: new LayoutBuilder((_, c) => new SizedBox(undefined, c.maxWidth < 100 ? 62 : 40)),
     itemCount: 60,
-    itemBuilder: (_, index) => index < available ? new SizedBox() : null,
+    itemBuilder: (_, index) => (index < available ? new SizedBox() : null),
     addAutomaticKeepAlives: false,
     addRepaintBoundaries: false,
     addSemanticIndexes: false,
@@ -386,9 +440,11 @@ async function checkPrototypeScroll(padded) {
     offset,
     crossAxisDirection: AxisDirection.right,
     cacheExtent: 10,
-    slivers: [padded
-      ? new SliverPadding({ padding: EdgeInsets.fromLTRB(4, 3, 4, 13), sliver: rows })
-      : rows],
+    slivers: [
+      padded
+        ? new SliverPadding({ padding: EdgeInsets.fromLTRB(4, 3, 4, 13), sliver: rows })
+        : rows,
+    ],
   });
   const element = new Directionality('ltr', viewport).createElement();
   try {
@@ -403,7 +459,10 @@ async function checkPrototypeScroll(padded) {
       const list = padded ? root.center.child : root.center;
       assert.equal(list.child.size.height, expectedHeight);
       assert.equal(list.firstChild.size.height, expectedHeight);
-      assert.equal(root.center.geometry.scrollExtent, (padded ? 16 : 0) + expectedHeight * available);
+      assert.equal(
+        root.center.geometry.scrollExtent,
+        (padded ? 16 : 0) + expectedHeight * available,
+      );
       assert.equal(
         list.childScrollOffset(list.firstChild),
         list.indexOf(list.firstChild) * expectedHeight,
@@ -413,7 +472,9 @@ async function checkPrototypeScroll(padded) {
     await layout(120, 59, 40);
     assert.ok(calls.includes('padded_scroll_start'));
     const finish = padded ? 'padded_list_finish' : 'list_geometry';
-    assert.ok(!calls.includes('extent_page') && !calls.includes(finish) && !calls.includes('viewport_step'));
+    assert.ok(
+      !calls.includes('extent_page') && !calls.includes(finish) && !calls.includes('viewport_step'),
+    );
     await layout(78, 65, 62);
     assert.ok(calls.includes('extent_page') && calls.includes(finish));
     await layout(78, 14, 62);
@@ -431,36 +492,81 @@ async function checkPrototypeScroll(padded) {
   }
 }
 
-test('padded prototype rows reuse a prepared scroll and remeasure on resize', () => checkPrototypeScroll(true));
-test('unpadded prototype rows reuse a prepared scroll and remeasure on resize', () => checkPrototypeScroll(false));
+test('padded prototype rows reuse a prepared scroll and remeasure on resize', () =>
+  checkPrototypeScroll(true));
+test('unpadded prototype rows reuse a prepared scroll and remeasure on resize', () =>
+  checkPrototypeScroll(false));
 
 test('prepared scrolls match the individual engine operations across axis and cache boundaries', () => {
   const engine = webTaffySession(module);
   try {
     for (const [offset, extent, horizontal, reverse] of [
-      [-5, 25, true, false], [0, 0, false, false],
-      [70, 92, true, true], [250, 180, false, true],
+      [-5, 25, true, false],
+      [0, 0, false, false],
+      [70, 92, true, true],
+      [250, 180, false, true],
     ]) {
       const plan = { main: 80, anchor: 0, offset, cache: 30, reverse: false, shrink: false };
       const axis = { main: plan.main, horizontal, reverse };
-      const input = { plan, carousel: null, extent, axis, cross: 30, direction: horizontal ? 1 : 2,
-        cross_direction: horizontal ? 2 : 1, debug: true };
+      const input = {
+        plan,
+        carousel: null,
+        extent,
+        axis,
+        cross: 30,
+        direction: horizontal ? 1 : 2,
+        cross_direction: horizontal ? 2 : 1,
+        debug: true,
+      };
       const result = engine.scrollPlan(input);
       assert.deepEqual(result.plan, engine.viewportPlan(plan));
-      assert.deepEqual(result.begin, engine.viewportStep({ start: result.plan.forward, cursor: null, geometry: null }));
+      assert.deepEqual(
+        result.begin,
+        engine.viewportStep({ start: result.plan.forward, cursor: null, geometry: null }),
+      );
       const d = result.begin.child;
       const { shape } = engine.listGeometry({
-        range: { scroll: d.scroll, paint_extent: d.paint, cache_origin: d.origin, cache_extent: d.cache, from: 0, to: extent },
-        extent, clipped: null, children: [], policy: 'BoxAdapter', overlap: 0, last_index: 0, paint_last: null,
+        range: {
+          scroll: d.scroll,
+          paint_extent: d.paint,
+          cache_origin: d.origin,
+          cache_extent: d.cache,
+          from: 0,
+          to: extent,
+        },
+        extent,
+        clipped: null,
+        children: [],
+        policy: 'BoxAdapter',
+        overlap: 0,
+        last_index: 0,
+        paint_last: null,
       });
       assert.deepEqual(result.placement.shape, shape);
-      assert.deepEqual(result.placement.end, engine.viewportStep({ start: null, cursor: result.begin.cursor,
-        geometry: { axis, paint_origin: shape.origin, paint: shape.paint, visible: shape.paint > 0,
-          scroll: shape.scroll, layout: shape.layout, cache: shape.cache, maximum: shape.maximum,
-          obstruction: shape.obstruction, correction: null } }));
+      assert.deepEqual(
+        result.placement.end,
+        engine.viewportStep({
+          start: null,
+          cursor: result.begin.cursor,
+          geometry: {
+            axis,
+            paint_origin: shape.origin,
+            paint: shape.paint,
+            visible: shape.paint > 0,
+            scroll: shape.scroll,
+            layout: shape.layout,
+            cache: shape.cache,
+            maximum: shape.maximum,
+            obstruction: shape.obstruction,
+            correction: null,
+          },
+        }),
+      );
       assert.equal(engine.scrollPlan({ ...input, extent: null }).placement, null);
     }
-  } finally { engine.close(); }
+  } finally {
+    engine.close();
+  }
 });
 const example = {
   min_width: 0,
@@ -876,11 +982,15 @@ test('retrying a discarded mixed-tree frame publishes offsets omitted from the s
 
 test('a superseded viewport cancels its Rust measurement handle before calling the child', async () => {
   const wasm = webTaffySession(module);
-  const requested = Promise.withResolvers(), release = Promise.withResolvers();
-  const resumed = [], measured = [];
-  let first = true, current = true;
+  const requested = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  const resumed = [],
+    measured = [];
+  let first = true,
+    current = true;
   const session = {
-    ...wasm, target: 'native',
+    ...wasm,
+    target: 'native',
     async layoutTree(input) {
       const reply = wasm.layoutTree(input);
       if (first && reply.handle) {
@@ -902,8 +1012,10 @@ test('a superseded viewport cancels its Rust measurement handle before calling t
     }
   }
   const child = new Child(20, 10);
-  const root = new RenderPadding({ left: 3, top: 0, right: 3, bottom: 0 },
-    new RenderConstrainedBox(new BoxConstraints(), child));
+  const root = new RenderPadding(
+    { left: 3, top: 0, right: 3, bottom: 0 },
+    new RenderConstrainedBox(new BoxConstraints(), child),
+  );
   const owner = new PipelineOwner({ taffy: session });
   try {
     owner.setRoot(root);
@@ -1509,7 +1621,7 @@ function shapedTextFixture() {
   return { resources, font, text };
 }
 
-test('new sibling rows reuse paragraph demand order while respecting a changed text width', async () => {
+test('sibling rows reuse paragraph demand order when first laid out and resized', async () => {
   const engine = webTaffySession(module);
   const packets = [];
   const session = {
@@ -1518,6 +1630,10 @@ test('new sibling rows reuse paragraph demand order while respecting a changed t
     async layoutTree(request) {
       packets.push(request.ready.length);
       return engine.layoutTree(request);
+    },
+    async layoutPreparedTree(packet) {
+      packets.push({ prepared: packet.prepared.length, ready: packet.request.ready.length });
+      return engine.layoutPreparedTree(packet);
     },
     async resumeTree(request) {
       packets.push('resume');
@@ -1531,17 +1647,33 @@ test('new sibling rows reuse paragraph demand order while respecting a changed t
       layout(input) {
         const result = text.layout(input);
         const lineWidth = Math.min(input.width, width);
-        return { ...result, width: lineWidth, longestLine: lineWidth,
-          maxIntrinsicWidth: width, minIntrinsicWidth: width };
+        return {
+          ...result,
+          width: lineWidth,
+          longestLine: lineWidth,
+          maxIntrinsicWidth: width,
+          minIntrinsicWidth: width,
+        };
       },
     };
-    return new RenderParagraph(new TextSpan({ text: 'item' }), { textDirection: 'ltr' },
-      { resources, font, text: backend, scale: 1 });
+    return new RenderParagraph(
+      new TextSpan({ text: 'item' }),
+      { textDirection: 'ltr' },
+      { resources, font, text: backend, scale: 1 },
+    );
   }
   function row(width, spacing = 2) {
-    const box = new RenderFlex('horizontal', spacing,
-      [{ flex: 0, fit: 'loose' }, { flex: 1, fit: 'tight' }], 'max', 'center',
-      { textDirection: 'ltr' });
+    const box = new RenderFlex(
+      'horizontal',
+      spacing,
+      [
+        { flex: 0, fit: 'loose' },
+        { flex: 1, fit: 'tight' },
+      ],
+      'max',
+      'center',
+      { textDirection: 'ltr' },
+    );
     box.setChildren([paragraph(width), paragraph(20)]);
     return box;
   }
@@ -1562,8 +1694,35 @@ test('new sibling rows reuse paragraph demand order while respecting a changed t
     owner.setRoot(parent);
     await owner.flushLayout({ width: 70, height: 24 });
     assert.deepEqual(packets, [0, 'resume', 'resume', 2, 1, 'resume', 0, 'resume', 'resume']);
-    assert.deepEqual(rows.map(box => box.children[1].size.width), [56, 56, 41, 38]);
-    assert.deepEqual(rows.map(box => box.children[1].layoutOffset.x), [14, 14, 29, 32]);
+    assert.deepEqual(
+      rows.map((box) => box.children[1].size.width),
+      [56, 56, 41, 38],
+    );
+    assert.deepEqual(
+      rows.map((box) => box.children[1].layoutOffset.x),
+      [14, 14, 29, 32],
+    );
+    packets.length = 0;
+    await owner.flushLayout({ width: 90, height: 28 });
+    assert.deepEqual(packets, [
+      0,
+      'resume',
+      'resume',
+      { prepared: 1, ready: 1 },
+      'resume',
+      0,
+      'resume',
+      'resume',
+    ]);
+    assert.deepEqual(
+      rows.map((box) => box.children[1].size.width),
+      [76, 76, 61, 58],
+    );
+    packets.length = 0;
+    await owner.flushLayout({ width: 110, height: 28 });
+    // The first leaf keeps its constraints. A trace containing only the
+    // second leaf does not describe the whole dependent measurement order.
+    assert.deepEqual(packets, [0, 'resume', 0, 'resume', 0, 'resume', 0, 'resume']);
   } finally {
     owner.setRoot(undefined);
     owner.dispose();
@@ -1643,8 +1802,10 @@ test('focused IME queries use the last painted paragraph while native layout sha
       options: { ...layout.options, text: new TextSpan({ text: 'x' }) },
     };
     editor.editingValue = {
-      selection: { anchor: 0, focus: 1 }, composing: { status: 'none' },
-      focused: true, cursorVisible: false,
+      selection: { anchor: 0, focus: 1 },
+      composing: { status: 'none' },
+      focused: true,
+      cursorVisible: false,
     };
     assert.equal(editor.needsLayout, false, 'moving a handle must retain the shaped paragraph');
     hold = true;
@@ -2960,31 +3121,37 @@ async function checkVariableRowScroll(padded) {
     async () => {},
     (cb) => scheduler.addPostFrame(cb),
   );
-  const wrap = child => padded ? new SliverPadding({ padding: EdgeInsets.fromLTRB(3, 0, 4, 0), sliver: child }) : child;
+  const wrap = (child) =>
+    padded ? new SliverPadding({ padding: EdgeInsets.fromLTRB(3, 0, 4, 0), sliver: child }) : child;
   const build = () =>
-    new Directionality('ltr', new Viewport({
-      crossAxisDirection: AxisDirection.right,
-      offset,
-      cacheExtent: 0,
-      slivers: [
-        wrap(SliverList.builder({
-          itemCount: rows.length,
-          addAutomaticKeepAlives: false,
-          addRepaintBoundaries: false,
-          addSemanticIndexes: false,
-          findChildIndexCallback: (key) => {
-            const i = rows.findIndex((r) => r.id === key.value);
-            return i < 0 ? null : i;
-          },
-          itemBuilder: (_ctx, i) =>
-            new KeepAlive({
-              key: new ValueKey(rows[i].id),
-              keepAlive: rows[i].id === 0,
-              child: new SizedBox(undefined, rows[i].height),
+    new Directionality(
+      'ltr',
+      new Viewport({
+        crossAxisDirection: AxisDirection.right,
+        offset,
+        cacheExtent: 0,
+        slivers: [
+          wrap(
+            SliverList.builder({
+              itemCount: rows.length,
+              addAutomaticKeepAlives: false,
+              addRepaintBoundaries: false,
+              addSemanticIndexes: false,
+              findChildIndexCallback: (key) => {
+                const i = rows.findIndex((r) => r.id === key.value);
+                return i < 0 ? null : i;
+              },
+              itemBuilder: (_ctx, i) =>
+                new KeepAlive({
+                  key: new ValueKey(rows[i].id),
+                  keepAlive: rows[i].id === 0,
+                  child: new SizedBox(undefined, rows[i].height),
+                }),
             }),
-        })),
-      ],
-    }));
+          ),
+        ],
+      }),
+    );
   const element = build().createElement();
   registerTickerScheduler(owner, scheduler);
   try {
@@ -3006,7 +3173,10 @@ async function checkVariableRowScroll(padded) {
     await flush();
     assert.ok(!calls.includes('list_advance'));
     assert.equal(sliver.indexOf(sliver.lastChild), 2);
-    for (const [pixels, last] of [[7, 2], [7.125, 3]]) {
+    for (const [pixels, last] of [
+      [7, 2],
+      [7.125, 3],
+    ]) {
       calls.length = 0;
       offset.correctBy(pixels - offset.pixels);
       root.markNeedsLayout();
@@ -3020,7 +3190,11 @@ async function checkVariableRowScroll(padded) {
         }
       }
     }
-    for (const [pixels, index] of [[14, 0], [14.125, 1], [1, 0]]) {
+    for (const [pixels, index] of [
+      [14, 0],
+      [14.125, 1],
+      [1, 0],
+    ]) {
       offset.correctBy(pixels - offset.pixels);
       root.markNeedsLayout();
       await flush();
@@ -3067,10 +3241,10 @@ async function checkVariableRowScroll(padded) {
     engine.close();
   }
 }
-test('keyed variable rows retain the live child across reverse scrolling, insertion and deletion',
-  () => checkVariableRowScroll(false));
-test('padded variable rows validate their measured spans across boundary crossings and edits',
-  () => checkVariableRowScroll(true));
+test('keyed variable rows retain the live child across reverse scrolling, insertion and deletion', () =>
+  checkVariableRowScroll(false));
+test('padded variable rows validate their measured spans across boundary crossings and edits', () =>
+  checkVariableRowScroll(true));
 
 test('input decoration groups independent measurements in their original callback order', () => {
   const session = webTaffySession(module);
@@ -3403,6 +3577,33 @@ test('one reserved frame matches the live three- and six-column padded grids thr
   }
 });
 
+test('a new width measures the heading and resumes the reserved frame in the same request', async () => {
+  const { scrollFrameFixture } = await import('./scroll-frame-fixture.mjs');
+  const extents = [];
+  const separateBoxes = [];
+  const frame = scrollFrameFixture(3, {
+    intercept(name, request) {
+      if (name === 'resume_scroll_frame' && request.box_extent !== null)
+        extents.push(request.box_extent);
+      if (name === 'list_geometry' && request.policy === 'BoxAdapter') separateBoxes.push(request);
+    },
+  });
+  const legacy = scrollFrameFixture(3, { reserved: false });
+  try {
+    for (const width of [260, 360, 260, 360]) {
+      const size = { width, height: 220 };
+      await frame.pipeline.flushLayout(size);
+      await legacy.pipeline.flushLayout(size);
+      assert.deepEqual(frame.snapshot(), legacy.snapshot());
+    }
+    assert.deepEqual(extents, [72, 73, 74, 35, 36, 37]);
+    assert.deepEqual(separateBoxes, []);
+  } finally {
+    await frame.close();
+    await legacy.close();
+  }
+});
+
 test('scroll cursors split bounded packets and recover an undelivered handle for just the same viewport', () => {
   const wasm = webTaffySession(module);
   const start = (owner, slivers) =>
@@ -3432,10 +3633,10 @@ test('scroll cursors split bounded packets and recover an undelivered handle for
     assert.equal(wasm.cancelScrollFrame(lost.handle), false);
     assert.equal(wasm.cancelScrollFrame(other.handle), true);
     const handle = result.handle;
-    result = wasm.resumeScrollFrame({ handle, measured: null, prepared: [] });
+    result = wasm.resumeScrollFrame({ handle, measured: null, box_extent: null, prepared: [] });
     assert.deepEqual(result.limits, { minimum: 0, maximum: 160 });
     assert.throws(
-      () => wasm.resumeScrollFrame({ handle, measured: null, prepared: [] }),
+      () => wasm.resumeScrollFrame({ handle, measured: null, box_extent: null, prepared: [] }),
       /expired/,
     );
   } finally {

@@ -10,7 +10,7 @@ Select app platforms with `--platforms web,android,windows` at creation. See the
 
 ## Run Testbed 3
 
-Use Node.js 24.3 or later in the 24.x range and npm 11. `npm install` installs the pinned CanvasKit runtime. To build the SDK, install the Rust Wasm target and wasm-bindgen-cli 0.2.128. [CanvasKit runtime](Urivf/engine/skia-web/README.md)
+Use Node.js 24.3 or later in the 24.x range and npm 11. `npm install` installs the pinned CanvasKit runtime. Install the Rust Wasm target when building the SDK from source. If the SDK needs new Wasm bindings, the build uses wasm-bindgen-cli 0.2.130 from the repository tool cache or PATH and installs it into the tool cache when needed. [CanvasKit runtime](Urivf/engine/skia-web/README.md)
 
 From the repository root in PowerShell, select the sample with `--app` and the platform with `--target`. The build runs `npm ci` at the root if a required workspace package is missing. It then supplies the SDK and runs `npm install` in the app directory when an update is needed.
 
@@ -18,7 +18,6 @@ When passing arguments to an npm script, write `"--"` so PowerShell passes the s
 
 ```powershell
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.128 --locked
 npm run build "--" --app sample/urivf-testbed-app-3 --target web
 npm run build "--" --app sample/urivf-testbed-app-3 --target windows
 ```

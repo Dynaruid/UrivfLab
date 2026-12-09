@@ -11,6 +11,59 @@ import { admittedParagraphDemand } from './taffy-pipeline.ts';
 export { prepareLayoutPolicy } from './taffy-pipeline.ts';
 export type { TaffySession } from './taffy-session.generated.ts';
 
+/** Shared by the two transports. No timing or per-call allocation without a reader. */
+export function measureTaffyTransport(now: () => number) {
+  const empty = () => ({
+    calls: 0,
+    requestBytes: 0,
+    responseBytes: 0,
+    roundTripMs: 0,
+    failures: 0,
+  });
+  type Counts = ReturnType<typeof empty>;
+  const captures = new Set<{ total: Counts; commands: Map<string, Counts> }>();
+  return {
+    measureHost() {
+      const capture = { total: empty(), commands: new Map<string, Counts>() };
+      captures.add(capture);
+      return {
+        finish() {
+          captures.delete(capture);
+          return {
+            ...capture.total,
+            commands: Object.fromEntries(
+              [...capture.commands].map(([name, counts]) => [name, { ...counts }]),
+            ),
+          };
+        },
+      };
+    },
+    start(command: string, requestBytes: number) {
+      if (!captures.size) return undefined;
+      const name = command.slice(command.indexOf('|') + 1);
+      const active: Counts[] = [];
+      for (const capture of captures) {
+        let counts = capture.commands.get(name);
+        if (!counts) capture.commands.set(name, (counts = empty()));
+        active.push(capture.total, counts);
+      }
+      for (const counts of active) {
+        counts.calls++;
+        counts.requestBytes += requestBytes;
+      }
+      const started = now();
+      return (bytes: number, failed = false) => {
+        const duration = now() - started;
+        for (const counts of active) {
+          counts.responseBytes += bytes;
+          counts.roundTripMs += duration;
+          if (failed) counts.failures++;
+        }
+      };
+    },
+  };
+}
+
 type MeasurementOps = Pick<
   TaffySession,
   | 'prepareParagraph'

@@ -11,10 +11,10 @@
     "canvaskit-wasm": "0.42.0"
   },
   "peerDependencies": {
-    "react": "19.2.0",
-    "react-dom": "19.2.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "@urivf/skia-web": "0.6.0",
-    "@tauri-apps/api": "2.12.5"
+    "@tauri-apps/api": "2.13.0"
   },
   "peerDependenciesMeta": {
     "@tauri-apps/api": {
@@ -22,7 +22,7 @@
     }
   },
   "devDependencies": {
-    "@tauri-apps/api": "2.12.5"
+    "@tauri-apps/api": "2.13.0"
   },
   "files": [
     "bindings/client.js",

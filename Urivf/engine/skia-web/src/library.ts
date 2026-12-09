@@ -893,7 +893,7 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
   }
   decode(asset: AssetRef & { fontFamily?: string }, bytes: Uint8Array) {
     const resource = { id: asset.id, generation: 1 };
-    if (this.images.size + this.fonts.size >= 64) throw new Error('Web asset count budget');
+    if (asset.kind === 'font' && this.fonts.size >= 64) throw new Error('Web font count budget');
     const retire =
       asset.kind === 'image'
         ? this.restoreImage(resource, { encoding: 'encoded', bytes })
@@ -986,11 +986,23 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
       );
     }
     if (!image) throw new Error('CanvasKit image decode failed');
+    const cost =
+      image.width() * image.height() * 4 +
+      (data.encoding === 'encoded' ? data.bytes.byteLength : 0);
+    try {
+      imageTargetSize(image.width(), image.height());
+      this.checkImageFrameBudget(cost);
+    } catch (error) {
+      image.delete();
+      throw error;
+    }
     this.images.set(key, image);
     this.captureImageSource(key, image, data.bytes.byteLength, data.encoding, () => data.bytes);
+    this.dynamicImageBytes += cost;
     return () => {
       if (!this.images.has(key)) return;
       image.delete();
+      this.dynamicImageBytes -= cost;
       this.forgetImage(key);
     };
   }

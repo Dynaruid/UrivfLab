@@ -3,10 +3,15 @@
 const fs = require('node:fs'),
   path = require('node:path'),
   { createHash } = require('node:crypto');
+const appAssetCountLimit = 4096;
 /** Copy explicitly configured package assets to their app-local, content-qualified paths. */
 function materializeAppAssets(projectRoot, assets, resolveModule) {
   projectRoot = fs.realpathSync(projectRoot);
-  if (!Array.isArray(assets) || assets.length > 64 || typeof resolveModule !== 'function')
+  if (
+    !Array.isArray(assets) ||
+    assets.length > appAssetCountLimit ||
+    typeof resolveModule !== 'function'
+  )
     throw new Error('Invalid package asset preparation');
   const pending = new Map(),
     ids = new Set();
@@ -110,8 +115,8 @@ function materializeAppAssets(projectRoot, assets, resolveModule) {
 /** Verify SDK-configured app assets before the runner copies or bundles them. */
 function verifyAppAssets(projectRoot, assets) {
   projectRoot = fs.realpathSync(projectRoot);
-  if (!Array.isArray(assets) || assets.length > 64)
-    throw new Error('App asset count budget: at most 64 references');
+  if (!Array.isArray(assets) || assets.length > appAssetCountLimit)
+    throw new Error(`App asset count budget: at most ${appAssetCountLimit} references`);
   const ids = new Set();
   let total = 0;
   function verify(reference, limit) {

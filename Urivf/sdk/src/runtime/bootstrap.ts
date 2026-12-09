@@ -7,10 +7,12 @@ import { PlatformApplication } from '@urivf/core/hosting/platform';
 import type { PlatformContext } from '@urivf/core/hosting/platform';
 import type { BackendServices, ResolvedAsset } from '@urivf/core/hosting/services';
 import type { Disposable, DisposalStep } from '@urivf/core/foundation/disposable';
+import type { Clock } from '@urivf/core/foundation/clock';
 import { DisposalSequence, PendingDisposalError } from '@urivf/core/foundation/disposable';
 import type { EditingCapabilities } from '@urivf/core/hosting/interaction';
 import type { Renderer, ViewRuntime } from '@urivf/core/hosting/runtime';
 import type { ResourceId, TextLayoutService } from '@urivf/core/ui/types';
+import type { FrameDiagnostics } from '@urivf/core/ui/frame';
 import { ErrorToConsoleDumper } from '@urivf/core/foundation/flutter-error';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
 import { PlatformMessageConnection } from './platform-messages.ts';
@@ -27,6 +29,8 @@ import type { DeviceScope } from './device-scope.ts';
 
 type SdkBackendServices<TText extends TextLayoutService> = BackendServices<TText> & {
   readonly devices?: { readonly scope: DeviceScope; readonly services: DeviceServices };
+  readonly frameDiagnostics?: FrameDiagnostics;
+  readonly time?: Clock;
   readDefaultFont?(assets: ReadonlyMap<string, ResourceId>): ResourceId | undefined;
 };
 
@@ -416,6 +420,7 @@ export async function bootstrapApplication<TText extends TextLayoutService>(
       metrics: services.surface.readMetrics(),
       renderer,
       ownership: 'owned',
+      ...(services.frameDiagnostics ? { frameDiagnostics: services.frameDiagnostics } : {}),
       ...(services.observeInput ? { observeInput: services.observeInput } : {}),
       onError: (error) => {
         void application?.dispose().catch(() => {});
@@ -427,7 +432,7 @@ export async function bootstrapApplication<TText extends TextLayoutService>(
         assets,
         text,
         ...(defaultFont ? { defaultFont } : {}),
-        clock: { now: () => performance.now() },
+        clock: services.time ?? { now: () => performance.now() },
         editing: services.editing,
         semantics: services.semantics,
         ...(services.setViewLocale ? { setViewLocale: services.setViewLocale } : {}),

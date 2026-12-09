@@ -49,7 +49,12 @@ type Policy = {
 };
 type LinearShape = { policy: string; id: number; box: Box; boxes: Box[] };
 type RowMeasurement = { index: number; bounds: Bounds; size: Size };
-type SiblingMeasurements = { outer: Bounds; nodes: BoxNode[]; waves: RowMeasurement[][] };
+type SiblingMeasurements = {
+  outer: Bounds;
+  nodes: BoxNode[];
+  waves: RowMeasurement[][];
+  geometry: BoxGeometry[] | undefined;
+};
 /** Only ordinary childless paragraphs may be premeasured for a new sibling. */
 export const paragraphMeasurementPrototypes = new WeakSet<object>();
 const coordinate = (n: number) => (Object.is(n, -0) ? '-0' : String(n));
@@ -64,6 +69,13 @@ type Entry = {
   alternate?: BoxGeometry | undefined;
   mixed?: boolean;
   needsPublication?: boolean;
+};
+type TreeMember = {
+  box: Box;
+  entry: Entry;
+  spec: BoxNode;
+  adapter: Adapter | undefined;
+  revision: number;
 };
 type Adapter = {
   describe(node: Box, dry: boolean): Policy;
@@ -356,9 +368,43 @@ type BranchPlacement = {
 };
 type ScopedForecast = { forecast: TreeForecast; boxes: Box[]; members: Set<number> };
 class Mirror {
-  // Each lazy list holds only the last cold sibling's numeric layout policies
-  // and measurement order. No elements, paragraphs or render boxes are retained.
-  private readonly siblingMeasurements = new WeakMap<RenderObject, SiblingMeasurements>();
+  // A sibling at either of the last two widths can use an observed sequence of
+  // demands. The cache holds numeric policies and measurements, without boxes.
+  private readonly siblingMeasurements = new WeakMap<RenderObject, SiblingMeasurements[]>();
+
+  private siblingMembers(id: number, visited: TreeMember[], hasUnvisitedMember: boolean) {
+    const limit = 64;
+    let members: { box: Box; spec: BoxNode }[] = visited;
+    if (hasUnvisitedMember) {
+      const current = new Map(visited.map((member) => [member.spec.id, member]));
+      const pending = [id];
+      members = [];
+      while (pending.length) {
+        const child = pending.pop()!;
+        const changed = current.get(child);
+        const box = changed?.box ?? this.nodes.get(child)?.deref();
+        const spec = changed?.spec ?? (box && this.entries.get(box)?.spec);
+        if (!box || !spec || members.length + pending.length + spec.children.length >= limit)
+          return;
+        members.push({ box, spec });
+        pending.push(...spec.children);
+      }
+      members.reverse();
+    }
+    if (members.length > limit) return;
+    let leaves = 0;
+    for (const { box, spec } of members) {
+      if (spec.external_revision === null) continue;
+      if (
+        box.children.length ||
+        !paragraphMeasurementPrototypes.has(Object.getPrototypeOf(box)) ||
+        layoutHooks.some((key) => Object.hasOwn(box, key))
+      )
+        return;
+      leaves++;
+    }
+    if (leaves) return { members, leaves };
+  }
   private readonly forecasts = new Map<number, ScopedForecast>();
   private readonly scopes = new Map<number, { boxes: Box[]; members: Set<number> }>();
   private readonly lastUsedForecast = new Map<number, TreeForecast>();
@@ -642,15 +688,9 @@ class Mirror {
     session: TaffySession,
   ): LayoutResult<TreeResult> | undefined {
     const dry = query !== 'Layout';
-    let hasRegisteredChild = false;
+    let hasUnvisitedMember = false;
     const changed: BoxNode[] = [];
-    const visited: {
-      box: Box;
-      entry: Entry;
-      spec: BoxNode;
-      adapter: Adapter | undefined;
-      revision: number;
-    }[] = [];
+    const visited: TreeMember[] = [];
     const visit = (box: Box): number | undefined => {
       const previous = handles.get(box);
       if (previous && previous !== this) previous.remove(box);
@@ -665,7 +705,7 @@ class Mirror {
         !entry.needsPublication &&
         entry.children === box.children;
       if (clean && box !== root) {
-        hasRegisteredChild = true;
+        hasUnvisitedMember = true;
         return entry!.id;
       }
       const adapter = boxAdapter(box);
@@ -679,7 +719,10 @@ class Mirror {
         this.retired.register(box, entry.id, box);
       }
 
-      if (clean) return entry.id;
+      if (clean) {
+        hasUnvisitedMember = true;
+        return entry.id;
+      }
       const children: number[] = [];
       if (!external)
         for (const child of box.children) {
@@ -789,41 +832,9 @@ class Mirror {
       !!execution.draft &&
       (session.target === 'native' || isEngineLayoutSession(session));
     const outer = bounds(constraints);
-    const rowParent =
-      branchEligible &&
-      session.target === 'native' &&
-      root.parent &&
-      !hasRegisteredChild &&
-      changed.length === visited.length &&
-      visited.length <= 64 &&
-      visited.some((v) => v.spec.external_revision !== null) &&
-      visited.every(
-        (v) =>
-          !v.entry.spec &&
-          (v.adapter ||
-            (v.box.children.length === 0 &&
-              paragraphMeasurementPrototypes.has(Object.getPrototypeOf(v.box)) &&
-              !layoutHooks.some((key) => Object.hasOwn(v.box, key)))),
-      )
-        ? root.parent
-        : undefined;
-    const previousRow = rowParent && this.siblingMeasurements.get(rowParent);
-    // Ordered postorder and child arity determine the edges of a fresh tree.
-    const matchingRow =
-      previousRow &&
-      equalPolicy(previousRow.outer, outer) &&
-      previousRow.nodes.length === changed.length &&
-      changed.every((node, i) => {
-        const old = previousRow.nodes[i]!;
-        return (
-          (node.external_revision === null) === (old.external_revision === null) &&
-          node.children.length === old.children.length &&
-          sameLayoutPolicies(node, old)
-        );
-      })
-        ? previousRow
-        : undefined;
-    let measuredWaves: RowMeasurement[][] | undefined = rowParent ? [] : undefined;
+    const rowParent = branchEligible && root.parent;
+    let row: ReturnType<Mirror['siblingMembers']>;
+    let measuredWaves: RowMeasurement[][] | undefined;
     const lease =
       branchEligible && !changed.length && !removed.length ? this.forecasts.get(id) : undefined;
     const forecast = lease?.forecast;
@@ -848,32 +859,6 @@ class Mirror {
     return afterLayout(
       layoutSteps(this, function* () {
         const ready: ReadyBox[] = [];
-        if (matchingRow) {
-          for (const wave of matchingRow.waves) {
-            const actual: RowMeasurement[] = [];
-            let sameSizes = true;
-            for (const leaf of wave) {
-              execution.draft?.checkContinuation();
-              const { box, spec } = visited[leaf.index]!;
-              const demand: NodeDemand = {
-                id: spec.id,
-                bounds: leaf.bounds,
-                kind: 'Layout',
-                argument: 0,
-              };
-              const size = (yield* readLayout(externalMeasurement(box, demand))).size!;
-              ready.push({ id: spec.id, bounds: leaf.bounds, size });
-              actual.push({ index: leaf.index, bounds: leaf.bounds, size });
-              sameSizes &&=
-                Object.is(size.width, leaf.size.width) && Object.is(size.height, leaf.size.height);
-            }
-            measuredWaves!.push(actual);
-            // Later constraints may depend on these sizes. Let Rust request
-            // them again as soon as a measured paragraph differs.
-            if (!sameSizes) break;
-          }
-          execution.draft?.checkContinuation();
-        }
         if (
           branchEligible &&
           revisionOnly &&
@@ -1030,6 +1015,77 @@ class Mirror {
             this.playing.delete(playing);
           }
         }
+        if (rowParent && !ready.length && this.entries.get(root)?.mixed)
+          row = this.siblingMembers(id, visited, hasUnvisitedMember);
+        if (row && rowParent) {
+          const { members } = row;
+          measuredWaves = [];
+          // Ordered postorder and child arity identify the edges. A previously
+          // registered sibling can use this match at a new width as well.
+          const matchingRow = this.siblingMeasurements.get(rowParent)?.find(
+            (sample) =>
+              equalPolicy(sample.outer, outer) &&
+              sample.nodes.length === members.length &&
+              members.every(({ spec }, i) => {
+                const old = sample.nodes[i]!;
+                return (
+                  (spec.external_revision === null) === (old.external_revision === null) &&
+                  spec.children.length === old.children.length &&
+                  sameLayoutPolicies(spec, old)
+                );
+              }),
+          );
+          let sameSizes = true;
+          for (const wave of matchingRow?.waves ?? []) {
+            const actual: RowMeasurement[] = [];
+            for (const leaf of wave) {
+              execution.draft?.checkContinuation();
+              const { box, spec } = members[leaf.index]!;
+              const size = (yield* readLayout(
+                externalMeasurement(box, {
+                  id: spec.id,
+                  bounds: leaf.bounds,
+                  kind: 'Layout',
+                  argument: 0,
+                }),
+              )).size!;
+              ready.push({ id: spec.id, bounds: leaf.bounds, size });
+              actual.push({ index: leaf.index, bounds: leaf.bounds, size });
+              sameSizes &&=
+                Object.is(size.width, leaf.size.width) && Object.is(size.height, leaf.size.height);
+            }
+            measuredWaves.push(actual);
+            // The next wave may depend on these sizes. Let Rust determine its
+            // constraints if any paragraph measured differently.
+            if (!sameSizes) break;
+          }
+          execution.draft?.checkContinuation();
+          if (
+            matchingRow?.geometry &&
+            sameSizes &&
+            ready.length === row.leaves &&
+            revisionOnly &&
+            !removed.length &&
+            !this.removed.size &&
+            members.every(({ box }) => this.entries.get(box)?.spec)
+          ) {
+            // All constraints, policies and measurements match a completed
+            // Rust layout. The next scroll or tree request verifies the live
+            // registered tree before publishing the current draft.
+            reused = true;
+            return yield* readLayout(
+              this.prepareGeometry(
+                session,
+                members.map(({ box }) => box).reverse(),
+                matchingRow.geometry,
+                id,
+                outer,
+                ready,
+                revisions,
+              ),
+            );
+          }
+        }
         const request = {
           request_forecast: branchEligible,
           ready,
@@ -1085,7 +1141,7 @@ class Mirror {
             const wave: RowMeasurement[] = [];
             for (const [i, demand] of result.demands.entries()) {
               const size = measured[i]!.size;
-              const index = visited.findIndex((v) => v.spec.id === demand.id);
+              const index = row!.members.findIndex((member) => member.spec.id === demand.id);
               if (
                 demand.kind !== 'Layout' ||
                 !size ||
@@ -1113,6 +1169,8 @@ class Mirror {
         return result;
       }),
       (result) => {
+        const timings = root.owner?._frameDiagnostics;
+        const applying = timings?.recorder.now();
         for (const handle of removed) this.removed.delete(handle);
         for (const item of visited) {
           if (this.entries.get(item.box) !== item.entry) {
@@ -1179,8 +1237,28 @@ class Mirror {
           }
           draft.checkContinuation();
         }
-        if (rowParent && measuredWaves?.length) {
-          this.siblingMeasurements.set(rowParent, { outer, nodes: changed, waves: measuredWaves });
+        if (
+          rowParent &&
+          row &&
+          measuredWaves?.reduce((count, wave) => count + wave.length, 0) === row.leaves
+        ) {
+          // Rust can omit demands for clean members. Never reuse a partial
+          // sequence as a template for a sibling with different cached bounds.
+          const prior = this.siblingMeasurements.get(rowParent) ?? [];
+          const geometry = row.members
+            .map(({ box }) => this.entries.get(box)?.geometry)
+            .reverse();
+          this.siblingMeasurements.set(rowParent, [
+            {
+              outer,
+              nodes: row.members.map(({ spec }) => spec),
+              waves: measuredWaves,
+              geometry: geometry.every((item): item is BoxGeometry => item !== undefined)
+                ? geometry
+                : undefined,
+            },
+            ...prior.filter((sample) => !equalPolicy(sample.outer, outer)).slice(0, 1),
+          ]);
         }
         // The Rust diff is against its own last result. If the frontend discards
         // this frame, Rust may omit an identical offset when the frame is retried.
@@ -1198,6 +1276,7 @@ class Mirror {
           if (box !== root) box._acceptTaffyGeometry(geometry, adapter?.beforeSize);
           adapter?.overflow?.(box, geometry.overflow, geometry.overflow_extent);
         }
+        timings?.recorder.record(timings.token, 'taffy-result-apply', applying!, apply.size);
         return result;
       },
     );

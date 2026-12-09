@@ -683,10 +683,10 @@ export function createProviderRegistry(): ProviderRegistry {
     profile: 'ganesh-webgl2',
   };
   const cohort = {
-    id: 'web-react-dom-19.2.0',
-    react: '19.2.0',
+    id: 'web-react-dom-19.3.1',
+    react: '19.3.1',
     framework: 'react-dom',
-    frameworkVersion: '19.2.0',
+    frameworkVersion: '19.3.1',
     engine: 'browser',
     reactNative: null,
     nativeReactNative: null,

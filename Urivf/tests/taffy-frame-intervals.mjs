@@ -51,3 +51,10 @@ export function expectedButtonRuns(centers, wrapped) {
     (wrapped ? centers[3] > centers[0] + 10 : Math.abs(centers[3] - centers[0]) < 1)
   );
 }
+
+export function elevationLabels() {
+  return document
+    .querySelector('[role="list"][aria-label*="Surface Tint Color Only"]')
+    ?.getAttribute('aria-label')
+    ?.split('\n');
+}

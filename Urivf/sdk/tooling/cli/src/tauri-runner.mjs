@@ -35,7 +35,7 @@ import { capture, execute, startOwnedCommand } from './commands.mjs';
 import {
   ensureDirectory,
   ownedDirectory,
-  publishDirectory,
+  publishDirectoryWithRetry,
   removeDirectory,
   withPublicationLock,
 } from './publication.mjs';
@@ -593,7 +593,7 @@ async function pack(value, target, options, signal) {
       artifacts,
     };
     writeJson(path.join(stage, 'package.json'), metadata);
-    publishDirectory(stage, destination);
+    await publishDirectoryWithRetry(stage, destination, signal);
     buildStage('tauri-package', started, {
       platform,
       architecture,

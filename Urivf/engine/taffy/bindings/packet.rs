@@ -2,7 +2,7 @@
 use crate::wire::{dispatch, Wire};
 use crate::BackendError;
 
-pub const VERSION: u32 = 2521921086;
+pub const VERSION: u32 = 2082263000;
 
 impl Wire for crate::urivf_commands::AbsorbedSpace {
     const MIN: usize = 16;
@@ -4181,17 +4181,19 @@ impl Wire for crate::urivf_commands::ScrollFrameResult {
 }
 
 impl Wire for crate::urivf_commands::ScrollFrameResume {
-    const MIN: usize = 12;
+    const MIN: usize = 16;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             handle: Wire::read(bytes)?,
             measured: Wire::read(bytes)?,
+            box_extent: Wire::read(bytes)?,
             prepared: Wire::read(bytes)?,
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
         self.handle.write(bytes);
         self.measured.write(bytes);
+        self.box_extent.write(bytes);
         self.prepared.write(bytes);
     }
 }

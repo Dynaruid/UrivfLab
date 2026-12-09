@@ -3,7 +3,6 @@ import './style.css';
 import { useEffect, useMemo, useState } from 'react';
 import { describeError } from '@urivf/core/foundation/errors';
 import { ValueNotifier } from '@urivf/core/foundation/notifier';
-import { FrameDiagnostics } from '@urivf/core/ui/frame';
 import type { ViewMetrics } from '@urivf/core/ui/types';
 import { defineApp } from '@urivf/sdk/app';
 import type { WebApplication } from '@urivf/sdk/frontend/dom/application';
@@ -30,7 +29,10 @@ declare global {
       read: () => ViewMetrics,
       rendering: () => WebApplication['rendering'],
     ) => void;
-    urivfTestbedFrameProbe?: (drain: () => ReturnType<FrameDiagnostics['drain']>) => void;
+    urivfTestbedFrameProbe?: (
+      drain: WebApplication['drainFrameDiagnostics'],
+      startup: WebApplication['startupDiagnostics'],
+    ) => void;
     urivfTestbedCheckpointProbe?: (id: string) => string;
   }
 }
@@ -40,12 +42,10 @@ function reportMetrics(application: WebApplication) {
     () => application.view.currentMetrics,
     () => application.rendering,
   );
-  const probe = window.urivfTestbedFrameProbe;
-  if (probe) {
-    const frames = new FrameDiagnostics(performance, 16384);
-    application.view.frameDiagnostics = frames;
-    probe(() => frames.drain());
-  }
+  window.urivfTestbedFrameProbe?.(
+    application.drainFrameDiagnostics,
+    application.startupDiagnostics,
+  );
 }
 
 export function App({ options }: FrontendProps) {
@@ -66,6 +66,7 @@ export function App({ options }: FrontendProps) {
   const surfaceOptions = useMemo(
     () => ({
       ...options,
+      ...(window.urivfTestbedFrameProbe ? { frameDiagnostics: true } : {}),
       ...(webTarget ? { fallbackFont: koreanWebFallbackFont } : {}),
       preserveDrawingBuffer: false,
       platformViews: { ...platformViewFactories, [webViewType]: webViewFactory },

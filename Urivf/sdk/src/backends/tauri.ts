@@ -227,6 +227,13 @@ export async function openTauriBackend(
     preferredLocales: { initial: initialLocales, read: readPreferredLocales },
     invoke: (command, input = null) =>
       request(() => invoke('plugin:urivf-platform|invoke', { command, input })),
+    invokeNative(owner, command, input) {
+      if (owner !== view || !/^plugin:[a-z][a-z0-9-]*\|[a-z][a-z0-9_]*$/.test(command))
+        return Promise.reject(
+          new Error('Native plugin requires its owning Tauri WebView and a command identifier'),
+        );
+      return request(() => invoke(command, input));
+    },
     clipboard: (owner) =>
       owner === view
         ? createClipboard(

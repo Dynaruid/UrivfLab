@@ -3921,6 +3921,7 @@ pub struct ScrollFrameRequest {
 pub struct ScrollFrameResume {
     pub handle: u32,
     pub measured: Option<SliverShape>,
+    pub box_extent: Option<f64>,
     pub prepared: Vec<PreparedBoxTree>,
 }
 pub struct FrameAdvance {
@@ -3973,7 +3974,7 @@ pub fn scroll_frame(q: ScrollFrameRequest) -> Result<ScrollFrameResult, BackendE
 }
 pub fn resume_scroll_frame(q: ScrollFrameResume) -> Result<ScrollFrameResult, BackendError> {
     crate::tree::with_tree(|tree| {
-        let mut result = tree.frames.resume(q.handle, q.measured)?;
+        let mut result = tree.frames.resume(q.handle, q.measured, q.box_extent)?;
         if !q.prepared.is_empty() {
             match tree.publish_prepared(q.prepared) {
                 Ok(receipt) => result.forecasts = receipt.forecasts,

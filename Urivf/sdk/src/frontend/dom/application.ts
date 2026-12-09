@@ -4,6 +4,7 @@ import type { ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ApplicationDefinition } from '@urivf/core/hosting/runtime';
 import type { ViewOwner } from '@urivf/core/ui/types';
+import { FrameDiagnostics } from '@urivf/core/ui/frame';
 import type { PlatformMessagePort } from '@urivf/core/hosting/platform-messages';
 import type { WebSkiaSurfaceOptions } from '@urivf/skia-web/library';
 import type { ComposedApplication } from '../../runtime/bootstrap.ts';
@@ -12,6 +13,7 @@ import type { CanvasKitManifest } from '../../backends/browser/canvaskit-manifes
 import { createProviderRegistry } from '../../runtime/providers.ts';
 import { bootstrapApplication } from '../../runtime/bootstrap.ts';
 import { createWebServices, readBrowserAssets } from '../../backends/browser/services.ts';
+import { initialAppAssets } from '../../runtime/assets.ts';
 import type { BackendConnection } from '../../backends/backend-contract.ts';
 import type { WebSafeAreaSource } from '../../backends/browser/environment.ts';
 import { loadCanvasKit } from '../../backends/browser/canvaskit.ts';
@@ -259,6 +261,8 @@ export interface WebApplicationOptions extends Omit<
   readonly profile?: string;
   /** Opt into capability-based worker selection or select a route for comparison. */
   readonly renderMode?: WebRenderMode;
+  /** Collect bounded CPU and host timing from this view's first frame. */
+  readonly frameDiagnostics?: boolean;
   /** Grants replacement of a transferred canvas while keeping its view and app data. */
   readonly replaceCanvas?: (previous: HTMLCanvasElement) => HTMLCanvasElement;
   readonly signal?: AbortSignal;
@@ -266,6 +270,15 @@ export interface WebApplicationOptions extends Omit<
 }
 export interface WebApplication extends ComposedApplication {
   readonly rendering: WebRenderDiagnostics;
+  readonly startupDiagnostics?: WebStartupDiagnostics;
+  drainFrameDiagnostics(): ReturnType<FrameDiagnostics['drain']> | undefined;
+}
+export interface WebStartupDiagnostics {
+  readonly applicationOpenedAt: number;
+  readonly preparedAt: number;
+  readonly initialAssetReadMs: number;
+  readonly initialAssetCount: number;
+  readonly initialAssetBytes: number;
 }
 /** Start the shared verified runtime while the application module is loading. */
 export async function prepareWebGraphics(root: URL, manifest: CanvasKitManifest): Promise<void> {
@@ -340,20 +353,27 @@ async function openWebApplication(
   const reads = new AbortController();
   const cancelReads = () => reads.abort(options.signal?.reason);
   options.signal?.addEventListener('abort', cancelReads, { once: true });
+  const assets = initialAppAssets(options.manifest, definition.assets);
+  const frameDiagnostics = options.frameDiagnostics
+    ? new FrameDiagnostics(performance, 16384)
+    : undefined;
+  const applicationOpenedAt = frameDiagnostics?.now();
+  let initialAssetReadMs = 0;
   const [ck, { WebSkiaLibrary }, files] = await Promise.all([
     loadCanvasKit(options.canvasKitRoot, options.canvasKitManifest),
     import('@urivf/skia-web/library'),
-    readBrowserAssets(
-      options.manifest,
-      options.assetsRoot,
-      definition.assets ?? options.manifest,
-      reads.signal,
-    ),
+    readBrowserAssets(options.manifest, options.assetsRoot, assets, reads.signal).then((files) => {
+      if (frameDiagnostics) initialAssetReadMs = frameDiagnostics.now() - applicationOpenedAt!;
+      return files;
+    }),
   ]).finally(() => {
     options.signal?.removeEventListener('abort', cancelReads);
     reads.abort();
   });
   options.signal?.throwIfAborted();
+  const initialAssetBytes = frameDiagnostics
+    ? Array.from(files.values()).reduce((sum, bytes) => sum + bytes.byteLength, 0)
+    : 0;
   if (runtimeClosing || view.closed || !options.canvas.isConnected)
     throw new Error('Web surface opening cancelled');
   const renderOptions =
@@ -394,7 +414,7 @@ async function openWebApplication(
       owner,
       options.manifest,
       options.assetsRoot,
-      definition,
+      { ...definition, assets },
       files,
       options.safeArea ?? options.backend?.safeArea?.(view),
       options,
@@ -477,6 +497,7 @@ async function openWebApplication(
           port,
           {
             target: backend?.host.target ?? 'web',
+            document: view.document,
             async invokeBackend(command, input) {
               if (!backend) throw new Error('Urivf backend is unavailable');
               return backend.invoke(command, input);
@@ -484,6 +505,16 @@ async function openWebApplication(
             async invokeNative(command, input) {
               if (backend?.host.target !== 'native')
                 throw new Error('Tauri backend is unavailable');
+              if (command.startsWith('plugin:')) {
+                if (
+                  !backend.invokeNative ||
+                  !input ||
+                  typeof input !== 'object' ||
+                  Array.isArray(input)
+                )
+                  throw new Error('Native plugin invocation requires named arguments');
+                return backend.invokeNative(view!, command, input as Record<string, unknown>);
+              }
               return backend.invoke(command, input);
             },
           },
@@ -512,6 +543,7 @@ async function openWebApplication(
   }
   const initializing = bootstrapApplication(binding.definition, {
     ...binding.services,
+    ...(frameDiagnostics ? { frameDiagnostics } : {}),
     ...(taffy ? { taffy } : {}),
     ...(options.enableDialogWindows
       ? {
@@ -563,7 +595,21 @@ async function openWebApplication(
     };
   }
   const application = await initializing;
-  return Object.defineProperty(application, 'rendering', {
-    get: () => renderer.diagnostics,
+  return Object.defineProperties(application, {
+    rendering: { get: () => renderer.diagnostics },
+    drainFrameDiagnostics: { value: () => frameDiagnostics?.drain() },
+    ...(frameDiagnostics
+      ? {
+          startupDiagnostics: {
+            value: Object.freeze({
+              applicationOpenedAt: applicationOpenedAt!,
+              preparedAt: frameDiagnostics.now(),
+              initialAssetReadMs,
+              initialAssetCount: assets.length,
+              initialAssetBytes,
+            }) satisfies WebStartupDiagnostics,
+          },
+        }
+      : {}),
   }) as WebApplication;
 }

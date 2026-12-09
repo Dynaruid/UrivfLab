@@ -12,6 +12,8 @@
     "packages/material",
     "packages/cupertino",
     "packages/example-counter",
+    "packages/widget-test",
+    "packages/file-export",
     "packages/skia-foreground",
     "Urivf/sdk/tooling/contracts",
     "Urivf/platform/core/npm",
@@ -39,13 +41,13 @@
     "oxfmt": "0.75.0",
     "oxlint": "1.90.0",
     "playwright": "1.64.0",
-    "react": "19.2.0",
-    "react-dom": "19.2.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "smol-toml": "1.9.1",
     "tar": "7.5.23",
     "typescript": "npm:@typescript/typescript6@6.0.2"
   },
   "engines": {
-    "node": ">=24.3.0"
+    "node": ">=24.3.0 <25"
   }
 }

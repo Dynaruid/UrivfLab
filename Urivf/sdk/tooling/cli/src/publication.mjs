@@ -4,6 +4,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 
 export function ownedDirectory(directory) {
   const stat = fs.lstatSync(directory, { throwIfNoEntry: false });
@@ -92,6 +93,32 @@ export function publishDirectory(stage, destination) {
     );
   }
   if (exists) removeDirectory(previous, parent);
+}
+
+export async function publishDirectoryWithRetry(stage, destination, signal) {
+  const hadDestination = fs.existsSync(destination);
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      publishDirectory(stage, destination);
+      return;
+    } catch (error) {
+      const cause = error.cause;
+      // Retry only an uncommitted rename. Publication restores the old directory
+      // before returning a failed staging rename, when there was a previous build.
+      if (
+        process.platform !== 'win32' ||
+        attempt === 3 ||
+        cause?.syscall !== 'rename' ||
+        (cause.path !== stage && cause.path !== destination) ||
+        !['EACCES', 'EBUSY', 'EPERM'].includes(cause.code) ||
+        !fs.existsSync(stage) ||
+        fs.existsSync(destination) !== hadDestination
+      )
+        throw error;
+      await delay(250 * (attempt + 1), undefined, { signal });
+    }
+  }
 }
 
 export async function withSignals(run) {

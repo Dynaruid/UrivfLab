@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import type { SemanticsNode } from '../../ui/types.ts';
+import type { FrameBuildToken, SemanticsNode } from '../../ui/types.ts';
 
 export interface AppFrameSample {
   readonly build: number;
@@ -10,6 +10,10 @@ export interface AppFrameSample {
 
 export interface AppDiagnosticsObserver {
   readonly measureFrames: () => boolean;
-  beginFrame(): void;
-  endFrame(nodes: readonly SemanticsNode[], sample: AppFrameSample | undefined): void;
+  beginFrame(token: FrameBuildToken): void;
+  endFrame(
+    nodes: readonly SemanticsNode[],
+    sample: AppFrameSample | undefined,
+    token: FrameBuildToken,
+  ): void;
 }

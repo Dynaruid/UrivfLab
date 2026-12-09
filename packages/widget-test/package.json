@@ -1,0 +1,15 @@
+{
+  "name": "@urivf/widget-test",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "BSD-3-Clause",
+  "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
+  "files": ["index.js", "index.d.ts", "README.md", "LICENSE.md"],
+  "dependencies": { "canvaskit-wasm": "0.42.0" },
+  "peerDependencies": {
+    "@urivf/core": "0.17.0",
+    "@urivf/sdk": "0.21.0",
+    "@urivf/skia-web": "0.6.0"
+  }
+}

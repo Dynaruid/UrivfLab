@@ -42,6 +42,7 @@ import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import dev.urivf.platform.attachedHostWebView
 import java.io.DataInputStream
 import java.util.zip.GZIPInputStream
 import java.nio.ByteBuffer
@@ -272,13 +273,17 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     override fun onPause(activity: AppCompatActivity) {
+        if (activity !== this.activity) return
         paused = true
         active?.let { hide(it) }
     }
 
-    override fun onResume(activity: AppCompatActivity) { paused = false }
+    override fun onResume(activity: AppCompatActivity) {
+        if (activity === this.activity) paused = false
+    }
 
     override fun onDestroy(activity: AppCompatActivity) {
+        if (activity !== this.activity) return
         close()
         webView = null
         skia.shutdownNow()
@@ -289,6 +294,11 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(NativeViewControlArgs::class.java)
         activity.runOnUiThread {
             try {
+                require(!invoke.isContextual || invoke.activity === activity) {
+                    "Android platform view Activity is unavailable"
+                }
+                if (args.action == "open" && webView == null && invoke.activity === activity)
+                    attachedHostWebView(activity)?.let(::load)
                 handle(args)
                 if (args.action == "open") invoke.resolve(JSObject().apply {
                     val backdrop = Build.VERSION.SDK_INT >= 31 && active?.overlay?.parent is BackdropHost
@@ -420,13 +430,18 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             ports[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
                 override fun onMessage(port: WebMessagePort, message: WebMessage) {
                     if (active !== session || session.geometryPort == null) return
-                    val applied = try {
+                    val receipt = try {
                         val data = message.data
                         require(view.url?.substringBefore('#')?.substringBefore('?') == document &&
                             data != null && data.length in 1..65_528)
-                        applyReady(session, decodeScene(session, JSONObject(data), ByteArray(0), 0))
-                    } catch (_: Exception) { false }
-                    port.postMessage(WebMessage(if (applied) "applied" else "fallback"))
+                        val scene = decodeScene(session, JSONObject(data), ByteArray(0), 0)
+                        when {
+                            paused || stale(session, scene) -> "stale"
+                            applyReady(session, scene) -> "applied"
+                            else -> "fallback"
+                        }
+                    } catch (_: Exception) { "fallback" }
+                    port.postMessage(WebMessage(receipt))
                 }
             })
             view.postWebMessage(WebMessage(token, arrayOf(ports[1])),
@@ -439,7 +454,6 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun applyReady(session: Session, scene: Scene): Boolean {
-        if (paused || stale(session, scene)) return true
         if (!(scene.wire.isEmpty() && scene.layers.isEmpty()) &&
             !(scene.renderNode && scene.layers.all { it is WireLayer.Ready })) return false
         retireForeground(session)
@@ -468,8 +482,10 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 val session = active ?: error("Native view session is closed")
                 val scene = decode(session, packet)
-                if (applyReady(session, scene)) {
-                    invoke.resolve()
+                if (paused || stale(session, scene)) {
+                    acknowledge(invoke, false)
+                } else if (applyReady(session, scene)) {
+                    acknowledge(invoke, true)
                 } else {
                     skia.execute { render(session, scene, invoke) }
                 }
@@ -478,6 +494,9 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             }
         }
     }
+
+    private fun acknowledge(invoke: Invoke, applied: Boolean) =
+        invoke.resolve(JSObject().apply { put("applied", applied) })
 
     private fun decode(session: Session, packet: ByteArray): Scene {
         require(packet.size in 8..MAX_FRAME_BYTES) { "Invalid Android frame length" }
@@ -647,11 +666,11 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             if (active !== session || paused || stale(session, scene)) {
                 bitmap?.recycle()
                 for (layer in layers) if (layer is SceneLayer.Draw) layer.bitmap.recycle()
-                invoke.resolve()
+                acknowledge(invoke, false)
             } else if (bitmap == null) {
                 retireForeground(session)
                 place(session, scene, layers)
-                invoke.resolve()
+                acknowledge(invoke, true)
             } else {
                 val pending = Pending(scene, bitmap, invoke)
                 session.pending = pending
@@ -692,6 +711,11 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
     private fun commit(session: Session, surface: TextureView) {
         val pending = session.pending ?: return
         session.pending = null
+        if (paused || stale(session, pending.scene)) {
+            pending.bitmap.recycle()
+            acknowledge(pending.invoke, false)
+            return
+        }
         try {
             val canvas = surface.lockCanvas() ?: error("Android texture canvas was unavailable")
             try {
@@ -699,7 +723,7 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
                 canvas.drawBitmap(pending.bitmap, pending.scene.geometry.x.toFloat(), pending.scene.geometry.y.toFloat(), null)
             } finally { surface.unlockCanvasAndPost(canvas) }
             place(session, pending.scene)
-            pending.invoke.resolve()
+            acknowledge(pending.invoke, true)
         } catch (error: Exception) {
             hide(session, "Android foreground submission failed")
             pending.invoke.reject(error.message ?: "Android foreground submission failed")
@@ -767,7 +791,7 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         val pending = session.pending ?: return
         session.pending = null
         pending.bitmap.recycle()
-        if (reason == null) pending.invoke.resolve() else pending.invoke.reject(reason)
+        if (reason == null) acknowledge(pending.invoke, false) else pending.invoke.reject(reason)
     }
 
     private fun retireForeground(session: Session, reason: String? = null) {

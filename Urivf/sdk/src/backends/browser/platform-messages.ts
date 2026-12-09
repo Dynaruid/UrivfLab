@@ -154,19 +154,31 @@ export function createBrowserPlatformMessages(
       return processText.processTextAction(args[0], args[1], args[2]);
     });
   const owner = 'urivf-history-' + Math.random().toString(36).slice(2);
+  const backCodec = new StandardMethodCodec();
   let singleEntry = false;
   port.own(clipboard);
   port.onStop(() => clipboard.dispose());
-  const requestBack = async () => {
-    const response = await port.emit(
-      'flutter/navigation',
-      codec.encodeMethodCall(new MethodCall('popRoute', null)),
-    );
-    return response !== null && codec.decodeEnvelope(response) === true;
+  const backHandler: Parameters<AndroidBackSource['setHandler']>[0] = {
+    async pop() {
+      const response = await port.emit(
+        'flutter/navigation',
+        codec.encodeMethodCall(new MethodCall('popRoute', null)),
+      );
+      return response !== null && codec.decodeEnvelope(response) === true;
+    },
+    async gesture(method, motion) {
+      const response = await port.emit(
+        'flutter/backgesture',
+        backCodec.encodeMethodCall(
+          new MethodCall(method, motion ? new Map(Object.entries(motion)) : null),
+        ),
+      );
+      return response !== null && backCodec.decodeEnvelope(response) === true;
+    },
   };
   if (androidBack) {
     let closing: Promise<void> | undefined;
-    const stop = () => (closing ??= androidBack.setHandler(requestBack, false));
+    const stop = () => (closing ??= androidBack.setHandler(backHandler, false));
     port.onStop(() => {
       void stop().catch(() => {});
     });
@@ -351,7 +363,7 @@ export function createBrowserPlatformMessages(
     ...(androidBack
       ? {
           setFrameworkHandlesBack: (enabled: boolean) =>
-            androidBack.setHandler(requestBack, enabled),
+            androidBack.setHandler(backHandler, enabled),
         }
       : {}),
     navigation(method, args) {

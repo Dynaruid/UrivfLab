@@ -9,3 +9,20 @@ import { greet } from '__PACKAGE__';
 
 const greeting = await greet('Urivf');
 ```
+
+## Native Tauri plugin
+
+For a Tauri plugin, place `crate` and `plugin` inside `urivf.targets.native`. Point `crate` at a library crate with a `pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R>` entry point. The crate's Cargo `links` value must be `tauri-plugin-` followed by the plugin name. Use the plugin's `build.rs` and permissions to define the command grants.
+
+```json
+{
+  "crate": { "manifest": "./urivf/Cargo.toml", "kind": "library" },
+  "plugin": {
+    "name": "example",
+    "platforms": ["windows", "macos", "linux"],
+    "permissions": ["example:allow-greet"]
+  }
+}
+```
+
+An app adds the package to `urivf.packages` and lists `example:allow-greet` in `pluginPermissions` on each calling window. The adapter can then call `invokeNative('plugin:example|greet', { name })`. Put a Web adapter in `targets.web` when the package also supports browsers. Include local files for any additional crates in the package's npm `files` list.

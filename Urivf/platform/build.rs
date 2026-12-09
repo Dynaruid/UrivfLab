@@ -22,6 +22,7 @@ fn main() {
         "watch_safe_area",
         "unwatch_safe_area",
         "dispatch_default_back",
+        "set_android_back_handler",
         "system_chrome",
         "scroll_edge_effects",
         "set_window_acrylic",

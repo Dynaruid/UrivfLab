@@ -1,6 +1,6 @@
-# Urivf 다음 버전 계획
+`    # Urivf 다음 버전 계획
 
-검토 기준은 2026-12-09 KST, UrivfLab `121dd08`과 현재 작업 트리다. 설치 앱의 기준 버전은 Core 0.17.0, SDK 0.21.0이다. 비교 대상은 Flutter stable 3.50.2(Dart 3.14.2)와 Tauri 2.13.0이다. Flutter는 위젯을 만들고 시험하는 경험과 프레임 처리의 기준으로, Urivf가 이미 사용하는 Tauri는 호스트 기능을 앱에 노출하고 배포하는 기준으로 삼았다. 이번 검토는 소스·잠금 파일·공식 배포본과 기존 측정 기록을 사용했다. 아래 성능 목표는 다음 버전의 **채택 제안값**이다. [Flutter 배포 목록](https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json) · [Flutter 3.50 변경 내역](https://docs.flutter.dev/release/release-notes/release-notes-3.50.0) · [Tauri 릴리스 목록](https://v2.tauri.app/release/)
+    검토 기준은 2026-12-09 KST, UrivfLab `121dd08`과 현재 작업 트리다. 설치 앱의 기준 버전은 Core 0.17.0, SDK 0.21.0이다. 비교 대상은 Flutter stable 3.50.2(Dart 3.14.2)와 Tauri 2.13.0이다. Flutter는  `위젯을 만들고 시험하는 경험과 프레임 처리의 기준으로, Urivf가 이미 사용하는 Tauri는 호스트 기능을 앱에 노출하고 배포하는 기준으로 삼았다. 이번 검토는 소스·잠금 파일·공식 배포본과 기존 측정 기록을 사용했다. 아래 성능 목표는 다음 버전의 **채택 제안값**이다. [Flutter 배포 목록](https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json) · [Flutter 3.50 변경 내역](https://docs.flutter.dev/release/release-notes/release-notes-3.50.0) · [Tauri 릴리스 목록](https://v2.tauri.app/release/)
 
 ## 무엇부터 할 것인가
 
@@ -73,3 +73,59 @@ Android 플랫폼 뷰는 이미 직접 포트와 translation으로 좌표를 전
 - 현재 공급본으로 macOS·iOS 앱을 링크하고 iPhone에서 한글 조합 중 회전·모달 복귀를 확인한다. Android TalkBack과 iOS VoiceOver에서 레이블·탐색 순서·모달 종료 후 포커스를 직접 확인한다. 각 결과에는 기기·OS·빌드 모드와 관측한 동작을 남긴다. Apple 장비가 없는 시점에는 해당 행을 미확인으로 표시한다. [DOM 입력·semantics 게시](Urivf/sdk/src/backends/browser/interaction.ts)
 
 **릴리스 결정** — 우선 P0 세 항목을 한 설치 SDK에서 통합한다. 일정상 P1을 하나만 넣을 수 있으면 앱 개발자와 Android 사용자가 모두 결과를 확인할 수 있는 4번을 택한다. 대형 렌더러 교체와 전체 Flutter 위젯 재이식은 이번 근거로 우선순위를 높일 이유가 작다. 성능 비교에서는 빌드 ID·기기·장면·단위와 전후값을 한 표에 기록하고, 각 테스트는 저장소 기준인 20분 안에서 실행한다.
+
+## 구현 및 인수 기록
+
+2026-12-09 KST 기준. 아래 결과의 Android Release 계측본은 일시적으로 WebView 디버깅을 켜서 측정했다.
+
+| 항목 | 구현과 확인한 동작 | 남은 인수 조건 |
+| --- | --- | --- |
+| 1. 레이아웃과 진단 | 뷰·프레임별 layout 대기와 Taffy 요청·응답 크기, 결과 반영, paint·제출을 공개 프레임 버퍼로 수집한다. 첫 폭에서 실측한 제목을 프레임 재개 요청에 함께 넣고 이후 두 폭의 정책·제목 크기를 재사용한다. 3열·6열 타일 좌표는 개별 레이아웃 경로와 일치했고 Android 시맨틱 레이블 순서도 두 빌드에서 같았다. | Web에서 폭 변경 layout p95의 20% 감소 기준 미달. Android는 동일 부하 기준의 A/B 미확인. |
+| 2. 시작 자산 | 새 앱에서 이미지 100개와 폰트 1개를 선언했다. Web과 Android Release에서 각각 냉간 시작 5회 동안 SDK의 이미지 선행 요청은 0건이었다. Android에서는 첫 사용에 이미지 1개를 읽어 표시했다. Web에서 초기 폰트 HTTP 503 뒤 새로 고침 복구, 지연 이미지 503 뒤 재시도, PWA 사전 캐시 100건과 오프라인 이미지 표시를 확인했다. | 통과. |
+| 3. 의존성 공급 | Tauri·React·Vite·Wasm 바인딩·Specta 후보 버전을 적용하고 생성기와 잠금 파일 일치 검사를 추가했다. 기존 Cupertino 앱에서 위젯 변경과 소켓 재연결 뒤 카운터가 유지됐고, Vite 설정 재시작 때 이전 앱 세션 해제를 확인했다. 독립 앱의 Web·Windows Release와 Testbed 3의 Android Release를 빌드했다. | Apple 링크 검증 대기. Node 26과 선택형 Skia는 별도 후보. |
+| 4. 위젯 테스트와 예측 뒤로 가기 | 설치한 생성 앱의 팝업 테스트와 공개 도구를 쓰는 Cupertino 시트·Material 페이지 테스트 통과. Android 17 API 37 x64 에뮬레이터에서 `start → progress → cancel` 뒤 Core widgets가 남았고, `start → progress → commit` 뒤 Host services로 한 단계 돌아왔다. 편집기 모달에서 첫 Back이 IME를 닫았고, 이후 취소 제스처로 입력값과 모달이 남았다. Material 위젯 테스트에서 편집기 값·포커스 유지와 1회 pop을 확인했다. | S25의 OS 진행 이벤트와 실제 선택 메뉴 우선순위 미확인. |
+| 5. 외부 플러그인과 내보내기 | 생성 앱을 일반 CLI로 빌드했다. Windows 저장 대화상자에서 선택한 파일과 Web에서 내려받은 파일이 각각 원본 13바이트와 일치했다. Windows에서 취소 후 파일 미생성, 보조 창 Tauri 권한 거부, 패키지 제거 후 Cargo 등록과 창 권한 제거를 확인했다. | 통과. |
+| 6. 플랫폼 뷰와 접근성 | Android UI에서 적용한 배치만 프런트엔드가 확정하고, ACK보다 먼저 도착한 터치는 해당 프레임의 위치로 검증한다. API 37에서 WebView 연결을 복구하는 경로를 추가했다. 두 Android 호스트에서 배치 오차를 측정했고 S25와 API 33 에뮬레이터에서 각 1회 탭 전달과 IME 표시를 확인했다. API 37에서 TalkBack 서비스를 실행해 접근성 트리의 모달 열기와 네이티브 편집기 레이블을 확인했다. | TalkBack 실제 발화·탐색 순서·모달 종료 포커스, macOS·iOS 링크 및 iPhone 한글 조합·VoiceOver 미확인. Windows 작업 환경에서 Apple 장비를 확보하지 못했다. |
+
+### 재현 수치
+
+| 장면과 관측 환경 | 비교 전 | 후보 및 관측 결과 |
+| --- | --- | --- |
+| Testbed 3 Elevation, Chromium/Windows, 428 ↔ 508 논리 px, 8회 폭 변경 layout p95 | `db3a1950…` 22.72 ms | `f3dfbfe0…` 26.71 ms. 같은 후보의 재측정은 38.98 ms와 다른 빌드가 끝난 뒤 30.17 ms였다. |
+| Testbed 3 Elevation, Android 17 API 37 x64, 428 ↔ 508 논리 px, 8회 폭 변경 layout p95 | 중간 빌드 `83868cc1…` 499.0 ms | `2c264983…` 1,017.6 ms. 빌드 종료 뒤 재측정에서는 368.9 ms였다. 첫 폭 변경은 두 빌드 모두 101회 IPC였다. 두 번째 폭 변경부터 후보는 매회 4회였다. 호스트 부하가 달라 20% 개선의 채택 근거로 쓰기 어렵다. |
+| Testbed 3 Elevation, Galaxy S25 ARM64 Release, 1080 × 2340, 120 Hz, 650 ms 드래그 예열 1회와 본측정 5회 | 12월 6일 합성 FPS 중앙값 115.56, 재측정 없는 프레임의 IPC p95 1회 | `83868cc1…` 113.33 FPS, IPC p95 1회, 추가 응답 파일 요청 0회. |
+| 독립 앱 첫 화면, Chromium/Windows Web Release, 이미지 100개·폰트 1개 | — | `619f895d…` 첫 제출 중앙값 687.12 ms, 초기 자산 10,414,588바이트, 첫 제출까지 브라우저 전송 24,188,599바이트. 재시도 입력에서 지연 이미지 표시까지 45.18 ms. |
+| 독립 앱 첫 화면, Android 17 API 37 x64 Release, 동일 자산 | — | `c962c52f…` 프로세스 재시작 5회에서 첫 제출 중앙값 2,426.20 ms. 번들에서 처음 읽은 자산 10,414,588바이트. 입력에서 지연 이미지 표시까지 120.90 ms. |
+| Testbed 3 Interleaved layers, 280 물리 px / 320 ms, 화면 녹화에서 검출한 이동 프레임 | — | S25 `83868cc1…` 위치 오차 p95·최대 2.67·2.67 논리 px, 108프레임. API 33 x64 `83868cc1…` 0.73·0.73 논리 px, 16프레임. API 37 x64 `2c264983…` 0.73·0.73 논리 px, 16프레임. |
+
+자동 회귀 검증은 90개 통과했고 macOS 전용 iOS 유선 중계 테스트는 Windows에서 건너뛰었다.
+
+Testbed 3 프런트엔드 `2c264983…`의 일반 Release APK도 빌드했다. x64 APK SHA-256은 `a5465cd8…`, ARM64는 `4c8e3ca0…`이다. 실기기 사용을 재개한 이후 검증은 에뮬레이터에서 진행했다. S25에 설치했던 계측용 APK는 실기기에 남아 있다.
+
+### 중간 마무리
+
+**PAUSED / PARTIAL** · 2026-12-09 KST. 변경분을 작업 트리에 보존했다.
+
+| 항목 | 이번에 확인한 결과 | 남은 작업 |
+| --- | --- | --- |
+| 1. 폭 변경 | 등록된 타일에서도 같은 폭과 정책을 가진 형제의 텍스트 측정 순서를 재사용하도록 변경했다. 텍스트 크기가 달라지면 다음 측정은 Rust에 요청하고, 일부 자식만 측정한 순서는 재사용 후보에서 제외한다. Core 회귀 70개가 통과했다. Chromium과 API 37 에뮬레이터의 428↔508 px 측정기에 동일 콘텐츠와 시맨틱 순서 확인을 추가했고, Android에서는 실제 18개 타일 좌표도 수집한다. | 기준 커밋 `ed31daa`와 최적화판을 각각 빌드했다. 동일 부하의 A/B 측정과 layout p95 20% 감소 판정이 남았다. |
+| 3. 공급 | 기존 Testbed 3의 최적화판 Web Release와 Android x64 Release를 빌드했다. | 이번 Windows Release 재빌드는 중간 마무리 요청으로 중단했다. 앞서 독립 소비자 앱에서 확인한 Windows 저장·취소·창 권한 검증은 위에 기록돼 있다. |
+| 4. 선택 메뉴 뒤로 가기 | API 37 Release `2c264983…`에서 버튼을 누르면 IME, 선택 메뉴, 모달이 차례로 닫혔다. 선택 메뉴에서 가장자리 제스처를 시작하면 메뉴와 IME가 사라지고 같은 제스처가 모달까지 닫는 경우를 재현했다. 제스처의 최초 선택 메뉴 상태를 유지하는 Android 코드와 WebView 초기 연결 보완을 적용했다. | 최신 Kotlin을 포함한 APK 빌드와 실제 가장자리 취소·완료 재검증이 남았다. |
+| 6. TalkBack 및 Apple | API 37 에뮬레이터의 TalkBack 17에서 음성 출력을 확인했다. `Open modal`을 활성화한 뒤 제목, 입력란, 닫기 버튼 순으로 탐색했다. 닫기 버튼을 활성화하면 `Open modal` 대신 WebView 전체로 접근성 포커스가 돌아가는 것을 확인했다. | 모달을 연 요소로 포커스를 복원하는 수정과 재검증이 남았다. macOS·iOS 링크, iPhone 입력·회전·VoiceOver는 미확인이다. |
+
+중간 빌드의 8회 폭 변경 layout p95는 Chromium `f3dfbfe0…`에서 24.36 ms, 동일 장면의 API 37 x64 Release `2c264983…`에서 337.80 ms였다. 이 수치는 최적화 전 중간판의 기록이다. 짝지어 측정할 빌드 ID는 기준 Web `6d5f3691…`, Android `b2840aa2…`와 후보 Web `319b02dd…`, Android `9a88e6f5…`이다. 후보 x64 APK의 SHA-256은 `f427f7b2…`이며, 이후 변경한 선택 메뉴 코드는 이 APK에 들어가기 전이다.
+
+재개 시 `Urivf/tests/taffy-scenes.mjs <Web Release 디렉터리> grid`와 `Urivf/tests/taffy-android-scene.mjs <에뮬레이터 시리얼> elevation`으로 각각 8회 폭 변경을 비교한다. 이후 선택 메뉴가 열린 상태의 제스처와 TalkBack 모달 종료 포커스를 인수한다. Android 검증은 에뮬레이터에서 진행했다.
+
+### Windows 배포 수정과 중간 마무리
+
+**PAUSED / PARTIAL** · 2026-12-09 23:39 KST. 변경분은 커밋 없이 작업 트리에 보존했다.
+
+| 항목 | 확인한 결과 | 남은 인수 조건 |
+| --- | --- | --- |
+| 3. Windows 배포 | 검증된 SDK 재사용에 전역 `wasm-bindgen`이 필요 없도록 했다. SDK를 다시 생성할 때는 `0.2.130`을 사용한다. Windows에서 빌드 폴더 이동이 잠기면 원래 산출물이 복구된 경우에만 재시도한다. `npm run deploy "--" --target windows --app Testbed3 --mode release --no-launch`로 실행 파일과 NSIS 설치 프로그램을 생성했다. 매니페스트의 SHA-256과 실제 파일을 대조하고 실행 파일에서 `Launched Urivf Testbed 3` 창을 확인했다. | Windows 확인 빌드 `00f795e4…`는 아래의 최신 레이아웃·포커스 변경 전에 생성했다. 설치 프로그램 실행과 최신 트리의 Windows 재배포는 미확인이다. |
+| 1. 폭 변경 | 동일 정책·크기의 문단을 실제 순서대로 측정한 뒤 Rust가 발급한 형제 타일 좌표를 다음 요청에 묶어 검증하게 했다. 최적화판 Web Release `236ec1fa…`를 빌드했다. 기준 `ed31daa`도 별도 작업 트리에서 Web `6d5f3691…`와 Android x64 `b2840aa2…`를 빌드했다. | 빌드 부하가 없는 상태의 8회 A/B 비교와 20% 기준 판정, 후보의 실제 타일 좌표·시맨틱 순서 비교가 남았다. |
+| 4. 선택 메뉴 뒤로 가기 | API 37 x64 에뮬레이터의 `9a88e6f5…`에서 텍스트 선택 메뉴와 IME가 열린 상태로 가장자리를 밀면 첫 제스처가 모달까지 닫는 것을 재현했다. 시작 시점의 메뉴 처리권을 유지하는 최신 Kotlin은 Release 컴파일을 통과했다. | 중지 시점의 게시 매니페스트에는 기존 `9a88e6f5…` APK가 남아 있다. 최신 APK 패키징·설치와 선택 메뉴 우선순위, 취소 시 값·포커스 유지, 완료 시 1회 pop 재검증이 남았다. |
+| 6. 모달 종료 포커스 | 모달을 연 시맨틱 컨트롤로 돌아가는 DOM 동작을 추가했다. 단일·중첩 모달을 다루는 Chromium 회귀 테스트는 통과했다. 실제 Testbed 3 Web `236ec1fa…`에서 `Platform views → Open modal → Close modal`을 시맨틱 버튼으로 실행하면 이전 화면은 복원되지만 활성 DOM 요소는 `body`에 머물렀다. 이때 문서에는 포커스가 있었고 `Open modal`도 다시 표시됐다. | 실제 Testbed에서 모달이 표시되기 전의 시맨틱 갱신과 시작 버튼 ID의 수명을 추적한다. 수정 후 TalkBack 17의 포커스 복원을 확인한다. macOS·iOS 링크, iPhone 한글 조합·회전·VoiceOver 검증에는 Apple 환경이 필요하다. |
+
+자동 회귀 검증은 102개 통과했고 macOS 전용 iOS 유선 중계 테스트 1개는 Windows에서 건너뛰었다. 배포 산출물은 `sample/urivf-testbed-app-3/.urivf/tauri/windows-x64/`에 있으며 실행 파일 SHA-256은 `f5fd79ce…`, 설치 프로그램은 `3ed2fd90…`이다. 이 작업의 Android 검증에는 임시 에뮬레이터 `emulator-5556`을 사용했다.

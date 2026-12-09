@@ -23,13 +23,16 @@ import { ensureDirectory, ownedDirectory } from './publication.mjs';
 import { writeBuildState } from './build-cache.mjs';
 import { platforms } from './tauri-platforms.mjs';
 import { foregroundName } from '@urivf/tooling-contracts/feature-packages';
+import { supplyVersions } from '@urivf/tooling-contracts/supply-versions';
 import {
   androidManifest,
   cargoPlugins,
   configuredDevicePlugins,
+  devicePlugins,
   deepLinkPluginConfig,
   deviceCapabilities,
   registerDevicePlugins,
+  selectPlatform,
   writeDeviceAndroidLinks,
   writeDeviceIosInfo,
   writeDeviceIosEntitlements,
@@ -54,8 +57,8 @@ const linuxViewCommands = ['linux_platform_view', 'linux_platform_view_frame'];
 const appleViewCommands = ['apple_platform_view', 'apple_platform_view_frame'];
 const applePlatforms = ['ios', 'macos'];
 const tauriDependencies = {
-  build: '2.7.6',
-  runtime: '2.12.7',
+  build: supplyVersions.tauri.build,
+  runtime: supplyVersions.tauri.runtime,
   clipboard: '2.5.0',
   haptics: '2.4.2',
   webview2: '0.39.1',
@@ -72,6 +75,7 @@ const backPermissions = [
   'core:app:allow-register-listener',
   'core:app:allow-remove-listener',
   plugin + 'dispatch-default-back',
+  plugin + 'set-android-back-handler',
 ];
 const allowedPlatformKeys = new Set(['bundle', 'app']);
 
@@ -134,6 +138,7 @@ function windowFeatures(value, base, platform, androidIsolation) {
         linuxPlatformViews = false,
         applePlatformViews = false,
         commands,
+        pluginPermissions = [],
         ...window
       }) => {
         const acrylic =
@@ -180,6 +185,7 @@ function windowFeatures(value, base, platform, androidIsolation) {
           linuxPlatformViews,
           applePlatformViews,
           commands,
+          pluginPermissions,
         };
       },
     );
@@ -192,8 +198,14 @@ function cargoManifest({ app, version, name, config }, directory, project, featu
   )?.directory;
   const featureDeps = featureDependencies(
     directory,
-    project.crates.filter((crate) => crate.feature !== foregroundName),
+    project.crates.filter((crate) => crate.feature !== foregroundName && !crate.plugin),
   );
+  const external = project.crates
+    .filter((crate) => crate.plugin)
+    .map((crate) => ({
+      platforms: crate.plugin.platforms,
+      entry: crate.alias + ' = ' + cargoDependency(directory, crate.directory, crate.name),
+    }));
   const clipboard = features.some(({ clipboard }) => clipboard?.read || clipboard?.write);
   const backendFeatures = [
     ...(plugins.some(({ name }) => name === 'store') ? ['device-store'] : []),
@@ -254,7 +266,7 @@ tauri = { version = ${runtimeVersion}, default-features = false, features = ["wr
 serde_json = "1"
 urivf-platform-core = ${cargoDependency(directory, cratePath(app, 'platform-core'))}
 tauri-plugin-urivf-platform = ${cargoDependency(directory, cratePath(app, 'platform-tauri'), undefined, backendFeatures)}
-${featureDeps}${appCrate ? 'app_backend = ' + cargoDependency(directory, appCrate.directory, appCrate.name) + '\n' : ''}${clipboard ? 'tauri-plugin-clipboard-manager = "=' + tauriDependencies.clipboard + '"\n' : ''}${cargoPlugins(plugins)}
+${featureDeps}${appCrate ? 'app_backend = ' + cargoDependency(directory, appCrate.directory, appCrate.name) + '\n' : ''}${clipboard ? 'tauri-plugin-clipboard-manager = "=' + tauriDependencies.clipboard + '"\n' : ''}${cargoPlugins(plugins, external)}
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 tauri = ${runtimeVersion}
 
@@ -265,6 +277,13 @@ ${patch}`;
 
 function nativeSource(project, features, frontendBuildId, plugins, platform, androidIsolation) {
   const { identity } = project;
+  const external = project.crates
+    .filter((crate) => crate.plugin)
+    .map(
+      ({ alias, plugin }) =>
+        `    #[cfg(${selectPlatform(plugin.platforms)})]\n    let builder = builder.plugin(${alias}::init());\n`,
+    )
+    .join('');
   const clipboard = features.some(({ clipboard }) => clipboard?.read || clipboard?.write);
   const nativeViews =
     platform === 'windows'
@@ -436,7 +455,7 @@ ${registerDevicePlugins(plugins, true)}    let builder = builder.plugin(tauri_pl
             ${frontendBuildId ? 'Some(' + JSON.stringify(frontendBuildId) + ')' : 'None'},
         ))
 ${clipboard ? '        .plugin(tauri_plugin_clipboard_manager::init())' : ''};
-${registerDevicePlugins(plugins, false)}${
+${registerDevicePlugins(plugins, false)}${external}${
     androidIsolation
       ? `    #[cfg(target_os = "android")]
     let builder = builder.setup(|app| {
@@ -637,7 +656,26 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
   const appleViews =
     applePlatforms.includes(platform) &&
     features.some(({ applePlatformViews }) => applePlatformViews);
-  const plugins = configuredDevicePlugins(features, tauriDependencies.haptics);
+  const external = project.crates.filter((crate) => crate.plugin);
+  const pluginNames = new Set([
+    'core',
+    'urivf-platform',
+    'clipboard-manager',
+    'haptics',
+    ...devicePlugins.map(({ name }) => name),
+  ]);
+  const permissions = new Map();
+  for (const { plugin } of external) {
+    if (pluginNames.has(plugin.name))
+      throw new Error('Duplicate or reserved Tauri plugin: ' + plugin.name);
+    pluginNames.add(plugin.name);
+    for (const permission of plugin.permissions) permissions.set(permission, plugin.platforms);
+  }
+  for (const { window, pluginPermissions } of allFeatures)
+    for (const permission of pluginPermissions)
+      if (!permissions.has(permission))
+        throw new Error(`Unknown Tauri plugin permission for ${window.label}: ${permission}`);
+  const plugins = configuredDevicePlugins(features, tauriDependencies.haptics, external);
   const deviceServices = new Set(features.flatMap((window) => window.deviceServices));
   const capabilities = [];
   for (const {
@@ -657,6 +695,7 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
     linuxPlatformViews,
     applePlatformViews,
     commands,
+    pluginPermissions,
     desktopWindow,
   } of features) {
     function capability(feature, permissions, platforms) {
@@ -677,6 +716,10 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
       ...(clipboard?.read ? ['clipboard-manager:allow-read-text'] : []),
       ...(clipboard?.write ? ['clipboard-manager:allow-write-text'] : []),
     ]);
+    const grants = pluginPermissions.filter((permission) =>
+      permissions.get(permission).includes(platform),
+    );
+    if (grants.length) capability('feature-plugin', grants);
     if (['android', 'ios', 'macos'].includes(platform))
       capability(
         'text-selection',
@@ -843,7 +886,7 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
       directory,
       project,
       allFeatures,
-      configuredDevicePlugins(allFeatures, tauriDependencies.haptics),
+      configuredDevicePlugins(allFeatures, tauriDependencies.haptics, external),
     ),
   );
   sourceFile(

@@ -5,7 +5,9 @@ import { createHash } from 'node:crypto';
 import { fileTree, localFile, sha256, verifyInventory } from './node-files.mjs';
 
 export const backendProtocol = 3;
-export const bindgenVersion = '0.2.128';
+import { supplyVersions } from './supply-versions.mjs';
+
+export const bindgenVersion = supplyVersions.wasm.bindgen;
 export const wasmTarget = 'wasm32-unknown-unknown';
 export const backendHash = (value) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');

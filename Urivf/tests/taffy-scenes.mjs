@@ -8,12 +8,14 @@ import {
   beginFrameIntervals,
   floatingButtonCenters,
   expectedButtonRuns,
+  elevationLabels,
   endFrameIntervals,
   summarizeFrameIntervals,
 } from './taffy-frame-intervals.mjs';
 import { chromium } from 'playwright';
 
 const root = fs.realpathSync(process.argv[2]);
+const built = JSON.parse(fs.readFileSync(path.join(root, 'build.json'), 'utf8'));
 const sceneName = process.argv.slice(3).find((arg) => !arg.startsWith('--')) ?? 'grid';
 if (!['grid', 'wrap', 'gallery'].includes(sceneName)) throw Error('Unknown scene: ' + sceneName);
 const wrap = sceneName === 'wrap';
@@ -44,24 +46,14 @@ const server = http.createServer((req, res) => {
     'cross-origin-opener-policy': 'same-origin',
     'cross-origin-embedder-policy': 'require-corp',
   });
-  if (file.endsWith('.js')) {
-    // Subscribe through the framework's existing begin/end-frame observer. Only
-    // the response served by this local test server is instrumented.
-    const js = fs
-      .readFileSync(file, 'utf8')
-      .replace(
-        /=this\.buildOwner\.appDiagnostics(?=[,;])/g,
-        '=(globalThis.urivfSceneRoot=this,(this.buildOwner.appDiagnostics??=new Set).add(globalThis.layoutObserver))',
-      );
-    res.end(js);
-  } else fs.createReadStream(file).pipe(res);
+  fs.createReadStream(file).pipe(res);
 });
 
 let browser;
 try {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   browser = await chromium.launch({ headless: true, args: ['--enable-unsafe-swiftshader'] });
-  const width = grid ? 1680 : wrap ? 420 : 393;
+  const width = grid ? 508 : wrap ? 420 : 393;
   const page = await browser.newPage({
     viewport: { width, height: grid ? 1000 : 800 },
     deviceScaleFactor: 1,
@@ -72,75 +64,95 @@ try {
   page.on('console', (m) => {
     if (m.type() === 'error' && !m.text().includes('404')) errors.push(m.text());
   });
-  await page.addInitScript((traceCopies) => {
-    if (traceCopies) {
-      const memories = new Set();
-      window.taffyMemories = memories;
-      const slice = Uint8Array.prototype.slice;
-      Uint8Array.prototype.slice = function (...args) {
-        const result = slice.apply(this, args);
-        for (const memory of memories)
-          if (this.buffer === memory.buffer) {
-            window.wire.copiedResponseBytes += result.byteLength;
-            break;
-          }
-        return result;
-      };
-    }
+  await page.addInitScript(() => {
     window.samples = [];
-    window.engineCounts = {};
-    window.wire = { sent: 0, received: 0, millis: 0, copiedResponseBytes: 0 };
-    window.layoutObserver = {
-      measureFrames: () => true,
-      beginFrame() {},
-      endFrame(_nodes, sample) {
-        if (sample)
-          window.samples.push({
-            ...sample,
-            width: window.urivfSceneRoot.metrics.logicalWidth,
-            time: performance.now(),
-          });
-      },
+    window.wire = { sent: 0, received: 0, calls: 0, millis: 0 };
+    let readMetrics;
+    window.urivfTestbedMetricsProbe = (read) => {
+      readMetrics = read;
     };
-    const Real = WebAssembly.Instance;
-    WebAssembly.Instance = new Proxy(Real, {
-      construct(target, args) {
-        const instance = Reflect.construct(target, args),
-          e = instance.exports;
-        if (!e.taffy_version) return instance;
-        window.taffyMemories?.add(e.memory);
-        const exports = { ...e };
-        exports.taffy_reserve = (length) => {
-          window.wire.sent += length;
-          return e.taffy_reserve(length);
-        };
-        for (const [name, fn] of Object.entries(e)) {
-          if (typeof fn !== 'function' || /^(taffy_|__)/.test(name)) continue;
-          exports[name] = () => {
-            const start = performance.now(),
-              length = fn();
-            window.wire.millis += performance.now() - start;
-            window.wire.received += length;
-            window.wire.linearMemoryBytes = e.memory.buffer.byteLength;
-            window.engineCounts[name] = (window.engineCounts[name] ?? 0) + 1;
-            return length;
+    window.urivfTestbedFrameProbe = (drain, startup) => {
+      const frames = new Map();
+      window.startup = startup;
+      window.readLayoutSamples = () => {
+        const batch = drain();
+        if (batch.overwritten || batch.invalid)
+          throw new Error(
+            'Lost frame diagnostics: ' +
+              JSON.stringify({
+                overwritten: batch.overwritten,
+                invalid: batch.invalid,
+              }),
+          );
+        for (const entry of batch.samples) {
+          const id = entry.view + '/' + entry.owner + '/' + entry.frame;
+          const sample = frames.get(id) ?? {
+            id,
+            width: entry.logicalWidth ?? readMetrics?.().logicalWidth,
+            build: 0,
+            layout: 0,
+            paint: 0,
+            wait: 0,
+            apply: 0,
           };
+          switch (entry.stage) {
+            case 'build':
+              sample.build += entry.duration;
+              break;
+            case 'layout':
+              sample.layout += entry.duration;
+              break;
+            case 'paint':
+              sample.paint += entry.duration;
+              break;
+            case 'layout-wait':
+              sample.wait += entry.duration;
+              break;
+            case 'taffy-result-apply':
+            case 'layout-publish':
+              sample.apply += entry.duration;
+              break;
+            case 'taffy-request':
+              window.wire.sent += entry.bytes;
+              window.wire.calls += entry.count;
+              window.wire.millis += entry.duration;
+              break;
+            case 'taffy-response':
+              window.wire.received += entry.bytes;
+              break;
+            case 'semantics-publish':
+              sample.time = entry.end;
+              break;
+          }
+          frames.set(id, sample);
         }
-        return { exports };
-      },
-    });
-  }, process.argv.includes('--trace-copies'));
+        for (const [id, sample] of frames) {
+          if (!sample.time) continue;
+          if (sample.layout > 0) window.samples.push(sample);
+          frames.delete(id);
+        }
+        while (frames.size > 32) frames.delete(frames.keys().next().value);
+        return window.samples;
+      };
+    };
+  });
   await page.goto('http://127.0.0.1:' + server.address().port);
-  await page.waitForFunction(() => window.samples.length > 0, null, { timeout: 60000 });
-  const first = await page.evaluate(() => window.samples[0]);
+  await page.waitForFunction(() => (window.readLayoutSamples?.().length ?? 0) > 0, null, {
+    timeout: 60000,
+  });
+  const first = await page.evaluate(() => window.readLayoutSamples()[0]);
   console.log(
     'installed view',
     JSON.stringify(
-      await page.evaluate(() => ({
-        renderer: document.querySelector('canvas[data-urivf-render-path]')?.dataset.urivfRenderPath,
-        host: document.documentElement.dataset.urivfHost,
-        build: document.documentElement.dataset.urivfFrontendBuildId,
-      })),
+      await page.evaluate(
+        (buildId) => ({
+          renderer: document.querySelector('canvas[data-urivf-render-path]')?.dataset
+            .urivfRenderPath,
+          host: document.documentElement.dataset.urivfHost,
+          build: document.documentElement.dataset.urivfFrontendBuildId ?? buildId,
+        }),
+        built.buildId,
+      ),
     ),
   );
   console.log('first published frame', JSON.stringify(first));
@@ -150,11 +162,15 @@ try {
   }
   async function resizeScene(label) {
     const scale = grid ? 80 : wrap ? 120 : 32;
+    const semantics = {};
     const trials = [],
       intervals = [];
-    const start = await page.evaluate(() => ({ ...window.wire }));
+    const start = await page.evaluate(() => {
+      window.readLayoutSamples();
+      return { ...window.wire };
+    });
     for (let i = 0; i < 8; i++) {
-      const previous = await page.evaluate(() => window.samples.length);
+      const previous = await page.evaluate(() => window.readLayoutSamples?.().length ?? 0);
       await page.evaluate(beginFrameIntervals);
       const targetWidth = i % 2 ? width : width - scale;
       await page.setViewportSize({
@@ -163,7 +179,8 @@ try {
       });
       await page.waitForFunction(
         ({ previous, targetWidth }) =>
-          window.samples
+          window
+            .readLayoutSamples()
             .slice(previous)
             .some((s) => s.layout > 0 && Math.abs(s.width - targetWidth) < 1),
         { previous, targetWidth },
@@ -171,11 +188,15 @@ try {
       );
       const samples = await page.evaluate(
         ({ previous, targetWidth }) =>
-          window.samples.slice(previous).filter((s) => Math.abs(s.width - targetWidth) < 1),
+          window
+            .readLayoutSamples()
+            .slice(previous)
+            .filter((s) => Math.abs(s.width - targetWidth) < 1),
         { previous, targetWidth },
       );
       const sample = samples.reduce((max, s) => (s.layout > max.layout ? s : max));
       trials.push(sample);
+      if (grid && i < 2) semantics[targetWidth] = await page.evaluate(elevationLabels);
       if (wrap) {
         const wanted = i % 2 === 0;
         await page.waitForFunction(
@@ -206,17 +227,23 @@ try {
       label,
       JSON.stringify({
         resizes: ms.length,
+        ...(grid ? { semantics, layoutTrialsMs: ms } : {}),
         ...summarizeFrameIntervals(intervals),
         layoutP50: percentile(ms, 0.5),
         layoutP95: percentile(ms, 0.95),
         layoutOverBudget: trials.filter((s) => s.layout > (s.refreshInterval ?? 1000 / 60)).length,
         binaryRequestBytes: wire.sent - start.sent,
         binaryResponseBytes: wire.received - start.received,
-        ...(process.argv.includes('--trace-copies')
-          ? { wasmResponseCopyBytes: wire.copiedResponseBytes - start.copiedResponseBytes }
-          : {}),
-        engineMs: wire.millis - start.millis,
-        wasmLinearMemoryBytes: wire.linearMemoryBytes ?? 0,
+        taffyCalls: wire.calls - start.calls,
+        taffyMs: wire.millis - start.millis,
+        layoutWaitP95: percentile(
+          trials.map((sample) => sample.wait),
+          0.95,
+        ),
+        resultApplyP95: percentile(
+          trials.map((sample) => sample.apply),
+          0.95,
+        ),
         wasmFileBytes:
           fs.statSync(path.join(root, 'runtime', 'taffy.wasm'), { throwIfNoEntry: false })?.size ??
           0,
@@ -225,11 +252,15 @@ try {
     );
   }
   if (grid) {
+    const elevation = page.locator('[aria-label="Elevation"]').first();
+    const bounds = await elevation.boundingBox();
+    assert.ok(bounds, 'Elevation destination is visible');
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     await page
-      .locator('[aria-label="Brightness"]')
+      .locator('[aria-label*="Surface Tint Color Only"]')
       .first()
-      .waitFor({ state: 'attached', timeout: 20000 });
-    await resizeScene('grid');
+      .waitFor({ state: 'attached' });
+    await resizeScene('elevation-grid-3-to-6');
   } else if (wrap) {
     await page.locator('[aria-label="Large"]').first().waitFor({ state: 'attached' });
     await resizeScene('button-wrap');
@@ -252,13 +283,13 @@ try {
     };
     const jumps = [];
     for (let i = 0; i < 8; i++) {
-      const previous = await page.evaluate(() => window.samples.length);
+      const previous = await page.evaluate(() => window.readLayoutSamples?.().length ?? 0);
       await clickLabel(i % 2 ? '처음으로' : '끝으로');
       await page.waitForFunction(
         ({ previous, label }) => {
           const r = document.querySelector('[aria-label="' + label + '"]')?.getBoundingClientRect();
           return (
-            window.samples.length > previous &&
+            (window.readLayoutSamples?.().length ?? 0) > previous &&
             r &&
             r.height > 0 &&
             r.top >= 0 &&
@@ -270,7 +301,13 @@ try {
       );
       jumps.push(
         await page.evaluate(
-          (n) => Math.max(...window.samples.slice(n).map((s) => s.layout)),
+          (n) =>
+            Math.max(
+              ...window
+                .readLayoutSamples()
+                .slice(n)
+                .map((s) => s.layout),
+            ),
           previous,
         ),
       );
@@ -284,18 +321,20 @@ try {
       }),
     );
     const beforeReturn = await page.evaluate(() => ({
-      count: window.samples.length,
+      count: window.readLayoutSamples?.().length ?? 0,
       time: performance.now(),
     }));
     await clickLabel('갤러리로 돌아가기');
     await mixed.waitFor({ state: 'attached' });
     await page.waitForFunction(
-      (n) => !document.querySelector('[aria-label="처음으로"]') && window.samples.length > n,
+      (n) =>
+        !document.querySelector('[aria-label="처음으로"]') &&
+        (window.readLayoutSamples?.().length ?? 0) > n,
       beforeReturn.count,
       { timeout: 20000 },
     );
     const back = await page.evaluate(({ count, time }) => {
-      const frames = window.samples.slice(count);
+      const frames = window.readLayoutSamples().slice(count);
       return {
         frames: frames.length,
         layoutMs: Math.max(...frames.map((s) => s.layout)),
@@ -304,7 +343,6 @@ try {
     }, beforeReturn);
     console.log('gallery-return', JSON.stringify(back));
   }
-  console.log('engine calls', JSON.stringify(await page.evaluate(() => window.engineCounts)));
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

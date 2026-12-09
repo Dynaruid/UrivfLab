@@ -20,6 +20,7 @@
     },
     "./app-assets": "./src/app-assets.cjs",
     "./installed-supply": "./src/installed-supply.cjs",
+    "./supply-versions": "./src/supply-versions.mjs",
     "./web-runtime": "./src/web-runtime.mjs",
     "./node-files": "./src/node-files.mjs",
     "./feature-packages": "./src/feature-packages.mjs",

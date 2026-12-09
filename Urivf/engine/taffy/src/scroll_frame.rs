@@ -2,8 +2,8 @@
 use crate::{urivf_commands::*, BackendError};
 use std::{collections::VecDeque, sync::Arc};
 
-// A revision owns immutable policy. A basis identifies coordinates that the caller
-// actually received. Losing a reply therefore only costs a full page on the retry.
+// A revision owns policy and the box extents measured while resolving it. A basis
+// identifies coordinates the caller received, so a lost reply costs one full page.
 const MAX_REVISIONS: usize = 32;
 const MAX_SLIVERS: usize = 128;
 const MAX_JOBS: usize = 16;
@@ -87,7 +87,17 @@ impl Frames {
                 return Err("ambiguous scroll frame revision");
             }
             let id = self.ticket()?;
-            self.registrations.retain(|r| r.owner != view.owner);
+            // Keep the last policy so two breakpoints can reuse their independent pages.
+            let mut own = self
+                .registrations
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.owner == view.owner);
+            if let Some((oldest, _)) = own.next() {
+                if own.next().is_some() {
+                    self.registrations.remove(oldest);
+                }
+            }
             if self.registrations.len() == MAX_REVISIONS {
                 self.registrations.pop_front();
             }
@@ -100,13 +110,19 @@ impl Frames {
             });
             id
         };
-        let Some(reg) = self
+        let Some(index) = self
             .registrations
             .iter()
-            .find(|r| r.id == id && r.owner == view.owner)
+            .position(|r| r.id == id && r.owner == view.owner)
         else {
             return Ok(empty());
         };
+        let registration = self
+            .registrations
+            .remove(index)
+            .expect("registered scroll policy");
+        self.registrations.push_back(registration);
+        let reg = self.registrations.back().expect("registered scroll policy");
         let start = viewport_plan(view.plan)?.forward;
         let begin = || {
             viewport_step(SequenceInput {
@@ -145,11 +161,25 @@ impl Frames {
         &mut self,
         handle: u32,
         measured: Option<SliverShape>,
+        box_extent: Option<f64>,
     ) -> Result<ScrollFrameResult, BackendError> {
         let mut job = self.take(handle).ok_or("expired scroll frame cursor")?;
-        if job.measure != measured.is_some() {
+        if job.measure != (measured.is_some() || box_extent.is_some())
+            || (measured.is_some() && box_extent.is_some())
+        {
             return Err("wrong scroll frame measurement");
         }
+        let measured = if let Some(extent) = box_extent {
+            let spec = job.specs.get(job.index).ok_or("missing box sliver")?;
+            if spec.grid.is_some() || spec.extent.is_some() {
+                return Err("expected a measured box sliver");
+            }
+            let shape = box_shape(metrics(&job), extent)?;
+            Arc::make_mut(&mut job.specs)[job.index].extent = Some(extent);
+            Some(shape)
+        } else {
+            measured
+        };
         let mut result = empty();
         if let Some(shape) = measured {
             let (item, end) = placement(&job, shape, None)?;
@@ -186,22 +216,7 @@ impl Frames {
                     });
                 (shape, Some(grid), !measured)
             } else if let Some(extent) = spec.extent {
-                if !extent.is_finite() || extent < 0.0 {
-                    return Err("invalid measured title extent");
-                }
-                (
-                    list_geometry(list(
-                        v,
-                        0.0,
-                        extent,
-                        extent,
-                        ListOverflow::BoxAdapter,
-                        vec![],
-                    ))?
-                    .shape,
-                    None,
-                    false,
-                )
+                (box_shape(v, extent)?, None, false)
             } else {
                 job.measure = true;
                 break;
@@ -225,6 +240,7 @@ impl Frames {
             })?);
             let basis = self.ticket()?;
             if let Some(reg) = self.registrations.iter_mut().find(|r| r.id == job.revision) {
+                reg.specs = job.specs;
                 if reg.basis == 0 || reg.pages != job.pages {
                     reg.basis = basis;
                     reg.pages = job.pages;
@@ -241,6 +257,20 @@ impl Frames {
         }
         Ok(result)
     }
+}
+fn box_shape(v: SliverMetrics, extent: f64) -> Result<SliverShape, BackendError> {
+    if !extent.is_finite() || extent < 0.0 {
+        return Err("invalid measured box extent");
+    }
+    Ok(list_geometry(list(
+        v,
+        0.0,
+        extent,
+        extent,
+        ListOverflow::BoxAdapter,
+        vec![],
+    ))?
+    .shape)
 }
 fn metrics(job: &Job) -> SliverMetrics {
     let d = job.step.child;

@@ -196,6 +196,10 @@ export class ViewRuntime implements Disposable {
   readonly owner: ViewOwner;
   /** Optional owner-controlled CPU trace; disabled in ordinary execution. */
   frameDiagnostics: FrameDiagnostics | undefined;
+  /** Wait for the active CPU frame, including suspended layout and publication. */
+  async waitForFrameBuild(): Promise<void> {
+    await this.building;
+  }
   private metrics: ViewMetrics;
   private pending:
     | { frame: PaintFrame; lease: ResourceLease; preparedAt?: number; asynchronous: boolean }

@@ -3,6 +3,7 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import type { ViewOwner } from '@urivf/core/ui/types';
 import type {
+  GeometryReceipt,
   NativePlatformViewSession,
   NativeViewEvent,
 } from './browser/native-platform-views.ts';
@@ -11,7 +12,7 @@ import type {
 class AndroidGeometryPort {
   readonly token = crypto.randomUUID();
   private port: MessagePort | undefined;
-  private readonly acknowledgements: ((applied: boolean) => void)[] = [];
+  private readonly acknowledgements: ((receipt: GeometryReceipt) => void)[] = [];
   private readonly decoder = new TextDecoder();
 
   constructor() {
@@ -22,11 +23,12 @@ class AndroidGeometryPort {
     if (!event.isTrusted || event.data !== this.token || event.ports.length !== 1) return;
     window.removeEventListener('message', this.connect);
     this.port = event.ports[0]!;
-    this.port.onmessage = ({ data }) => this.acknowledgements.shift()?.(data === 'applied');
+    this.port.onmessage = ({ data }) =>
+      this.acknowledgements.shift()?.(data === 'applied' || data === 'stale' ? data : 'fallback');
     this.port.onmessageerror = () => this.close();
   };
 
-  present(packet: Uint8Array<ArrayBuffer>): Promise<boolean> | undefined {
+  present(packet: Uint8Array<ArrayBuffer>): Promise<GeometryReceipt> | undefined {
     const port = this.port;
     if (!port || packet.length < 8) return;
     const header = new DataView(packet.buffer, packet.byteOffset, 8);
@@ -51,7 +53,7 @@ class AndroidGeometryPort {
     window.removeEventListener('message', this.connect);
     this.port?.close();
     this.port = undefined;
-    for (const finish of this.acknowledgements.splice(0)) finish(false);
+    for (const finish of this.acknowledgements.splice(0)) finish('fallback');
   }
 }
 
@@ -128,10 +130,11 @@ export async function openNativePlatformViewSession(
       let serialized = '';
       for (let offset = 0; offset < payload.length; offset += 16_384)
         serialized += String.fromCharCode(...payload.subarray(offset, offset + 16_384));
-      return invoke<void>('android_platform_view_frame', {
+      const receipt = await invoke<{ applied: boolean }>('android_platform_view_frame', {
         packet: btoa(serialized),
         size: packet.length,
       });
+      return receipt.applied;
     },
     async close() {
       if (events) events.onmessage = () => {};

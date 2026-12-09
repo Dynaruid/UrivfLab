@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { supplyVersions } from '@urivf/tooling-contracts/supply-versions';
 import { capture, execute } from './commands.mjs';
 import { inspectMsvc, inspectWebView2 } from './windows-tauri-prerequisites.mjs';
 
@@ -48,7 +49,7 @@ export function inspectTauriCli(app) {
   const config = JSON.parse(fs.readFileSync(packageFile, 'utf8'));
   const load = createRequire(packageFile);
   const name = '@tauri-apps/cli';
-  const version = '2.12.6';
+  const version = supplyVersions.tauri.cli;
   try {
     const declared = config.devDependencies?.[name] ?? config.dependencies?.[name];
     const installed = JSON.parse(fs.readFileSync(load.resolve(name + '/package.json'), 'utf8'));

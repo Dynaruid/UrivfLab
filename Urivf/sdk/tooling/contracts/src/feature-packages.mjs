@@ -30,16 +30,51 @@ function entry(directory, relative) {
   return file;
 }
 
-function implementation(value, name) {
+const nativePlatforms = ['windows', 'linux', 'macos', 'android', 'ios'];
+
+function implementation(value, name, native = false) {
   if (
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
-    Object.keys(value).some((key) => key !== 'adapter' && key !== 'crate') ||
+    Object.keys(value).some(
+      (key) => key !== 'adapter' && key !== 'crate' && (key !== 'plugin' || !native),
+    ) ||
     (!value.adapter && !value.crate)
   )
     throw new Error('Invalid feature implementation for ' + name);
   return value;
+}
+
+function nativePlugin(plugin, crate, name) {
+  if (plugin === undefined) return;
+  if (
+    !plugin ||
+    crate?.kind !== 'library' ||
+    Object.keys(plugin).some(
+      (key) => !['name', 'platforms', 'permissions', 'uses'].includes(key),
+    ) ||
+    typeof plugin.name !== 'string' ||
+    !/^[a-z][a-z0-9-]{0,63}$/.test(plugin.name) ||
+    !Array.isArray(plugin.platforms) ||
+    !plugin.platforms.length ||
+    new Set(plugin.platforms).size !== plugin.platforms.length ||
+    plugin.platforms.some((platform) => !nativePlatforms.includes(platform)) ||
+    !Array.isArray(plugin.permissions) ||
+    new Set(plugin.permissions).size !== plugin.permissions.length ||
+    plugin.permissions.some(
+      (permission) =>
+        typeof permission !== 'string' ||
+        !permission.startsWith(plugin.name + ':') ||
+        !/^allow-[a-z][a-z0-9-]*$/.test(permission.slice(plugin.name.length + 1)),
+    ) ||
+    (plugin.uses !== undefined &&
+      (!Array.isArray(plugin.uses) ||
+        new Set(plugin.uses).size !== plugin.uses.length ||
+        plugin.uses.some((service) => service !== 'dialog')))
+  )
+    throw new Error('Invalid native Tauri plugin for ' + name);
+  return plugin;
 }
 
 export function readFeatures({ app, config }, route) {
@@ -70,7 +105,7 @@ export function readFeatures({ app, config }, route) {
     }
     const selected = {
       ...(shared !== undefined && implementation(shared, name)),
-      ...(target !== undefined && implementation(target, name)),
+      ...(target !== undefined && implementation(target, name, route === 'native')),
     };
     const adapter = selected.adapter === undefined ? undefined : entry(directory, selected.adapter);
     const declaration = selected.crate;
@@ -91,6 +126,7 @@ export function readFeatures({ app, config }, route) {
         directory: path.dirname(entry(directory, declaration.manifest)),
       };
     }
-    return [{ name, directory, adapter, crate }];
+    const plugin = nativePlugin(selected.plugin, crate, name);
+    return [{ name, directory, adapter, crate, plugin }];
   });
 }

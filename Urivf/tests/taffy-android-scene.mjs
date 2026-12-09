@@ -5,6 +5,7 @@ import {
   beginFrameIntervals,
   floatingButtonCenters,
   expectedButtonRuns,
+  elevationLabels,
   endFrameIntervals,
   summarizeFrameIntervals,
 } from './taffy-frame-intervals.mjs';
@@ -12,13 +13,15 @@ import assert from 'node:assert/strict';
 const serial = process.argv[2] ?? 'emulator-5554';
 if (!/^emulator-\d+$/.test(serial)) throw Error('Expected an Android emulator serial');
 const sceneName = process.argv.slice(3).find((arg) => !arg.startsWith('--')) ?? 'grid';
-if (!['grid', 'wrap', 'gallery', 'ime', 'drag-gallery', 'drag', 'burst'].includes(sceneName))
+if (!['elevation', 'grid', 'wrap', 'gallery', 'ime', 'drag-gallery', 'drag', 'burst'].includes(sceneName))
   throw Error('Unknown scene: ' + sceneName);
 const editing = sceneName === 'ime';
 const galleryDrag = sceneName === 'drag-gallery';
 const drag = galleryDrag || sceneName === 'drag';
 const wrap = sceneName === 'wrap';
-const grid = sceneName === 'grid',
+const elevation = sceneName === 'elevation';
+const wideGrid = sceneName === 'grid';
+const grid = wideGrid || elevation,
   pkg = 'dev.urivf.urivftestbed' + (grid || wrap ? '3' : '2') + '.tauri';
 const adb = (...args) =>
   execFileSync('adb', ['-s', serial, ...args], {
@@ -37,6 +40,27 @@ async function waitFor(check, timeout = 60000) {
   } while (Date.now() < until);
   throw Error('Timed out waiting for ' + check.toString().slice(0, 130));
 }
+
+function elevationGrids(columns) {
+  const grids = [];
+  function visit(node) {
+    if (node.gridDelegate) {
+      grids.push(node.activeChildren.map((tile) => ({
+        index: tile.parentData.index,
+        main: tile.parentData.layoutOffset,
+        cross: tile.parentData.crossAxisOffset,
+        width: tile.size.width,
+        height: tile.size.height,
+      })));
+    } else for (const child of node.children) visit(child);
+  }
+  visit(window.urivfSceneRoot.pipeline.rootNode);
+  const first = grids[0]?.slice(0, 6);
+  if (first?.length !== 6 || first.filter((tile) => tile.main === first[0].main).length !== columns)
+    return null;
+  return grids;
+}
+
 const hostTrace = process.argv.includes('--host-trace');
 const startupTransport = process.argv.includes('--startup-transport');
 let tracing = false;
@@ -185,19 +209,20 @@ try {
       }
     }),
   );
+  const height = elevation ? 1000 : grid ? 1200 : 851;
   const metrics = async (w) => {
     await send('Emulation.setDeviceMetricsOverride', {
       width: w,
-      height: grid ? 1200 : 851,
+      height,
       deviceScaleFactor: grid ? 1 : 2.75,
       mobile: true,
       screenWidth: w,
-      screenHeight: grid ? 1200 : 851,
+      screenHeight: height,
     });
     override = true;
   };
-  const width = grid ? 1680 : wrap ? 420 : 393;
-  if (!grid) await metrics(width);
+  const width = elevation ? 508 : grid ? 1680 : wrap ? 420 : 393;
+  if (!wideGrid) await metrics(width);
   await send('Debugger.enable');
   debug = true;
   const origin = await evaluate(() => performance.timeOrigin);
@@ -245,11 +270,16 @@ try {
     return false;
   })()`;
   const { breakpointId } = await send('Debugger.setBreakpointByUrl', { ...location, condition });
-  if (grid) await metrics(width - 20);
+  if (elevation)
+    await send('Page.addScriptToEvaluateOnNewDocument', {
+      source: 'window.urivfTestbedCheckpointProbe = () => ' +
+        JSON.stringify('taffy-elevation-' + process.pid + '-' + Date.now()),
+    });
+  if (wideGrid) await metrics(width - 20);
   else await send('Page.reload', { ignoreCache: false });
   await waitFor(() =>
     evaluate(
-      (grid ? '' : 'performance.timeOrigin !== ' + origin + ' && ') +
+      (wideGrid ? '' : 'performance.timeOrigin !== ' + origin + ' && ') +
         'Array.isArray(window.urivfLayoutSamples)',
     ),
   );
@@ -368,6 +398,8 @@ try {
   const results = [];
   async function scene(name) {
     const initial = await evaluate(() => window.urivfHostDurations);
+    const tiles = {};
+    const semantics = {};
     if (hostTrace) {
       await evaluate(() => {
         const pipeline = window.urivfSceneRoot.pipeline;
@@ -428,6 +460,13 @@ try {
         ),
       );
       samples.push(sample);
+      if (elevation && i < 2) {
+        tiles[targetWidth] = await waitFor(
+          () => evaluate('(' + elevationGrids + ')(' + (i ? 6 : 3) + ')'),
+          20000,
+        );
+        semantics[targetWidth] = await evaluate(elevationLabels);
+      }
       if (wrap) {
         const centers = await waitFor(async () => {
           const points = await evaluate(floatingButtonCenters);
@@ -452,6 +491,9 @@ try {
           }
         : {}),
       resizes: 8,
+      ...(elevation
+        ? { tiles, semantics, layoutTrialsMs: samples.map((sample) => sample.layout) }
+        : {}),
       ...summarizeFrameIntervals(intervals),
       transport: await evaluate(() => window.urivfIpcMeasurement?.finish() ?? null),
       javascriptHeapBytes: (await send('Runtime.getHeapUsage')).usedSize,
@@ -504,7 +546,14 @@ try {
       publishedWidths: await evaluate(() => window.urivfSubmittedWidths.map(f => f.width)),
       transport: await evaluate(() => window.urivfEndBurst()),
     });
-  } else if (grid) {
+  } else if (elevation) {
+    const point = await waitFor(() => label('Elevation'));
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await waitFor(() => evaluate(elevationLabels), 20000);
+    await waitFor(() => evaluate('(' + elevationGrids + ')(6)'), 20000);
+    await scene('elevation-grid-3-to-6');
+  } else if (wideGrid) {
     await metrics(width);
     const component = await waitFor(() =>
       evaluate(() => {

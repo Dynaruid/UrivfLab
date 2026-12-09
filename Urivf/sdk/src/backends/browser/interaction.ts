@@ -139,8 +139,14 @@ export function createDomInteraction(
 ) {
   const document = input.ownerDocument;
   const window = document.defaultView!;
-  const { HTMLElement, HTMLInputElement, HTMLTextAreaElement, HTMLButtonElement, MouseEvent } =
-    window;
+  const {
+    HTMLElement,
+    HTMLCanvasElement,
+    HTMLInputElement,
+    HTMLTextAreaElement,
+    HTMLButtonElement,
+    MouseEvent,
+  } = window;
   const { os } = getFrontendHost(window);
   const isIOS = os === 'iOS';
   const browserMenuHost = supportsNativeBrowserContextMenu(window);
@@ -153,6 +159,8 @@ export function createDomInteraction(
     bound = false,
     moving = false;
   let pendingTabOrigin: HTMLElement | undefined;
+  let semanticActivator: string | undefined;
+  const dialogs: { id: string; returnTo: string | undefined }[] = [];
   const parent = input.parentElement,
     buttonParent = button.parentElement;
   if (!parent || !buttonParent) throw new Error('DOM interaction requires attached controls');
@@ -1183,7 +1191,11 @@ export function createDomInteraction(
       node = currentNode(element);
     if (!node || !ownsSemanticEvent(element, event)) return;
     event.stopPropagation();
-    performAction(node, 'activate', () => (node.actions?.activate ?? node.activate)?.());
+    performAction(node, 'activate', () => {
+      // A screen reader can activate a DOM control without giving it input focus.
+      semanticActivator = node.id;
+      (node.actions?.activate ?? node.activate)?.();
+    });
   };
   const keydown = (event: KeyboardEvent) => {
     const element = event.currentTarget as HTMLElement,
@@ -1269,8 +1281,30 @@ export function createDomInteraction(
     publishedTree = undefined;
     const previousNodes = publishedNodes,
       previousElements = publishedElements;
+    const activeBefore = document.activeElement;
+    const activeId =
+      activeBefore instanceof HTMLButtonElement && previousElements.has(activeBefore)
+        ? controlIds.get(activeBefore)
+        : undefined;
+    const opener = semanticActivator ?? activeId;
+    semanticActivator = undefined;
     publishedNodes = new Map();
-    for (const node of flattenSemantics(roots)) publishedNodes.set(node.id, node);
+    let dialog: string | undefined;
+    for (const node of flattenSemantics(roots)) {
+      publishedNodes.set(node.id, node);
+      if (node.sourceRole === SemanticsRole.dialog || node.sourceRole === SemanticsRole.alertDialog)
+        dialog = node.id;
+    }
+    let returnTo: string | undefined;
+    if (dialog !== dialogs.at(-1)?.id) {
+      const index = dialogs.findIndex((entry) => entry.id === dialog);
+      if (dialog === undefined || index >= 0) {
+        returnTo = dialogs[index + 1]?.returnTo;
+        dialogs.length = index + 1;
+      } else {
+        dialogs.push({ id: dialog, returnTo: opener });
+      }
+    }
     publishedElements = new Set();
     for (const [id, editor] of fields)
       if (publishedNodes.get(id)?.role !== 'text-field') {
@@ -1406,6 +1440,15 @@ export function createDomInteraction(
       } finally {
         moving = false;
       }
+    } else if (
+      returnTo !== undefined &&
+      (active === document.body ||
+        (active instanceof HTMLCanvasElement && active.parentElement === parent)) &&
+      document.hasFocus()
+    ) {
+      const buttonToRestore = buttons.get(returnTo);
+      if (buttonToRestore && !buttonToRestore.disabled)
+        buttonToRestore.focus({ preventScroll: true });
     }
     return writes;
   }
@@ -1448,6 +1491,8 @@ export function createDomInteraction(
     if (update.nodes.length) publishedTree = undefined;
     publishedRevision = { owner: update.owner, sequence: update.sequence };
     pendingTabOrigin = undefined;
+    semanticActivator = undefined;
+    dialogs.length = 0;
     return writes;
   }
   const hide = () => {

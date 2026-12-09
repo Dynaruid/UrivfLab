@@ -16,7 +16,7 @@ const normalPath = (file) => file.replaceAll('\\', '/');
 const viteClientLifecycle = "globalThis[Symbol.for('urivf.frontend.reload')]";
 export const devClientId = 'virtual:urivf-dev-client';
 
-// Vite 8.3.8 reloads directly in the transport and in two client HMR paths.
+// Vite 8.4.2 reloads directly in the transport and in two client HMR paths.
 // Route those calls through the same owner drain as server-requested restarts.
 function controlViteClient(source) {
   function replace(before, after) {

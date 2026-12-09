@@ -850,21 +850,31 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
     const draft = new LayoutDraft(current);
     this.pendingDraft = draft;
     const scope = { ...captureLayout(), draft };
+    const timings = this._frameDiagnostics;
     const finish = (success: boolean) => {
       this.pendingDraft = undefined;
       this.publishedLayout = success && !this.dead && !draft.obsolete;
+      const started = timings?.recorder.now();
       draft.finish(this.publishedLayout);
+      if (timings && this.publishedLayout)
+        timings.recorder.record(timings.token, 'layout-publish', started!, draft.visited.size);
     };
     try {
       const result = inLayout(scope, (size) => this.flushLayoutSteps(size), size);
-      if (result instanceof Promise)
+      if (result instanceof Promise) {
+        const waiting = timings?.recorder.now();
         return result.then(
-          () => finish(true),
+          () => {
+            timings?.recorder.record(timings.token, 'layout-wait', waiting!);
+            finish(true);
+          },
           (error) => {
+            timings?.recorder.record(timings.token, 'layout-wait', waiting!);
             finish(false);
             if (!draft.interrupted(error)) throw error;
           },
         );
+      }
       finish(true);
     } catch (error) {
       finish(false);
@@ -1001,7 +1011,8 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
         }
         if (this.geometryObservers?.size)
           for (const observe of [...this.geometryObservers])
-            if (!draft.obsolete && this.geometryObservers.has(observe)) yield* readLayout(observe());
+            if (!draft.obsolete && this.geometryObservers.has(observe))
+              yield* readLayout(observe());
         // A branch may already have installed a Rust forecast in the mirror.
         // Complete those commits before discarding this generation's JS draft.
         yield* readLayout(flushTaffyTrees(this.taffy));

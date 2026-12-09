@@ -293,16 +293,21 @@ export class FrameworkRoot implements ViewController {
     );
   }
   /** Developer diagnostics use the actual tree; no secondary inspector or global hook. */
+  visitElements(visitor: (element: Element) => void): void {
+    const visit = (element: Element) => {
+      visitor(element);
+      element.visitChildren(visit);
+    };
+    if (this.root) visit(this.root);
+  }
   describeTree(): string {
     const lines: string[] = [];
-    const visit = (element: Element) => {
+    this.visitElements((element) => {
       const render = element.renderObjects[0];
       lines.push(
         `${'  '.repeat(element.depth)}${element.widget.constructor.name}${element.widget.key ? ' [key]' : ''}${element.dirty ? ' dirty' : ''}${render instanceof RenderBox && !render.hasSize ? ' unlaid' : render ? ` ${render.paintBounds.width}x${render.paintBounds.height}` : ''}`,
       );
-      for (const child of element.children) visit(child);
-    };
-    if (this.root) visit(this.root);
+    });
     return lines.join('\n');
   }
   private renderRoot(): RenderBox<RenderObject> {
@@ -660,6 +665,7 @@ export class FrameworkRoot implements ViewController {
           | undefined,
         publishSemantics: (() => void) | undefined;
       const previousDiagnostics = this.pipeline._frameDiagnostics;
+      const transport = diagnostics && this.context.taffy?.measureHost?.();
       if (diagnostics)
         this.pipeline._frameDiagnostics = { recorder: diagnostics, token: scene.token };
       try {
@@ -668,7 +674,7 @@ export class FrameworkRoot implements ViewController {
         finishDiagnostic?.('animation');
         if (!this.isViewOpen() || this.scheduler.disposed) return [];
         this.scheduler.phase = 'build';
-        if (appDiagnostics) for (const observer of appDiagnostics) observer.beginFrame();
+        if (appDiagnostics) for (const observer of appDiagnostics) observer.beginFrame(scene.token);
         if (measureAppFrame) appPhaseStart = this.context.clock.now();
         if (!this.root) {
           const root = this.options
@@ -1258,6 +1264,23 @@ export class FrameworkRoot implements ViewController {
         buildError = error;
         throw error;
       } finally {
+        if (diagnostics && transport) {
+          const sample = transport.finish();
+          diagnostics.recordDuration(
+            scene.token,
+            'taffy-request',
+            sample.roundTripMs,
+            sample.calls,
+            sample.requestBytes,
+          );
+          diagnostics.recordDuration(
+            scene.token,
+            'taffy-response',
+            0,
+            sample.failures,
+            sample.responseBytes,
+          );
+        }
         if (diagnostics) this.pipeline._frameDiagnostics = previousDiagnostics;
         const errors: unknown[] = [];
         for (const finish of [
@@ -1365,7 +1388,8 @@ export class FrameworkRoot implements ViewController {
                       ...(interval === undefined ? {} : { refreshInterval: interval }),
                     }
                   : undefined;
-                for (const observer of appDiagnostics) observer.endFrame(this.nodes, sample);
+                for (const observer of appDiagnostics)
+                  observer.endFrame(this.nodes, sample, scene.token);
               }
             } catch (error) {
               semanticsFailed = true;

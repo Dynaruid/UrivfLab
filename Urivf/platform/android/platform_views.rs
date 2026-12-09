@@ -9,15 +9,13 @@ use jni::{
     sys::{jbyteArray, jdouble, jint},
     JNIEnv,
 };
-use urivf_skia_foreground::{ForegroundFrame, FrameKey, SUPPLY_MANIFEST};
 use serde_json::{json, Value};
 use tauri::{
     ipc::Channel,
     plugin::{self, PluginHandle},
     Builder, Emitter, EventTarget, Manager, Webview, Wry,
 };
-
-
+use urivf_skia_foreground::{ForegroundFrame, FrameKey, SUPPLY_MANIFEST};
 
 struct PlatformViews {
     plugin: PluginHandle<Wry>,
@@ -68,7 +66,7 @@ async fn android_platform_view(webview: Webview<Wry>, mut request: Value) -> Res
     }
     let result = state
         .plugin
-        .run_mobile_plugin_async("control", request)
+        .run_mobile_plugin_with_webview_async(&webview, "control", request)
         .await
         .map_err(|error| error.to_string());
     if close || (open && result.is_err()) {
@@ -85,7 +83,7 @@ async fn android_platform_view_frame(
     webview: Webview<Wry>,
     packet: String,
     size: Option<usize>,
-) -> Result<(), String> {
+) -> Result<Value, String> {
     allowed(&webview)?;
     const MAX_FRAME: usize = 8 * 1024 * 1024;
     if packet.len() > MAX_FRAME.div_ceil(3) * 4
@@ -96,7 +94,11 @@ async fn android_platform_view_frame(
     webview
         .state::<PlatformViews>()
         .plugin
-        .run_mobile_plugin_async("frame", json!({ "packet": packet, "size": size }))
+        .run_mobile_plugin_with_webview_async(
+            &webview,
+            "frame",
+            json!({ "packet": packet, "size": size }),
+        )
         .await
         .map_err(|error| error.to_string())
 }
@@ -104,7 +106,8 @@ async fn android_platform_view_frame(
 struct Grants(&'static [&'static str]);
 
 pub fn register(builder: Builder<Wry>, grants: &'static [&'static str]) -> Builder<Wry> {
-    builder.manage(Grants(grants))
+    builder
+        .manage(Grants(grants))
         .plugin(
             plugin::Builder::<Wry>::new("urivf-native-views")
                 .setup(move |app, api| {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { taffyVersion } from './taffy.generated.ts';
 import { wasmCommands } from './taffy-web.generated.ts';
-import { createTaffySession, prepareLayoutPolicy } from './taffy.ts';
+import { createTaffySession, measureTaffyTransport, prepareLayoutPolicy } from './taffy.ts';
 
 export interface TaffyWasmInstance {
   call(operation: string, packet: Uint8Array): Uint8Array;
@@ -22,25 +22,34 @@ export function webTaffySession(module: WebAssembly.Module) {
   const reserve = endpoint('taffy_reserve');
   const result = endpoint('taffy_result');
   const errorLength = endpoint('taffy_error_length');
+  const transport = measureTaffyTransport(() => performance.now());
   const session = createTaffySession(
     'web',
     wasmCommands({
       call(operation, packet) {
-        const address = reserve(packet.length) >>> 0;
-        if (!address) throw new Error('Web Taffy request exceeds WASM memory limit');
-        new Uint8Array(memory.buffer, address, packet.length).set(packet);
-        const length = endpoint(operation)() >>> 0;
-        const start = result() >>> 0;
-        if (!length) {
-          const error = new Uint8Array(memory.buffer, start, errorLength());
-          throw new Error('Web Taffy ' + operation + ': ' + new TextDecoder().decode(error));
+        const finish = transport.start(operation, packet.byteLength);
+        try {
+          const address = reserve(packet.length) >>> 0;
+          if (!address) throw new Error('Web Taffy request exceeds WASM memory limit');
+          new Uint8Array(memory.buffer, address, packet.length).set(packet);
+          const length = endpoint(operation)() >>> 0;
+          const start = result() >>> 0;
+          if (!length) {
+            const error = new Uint8Array(memory.buffer, start, errorLength());
+            throw new Error('Web Taffy ' + operation + ': ' + new TextDecoder().decode(error));
+          }
+          const bytes = new Uint8Array(memory.buffer, start, length);
+          finish?.(length);
+          return bytes;
+        } catch (error) {
+          finish?.(0, true);
+          throw error;
         }
-        return new Uint8Array(memory.buffer, start, length);
       },
     }),
   );
   prepareLayoutPolicy(session);
-  return session;
+  return Object.assign(session, { measureHost: transport.measureHost });
 }
 
 export async function loadWebTaffy(url: URL, signal?: AbortSignal) {

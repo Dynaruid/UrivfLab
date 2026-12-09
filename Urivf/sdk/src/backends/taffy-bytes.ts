@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { measureTaffyTransport } from '@urivf/core/hosting/taffy';
 import { PurePacketCache } from '@urivf/core/hosting/taffy.generated';
 export function responseBytes(data: unknown): Uint8Array {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
@@ -34,73 +35,33 @@ export function cachedGeometry(send: Send) {
 
 /** Counts actual IPC after the per-view cache. Idle views do not read a clock. */
 export function measuredHost(send: Send) {
-  type Counters = {
-    calls: number;
-    requestBytes: number;
-    responseBytes: number;
-    roundTripMs: number;
-    failures: number;
-  };
-  const empty = (): Counters => ({
-    calls: 0,
-    requestBytes: 0,
-    responseBytes: 0,
-    roundTripMs: 0,
-    failures: 0,
-  });
-  const captures = new Set<{ total: Counters; commands: Record<string, Counters> }>();
-
+  const transport = measureTaffyTransport(() => performance.now());
   return {
-    measureHost() {
-      const capture = { total: empty(), commands: Object.create(null) as Record<string, Counters> };
-      captures.add(capture);
-      return {
-        finish() {
-          captures.delete(capture);
-          return {
-            ...capture.total,
-            commands: Object.fromEntries(
-              Object.entries(capture.commands).map(([name, value]) => [name, { ...value }]),
-            ),
-          };
-        },
-      };
-    },
+    measureHost: transport.measureHost,
     send(command: string, packet: Uint8Array) {
-      if (!captures.size) return send(command, packet);
-      const name = command.slice(command.indexOf('|') + 1);
-      const active: Counters[] = [];
-      for (const capture of captures)
-        active.push(capture.total, (capture.commands[name] ??= empty()));
-      const began = performance.now();
-      for (const counters of active) {
-        counters.calls++;
-        counters.requestBytes += packet.byteLength;
+      const finish = transport.start(command, packet.byteLength);
+      if (!finish) return send(command, packet);
+      try {
+        return send(command, packet).then(
+          (result) => {
+            const bytes =
+              result instanceof ArrayBuffer || ArrayBuffer.isView(result)
+                ? result.byteLength
+                : Array.isArray(result)
+                  ? result.length
+                  : 0;
+            finish(bytes);
+            return result;
+          },
+          (error) => {
+            finish(0, true);
+            throw error;
+          },
+        );
+      } catch (error) {
+        finish(0, true);
+        throw error;
       }
-      const finish = (bytes: number, failed: boolean) => {
-        const elapsed = performance.now() - began;
-        for (const counters of active) {
-          counters.responseBytes += bytes;
-          counters.roundTripMs += elapsed;
-          if (failed) counters.failures++;
-        }
-      };
-      return send(command, packet).then(
-        (result) => {
-          const bytes =
-            result instanceof ArrayBuffer || ArrayBuffer.isView(result)
-              ? result.byteLength
-              : Array.isArray(result)
-                ? result.length
-                : 0;
-          finish(bytes, false);
-          return result;
-        },
-        (error) => {
-          finish(0, true);
-          throw error;
-        },
-      );
     },
   };
 }

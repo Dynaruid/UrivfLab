@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { generateBindings } from '@urivf/sdk/bindings/generator';
 import { verifyAppAssets } from '@urivf/tooling-contracts/app-assets';
+import { applyAppSupplyVersions } from '@urivf/tooling-contracts/supply-versions';
 import { defineConfig } from '@urivf/sdk/runtime/config';
 import { supplyRunner } from './supply-runner.mjs';
 import { createFromTemplate, isTemplateInput } from './template-inputs.mjs';
@@ -55,6 +56,7 @@ function populateApp(destination, name, designs, packages, { selected, staticWeb
           'assets',
           'src',
           'backend',
+          'test',
           'README.md',
           'README.ko.md',
           'tsconfig.json',
@@ -86,6 +88,7 @@ function populateApp(destination, name, designs, packages, { selected, staticWeb
   manifest.name = name.toLowerCase();
   const web = selected.includes('web');
   const native = selected.some((os) => os !== 'web');
+  applyAppSupplyVersions(manifest, native);
   if (noBackend) delete manifest.urivf.backend;
   manifest.urivf = defineConfig({
     ...manifest.urivf,

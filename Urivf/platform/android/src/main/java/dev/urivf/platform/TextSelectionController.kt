@@ -44,6 +44,8 @@ internal class TextSelectionController(
     private var magnifierOwner: String? = null
     private var classifierThread: ExecutorService? = null
 
+    fun hasMenu(): Boolean = toolbar?.mode != null
+
     fun attach(view: WebView) {
         close()
         webView = view

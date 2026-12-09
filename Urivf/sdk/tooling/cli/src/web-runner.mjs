@@ -32,7 +32,7 @@ import { isAppNavigation, mediaType } from '@urivf/vite/content';
 import { localFile } from '@urivf/tooling-contracts/node-files';
 import {
   ensureDirectory,
-  publishDirectory,
+  publishDirectoryWithRetry,
   removeDirectory,
   withPublicationLock,
 } from './publication.mjs';
@@ -181,7 +181,7 @@ export async function publishFrontend(
         inputs.primary
     )
       throw new Error('Vite input files or environment changed during the frontend build');
-    publishDirectory(stage, destination);
+    await publishDirectoryWithRetry(stage, destination, signal);
     const key = inputs?.key(dependencies);
     if (key) writeBuildState(stateFile, { key, dependencies, buildId: release.buildId });
     else if (fs.existsSync(stateFile)) fs.unlinkSync(stateFile);

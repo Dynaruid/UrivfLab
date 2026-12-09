@@ -6,6 +6,7 @@ import { t as readTar } from 'tar';
 import { capture } from './commands.mjs';
 import { archiveIntegrity, currentArchiveIntegrity, legacyPackName } from './supply-archives.mjs';
 import { backendCrates } from '@urivf/tooling-contracts/backend-supply';
+import { applyAppSupplyVersions } from '@urivf/tooling-contracts/supply-versions';
 import { defineConfig } from '@urivf/sdk/runtime/config';
 import { featureNames, foregroundName } from '@urivf/tooling-contracts/feature-packages';
 import { rustPackages, supplyRust } from './rust-supply.mjs';
@@ -200,12 +201,7 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
       removed.push(name);
     }
   }
-  manifest.dependencies = { ...manifest.dependencies, react: '19.2.0', 'react-dom': '19.2.0' };
-  manifest.devDependencies = { ...manifest.devDependencies, vite: '8.3.8' };
-  if (config.targets.native) {
-    manifest.dependencies['@tauri-apps/api'] = '2.12.5';
-    manifest.devDependencies['@tauri-apps/cli'] = '2.12.6';
-  }
+  applyAppSupplyVersions(manifest, Boolean(config.targets.native));
   let committed = false;
   let lockUpdated = false;
   let extracts = 0;
@@ -235,7 +231,12 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
         fs.renameSync(temporary, destination);
         replaced.set(destination, backup);
       }
-      const section = ['@urivf/cli', '@urivf/vite', '@urivf/tooling-contracts'].includes(name)
+      const section = [
+        '@urivf/cli',
+        '@urivf/vite',
+        '@urivf/tooling-contracts',
+        '@urivf/widget-test',
+      ].includes(name)
         ? 'devDependencies'
         : 'dependencies';
       manifest[section] ??= {};

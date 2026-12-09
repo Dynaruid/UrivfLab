@@ -2,7 +2,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { parse, stringify } from 'smol-toml';
 import {
   backendCrates,
@@ -25,7 +24,7 @@ import { withSdkLock } from './sdk-lock.mjs';
 import { workspacePackages } from './workspace-packages.mjs';
 import {
   ensureDirectory,
-  publishDirectory,
+  publishDirectoryWithRetry,
   removeDirectory,
   withSignals,
 } from '../sdk/tooling/cli/src/publication.mjs';
@@ -35,11 +34,46 @@ const manifest = path.join(root, 'Cargo.toml');
 const lock = path.join(root, 'Cargo.lock');
 const options = ['build', '--locked', '--release', '--lib', '--target', wasmTarget];
 const binding = ['--target', 'web', '--out-name', 'backend'];
+const expectedBindgen = 'wasm-bindgen ' + bindgenVersion;
 const wasmDeclaration = path.resolve(root, '../sdk/src/backends/generated/wasm/backend.d.ts');
 const license = path.resolve(root, '../sdk/LICENSE.md');
 
 function version(command) {
   return capture(command, ['--version'], { cwd: root }).trim();
+}
+
+async function wasmBindgenCommand(signal) {
+  function matches(command) {
+    try {
+      return version(command) === expectedBindgen;
+    } catch {
+      return false;
+    }
+  }
+  const directory = path.resolve(root, '../.cache/wasm-bindgen-cli');
+  const local = path.join(
+    directory,
+    'bin',
+    process.platform === 'win32' ? 'wasm-bindgen.exe' : 'wasm-bindgen',
+  );
+  if (matches(local)) return local;
+  if (matches('wasm-bindgen')) return 'wasm-bindgen';
+  await execute(
+    'cargo',
+    [
+      'install',
+      'wasm-bindgen-cli',
+      '--locked',
+      '--version',
+      bindgenVersion,
+      '--root',
+      ensureDirectory(directory),
+      '--force',
+    ],
+    { cwd: root, signal },
+  );
+  if (!matches(local)) throw Error('SDK tool cache does not contain ' + expectedBindgen);
+  return local;
 }
 
 function rustInputs(files) {
@@ -131,38 +165,7 @@ function checkDeclaration(directory, writeBindings) {
   fs.writeFileSync(wasmDeclaration, declaration);
 }
 
-async function publishSupply(stage, destination, signal) {
-  for (let attempt = 0; ; attempt++) {
-    signal.throwIfAborted();
-    try {
-      publishDirectory(stage, destination);
-      return;
-    } catch (error) {
-      const cause = error.cause;
-      // Retry only when moving the old dist failed and both directories are still in place.
-      if (
-        process.platform !== 'win32' ||
-        cause?.syscall !== 'rename' ||
-        cause.path !== destination ||
-        !['EACCES', 'EBUSY', 'EPERM'].includes(cause.code)
-      )
-        throw error;
-      if (attempt === 3)
-        throw new Error(
-          'Windows could not replace the generated Rust SDK directory ' +
-            destination +
-            '. Close the process using it, such as a VS Code Java or Gradle project importer, and retry.',
-          { cause },
-        );
-      await delay(250 * (attempt + 1), undefined, { signal });
-    }
-  }
-}
-
 export async function buildRustSupply(signal, writeBindings = false) {
-  const tool = version('wasm-bindgen');
-  if (tool !== 'wasm-bindgen ' + bindgenVersion)
-    throw new Error('build:sdk requires wasm-bindgen-cli ' + bindgenVersion + ', found ' + tool);
   const sourceId = backendHash(inputsForDefault());
   const target = ensureDirectory(path.join(root, '.cache/cargo'));
   const environment = {
@@ -182,13 +185,15 @@ export async function buildRustSupply(signal, writeBindings = false) {
   ]
     .filter((file) => fs.existsSync(file))
     .map((file) => [file, sha256(file)]);
+  // Published default Wasm records this exact generator. Probe it only when
+  // producing new bindings so a valid SDK also works on native build hosts.
   const defaultBuild = {
     inputs: sourceId,
     coreInputs: backendHash(rustInputs(crateFiles('platform-core'))),
     cargoLock: sha256(lock),
     cargo: version('cargo'),
     rustc: version('rustc'),
-    bindgen: tool,
+    bindgen: expectedBindgen,
     target: wasmTarget,
     options,
     rustFlags: cargoBuildEnvironment(),
@@ -271,6 +276,7 @@ export async function buildRustSupply(signal, writeBindings = false) {
               path.join(output, file),
             );
         } else {
+          const bindgen = await wasmBindgenCommand(signal);
           await runCargoBuild(
             [...options, '--package', 'urivf-platform-web-default', '--manifest-path', manifest],
             { cwd: root, env: environment, timeout: 1_200_000, signal },
@@ -278,7 +284,7 @@ export async function buildRustSupply(signal, writeBindings = false) {
           );
           const bindgenStart = performance.now();
           await execute(
-            'wasm-bindgen',
+            bindgen,
             [
               ...binding,
               '--out-dir',
@@ -311,7 +317,7 @@ export async function buildRustSupply(signal, writeBindings = false) {
           2,
         ) + '\n',
       );
-      await publishSupply(stage, path.join(directory, 'dist'), signal);
+      await publishDirectoryWithRetry(stage, path.join(directory, 'dist'), signal);
       buildStage('rust-supply', start, {
         package: name,
         published: 1,

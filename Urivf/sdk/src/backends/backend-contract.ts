@@ -52,6 +52,7 @@ export interface BackendConnection {
     | Promise<import('@urivf/core/hosting/taffy').TaffySession>;
   readonly host: FrontendHost;
   invoke(command: string, input?: unknown): Promise<unknown>;
+  invokeNative?(owner: Window, command: string, input: Record<string, unknown>): Promise<unknown>;
   clipboard(view: Window): ClipboardBinding;
   haptics?(view: Window): ((request: HapticRequest) => Promise<void> | void) | undefined;
   textSelectionUi?(
@@ -92,8 +93,24 @@ export interface WindowAcrylic {
   setEnabled(enabled: boolean): Promise<void>;
 }
 
+export type AndroidBackMotion = Readonly<{
+  progress: number;
+  swipeEdge: 0 | 1;
+  touchOffset: readonly [number, number];
+}>;
+export interface AndroidBackHandler {
+  pop(): Promise<boolean>;
+  gesture(
+    method:
+      | 'startBackGesture'
+      | 'updateBackGestureProgress'
+      | 'cancelBackGesture'
+      | 'commitBackGesture',
+    motion?: AndroidBackMotion,
+  ): Promise<boolean>;
+}
 export interface AndroidBackSource {
-  setHandler(handler: () => Promise<boolean>, enabled: boolean): Promise<void>;
+  setHandler(handler: AndroidBackHandler, enabled: boolean): Promise<void>;
 }
 
 export function validateBackend(expected: BackendIdentity, actual: BackendDescription): void {

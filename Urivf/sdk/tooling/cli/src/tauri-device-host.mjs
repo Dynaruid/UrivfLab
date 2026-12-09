@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { localFile } from '@urivf/tooling-contracts/node-files';
+import { supplyVersions } from '@urivf/tooling-contracts/supply-versions';
 import { sourceFile } from './backend-project.mjs';
 
 const mobile = ['android', 'iOS'];
@@ -14,8 +15,10 @@ const osNames = {
   windows: 'windows',
   linux: 'linux',
 };
-const selectPlatform = (platforms) =>
-  'any(' + platforms.map((name) => 'target_os = "' + osNames[name] + '"').join(', ') + ')';
+export const selectPlatform = (platforms) =>
+  'any(' +
+  platforms.map((name) => 'target_os = "' + (osNames[name] ?? name) + '"').join(', ') +
+  ')';
 
 export const devicePlugins = [
   {
@@ -29,8 +32,8 @@ export const devicePlugins = [
   },
   { name: 'geolocation', version: '2.5.0', for: ['location'], platforms: mobile },
   { name: 'notification', version: '2.8.1', for: ['notifications'] },
-  { name: 'fs', version: '2.7.1', for: ['files'] },
-  { name: 'dialog', version: '2.8.4', for: ['files'] },
+  { name: 'fs', version: supplyVersions.tauri.fs, for: ['files'] },
+  { name: 'dialog', version: supplyVersions.tauri.dialog, for: ['files'] },
   { name: 'opener', version: '2.7.3', for: ['openUrl'] },
   { name: 'deep-link', version: '2.6.3', for: ['deepLinks'] },
   { name: 'store', version: '2.5.1', for: ['store'], init: 'Builder::default().build()' },
@@ -120,15 +123,25 @@ export const deviceCapabilities = {
   ],
 };
 
-export function configuredDevicePlugins(features, hapticsVersion) {
+export function configuredDevicePlugins(features, hapticsVersion, external = []) {
   const enabled = new Set(features.flatMap((window) => window.deviceServices ?? []));
   const plugins = devicePlugins.filter((plugin) => plugin.for.some((name) => enabled.has(name)));
   if (features.some((window) => window.haptics))
     plugins.push({ name: 'haptics', version: hapticsVersion, platforms: mobile });
+  const dialogPlatforms = [
+    ...new Set(
+      external.flatMap(({ plugin }) => (plugin.uses?.includes('dialog') ? plugin.platforms : [])),
+    ),
+  ];
+  if (dialogPlatforms.length && !plugins.some(({ name }) => name === 'dialog'))
+    plugins.push({
+      ...devicePlugins.find(({ name }) => name === 'dialog'),
+      platforms: dialogPlatforms,
+    });
   return plugins;
 }
 
-export function cargoPlugins(plugins) {
+export function cargoPlugins(plugins, external = []) {
   const sections = new Map([['', []]]);
   for (const { name, version, features, platforms } of plugins) {
     const rustTarget = platforms ? selectPlatform(platforms) : '';
@@ -138,6 +151,12 @@ export function cargoPlugins(plugins) {
       : '"=' + version + '"';
     dependencies.push('tauri-plugin-' + name + ' = ' + value);
     sections.set(rustTarget, dependencies);
+  }
+  for (const { platforms, entry } of external) {
+    const target = selectPlatform(platforms);
+    const dependencies = sections.get(target) ?? [];
+    dependencies.push(entry);
+    sections.set(target, dependencies);
   }
   return [...sections]
     .map(

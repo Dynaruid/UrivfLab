@@ -1,0 +1,25 @@
+{
+  "name": "@urivf/file-export",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "BSD-3-Clause",
+  "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
+  "files": ["index.js", "index.d.ts", "adapter.js", "urivf/Cargo.toml", "urivf/build.rs", "urivf/src", "README.md", "LICENSE.md"],
+  "peerDependencies": { "@urivf/sdk": "0.21.0", "@urivf/core": "0.17.0" },
+  "urivf": {
+    "schema": "urivf.package/v1",
+    "shared": { "adapter": "./adapter.js" },
+    "targets": {
+      "native": {
+        "crate": { "manifest": "./urivf/Cargo.toml", "kind": "library" },
+        "plugin": {
+          "name": "urivf-file-export",
+          "platforms": ["windows", "macos", "linux"],
+          "permissions": ["urivf-file-export:allow-save-file"],
+          "uses": ["dialog"]
+        }
+      }
+    }
+  }
+}

@@ -13,9 +13,141 @@ import { createApp } from '../src/create-app.mjs';
 import { changePlatforms } from '../src/platform-changes.mjs';
 import { platformFiles, selectPlatforms } from '../src/platform-projects.mjs';
 import { androidManifest, writeDeviceAndroidLinks } from '../src/tauri-device-host.mjs';
-import { removeDirectory } from '../src/publication.mjs';
+import { publishDirectoryWithRetry, removeDirectory } from '../src/publication.mjs';
+import { supplyVersions } from '@urivf/tooling-contracts/supply-versions';
+import { parse as toml } from 'smol-toml';
 
 const timeout = 1_200_000;
+test(
+  'Windows retries publishing a temporarily locked frontend staging directory',
+  { timeout, skip: process.platform !== 'win32' },
+  async (t) => {
+    const { app, get, put } = fixture(t);
+    const stage = path.join(app, '.frontend-stage');
+    const destination = path.join(app, 'frontend');
+    const rename = fs.renameSync;
+    let blocked = 0;
+    let restored = 0;
+    t.mock.method(fs, 'renameSync', (source, target) => {
+      if (source === stage && target === destination && blocked < 2) {
+        blocked++;
+        throw Object.assign(new Error('temporarily locked'), {
+          code: 'EPERM',
+          syscall: 'rename',
+          path: source,
+        });
+      }
+      if (target === destination && path.basename(source).startsWith('.previous-')) restored++;
+      rename(source, target);
+    });
+    put('frontend/build.json', 'old');
+    put('.frontend-stage/build.json', 'new');
+    await publishDirectoryWithRetry(stage, destination);
+    assert.equal(blocked, 2);
+    assert.equal(restored, 2);
+    assert.equal(get('frontend/build.json'), 'new');
+    assert.equal(fs.existsSync(stage), false);
+    assert.ok(!fs.readdirSync(app).some((name) => name.startsWith('.previous-')));
+  },
+);
+
+test('checked-in release declarations and locks match the SDK supply', { timeout }, () => {
+  const root = path.resolve(import.meta.dirname, '../../../../..');
+  const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+  const json = (file) => JSON.parse(read(file));
+  for (const directory of ['', 'Urivf/sdk/tooling/cli/', 'Urivf/sdk/tooling/vite/'])
+    assert.equal(json(directory + 'package.json').engines.node, supplyVersions.node);
+  const sdk = json('Urivf/sdk/package.json').peerDependencies;
+  assert.equal(sdk.react, supplyVersions.react);
+  assert.equal(sdk['react-dom'], supplyVersions.react);
+  assert.equal(sdk['@tauri-apps/api'], supplyVersions.tauri.api);
+  assert.equal(json('Urivf/sdk/tooling/vite/package.json').dependencies.vite, supplyVersions.vite);
+  const samples = [
+    'sample/urivf-cupertino-app-2/',
+    'sample/urivf-shallow-water-app/',
+    'sample/urivf-testbed-app-3/',
+  ];
+  const npmVersions = {
+    react: supplyVersions.react,
+    'react-dom': supplyVersions.react,
+    vite: supplyVersions.vite,
+    '@tauri-apps/api': supplyVersions.tauri.api,
+    '@tauri-apps/cli': supplyVersions.tauri.cli,
+  };
+  for (const directory of samples) {
+    const app = json(directory + 'package.json');
+    const lock = json(directory + 'package-lock.json').packages;
+    for (const [name, expected] of Object.entries(npmVersions)) {
+      assert.equal(
+        app.dependencies?.[name] ?? app.devDependencies?.[name],
+        expected,
+        directory + name,
+      );
+      assert.equal(lock['node_modules/' + name].version, expected, directory + name);
+    }
+  }
+  for (const directory of ['', ...samples]) {
+    const lock = json(directory + 'package-lock.json').packages;
+    for (const name of ['react', 'react-dom', 'vite'])
+      assert.equal(lock['node_modules/' + name].version, npmVersions[name], directory + name);
+  }
+
+  const tauri = supplyVersions.tauri;
+  const wasm = supplyVersions.wasm;
+  const rustVersions = {
+    tauri: tauri.runtime,
+    'tauri-build': tauri.build,
+    'tauri-plugin': tauri.plugin,
+    'tauri-plugin-fs': tauri.fs,
+    'tauri-plugin-dialog': tauri.dialog,
+    'wasm-bindgen': wasm.bindgen,
+    'js-sys': wasm.sys,
+    'web-sys': wasm.sys,
+    specta: supplyVersions.specta.core,
+    'tauri-specta': supplyVersions.specta.tauri,
+    'specta-typescript': supplyVersions.specta.typescript,
+  };
+  for (const file of [
+    'Urivf/platform/Cargo.lock',
+    'Urivf/sdk/bindings/Cargo.lock',
+    ...samples.map((sample) => sample + 'backend/locks/native/Cargo.lock'),
+  ]) {
+    const lock = toml(read(file)).package;
+    const required = file.includes('bindings/')
+      ? ['wasm-bindgen', 'js-sys']
+      : file.startsWith('sample/')
+        ? ['tauri', 'tauri-build', 'tauri-plugin']
+        : ['tauri', 'tauri-plugin', 'tauri-specta', 'specta', 'specta-typescript'];
+    for (const name of required)
+      assert.ok(
+        lock.some((row) => row.name === name),
+        file + ' ' + name,
+      );
+    for (const { name, version } of lock)
+      if (Object.hasOwn(rustVersions, name))
+        assert.equal(version, rustVersions[name], file + ' ' + name);
+  }
+  const manifests = [
+    'Urivf/platform/Cargo.toml',
+    'Urivf/platform/core/Cargo.toml',
+    'Urivf/platform/views/Cargo.toml',
+    'Urivf/platform/web/Cargo.toml',
+    'Urivf/platform/web/default/Cargo.toml',
+    'Urivf/sdk/bindings/Cargo.toml',
+    'packages/file-export/urivf/Cargo.toml',
+  ];
+  for (const file of manifests) {
+    const spec = toml(read(file));
+    for (const section of [spec, ...Object.values(spec.target ?? {})]) {
+      for (const group of ['dependencies', 'build-dependencies']) {
+        for (const [name, entry] of Object.entries(section[group] ?? {})) {
+          if (Object.hasOwn(rustVersions, name))
+            assert.equal(entry.version ?? entry, '=' + rustVersions[name], file + ' ' + name);
+        }
+      }
+    }
+  }
+});
 test(
   'the iOS wired relay forwards a stream and closes active clients on shutdown',
   { timeout, skip: process.platform !== 'darwin' },

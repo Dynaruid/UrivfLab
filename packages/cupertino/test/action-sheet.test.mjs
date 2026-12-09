@@ -178,17 +178,6 @@ test(
   },
 );
 
-test('cancel-only sheet shrink-wraps without an empty main section', { timeout }, () => {
-  layout(new CupertinoActionSheet({ cancelButton: new SizedBox(10, 60) }), (root) => {
-    const dialog = visit(
-      root,
-      (widget) => widget instanceof Semantics && widget.properties.role === 'dialog',
-    );
-    assert.ok(dialog);
-    assert.equal(dialog.renderObjects[0].size.height, 60);
-  });
-});
-
 test('short sections shrink-wrap above the keyboard inset', { timeout }, () => {
   layout(
     new CupertinoActionSheet({

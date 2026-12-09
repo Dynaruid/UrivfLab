@@ -6,6 +6,11 @@ export type FrameDiagnosticStage =
   | 'animation'
   | 'build'
   | 'layout'
+  | 'layout-wait'
+  | 'layout-publish'
+  | 'taffy-result-apply'
+  | 'taffy-request'
+  | 'taffy-response'
   | SectionDiagnosticStage
   | 'section-scroll-offset'
   | 'input-decoration-size'
@@ -104,6 +109,7 @@ export interface FrameDiagnosticSample {
   readonly view: string;
   readonly owner: number;
   readonly viewport: number;
+  readonly logicalWidth: number;
   readonly renderer: number;
   readonly context: number | null;
   readonly surface: number | null;
@@ -211,6 +217,7 @@ export class FrameDiagnostics {
       view: token.owner.id,
       owner: token.owner.generation,
       viewport: metrics.viewportGeneration,
+      logicalWidth: metrics.logicalWidth,
       renderer: metrics.rendererGeneration,
       context: metrics.nativeContextGeneration,
       surface: metrics.nativeSurfaceGeneration,

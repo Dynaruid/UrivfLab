@@ -1548,6 +1548,7 @@ export interface ScrollFrameResult {
 export interface ScrollFrameResume {
   "handle": number;
   "measured": SliverShape | null;
+  "box_extent": number | null;
   "prepared": Array<PreparedBoxTree>;
 }
 
@@ -2418,7 +2419,7 @@ export interface WrapResult {
   "offsets": Array<Offset>;
 }
 
-export const taffyVersion = 2521921086;
+export const taffyVersion = 2082263000;
 
 function readAbsorbedSpace(r: PacketReader): AbsorbedSpace {
   return {
@@ -4246,6 +4247,7 @@ function readScrollFrameResult(r: PacketReader): ScrollFrameResult {
 function writeScrollFrameResume(w: PacketWriter, value: ScrollFrameResume): void {
   w.u32(value["handle"]);
   w.optional(value["measured"], (w, item) => writeSliverShape(w, item));
+  w.optional(value["box_extent"], (w, item) => w.f64(item));
   w.list(value["prepared"], (w, item) => writePreparedBoxTree(w, item));
 }
 

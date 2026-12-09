@@ -483,16 +483,11 @@ export abstract class RenderSliver extends RenderObject {
       const spans = this.listPaintSpans(c);
       const context = frameChildren.get(c);
       const frame = context?.item;
-      if (
-        frame &&
-        policy === 'BoxAdapter' &&
-        !clipped &&
-        !spans &&
-        start === 0 &&
-        extent === to &&
-        extent === frame.shape.scroll
-      )
-        return sliverGeometry(frame.shape);
+      if (policy === 'BoxAdapter' && !clipped && !spans && start === 0 && extent === to) {
+        if (extent === frame?.shape.scroll) return sliverGeometry(frame.shape);
+        if (!getPaintLast && context?.resolveBoxExtent)
+          return sliverGeometry(yield* readLayout(context.resolveBoxExtent(extent)));
+      }
       const prepared = scrollPlanConstraints.get(c);
       if (
         prepared?.result.placement &&
@@ -746,24 +741,31 @@ export abstract class RenderSliverSingleBoxAdapter extends RenderSliver {
 }
 export class RenderSliverToBoxAdapter extends RenderSliverSingleBoxAdapter {
   private readonly measured = new PublishedLayoutValue<
-    { child: RenderBox; cross: number; horizontal: boolean; extent: number } | undefined
-  >(undefined);
+    readonly {
+      child: RenderBox;
+      revision: number;
+      cross: number;
+      horizontal: boolean;
+      extent: number;
+    }[]
+  >([]);
   override _scrollFrameSource(view: FrameViewport): FrameSource | undefined {
     const child = this.child;
     if (this.constructor !== RenderSliverToBoxAdapter || !child) return;
-    const old = this.measured.value;
+    const old = !child.debugNeedsLayout
+      ? this.measured.value.find(
+          (entry) =>
+            entry.child === child &&
+            entry.revision === child._taffyRevision &&
+            entry.cross === view.cross &&
+            entry.horizontal === view.axis.horizontal,
+        )
+      : undefined;
     return {
       content: child,
       spec: {
         grid: null,
-        extent:
-          old?.child === child &&
-          old.cross === view.cross &&
-          old.horizontal === view.axis.horizontal &&
-          !child.debugNeedsLayout &&
-          !this.debugNeedsLayout
-            ? old.extent
-            : null,
+        extent: old?.extent ?? null,
       },
     };
   }
@@ -778,20 +780,32 @@ export class RenderSliverToBoxAdapter extends RenderSliverSingleBoxAdapter {
       yield* readLayout(child.layout(constraints.asBoxConstraints(), { parentUsesSize: true }));
       const childExtent =
         constraints.axis === Axis.horizontal ? child.size.width : child.size.height;
-      const old = this.measured.value;
       const horizontal = constraints.axis === Axis.horizontal;
-      if (
-        old?.child !== child ||
-        old.cross !== constraints.crossAxisExtent ||
-        old.horizontal !== horizontal ||
-        old.extent !== childExtent
-      )
-        this.measured.value = {
-          child,
-          cross: constraints.crossAxisExtent,
-          horizontal,
-          extent: childExtent,
-        };
+      const [old, previous] = this.measured.value;
+      const sameSlot = (entry: typeof old) =>
+        entry?.child === child &&
+        entry.revision === child._taffyRevision &&
+        entry.cross === constraints.crossAxisExtent &&
+        entry.horizontal === horizontal;
+      if (!old || !sameSlot(old) || old.extent !== childExtent)
+        this.measured.value = [
+          {
+            child,
+            revision: child._taffyRevision,
+            cross: constraints.crossAxisExtent,
+            horizontal,
+            extent: childExtent,
+          },
+          ...[old, previous]
+            .filter((entry): entry is NonNullable<typeof old> =>
+              Boolean(
+                entry?.child === child &&
+                entry.revision === child._taffyRevision &&
+                !sameSlot(entry),
+              ),
+            )
+            .slice(0, 1),
+        ];
       const geometry = yield* readLayout(
         this.listGeometry(constraints, () => 0, childExtent, childExtent, 'BoxAdapter'),
       );

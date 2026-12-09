@@ -114,7 +114,9 @@ export function webDialogWindows(
         const application = await openApplication(
           {
             ...applicationDefinition,
-            assets: applicationDefinition.assets ?? definition.assets ?? [],
+            ...(applicationDefinition.assets === undefined && definition.assets !== undefined
+              ? { assets: definition.assets }
+              : {}),
             ...(definition.accessibilityEnabled === false ? { accessibilityEnabled: false } : {}),
           },
           {

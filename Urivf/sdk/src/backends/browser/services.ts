@@ -13,6 +13,8 @@ import type { BackendConnection } from '../backend-contract.ts';
 import type { NativePlatformViewType, WindowsPlatformViewType } from './native-platform-views.ts';
 import { ManifestAssetService, selectManifestAssets } from '../../runtime/assets.ts';
 import type { ResolvedAppAsset as AppAsset } from '../../runtime/config.ts';
+import { abortWhenAny } from '../../runtime/abort.ts';
+import { appAssetCountLimit } from '../../runtime/config.ts';
 import { createDomInteraction } from './interaction.ts';
 import { BrowserFrameClock } from './frame-clock.ts';
 import { BrowserMouseCursor } from './mouse-cursor.ts';
@@ -28,8 +30,12 @@ import {
 } from './environment.ts';
 import type { WebSafeAreaSource } from './environment.ts';
 import { getBrowserPlatformEnvironment, getFrontendHost } from './platform.ts';
-import { ImageService } from '@urivf/core/hosting/images';
-import { readImageUrl, encodeImageAssetManifest } from '../../runtime/image-loading.ts';
+import { imageLimits, ImageService } from '@urivf/core/hosting/images';
+import {
+  readBoundedAssetResponse,
+  readImageUrl,
+  encodeImageAssetManifest,
+} from '../../runtime/image-loading.ts';
 import { bindViewLocale } from './view-locale.ts';
 import { loadStylesheetFonts } from './stylesheet-fonts.ts';
 type ResolvedWebDefinition = {
@@ -42,22 +48,41 @@ export async function readBrowserAssets(
   declarations: readonly AssetRef[],
   signal: AbortSignal,
 ): Promise<Map<string, Uint8Array<ArrayBuffer>>> {
-  if (manifest.length > 64 || !isAppUrl(root, root)) throw new Error('Web asset root/count');
+  if (manifest.length > appAssetCountLimit || !isAppUrl(root, root))
+    throw new Error('Web asset root/count');
+  const pending = selectManifestAssets(manifest, declarations).values();
   let total = 0;
   const files = new Map<string, Uint8Array<ArrayBuffer>>();
-  await Promise.all(
-    selectManifestAssets(manifest, declarations).map(async (asset) => {
+  const local = new AbortController();
+  const active = abortWhenAny(signal, local.signal);
+  async function read(): Promise<void> {
+    for (const asset of pending) {
+      active.throwIfAborted();
       const url = new URL(asset.path, root);
       if (!isAppUrl(url, root)) throw new Error('Web asset escaped app root');
-      const response = await fetch(url, { redirect: 'error', signal });
+      const response = await fetch(url, { redirect: 'error', signal: active });
       if (!response.ok) throw new Error('Web asset HTTP ' + response.status);
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      const bytes = await readBoundedAssetResponse(
+        response,
+        imageLimits.encodedBytes,
+        'Web asset byte budget',
+        active,
+      );
       total += bytes.byteLength;
-      if (bytes.byteLength > 16 * 1024 * 1024 || total > 64 * 1024 * 1024)
-        throw new Error('Web asset byte budget');
+      if (total > 64 * 1024 * 1024) throw new Error('Web asset byte budget');
       files.set(asset.id, bytes);
-    }),
-  );
+    }
+  }
+  const readers = Array.from({ length: Math.min(4, declarations.length) }, () => read());
+  try {
+    await Promise.all(readers);
+  } catch (error) {
+    local.abort(error);
+    await Promise.allSettled(readers);
+    throw error;
+  } finally {
+    local.abort();
+  }
   return files;
 }
 export function createWebServices(
@@ -70,7 +95,7 @@ export function createWebServices(
   owner: ViewOwner,
   manifest: readonly AppAsset[],
   root: URL,
-  definition: ApplicationDefinition,
+  definition: ResolvedWebDefinition,
   files: Map<string, Uint8Array<ArrayBuffer>>,
   safeArea?: WebSafeAreaSource,
   options?: {
@@ -96,7 +121,12 @@ export function createWebServices(
   selectionContextMenu: BrowserSelectionContextMenu;
   definition: ResolvedWebDefinition;
 } {
-  if (manifest.length > 64 || !isAppUrl(root, root)) throw new Error('Web asset root/count');
+  const imageAssets = new Map<string, AppAsset>();
+  for (const asset of manifest) {
+    if (asset.kind !== 'image') continue;
+    if (!imageAssets.has(asset.id)) imageAssets.set(asset.id, asset);
+    if (!imageAssets.has(asset.path)) imageAssets.set(asset.path, asset);
+  }
   const document = canvas.ownerDocument,
     window = document.defaultView!,
     frameTimeOffset = window.performance.timeOrigin - performance.timeOrigin;
@@ -577,9 +607,8 @@ export function createWebServices(
               instantiateCodec: (bytes, options) =>
                 library.instantiateBrowserImageCodec(bytes, options),
               async loadAsset(key, signal, progress) {
-                const asset = manifest.find((x) => x.id === key || x.path === key);
-                if (!asset || asset.kind !== 'image')
-                  throw new Error('Unknown image asset: ' + key);
+                const asset = imageAssets.get(key);
+                if (!asset) throw new Error('Unknown image asset: ' + key);
                 const url = new URL(asset.path, root);
                 if (!isAppUrl(url, root)) throw new Error('Image asset escaped app root');
                 const bytes = await readImageUrl(url.href, {}, signal, progress, 'error');
@@ -691,10 +720,7 @@ export function createWebServices(
       registerFallbackFont,
       cursor,
       selectionContextMenu,
-      definition: {
-        ...definition,
-        assets: definition.assets ?? manifest.map(({ id, kind, sha256 }) => ({ id, kind, sha256 })),
-      },
+      definition,
     };
   } catch (error) {
     const errors = [error];

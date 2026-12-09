@@ -12,10 +12,10 @@
   "defaultProfile": "ganesh-webgl2",
   "cohorts": [
     {
-      "id": "web-react-dom-19.2.0",
-      "react": "19.2.0",
+      "id": "web-react-dom-19.3.1",
+      "react": "19.3.1",
       "framework": "react-dom",
-      "frameworkVersion": "19.2.0",
+      "frameworkVersion": "19.3.1",
       "engine": "browser",
       "reactNative": null,
       "nativeReactNative": null,
@@ -25,7 +25,7 @@
       "bytecodeVersion": null
     }
   ],
-  "defaultCohort": "web-react-dom-19.2.0",
+  "defaultCohort": "web-react-dom-19.3.1",
   "hostOperatingSystems": {
     "doctor": [
       "windows",
@@ -141,7 +141,7 @@
     {
       "id": "ganesh-webgl2",
       "cohorts": [
-        "web-react-dom-19.2.0"
+        "web-react-dom-19.3.1"
       ],
       "identity": {
         "target": "web",

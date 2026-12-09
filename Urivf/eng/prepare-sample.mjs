@@ -35,6 +35,7 @@ const supply = [
   'core',
   'sdk',
   'skia-web',
+  'widget-test',
   ...featureWorkspaces,
   'vite',
   'cli',

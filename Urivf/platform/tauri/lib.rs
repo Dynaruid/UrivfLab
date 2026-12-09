@@ -150,7 +150,6 @@ pub fn verify_app_webview<R: Runtime>(webview: &Webview<R>) -> Result<(), Backen
 }
 
 #[tauri::command]
-#[cfg_attr(feature = "generate-bindings", specta::specta)]
 async fn describe<R: Runtime>(
     webview: Webview<R>,
     backend: State<'_, Backend>,
@@ -246,7 +245,6 @@ async fn scroll_edge_effects<R: Runtime>(
 }
 
 #[tauri::command]
-#[cfg_attr(feature = "generate-bindings", specta::specta)]
 async fn set_window_acrylic<R: Runtime>(
     webview: Webview<R>,
     backend: State<'_, Backend>,
@@ -384,6 +382,7 @@ pub fn init<R: Runtime>(
             android::watch_safe_area,
             android::unwatch_safe_area,
             android::dispatch_default_back,
+            android::set_android_back_handler,
             system_chrome::system_chrome,
             scroll_edge_effects,
             set_window_acrylic,

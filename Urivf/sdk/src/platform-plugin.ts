@@ -15,6 +15,7 @@ import type { PluginPlatformMessagePort } from './runtime/plugin-port.ts';
 type Target = 'web' | 'native';
 export interface PluginEnvironment {
   readonly target: Target;
+  readonly document?: Document;
   invokeBackend(command: string, input: unknown): Promise<unknown>;
   invokeNative(command: string, input: unknown): Promise<unknown>;
 }
