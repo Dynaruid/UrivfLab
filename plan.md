@@ -15,6 +15,8 @@
 | P1 | 5. 외부 플러그인 등록과 파일 내보내기 | 앱이 SDK 생성기를 수정하지 않고 호스트 기능을 추가한다. | 3의 Tauri 조합에서 데스크톱 기능 하나를 끝까지 연결한다. |
 | P1 | 6. 플랫폼 뷰 정렬과 접근성 인수 | 네이티브 편집기가 스크롤을 따라가며 IME·화면 읽기 포커스가 올바른 요소에 남는다. | Android와 Apple의 미확인 조건을 나누어 인수한다. |
 
+**Android 에뮬레이터는 이미 만들어 둔 Pixel 5 AVD를 사용한다.** 검증용 에뮬레이터를 새로 생성하지 않고, 아래 모든 Android 측정·인수를 이 기기에서 실행한다. 기록에는 에뮬레이터 시리얼과 API 레벨을 함께 남긴다.
+
 **이미 갖춘 기능도 우선순위에 반영했다.** Flutter 3.50 변경 내역의 스크롤 물리 갱신은 Urivf에도 `ScrollPhysics.shouldUpdate`와 `Scrollable` 호출부가 있고, 소프트 하이픈은 문단 조판부터 CanvasKit 재생까지 연결돼 있다. 초기 이식 도구는 동결되어 있으므로 후속 차이는 해당 제품 모듈에서 대조한다. Tauri 쪽도 다중 창과 창별 권한은 Testbed 3이 이미 사용한다. 2.13에서 추가된 WebView별 저장소 프로필은 계정별 쿠키·저장소 분리가 필요한 앱이 생길 때 노출할 후보다. [스크롤 물리](Urivf/src/framework/widgets/scroll-physics.ts) · [Scrollable 적용](Urivf/src/framework/widgets/scrollable.ts) · [문단 조판](Urivf/engine/skia-web/src/library.ts) · [변환 도구의 현재 역할](tools/Urivf.FrameworkToTypeScript/README.md) · [Testbed 3 창 설정](sample/urivf-testbed-app-3/package.json) · [Tauri 2.13 변경 내역](https://v2.tauri.app/release/tauri/v2.13.0/)
 
 ## 1. 레이아웃 성능과 프레임 진단
