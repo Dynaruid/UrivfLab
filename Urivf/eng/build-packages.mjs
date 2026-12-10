@@ -2,12 +2,13 @@ import ts from 'typescript';
 import fs from 'node:fs';
 import path from 'node:path';
 import { shaderAssetImports } from './shader-assets.mjs';
-import { stageWebTaffy, taffyBuildInputs } from './build-taffy.mjs';
+import { buildWebTaffy, taffyBuildInputs, taffyOutput } from './build-taffy.mjs';
 import { buildBindingParser, sdkBindings } from './build-bindings.mjs';
 import { buildModeReads } from './build-mode-reads.mjs';
 import { runTypeScriptCompiler } from '../sdk/tooling/contracts/src/typescript-compiler.cjs';
 import {
   buildStage,
+  fingerprint,
   hashTree,
   readBuildState,
   writeBuildState,
@@ -26,21 +27,20 @@ export function buildPackage(name, signal) {
   const output = path.join(sdk, 'dist'),
     state = path.join(cache, 'typescript-build.json');
   const inputs = () =>
-    packageBuildInputs(
-      root,
-      sdk,
-      [
-        path.join(import.meta.dirname, 'build-taffy.mjs'),
-        import.meta.filename,
-        path.join(import.meta.dirname, 'package-build-inputs.mjs'),
-        path.join(import.meta.dirname, 'public-entries.mjs'),
-        path.join(import.meta.dirname, 'shader-assets.mjs'),
-        path.join(import.meta.dirname, 'build-mode-reads.mjs'),
-        path.join(root, 'Urivf/sdk/tooling/contracts/src/typescript-compiler.cjs'),
-      ],
-      workspace.manifest.name === '@urivf/core' ? taffyBuildInputs() : [],
-    );
+    packageBuildInputs(root, sdk, [
+      import.meta.filename,
+      path.join(import.meta.dirname, 'package-build-inputs.mjs'),
+      path.join(import.meta.dirname, 'public-entries.mjs'),
+      path.join(import.meta.dirname, 'shader-assets.mjs'),
+      path.join(import.meta.dirname, 'build-mode-reads.mjs'),
+      path.join(root, 'Urivf/sdk/tooling/contracts/src/typescript-compiler.cjs'),
+    ]);
+  // The engine has its own key. A Rust-only change replaces the module in dist
+  // and leaves the emitted TypeScript alone.
+  const engineInputs = () =>
+    workspace.manifest.name === '@urivf/core' ? fingerprint(taffyBuildInputs()) : undefined;
   const project = inputs();
+  const engine = engineInputs();
   const previous = readBuildState(state);
   let reason = previous ? 'TypeScript build inputs changed' : 'no previous TypeScript output';
   if (previous?.key === project.key) {
@@ -55,6 +55,18 @@ export function buildPackage(name, signal) {
         emits: 0,
         reason: 'verified dist reused',
       });
+      if (previous.engine !== engine) {
+        const engineStart = performance.now();
+        signal?.throwIfAborted();
+        const built = buildWebTaffy();
+        if (engine !== engineInputs())
+          throw Error('Taffy inputs changed while building @urivf/' + name);
+        // An interrupted copy leaves dist different from the recorded output,
+        // so the next build emits the package again.
+        fs.copyFileSync(built, path.join(output, taffyOutput));
+        writeBuildState(state, { key: project.key, engine, output: hashTree(output) });
+        buildStage('taffy-wasm', engineStart, { package: name, reason: 'engine inputs changed' });
+      }
       return;
     }
     reason = 'dist files missing or changed';
@@ -167,8 +179,9 @@ export function buildPackage(name, signal) {
     return (node) => ts.visitNode(node, visit);
   }
   function compile(config, options) {
-    // Native TS 7 admits the actual project before the compatibility API performs
-    // the existing shader/declaration AST transforms and emit.
+    // Native TS 7 is the type check. The compatibility API then performs the
+    // shader/declaration AST transforms and emit with noCheck, so it resolves only
+    // the types that declarations need.
     const nativeConfig = path.join(staged, 'native-check.json');
     try {
       fs.writeFileSync(
@@ -191,6 +204,7 @@ export function buildPackage(name, signal) {
     const program = ts.createProgram(fileNames, {
       ...compiler,
       ...options,
+      noCheck: true,
       noEmitOnError: true,
       inlineSources: true,
     });
@@ -229,7 +243,7 @@ export function buildPackage(name, signal) {
 
   try {
     compile('tsconfig.build.json', { outDir: staged });
-    if (workspace.manifest.name === '@urivf/core') stageWebTaffy(staged);
+    if (engine) fs.copyFileSync(buildWebTaffy(), path.join(staged, taffyOutput));
     finalizeOutput(staged);
     verifyPublicOutput(project.publicExports, staged);
     // Restore source-map paths after the generated tree moves from staging to dist.
@@ -252,6 +266,8 @@ export function buildPackage(name, signal) {
     visit(staged);
     if (project.key !== inputs().key)
       throw Error('TypeScript inputs changed while building @urivf/' + name);
+    if (engine !== engineInputs())
+      throw Error('Taffy inputs changed while building @urivf/' + name);
     const inventory = hashTree(staged);
     signal?.throwIfAborted();
     insideSdk(backup);
@@ -305,8 +321,8 @@ export function buildPackage(name, signal) {
         throw error;
       }
     }
-    writeBuildState(state, { key: project.key, output: inventory });
-    buildStage('typescript', start, { package: name, checks: 2, emits: 1, reason });
+    writeBuildState(state, { key: project.key, engine, output: inventory });
+    buildStage('typescript', start, { package: name, checks: 1, emits: 1, reason });
   } finally {
     for (const temporary of [staged, backup])
       try {

@@ -25,6 +25,7 @@
     "build:sdk": "node Urivf/eng/build-sdk.mjs",
     "generate:backend-bindings": "npm run build --workspace @urivf/tooling-contracts && node Urivf/eng/build-bindings.mjs && node Urivf/eng/specta-bindings.mjs --write && node Urivf/eng/build-supply.mjs --write-wasm-bindings",
     "check:backend-bindings": "node Urivf/eng/build-bindings.mjs --check && node Urivf/eng/specta-bindings.mjs",
+    "test:taffy": "cargo test --locked --manifest-path Urivf/engine/taffy/Cargo.toml && cargo check --locked --lib --target wasm32-unknown-unknown --manifest-path Urivf/engine/taffy/Cargo.toml",
     "build": "node Urivf/eng/build-sample.mjs",
     "deploy": "node helpers/deploy-helper/deploy.mjs",
     "prepare:sample": "node Urivf/eng/prepare-sample.mjs",
