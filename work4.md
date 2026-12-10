@@ -317,3 +317,50 @@ Android x64 APK 24,614,871 → 24,606,375 B. 에뮬레이터 Elevation(5회, 3�
 
 - 타일 좌표·시맨틱은 다섯 번 모두 4단계 빌드와 같고 텍스트 모델 불일치는 0건이다.
 - 프로파일용으로 `taffy-windows-resize.mjs`에 `--profile <file.cpuprofile>`을 남겼다(1ms 표본. 더 촘촘하면 응답이 연결 한도를 넘는다).
+
+### 6단계. 문서와 마무리
+
+- 엔진 README의 Taffy 절과 SDK README의 레이아웃 세션 절에서 호스트 엔진, `layoutEngine`, `urivf` 프로토콜, IPC 폴백 설명을 지웠다. 이제 "모든 타깃이 `runtime/taffy.wasm`을 브라우저나 WebView에서 실행하고, 로드 실패는 URL과 원인을 밝힌 오류로 앱을 멈춘다"고 적는다.
+- **S25 Elevation 드래그는 확인하지 못했다.** 이 작업 동안 연결된 기기는 에뮬레이터(`emulator-5554`)뿐이었다. work2부터 미뤄진 이 항목은 기기를 연결할 수 있을 때 확인한다.
+- 소스에 `layoutEngine` 설정, `__URIVF_LAYOUT_ENGINE__`, `data-urivf-layout-engine`, `allowLayoutBridge`, `urivf.localhost`, `taffy_session`, `request_forecast`가 남아 있지 않다(`git grep`). `custom-layout.ts`의 `layoutEngine`은 세션을 돌려주는 getter이고, 나머지 `deferred`는 이미지 캐시·시맨틱 등 레이아웃 엔진과 무관한 이름이다.
+
+**최종 수치.** 1단계 빌드(`c2c974b9…`, `bf2ea3b`)와 5단계 빌드(`2ab3312e…`, `9e5696f`)를 빌드 부하 없이 ABBA 순서로 3라운드 쟀다. 각 칸은 세 라운드의 중앙값이다.
+
+| 화면 | 항목 | 1단계 | 최종 | 차이 |
+| --- | --- | --- | --- | --- |
+| Components | 1차 스윕 fps / layout p50 | 37.6 / 10.43 | 41.6 / 8.42 | +11% / −19% |
+| Components | 2차 스윕 layout p50 | 8.89 | 7.78 | −12% |
+| Color | 1차 스윕 fps / layout p50 | 67.5 / 4.25 | 65.1 / 4.16 | −4% / −2% |
+| Color | 2차 스윕 layout p50 | 3.72 | 3.48 | −6% |
+| Elevation | 1차 스윕 fps / layout p50 | 55.3 / 8.57 | 59.1 / 7.28 | +7% / −15% |
+| Elevation | 2차 스윕 layout p50 | 7.70 | 6.08 | −21% |
+
+- 라운드별 1차 스윕 layout p50(1단계 → 최종): Components 10.65→8.39, 10.43→8.42, 10.25→9.22; Color 4.06→4.16, 4.28→3.98, 4.25→4.29; Elevation 8.66→7.48, 8.19→7.28, 8.57→7.28.
+- 엔진 호출당 왕복(p50)은 Components 1.6~1.8 → 0.9~1.1ms, Elevation 1.2~1.4 → 1.0~1.1ms다. 프레임당 호출 수는 Components 13, Color 19 → 20, Elevation 26 → 36이다.
+- Color의 fps −4%는 5% 미만이므로 "차이 없음"으로 본다.
+
+| 항목 | 작업 전 APK (`721fffa1…`, 호스트 IPC) | 1단계 (`d2c0a53c…`, WASM) | 최종 (`2ab3312e…`) |
+| --- | --- | --- | --- |
+| Android Elevation 첫 폭 변경(ms) | 164 / 180 / 173 | 38 / 44 / 48 | 중앙값 34.2 (5회) |
+| Android Elevation layout p50(ms) | 65.2 / 61.9 / 56.1 | 23.7 / 28.3 / 21.7 | 중앙값 21.5 (5회) |
+
+- Android 값은 단계마다 따로 잰 것이어서 라운드를 섞지 않았다. 타일 좌표·시맨틱은 매 단계 직전 빌드와 같았고 텍스트 모델 불일치는 0건이다.
+
+크기:
+
+| 산출물 | 1·2단계 | 최종 |
+| --- | --- | --- |
+| Windows 실행 파일 | 29,467,136 B | 26,494,976 B (−2.97 MB) |
+| Android x64 APK | 26,549,691 B | 24,606,375 B (−1.94 MB) |
+| `runtime/taffy.wasm` | 662,183 B (3단계) | 609,645 B (−52,538 B) |
+
+**최종 채택 기준 대조:**
+
+| 항목 | 결과 |
+| --- | --- |
+| 엔진 경로 | 충족. 모든 타깃이 WebView WASM 하나이고 호스트 엔진 코드·설정이 소스에 없다. |
+| Windows 창 크기 조절 | 충족. 세 화면 모두 layout p50이 같거나 낮고 fps는 ±10% 안이거나 높다. |
+| Android 폭 변경 | 충족. 첫 폭 변경 34.2ms로 작업 전 APK(164~180ms)보다 짧다. |
+| Android 스크롤 (S25) | 미확인. 기기 없음. |
+| 정확성 | 충족. 타일·시맨틱 일치, 텍스트 모델 불일치 0건, 노드 테스트와 바인딩 일치 검사 통과. |
+| 실패 처리 | 충족. 3단계에서 `runtime/taffy.wasm` 요청을 막으면 원인을 밝힌 시작 오류로 멈추는 것을 확인했다. |
