@@ -11,6 +11,10 @@ export type FrameDiagnosticStage =
   | 'taffy-result-apply'
   | 'taffy-request'
   | 'taffy-response'
+  | 'taffy-command'
+  | 'taffy-boundary'
+  | 'taffy-compute'
+  | 'taffy-text-model'
   | SectionDiagnosticStage
   | 'section-scroll-offset'
   | 'input-decoration-size'
@@ -125,6 +129,13 @@ export interface FrameDiagnosticSample {
   readonly scrollOffset?: number;
   readonly decorationSlot?: string;
   readonly dry?: boolean;
+  /** `taffy-boundary`: the render class measured by a JS callback.
+   * `taffy-command`: the host operation. */
+  readonly name?: string;
+  /** `taffy-boundary`: host calls made while its callbacks ran (inclusive of nested boundaries). */
+  readonly calls?: number;
+  /** `taffy-boundary`: tree resume round trips that carried a demand for this class. */
+  readonly rounds?: number;
 }
 
 /** Explicitly enabled, bounded RAM sampling. The owner drains between frames;
@@ -183,6 +194,28 @@ export class FrameDiagnostics {
   ): number {
     return this.recordInterval(token, stage, begin, this.now(), 0, 0, { decorationSlot, dry });
   }
+  /** One aggregated row per frame. `count` is callbacks for a boundary, calls for a command. */
+  recordNamed(
+    token: FrameBuildToken,
+    stage: 'taffy-boundary' | 'taffy-command',
+    name: string,
+    duration: number,
+    count: number,
+    bytes = 0,
+    calls = 0,
+    rounds = 0,
+  ): void {
+    const end = this.now();
+    this.recordInterval(
+      token,
+      stage,
+      end - duration,
+      end,
+      count,
+      bytes,
+      stage === 'taffy-boundary' ? { name, calls, rounds } : { name },
+    );
+  }
   /** Native monotonic duration; its epoch is not mixed with the JS clock. */
   recordDuration(
     token: FrameBuildToken,
@@ -201,7 +234,10 @@ export class FrameDiagnostics {
     end: number,
     count: number,
     bytes: number,
-    details?: Pick<FrameDiagnosticSample, 'section' | 'scrollOffset' | 'decorationSlot' | 'dry'>,
+    details?: Pick<
+      FrameDiagnosticSample,
+      'section' | 'scrollOffset' | 'decorationSlot' | 'dry' | 'name' | 'calls' | 'rounds'
+    >,
   ): number {
     if (
       ![begin, end, count, bytes].every(Number.isFinite) ||

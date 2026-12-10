@@ -461,6 +461,8 @@ class ExpandedTitleBox extends CustomSingleChildLayout {
 }
 
 class RenderExpandedTitleBox extends RenderCustomSingleChildLayoutBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderExpandedTitleBox';
   private get padding(): EdgeInsets {
     return (this.delegate as ExpandedTitleLayout).padding;
   }

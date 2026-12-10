@@ -718,6 +718,8 @@ class SliderPaintWidget extends LeafRenderObjectWidget {
 }
 abstract class SliderRenderBase extends RenderBox {}
 class MaterialSliderRender extends RelayoutWhenSystemFontsChangeMixin(SliderRenderBase) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'MaterialSliderRender';
   private painter: TextPainter;
   private hoverOverlayTheme: SliderThemeData | null = null;
   private readonly hoverChanged = () => this.markNeedsPaintOnly();
@@ -961,6 +963,8 @@ class SliderIndicator extends LeafRenderObjectWidget {
   }
 }
 class SliderIndicatorRender extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'SliderIndicatorRender';
   constructor(readonly slider: MaterialSliderState) {
     super();
   }

@@ -266,6 +266,8 @@ abstract class BaseLayoutBuilderRender extends RenderAbstractLayoutBuilderMixin<
   unknown,
   RenderBox<RenderObject>
 >()(RenderObjectWithLayoutCallbackMixin(RenderProxyBox)) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'BaseLayoutBuilderRender';
   protected override computeMinIntrinsicWidth(_height: number): number {
     throw new Error(
       'LayoutBuilder cannot compute intrinsic dimensions without speculative tree mutation',
@@ -318,6 +320,8 @@ abstract class BaseLayoutBuilderRender extends RenderAbstractLayoutBuilderMixin<
   }
 }
 class _RenderLayoutBuilder extends BaseLayoutBuilderRender {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = '_RenderLayoutBuilder';
   override get layoutInfo(): BoxConstraints {
     return this.constraints as BoxConstraints;
   }
@@ -340,6 +344,8 @@ export class MeasuredLayoutBuilder<I> extends AbstractLayoutBuilder<I> {
   }
 }
 class MeasuredBuilderRender<I> extends BaseLayoutBuilderRender {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'MeasuredBuilderRender';
   private info!: I;
   constructor(public measure: MeasureLayout<I>) {
     super();

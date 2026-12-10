@@ -20,6 +20,7 @@ import { tauriCommands } from './generated/taffy.ts';
 import { measuredHost } from './taffy-bytes.ts';
 import { createTaffySession, prepareLayoutPolicy } from '@urivf/core/hosting/taffy';
 import { taffyVersion } from '@urivf/core/hosting/taffy.generated';
+import { loadWebViewTaffy } from '@urivf/core/hosting/taffy-web';
 import type { SystemChromeHost } from '../runtime/os-services.ts';
 import type { TauriScrollEdgeEffects } from '../runtime/config.ts';
 import type { RestorationCheckpoint } from '../runtime/restoration-store.ts';
@@ -180,9 +181,16 @@ export async function openTauriBackend(
     : backend.systemFontFallback === 'ko'
       ? 'read_system_fallback_font'
       : undefined;
+  // The layout engine runs in the WebView. Without the module the host owns
+  // the layout tree and every request crosses IPC.
+  const webViewTaffy = loadWebViewTaffy(new URL('runtime/taffy.wasm', root), signal).catch(
+    () => undefined,
+  );
   return {
     host: { target: 'native', os, backend },
     async openTaffy() {
+      const open = await webViewTaffy;
+      if (open) return open();
       const session = crypto.randomUUID();
       const version = await invoke<number>('plugin:urivf-platform|taffy_open', {
         session,

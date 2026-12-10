@@ -120,6 +120,8 @@ export class DecorationBorder extends LeafRenderObjectWidget {
   }
 }
 class RenderDecorationBorder extends RenderRepaintBoundary {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderDecorationBorder';
   private listening = false;
   private readonly animationChanged = () => {
     if (this.attached) this.markNeedsPaintOnly();
@@ -339,6 +341,8 @@ const layoutFields = [
 const captureLayout = (value: DecorationLayoutConfiguration): DecorationLayoutConfiguration =>
   Object.freeze({ ...value, density: Object.freeze({ ...value.density }) });
 export class RenderInputDecoration extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderInputDecoration';
   private readonly applied = new PublishedLayoutValue<Measurement | null>(null);
   private get measured() {
     return this.applied.value;

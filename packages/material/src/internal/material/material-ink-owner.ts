@@ -18,6 +18,8 @@ export abstract class MaterialInkController {
   abstract markNeedsPaint(): void;
 }
 export class MaterialInkRender extends RenderProxyBox implements MaterialInkController {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'MaterialInkRender';
   readonly features: InkFeature[] = [];
   private retired = false;
   private painting = false;

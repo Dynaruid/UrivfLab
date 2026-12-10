@@ -20,6 +20,8 @@ export interface RenderSemanticsAnnotationsOptions {
   readonly textDirection?: 'ltr' | 'rtl' | null;
 }
 export class RenderSemanticsAnnotations extends SemanticsAnnotationsMixin(RenderProxyBox) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSemanticsAnnotations';
   protected override markNeedsPaintAfterLayout(): void {
     if (
       this.hasStaticLayoutSemantics(
@@ -53,6 +55,8 @@ export class RenderSemanticsAnnotations extends SemanticsAnnotationsMixin(Render
   }
 }
 export class RenderBlockSemantics extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderBlockSemantics';
   protected override markNeedsPaintAfterLayout(): void {
     if (
       this.hasStaticLayoutSemantics(
@@ -89,6 +93,8 @@ export class RenderBlockSemantics extends RenderProxyBox {
   }
 }
 export class RenderMergeSemantics extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderMergeSemantics';
   protected override markNeedsPaintAfterLayout(): void {
     if (
       this.hasStaticLayoutSemantics(
@@ -109,6 +115,8 @@ export class RenderMergeSemantics extends RenderProxyBox {
   }
 }
 export class RenderExcludeSemantics extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderExcludeSemantics';
   private _excluding: boolean;
   constructor({
     child,

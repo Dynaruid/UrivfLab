@@ -14,6 +14,8 @@ import type { Rect, SemanticsNode } from '../../ui/types.ts';
  * Core semantics snapshot. The first emitted child node receives the index.
  * Native collection/reader announcements require their provider mappings. */
 export class RenderIndexedSemantics extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderIndexedSemantics';
   protected override markNeedsPaintAfterLayout(): void {
     if (
       this.hasStaticLayoutSemantics(

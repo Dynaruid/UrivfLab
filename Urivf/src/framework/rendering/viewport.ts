@@ -108,6 +108,8 @@ export class RevealedOffset {
 export abstract class RenderAbstractViewport<
   Child extends RenderObject = RenderSliver,
 > extends RenderBox<Child> {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderAbstractViewport';
   static maybeOf(object: RenderObject | null): RenderAbstractViewport<RenderObject> | null {
     for (let current: RenderObject | undefined | null = object; current; current = current.parent)
       if (current instanceof RenderAbstractViewport) return current;
@@ -252,6 +254,8 @@ export interface SliverChildSequence {
 }
 /** Source sequence and offset protocol; this host enforces a finite View boundary. */
 export abstract class RenderViewportBase extends RenderAbstractViewport {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderViewportBase';
   override get isRepaintBoundary(): boolean {
     return true;
   }
@@ -1095,6 +1099,8 @@ export interface RenderViewportOptions extends RenderViewportBaseOptions {
   readonly center?: RenderSliver | null;
 }
 export class RenderViewport extends RenderViewportBase {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderViewport';
   static readonly useTwoPaneSemantics = new SemanticsTag('RenderViewport.twoPane');
   static readonly excludeFromScrolling = new SemanticsTag('RenderViewport.excludeFromScrolling');
   private _anchor: number;
@@ -1476,6 +1482,8 @@ export interface RenderShrinkWrappingViewportOptions extends RenderViewportBaseO
 }
 /** Source shrink-wrap algorithm, with bounded all-mode layout convergence and existing live-node budgets. */
 export class RenderShrinkWrappingViewport extends RenderViewportBase {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderShrinkWrappingViewport';
   private maximumExtent = 0;
   private shrinkWrapExtent = 0;
   private readonly childPaintOffsets = new PublishedLayoutValue<ReadonlyMap<RenderSliver, Offset>>(

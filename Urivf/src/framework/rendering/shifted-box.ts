@@ -20,6 +20,8 @@ import type { PaintingContext } from '../painting/context.ts';
 
 /** A single child with an offset assigned by a subclass's layout algorithm. */
 export abstract class RenderShiftedBox extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderShiftedBox';
   protected override get childCountLimit(): number {
     return 1;
   }
@@ -107,6 +109,8 @@ export interface RenderAligningShiftedBoxOptions {
 }
 /** Keeps direction-sensitive alignment unresolved until layout or measurement needs it. */
 export abstract class RenderAligningShiftedBox extends RenderShiftedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderAligningShiftedBox';
   private _alignment: AlignmentGeometry;
   private _textDirection: 'ltr' | 'rtl' | null;
   private _resolvedAlignment: Alignment | undefined;

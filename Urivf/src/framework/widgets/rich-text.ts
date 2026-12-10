@@ -328,6 +328,8 @@ class AutoScaleInlineWidget extends SingleChildRenderObjectWidget {
   }
 }
 class RenderScaledInlineWidget extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderScaledInlineWidget';
   private readonly retained = new LayerHandle<TransformLayer>();
   constructor(
     private _alignment: PlaceholderAlignment,

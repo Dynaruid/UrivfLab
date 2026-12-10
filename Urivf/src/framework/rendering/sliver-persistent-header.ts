@@ -83,6 +83,8 @@ function validate(value: PersistentHeaderConfiguration): void {
 export class RenderSliverPersistentHeader extends RenderObjectWithLayoutCallbackMixin(
   RenderSliverSingleBoxAdapter,
 ) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverPersistentHeader';
   private minimum = 0;
   private maximum = 0;
   private pinnedHeader = false;

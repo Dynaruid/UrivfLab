@@ -940,6 +940,8 @@ class _ReorderFeedback extends LeafRenderObjectWidget {
   }
 }
 class _RenderReorderFeedback extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = '_RenderReorderFeedback';
   constructor(
     private target: Rect | null,
     private color: number,

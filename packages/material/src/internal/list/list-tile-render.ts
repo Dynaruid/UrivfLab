@@ -53,6 +53,8 @@ interface TileSizes {
   readonly positions: readonly (Offset | null)[];
 }
 export class RenderListTile extends CoreRenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderListTile';
   constructor(private options: ListTileRenderOptions) {
     super();
   }

@@ -226,6 +226,8 @@ class TrailingEdgeAlign extends SingleChildRenderObjectWidget {
   }
 }
 class RenderTrailingEdgeAlign extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderTrailingEdgeAlign';
   private readonly closedWidth = new PublishedLayoutValue<number | null>(null);
   constructor(
     private open: boolean,
@@ -279,6 +281,8 @@ class ToolbarItems extends MultiChildRenderObjectWidget {
 }
 /** Source Material overflow layout; hidden children cannot paint, hit, or expose semantics. */
 class RenderToolbarItems extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderToolbarItems';
   private readonly visible = new PublishedLayoutValue(new Set<RenderObject>());
   constructor(
     private open: boolean,

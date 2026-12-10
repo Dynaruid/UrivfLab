@@ -262,7 +262,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "=${tauriDependencies.build}", features = ["codegen"] }
 
 [dependencies]
-tauri = { version = ${runtimeVersion}, default-features = false, features = ["wry", "dynamic-acl"] }
+tauri = { version = ${runtimeVersion}, default-features = false, features = ["wry", "dynamic-acl"${process.env.URIVF_WEBVIEW_DEVTOOLS === '1' ? ', "devtools"' : ''}] }
 serde_json = "1"
 urivf-platform-core = ${cargoDependency(directory, cratePath(app, 'platform-core'))}
 tauri-plugin-urivf-platform = ${cargoDependency(directory, cratePath(app, 'platform-tauri'), undefined, backendFeatures)}

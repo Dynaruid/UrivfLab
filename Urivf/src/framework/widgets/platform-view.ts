@@ -127,6 +127,8 @@ export class RenderPlatformView extends NativeHitTestTarget(
   RenderProxyBox,
   (target) => (target as { platformViewId?: number }).platformViewId !== undefined,
 ) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderPlatformView';
   private readonly presentation = new PublishedLayoutValue<{
     reservation: PlatformViewReservation | undefined;
     visible: boolean;

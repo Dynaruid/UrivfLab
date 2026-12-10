@@ -36,6 +36,8 @@ import { EnumProperty } from '../../foundation/diagnostic-properties.ts';
 import type { DiagnosticPropertiesBuilder } from '../../foundation/diagnostics.ts';
 
 export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverEdgeInsetsPadding';
   abstract get resolvedPadding(): EdgeInsets | null;
   protected get supportsPreparedPadding(): boolean {
     return false;
@@ -357,6 +359,8 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
   }
 }
 export class RenderSliverPadding extends RenderSliverEdgeInsetsPadding {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverPadding';
   protected override get supportsPreparedPadding(): boolean {
     return Object.getPrototypeOf(this) === RenderSliverPadding.prototype;
   }

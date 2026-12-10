@@ -41,7 +41,7 @@ export async function buildMobile(app, host, target, options, signal) {
       ...(options.apkOnly ? [] : [':app:urivfReleaseBundle']),
       '-PurivfAbi=' + abi,
     ];
-    if (process.platform === 'win32') await run('cmd.exe', ['/d', '/c', 'gradlew.bat', ...tasks]);
+    if (process.platform === 'win32') await run('cmd.exe', ['/d', '/c', '.\\gradlew.bat', ...tasks]);
     else await run('./gradlew', tasks);
     const artifact = (format) => {
       const record = JSON.parse(

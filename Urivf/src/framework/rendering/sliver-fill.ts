@@ -10,6 +10,8 @@ import { FoundationBuildMode } from '../../foundation/constants.ts';
 import { invariant } from '../../foundation/errors.ts';
 
 export class RenderSliverFillViewport extends RenderSliverFixedExtentBoxAdaptor {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverFillViewport';
   private fraction: number;
   private implicitScrolling: boolean;
   constructor({

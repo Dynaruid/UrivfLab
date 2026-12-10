@@ -202,6 +202,8 @@ class BadgePosition extends SingleChildRenderObjectWidget {
   }
 }
 class RenderBadge extends RenderAligningShiftedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderBadge';
   constructor(
     alignment: AlignmentGeometry,
     private badgeOffset: Offset,
@@ -293,6 +295,8 @@ class IntrinsicHorizontalStadium extends SingleChildRenderObjectWidget {
   }
 }
 class RenderIntrinsicHorizontalStadium extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderIntrinsicHorizontalStadium';
   constructor(private minimum: number) {
     super();
   }

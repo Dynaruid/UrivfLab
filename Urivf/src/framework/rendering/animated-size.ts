@@ -24,6 +24,8 @@ import type { Size } from '../../ui/geometry.ts';
 import type { Clip } from '../../ui/clip.ts';
 import { FoundationBuildMode } from '../../foundation/constants.ts';
 export class RenderAnimatedSizeState {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderAnimatedSizeState';
   static readonly start = new RenderAnimatedSizeState(0, 'start');
   static readonly stable = new RenderAnimatedSizeState(1, 'stable');
   static readonly changed = new RenderAnimatedSizeState(2, 'changed');
@@ -50,6 +52,8 @@ export interface RenderAnimatedSizeOptions extends RenderAligningShiftedBoxOptio
 const equal = (a: Size | null, b: Size) =>
   a !== null && a.width === b.width && a.height === b.height;
 export class RenderAnimatedSize extends RenderAligningShiftedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderAnimatedSize';
   private readonly controller: AnimationController;
   private readonly animation: CurvedAnimation;
   private readonly clipLayer = new LayerHandle<ClipRectLayer>();

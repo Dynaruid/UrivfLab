@@ -226,6 +226,8 @@ export class SliverHitTestResult extends HitTestResult {
   }
 }
 export class SliverHitTestEntry extends HitTestEntry<RenderSliver> {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'SliverHitTestEntry';
   readonly mainAxisPosition: number;
   readonly crossAxisPosition: number;
   constructor(target: RenderSliver, { mainAxisPosition, crossAxisPosition }: SliverHitPosition) {
@@ -287,6 +289,8 @@ export class SliverPhysicalContainerParentData extends SliverPhysicalParentData 
 }
 /** Genuine non-box layout protocol; a Viewport supplies SliverConstraints. */
 export abstract class RenderSliver extends RenderObject {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliver';
   /** @internal Allows a fixed carousel's first child sequence to share its viewport request. */
   _scrollFrameSource?(view: FrameViewport): FrameSource | undefined;
   _fixedCarouselConfig?(): FixedCarouselConfig | null;
@@ -654,6 +658,8 @@ export abstract class RenderSliver extends RenderObject {
   }
 }
 export abstract class RenderSliverSingleBoxAdapter extends RenderSliver {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverSingleBoxAdapter';
   constructor({ child }: { readonly child?: RenderBox | null } = {}) {
     super();
     if (child) this.setChildren([child]);
@@ -740,6 +746,8 @@ export abstract class RenderSliverSingleBoxAdapter extends RenderSliver {
   }
 }
 export class RenderSliverToBoxAdapter extends RenderSliverSingleBoxAdapter {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverToBoxAdapter';
   private readonly measured = new PublishedLayoutValue<
     readonly {
       child: RenderBox;

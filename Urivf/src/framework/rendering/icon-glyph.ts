@@ -24,6 +24,8 @@ export interface IconGlyphConfiguration {
 
 /** @internal One private paragraph; its lifetime follows this render owner. */
 export class RenderIconGlyph extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderIconGlyph';
   private readonly paragraph: RenderParagraph;
   private additional: BoxConstraints;
   constructor(

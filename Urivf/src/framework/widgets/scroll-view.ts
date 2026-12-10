@@ -362,6 +362,8 @@ class SingleBoxViewport extends ShrinkWrappingViewport {
 }
 
 class RenderSingleBoxViewport extends RenderShrinkWrappingViewport {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSingleBoxViewport';
   private get box(): RenderBox | null {
     const sliver = this.firstChild;
     return sliver instanceof RenderSliverToBoxAdapter ? sliver.child : null;

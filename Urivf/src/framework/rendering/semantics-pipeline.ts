@@ -1236,6 +1236,8 @@ export function existingPipelineSemantics(
 }
 /** The app owns enablement; fragment/configuration/geometry processing follows the source queues. */
 export class RenderSemanticsPipeline {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSemanticsPipeline';
   /** Render fragments with a produced node; detached trees never stay in the transport index. */
   readonly transportSources = new Set<RenderObject>();
   owner: SemanticsOwner | null = null;

@@ -101,6 +101,8 @@ export function hitIsOnDeleteIcon(
   return direction === 'ltr' ? x >= width - accessible : x <= accessible;
 }
 export class RenderChip extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderChip';
   private options: ChipRenderOptions;
   private direction: 'ltr' | 'rtl';
   private readonly deleteRect = new PublishedLayoutValue(Rect.zero);
@@ -503,6 +505,8 @@ export class ChipRedirectingHitDetectionWidget extends SingleChildRenderObjectWi
   }
 }
 class RenderChipRedirectingHitDetection extends RenderConstrainedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderChipRedirectingHitDetection';
   override hitTest(
     position: {
       readonly x: number;
@@ -548,6 +552,8 @@ export class EnsureMinSemanticsSize extends SingleChildRenderObjectWidget {
   }
 }
 class RenderEnsureMinSemanticsSize extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderEnsureMinSemanticsSize';
   constructor(private minimum: Size) {
     super();
   }

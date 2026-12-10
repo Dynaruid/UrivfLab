@@ -10,6 +10,8 @@ import type { Size, Offset } from '../../ui/geometry.ts';
 import type { PaintingContext } from '../painting/context.ts';
 const defaultSizeGetter = Object.getOwnPropertyDescriptor(RenderBox.prototype, 'size')!.get;
 export class RenderAnnotatedRegion<T extends {}> extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderAnnotatedRegion';
   private annotation: T;
   private bounded: boolean;
   private readonly retained = new LayerHandle<AnnotatedRegionLayer<T>>();

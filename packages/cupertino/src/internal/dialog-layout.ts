@@ -44,6 +44,8 @@ export class DialogActionsLayout extends MultiChildRenderObjectWidget {
 }
 
 class RenderDialogActionsLayout extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderDialogActionsLayout';
   constructor(private direction: 'ltr' | 'rtl') {
     super();
   }
@@ -175,6 +177,8 @@ export class PriorityDialogColumn extends MultiChildRenderObjectWidget {
 }
 
 class RenderPriorityDialogColumn extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderPriorityDialogColumn';
   constructor(private bottomMinHeight: number) {
     super();
   }

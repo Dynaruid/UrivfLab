@@ -155,6 +155,8 @@ export interface BoxGeometry {
 }
 
 export interface BoxNode {
+  "text": TextPolicy | null;
+  "rule": RulePolicy | null;
   "minimum": Size | null;
   "flex": FlexPolicy | null;
   "stack": StackPolicy | null;
@@ -348,6 +350,11 @@ export interface ColumnSizes {
   "widths": Array<number>;
   "positions": Array<number>;
   "total": number;
+}
+
+export interface ComputeStats {
+  "calls": number;
+  "micros": number;
 }
 
 export interface ConfirmedBox {
@@ -609,6 +616,7 @@ export interface ExtentRequest {
 export interface ExternalRevision {
   "id": number;
   "revision": number;
+  "text": TextPolicy | null;
 }
 
 export interface FillInput {
@@ -1476,6 +1484,12 @@ export interface RowSize {
   "offsets": Array<number>;
 }
 
+export interface RulePolicy {
+  "limit": Size | null;
+  "aspect": number | null;
+  "offstage": boolean;
+}
+
 export interface ScaffoldAreas {
   "bar_top": number;
   "footer_top": number;
@@ -1993,6 +2007,25 @@ export interface TableRowInput {
 
 export type TextMeasure = "Complete" | "Paragraph" | "HardLines";
 
+export interface TextPolicy {
+  "soft_wrap": boolean;
+  "ellipsis": boolean;
+  "longest_line": boolean;
+  "min_intrinsic": number | null;
+  "max_intrinsic": number | null;
+  "rows": Array<TextRow>;
+}
+
+export interface TextRow {
+  "from": number;
+  "up_to": number;
+  "height": number;
+  "longest_line": number;
+  "max_intrinsic": number;
+  "alphabetic": number;
+  "ideographic": number;
+}
+
 export type TileAlignment = "ThreeLine" | "TitleHeight" | "Top" | "Center" | "Bottom";
 
 export interface TileIntrinsic {
@@ -2280,6 +2313,7 @@ export interface TreeResult {
   "changed": Array<GeometryChange>;
   "restored": Array<RestoredGeometry>;
   "visited": number;
+  "modeled": number;
 }
 
 export interface TreeResume {
@@ -2419,7 +2453,7 @@ export interface WrapResult {
   "offsets": Array<Offset>;
 }
 
-export const taffyVersion = 2082263000;
+export const taffyVersion = 127603367;
 
 function readAbsorbedSpace(r: PacketReader): AbsorbedSpace {
   return {
@@ -2599,6 +2633,8 @@ function readBoxGeometry(r: PacketReader): BoxGeometry {
 }
 
 function writeBoxNode(w: PacketWriter, value: BoxNode): void {
+  w.optional(value["text"], (w, item) => writeTextPolicy(w, item));
+  w.optional(value["rule"], (w, item) => writeRulePolicy(w, item));
   w.optional(value["minimum"], (w, item) => writeSize(w, item));
   w.optional(value["flex"], (w, item) => writeFlexPolicy(w, item));
   w.optional(value["stack"], (w, item) => writeStackPolicy(w, item));
@@ -2860,6 +2896,13 @@ function readColumnSizes(r: PacketReader): ColumnSizes {
     "widths": r.list(8, (r) => r.f64()),
     "positions": r.list(8, (r) => r.f64()),
     "total": r.f64(),
+  };
+}
+
+function readComputeStats(r: PacketReader): ComputeStats {
+  return {
+    "calls": r.u32(),
+    "micros": r.f64(),
   };
 }
 
@@ -3154,6 +3197,7 @@ function writeExtentRequest(w: PacketWriter, value: ExtentRequest): void {
 function writeExternalRevision(w: PacketWriter, value: ExternalRevision): void {
   w.u32(value["id"]);
   w.u32(value["revision"]);
+  w.optional(value["text"], (w, item) => writeTextPolicy(w, item));
 }
 
 function writeFillInput(w: PacketWriter, value: FillInput): void {
@@ -4171,6 +4215,12 @@ function readRowSize(r: PacketReader): RowSize {
   };
 }
 
+function writeRulePolicy(w: PacketWriter, value: RulePolicy): void {
+  w.optional(value["limit"], (w, item) => writeSize(w, item));
+  w.optional(value["aspect"], (w, item) => w.f64(item));
+  w.bool(value["offstage"]);
+}
+
 function readScaffoldAreas(r: PacketReader): ScaffoldAreas {
   return {
     "bar_top": r.f64(),
@@ -4818,6 +4868,25 @@ function readTextMeasure(r: PacketReader): TextMeasure {
   return r.enumeration(["Complete","Paragraph","HardLines"] as const);
 }
 
+function writeTextPolicy(w: PacketWriter, value: TextPolicy): void {
+  w.bool(value["soft_wrap"]);
+  w.bool(value["ellipsis"]);
+  w.bool(value["longest_line"]);
+  w.optional(value["min_intrinsic"], (w, item) => w.f64(item));
+  w.optional(value["max_intrinsic"], (w, item) => w.f64(item));
+  w.list(value["rows"], (w, item) => writeTextRow(w, item));
+}
+
+function writeTextRow(w: PacketWriter, value: TextRow): void {
+  w.f64(value["from"]);
+  w.f64(value["up_to"]);
+  w.f64(value["height"]);
+  w.f64(value["longest_line"]);
+  w.f64(value["max_intrinsic"]);
+  w.f64(value["alphabetic"]);
+  w.f64(value["ideographic"]);
+}
+
 function writeTileAlignment(w: PacketWriter, value: TileAlignment): void {
   w.u32(["ThreeLine","TitleHeight","Top","Center","Bottom"].indexOf(value));
 }
@@ -5171,6 +5240,7 @@ function readTreeResult(r: PacketReader): TreeResult {
     "changed": r.list(12, (r) => readGeometryChange(r)),
     "restored": r.list(12, (r) => readRestoredGeometry(r)),
     "visited": r.u32(),
+    "modeled": r.u32(),
   };
 }
 
@@ -5343,6 +5413,19 @@ export function encode_publish_box_transition(input: Array<PreparedBoxTree>, gen
 export function decode_publish_box_transition(bytes: Uint8Array, generation: number): BatchTransition {
   const r = new PacketReader(bytes, taffyVersion, generation);
   const result = readBatchTransition(r);
+  r.finish();
+  return result;
+}
+
+export function encode_compute_stats(input: number, generation: number): Uint8Array {
+  const w = new PacketWriter(taffyVersion, generation);
+  w.u32(input);
+  return w.finish();
+}
+
+export function decode_compute_stats(bytes: Uint8Array, generation: number): ComputeStats {
+  const r = new PacketReader(bytes, taffyVersion, generation);
+  const result = readComputeStats(r);
   r.finish();
   return result;
 }

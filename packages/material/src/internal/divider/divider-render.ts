@@ -60,6 +60,8 @@ export class DividerRenderWidget extends LeafRenderObjectWidget {
   }
 }
 class RenderDivider extends RenderConstrainedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderDivider';
   private readonly line: RenderDecoratedBox;
   private direction: 'ltr' | 'rtl' | null = null;
   constructor(private configuration: Configuration) {

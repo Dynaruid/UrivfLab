@@ -559,6 +559,8 @@ class _FiniteGridViewport extends SourceTwoDimensionalViewport {
   }
 }
 class _RenderFiniteGrid extends SourceRenderTwoDimensionalViewport {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = '_RenderFiniteGrid';
   private grid: TwoDimensionalScrollViewOptions;
   private reportDensity: ((error: unknown) => void) | null;
   constructor(widget: _FiniteGridViewport, childManager: SourceTwoDimensionalViewportElement) {

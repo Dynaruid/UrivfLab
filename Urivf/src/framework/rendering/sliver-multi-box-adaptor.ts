@@ -30,6 +30,8 @@ export interface EstimateMaxScrollOffsetOptions {
   readonly trailingScrollOffset?: number | null;
 }
 export abstract class RenderSliverBoxChildManager {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverBoxChildManager';
   /** Count from a built-in grid child delegate whose estimate can be projected. */
   _frameGridCount?(): number | null;
   abstract createChild(index: number, options: { readonly after: RenderBox | null }): void;
@@ -142,6 +144,8 @@ export function RenderSliverWithKeepAliveMixin<Base extends RenderSliverConstruc
 export abstract class RenderSliverMultiBoxAdaptor extends RenderSliverWithKeepAliveMixin(
   RenderSliver,
 ) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverMultiBoxAdaptor';
   private collectingGarbage = false;
   /** @internal Off-cache local Elements can retire before replacement layout.
    * GlobalKey subtrees retain the BuildOwner end-of-frame retake window. */

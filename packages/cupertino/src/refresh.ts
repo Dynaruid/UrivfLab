@@ -224,6 +224,8 @@ class RefreshSliver extends SingleChildRenderObjectWidget {
 }
 
 class RenderRefreshSliver extends RenderSliverSingleBoxAdapter {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderRefreshSliver';
   private compensatedExtent = 0;
   constructor(private retainedExtent: number) {
     super();

@@ -141,6 +141,8 @@ class MagnifierRenderWidget extends SingleChildRenderObjectWidget {
 /** Source clip/lens/younger-decoration order, with opacity folded into the backdrop
  * composite instead of an isolated saveLayer that would hide preceding pixels. */
 class RenderMagnification extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderMagnification';
   private readonly retained = new LayerHandle<BackdropFilterLayer>();
   constructor(
     private configuration: RawMagnifier,

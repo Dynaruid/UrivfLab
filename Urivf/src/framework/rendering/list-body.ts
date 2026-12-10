@@ -18,6 +18,8 @@ interface Measurement {
   readonly offsets: readonly Offset[];
 }
 export class RenderListBody extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderListBody';
   private axis: ListBodyAxisDirection;
   constructor(options: RenderListBodyOptions = {}) {
     super();

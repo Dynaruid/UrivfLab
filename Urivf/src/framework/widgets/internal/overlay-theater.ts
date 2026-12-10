@@ -23,6 +23,8 @@ import type { Offset, TransformMatrix, Size } from '../../../ui/geometry.ts';
 import type { SemanticsNode, Rect } from '../../../ui/types.ts';
 import type { Clip } from '../../../ui/clip.ts';
 class RenderTheater extends RenderStack {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderTheater';
   protected override get stackLayoutChildren(): readonly RenderBox<RenderObject>[] {
     return this.children.slice(this.skipCount);
   }

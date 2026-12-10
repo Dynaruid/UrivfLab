@@ -556,6 +556,8 @@ class SheetSizeListener extends SingleChildRenderObjectWidget {
 }
 
 class RenderSheetSizeListener extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSheetSizeListener';
   private readonly height = new PublishedLayoutValue(-1, () => {
     if (this.queued) return;
     this.queued = true;

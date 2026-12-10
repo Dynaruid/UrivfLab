@@ -801,6 +801,8 @@ class SliderSurface extends SingleChildRenderObjectWidget {
   }
 }
 class SliderSurfaceRender extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'SliderSurfaceRender';
   constructor(
     public geometry: SliderGeometry,
     public accepts: (position: Offset, size: Size) => boolean,

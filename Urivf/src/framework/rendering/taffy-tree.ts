@@ -29,10 +29,13 @@ import type {
   ReadyBox,
   NodeMeasurement,
   NodeDemand,
+  RulePolicy,
   SingleBox,
   SinglePlacement,
+  TextPolicy,
 } from '../../hosting/taffy.generated.ts';
 import type { RenderBox, RenderObject } from './object.ts';
+import { taffyBoundaryLabel } from './boundary-label.ts';
 import type { Size } from '../../ui/geometry.ts';
 import { BoxConstraints, boxConstraintsFromTaffy, taffyBounds as bounds } from './constraints.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
@@ -46,7 +49,12 @@ type Policy = {
   wrap?: WrapPolicy;
   padding?: Padding;
   constrained?: Bounds;
+  rule?: RulePolicy;
 };
+/** One fixed sizing rule of a single-child box. Name exactly one rule. */
+export function taffyRule(rule: Partial<RulePolicy>): RulePolicy {
+  return { limit: null, aspect: null, offstage: false, ...rule };
+}
 type LinearShape = { policy: string; id: number; box: Box; boxes: Box[] };
 type RowMeasurement = { index: number; bounds: Bounds; size: Size };
 type SiblingMeasurements = {
@@ -57,6 +65,31 @@ type SiblingMeasurements = {
 };
 /** Only ordinary childless paragraphs may be premeasured for a new sibling. */
 export const paragraphMeasurementPrototypes = new WeakSet<object>();
+/** A paragraph leaf that shares its measured width rows with the engine. The
+ * leaf stays a measurement boundary: an uncovered width is still measured here. */
+export interface TaffyTextLeaf<T extends Box = Box> {
+  /** Measurements for the node's current input, or undefined when it has none to share. */
+  model(node: T): TextPolicy | undefined;
+  /** Changes whenever `model` would return different measurements. */
+  version(node: T): number;
+  /** The engine's size differed from the frontend layout. Measure this node here from now on. */
+  disable(node: T): void;
+}
+const textLeaves = new WeakMap<object, TaffyTextLeaf>();
+export function registerTaffyTextLeaf<T extends Box>(prototype: T, leaf: TaffyTextLeaf<T>): void {
+  textLeaves.set(prototype, leaf as unknown as TaffyTextLeaf);
+}
+function textLeaf(box: Box): TaffyTextLeaf | undefined {
+  const leaf = textLeaves.get(Object.getPrototypeOf(box));
+  return leaf && !box.children.length && !layoutHooks.some((key) => Object.hasOwn(box, key))
+    ? leaf
+    : undefined;
+}
+const textStats = { answered: 0, mismatches: 0 };
+/** Totals for this realm: engine answers taken from paragraph rows, and rejected answers. */
+export function taffyTextLeafStats(): Readonly<typeof textStats> {
+  return { ...textStats };
+}
 const coordinate = (n: number) => (Object.is(n, -0) ? '-0' : String(n));
 type Entry = {
   shape?: LinearShape | null | undefined;
@@ -69,6 +102,7 @@ type Entry = {
   alternate?: BoxGeometry | undefined;
   mixed?: boolean;
   needsPublication?: boolean;
+  textVersion?: number | undefined;
 };
 type TreeMember = {
   box: Box;
@@ -76,6 +110,7 @@ type TreeMember = {
   spec: BoxNode;
   adapter: Adapter | undefined;
   revision: number;
+  textVersion: number | undefined;
 };
 type Adapter = {
   describe(node: Box, dry: boolean): Policy;
@@ -249,15 +284,17 @@ function equalPolicy(a: object | null, b: object | null): boolean {
     })
   );
 }
-function sameLayoutPolicies(a: BoxNode, b: BoxNode): boolean {
+function sameLayoutPolicies(a: BoxNode, b: BoxNode, text = true): boolean {
   return (
+    (!text || equalPolicy(a.text, b.text)) &&
     equalPolicy(a.minimum, b.minimum) &&
     equalPolicy(a.flex, b.flex) &&
     equalPolicy(a.stack, b.stack) &&
     equalPolicy(a.align, b.align) &&
     equalPolicy(a.wrap, b.wrap) &&
     equalPolicy(a.padding, b.padding) &&
-    equalPolicy(a.constrained, b.constrained)
+    equalPolicy(a.constrained, b.constrained) &&
+    equalPolicy(a.rule, b.rule)
   );
 }
 function equalSpec(a: BoxNode | undefined, b: BoxNode, allowExternalRevision = false): boolean {
@@ -267,20 +304,61 @@ function equalSpec(a: BoxNode | undefined, b: BoxNode, allowExternalRevision = f
       (allowExternalRevision && a.external_revision !== null && b.external_revision !== null)) &&
     a.children.length === b.children.length &&
     a.children.every((value, index) => value === b.children[index]) &&
-    sameLayoutPolicies(a, b)
+    // A prepared placement carries a leaf's revision and paragraph rows with it.
+    sameLayoutPolicies(a, b, !allowExternalRevision)
   );
 }
 
-function externalMeasurement(child: Box, d: NodeDemand): LayoutResult<NodeMeasurement> {
+type BoundaryCounts = NonNullable<
+  NonNullable<NonNullable<Box['owner']>['_frameDiagnostics']>['boundaries']
+>;
+function boundaryCounts(counts: BoundaryCounts, name: string) {
+  let entry = counts.get(name);
+  if (!entry) counts.set(name, (entry = { callbacks: 0, calls: 0, rounds: 0, ms: 0 }));
+  return entry;
+}
+/** Diagnosed frames attribute each measurement callback and its host calls to a class. */
+function externalMeasurement(
+  child: Box,
+  d: NodeDemand,
+  session?: TaffySession,
+): LayoutResult<NodeMeasurement> {
+  const timings = child.owner?._frameDiagnostics;
+  const counts = timings?.boundaries;
+  if (!counts) return measureExternal(child, d);
+  const entry = boundaryCounts(counts, taffyBoundaryLabel(child));
+  const host = (
+    session as (TaffySession & { measureHost?: () => { finish(): { calls: number } } }) | undefined
+  )?.measureHost?.();
+  const begin = timings.recorder.now();
+  const finish = () => {
+    entry.callbacks++;
+    entry.calls += host?.finish().calls ?? 0;
+    entry.ms += timings.recorder.now() - begin;
+  };
+  let result: LayoutResult<NodeMeasurement>;
+  try {
+    result = measureExternal(child, d);
+  } catch (error) {
+    finish();
+    throw error;
+  }
+  if (!(result instanceof Promise)) {
+    finish();
+    return result;
+  }
+  return result.finally(finish);
+}
+function measureExternal(child: Box, d: NodeDemand): LayoutResult<NodeMeasurement> {
   const b = d.bounds,
     inner = boxConstraintsFromTaffy(b, d.kind === 'Layout');
   const baseline = d.argument === 1 ? 'ideographic' : 'alphabetic';
   switch (d.kind) {
     case 'Layout':
-      return afterLayout(child.layout(inner, { parentUsesSize: true }), () => ({
-        size: child.size,
-        scalar: null,
-      }));
+      return afterLayout(child.layout(inner, { parentUsesSize: true }), () => {
+        if (textLeaves.has(Object.getPrototypeOf(child))) handles.get(child)?.measured(child);
+        return { size: child.size, scalar: null };
+      });
     case 'Dry':
       return afterLayout(child.getDryLayout(inner), (size) => ({ size, scalar: null }));
     case 'Baseline':
@@ -557,6 +635,7 @@ class Mirror {
         handle: 0,
         demands: [],
         visited: 0,
+        modeled: 0,
         scalar: null,
       };
     });
@@ -643,6 +722,54 @@ class Mirror {
     }
   }
 
+  private readonly measuredLeaves = new Set<Box>();
+  /** A paragraph was laid out and may have a new width row to share. */
+  measured(box: Box): void {
+    this.measuredLeaves.add(box);
+  }
+  /** The engine sized this paragraph from its rows. Lay it out here at the same
+   * constraints, as painting requires, and compare the two results. */
+  private settleTextLeaf(box: Box, geometry: BoxGeometry): boolean {
+    const leaf = textLeaf(box);
+    if (!leaf) return false;
+    let matches = false;
+    try {
+      const constraints = boxConstraintsFromTaffy(geometry.bounds, true);
+      let size: { readonly width: number; readonly height: number } | undefined;
+      if (box._canReuseSliverLayout(constraints, true)) size = box.size;
+      else {
+        const measured = measureExternal(box, {
+          id: geometry.id,
+          bounds: geometry.bounds,
+          kind: 'Layout',
+          argument: 0,
+        });
+        if (measured instanceof Promise) measured.catch(() => {});
+        else size = measured.size!;
+      }
+      matches =
+        !!size &&
+        Object.is(size.width, geometry.size.width) &&
+        Object.is(size.height, geometry.size.height);
+    } finally {
+      this.measuredLeaves.add(box);
+      if (matches) textStats.answered++;
+      else {
+        // The engine has committed its size. Keep this frame consistent with it
+        // and measure the paragraph through the ordinary callback from the next frame.
+        textStats.mismatches++;
+        leaf.disable(box);
+        setTimeout(() => {
+          try {
+            if (box.attached) box.markNeedsLayout();
+          } catch {
+            /* A disposed or replaced box has nothing left to lay out. */
+          }
+        }, 0);
+      }
+    }
+    return matches;
+  }
   private readonly linearConstraints = new Map<string, Bounds>();
   private next = 1;
   private readonly entries = new WeakMap<Box, Entry>();
@@ -735,8 +862,12 @@ class Mirror {
         !!adapter?.wetOnly ||
         children.some((id) => this.entries.get(this.nodes.get(id)!.deref()!)?.mixed);
       const policy: Policy = external ? {} : adapter!.describe(box, dry);
+      const leaf = external ? textLeaf(box) : undefined;
+      const textVersion = leaf?.version(box);
       const spec: BoxNode = {
         id: entry.id,
+        text: leaf?.model(box) ?? null,
+        rule: policy.rule ?? null,
         minimum: policy.minimum ?? null,
         external_revision: external ? box._taffyRevision : null,
         children,
@@ -748,7 +879,14 @@ class Mirror {
         wrap: policy.wrap ?? null,
       };
       if (!equalSpec(entry.spec, spec)) changed.push(spec);
-      visited.push({ box, entry, spec, adapter, revision: box._taffyRevision });
+      visited.push({
+        box,
+        entry,
+        spec,
+        adapter,
+        revision: box._taffyRevision,
+        textVersion,
+      });
       return entry.id;
     };
     const id = visit(root);
@@ -811,7 +949,7 @@ class Mirror {
           return key(rootEntry.shape);
         }
         if (spec.children.length !== 1) return;
-        policies.push([spec.padding, spec.constrained, spec.minimum, spec.align]);
+        policies.push([spec.padding, spec.constrained, spec.minimum, spec.align, spec.rule]);
         const child = this.nodes.get(spec.children[0]!)?.deref();
         if (!child) return;
         box = child;
@@ -852,7 +990,7 @@ class Mirror {
       );
     });
     const revisions = revisionOnly
-      ? changed.map((n) => ({ id: n.id, revision: n.external_revision! }))
+      ? changed.map((n) => ({ id: n.id, revision: n.external_revision!, text: n.text }))
       : [];
     let reused = false;
     let usedForecast = false;
@@ -879,12 +1017,16 @@ class Mirror {
                 const { spec, geometry } = branch.nodes[i]!;
                 if (spec.external_revision === null) continue;
                 const measured = yield* readLayout(
-                  externalMeasurement(boxes[i]!, {
-                    id: spec.id,
-                    bounds: geometry.bounds,
-                    kind: 'Layout',
-                    argument: 0,
-                  }),
+                  externalMeasurement(
+                    boxes[i]!,
+                    {
+                      id: spec.id,
+                      bounds: geometry.bounds,
+                      kind: 'Layout',
+                      argument: 0,
+                    },
+                    session,
+                  ),
                 );
                 const size = measured.size!;
                 ready.push({ id: spec.id, bounds: geometry.bounds, size });
@@ -914,12 +1056,16 @@ class Mirror {
         const known = chain && this.linearConstraints.get(chain.key);
         if (chain && known) {
           const measurement = yield* readLayout(
-            externalMeasurement(chain.box, {
-              id: chain.id,
-              bounds: known,
-              kind: 'Layout',
-              argument: 0,
-            }),
+            externalMeasurement(
+              chain.box,
+              {
+                id: chain.id,
+                bounds: known,
+                kind: 'Layout',
+                argument: 0,
+              },
+              session,
+            ),
           );
           const leaf = { id: chain.id, bounds: known, size: measurement.size! };
           ready.push(leaf);
@@ -952,12 +1098,16 @@ class Mirror {
               for (const leaf of leaves) {
                 const { box, geometry: d, id } = leaf!;
                 const m = yield* readLayout(
-                  externalMeasurement(box, {
-                    id,
-                    bounds: d.bounds,
-                    kind: 'Layout',
-                    argument: 0,
-                  }),
+                  externalMeasurement(
+                    box,
+                    {
+                      id,
+                      bounds: d.bounds,
+                      kind: 'Layout',
+                      argument: 0,
+                    },
+                    session,
+                  ),
                 );
                 const size = m.size!;
                 ready.push({ id, bounds: d.bounds, size });
@@ -996,6 +1146,7 @@ class Mirror {
                     handle: 0,
                     demands: [],
                     visited: 0,
+                    modeled: 0,
                     scalar: null,
                     forecast: null,
                     prepared_forecasts: [],
@@ -1006,7 +1157,7 @@ class Mirror {
                 if (children.every((child): child is Box => !!child))
                   for (let i = 0; i < children.length; i++) {
                     const d = forecast.demands[i]!;
-                    const m = yield* readLayout(externalMeasurement(children[i]!, d));
+                    const m = yield* readLayout(externalMeasurement(children[i]!, d, session));
                     ready.push({ id: d.id, bounds: d.bounds, size: m.size! });
                   }
               }
@@ -1031,7 +1182,7 @@ class Mirror {
                 return (
                   (spec.external_revision === null) === (old.external_revision === null) &&
                   spec.children.length === old.children.length &&
-                  sameLayoutPolicies(spec, old)
+                  sameLayoutPolicies(spec, old, false)
                 );
               }),
           );
@@ -1042,12 +1193,16 @@ class Mirror {
               execution.draft?.checkContinuation();
               const { box, spec } = members[leaf.index]!;
               const size = (yield* readLayout(
-                externalMeasurement(box, {
-                  id: spec.id,
-                  bounds: leaf.bounds,
-                  kind: 'Layout',
-                  argument: 0,
-                }),
+                externalMeasurement(
+                  box,
+                  {
+                    id: spec.id,
+                    bounds: leaf.bounds,
+                    kind: 'Layout',
+                    argument: 0,
+                  },
+                  session,
+                ),
               )).size!;
               ready.push({ id: spec.id, bounds: leaf.bounds, size });
               actual.push({ index: leaf.index, bounds: leaf.bounds, size });
@@ -1123,7 +1278,7 @@ class Mirror {
               execution.draft?.checkContinuation();
               const child = this.nodes.get(demand.id)?.deref();
               if (!child) throw new Error('Taffy measurement child has been detached');
-              measured.push(yield* readLayout(externalMeasurement(child, demand)));
+              measured.push(yield* readLayout(externalMeasurement(child, demand, session)));
             }
             execution.draft?.checkContinuation();
           } catch (error) {
@@ -1156,6 +1311,15 @@ class Mirror {
             }
             measuredWaves?.push(wave);
           }
+          const boundaries = root.owner?._frameDiagnostics?.boundaries;
+          if (boundaries) {
+            const seen = new Set<string>();
+            for (const demand of result.demands) {
+              const child = this.nodes.get(demand.id)?.deref();
+              if (child) seen.add(taffyBoundaryLabel(child));
+            }
+            for (const name of seen) boundaryCounts(boundaries, name).rounds++;
+          }
           const reply = { handle: result.handle, measured, cancel: false };
           result = yield* readLayout(
             this.submit((prepared) =>
@@ -1178,6 +1342,7 @@ class Mirror {
             continue;
           }
           item.entry.spec = item.spec;
+          item.entry.textVersion = item.textVersion;
           item.entry.adapter = item.adapter;
           item.entry.children = item.box.children;
           item.entry.revision = item.revision;
@@ -1237,6 +1402,21 @@ class Mirror {
           }
           draft.checkContinuation();
         }
+        if (rowParent && row && measuredWaves) {
+          // The engine sized these paragraphs from their width rows, so no demand
+          // named them. A sibling measures them last, at the constraints found here.
+          const modeled: RowMeasurement[] = [];
+          for (const [index, { box, spec }] of row.members.entries()) {
+            const geometry = spec.text && this.entries.get(box)?.geometry;
+            if (geometry && !measuredWaves.some((wave) => wave.some((m) => m.index === index)))
+              modeled.push({
+                index,
+                bounds: geometry.bounds,
+                size: geometry.size,
+              });
+          }
+          if (modeled.length) measuredWaves.push(modeled);
+        }
         if (
           rowParent &&
           row &&
@@ -1245,9 +1425,7 @@ class Mirror {
           // Rust can omit demands for clean members. Never reuse a partial
           // sequence as a template for a sibling with different cached bounds.
           const prior = this.siblingMeasurements.get(rowParent) ?? [];
-          const geometry = row.members
-            .map(({ box }) => this.entries.get(box)?.geometry)
-            .reverse();
+          const geometry = row.members.map(({ box }) => this.entries.get(box)?.geometry).reverse();
           this.siblingMeasurements.set(rowParent, [
             {
               outer,
@@ -1266,6 +1444,8 @@ class Mirror {
         execution.draft?.onDiscard(() => {
           for (const entry of staged) entry.needsPublication = true;
         });
+        let settled = 0,
+          rejected = 0;
         for (const box of apply) {
           const entry = this.entries.get(box);
           const geometry = entry?.geometry;
@@ -1273,9 +1453,24 @@ class Mirror {
           entry.needsPublication = false;
           if (execution.draft) staged.push(entry);
           const adapter = entry.adapter;
+          if (box !== root && entry.spec?.text) {
+            if (this.settleTextLeaf(box, geometry)) settled++;
+            else rejected++;
+          }
           if (box !== root) box._acceptTaffyGeometry(geometry, adapter?.beforeSize);
           adapter?.overflow?.(box, geometry.overflow, geometry.overflow_extent);
         }
+        // A layout made here or in a callback may have measured a new width row.
+        // Describe those leaves again on the next request.
+        for (const box of this.measuredLeaves) {
+          const entry = this.entries.get(box);
+          const leaf = entry && textLeaf(box);
+          if (leaf && entry.revision >= 0 && leaf.version(box) !== entry.textVersion)
+            this.invalidate(box);
+        }
+        this.measuredLeaves.clear();
+        if ((settled || rejected) && timings)
+          timings.recorder.record(timings.token, 'taffy-text-model', applying!, settled, rejected);
         timings?.recorder.record(timings.token, 'taffy-result-apply', applying!, apply.size);
         return result;
       },

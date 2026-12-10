@@ -420,6 +420,8 @@ export class SliverGridParentData extends SliverMultiBoxAdaptorParentData {
   }
 }
 export class RenderSliverGrid extends RenderSliverMultiBoxAdaptor {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverGrid';
   _frameGrid(view: FrameViewport) {
     const d = this.gridDelegate;
     if (

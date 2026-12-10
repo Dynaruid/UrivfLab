@@ -149,6 +149,8 @@ class RowBackgrounds extends InkFeature {
 }
 
 class RenderDataTable extends RenderTable {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderDataTable';
   private readonly backgrounds: RowBackgrounds;
   private rowNodes = new WeakMap<RenderObject, SemanticsNode>();
   constructor(

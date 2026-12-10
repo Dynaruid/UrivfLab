@@ -50,6 +50,8 @@ export class BaselineAlignedStack extends MultiChildRenderObjectWidget {
   }
 }
 class RenderBaselineAlignedStack extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderBaselineAlignedStack';
   constructor(
     private hasPlaceholder: boolean,
     private configuration: BaselineStackConfiguration,

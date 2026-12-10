@@ -344,6 +344,8 @@ class SegmentStrip extends MultiChildRenderObjectWidget {
 }
 
 class RenderSegmentStrip extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSegmentStrip';
   private readonly paths = new PublishedLayoutValue<readonly (Path | null)[]>([]);
   constructor(private style: SegmentStrip) {
     super();

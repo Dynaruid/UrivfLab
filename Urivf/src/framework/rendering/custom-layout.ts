@@ -210,6 +210,8 @@ export abstract class MultiChildLayoutDelegate extends SizeLayoutDelegate {
   }
 }
 export class MultiChildLayoutParentData extends ContainerBoxParentData<RenderBox<RenderObject>> {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'MultiChildLayoutParentData';
   id: LayoutIdentifier | undefined;
   override toString(): string {
     return `${super.toString()}; id=${String(this.id)}`;
@@ -223,6 +225,8 @@ interface Subscription {
   notified: boolean;
 }
 abstract class RenderDelegateBox<D extends SizeLayoutDelegate> extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderDelegateBox';
   private current: D;
   private subscription: Subscription | undefined;
   private changingDelegate = false;
@@ -400,6 +404,8 @@ abstract class RenderDelegateBox<D extends SizeLayoutDelegate> extends RenderBox
   }
 }
 export class RenderCustomSingleChildLayoutBox extends RenderDelegateBox<SingleChildLayoutDelegate> {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderCustomSingleChildLayoutBox';
   constructor(delegate: SingleChildLayoutDelegate, child?: RenderBox<RenderObject>) {
     super(delegate, SingleChildLayoutDelegate);
     if (child) this.insert(child);
@@ -481,6 +487,8 @@ export class RenderCustomSingleChildLayoutBox extends RenderDelegateBox<SingleCh
   }
 }
 export class RenderCustomMultiChildLayoutBox extends RenderDelegateBox<MultiChildLayoutDelegate> {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderCustomMultiChildLayoutBox';
   constructor(
     delegate: MultiChildLayoutDelegate,
     children: readonly RenderBox<RenderObject>[] = [],

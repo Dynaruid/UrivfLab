@@ -31,6 +31,8 @@ function validate(value: FillRemainingConfiguration): void {
   );
 }
 export class RenderSliverFillRemaining extends RenderSliverSingleBoxAdapter {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverFillRemaining';
   private scrollBody = true;
   private overscroll = false;
   constructor(

@@ -47,6 +47,8 @@ function clip(value: Clip): void {
   );
 }
 export class RenderFittedBox extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderFittedBox';
   private _fit: BoxFit;
   private _alignment: AlignmentGeometry;
   private _textDirection: 'ltr' | 'rtl' | null;

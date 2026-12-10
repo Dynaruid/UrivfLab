@@ -8,8 +8,12 @@ export interface TaffyWasmInstance {
   call(operation: string, packet: Uint8Array): Uint8Array;
 }
 
-export function webTaffySession(module: WebAssembly.Module) {
-  const exports = new WebAssembly.Instance(module).exports;
+/** One engine instance. `observe` reports each call to the frame diagnostics. */
+function bind(
+  instance: WebAssembly.Instance,
+  observe?: ReturnType<typeof measureTaffyTransport>,
+): TaffyWasmInstance {
+  const exports = instance.exports;
   function endpoint(name: string): (argument?: number) => number {
     const fn = exports[name];
     if (typeof fn !== 'function') throw new Error('Web Taffy missing WASM export ' + name);
@@ -22,34 +26,58 @@ export function webTaffySession(module: WebAssembly.Module) {
   const reserve = endpoint('taffy_reserve');
   const result = endpoint('taffy_result');
   const errorLength = endpoint('taffy_error_length');
+  return {
+    call(operation, packet) {
+      const finish = observe?.start(operation, packet.byteLength);
+      try {
+        const address = reserve(packet.length) >>> 0;
+        if (!address) throw new Error('Web Taffy request exceeds WASM memory limit');
+        new Uint8Array(memory.buffer, address, packet.length).set(packet);
+        const length = endpoint(operation)() >>> 0;
+        const start = result() >>> 0;
+        if (!length) {
+          const error = new Uint8Array(memory.buffer, start, errorLength());
+          throw new Error('Web Taffy ' + operation + ': ' + new TextDecoder().decode(error));
+        }
+        const bytes = new Uint8Array(memory.buffer, start, length);
+        finish?.(length);
+        return bytes;
+      } catch (error) {
+        finish?.(0, true);
+        throw error;
+      }
+    },
+  };
+}
+
+export function webTaffySession(module: WebAssembly.Module) {
   const transport = measureTaffyTransport(() => performance.now());
   const session = createTaffySession(
     'web',
-    wasmCommands({
-      call(operation, packet) {
-        const finish = transport.start(operation, packet.byteLength);
-        try {
-          const address = reserve(packet.length) >>> 0;
-          if (!address) throw new Error('Web Taffy request exceeds WASM memory limit');
-          new Uint8Array(memory.buffer, address, packet.length).set(packet);
-          const length = endpoint(operation)() >>> 0;
-          const start = result() >>> 0;
-          if (!length) {
-            const error = new Uint8Array(memory.buffer, start, errorLength());
-            throw new Error('Web Taffy ' + operation + ': ' + new TextDecoder().decode(error));
-          }
-          const bytes = new Uint8Array(memory.buffer, start, length);
-          finish?.(length);
-          return bytes;
-        } catch (error) {
-          finish?.(0, true);
-          throw error;
-        }
-      },
-    }),
+    wasmCommands(bind(new WebAssembly.Instance(module), transport)),
   );
   prepareLayoutPolicy(session);
   return Object.assign(session, { measureHost: transport.measureHost });
+}
+
+/**
+ * The whole layout engine for a view inside a native host's WebView, where a
+ * host round trip per layout request costs more than the layout itself.
+ * A WebView main thread admits only asynchronous instantiation of this module.
+ */
+export async function loadWebViewTaffy(url: URL, signal?: AbortSignal) {
+  const response = await fetch(url, { redirect: 'error', ...(signal ? { signal } : {}) });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  const module = await WebAssembly.compile(await response.arrayBuffer());
+  return async () => {
+    const transport = measureTaffyTransport(() => performance.now());
+    const session = createTaffySession(
+      'web',
+      wasmCommands(bind(await WebAssembly.instantiate(module), transport)),
+    );
+    prepareLayoutPolicy(session);
+    return Object.assign(session, { measureHost: transport.measureHost });
+  };
 }
 
 export async function loadWebTaffy(url: URL, signal?: AbortSignal) {

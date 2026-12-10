@@ -8,6 +8,8 @@ import { retainedPaintLayer } from './retained-paint.ts';
 
 /** Recording and retirement belong to PaintingContext for every Source boundary. */
 export class RenderRepaintBoundary extends RenderConstrainedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderRepaintBoundary';
   override get isRepaintBoundary(): boolean {
     return true;
   }

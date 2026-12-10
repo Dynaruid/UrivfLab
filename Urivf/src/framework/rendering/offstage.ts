@@ -4,6 +4,7 @@
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { RenderProxyBox } from './boxes.ts';
+import { managedBoxLayout, registerTaffyBox, taffyRule } from './taffy-tree.ts';
 import type { RenderBox, RenderObject, TextBaseline, HitTestEntry } from './object.ts';
 import type { BoxConstraints } from './constraints.ts';
 import type { Size, Offset, TransformMatrix } from '../../ui/geometry.ts';
@@ -14,6 +15,13 @@ export interface RenderOffstageOptions {
   readonly child?: RenderBox<RenderObject>;
 }
 export class RenderOffstage extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderOffstage';
+  static {
+    registerTaffyBox(this.prototype, (node) =>
+      node.offstage ? { rule: taffyRule({ offstage: true }) } : {},
+    );
+  }
   private _offstage: boolean;
   constructor({ offstage = true, child }: RenderOffstageOptions = {}) {
     invariant(typeof offstage === 'boolean', 'invalid-offstage', 'offstage must be boolean');
@@ -97,6 +105,8 @@ export class RenderOffstage extends RenderProxyBox {
     const parentPerformLayout = super.performLayout.bind(this);
     return layoutSteps(this, function* () {
       if (!this.offstage) return yield* readLayout(parentPerformLayout(c));
+      const managed = managedBoxLayout(this, c, false, this.requiredLayoutSession);
+      if (managed !== undefined) return managed;
       if (this.child) {
         yield* readLayout(this.child.layout(c));
         this.child.layoutOffset = { x: 0, y: 0 };

@@ -358,6 +358,8 @@ class SliverFixedCarousel extends SliverMultiBoxAdaptorWidget {
 }
 
 abstract class RenderCarouselLayout extends RenderSliverFixedExtentBoxAdaptor {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderCarouselLayout';
   private readonly profile = new PublishedLayoutValue<CarouselPlan | undefined>(undefined);
   protected abstract carouselInput(c: SliverConstraints): CarouselInput;
   protected override prepareExtentLayout(c: SliverConstraints): LayoutResult<void> {
@@ -429,6 +431,8 @@ abstract class RenderCarouselLayout extends RenderSliverFixedExtentBoxAdaptor {
   }
 }
 class RenderFixedCarousel extends RenderCarouselLayout {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderFixedCarousel';
   constructor(
     childManager: RenderSliverBoxChildManager,
     private extent: number,
@@ -531,6 +535,8 @@ class SliverWeightedCarousel extends SliverMultiBoxAdaptorWidget {
 }
 
 class RenderWeightedCarousel extends RenderCarouselLayout {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderWeightedCarousel';
   constructor(
     childManager: RenderSliverBoxChildManager,
     private configuration: SliverWeightedCarousel,

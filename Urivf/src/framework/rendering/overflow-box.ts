@@ -56,6 +56,8 @@ function requested(value: Size): SizeValue {
 }
 
 export class RenderConstrainedOverflowBox extends RenderAligningShiftedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderConstrainedOverflowBox';
   private _minWidth: number | null;
   private _maxWidth: number | null;
   private _minHeight: number | null;
@@ -203,6 +205,8 @@ export interface RenderSizedOverflowBoxOptions extends RenderAligningShiftedBoxO
   readonly requestedSize: Size;
 }
 export class RenderSizedOverflowBox extends RenderAligningShiftedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSizedOverflowBox';
   private _requestedSize: SizeValue;
   constructor(options: RenderSizedOverflowBoxOptions) {
     const size = requested(options.requestedSize);
@@ -291,6 +295,8 @@ export interface RenderFractionallySizedOverflowBoxOptions extends RenderAlignin
   readonly heightFactor?: number | null;
 }
 export class RenderFractionallySizedOverflowBox extends RenderAligningShiftedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderFractionallySizedOverflowBox';
   private _widthFactor: number | null;
   private _heightFactor: number | null;
   constructor(options: RenderFractionallySizedOverflowBoxOptions = {}) {
@@ -485,6 +491,8 @@ export interface RenderConstraintsTransformBoxOptions extends RenderAligningShif
   readonly clipBehavior?: Clip;
 }
 export class RenderConstraintsTransformBox extends RenderAligningShiftedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderConstraintsTransformBox';
   private _constraintsTransform: BoxConstraintsTransform;
   private _clipBehavior: Clip;
   private _childConstraints: BoxConstraints | undefined;

@@ -17,6 +17,8 @@ import { precisionErrorTolerance } from '../../foundation/constants.ts';
 import { castSourceDartInt, boxSourceDartDouble } from '../../foundation/dart-numeric.ts';
 
 export class RenderTreeSliver extends SourceRenderTreeSliver {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderTreeSliver';
   // The generated source captures a cache-limited travel distance once per
   // animation key. Retain that raw prefix and compose only nested displacement:
   // each descendant's own collapsed distance is subtracted once from an

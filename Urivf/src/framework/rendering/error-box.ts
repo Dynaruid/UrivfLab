@@ -21,6 +21,8 @@ export interface ErrorBoxOptions {
 }
 /** Emergency paragraph rendering uses the low-level text service, never TextPainter or widgets. */
 export class RenderErrorBox extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderErrorBox';
   static padding = EdgeInsets.fromLTRB(64, 96, 64, 12);
   static minimumWidth = 200;
   private static color: number | undefined;

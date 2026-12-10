@@ -162,6 +162,8 @@ class _Visibility extends SingleChildRenderObjectWidget {
   }
 }
 class _RenderVisibility extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = '_RenderVisibility';
   private _visible: boolean;
   private _maintainSemantics: boolean;
   constructor(visible: boolean, maintainSemantics: boolean) {

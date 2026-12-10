@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { layoutMeasurements } from '../../hosting/taffy.ts';
 // Copyright 2014 The Flutter Authors. All rights reserved.
-import { paragraphMeasurementPrototypes, taffyBounds } from './taffy-tree.ts';
-import type { ParagraphDemand } from '../../hosting/taffy.generated.ts';
+import {
+  paragraphMeasurementPrototypes,
+  registerTaffyTextLeaf,
+  taffyBounds,
+} from './taffy-tree.ts';
+import type { ParagraphDemand, TextPolicy, TextRow } from '../../hosting/taffy.generated.ts';
 import { execution, PublishedLayoutValue } from './layout-context.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
@@ -366,6 +370,8 @@ export function captureRichParagraphConfiguration(
 }
 /** One engine paragraph with inline RenderBox children and scaled shared geometry. */
 export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(TransportParagraph) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderRichParagraph';
   protected override get childCountLimit(): number {
     return Infinity;
   }
@@ -664,6 +670,117 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
     return super.getWordBoundary(position);
   }
   private retainedDemand: ParagraphDemand | undefined;
+  // Width rows measured for the current layout revision. A layout at width W whose
+  // longest line is L has the same lines for every width from ceil(L) through W.
+  private textRows: readonly TextRow[] = [];
+  private textMinIntrinsic: number | undefined;
+  private textMaxIntrinsic: number | undefined;
+  private textRowsRevision = -1;
+  private textModelVersion = 0;
+  private textModelOff = false;
+  private get sharesTextRows(): boolean {
+    return !this.textModelOff && !this.children.length && !this.configuration.placeholderCount;
+  }
+  private syncTextRows(): void {
+    if (this.textRowsRevision === this._taffyRevision) return;
+    this.textRowsRevision = this._taffyRevision;
+    if (
+      !this.textRows.length &&
+      this.textMinIntrinsic === undefined &&
+      this.textMaxIntrinsic === undefined
+    )
+      return;
+    this.textRows = [];
+    this.textMinIntrinsic = this.textMaxIntrinsic = undefined;
+    this.textModelVersion++;
+  }
+  /** @internal */
+  _textModelVersion(): number {
+    this.syncTextRows();
+    return this.textModelVersion;
+  }
+  /** @internal */
+  _textModel(): TextPolicy | undefined {
+    this.syncTextRows();
+    if (
+      !this.sharesTextRows ||
+      (!this.textRows.length &&
+        this.textMinIntrinsic === undefined &&
+        this.textMaxIntrinsic === undefined)
+    )
+      return;
+    const options = this.configuration.paragraphOptions;
+    return {
+      soft_wrap: options?.softWrap !== false,
+      ellipsis: options?.overflow === 'ellipsis',
+      longest_line: this.painter.textWidthBasis === 'longestLine',
+      min_intrinsic: this.textMinIntrinsic ?? null,
+      max_intrinsic: this.textMaxIntrinsic ?? null,
+      rows: this.textRows as TextRow[],
+    };
+  }
+  /** @internal */
+  _disableTextModel(): void {
+    this.textModelOff = true;
+    this.textRows = [];
+    this.textMinIntrinsic = this.textMaxIntrinsic = undefined;
+    this.textModelVersion++;
+  }
+  private learnIntrinsic(minimum: boolean, value: number): void {
+    if (!this.sharesTextRows || !(value >= 0 && Number.isFinite(value))) return;
+    this.syncTextRows();
+    if ((minimum ? this.textMinIntrinsic : this.textMaxIntrinsic) === value) return;
+    if (minimum) this.textMinIntrinsic = value;
+    else this.textMaxIntrinsic = value;
+    this.textModelVersion++;
+  }
+  private learnTextRow(): void {
+    const demand = this.retainedDemand,
+      p = this.paragraph;
+    if (!this.sharesTextRows || !demand || !p) return;
+    this.syncTextRows();
+    const width = demand.max_width,
+      natural = this.painter.size,
+      basis = this.painter.textWidthBasis === 'longestLine' ? p.longestLine : p.maxIntrinsicWidth;
+    // The engine derives the size from these numbers alone. Share a row only
+    // when the same rule reproduces what the painter reported.
+    if (
+      !Object.is(Math.min(width, Math.max(demand.min_width, basis)), natural.width) ||
+      !Object.is(p.height, natural.height) ||
+      ![p.height, p.longestLine, p.maxIntrinsicWidth].every((n) => n >= 0 && Number.isFinite(n)) ||
+      !Number.isFinite(p.alphabeticBaseline) ||
+      !Number.isFinite(p.ideographicBaseline)
+    )
+      return;
+    const row: TextRow = {
+      from: Math.min(Math.ceil(p.longestLine), width),
+      up_to: !p.overflow && p.maxIntrinsicWidth <= width ? Infinity : width,
+      height: p.height,
+      longest_line: p.longestLine,
+      max_intrinsic: p.maxIntrinsicWidth,
+      alphabetic: p.alphabeticBaseline,
+      ideographic: p.ideographicBaseline,
+    };
+    const same = (r: TextRow) =>
+      r.height === row.height &&
+      r.longest_line === row.longest_line &&
+      r.max_intrinsic === row.max_intrinsic &&
+      r.alphabetic === row.alphabetic &&
+      r.ideographic === row.ideographic;
+    const rows: TextRow[] = [];
+    for (const r of this.textRows) {
+      if (r.up_to < row.from || r.from > row.up_to) rows.push(r);
+      else if (same(r)) {
+        if (r.from <= row.from && r.up_to >= row.up_to) return;
+        row.from = Math.min(row.from, r.from);
+        row.up_to = Math.max(row.up_to, r.up_to);
+      }
+      // An overlapping row with other metrics is older than this layout. Drop it.
+    }
+    rows.push(row);
+    this.textRows = rows.slice(-16);
+    this.textModelVersion++;
+  }
   private measurementDemand(
     constraints: BoxConstraints,
     intrinsic: boolean,
@@ -768,12 +885,16 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
   }
   protected override computeMinIntrinsicWidth(_height: number): LayoutResult<number> {
     return layoutSteps(this, function* () {
-      return (yield* readLayout(this.inlineIntrinsicGeometry(true))).minIntrinsicWidth;
+      const width = (yield* readLayout(this.inlineIntrinsicGeometry(true))).minIntrinsicWidth;
+      this.learnIntrinsic(true, width);
+      return width;
     });
   }
   protected override computeMaxIntrinsicWidth(_height: number): LayoutResult<number> {
     return layoutSteps(this, function* () {
-      return (yield* readLayout(this.inlineIntrinsicGeometry())).maxIntrinsicWidth;
+      const width = (yield* readLayout(this.inlineIntrinsicGeometry())).maxIntrinsicWidth;
+      this.learnIntrinsic(false, width);
+      return width;
     });
   }
   protected override computeMinIntrinsicHeight(width: number): LayoutResult<number> {
@@ -842,6 +963,7 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
       }
       this.updateCanonicalOverflow(size);
       this.publishInputPainter();
+      this.learnTextRow();
       return size;
     });
   }
@@ -1537,8 +1659,15 @@ function sourceConfiguration(
 }
 /** Source RenderParagraph API with explicit application text-engine ownership. */
 export class RenderParagraph extends RelayoutWhenSystemFontsChangeMixin(RenderRichParagraph) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderParagraph';
   static {
     paragraphMeasurementPrototypes.add(this.prototype);
+    registerTaffyTextLeaf(this.prototype, {
+      model: (node) => node._textModel(),
+      version: (node) => node._textModelVersion(),
+      disable: (node) => node._disableTextModel(),
+    });
   }
   private pixelRatio: number;
   constructor(

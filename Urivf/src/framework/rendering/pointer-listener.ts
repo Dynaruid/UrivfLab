@@ -59,6 +59,8 @@ export class HitTestBehavior {
   }
 }
 export abstract class RenderProxyBoxWithHitTestBehavior extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderProxyBoxWithHitTestBehavior';
   private behaviorValue: HitTestBehavior;
   constructor({
     behavior = HitTestBehavior.deferToChild,
@@ -133,6 +135,8 @@ export interface RenderPointerListenerOptions extends PointerListenerCallbacks {
   readonly child?: RenderBox<RenderObject>;
 }
 export class RenderPointerListener extends RenderProxyBoxWithHitTestBehavior {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderPointerListener';
   static {
     registerTaffyBox(
       this.prototype,

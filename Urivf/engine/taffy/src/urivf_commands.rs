@@ -90,8 +90,42 @@ pub struct AlignPolicy {
     pub x: f64,
     pub y: f64,
 }
+/// One measured paragraph layout. It holds for every layout width in `from..=up_to`.
+#[derive(Clone, Copy, PartialEq)]
+pub struct TextRow {
+    pub from: f64,
+    pub up_to: f64,
+    pub height: f64,
+    pub longest_line: f64,
+    pub max_intrinsic: f64,
+    pub alphabetic: f64,
+    pub ideographic: f64,
+}
+/// Width-independent measurements of an ordinary paragraph leaf. The frontend
+/// still owns shaping and line breaking; a width outside `rows` is measured there.
+#[derive(Clone, PartialEq)]
+pub struct TextPolicy {
+    pub soft_wrap: bool,
+    pub ellipsis: bool,
+    pub longest_line: bool,
+    pub min_intrinsic: Option<f64>,
+    pub max_intrinsic: Option<f64>,
+    pub rows: Vec<TextRow>,
+}
+/// A single-child box whose size follows one fixed rule. Exactly one rule is set.
+#[derive(Clone, Copy, PartialEq)]
+pub struct RulePolicy {
+    /// LimitedBox: the maximum applied on an unbounded axis.
+    pub limit: Option<Size>,
+    /// AspectRatio: width divided by height.
+    pub aspect: Option<f64>,
+    /// Offstage: takes the smallest size and still lays out its child.
+    pub offstage: bool,
+}
 #[derive(Clone, PartialEq)]
 pub struct BoxNode {
+    pub text: Option<TextPolicy>,
+    pub rule: Option<RulePolicy>,
     pub minimum: Option<Size>,
     pub flex: Option<FlexPolicy>,
     pub stack: Option<StackPolicy>,
@@ -238,6 +272,8 @@ pub struct TreeResult {
     pub changed: Vec<GeometryChange>,
     pub restored: Vec<RestoredGeometry>,
     pub visited: u32,
+    /// Paragraph leaf queries answered from measured rows without a frontend callback.
+    pub modeled: u32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -256,6 +292,18 @@ pub struct TreeResume {
     pub handle: u32,
     pub measured: Vec<NodeMeasurement>,
     pub cancel: bool,
+}
+pub struct ComputeStats {
+    pub calls: u32,
+    pub micros: f64,
+}
+/// Diagnostic totals of the native host's time inside the engine for this view.
+/// The WASM transport is synchronous and reports zero; its round trip is the computation.
+pub fn compute_stats(version: u32) -> Result<ComputeStats, BackendError> {
+    if version != 1 {
+        return Err("unsupported compute statistics version");
+    }
+    Ok(crate::tree::with_tree(|tree| tree.compute_stats()))
 }
 pub fn resume_tree(input: TreeResume) -> Result<TreeResult, BackendError> {
     crate::tree::with_tree(|tree| tree.resume(input))
@@ -2158,6 +2206,8 @@ pub fn trailing_toolbar(q: TrailingToolbar) -> Result<TrailingToolbarResult, Bac
 pub struct ExternalRevision {
     pub id: u32,
     pub revision: u32,
+    /// The leaf's current paragraph rows. They replace the registered ones.
+    pub text: Option<TextPolicy>,
 }
 pub struct PreparedBoxTree {
     pub known_return: u32,

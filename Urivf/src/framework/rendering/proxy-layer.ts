@@ -42,6 +42,8 @@ function anchor(value: Alignment): Alignment {
   return value;
 }
 export class RenderLeaderLayer extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderLeaderLayer';
   private connection: LayerLink;
   private previousLayoutSize: Size | null = null;
   private readonly retained = new LayerHandle<LeaderLayer>();
@@ -118,6 +120,8 @@ export interface RenderFollowerLayerOptions {
   readonly child?: RenderBox<RenderObject>;
 }
 export class RenderFollowerLayer extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderFollowerLayer';
   private connection: LayerLink;
   private showing: boolean;
   private displacement: Offset;

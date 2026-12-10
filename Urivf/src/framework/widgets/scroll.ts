@@ -679,6 +679,8 @@ class PageViewport extends RenderObjectWidget {
   }
 }
 class RenderPageViewport extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderPageViewport';
   protected override get childCountLimit(): number {
     return 1;
   }
@@ -933,6 +935,8 @@ class SliverViewport extends RenderObjectWidget {
   }
 }
 class RenderSliverList extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverList';
   configuration!: SliverViewport;
   override get clips(): boolean {
     return true;

@@ -39,6 +39,8 @@ export class DropdownMenuBody extends MultiChildRenderObjectWidget {
 }
 
 class RenderDropdownMenuBody extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderDropdownMenuBody';
   private readonly lastItemWidth = new PublishedLayoutValue(0);
   constructor(
     private width: number | null,

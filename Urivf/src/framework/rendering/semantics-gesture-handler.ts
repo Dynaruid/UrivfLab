@@ -27,6 +27,8 @@ export interface RenderSemanticsGestureHandlerOptions {
   readonly scrollFactor?: number;
 }
 export class RenderSemanticsGestureHandler extends RenderProxyBoxWithHitTestBehavior {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSemanticsGestureHandler';
   protected override markNeedsPaintAfterLayout(): void {
     const host = this.hasSourceSemanticsConfiguration ? null : this.hostMetadata();
     if (

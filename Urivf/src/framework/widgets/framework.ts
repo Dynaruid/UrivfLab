@@ -2914,6 +2914,8 @@ export class InheritedElement extends ProxyElement {
   }
 }
 export abstract class RenderObjectWidget extends Widget {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderObjectWidget';
   abstract createRenderObject(context: BuildContext): RenderObject;
   /** @internal Opt in only when creation applies the complete configuration.
    * Unknown/custom widgets retain their initial update hook. This does not
@@ -2931,6 +2933,8 @@ export abstract class RenderObjectWidget extends Widget {
 }
 const emptyParentDataWidgets: readonly ParentDataWidget<ParentData>[] = Object.freeze([]);
 export class RenderObjectElement extends Element {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderObjectElement';
   private render: RenderObject | undefined;
   private initiallyConfiguredWidget: RenderObjectWidget | undefined;
   private renderProjection: readonly RenderObject[] = emptyRenderObjects;

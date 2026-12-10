@@ -41,6 +41,8 @@ interface Drag {
 }
 /** Mouse/pen selection and horizontal touch drag, sharing the scroll arena. */
 export class RenderSelectableParagraph extends RenderParagraph implements GestureArenaMember {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSelectableParagraph';
   private readonly release: () => void;
   private readonly drags = new Map<number, Drag>();
   private lastMouseTap: { readonly position: Offset; readonly timeStamp: number } | null = null;

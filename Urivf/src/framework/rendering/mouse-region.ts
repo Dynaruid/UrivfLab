@@ -29,6 +29,8 @@ export interface RenderMouseRegionOptions {
   readonly hitTestBehavior?: MouseHitTestBehavior | null;
 }
 export class RenderMouseRegion extends RenderProxyBox implements MouseTrackerAnnotation {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderMouseRegion';
   static {
     registerTaffyBox(
       this.prototype,

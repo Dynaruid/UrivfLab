@@ -79,6 +79,8 @@ pub struct Tree {
     published: HashMap<u32, BoxGeometry>,
     alternate: HashMap<u32, BoxGeometry>,
     intrinsic: HashMap<u32, HashMap<(TreeQuery, u64), f64>>,
+    compute_calls: u32,
+    compute_micros: f64,
 }
 
 impl Tree {
@@ -87,15 +89,32 @@ impl Tree {
         packet: &[u8],
         op: fn(&[u8]) -> Result<Vec<u8>, BackendError>,
     ) -> Result<Vec<u8>, BackendError> {
-        ACTIVE.with_borrow_mut(|active| std::mem::swap(active, self));
-        struct Restore<'a>(&'a mut Tree);
-        impl Drop for Restore<'_> {
-            fn drop(&mut self) {
-                ACTIVE.with_borrow_mut(|active| std::mem::swap(active, self.0));
+        #[cfg(not(target_arch = "wasm32"))]
+        let started = std::time::Instant::now();
+        let result = {
+            ACTIVE.with_borrow_mut(|active| std::mem::swap(active, self));
+            struct Restore<'a>(&'a mut Tree);
+            impl Drop for Restore<'_> {
+                fn drop(&mut self) {
+                    ACTIVE.with_borrow_mut(|active| std::mem::swap(active, self.0));
+                }
             }
+            let _restore = Restore(self);
+            op(packet)
+        };
+        // Diagnostic totals for this view. A frame observer reads their difference.
+        self.compute_calls = self.compute_calls.wrapping_add(1);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.compute_micros += started.elapsed().as_secs_f64() * 1e6;
         }
-        let _restore = Restore(self);
-        op(packet)
+        result
+    }
+    pub(crate) fn compute_stats(&self) -> ComputeStats {
+        ComputeStats {
+            calls: self.compute_calls,
+            micros: self.compute_micros,
+        }
     }
 }
 
@@ -188,6 +207,92 @@ impl Bounds {
     }
 }
 
+impl TextPolicy {
+    const MAX_ROWS: usize = 16;
+    fn valid(&self) -> bool {
+        let measure = |n: f64| n >= 0.0 && n.is_finite();
+        self.rows.len() <= Self::MAX_ROWS
+            && self
+                .min_intrinsic
+                .into_iter()
+                .chain(self.max_intrinsic)
+                .all(measure)
+            && self.rows.iter().all(|r| {
+                r.from >= 0.0
+                    && r.from <= r.up_to
+                    && measure(r.height)
+                    && measure(r.longest_line)
+                    && measure(r.max_intrinsic)
+                    && r.alphabetic.is_finite()
+                    && r.ideographic.is_finite()
+            })
+    }
+    /// The frontend lays a paragraph out at the maximum width of its demand.
+    fn row(&self, bounds: Bounds) -> Option<(ParagraphDemand, &TextRow)> {
+        let demand = crate::leaf::paragraph(ParagraphRequest {
+            bounds,
+            soft_wrap: self.soft_wrap,
+            ellipsis: self.ellipsis,
+            intrinsic: false,
+        })
+        .ok()?;
+        let width = demand.max_width;
+        let row = self
+            .rows
+            .iter()
+            .find(|r| width >= r.from && width <= r.up_to)?;
+        Some((demand, row))
+    }
+    fn size(&self, bounds: Bounds) -> Option<Size> {
+        if !bounds.valid(true) {
+            return None;
+        }
+        let (demand, row) = self.row(bounds)?;
+        let basis = if self.longest_line {
+            row.longest_line
+        } else {
+            row.max_intrinsic
+        };
+        let width = demand.max_width.min(demand.min_width.max(basis));
+        if !width.is_finite() {
+            return None;
+        }
+        Some(bounds.constrain(width, row.height))
+    }
+    fn baseline(&self, bounds: Bounds, ideographic: bool) -> Option<f64> {
+        let (_, row) = self.row(bounds)?;
+        Some(if ideographic {
+            row.ideographic
+        } else {
+            row.alphabetic
+        })
+    }
+    fn intrinsic(&self, kind: TreeQuery, argument: f64) -> Option<f64> {
+        match kind {
+            TreeQuery::MinWidth => self.min_intrinsic,
+            TreeQuery::MaxWidth => self.max_intrinsic,
+            TreeQuery::MinHeight | TreeQuery::MaxHeight => {
+                let (_, row) = self.row(Bounds {
+                    min_width: argument,
+                    max_width: argument,
+                    min_height: 0.0,
+                    max_height: f64::INFINITY,
+                })?;
+                Some(row.height)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl RulePolicy {
+    fn valid(self) -> bool {
+        let set = [self.limit.is_some(), self.aspect.is_some(), self.offstage];
+        set.iter().filter(|v| **v).count() == 1
+            && self.limit.is_none_or(|m| m.width >= 0.0 && m.height >= 0.0)
+            && self.aspect.is_none_or(|r| r > 0.0 && r.is_finite())
+    }
+}
 impl BoxNode {
     fn padding_values(&self) -> Padding {
         self.padding.unwrap_or(Padding {
@@ -238,12 +343,17 @@ impl BoxNode {
                 self.wrap.is_some(),
                 self.padding.is_some(),
                 self.constrained.is_some(),
+                self.rule.is_some(),
             ]
             .iter()
             .filter(|v| **v)
             .count()
                 > 1
             || self.external_revision.is_some() && !self.children.is_empty()
+            || self
+                .text
+                .as_ref()
+                .is_some_and(|text| self.external_revision.is_none() || !text.valid())
             || self.wrap.is_none()
                 && self.flex.is_none()
                 && self.stack.is_none()
@@ -267,6 +377,7 @@ impl BoxNode {
                 .minimum
                 .is_some_and(|v| !(v.width >= 0.0 && v.height >= 0.0))
             || self.constrained.is_some_and(|c| !c.valid(false))
+            || self.rule.is_some_and(|rule| !rule.valid())
             || self.padding.is_some_and(|p| {
                 [p.top, p.left, p.right, p.bottom]
                     .iter()
@@ -292,6 +403,7 @@ struct Pass<'a> {
     path: HashSet<u32>,
     intrinsic: HashMap<u32, HashMap<(TreeQuery, u64), f64>>,
     visited: u32,
+    modeled: u32,
 }
 impl Pass<'_> {
     // Independent child measurements form one ordered batch. A flex or stack
@@ -331,13 +443,47 @@ impl Pass<'_> {
             self.store(geometry);
         }
     }
-    fn ask(&mut self, demand: NodeDemand) -> Result<NodeMeasurement, Evaluation> {
-        if let Some(value) = self
-            .answers
+    fn answered(&self, demand: &NodeDemand) -> Option<NodeMeasurement> {
+        self.answers
             .get(&demand.id)
-            .and_then(|values| values.iter().find(|(d, _)| *d == demand))
-        {
-            return Ok(value.1);
+            .and_then(|values| values.iter().find(|(d, _)| d == demand))
+            .map(|value| value.1)
+    }
+    /// A frontend measurement of this exact demand wins. Otherwise a paragraph
+    /// leaf answers from its measured rows, and only an uncovered width is asked.
+    fn ask_leaf(
+        &mut self,
+        node: &BoxNode,
+        demand: NodeDemand,
+    ) -> Result<NodeMeasurement, Evaluation> {
+        if let Some(value) = self.answered(&demand) {
+            return Ok(value);
+        }
+        if let Some(text) = &node.text {
+            let known = match demand.kind {
+                TreeQuery::Layout | TreeQuery::Dry => {
+                    text.size(demand.bounds).map(|size| NodeMeasurement {
+                        size: Some(size),
+                        scalar: None,
+                    })
+                }
+                TreeQuery::Baseline | TreeQuery::DryBaseline => text
+                    .baseline(demand.bounds, demand.argument == 1.0)
+                    .map(|scalar| NodeMeasurement {
+                        size: None,
+                        scalar: Some(scalar),
+                    }),
+                kind => text
+                    .intrinsic(kind, demand.argument)
+                    .map(|scalar| NodeMeasurement {
+                        size: None,
+                        scalar: Some(scalar),
+                    }),
+            };
+            if let Some(value) = known {
+                self.modeled += 1;
+                return Ok(value);
+            }
         }
         self.demands.push(demand);
         Err(Evaluation::Missing)
@@ -361,13 +507,19 @@ impl Pass<'_> {
             .ok_or("baseline requires measured geometry")?;
         if node.external_revision.is_some() {
             return Ok(self
-                .ask(NodeDemand {
-                    id,
-                    kind,
-                    argument,
-                    bounds: geometry.bounds,
-                })?
+                .ask_leaf(
+                    &node,
+                    NodeDemand {
+                        id,
+                        kind,
+                        argument,
+                        bounds: geometry.bounds,
+                    },
+                )?
                 .scalar);
+        }
+        if node.rule.is_some_and(|rule| rule.offstage) {
+            return Ok(None);
         }
         let mut answer: Option<f64> = None;
         let mut missing = false;
@@ -435,7 +587,7 @@ impl Pass<'_> {
                     max_height: f64::INFINITY,
                 },
             };
-            self.ask(demand)?
+            self.ask_leaf(&node, demand)?
                 .scalar
                 .ok_or("external intrinsic measurement is missing")?
         } else if let Some(policy) = node.wrap {
@@ -469,6 +621,24 @@ impl Pass<'_> {
                     m.height
                 }),
                 None => 0.0,
+            }
+        } else if node.rule.is_some_and(|rule| rule.offstage) {
+            0.0
+        } else if let Some(ratio) = node.rule.and_then(|rule| rule.aspect) {
+            if argument.is_nan() {
+                return Err("invalid intrinsic extent".into());
+            }
+            if argument.is_finite() {
+                if width {
+                    argument * ratio
+                } else {
+                    argument / ratio
+                }
+            } else {
+                match node.children.first() {
+                    Some(child) => self.intrinsic_size(*child, kind, argument)?,
+                    None => 0.0,
+                }
             }
         } else if let Some(p) = node.align {
             let child = match node.children.first() {
@@ -553,12 +723,15 @@ impl Pass<'_> {
                 TreeQuery::Layout
             };
             let size = self
-                .ask(NodeDemand {
-                    id,
-                    bounds,
-                    kind,
-                    argument: 0.0,
-                })?
+                .ask_leaf(
+                    &node,
+                    NodeDemand {
+                        id,
+                        bounds,
+                        kind,
+                        argument: 0.0,
+                    },
+                )?
                 .size
                 .ok_or("missing external measurement")?;
             if !size.width.is_finite()
@@ -680,6 +853,44 @@ impl Pass<'_> {
                 for (d, size) in step.requests.into_iter().zip(sizes) {
                     slots[d.index as usize].size = Some(size);
                 }
+            }
+        } else if let Some(rule) = node.rule {
+            let child = node.children.first().copied();
+            let origin = Offset { x: 0.0, y: 0.0 };
+            if let Some(maximum) = rule.limit {
+                let inner = crate::sizing::limit(LimitBox { bounds, maximum })?;
+                let natural = match child {
+                    Some(child) => {
+                        let size = self.measure(child, inner)?;
+                        self.offset(child, origin);
+                        size
+                    }
+                    None => inner.constrain(0.0, 0.0),
+                };
+                (bounds.constrain(natural.width, natural.height), false)
+            } else if let Some(ratio) = rule.aspect {
+                let size = crate::sizing::aspect(AspectBox { bounds, ratio })?;
+                if let Some(child) = child {
+                    self.measure(
+                        child,
+                        Bounds {
+                            min_width: size.width,
+                            max_width: size.width,
+                            min_height: size.height,
+                            max_height: size.height,
+                        },
+                    )?;
+                    self.offset(child, origin);
+                }
+                (size, false)
+            } else {
+                // An offstage box reports no size of its child, but the child is
+                // still laid out. A dry measurement does not visit it.
+                if let (Some(child), false) = (child, self.dry) {
+                    self.measure(child, bounds)?;
+                    self.offset(child, origin);
+                }
+                (bounds.constrain(0.0, 0.0), false)
             }
         } else if let Some(p) = node.align {
             let child = match node.children.first() {
@@ -877,6 +1088,7 @@ impl Tree {
             path: HashSet::new(),
             intrinsic: HashMap::new(),
             visited: 0,
+            modeled: 0,
         }
     }
     fn measured_ancestors(&self, answers: &Answers) -> HashSet<u32> {
@@ -1108,6 +1320,7 @@ impl Tree {
                             .nodes
                             .get(&update.id)
                             .is_none_or(|node| node.external_revision.is_none())
+                        || update.text.as_ref().is_some_and(|text| !text.valid())
                     {
                         return Err("invalid prepared external revision");
                     }
@@ -1151,7 +1364,9 @@ impl Tree {
             for update in revisions {
                 self.projections
                     .retain(|p| !p.source.iter().any(|s| s.id == update.id));
-                self.nodes.get_mut(&update.id).unwrap().external_revision = Some(update.revision);
+                let node = self.nodes.get_mut(&update.id).unwrap();
+                node.external_revision = Some(update.revision);
+                node.text = update.text;
                 let mut cursor = Some(update.id);
                 while let Some(id) = cursor {
                     self.intrinsic.remove(&id);
@@ -1455,6 +1670,7 @@ impl Tree {
             path: HashSet::new(),
             intrinsic: HashMap::new(),
             visited: 0,
+            modeled: 0,
         };
         if !(q.argument >= 0.0) {
             return Err("invalid intrinsic dimension");
@@ -1505,6 +1721,7 @@ impl Tree {
             order,
             intrinsic,
             visited,
+            modeled,
             ..
         } = pass;
         // All fallible validation and computation precedes mutation of the live session.
@@ -1557,6 +1774,7 @@ impl Tree {
             changed: updates,
             restored,
             visited,
+            modeled,
         })
     }
 }
@@ -1635,6 +1853,7 @@ impl TreeResult {
             changed: Vec::new(),
             restored: Vec::new(),
             visited: 0,
+            modeled: 0,
         }
     }
 }
@@ -1648,6 +1867,8 @@ pub(crate) fn single(q: SingleBox) -> Result<SinglePlacement, BackendError> {
         align: None,
         children: Vec::new(),
         external_revision: None,
+        text: None,
+        rule: None,
         wrap: None,
         padding: q.padding,
         constrained: q.constrained,

@@ -35,6 +35,8 @@ export interface RenderIgnorePointerOptions {
   readonly ignoring?: boolean;
 }
 export class RenderIgnorePointer extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderIgnorePointer';
   protected override markNeedsPaintAfterLayout(): void {
     if (
       this.hasStaticLayoutSemantics(
@@ -85,6 +87,8 @@ export interface RenderAbsorbPointerOptions {
   readonly absorbing?: boolean;
 }
 export class RenderAbsorbPointer extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderAbsorbPointer';
   protected override markNeedsPaintAfterLayout(): void {
     if (
       this.hasStaticLayoutSemantics(

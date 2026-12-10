@@ -34,6 +34,8 @@ export function fixedTreeExtent(builder: Function): number | null {
 }
 /** Core owns construction/layout; the complete generated source owns painting. */
 export abstract class TreeRenderHost extends RenderSliverVariedExtentList {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'TreeRenderHost';
   abstract sourcePaint(context: PaintingContext, offset: Offset): void;
   protected override performLayout(): LayoutResult<void> {
     const parentPerformLayout = super.performLayout.bind(this);

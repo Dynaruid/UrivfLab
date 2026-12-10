@@ -274,6 +274,8 @@ interface Geometry {
   readonly baseline: number | null;
 }
 export class RenderTable extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderTable';
   private columnCount = 0;
   private rowCount = 0;
   private grid: readonly (Box | null)[] = Object.freeze([]);

@@ -13,6 +13,10 @@ export function tauriCommands(send: (command: string, packet: Uint8Array) => Pro
       const bytes = await send("plugin:urivf-platform|taffy_publish_box_transition", wire.encode_publish_box_transition(input, generation));
       return wire.decode_publish_box_transition(responseBytes(bytes), generation);
     },
+    async compute_stats(input: number, generation: number) {
+      const bytes = await send("plugin:urivf-platform|taffy_compute_stats", wire.encode_compute_stats(input, generation));
+      return wire.decode_compute_stats(responseBytes(bytes), generation);
+    },
     async resume_tree(input: wire.TreeResume, generation: number) {
       const bytes = await send("plugin:urivf-platform|taffy_resume_tree", wire.encode_resume_tree(input, generation));
       return wire.decode_resume_tree(responseBytes(bytes), generation);

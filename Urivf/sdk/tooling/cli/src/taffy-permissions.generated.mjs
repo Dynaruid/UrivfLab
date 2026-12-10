@@ -4,6 +4,7 @@ export const taffyPermissions = [
   "urivf-platform:allow-taffy-close",
   "urivf-platform:allow-taffy-restore-box-transition",
   "urivf-platform:allow-taffy-publish-box-transition",
+  "urivf-platform:allow-taffy-compute-stats",
   "urivf-platform:allow-taffy-resume-tree",
   "urivf-platform:allow-taffy-layout-tree",
   "urivf-platform:allow-taffy-layout-wrap",

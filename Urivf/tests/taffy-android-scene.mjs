@@ -8,12 +8,18 @@ import {
   elevationLabels,
   endFrameIntervals,
   summarizeFrameIntervals,
+  frameBreakdown,
+  installFrameProbe,
 } from './taffy-frame-intervals.mjs';
 import assert from 'node:assert/strict';
 const serial = process.argv[2] ?? 'emulator-5554';
 if (!/^emulator-\d+$/.test(serial)) throw Error('Expected an Android emulator serial');
 const sceneName = process.argv.slice(3).find((arg) => !arg.startsWith('--')) ?? 'grid';
-if (!['elevation', 'grid', 'wrap', 'gallery', 'ime', 'drag-gallery', 'drag', 'burst'].includes(sceneName))
+if (
+  !['elevation', 'grid', 'wrap', 'gallery', 'ime', 'drag-gallery', 'drag', 'burst'].includes(
+    sceneName,
+  )
+)
   throw Error('Unknown scene: ' + sceneName);
 const editing = sceneName === 'ime';
 const galleryDrag = sceneName === 'drag-gallery';
@@ -45,13 +51,15 @@ function elevationGrids(columns) {
   const grids = [];
   function visit(node) {
     if (node.gridDelegate) {
-      grids.push(node.activeChildren.map((tile) => ({
-        index: tile.parentData.index,
-        main: tile.parentData.layoutOffset,
-        cross: tile.parentData.crossAxisOffset,
-        width: tile.size.width,
-        height: tile.size.height,
-      })));
+      grids.push(
+        node.activeChildren.map((tile) => ({
+          index: tile.parentData.index,
+          main: tile.parentData.layoutOffset,
+          cross: tile.parentData.crossAxisOffset,
+          width: tile.size.width,
+          height: tile.size.height,
+        })),
+      );
     } else for (const child of node.children) visit(child);
   }
   visit(window.urivfSceneRoot.pipeline.rootNode);
@@ -270,9 +278,16 @@ try {
     return false;
   })()`;
   const { breakpointId } = await send('Debugger.setBreakpointByUrl', { ...location, condition });
+  // The Testbed enables its public frame buffer when this probe exists at startup.
+  await send('Page.enable');
+  if (!wideGrid)
+    await send('Page.addScriptToEvaluateOnNewDocument', {
+      source: '(' + installFrameProbe.toString() + ')()',
+    });
   if (elevation)
     await send('Page.addScriptToEvaluateOnNewDocument', {
-      source: 'window.urivfTestbedCheckpointProbe = () => ' +
+      source:
+        'window.urivfTestbedCheckpointProbe = () => ' +
         JSON.stringify('taffy-elevation-' + process.pid + '-' + Date.now()),
     });
   if (wideGrid) await metrics(width - 20);
@@ -444,9 +459,22 @@ try {
       window.urivfIpcMeasurement = window.urivfSceneRoot?.pipeline?.taffy?.measureHost?.();
     });
     const samples = [],
+      diagnosed = [],
       intervals = [];
+    const probed = await evaluate(() => typeof window.readLayoutSamples === 'function');
+    if (!probed)
+      console.log(
+        'frame probe unavailable',
+        JSON.stringify(
+          await evaluate(() => ({
+            installed: typeof window.urivfTestbedFrameProbe,
+            samples: Array.isArray(window.samples),
+          })),
+        ),
+      );
     for (let i = 0; i < 8; i++) {
       const n = await count();
+      const listed = probed ? await evaluate(() => window.readLayoutSamples().length) : 0;
       const targetWidth = i % 2 ? width : width - (grid ? 80 : wrap ? 120 : 32);
       await evaluate(beginFrameIntervals);
       await metrics(targetWidth);
@@ -460,6 +488,18 @@ try {
         ),
       );
       samples.push(sample);
+      if (probed)
+        diagnosed.push(
+          await waitFor(() =>
+            evaluate(
+              '(() => { const s = window.readLayoutSamples().slice(' +
+                listed +
+                ').filter(s=>s.layout>0 && Math.abs(s.width-' +
+                targetWidth +
+                ')<1).sort((a,b)=>b.layout-a.layout)[0]; return s && s.id; })()',
+            ),
+          ),
+        );
       if (elevation && i < 2) {
         tiles[targetWidth] = await waitFor(
           () => evaluate('(' + elevationGrids + ')(' + (i ? 6 : 3) + ')'),
@@ -482,6 +522,16 @@ try {
       );
     }
     const sorted = samples.map((s) => s.layout).sort((a, b) => a - b);
+    if (probed) {
+      // Native compute totals arrive in a host reply after the frame was published.
+      await pause(500);
+      const frames = await evaluate(
+        '(() => { const ids = ' +
+          JSON.stringify(diagnosed) +
+          '; const all = window.readLayoutSamples(); return ids.map(id => all.find(s => s.id === id)); })()',
+      );
+      console.log(name + ' frames', JSON.stringify(frameBreakdown(frames)));
+    }
     results.push({
       scene: name,
       ...(hostTrace
@@ -520,7 +570,7 @@ try {
     await evaluate(() => {
       const root = window.urivfSceneRoot;
       const submitted = root.frameSubmitted;
-      const frames = window.urivfSubmittedWidths = [];
+      const frames = (window.urivfSubmittedWidths = []);
       const host = root.pipeline.taffy.measureHost();
       root.frameSubmitted = function (token) {
         frames.push({ width: token.metrics.logicalWidth, time: performance.now() });
@@ -539,11 +589,15 @@ try {
       await metrics(targetWidth);
       if (targetWidth !== widths.at(-1)) await pause(30);
     }
-    const frame = await waitFor(() => evaluate('window.urivfSubmittedWidths.find(f=>f.width===375)'));
+    const frame = await waitFor(() =>
+      evaluate('window.urivfSubmittedWidths.find(f=>f.width===375)'),
+    );
     results.push({
-      scene: 'gallery-resize-burst', widths,
-      toFinalMs: frame.time - start, afterLastMs: frame.time - last,
-      publishedWidths: await evaluate(() => window.urivfSubmittedWidths.map(f => f.width)),
+      scene: 'gallery-resize-burst',
+      widths,
+      toFinalMs: frame.time - start,
+      afterLastMs: frame.time - last,
+      publishedWidths: await evaluate(() => window.urivfSubmittedWidths.map((f) => f.width)),
       transport: await evaluate(() => window.urivfEndBurst()),
     });
   } else if (elevation) {
@@ -619,17 +673,22 @@ try {
         const root = window.urivfSceneRoot;
         const submit = root.frameSubmitted;
         const host = root.pipeline.taffy.measureHost();
-        const frames = window.urivfDragFrames = [];
+        const frames = (window.urivfDragFrames = []);
         root.frameSubmitted = function (token) {
           frames.push({ time: performance.now(), input: token.inputSequence });
           return submit.call(this, token);
         };
-        window.urivfEndDrag = () => { root.frameSubmitted = submit; return host.finish(); };
+        window.urivfEndDrag = () => {
+          root.frameSubmitted = submit;
+          return host.finish();
+        };
       });
       const start = await evaluate(() => performance.now());
-      const touch = (type, y) => send('Input.dispatchTouchEvent', {
-        type, touchPoints: y === undefined ? [] : [{ x: 290, y }],
-      });
+      const touch = (type, y) =>
+        send('Input.dispatchTouchEvent', {
+          type,
+          touchPoints: y === undefined ? [] : [{ x: 290, y }],
+        });
       await touch('touchStart', 680);
       for (let i = 1; i <= 16; i++) {
         await touch('touchMove', 680 - 24 * i);
@@ -643,16 +702,28 @@ try {
         return !now || now.y < first.y - 20;
       });
       const frames = await evaluate(() => window.urivfDragFrames);
-      const visible = frames.filter(f => f.time >= start && f.time <= end);
-      const points = [start, ...visible.map(f => f.time), end];
-      results.push({ scene: galleryDrag ? 'gallery-drag' : 'mixed-scroll-drag', moves: 16, durationMs: end - start, transport,
-        ...(galleryDrag ? { preparation: await evaluate(() => {
-          const s = window.urivfSceneRoot.buildOwner.preparationStats;
-          return { idleSlices:s.idleSlices, preparedColdChildren:s.preparedColdChildren,
-            requiredColdChildren:s.requiredColdChildren, forced:s.forced };
-        }) } : {}),
+      const visible = frames.filter((f) => f.time >= start && f.time <= end);
+      const points = [start, ...visible.map((f) => f.time), end];
+      results.push({
+        scene: galleryDrag ? 'gallery-drag' : 'mixed-scroll-drag',
+        moves: 16,
+        durationMs: end - start,
+        transport,
+        ...(galleryDrag
+          ? {
+              preparation: await evaluate(() => {
+                const s = window.urivfSceneRoot.buildOwner.preparationStats;
+                return {
+                  idleSlices: s.idleSlices,
+                  preparedColdChildren: s.preparedColdChildren,
+                  requiredColdChildren: s.requiredColdChildren,
+                  forced: s.forced,
+                };
+              }),
+            }
+          : {}),
         submissionsDuringDrag: visible.length,
-        longestSubmissionGapMs: Math.max(...points.slice(1).map((t,i) => t - points[i])),
+        longestSubmissionGapMs: Math.max(...points.slice(1).map((t, i) => t - points[i])),
       });
     } else if (editing) results.push(await verifyImeResize());
     else {

@@ -1350,6 +1350,8 @@ export class ColoredBox extends SourceSingleChildRenderObjectWidget {
 }
 /** @internal Shared canonical configuration identity for the native App bridge. */
 export class RenderColoredBox extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderColoredBox';
   constructor(
     private currentColor: number,
     private antiAlias: boolean,

@@ -183,6 +183,8 @@ class LargeTitle extends SingleChildRenderObjectWidget {
 }
 
 class RenderLargeTitle extends RenderShiftedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderLargeTitle';
   private readonly titleScale = new PublishedLayoutValue(1);
 
   constructor(

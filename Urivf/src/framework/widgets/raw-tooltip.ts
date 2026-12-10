@@ -338,6 +338,8 @@ class ExclusiveMouseRegion extends MouseRegion {
   }
 }
 class RenderExclusiveMouseRegion extends RenderMouseRegion {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderExclusiveMouseRegion';
   private static outermost = true;
   private static found = false;
   override hitTest(
@@ -392,6 +394,8 @@ class TooltipPositionWidget extends SingleChildRenderObjectWidget {
   }
 }
 class RenderTooltipPosition extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderTooltipPosition';
   private readonly placement = new PublishedLayoutValue<{
     key: readonly unknown[];
     offset: Offset;

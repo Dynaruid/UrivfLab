@@ -47,6 +47,8 @@ function failures(errors: unknown[], message: string): void {
   if (errors.length > 1) throw new AggregateError(errors, message);
 }
 export class RenderImage extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderImage';
   private value: Image | null = null;
   private w: number | null = null;
   private h: number | null = null;

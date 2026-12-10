@@ -73,6 +73,8 @@ export abstract class FlowDelegate {
 }
 const transforms = new WeakMap<FlowParentData, TransformMatrix | null>();
 export class FlowParentData extends ContainerBoxParentData<RenderBox<RenderObject>> {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'FlowParentData';
   override detach(): void {
     transforms.delete(this);
     super.detach();
@@ -136,6 +138,8 @@ export interface RenderFlowOptions {
 }
 /** Paint-time child placement; records value commands and never owns GPU objects. */
 export class RenderFlow extends RenderBox implements FlowPaintingContext {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderFlow';
   private current: FlowDelegate;
   private clipping: FlowClipBehavior;
   private subscription: Subscription | undefined;

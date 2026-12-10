@@ -467,6 +467,8 @@ class _DismissibleResize extends SingleChildRenderObjectWidget {
   }
 }
 class _RenderDismissibleResize extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = '_RenderDismissibleResize';
   private verticalDismiss = false;
   private collapseFactor = 1;
   configure(vertical: boolean, factor: number): void {

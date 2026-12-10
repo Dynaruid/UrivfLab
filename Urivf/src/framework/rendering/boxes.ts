@@ -6,6 +6,7 @@ import {
   singleBoxLayout,
   singlePlacement,
   taffyBounds,
+  taffyRule,
 } from './taffy-tree.ts';
 import { measureFlex } from './taffy-flex.ts';
 import { layoutMeasurements } from '../../hosting/taffy.ts';
@@ -58,6 +59,8 @@ import { ImageConfiguration } from '../painting/image-configuration.ts';
 import { valueEquals } from '../painting/value-equality.ts';
 import type { StackSlot, FlexPolicy, ChildMeasurement } from '../../hosting/taffy.generated.ts';
 export class RenderProxyBox extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderProxyBox';
   static {
     registerTaffyBox(this.prototype, () => ({}));
   }
@@ -104,6 +107,8 @@ export class RenderProxyBox extends RenderBox {
   }
 }
 export class RenderConstrainedBox extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderConstrainedBox';
   static {
     registerTaffyBox(this.prototype, (node) => ({ constrained: taffyBounds(node.extra) }));
   }
@@ -180,6 +185,8 @@ export class RenderConstrainedBox extends RenderProxyBox {
   }
 }
 export class RenderPadding extends RenderShiftedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderPadding';
   static {
     registerTaffyBox(this.prototype, (node) => {
       const { left, top, right, bottom } = node._resolvedPadding;
@@ -327,6 +334,8 @@ export interface RenderPositionedBoxOptions extends RenderAligningShiftedBoxOpti
   readonly shrink?: boolean;
 }
 export class RenderPositionedBox extends RenderAligningShiftedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderPositionedBox';
   static {
     registerTaffyBox(
       this.prototype,
@@ -527,7 +536,10 @@ export class RenderPositionedBox extends RenderAligningShiftedBox {
   }
 }
 /** W5 constructor compatibility; new widgets use RenderPositionedBox. */
-export class RenderAlign extends RenderPositionedBox {}
+export class RenderAlign extends RenderPositionedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderAlign';
+}
 export interface SizingChildOptions {
   readonly child?: RenderBox<RenderObject>;
 }
@@ -578,6 +590,15 @@ const wetChild: ChildLayouter = (child, constraints) => {
 
 /** Limits only axes that arrive with an unbounded maximum. */
 export class RenderLimitedBox extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderLimitedBox';
+  static {
+    registerTaffyBox(this.prototype, (node) => ({
+      rule: taffyRule({
+        limit: { width: node.maxWidth, height: node.maxHeight },
+      }),
+    }));
+  }
   private _maxWidth: number;
   private _maxHeight: number;
   constructor(options?: RenderLimitedBoxOptions);
@@ -639,10 +660,14 @@ export class RenderLimitedBox extends RenderProxyBox {
     });
   }
   protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
-    return this._computeSize(c, dryChild);
+    return (
+      managedBoxLayout(this, c, true, this.requiredLayoutSession) ?? this._computeSize(c, dryChild)
+    );
   }
   protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
-    return this._computeSize(c, wetChild);
+    return (
+      managedBoxLayout(this, c, false, this.requiredLayoutSession) ?? this._computeSize(c, wetChild)
+    );
   }
 }
 
@@ -650,6 +675,13 @@ export interface RenderAspectRatioOptions extends SizingChildOptions {
   readonly aspectRatio: number;
 }
 export class RenderAspectRatio extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderAspectRatio';
+  static {
+    registerTaffyBox(this.prototype, (node) => ({
+      rule: taffyRule({ aspect: node.aspectRatio }),
+    }));
+  }
   private _aspectRatio: number;
   constructor(options: RenderAspectRatioOptions);
   constructor(aspectRatio: number, child?: RenderBox<RenderObject>);
@@ -731,6 +763,8 @@ export class RenderAspectRatio extends RenderProxyBox {
   }
   protected override performLayout(c: BoxConstraints): LayoutResult<Size> {
     return layoutSteps(this, function* () {
+      const managed = managedBoxLayout(this, c, false, this.requiredLayoutSession);
+      if (managed !== undefined) return managed;
       const size = yield* readLayout(this.getDryLayout(c));
       if (this.child) {
         yield* readLayout(this.child.layout(BoxConstraints.tight(size)));
@@ -746,6 +780,8 @@ export interface RenderIntrinsicWidthOptions extends SizingChildOptions {
   readonly stepHeight?: number | null;
 }
 export class RenderIntrinsicWidth extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderIntrinsicWidth';
   private _stepWidth: number | null;
   private _stepHeight: number | null;
   constructor(options?: RenderIntrinsicWidthOptions);
@@ -897,6 +933,8 @@ export class RenderIntrinsicWidth extends RenderProxyBox {
 }
 
 export class RenderIntrinsicHeight extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderIntrinsicHeight';
   constructor(options?: SizingChildOptions);
   constructor(child?: RenderBox<RenderObject>);
   constructor(value: SizingChildOptions | RenderBox<RenderObject> = {}) {
@@ -970,6 +1008,8 @@ export class RenderIntrinsicHeight extends RenderProxyBox {
 }
 
 export class RenderIgnoreBaseline extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderIgnoreBaseline';
   constructor(options?: SizingChildOptions);
   constructor(child?: RenderBox<RenderObject>);
   constructor(value: SizingChildOptions | RenderBox<RenderObject> = {}) {
@@ -988,6 +1028,8 @@ export interface RenderBaselineOptions extends SizingChildOptions {
   readonly baselineType: TextBaseline;
 }
 export class RenderBaseline extends RenderShiftedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderBaseline';
   private _baseline: number;
   private _baselineType: TextBaseline;
   constructor(options: RenderBaselineOptions);
@@ -1093,6 +1135,8 @@ export interface FlexItem {
   readonly fit: 'tight' | 'loose';
 }
 export class FlexParentData extends ContainerBoxParentData<RenderBox> {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'FlexParentData';
   flex = 0;
   fit: 'tight' | 'loose' = 'tight';
 }
@@ -1145,6 +1189,8 @@ const wetFlexBaseline = (
   baseline: TextBaseline,
 ): LayoutResult<number | null> => child.getDistanceToBaseline(baseline, { onlyReal: true });
 export class RenderFlex extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderFlex';
   static {
     registerTaffyBox(
       this.prototype,
@@ -1798,6 +1844,8 @@ export class RelativeRect {
   }
 }
 export class StackParentData extends ContainerBoxParentData<RenderBox> {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'StackParentData';
   _taffySlot(): StackSlot {
     return {
       positioned: this.isPositioned,
@@ -1869,6 +1917,8 @@ export interface RenderStackOptions {
   readonly clipBehavior?: Clip;
 }
 export class RenderStack extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderStack';
   static {
     registerTaffyBox(
       this.prototype,
@@ -2232,6 +2282,8 @@ export class RenderStack extends RenderBox {
   }
 }
 export class RenderDecoratedBox extends RenderConstrainedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderDecoratedBox';
   private value: Decoration;
   private placement: DecorationPosition = 'background';
   private config = ImageConfiguration.empty;
@@ -2377,6 +2429,8 @@ export class RenderDecoratedBox extends RenderConstrainedBox {
   }
 }
 export class RenderClip extends RenderConstrainedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderClip';
   override get clips(): boolean {
     return true;
   }
@@ -2395,6 +2449,8 @@ export interface TransformOptions {
   readonly filterQuality?: FilterQuality | null;
 }
 export class RenderTransform extends RenderConstrainedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderTransform';
   private value: TransformMatrix;
   private pivot: Offset | null = null;
   private aligned: AlignmentGeometry | null = null;
@@ -2628,6 +2684,8 @@ export class RenderTransform extends RenderConstrainedBox {
   }
 }
 export class RenderImage extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderImage';
   protected override get childCountLimit(): number {
     return 0;
   }
@@ -2696,6 +2754,8 @@ RenderBox._registerGeometryLayoutSemantics(
 );
 /** Shared selection identity; concrete paragraphs own their source configuration and layout. */
 export abstract class RenderParagraph extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderParagraph';
   protected override get childCountLimit(): number {
     return 0;
   }

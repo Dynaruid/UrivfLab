@@ -129,6 +129,31 @@ class WebParagraphFonts {
     this.styles.clear();
   }
 }
+/** One shaped CanvasKit paragraph serves every layout width of the same text,
+ * styles and font catalog. A new width repeats line breaking only. */
+class ShapedParagraph {
+  owners = 0;
+  private width = NaN;
+  hyphenGlyphs: Map<TextRunStyle | undefined, Paragraph> | undefined;
+  unresolvedGlyphs = 0;
+  constructor(
+    readonly key: string | undefined,
+    private readonly paragraph: Paragraph,
+    private readonly stats: { relayouts: number },
+  ) {}
+  at(width: number): Paragraph {
+    if (!Object.is(this.width, width)) {
+      if (!Number.isNaN(this.width)) this.stats.relayouts++;
+      this.paragraph.layout(width);
+      this.width = width;
+    }
+    return this.paragraph;
+  }
+  delete(): void {
+    this.paragraph.delete();
+    if (this.hyphenGlyphs) for (const glyph of this.hyphenGlyphs.values()) glyph.delete();
+  }
+}
 interface Entry extends WebParagraphDrawing {
   layout: TextLayout;
   fonts: FontProviderLease<Font, WebParagraphFonts>;
@@ -246,6 +271,8 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
   }
   private fonts = new Map<string, Font>();
   private paragraphs = new Map<string, Entry>();
+  private readonly shaped = new Map<string, ShapedParagraph>();
+  private readonly shapingStats = { builds: 0, reuses: 0, relayouts: 0 };
   private pending = new Map<number, Pending>();
   private events: RendererEvents;
   private metrics: WebSurfaceMetrics | undefined;
@@ -532,6 +559,8 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
     return Object.freeze({
       cache: this.layoutCache?.debugStats,
       paragraphs: this.paragraphs.size,
+      shaped: this.shaped.size,
+      shaping: { ...this.shapingStats },
       producers,
       retainedOnly: this.paragraphs.size - live,
       fontProviders: this.providers?.debugProviderCount ?? 0,
@@ -1041,13 +1070,18 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
     if (primaryFamily === undefined)
       throw new Error('Primary paragraph font is not in the captured catalog');
     const fonts = this.providers!.acquire(snapshot.font, catalog);
-    let paragraph: Paragraph | undefined,
-      admitted = false,
+    const shapeKey = cache.shapeKey(cacheKey, snapshot, catalog);
+    let shaped = shapeKey === undefined ? undefined : this.shaped.get(shapeKey);
+    let admitted = false,
       paintResources: TextPaintResources | undefined;
-    let hyphenGlyphs: Map<TextRunStyle | undefined, Paragraph> | undefined;
+    // Only a paragraph without another layout owner is retired with this layout.
     const retireParagraphs = () => {
-      paragraph?.delete();
-      if (hyphenGlyphs) for (const glyph of hyphenGlyphs.values()) glyph.delete();
+      const value = shaped;
+      if (!value || value.owners > 0) return;
+      shaped = undefined;
+      if (value.key !== undefined && this.shaped.get(value.key) === value)
+        this.shaped.delete(value.key);
+      value.delete();
     };
     const temporary: { delete(): void }[] = [],
       uncertainTemporary: { delete(): void }[] = [];
@@ -1077,7 +1111,6 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
           ? this.ck.ParagraphBuilder.MakeFromFontCollection(style, collection)
           : this.ck.ParagraphBuilder.MakeFromFontProvider(style, fonts.provider.fontProvider);
       };
-      builder = makeBuilder(snapshot);
       const push = (style: TextRunStyle) => {
         const native = webTextStyle(this.ck, snapshot, style, primaryFamily, fonts.families);
         if (!style.foreground && !style.background) {
@@ -1099,37 +1132,49 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
         );
         builder!.pushPaintStyle(native, foreground, background);
       };
-      buildStyledText(snapshot, {
-        push,
-        pop: () => builder!.pop(),
-        addText: (text) => builder!.addText(text),
-        addPlaceholder: (p) =>
-          builder!.addPlaceholder(
-            p.width,
-            p.height,
-            this.ck.PlaceholderAlignment[
-              (p.alignment[0]!.toUpperCase() + p.alignment.slice(1)) as
-                | 'Baseline'
-                | 'AboveBaseline'
-                | 'BelowBaseline'
-                | 'Top'
-                | 'Bottom'
-                | 'Middle'
-            ],
-            p.baseline === 'ideographic'
-              ? this.ck.TextBaseline.Ideographic
-              : this.ck.TextBaseline.Alphabetic,
-            p.baselineOffset,
-          ),
-      });
-      paragraph = builder.build();
-      builder.delete();
-      builder = undefined;
-      releaseTemporary();
-      paragraph.layout(snapshot.width);
-      const missingCodePoints = paragraph.unresolvedCodepoints();
-      const unresolvedGlyphs = missingCodePoints.length;
-      if (unresolvedGlyphs) this.onMissingGlyphs?.(missingCodePoints);
+      const shapedBefore = shaped !== undefined;
+      if (shaped) this.shapingStats.reuses++;
+      else {
+        builder = makeBuilder(snapshot);
+        buildStyledText(snapshot, {
+          push,
+          pop: () => builder!.pop(),
+          addText: (text) => builder!.addText(text),
+          addPlaceholder: (p) =>
+            builder!.addPlaceholder(
+              p.width,
+              p.height,
+              this.ck.PlaceholderAlignment[
+                (p.alignment[0]!.toUpperCase() + p.alignment.slice(1)) as
+                  | 'Baseline'
+                  | 'AboveBaseline'
+                  | 'BelowBaseline'
+                  | 'Top'
+                  | 'Bottom'
+                  | 'Middle'
+              ],
+              p.baseline === 'ideographic'
+                ? this.ck.TextBaseline.Ideographic
+                : this.ck.TextBaseline.Alphabetic,
+              p.baselineOffset,
+            ),
+        });
+        const built = builder.build();
+        shaped = new ShapedParagraph(shapeKey, built, this.shapingStats);
+        this.shapingStats.builds++;
+        builder.delete();
+        builder = undefined;
+        releaseTemporary();
+      }
+      const shared = shaped;
+      const width = snapshot.width;
+      const paragraph = shared.at(width);
+      if (!shapedBefore) {
+        const missingCodePoints = paragraph.unresolvedCodepoints();
+        shared.unresolvedGlyphs = missingCodePoints.length;
+        if (shared.unresolvedGlyphs) this.onMissingGlyphs?.(missingCodePoints);
+      }
+      const unresolvedGlyphs = shared.unresolvedGlyphs;
       // This CanvasKit does not restore unresolved codepoints on a shaping cache hit.
       const lines = paragraph.getLineMetrics();
       let longestLine = paragraph.getLongestLine();
@@ -1157,7 +1202,7 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
           while (runs[runIndex] && runs[runIndex]!.end <= offset) runIndex++;
           const run = runs[runIndex];
           const style = run && run.start <= offset ? run.style : undefined;
-          hyphenGlyphs ??= new Map();
+          const hyphenGlyphs = (shared.hyphenGlyphs ??= new Map());
           let glyph = hyphenGlyphs.get(style);
           if (!glyph) {
             builder = makeBuilder(hyphenInput);
@@ -1180,7 +1225,7 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
           });
         }
       }
-      if (collection && unresolvedGlyphs) fonts.provider.retireCollection();
+      if (collection && unresolvedGlyphs && !shapedBefore) fonts.provider.retireCollection();
       const resource = this.allocateResource('paragraph');
       const placeholderBoxes = paragraph.getRectsForPlaceholders();
       const layout = freezeTextLayout(resource, snapshot, {
@@ -1230,16 +1275,27 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
         ),
       });
       const key = resourceKey(resource),
-        entry = { layout, paragraph, fonts, paintResources, hyphens };
+        entry: Entry = {
+          layout,
+          // Another width of the same text may have been laid out since.
+          get paragraph() {
+            return shared.at(width);
+          },
+          fonts,
+          paintResources,
+          hyphens,
+        };
       const registration = this.textBudget!.registration(layout, snapshot);
       registry.register(
         { ...resource, kind: 'paragraph' },
         () => {
           try {
+            shared.owners--;
+            shaped = shared;
             retireParagraphs();
           } catch (error) {
             this.textFailed = true;
-            this.uncertainText.push(entry);
+            this.uncertainText.push(shared);
             throw error;
           }
           cache.forget(cacheKey, layout);
@@ -1259,6 +1315,8 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
         registration,
       );
       admitted = true;
+      shared.owners++;
+      if (shared.key !== undefined) this.shaped.set(shared.key, shared);
       this.paragraphs.set(key, entry);
       try {
         registry.bindResource(layout.resource);
@@ -1290,8 +1348,7 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
       } else {
         this.textFailed = true;
         this.uncertainText.push({
-          paragraph,
-          hyphenGlyphs,
+          shaped,
           builder,
           fonts,
           paintResources,

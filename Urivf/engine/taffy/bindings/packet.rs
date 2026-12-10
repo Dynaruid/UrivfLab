@@ -2,7 +2,7 @@
 use crate::wire::{dispatch, Wire};
 use crate::BackendError;
 
-pub const VERSION: u32 = 2082263000;
+pub const VERSION: u32 = 127603367;
 
 impl Wire for crate::urivf_commands::AbsorbedSpace {
     const MIN: usize = 16;
@@ -419,9 +419,11 @@ impl Wire for crate::urivf_commands::BoxGeometry {
 }
 
 impl Wire for crate::urivf_commands::BoxNode {
-    const MIN: usize = 40;
+    const MIN: usize = 48;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
+            text: Wire::read(bytes)?,
+            rule: Wire::read(bytes)?,
             minimum: Wire::read(bytes)?,
             flex: Wire::read(bytes)?,
             stack: Wire::read(bytes)?,
@@ -435,6 +437,8 @@ impl Wire for crate::urivf_commands::BoxNode {
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
+        self.text.write(bytes);
+        self.rule.write(bytes);
         self.minimum.write(bytes);
         self.flex.write(bytes);
         self.stack.write(bytes);
@@ -965,6 +969,20 @@ impl Wire for crate::urivf_commands::ColumnSizes {
         self.widths.write(bytes);
         self.positions.write(bytes);
         self.total.write(bytes);
+    }
+}
+
+impl Wire for crate::urivf_commands::ComputeStats {
+    const MIN: usize = 12;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            calls: Wire::read(bytes)?,
+            micros: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.calls.write(bytes);
+        self.micros.write(bytes);
     }
 }
 
@@ -1641,16 +1659,18 @@ impl Wire for crate::urivf_commands::ExtentRequest {
 }
 
 impl Wire for crate::urivf_commands::ExternalRevision {
-    const MIN: usize = 8;
+    const MIN: usize = 12;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             id: Wire::read(bytes)?,
             revision: Wire::read(bytes)?,
+            text: Wire::read(bytes)?,
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
         self.id.write(bytes);
         self.revision.write(bytes);
+        self.text.write(bytes);
     }
 }
 
@@ -4018,6 +4038,22 @@ impl Wire for crate::urivf_commands::RowSize {
     }
 }
 
+impl Wire for crate::urivf_commands::RulePolicy {
+    const MIN: usize = 12;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            limit: Wire::read(bytes)?,
+            aspect: Wire::read(bytes)?,
+            offstage: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.limit.write(bytes);
+        self.aspect.write(bytes);
+        self.offstage.write(bytes);
+    }
+}
+
 impl Wire for crate::urivf_commands::ScaffoldAreas {
     const MIN: usize = 96;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
@@ -5348,6 +5384,52 @@ impl Wire for crate::urivf_commands::TextMeasure {
     }
 }
 
+impl Wire for crate::urivf_commands::TextPolicy {
+    const MIN: usize = 24;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            soft_wrap: Wire::read(bytes)?,
+            ellipsis: Wire::read(bytes)?,
+            longest_line: Wire::read(bytes)?,
+            min_intrinsic: Wire::read(bytes)?,
+            max_intrinsic: Wire::read(bytes)?,
+            rows: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.soft_wrap.write(bytes);
+        self.ellipsis.write(bytes);
+        self.longest_line.write(bytes);
+        self.min_intrinsic.write(bytes);
+        self.max_intrinsic.write(bytes);
+        self.rows.write(bytes);
+    }
+}
+
+impl Wire for crate::urivf_commands::TextRow {
+    const MIN: usize = 56;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            from: Wire::read(bytes)?,
+            up_to: Wire::read(bytes)?,
+            height: Wire::read(bytes)?,
+            longest_line: Wire::read(bytes)?,
+            max_intrinsic: Wire::read(bytes)?,
+            alphabetic: Wire::read(bytes)?,
+            ideographic: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.from.write(bytes);
+        self.up_to.write(bytes);
+        self.height.write(bytes);
+        self.longest_line.write(bytes);
+        self.max_intrinsic.write(bytes);
+        self.alphabetic.write(bytes);
+        self.ideographic.write(bytes);
+    }
+}
+
 impl Wire for crate::urivf_commands::TileAlignment {
     const MIN: usize = 4;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
@@ -6131,7 +6213,7 @@ impl Wire for crate::urivf_commands::TreeRequest {
 }
 
 impl Wire for crate::urivf_commands::TreeResult {
-    const MIN: usize = 48;
+    const MIN: usize = 52;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             prepared_forecasts: Wire::read(bytes)?,
@@ -6143,6 +6225,7 @@ impl Wire for crate::urivf_commands::TreeResult {
             changed: Wire::read(bytes)?,
             restored: Wire::read(bytes)?,
             visited: Wire::read(bytes)?,
+            modeled: Wire::read(bytes)?,
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
@@ -6155,6 +6238,7 @@ impl Wire for crate::urivf_commands::TreeResult {
         self.changed.write(bytes);
         self.restored.write(bytes);
         self.visited.write(bytes);
+        self.modeled.write(bytes);
     }
 }
 
@@ -6523,6 +6607,14 @@ pub fn publish_box_transition(packet: &[u8]) -> Result<Vec<u8>, BackendError> {
 #[cfg(target_arch = "wasm32")]
 #[export_name = "publish_box_transition"]
 pub extern "C" fn wasm_publish_box_transition() -> usize { crate::wasm::dispatch(publish_box_transition) }
+
+pub fn compute_stats(packet: &[u8]) -> Result<Vec<u8>, BackendError> {
+    dispatch::<::std::primitive::u32, crate::urivf_commands::ComputeStats>(packet, crate::urivf_commands::compute_stats)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[export_name = "compute_stats"]
+pub extern "C" fn wasm_compute_stats() -> usize { crate::wasm::dispatch(compute_stats) }
 
 pub fn resume_tree(packet: &[u8]) -> Result<Vec<u8>, BackendError> {
     dispatch::<crate::urivf_commands::TreeResume, crate::urivf_commands::TreeResult>(packet, crate::urivf_commands::resume_tree)

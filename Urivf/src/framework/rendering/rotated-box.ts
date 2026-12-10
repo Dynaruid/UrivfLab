@@ -32,6 +32,8 @@ function turns(value: number): number {
   return value === 0 ? 0 : value;
 }
 export class RenderRotatedBox extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderRotatedBox';
   private _quarterTurns: number;
   private readonly paintMatrix = new PublishedLayoutValue<TransformMatrix | undefined>(undefined);
   protected override get childCountLimit(): number {

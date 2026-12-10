@@ -409,6 +409,11 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
     | {
         readonly recorder: import('../../ui/frame-diagnostics.ts').FrameDiagnostics;
         readonly token: import('../../ui/types.ts').FrameBuildToken;
+        /** Measurement callbacks by boundary class, flushed once at the end of the frame. */
+        readonly boundaries?: Map<
+          string,
+          { callbacks: number; calls: number; rounds: number; ms: number }
+        >;
       }
     | undefined;
 
@@ -1107,6 +1112,8 @@ const renderChildReverse = Array.prototype.reverse;
  * store; unary wrappers use the store itself as their sole link, with no Map
  * backing table or separate ChildEntry. Only real siblings promote to a Map. */
 class RenderChildStore implements ChildEntry {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderChildStore';
   first: RenderObject | undefined;
   last: RenderObject | undefined;
   snapshot: readonly RenderObject[] | undefined = emptyRenderChildren;
@@ -1163,6 +1170,8 @@ export interface LayoutOptions {
 }
 /** Shared render ownership/tree contract. Geometry belongs to RenderBox or a specialized renderer. */
 export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderObject';
   /** @internal Bypass public owner getters while selecting a pure numeric phase. */
   static _pointerTargetsFor(node: RenderObject) {
     return node.pipelineOwner?.pointerTargets;
@@ -3933,6 +3942,8 @@ export type TextBaseline = 'alphabetic' | 'ideographic';
 export abstract class RenderBox<
   Child extends RenderObject = RenderBox<RenderObject>,
 > extends RenderObject {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderBox';
   private static readonly pointerInstances = new WeakSet<object>();
   private static readonly pointerDataPrototypes = new Set<object>([
     BoxParentData.prototype,

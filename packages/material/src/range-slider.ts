@@ -1050,6 +1050,8 @@ class RangePaintWidget extends MultiChildRenderObjectWidget {
 }
 abstract class RangeRenderBase extends RenderBox {}
 class MaterialRangeSliderRender extends RelayoutWhenSystemFontsChangeMixin(RangeRenderBase) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'MaterialRangeSliderRender';
   private startLabel: TextPainter;
   private endLabel: TextPainter;
   private tickGeometry?: {
@@ -1542,6 +1544,8 @@ class RangeIndicatorWidget extends LeafRenderObjectWidget {
   }
 }
 class RangeIndicatorRender extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RangeIndicatorRender';
   constructor(readonly slider: MaterialRangeSliderState) {
     super();
   }

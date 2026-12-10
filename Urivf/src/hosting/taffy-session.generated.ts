@@ -5,6 +5,7 @@ type Reply<A extends boolean, T> = A extends true ? T | Promise<T> : T;
 export interface Commands<A extends boolean> {
   restore_box_transition(input: wire.RestoreTransition, generation: number): Reply<A, boolean>;
   publish_box_transition(input: Array<wire.PreparedBoxTree>, generation: number): Reply<A, wire.BatchTransition>;
+  compute_stats(input: number, generation: number): Reply<A, wire.ComputeStats>;
   resume_tree(input: wire.TreeResume, generation: number): Reply<A, wire.TreeResult>;
   layout_tree(input: wire.TreeRequest, generation: number): Reply<A, wire.TreeResult>;
   layout_wrap(input: wire.WrapRequest, generation: number): Reply<A, wire.WrapResult>;
@@ -185,6 +186,7 @@ export interface TaffySession<A extends boolean = boolean> {
   measureHost?(): { finish(): { calls:number; requestBytes:number; responseBytes:number; roundTripMs:number; failures:number; commands:Record<string,{calls:number;requestBytes:number;responseBytes:number;roundTripMs:number;failures:number}> } };
   restoreBoxTransition(input: wire.RestoreTransition): Reply<A, boolean>;
   publishBoxTransition(input: Array<wire.PreparedBoxTree>): Reply<A, wire.BatchTransition>;
+  computeStats(input: number): Reply<A, wire.ComputeStats>;
   resumeTree(input: wire.TreeResume): Reply<A, wire.TreeResult>;
   layoutTree(input: wire.TreeRequest): Reply<A, wire.TreeResult>;
   layoutWrap(input: wire.WrapRequest): Reply<A, wire.WrapResult>;
@@ -370,6 +372,7 @@ export function bindSession(
     target, get closed() { return isClosed(); }, close,
     restoreBoxTransition: input => call(generation => commands.restore_box_transition(input, generation)),
     publishBoxTransition: input => call(generation => commands.publish_box_transition(input, generation)),
+    computeStats: input => call(generation => commands.compute_stats(input, generation)),
     resumeTree: input => call(generation => commands.resume_tree(input, generation)),
     layoutTree: input => call(generation => commands.layout_tree(input, generation)),
     layoutWrap: input => call(generation => commands.layout_wrap(input, generation)),

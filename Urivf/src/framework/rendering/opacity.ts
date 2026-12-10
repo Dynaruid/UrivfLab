@@ -8,6 +8,8 @@ import type { RenderBox, RenderObject } from './object.ts';
 import { RenderProxyBox } from './boxes.ts';
 import type { PaintingContext } from '../painting/context.ts';
 export class RenderOpacity extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderOpacity';
   private readonly retained = new LayerHandle<OpacityLayer>();
   private value = 1;
   private include = false;

@@ -19,6 +19,8 @@ import type { BoxConstraints } from './constraints.ts';
  * owner. Far seeks materialize the destination cache range, not intervening
  * sections. Ordinary offscreen State follows the delegate's keep-alive policy. */
 export class RenderSliverSectionList extends RenderSliverMultiBoxAdaptor {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverSectionList';
   private index: SectionExtentIndex;
   private revision: object | null;
   private configured = false;

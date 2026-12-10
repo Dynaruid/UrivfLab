@@ -15,6 +15,11 @@ export function wasmCommands(instance: TaffyWasmInstance) {
       const bytes = instance.call("publish_box_transition",packet);
       return wire.decode_publish_box_transition(bytes, generation);
     },
+    compute_stats(input: number, generation: number) {
+      const packet = wire.encode_compute_stats(input, generation);
+      const bytes = instance.call("compute_stats",packet);
+      return wire.decode_compute_stats(bytes, generation);
+    },
     resume_tree(input: wire.TreeResume, generation: number) {
       const packet = wire.encode_resume_tree(input, generation);
       const bytes = instance.call("resume_tree",packet);

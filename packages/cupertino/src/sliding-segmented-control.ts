@@ -616,6 +616,8 @@ class SlidingStrip extends MultiChildRenderObjectWidget {
 }
 
 class SlidingRender extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'SlidingRender';
   private readonly thumbFrom = new PublishedLayoutValue<Rect | null>(null);
   private readonly thumbTarget = new PublishedLayoutValue<Rect | null>(null);
   private readonly thumbStart = new PublishedLayoutValue(0);

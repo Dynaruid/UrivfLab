@@ -286,6 +286,8 @@ class Chevron extends SingleChildRenderObjectWidget {
   }
 }
 class RenderChevron extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderChevron';
   constructor(
     private left: boolean,
     private color: number,
@@ -352,6 +354,8 @@ class ToolbarItems extends MultiChildRenderObjectWidget {
   }
 }
 class RenderToolbarItems extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderToolbarItems';
   private readonly visible = new PublishedLayoutValue(new Set<RenderObject>());
   constructor(
     private page: number,
@@ -511,6 +515,8 @@ class ToolbarShape extends SingleChildRenderObjectWidget {
   }
 }
 class RenderToolbarShape extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderToolbarShape';
   private readonly pathLayer = new LayerHandle<ClipPathLayer>();
 
   constructor(

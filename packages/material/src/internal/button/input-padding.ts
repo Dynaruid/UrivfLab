@@ -37,6 +37,8 @@ export class ButtonInputPadding extends SingleChildRenderObjectWidget {
   }
 }
 export class RenderButtonInputPadding extends RenderShiftedBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderButtonInputPadding';
   static {
     registerTaffyBox(this.prototype, (node) => ({
       minimum: { width: node.minSize.width, height: node.minSize.height },

@@ -91,6 +91,8 @@ const wireAlignment = {
   spaceEvenly: 'SpaceEvenly',
 } as const;
 class RenderOverflowBar extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderOverflowBar';
   private options: OverflowBar;
   private direction: 'ltr' | 'rtl';
   constructor(options: OverflowBar, direction: 'ltr' | 'rtl') {

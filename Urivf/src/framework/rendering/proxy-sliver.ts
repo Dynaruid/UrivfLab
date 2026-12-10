@@ -16,6 +16,8 @@ import { RenderAnimatedOpacityMixin } from './animated-opacity.ts';
 import type { Animation } from '../animation/animation.ts';
 
 export abstract class RenderProxySliver extends RenderSliver {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderProxySliver';
   constructor(child: RenderSliver | null = null) {
     super();
     this.child = child;
@@ -112,6 +114,8 @@ export interface RenderSliverSemanticsAnnotationsOptions {
   readonly textDirection?: 'ltr' | 'rtl' | null;
 }
 export class RenderSliverSemanticsAnnotations extends SemanticsAnnotationsMixin(RenderProxySliver) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverSemanticsAnnotations';
   constructor({
     child = null,
     properties,
@@ -135,6 +139,8 @@ export class RenderSliverSemanticsAnnotations extends SemanticsAnnotationsMixin(
   }
 }
 export class RenderSliverAnimatedOpacity extends RenderAnimatedOpacityMixin(RenderProxySliver) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverAnimatedOpacity';
   constructor({
     opacity,
     alwaysIncludeSemantics = false,

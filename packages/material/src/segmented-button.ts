@@ -538,6 +538,8 @@ class SegmentGroup extends MultiChildRenderObjectWidget {
 }
 
 class SegmentGroupRender extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'SegmentGroupRender';
   constructor(public options: GroupOptions) {
     super();
   }

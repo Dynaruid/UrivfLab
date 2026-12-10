@@ -758,11 +758,114 @@ test('Wrap, Padding and constrained children share one persistent Rust tree', as
   session.close();
 });
 
+test('a paragraph leaf is sized from its width rows and asks only for an uncovered width', () => {
+  const engine = webTaffySession(module);
+  const node = (id, children, extra = {}) => ({
+    id,
+    text: null,
+    rule: null,
+    children,
+    constrained: null,
+    minimum: null,
+    external_revision: null,
+    align: null,
+    flex: null,
+    stack: null,
+    padding: null,
+    wrap: null,
+    ...extra,
+  });
+  const row = (from, up_to, height, longest_line) => ({
+    from,
+    up_to,
+    height,
+    longest_line,
+    max_intrinsic: 130,
+    alphabetic: 11,
+    ideographic: 14,
+  });
+  const text = (rows, longest_line = false) => ({
+    soft_wrap: true,
+    ellipsis: false,
+    longest_line,
+    min_intrinsic: 24,
+    max_intrinsic: 130,
+    rows,
+  });
+  const run = (width, changed = [], query = 'Layout', argument = 0) =>
+    engine.layoutTree({
+      root: 1,
+      bounds: {
+        min_width: 0,
+        max_width: width,
+        min_height: 0,
+        max_height: 500,
+      },
+      changed,
+      removed: [],
+      ready: [],
+      request_forecast: false,
+      query,
+      argument,
+    });
+  const padding = { left: 0, top: 0, right: 0, bottom: 0 };
+  try {
+    const rows = [row(57, 60, 48, 56.5), row(130, Infinity, 16, 130)];
+    const first = run(60, [
+      node(1, [2], { padding }),
+      node(2, [], { external_revision: 1, text: text(rows) }),
+    ]);
+    assert.equal(first.handle, 0);
+    assert.deepEqual(first.demands, []);
+    assert.ok(first.modeled > 0);
+    // The parent basis takes the available width; the row supplies the height.
+    assert.deepEqual(first.size, { width: 60, height: 48 });
+    assert.deepEqual(run(58).size, { width: 58, height: 48 });
+    assert.deepEqual(run(200).size, { width: 130, height: 16 });
+    assert.equal(run(200, [], 'MinWidth').scalar, 24);
+    assert.equal(run(200, [], 'MaxWidth').scalar, 130);
+    assert.equal(run(200, [], 'MinHeight', 59).scalar, 48);
+
+    const uncovered = run(40);
+    assert.notEqual(uncovered.handle, 0);
+    assert.equal(uncovered.demands.length, 1);
+    assert.deepEqual(
+      [uncovered.demands[0].id, uncovered.demands[0].kind, uncovered.demands[0].bounds.max_width],
+      [2, 'Layout', 40],
+    );
+    const answered = engine.resumeTree({
+      handle: uncovered.handle,
+      measured: [{ size: { width: 40, height: 80 }, scalar: null }],
+      cancel: false,
+    });
+    assert.equal(answered.handle, 0);
+    assert.deepEqual(answered.size, { width: 40, height: 80 });
+
+    // The longest line is the width basis only when the paragraph asks for it.
+    const tight = run(60, [node(2, [], { external_revision: 2, text: text(rows, true) })]);
+    assert.deepEqual(tight.size, { width: 56.5, height: 48 });
+
+    assert.throws(() =>
+      run(60, [
+        node(2, [], {
+          external_revision: 3,
+          text: text([row(61, 60, 48, 56.5)]),
+        }),
+      ]),
+    );
+    assert.throws(() => run(60, [node(2, [], { text: text(rows) })]));
+  } finally {
+    engine.close();
+  }
+});
+
 test('laying out a registered subtree at other bounds invalidates its cached parent', () => {
   const engine = webTaffySession(module);
   const bounds = { min_width: 0, max_width: 60, min_height: 0, max_height: 50 };
   const node = (id, children, constrained) => ({
     id,
+    text: null,
+    rule: null,
     children,
     constrained,
     minimum: null,
@@ -1621,7 +1724,7 @@ function shapedTextFixture() {
   return { resources, font, text };
 }
 
-test('sibling rows reuse paragraph demand order when first laid out and resized', async () => {
+test('sibling rows measure paragraphs when first laid out and resize them from shared width rows', async () => {
   const engine = webTaffySession(module);
   const packets = [];
   const session = {
@@ -1704,25 +1807,21 @@ test('sibling rows reuse paragraph demand order when first laid out and resized'
     );
     packets.length = 0;
     await owner.flushLayout({ width: 90, height: 28 });
-    assert.deepEqual(packets, [
-      0,
-      'resume',
-      'resume',
-      { prepared: 1, ready: 1 },
-      'resume',
-      0,
-      'resume',
-      'resume',
-    ]);
+    // Each unwrapped paragraph shared its width row after the first layout, so
+    // the engine sizes every row without a measurement round trip. The second
+    // row equals the first, so its placement joins the next request.
+    assert.deepEqual(packets, [0, { prepared: 1, ready: 2 }, 0]);
     assert.deepEqual(
       rows.map((box) => box.children[1].size.width),
       [76, 76, 61, 58],
     );
     packets.length = 0;
     await owner.flushLayout({ width: 110, height: 28 });
-    // The first leaf keeps its constraints. A trace containing only the
-    // second leaf does not describe the whole dependent measurement order.
-    assert.deepEqual(packets, [0, 'resume', 0, 'resume', 0, 'resume', 0, 'resume']);
+    assert.deepEqual(packets, [0, { prepared: 1, ready: 2 }, 0]);
+    assert.deepEqual(
+      rows.map((box) => box.children[1].size.width),
+      [96, 96, 81, 78],
+    );
   } finally {
     owner.setRoot(undefined);
     owner.dispose();
@@ -3392,6 +3491,8 @@ test('confirmed native resize cycles reconcile once before the next tree query, 
   );
   const node = {
     id: 1,
+    text: null,
+    rule: null,
     children: [],
     padding: null,
     constrained: null,

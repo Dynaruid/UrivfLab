@@ -150,6 +150,8 @@ class _SliverPrototypeExtentListElement extends SliverMultiBoxAdaptorElement {
  * offstage box is a genuine auxiliary entry in base ownership, never active
  * list/paint/hit/semantics data. Base attach/detach see it exactly once. */
 class _RenderSliverPrototypeExtentList extends RenderSliverFixedExtentBoxAdaptor {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = '_RenderSliverPrototypeExtentList';
   private _child: RenderBox | null = null;
   protected override get supportsFixedChildLayoutReuse(): boolean {
     return this.constructor === _RenderSliverPrototypeExtentList;

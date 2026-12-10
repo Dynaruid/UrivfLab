@@ -19,6 +19,8 @@ import { invariant } from '../../foundation/errors.ts';
  * manager may retire detached local subtrees between streaming batches, while
  * GlobalKey subtrees retain the source end-of-frame retake semantics. */
 export class RenderSliverList extends RenderSliverMultiBoxAdaptor {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverList';
   private streamingRetirement = false;
   private readonly advances = new WeakMap<
     RenderBox,

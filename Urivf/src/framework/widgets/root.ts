@@ -153,6 +153,8 @@ class ViewPipelineManifold extends PipelineManifold {
   }
 }
 class RenderHitTestBuilder extends HitTestResult {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderHitTestBuilder';
   addRenderEntry(entry: HitTestEntry): void {
     if (this.addCapturedLegacyEntry(entry)) return;
     this.pushTransform(entry.transform);
@@ -251,6 +253,34 @@ export class FrameworkRoot implements ViewController {
   private pipelineInvalidatedDuringFrame = false;
   private closed = false;
   private visible = true;
+  private hostCompute: { calls: number; micros: number } | undefined;
+  /** Native only. The reply follows the frame and is not part of its counted calls. */
+  private recordHostCompute(
+    diagnostics: import('../../ui/frame-diagnostics.ts').FrameDiagnostics,
+    token: import('../../ui/types.ts').FrameBuildToken,
+  ): void {
+    const session = this.context.taffy;
+    if (!session || session.closed || session.target !== 'native') return;
+    try {
+      void Promise.resolve(session.computeStats(1)).then(
+        (total) => {
+          const last = this.hostCompute;
+          this.hostCompute = total;
+          // The statistics request is itself one host call.
+          if (last && total.calls > last.calls)
+            diagnostics.recordDuration(
+              token,
+              'taffy-compute',
+              (total.micros - last.micros) / 1000,
+              total.calls - last.calls - 1,
+            );
+        },
+        () => {},
+      );
+    } catch {
+      /* A closing session has no statistics. */
+    }
+  }
   private isViewOpen(): boolean {
     return !this.closed && this.context.readStatus() === 'open';
   }
@@ -667,7 +697,11 @@ export class FrameworkRoot implements ViewController {
       const previousDiagnostics = this.pipeline._frameDiagnostics;
       const transport = diagnostics && this.context.taffy?.measureHost?.();
       if (diagnostics)
-        this.pipeline._frameDiagnostics = { recorder: diagnostics, token: scene.token };
+        this.pipeline._frameDiagnostics = {
+          recorder: diagnostics,
+          token: scene.token,
+          boundaries: new Map(),
+        };
       try {
         if (!this.isViewOpen() || this.scheduler.disposed) return [];
         this.scheduler.runPersistentFrameCallbacks();
@@ -1280,6 +1314,29 @@ export class FrameworkRoot implements ViewController {
             sample.failures,
             sample.responseBytes,
           );
+          for (const [name, counts] of Object.entries(sample.commands))
+            diagnostics.recordNamed(
+              scene.token,
+              'taffy-command',
+              name,
+              counts.roundTripMs,
+              counts.calls,
+              counts.requestBytes + counts.responseBytes,
+            );
+          const boundaries = this.pipeline._frameDiagnostics?.boundaries;
+          if (boundaries)
+            for (const [name, counts] of boundaries)
+              diagnostics.recordNamed(
+                scene.token,
+                'taffy-boundary',
+                name,
+                counts.ms,
+                counts.callbacks,
+                0,
+                counts.calls,
+                counts.rounds,
+              );
+          if (sample.calls) this.recordHostCompute(diagnostics, scene.token);
         }
         if (diagnostics) this.pipeline._frameDiagnostics = previousDiagnostics;
         const errors: unknown[] = [];

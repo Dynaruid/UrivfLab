@@ -145,6 +145,8 @@ function hardLineBreaks(text: string): number {
 export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
   RenderBox as abstract new () => RenderBox,
 ) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderEditable';
   private static readonly caretGeometry = RenderEditable.prototype.getLocalRectForCaret;
   private static readonly selectionGeometry = RenderEditable.prototype.getBoxesForSelection;
   private preferredHeight: number;

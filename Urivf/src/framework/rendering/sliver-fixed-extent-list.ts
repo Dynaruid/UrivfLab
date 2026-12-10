@@ -28,6 +28,8 @@ const maxExtentQueries = 1_000_000;
  * source-linear and can be numerous; only actual render children are bounded.
  * A nonterminating extent builder is rejected after a finite query budget. */
 export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMultiBoxAdaptor {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverFixedExtentBoxAdaptor';
   /** @internal Actual fixed-extent constraints, without laying out a live child. */
   _preparationChildConstraints(index: number): BoxConstraints {
     invariant(
@@ -561,6 +563,8 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
   }
 }
 export class RenderSliverFixedExtentList extends RenderSliverFixedExtentBoxAdaptor {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverFixedExtentList';
   private _itemExtent: number;
   constructor({
     childManager,
@@ -586,6 +590,8 @@ export class RenderSliverFixedExtentList extends RenderSliverFixedExtentBoxAdapt
   }
 }
 export class RenderSliverVariedExtentList extends RenderSliverFixedExtentBoxAdaptor {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSliverVariedExtentList';
   private _itemExtentBuilder: ItemExtentBuilder;
   constructor({
     childManager,

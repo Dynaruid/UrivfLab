@@ -13,6 +13,7 @@ import {
   summarizeFrameIntervals,
 } from './taffy-frame-intervals.mjs';
 import { chromium } from 'playwright';
+import { frameBreakdown, installFrameProbe } from './taffy-frame-intervals.mjs';
 
 const root = fs.realpathSync(process.argv[2]);
 const built = JSON.parse(fs.readFileSync(path.join(root, 'build.json'), 'utf8'));
@@ -64,78 +65,7 @@ try {
   page.on('console', (m) => {
     if (m.type() === 'error' && !m.text().includes('404')) errors.push(m.text());
   });
-  await page.addInitScript(() => {
-    window.samples = [];
-    window.wire = { sent: 0, received: 0, calls: 0, millis: 0 };
-    let readMetrics;
-    window.urivfTestbedMetricsProbe = (read) => {
-      readMetrics = read;
-    };
-    window.urivfTestbedFrameProbe = (drain, startup) => {
-      const frames = new Map();
-      window.startup = startup;
-      window.readLayoutSamples = () => {
-        const batch = drain();
-        if (batch.overwritten || batch.invalid)
-          throw new Error(
-            'Lost frame diagnostics: ' +
-              JSON.stringify({
-                overwritten: batch.overwritten,
-                invalid: batch.invalid,
-              }),
-          );
-        for (const entry of batch.samples) {
-          const id = entry.view + '/' + entry.owner + '/' + entry.frame;
-          const sample = frames.get(id) ?? {
-            id,
-            width: entry.logicalWidth ?? readMetrics?.().logicalWidth,
-            build: 0,
-            layout: 0,
-            paint: 0,
-            wait: 0,
-            apply: 0,
-          };
-          switch (entry.stage) {
-            case 'build':
-              sample.build += entry.duration;
-              break;
-            case 'layout':
-              sample.layout += entry.duration;
-              break;
-            case 'paint':
-              sample.paint += entry.duration;
-              break;
-            case 'layout-wait':
-              sample.wait += entry.duration;
-              break;
-            case 'taffy-result-apply':
-            case 'layout-publish':
-              sample.apply += entry.duration;
-              break;
-            case 'taffy-request':
-              window.wire.sent += entry.bytes;
-              window.wire.calls += entry.count;
-              window.wire.millis += entry.duration;
-              break;
-            case 'taffy-response':
-              window.wire.received += entry.bytes;
-              break;
-            case 'semantics-publish':
-              sample.time = entry.end;
-              break;
-          }
-          frames.set(id, sample);
-        }
-        for (const [id, sample] of frames) {
-          if (!sample.time) continue;
-          if (sample.layout > 0) window.samples.push(sample);
-          frames.delete(id);
-        }
-        while (frames.size > 32) frames.delete(frames.keys().next().value);
-        return window.samples;
-      };
-    };
-  });
+  await page.addInitScript(installFrameProbe);
   await page.goto('http://127.0.0.1:' + server.address().port);
   await page.waitForFunction(() => (window.readLayoutSamples?.().length ?? 0) > 0, null, {
     timeout: 60000,
@@ -223,6 +153,7 @@ try {
     }
     const ms = trials.map((s) => s.layout);
     const wire = await page.evaluate(() => window.wire);
+    console.log(label + ' frames', JSON.stringify(frameBreakdown(trials)));
     console.log(
       label,
       JSON.stringify({

@@ -10,6 +10,11 @@ pub(crate) async fn taffy_publish_box_transition<R: tauri::Runtime>(webview: tau
 }
 
 #[tauri::command]
+pub(crate) async fn taffy_compute_stats<R: tauri::Runtime>(webview: tauri::Webview<R>, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
+    super::taffy_session::dispatch(&webview, request, c"urivf.taffy.compute_stats", urivf_taffy::packet::compute_stats)
+}
+
+#[tauri::command]
 pub(crate) async fn taffy_resume_tree<R: tauri::Runtime>(webview: tauri::Webview<R>, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
     super::taffy_session::dispatch(&webview, request, c"urivf.taffy.resume_tree", urivf_taffy::packet::resume_tree)
 }
@@ -876,6 +881,7 @@ macro_rules! handlers {
             taffy_session::taffy_close,
             taffy_generated::taffy_restore_box_transition,
             taffy_generated::taffy_publish_box_transition,
+            taffy_generated::taffy_compute_stats,
             taffy_generated::taffy_resume_tree,
             taffy_generated::taffy_layout_tree,
             taffy_generated::taffy_layout_wrap,

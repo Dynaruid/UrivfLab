@@ -239,6 +239,8 @@ export interface RenderCustomPaintOptions {
   readonly child?: RenderBox<RenderObject>;
 }
 export class RenderCustomPaint extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderCustomPaint';
   static {
     registerTaffyBox(
       this.prototype,

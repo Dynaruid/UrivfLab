@@ -39,6 +39,8 @@ export class BackdropFilter extends SingleChildRenderObjectWidget {
   }
 }
 export class RenderBackdropFilter extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderBackdropFilter';
   private readonly retained = new LayerHandle<BackdropFilterLayer>();
   constructor(
     private filter: ImageFilter,

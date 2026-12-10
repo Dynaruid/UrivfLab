@@ -81,6 +81,17 @@ export class TextLayoutCache<T extends ParagraphFont = ParagraphFont> {
     this.catalog.assertCurrent(fonts);
     return key;
   }
+  /** Identifies the shaped text of `key` without its layout width. Inputs that
+   * stay out of the layout index have no shared shaping either. */
+  shapeKey(
+    key: string,
+    input: TextLayoutInput,
+    fonts: ParagraphFontSnapshot<T>,
+  ): string | undefined {
+    const prefix = `${this.revision}:`;
+    if (!key.startsWith(prefix) || key.startsWith(prefix + '~')) return undefined;
+    return prefix + JSON.stringify([{ ...input, width: 0 }, this.catalog.keyValues(fonts)]);
+  }
   private current(key: string): boolean {
     const revision = this.revision;
     return key.startsWith(`${revision}:`) && this.catalog.captureRevision === revision;

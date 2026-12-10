@@ -189,6 +189,8 @@ export interface RenderAnimatedOpacityOptions {
   readonly child?: RenderBox<RenderObject>;
 }
 export class RenderAnimatedOpacity extends RenderAnimatedOpacityMixin(RenderProxyBox) {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderAnimatedOpacity';
   constructor({ opacity, alwaysIncludeSemantics = false, child }: RenderAnimatedOpacityOptions) {
     super(child);
     this.opacity = opacity;

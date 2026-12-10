@@ -159,6 +159,8 @@ export class SnapshotWidget extends RenderObjectWidget {
   }
 }
 class RenderSnapshotWidget extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderSnapshotWidget';
   /** @dartType double */
   private density: number;
   private controllerValue: SnapshotController;

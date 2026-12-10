@@ -23,6 +23,8 @@ function capture(value: Offset): OffsetValue {
   return value instanceof OffsetValue ? value : new OffsetValue(value.x, value.y);
 }
 export class RenderFractionalTranslation extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderFractionalTranslation';
   private _translation: OffsetValue;
   private _transformHitTests: boolean;
   constructor({

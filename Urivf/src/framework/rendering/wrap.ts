@@ -65,6 +65,8 @@ const wireAlignment = {
   spaceEvenly: 'SpaceEvenly',
 } as const;
 export class RenderWrap extends RenderBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderWrap';
   private axis: 'horizontal' | 'vertical';
   private mainAlignment: WrapAlignment;
   private gap: number;

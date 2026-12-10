@@ -13,6 +13,8 @@ import type { PaintingContext } from '../painting/context.ts';
  * it after paint; recorded commands retain their own image resource references. */
 export type ShaderCallback = (bounds: Rect) => Shader;
 export class RenderShaderMask extends RenderProxyBox {
+  /** @internal Frame diagnostics name; constructor names are minified. */
+  static readonly taffyBoundaryLabel: string = 'RenderShaderMask';
   private callback: ShaderCallback;
   private mode: BlendMode;
   constructor({
