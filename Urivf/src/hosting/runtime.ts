@@ -449,15 +449,19 @@ export class ViewRuntime implements Disposable {
     if (failed) throw failure;
   }
   dispatchPointer(event: PointerEvent): void {
-    if (
-      this.building &&
-      this.deferMotionUntilBuilt &&
-      !this.drainingPointers &&
-      event.kind === 'move' &&
-      event.device === 'touch'
-    ) {
-      this.queuePointer(event);
-      return;
+    if (this.building && !this.drainingPointers) {
+      // Scrolling mutates layout. Dispatched while a layout awaits native IPC,
+      // it discards that layout, and a steady wheel stream then never presents.
+      // Hold it until the frame is built, like protected touch motion.
+      if (event.kind === 'wheel' || event.kind === 'panZoomUpdate') {
+        this.deferMotionUntilBuilt = true;
+        this.queuePointer(event);
+        return;
+      }
+      if (this.deferMotionUntilBuilt && event.kind === 'move' && event.device === 'touch') {
+        this.queuePointer(event);
+        return;
+      }
     }
     this.flushPointerInput();
     if (

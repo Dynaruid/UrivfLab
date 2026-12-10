@@ -420,9 +420,20 @@ export abstract class ScrollPosition extends ScrollMetricsMixin(ViewportOffset) 
     if (this.metricsChanged()) {
       if (!this.scheduledMetricsNotification) {
         this.scheduledMetricsNotification = true;
-        void Promise.resolve().then(() => {
-          if (!this.scrollDisposed) this.didUpdateScrollMetrics();
-        });
+        const notify = () => {
+          if (this.scrollDisposed || this.scheduler.disposed) return;
+          // A microtask observes the layout phase only while that layout waits
+          // on native IPC. A listener's rebuild would discard it, so notify
+          // when its frame ends.
+          if (this.scheduler.phase === 'layout') {
+            this.scheduler.addPostFrameCallback(notify, {
+              debugLabel: 'ScrollPosition.didUpdateScrollMetrics',
+            });
+            return;
+          }
+          this.didUpdateScrollMetrics();
+        };
+        void Promise.resolve().then(notify);
       }
       this.lastMetrics = this.copyWith();
     }

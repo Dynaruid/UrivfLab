@@ -345,7 +345,9 @@ export function createWebServices(
       notify({ kind: 'metrics', metrics: current });
       return backingChanged;
     };
-    const resize = () => updateSize(nativeIosViewport);
+    // Native hosts lay out through IPC. A generation published while that layout
+    // waits discards it, so a continuous window resize would never present.
+    const resize = () => updateSize(host.target === 'native');
     const resizeViewport = () => {
       if (resize()) frames.offerResize();
     };
