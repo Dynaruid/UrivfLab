@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import react from '@vitejs/plugin-react';
 import { mergeConfig } from 'vite';
 import { frontendHtml, appFiles, inspectRunner, prepareRunnerFiles, readApp } from './runner.mjs';
+import { defaultLayoutEngine } from '@urivf/sdk/runtime/config';
 import { mediaType } from './content.mjs';
 import { createDevUpdates } from './dev-updates.mjs';
 import { appLocalizationsPlugin } from './localizations.mjs';
@@ -236,6 +237,8 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
           !dev +
           ', signal, ' +
           (JSON.stringify(backend.developmentBuildId) ?? 'undefined') +
+          ', ' +
+          JSON.stringify(config.targets.native.layoutEngine ?? defaultLayoutEngine) +
           ');',
       ].join('\n');
     const hash = createHash('sha256')

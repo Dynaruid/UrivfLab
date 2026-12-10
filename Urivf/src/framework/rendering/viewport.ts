@@ -1022,7 +1022,7 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
     result: LegacyHitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
-    if (!this.hasSize && this.owner?.taffy?.target === 'native') return false;
+    if (!this.hasSize && this.owner?.taffy?.deferred) return false;
     invariant(this.hasSize, 'missing-hit-test-size', 'Viewport hit testing requires layout');
     if (!contains({ x: 0, y: 0, ...this.size }, position)) return false;
     let hit = false;

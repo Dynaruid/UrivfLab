@@ -16,7 +16,10 @@ import {
   taffyBounds,
   boxConstraintsFromTaffy,
 } from '@urivf/core/framework/rendering/constraints';
-import { SingleChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
+import {
+  SingleChildLayoutDelegate,
+  registerTaffyDelegate,
+} from '@urivf/core/framework/rendering/custom-layout';
 import { OrdinalSortKey } from '@urivf/core/framework/semantics/semantics';
 import {
   AnnotatedRegion,
@@ -138,6 +141,19 @@ class PreferredAppBarSize implements Size {
 }
 
 class ToolbarContainerLayout extends SingleChildLayoutDelegate {
+  static {
+    registerTaffyDelegate(this.prototype, (delegate) => ({
+      policy: {
+        height: delegate.height,
+        title: {
+          height: delegate.height,
+          padding: { left: 0, top: 0, right: 0, bottom: 0 },
+          rtl: false,
+          maximum: Infinity,
+        },
+      },
+    }));
+  }
   constructor(readonly height: number) {
     super();
   }

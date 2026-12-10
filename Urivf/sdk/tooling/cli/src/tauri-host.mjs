@@ -537,6 +537,23 @@ function iconFiles(app, directory, native, v5) {
   }
 }
 
+// A platform's own connect-src replaces the template's. Keep the layout bridge reachable.
+const bridgeSources = 'urivf: http://urivf.localhost https://urivf.localhost';
+function allowLayoutBridge(csp) {
+  if (typeof csp === 'string')
+    return csp.includes('urivf.localhost')
+      ? csp
+      : csp.replace(/((?:^|;)\s*connect-src\b[^;]*)/, '$1 ' + bridgeSources);
+  const sources = csp?.['connect-src'];
+  if (sources === undefined || String(sources).includes('urivf.localhost')) return csp;
+  return {
+    ...csp,
+    'connect-src': Array.isArray(sources)
+      ? [...sources, ...bridgeSources.split(' ')]
+      : sources + ' ' + bridgeSources,
+  };
+}
+
 function platformConfig(app, directory, platform, v5) {
   const name = 'tauri.' + platform + '.conf.json';
   const override = path
@@ -555,6 +572,9 @@ function platformConfig(app, directory, platform, v5) {
     Object.keys(custom.app?.security ?? {}).some((key) => key !== 'csp' && key !== 'devCsp')
   )
     throw new Error(override + ' accepts bundle settings and app.security.csp/devCsp');
+  for (const key of ['csp', 'devCsp'])
+    if (custom.app?.security?.[key])
+      custom.app.security[key] = allowLayoutBridge(custom.app.security[key]);
   if (v5) {
     const root = path.join(app, platform);
     const file = (value) => {

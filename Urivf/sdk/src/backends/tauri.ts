@@ -17,12 +17,19 @@ import { tauriDeviceServices } from './tauri-devices.ts';
 import { tauriBuiltins } from './generated/builtins.ts';
 import { commands } from './generated/tauri.ts';
 import { tauriCommands } from './generated/taffy.ts';
-import { measuredHost } from './taffy-bytes.ts';
-import { createTaffySession, prepareLayoutPolicy } from '@urivf/core/hosting/taffy';
+import { measuredHost, packetText } from './taffy-bytes.ts';
+import { openLayoutBridge } from './taffy-bridge.ts';
+import {
+  createEngineSession,
+  createTaffySession,
+  measureTaffyTransport,
+  prepareLayoutPolicy,
+} from '@urivf/core/hosting/taffy';
 import { taffyVersion } from '@urivf/core/hosting/taffy.generated';
 import { loadWebViewTaffy } from '@urivf/core/hosting/taffy-web';
 import type { SystemChromeHost } from '../runtime/os-services.ts';
-import type { TauriScrollEdgeEffects } from '../runtime/config.ts';
+import { defaultLayoutEngine } from '../runtime/config.ts';
+import type { LayoutEngine, TauriScrollEdgeEffects } from '../runtime/config.ts';
 import type { RestorationCheckpoint } from '../runtime/restoration-store.ts';
 
 type Insets = ViewEnvironment['safeArea'];
@@ -43,6 +50,7 @@ export async function openTauriBackend(
   release: boolean,
   signal: AbortSignal,
   developmentBuildId?: string,
+  layoutEngine: LayoutEngine = defaultLayoutEngine,
 ): Promise<BackendConnection> {
   const view = window as TauriWindow;
   if (typeof view.__TAURI_INTERNALS__?.invoke !== 'function')
@@ -181,32 +189,83 @@ export async function openTauriBackend(
     : backend.systemFontFallback === 'ko'
       ? 'read_system_fallback_font'
       : undefined;
-  // The layout engine runs in the WebView. Without the module the host owns
-  // the layout tree and every request crosses IPC.
-  const webViewTaffy = loadWebViewTaffy(new URL('runtime/taffy.wasm', root), signal).catch(
-    () => undefined,
-  );
+  // A page script may name the engine before the app starts, to compare the
+  // engines of one build. `ipc` is the host engine without its blocking bridge.
+  const requested = (view as { __URIVF_LAYOUT_ENGINE__?: unknown }).__URIVF_LAYOUT_ENGINE__;
+  const engine =
+    requested === 'host' || requested === 'webview' || requested === 'ipc'
+      ? requested
+      : layoutEngine;
+  const webViewTaffy =
+    engine === 'webview'
+      ? loadWebViewTaffy(new URL('runtime/taffy.wasm', root), signal).catch((error) => {
+          if (!signal.aborted)
+            console.warn(
+              'Urivf WebView layout engine is unavailable. Layout runs in the host.',
+              error,
+            );
+          return undefined;
+        })
+      : undefined;
+  const report = (name: 'host' | 'webview' | 'ipc') => {
+    view.document.documentElement.dataset.urivfLayoutEngine = name;
+  };
   return {
     host: { target: 'native', os, backend },
     async openTaffy() {
       const open = await webViewTaffy;
-      if (open) return open();
+      if (open) {
+        report('webview');
+        return open();
+      }
       const session = crypto.randomUUID();
-      const version = await invoke<number>('plugin:urivf-platform|taffy_open', {
-        session,
-        version: taffyVersion,
-      });
+      const opened = await invoke<{ version: number; bridge: string; token: string }>(
+        'plugin:urivf-platform|taffy_open',
+        { session, version: taffyVersion },
+      );
       const close = () => invoke<void>('plugin:urivf-platform|taffy_close', { session });
       try {
         signal.throwIfAborted();
-        if (version !== taffyVersion) throw new Error('Native Taffy ABI mismatch');
+        if (opened.version !== taffyVersion) throw new Error('Native Taffy ABI mismatch');
+        if (engine !== 'ipc') {
+          const calls = measureTaffyTransport(() => performance.now());
+          let bridge;
+          try {
+            bridge = openLayoutBridge(opened.bridge, opened.token, calls.start);
+            const probe = Uint8Array.of(0x75, 0x72, 0x69, 0x76, 0x66);
+            const echo = bridge.call('echo', probe);
+            if (echo.length !== probe.length || echo.some((byte, i) => byte !== probe[i]))
+              throw new Error('Layout bridge returned different bytes');
+          } catch (error) {
+            bridge = undefined;
+            console.warn(
+              'Urivf layout bridge is unavailable. Every layout request crosses asynchronous IPC.',
+              error,
+            );
+          }
+          if (bridge) {
+            // POC: stage 3 decides by measurement whether a synchronous host call batches.
+            const local = (globalThis as { __URIVF_LAYOUT_REMOTE__?: unknown })
+              .__URIVF_LAYOUT_REMOTE__;
+            const view = createEngineSession(bridge, { remote: local !== false, release: close });
+            report('host');
+            return Object.assign(view, { measureHost: calls.measureHost });
+          }
+        }
         const transport = measuredHost((name, bytes) => {
           signal.throwIfAborted();
-          return invoke(name, bytes, { headers: { 'x-urivf-taffy': session } });
+          return invoke(name, os === 'android' ? { packet: packetText(bytes) } : bytes, {
+            headers: { 'x-urivf-taffy': session },
+          });
         });
-        const view = createTaffySession('native', tauriCommands(transport.send), close);
+        const view = createTaffySession(
+          { deferred: true, remote: true },
+          tauriCommands(transport.send),
+          close,
+        );
         await prepareLayoutPolicy(view);
         signal.throwIfAborted();
+        report('ipc');
         return Object.assign(view, {
           measureHost: transport.measureHost,
         });

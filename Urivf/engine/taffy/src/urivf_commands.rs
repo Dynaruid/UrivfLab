@@ -122,9 +122,59 @@ pub struct RulePolicy {
     /// Offstage: takes the smallest size and still lays out its child.
     pub offstage: bool,
 }
+/// A toolbar's leading, middle and trailing children, in that order when present.
+#[derive(Clone, Copy, PartialEq)]
+pub struct ToolbarSlots {
+    pub leading: bool,
+    pub middle: bool,
+    pub trailing: bool,
+    pub spacing: f64,
+    pub center: bool,
+    pub rtl: bool,
+}
+/// The only child of a title bar.
+#[derive(Clone, Copy, PartialEq)]
+pub struct TitleSlot {
+    pub height: Option<f64>,
+    pub padding: Padding,
+    pub rtl: bool,
+    pub maximum: f64,
+}
+/// A scaffold's children in this order when present: app bar, bottom bar,
+/// footer, banner, the body, body scrim.
+#[derive(Clone, Copy, PartialEq)]
+pub struct ScaffoldSlots {
+    pub app_bar: bool,
+    pub bar: bool,
+    pub footer: bool,
+    pub banner: bool,
+    pub scrim: bool,
+    pub inset: f64,
+    pub view_padding: f64,
+    pub behind_app: bool,
+    pub behind_banner: bool,
+    pub extend: bool,
+    pub floating: bool,
+}
+/// A custom layout whose delegate the framework owns. Exactly one rule is set.
+#[derive(Clone, Copy, PartialEq)]
+pub struct DelegatePolicy {
+    /// The delegate's own size. An absent axis takes the incoming maximum.
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub toolbar: Option<ToolbarSlots>,
+    /// A navigation tile's icon and label, with the visibility of the label.
+    pub tile: Option<f64>,
+    pub title: Option<TitleSlot>,
+    pub scaffold: Option<ScaffoldSlots>,
+}
 #[derive(Clone, PartialEq)]
 pub struct BoxNode {
+    pub delegate: Option<DelegatePolicy>,
     pub text: Option<TextPolicy>,
+    /// A leaf whose size is these constraints enforced by the incoming ones,
+    /// whatever it draws. The frontend lays its content out after the placement.
+    pub fixed: Option<Bounds>,
     pub rule: Option<RulePolicy>,
     pub minimum: Option<Size>,
     pub flex: Option<FlexPolicy>,
@@ -1898,6 +1948,7 @@ pub struct PickerSlot {
 pub fn picker_columns(q: PickerColumns) -> Result<Vec<PickerSlot>, BackendError> {
     crate::controls::picker(q)
 }
+#[derive(Clone, Copy)]
 pub struct ScaffoldFrame {
     pub size: Size,
     pub top: f64,

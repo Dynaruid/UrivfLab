@@ -173,3 +173,90 @@ Rust로 옮기는 클래스는 Rust 정책, `registerTaffyBox` 등록, Flutter �
 ## 진행 순서
 
 1 → 2 → 3 → 4 → 6 순서다. 5는 독립이라 1단계 뒤 아무 때나 한다. 4단계의 1번과 2번은 브리지와 무관하게 WASM 경로에서도 호출 수를 줄이므로 3단계와 나란히 시작할 수 있다. 각 단계는 별도 변경분으로 나누어 단계별로 되돌릴 수 있게 한다.
+## 진행 결과 (2026-12-10, 중간 정리)
+
+기준 커밋 `a5cb263` 위의 미커밋 변경분 기준이다. 작업 도중에 멈춘 상태를 그대로 적는다. 1·2·3·5단계의 코드와 4단계 1~3번까지 들어갔고, 4단계 4~6번과 6단계, Android 측정 전부가 남았다. 기본값은 아직 `layoutEngine: 'webview'`다.
+
+### 단계별 상태
+
+| 단계 | 상태 | 내용 |
+| --- | --- | --- |
+| 1. 엔진 전환 스위치와 기준선 | 코드 완료, Windows만 측정 | `targets.native.layoutEngine: 'host' \| 'webview'`, 실행 중 전환 `window.__URIVF_LAYOUT_ENGINE__ = 'host' \| 'webview' \| 'ipc'`, 두 측정 도구의 `--engine`. Windows 세 화면 기준선은 쟀다. Pixel 5 AVD 기준선은 못 쟀다. |
+| 2. 동기 브리지 PoC | Windows 완료 | 커스텀 프로토콜 동기 XHR이 Windows에서 동작한다(중단 조건 해소). 전달 방식은 요청 헤더 base64, 응답은 바이트로 정했다. Android 지연 측정은 못 했다. |
+| 3. 동기 네이티브 세션 제품화 | 코드 완료, 검증 일부 | 호스트 `execute`와 생성된 명령 표, `taffy_open`이 주는 토큰, 페이지 이동 시 세션 폐기, 토큰 없는 호출 거부, TS 어댑터, `deferred`/`remote` 분리, IPC 폴백과 경고, `'host'` 빌드의 `taffy.wasm` 생략. Windows에서 host·ipc 경로로 세 화면이 동작한다. 같은 빌드의 타일 좌표·시맨틱 순서 대조, 토큰 없는 호출·플랫폼 뷰 iframe 거부 테스트, `taffy.wasm` 없는 빌드 확인은 안 했다. |
+| 4. 프레임당 호출 수 줄이기 | 1~3번 완료, 4~6번 미착수 | 아래 표. |
+| 5. 비동기 IPC 폴백 정리 | 코드 완료, Windows만 측정 | 호출마다 하던 페이지 검증 제거, 동기 `fn` 명령, Android base64. Windows 실제 리사이즈에서 호출당 약 3.0ms → 2.2ms. Android 전후 수치는 없다. |
+| 6. 기본값 전환과 문서 | 미착수 | 기본값은 `'webview'` 그대로다. `taffy-android-scene.mjs`의 디버그 출력 제거와 두 README 갱신(현재 기본값 기준)만 했다. |
+
+### 측정값 (Windows, 첫 스윕, 2회씩)
+
+빌드: 기준 `old`(작업 전 exe, sha256 `7894525f…`), `item1`(3단계 + 4단계 1번, exe `c2829953…`), `item3`(4단계 1~3번, buildId `c5b03122…`). 모두 `URIVF_WEBVIEW_DEVTOOLS=1` 빌드이고 빌드 부하 없이 쟀다.
+
+브리지 호출 한 번(echo, p50 ms):
+
+| 크기 | 정지 | 리사이즈 중 | 리사이즈 중 p95 |
+| --- | --- | --- | --- |
+| 100B | 0.88 | 1.13 | 4.27 |
+| 1KB | 1.0 | 1.0 | 3.7 |
+| 8KB | 1.5 | 1.6 | 4.1 |
+
+헤더·URL·본문 전달 방식의 차이는 8KB에서 0.4ms 안이고, 바이트 응답과 base64 응답은 같다. 실제 리사이즈 프레임 안에서는 UI 스레드 경합으로 호출당 2.1~2.5ms가 든다(정리한 비동기 IPC는 약 2.2ms). 이 비용이면 경계 비용 2ms는 프레임당 1회, 40fps는 프레임당 약 5회가 한계다.
+
+경로별 첫 스윕(`item1` 빌드, fps / layout p50 ms / 프레임당 호출):
+
+| 화면 | WASM | 동기 host | 비동기 IPC | 작업 전 IPC |
+| --- | --- | --- | --- | --- |
+| Components | 57~61 / 7.5~8.5 / 40 | 8.4~9.4 / 102 / 40 | 6.9~7.4 / 116~140 / 40 | 4.5~5.4 / 202~259 / 52 |
+| Color | 59 / 5.3~5.7 / 33 | 8.4~9.9 / 80~101 / 31 | 8.9~9.9 / 86~97 / 31 | 5.9~6.4 / 148~183 / 41 |
+| Elevation | 48~49 / 10 / 40 | 7.4 / 121 / 40 | 6.9 / 135~144 / 40 | 4.9~5.0 / 228~238 / 52 |
+
+4단계 누적(Components, 동기 host, `item3` 빌드에서 항목을 하나씩 켬):
+
+| 항목 | fps | layout p50 ms | 프레임당 호출 p50 | 왕복 p50 ms |
+| --- | --- | --- | --- | --- |
+| 작업 전(WASM 기준 호출 수) | — | — | 47 | — |
+| 1. 범용 명령 네 개를 TS로 | 7.9~8.9 | 107~111 | 40 | 88~89 |
+| 2. 아이콘 고정 크기 잎 | 7.9~8.4 | 118~125 | 40 (`resume_tree` 8.8 → 6.6) | — |
+| 3. 프레임워크 소유 경계 | 13.8 | 65.7~66.4 | 26 | 54~56 |
+
+같은 빌드의 WASM 경로는 52.9~61.2fps, layout p50 7.5~8.4ms다. 3번 뒤 `RenderTheater`, `RenderCustomMultiChildLayoutBox`, `RenderCustomSingleChildLayoutBox`, `RenderIconGlyph`의 측정 콜백은 0이다. 남은 경계는 `_RenderLayoutBuilder`(프레임당 1.8회), `RenderViewport`(0.9회), `RenderConstraintsTransformBox`(0.8회), `RenderParagraph`다.
+
+채택 기준 대비: Windows Components 최저선 40fps에 못 미친다(13.8fps). 경계 비용 p50 2ms도 못 미친다(54~56ms). 정확성 기준은 node 테스트(규칙 대조 포함 110개 통과)까지만 확인했고 실제 화면 대조는 안 했다.
+
+### 남은 호출의 구조 (다음 작업의 출발점)
+
+3번 뒤 Components 한 프레임의 명령 순서(동기 host):
+
+- 뷰포트 앞: `layout_tree` 3회, `resume_tree` 1회.
+- 뷰포트: `scroll_frame` 1회, 그 뒤 JS가 재는 sliver마다 `layout_single` 2 → `resume_scroll_frame` → `layout_tree` → `layout_prepared_tree` 2 → `resume_scroll_frame`. sliver 셋에 19회로, 프레임 호출의 3분의 2다.
+- 뷰포트 뒤: `resume_tree` 3회, 가끔 `icon_box` 2회.
+
+여기서 나온 다음 후보는 이렇다. 어느 것도 구현하지 않았다.
+
+- `layout_single`을 TS로(프레임당 약 4회). Rust `single()` 규칙은 작고 상태가 없다. 비트 대조 테스트를 같이 둔다.
+- sliver 자식 트리 호출과 그 결과로 이어지는 `resume_scroll_frame`을 한 요청으로 묶기(5번). 브리지는 한 요청에 여러 명령을 이미 받는다. 뒤 명령이 앞 결과의 크기를 쓰므로 Rust 쪽 합성 명령이 필요하다.
+- sliver의 상자 트리를 스크롤 프레임 요청에 실어 Rust가 한 패스로 계산하기(6번). 뷰포트 구간을 1~2회로 줄일 수 있는 유일한 길이다.
+- LayoutBuilder 프로토콜 변경(4번). 미착수.
+- 아이콘 잎이 모델에 들어갔는데도 남는 `icon_box` 호출의 출처 확인.
+
+### 남은 일
+
+- 4단계 4~6번과 위 후보. 항목마다 Components 스윕을 다시 재서 누적 표에 잇는다.
+- Android 전부: 작업 전 APK 기준선(에뮬레이터에 아직 작업 전 APK가 깔려 있다), 새 APK 빌드, 세 경로의 Elevation, 브리지 지연과 핸들러 스레드, 5단계 전후 수치.
+- 3단계 검증: 같은 빌드에서 타일 좌표·시맨틱 순서 대조, 토큰 없는 호출과 플랫폼 뷰 iframe 거부 테스트, 세 경로 장면 테스트.
+- 동기 host 세션의 `remote` 값(true/false) 비교. 전환 코드는 넣었지만 그 빌드로 재지 않았다.
+- 6단계: 기본값 전환, 최종 두 경로 비교 표, `taffy.wasm` 없는 기본 빌드 확인.
+- S25 확인. 기기가 연결돼 있지 않아 못 했다.
+- 임시 코드 제거(`// POC:` 주석으로 표시):
+  - `Urivf/platform/tauri/taffy_session.rs`: URL·본문 전달 방식, base64 응답 플래그, `encode_base64`의 `cfg` 속성 복원.
+  - `Urivf/src/framework/rendering/taffy-tree.ts`: `__URIVF_TAFFY_RULES__`.
+  - `Urivf/sdk/src/backends/tauri.ts`: `__URIVF_LAYOUT_REMOTE__`.
+  - `Urivf/tests/taffy-windows-resize.mjs`: `URIVF_POC_RULES`, `URIVF_POC_LOCAL`, `URIVF_POC_SEQ`.
+  - `Urivf/tests/taffy-bridge-latency.mjs`: 헤더 방식만 남긴다.
+
+### 기록해 둘 것
+
+- 아무것도 커밋하지 않았고, 단계별 변경분으로 나누지도 않았다. 지금은 전체가 한 덩어리의 작업 트리 변경이다.
+- work2의 로컬 규칙 실험(`721fffa1`)이 왜 제거됐는지는 저장소와 이력에서 찾지 못했다. 1번은 그 이유를 모르는 채로 다시 넣었고, 명령마다 무작위 입력 20,000개의 비트 대조 테스트를 둔다.
+- `RenderExpandedTitleBox`는 레이아웃 훅을 직접 재정의해서 경계로 남는다. Scaffold는 `extendBody`, `extendBodyBehindAppBar`, FAB, 스낵바, 바텀시트가 없을 때만 Rust 정책으로 간다.
+- 작업 전 Windows 기준선 중 처음 잰 것은 빌드 부하 아래여서 버렸다(Components WASM 37~44fps로 나왔고, 다시 재니 55~60fps).

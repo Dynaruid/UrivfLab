@@ -4,7 +4,7 @@ import { layoutSteps, readLayout, type LayoutResult } from '../rendering/layout-
 import type { Size } from '../../ui/geometry.ts';
 import type { TextDirection } from '../../ui/typography.ts';
 import { BoxConstraints, boxConstraintsFromTaffy } from '../rendering/constraints.ts';
-import { MultiChildLayoutDelegate } from '../rendering/custom-layout.ts';
+import { MultiChildLayoutDelegate, registerTaffyDelegate } from '../rendering/custom-layout.ts';
 import { Directionality } from './app-data.ts';
 import { CustomMultiChildLayout, LayoutId } from './custom-layout.ts';
 import { StatelessWidget } from './framework.ts';
@@ -55,6 +55,24 @@ export class NavigationToolbar extends StatelessWidget {
 }
 
 class ToolbarLayout extends MultiChildLayoutDelegate {
+  static {
+    registerTaffyDelegate(this.prototype, (delegate, has) => {
+      const slots = (['leading', 'middle', 'trailing'] as const).filter(has);
+      return {
+        policy: {
+          toolbar: {
+            leading: slots.includes('leading'),
+            middle: slots.includes('middle'),
+            trailing: slots.includes('trailing'),
+            spacing: delegate.middleSpacing,
+            center: delegate.centerMiddle,
+            rtl: delegate.direction === 'rtl',
+          },
+        },
+        children: slots,
+      };
+    });
+  }
   constructor(
     readonly centerMiddle: boolean,
     readonly middleSpacing: number,

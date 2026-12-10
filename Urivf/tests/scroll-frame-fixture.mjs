@@ -42,7 +42,7 @@ export function scrollFrameFixture(columns, { reserved = true, intercept } = {})
       return reply;
     };
   }
-  const session = createTaffySession('native', commands, async () => {});
+  const session = createTaffySession({ deferred: true, remote: true }, commands, async () => {});
   const clock = { now: () => 0 },
     scheduler = new FrameScheduler(clock, () => {});
   const pipeline = new PipelineOwner({ taffy: session }),

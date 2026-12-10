@@ -181,7 +181,7 @@ export class RenderSliverList extends RenderSliverMultiBoxAdaptor {
         trailingChildWithLayout = earliestUsefulChild;
       }
       const session = this.requiredLayoutSession;
-      const reuseAdvance = session.target === 'native' && isEngineLayoutSession(session);
+      const reuseAdvance = session.remote && isEngineLayoutSession(session);
       const requestNext = (child: RenderBox, index: number) => {
         const start = this.childScrollOffset(child)!;
         const extent = this.paintExtentOf(child);

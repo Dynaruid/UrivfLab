@@ -55,7 +55,10 @@ import {
 import { Actions, DismissAction, DismissIntent } from '@urivf/core/framework/widgets/actions';
 import { ClipRect } from '@urivf/core/framework/widgets/clip';
 import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
-import { MultiChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
+import {
+  MultiChildLayoutDelegate,
+  registerTaffyDelegate,
+} from '@urivf/core/framework/rendering/custom-layout';
 import { CustomMultiChildLayout, LayoutId } from '@urivf/core/framework/widgets/custom-layout';
 import { DraggableScrollableNotification } from '@urivf/core/framework/widgets/draggable-scrollable-sheet';
 import { ExcludeFocus } from '@urivf/core/framework/widgets/focus-scope';
@@ -1204,6 +1207,55 @@ class BodyBoxConstraints extends BoxConstraints {
 }
 
 class ScaffoldLayout extends MultiChildLayoutDelegate {
+  static {
+    // The engine lays out the bars, the banner, the body and its scrim. Objects
+    // of the application position a floating action button, a snack bar and a
+    // bottom sheet, and an extended body reads its constraints: those stay here.
+    registerTaffyDelegate(this.prototype, (delegate, has) => {
+      if (
+        delegate.extendBody ||
+        delegate.extendBodyBehindAppBar ||
+        !has('body') ||
+        has('floatingActionButton') ||
+        has('snackBar') ||
+        has('bottomSheet')
+      )
+        return;
+      const bar = has('bottomNavigationBar');
+      return {
+        policy: {
+          scaffold: {
+            app_bar: has('appBar'),
+            bar,
+            footer: has('persistentFooter'),
+            banner: has('materialBanner'),
+            scrim: has('bodyScrim'),
+            inset: delegate.minInsets.bottom,
+            view_padding: delegate.minViewPadding.bottom,
+            behind_app: false,
+            behind_banner: delegate.bodyBehindBanner,
+            extend: false,
+            floating: delegate.floatingSnack,
+          },
+        },
+        children: (
+          [
+            'appBar',
+            'bottomNavigationBar',
+            'persistentFooter',
+            'materialBanner',
+            'body',
+            'bodyScrim',
+          ] as const
+        ).filter(has),
+        placed: (child) =>
+          delegate.geometry.updateLayout(
+            bar ? child('bottomNavigationBar')!.layoutOffset.y : null,
+            null,
+          ),
+      };
+    });
+  }
   constructor(
     readonly minInsets: EdgeInsets,
     readonly minViewPadding: EdgeInsets,

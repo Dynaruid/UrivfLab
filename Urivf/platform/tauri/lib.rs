@@ -349,6 +349,12 @@ pub fn init<R: Runtime>(
         }
     });
     builder
+        .register_uri_scheme_protocol(taffy_session::BRIDGE_SCHEME, taffy_session::bridge)
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                taffy_session::retire_webview(webview.app_handle(), webview.label());
+            }
+        })
         .setup(move |app, _api| {
             let mut registry = Registry::default();
             register(&mut registry);

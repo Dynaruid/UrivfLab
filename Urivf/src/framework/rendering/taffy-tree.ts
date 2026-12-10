@@ -10,6 +10,7 @@ import {
 import type {
   AlignPolicy,
   Bounds,
+  DelegatePolicy,
   BoxGeometry,
   GeometryChange,
   BoxNode,
@@ -50,6 +51,7 @@ type Policy = {
   padding?: Padding;
   constrained?: Bounds;
   rule?: RulePolicy;
+  delegate?: DelegatePolicy;
 };
 /** One fixed sizing rule of a single-child box. Name exactly one rule. */
 export function taffyRule(rule: Partial<RulePolicy>): RulePolicy {
@@ -82,6 +84,26 @@ export function registerTaffyTextLeaf<T extends Box>(prototype: T, leaf: TaffyTe
 function textLeaf(box: Box): TaffyTextLeaf | undefined {
   const leaf = textLeaves.get(Object.getPrototypeOf(box));
   return leaf && !box.children.length && !layoutHooks.some((key) => Object.hasOwn(box, key))
+    ? leaf
+    : undefined;
+}
+/** A childless-looking box whose size is `fixed` enforced by its constraints,
+ * whatever it draws. The engine sizes it without a callback; its own layout
+ * runs here once the placement is known. */
+const fixedLeaves = new WeakMap<object, (node: Box) => Bounds>();
+const unmodeledLeaves = new WeakSet<Box>();
+export function registerTaffyFixedLeaf<T extends Box>(
+  prototype: T,
+  fixed: (node: T) => Bounds,
+): void {
+  fixedLeaves.set(prototype, fixed as (node: Box) => Bounds);
+}
+function fixedLeaf(box: Box): ((node: Box) => Bounds) | undefined {
+  const leaf = fixedLeaves.get(Object.getPrototypeOf(box));
+  return leaf &&
+    (frameworkRules || pocRules === 'leaf') &&
+    !unmodeledLeaves.has(box) &&
+    !layoutHooks.some((key) => Object.hasOwn(box, key))
     ? leaf
     : undefined;
 }
@@ -118,6 +140,12 @@ type Adapter = {
   overflow?(node: Box, value: boolean, extent: number): void;
   wetOnly?: boolean;
   beforeSize?(node: Box, size: Size): void;
+  /** A class the framework owns that was a measurement boundary before. */
+  framework?: boolean;
+  /** The children the policy lays out, in its order. All children by default. */
+  children?(node: Box): readonly RenderObject[];
+  /** The box or one of its children received a placement. */
+  placed?(node: Box): void;
 };
 
 const adapters = new WeakMap<object, Adapter>();
@@ -137,6 +165,41 @@ export function registerTaffyBox<T extends Box>(
     describe: describe as Adapter['describe'],
     ...(overflow ? { overflow: overflow as NonNullable<Adapter['overflow']> } : {}),
   });
+}
+
+/** A subclass keeps its base class's rule and changes which children it lays out,
+ * or learns of a placement. Its own layout hooks no longer make it a boundary. */
+export function extendTaffyBox<T extends Box>(
+  prototype: T,
+  base: object,
+  hooks: {
+    children?: (node: T) => readonly RenderObject[];
+    placed?: (node: T) => void;
+  },
+): void {
+  const adapter = adapters.get(base);
+  if (!adapter) throw new Error('The base box has no Taffy policy');
+  adapters.set(prototype, { ...adapter, ...(hooks as Partial<Adapter>), framework: true });
+}
+// POC: the stage 4 measurement turns the items of one build on one by one.
+const pocRules = (globalThis as { __URIVF_TAFFY_RULES__?: string }).__URIVF_TAFFY_RULES__;
+let frameworkRules = pocRules !== 'none' && pocRules !== 'leaf';
+/** @internal Rule tests lay a framework-owned class out both by its engine
+ * rule and as the measurement boundary it was, and compare the two. */
+export function _setTaffyFrameworkRules(enabled: boolean): void {
+  frameworkRules = enabled;
+}
+/** A box whose policy, children and support all follow its current state. */
+export function registerTaffyLayout<T extends Box>(
+  prototype: T,
+  adapter: {
+    describe(node: T, dry: boolean): Policy;
+    supports?(node: T): boolean;
+    children?(node: T): readonly RenderObject[];
+    placed?(node: T): void;
+  },
+): void {
+  adapters.set(prototype, { ...(adapter as unknown as Adapter), framework: true });
 }
 
 const layoutHooks = [
@@ -175,7 +238,10 @@ function boxAdapter(box: Box): Adapter | undefined {
     prototype = Object.getPrototypeOf(prototype)
   ) {
     const adapter = adapters.get(prototype);
-    if (adapter) return adapter.supports && !adapter.supports(box) ? undefined : adapter;
+    if (adapter)
+      return (adapter.framework && !frameworkRules) || (adapter.supports && !adapter.supports(box))
+        ? undefined
+        : adapter;
     if (
       layoutHooks.some((key) => Object.hasOwn(prototype, key)) ||
       Object.hasOwn(prototype, 'child')
@@ -287,6 +353,8 @@ function equalPolicy(a: object | null, b: object | null): boolean {
 function sameLayoutPolicies(a: BoxNode, b: BoxNode, text = true): boolean {
   return (
     (!text || equalPolicy(a.text, b.text)) &&
+    equalPolicy(a.fixed, b.fixed) &&
+    equalPolicy(a.delegate, b.delegate) &&
     equalPolicy(a.minimum, b.minimum) &&
     equalPolicy(a.flex, b.flex) &&
     equalPolicy(a.stack, b.stack) &&
@@ -362,10 +430,16 @@ function measureExternal(child: Box, d: NodeDemand): LayoutResult<NodeMeasuremen
     case 'Dry':
       return afterLayout(child.getDryLayout(inner), (size) => ({ size, scalar: null }));
     case 'Baseline':
-      return afterLayout(child.getDistanceToActualBaseline(baseline), (scalar) => ({
-        size: null,
-        scalar,
-      }));
+      // The engine sized a fixed leaf itself, so its content may not be laid out yet.
+      return afterLayout(
+        fixedLeaves.has(Object.getPrototypeOf(child))
+          ? afterLayout(
+              child.layout(boxConstraintsFromTaffy(b, true), { parentUsesSize: true }),
+              () => child.getDistanceToActualBaseline(baseline),
+            )
+          : child.getDistanceToActualBaseline(baseline),
+        (scalar) => ({ size: null, scalar }),
+      );
     case 'DryBaseline':
       return afterLayout(child.getDryBaseline(inner, baseline), (scalar) => ({
         size: null,
@@ -559,6 +633,7 @@ class Mirror {
         (spec.flex &&
           (spec.flex.cross === 'Baseline' || spec.flex.items.some((i) => i.flex !== 0))) ||
         spec.stack?.slots.some((s) => s.positioned) ||
+        spec.delegate ||
         (spec.external_revision !== null && !box?._usesDefaultBoxLayout)
       )
         return;
@@ -770,6 +845,42 @@ class Mirror {
     }
     return matches;
   }
+  /** The engine sized this leaf from its fixed constraints. Lay its content out
+   * here at the same constraints, as painting requires. */
+  private settleFixedLeaf(box: Box, geometry: BoxGeometry): void {
+    let size: { readonly width: number; readonly height: number } | undefined;
+    try {
+      if (box._canReuseSliverLayout(boxConstraintsFromTaffy(geometry.bounds, true), true))
+        size = box.size;
+      else {
+        const measured = measureExternal(box, {
+          id: geometry.id,
+          bounds: geometry.bounds,
+          kind: 'Layout',
+          argument: 0,
+        });
+        if (measured instanceof Promise) measured.catch(() => {});
+        else size = measured.size!;
+      }
+    } finally {
+      if (
+        !size ||
+        !Object.is(size.width, geometry.size.width) ||
+        !Object.is(size.height, geometry.size.height)
+      ) {
+        // Keep this frame consistent with the committed size and measure the
+        // box through the ordinary callback from the next frame.
+        unmodeledLeaves.add(box);
+        setTimeout(() => {
+          try {
+            if (box.attached) box.markNeedsLayout();
+          } catch {
+            /* A disposed or replaced box has nothing left to lay out. */
+          }
+        }, 0);
+      }
+    }
+  }
   private readonly linearConstraints = new Map<string, Bounds>();
   private next = 1;
   private readonly entries = new WeakMap<Box, Entry>();
@@ -852,7 +963,7 @@ class Mirror {
       }
       const children: number[] = [];
       if (!external)
-        for (const child of box.children) {
+        for (const child of adapter!.children?.(box) ?? box.children) {
           const id = visit(child as Box);
           if (id === undefined) return;
           children.push(id);
@@ -867,6 +978,9 @@ class Mirror {
       const spec: BoxNode = {
         id: entry.id,
         text: leaf?.model(box) ?? null,
+        // A deferred session cannot lay the content out while it applies a result.
+        fixed: (external && !session.deferred && fixedLeaf(box)?.(box)) || null,
+        delegate: policy.delegate ?? null,
         rule: policy.rule ?? null,
         minimum: policy.minimum ?? null,
         external_revision: external ? box._taffyRevision : null,
@@ -932,7 +1046,7 @@ class Mirror {
         boxes.push(box);
         const next = visited[cursor];
         const spec = next?.box === box ? visited[cursor--]!.spec : this.entries.get(box)?.spec;
-        if (!spec || spec.flex || spec.stack || spec.wrap) {
+        if (!spec || spec.flex || spec.stack || spec.wrap || spec.delegate) {
           rootEntry.shape = null;
           return;
         }
@@ -965,10 +1079,7 @@ class Mirror {
       '/' +
       (Object.is(size.height, -0) ? '-0' : size.height);
     const branchEligible =
-      !dry &&
-      !chain &&
-      !!execution.draft &&
-      (session.target === 'native' || isEngineLayoutSession(session));
+      !dry && !chain && !!execution.draft && (session.remote || isEngineLayoutSession(session));
     const outer = bounds(constraints);
     const rowParent = branchEligible && root.parent;
     let row: ReturnType<Mirror['siblingMembers']>;
@@ -1407,7 +1518,7 @@ class Mirror {
           // named them. A sibling measures them last, at the constraints found here.
           const modeled: RowMeasurement[] = [];
           for (const [index, { box, spec }] of row.members.entries()) {
-            const geometry = spec.text && this.entries.get(box)?.geometry;
+            const geometry = (spec.text || spec.fixed) && this.entries.get(box)?.geometry;
             if (geometry && !measuredWaves.some((wave) => wave.some((m) => m.index === index)))
               modeled.push({
                 index,
@@ -1446,6 +1557,7 @@ class Mirror {
         });
         let settled = 0,
           rejected = 0;
+        let placed: Set<Box> | undefined;
         for (const box of apply) {
           const entry = this.entries.get(box);
           const geometry = entry?.geometry;
@@ -1456,10 +1568,15 @@ class Mirror {
           if (box !== root && entry.spec?.text) {
             if (this.settleTextLeaf(box, geometry)) settled++;
             else rejected++;
-          }
+          } else if (box !== root && entry.spec?.fixed) this.settleFixedLeaf(box, geometry);
           if (box !== root) box._acceptTaffyGeometry(geometry, adapter?.beforeSize);
           adapter?.overflow?.(box, geometry.overflow, geometry.overflow_extent);
+          if (adapter?.placed) (placed ??= new Set()).add(box);
+          const parent = box !== root && (box.parent as Box | undefined);
+          if (parent && this.entries.get(parent)?.adapter?.placed)
+            (placed ??= new Set()).add(parent);
         }
+        if (placed) for (const box of placed) this.entries.get(box)!.adapter!.placed!(box);
         // A layout made here or in a callback may have measured a new width row.
         // Describe those leaves again on the next request.
         for (const box of this.measuredLeaves) {

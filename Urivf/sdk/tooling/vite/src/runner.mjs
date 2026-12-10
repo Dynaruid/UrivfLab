@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { defineAssetManifest, defineConfig } from '@urivf/sdk/runtime/config';
+import { defaultLayoutEngine, defineAssetManifest, defineConfig } from '@urivf/sdk/runtime/config';
 import { createProviderRegistry } from '@urivf/sdk/runtime/providers';
 import { resolveAppAssetManifest, verifyAppAssets } from '@urivf/tooling-contracts/app-assets';
 import { assertInstalledSupply } from '@urivf/tooling-contracts/installed-supply';
@@ -218,11 +218,16 @@ export function appFiles(value, prepare, target) {
     }
     publish('native-webview/manifest.json', Buffer.from(JSON.stringify(names) + '\n'));
   }
-  // The browser runs the whole layout engine. A native WebView runs its stateless rules.
-  publish(
-    'runtime/taffy.wasm',
-    fs.readFileSync(localFile(value.roots['@urivf/core'], 'dist/hosting/taffy.wasm')),
-  );
+  // The browser runs the layout engine as WASM. So does a native WebView,
+  // unless the host process runs it.
+  if (
+    target !== 'native' ||
+    (config.targets.native?.layoutEngine ?? defaultLayoutEngine) !== 'host'
+  )
+    publish(
+      'runtime/taffy.wasm',
+      fs.readFileSync(localFile(value.roots['@urivf/core'], 'dist/hosting/taffy.wasm')),
+    );
   const pwa = target === 'web' ? config.targets.web?.pwa : undefined;
   const icons = (pwa ? readIcons(app, pwa) : []).map(({ bytes, ...icon }) => {
     publish(icon.src, bytes);

@@ -180,8 +180,15 @@ export interface Commands<A extends boolean> {
   finish_prepared_scroll_list(input: wire.PreparedScrollList, generation: number): Reply<A, wire.ScrollListReceipt>;
 }
 
-export interface TaffySession<A extends boolean = boolean> {
-  readonly target: 'web' | 'native';
+/** How a session reaches its engine. */
+export interface TaffyTransport {
+  /** A reply can arrive after its call returns, so a box can be without a size between frames. */
+  readonly deferred: boolean;
+  /** Every call leaves the WebView. The framework combines requests where the engine has a combined command. */
+  readonly remote: boolean;
+}
+
+export interface TaffySession<A extends boolean = boolean> extends TaffyTransport {
   readonly closed: boolean;
   measureHost?(): { finish(): { calls:number; requestBytes:number; responseBytes:number; roundTripMs:number; failures:number; commands:Record<string,{calls:number;requestBytes:number;responseBytes:number;roundTripMs:number;failures:number}> } };
   restoreBoxTransition(input: wire.RestoreTransition): Reply<A, boolean>;
@@ -363,13 +370,13 @@ export interface TaffySession<A extends boolean = boolean> {
 }
 
 export function bindSession(
-  target: 'web' | 'native', commands: Commands<boolean>,
+  transport: TaffyTransport, commands: Commands<boolean>,
   call: <T>(operation: (generation: number) => T | Promise<T>) => T | Promise<T>,
   isClosed: () => boolean,
   close: () => void | Promise<void>,
 ): TaffySession {
   return {
-    target, get closed() { return isClosed(); }, close,
+    deferred: transport.deferred, remote: transport.remote, get closed() { return isClosed(); }, close,
     restoreBoxTransition: input => call(generation => commands.restore_box_transition(input, generation)),
     publishBoxTransition: input => call(generation => commands.publish_box_transition(input, generation)),
     computeStats: input => call(generation => commands.compute_stats(input, generation)),

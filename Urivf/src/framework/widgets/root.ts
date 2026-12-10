@@ -254,13 +254,13 @@ export class FrameworkRoot implements ViewController {
   private closed = false;
   private visible = true;
   private hostCompute: { calls: number; micros: number } | undefined;
-  /** Native only. The reply follows the frame and is not part of its counted calls. */
+  /** Host engines only. The request follows the frame and is not part of its counted calls. */
   private recordHostCompute(
     diagnostics: import('../../ui/frame-diagnostics.ts').FrameDiagnostics,
     token: import('../../ui/types.ts').FrameBuildToken,
   ): void {
     const session = this.context.taffy;
-    if (!session || session.closed || session.target !== 'native') return;
+    if (!session || session.closed || !session.remote) return;
     try {
       void Promise.resolve(session.computeStats(1)).then(
         (total) => {

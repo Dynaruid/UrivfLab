@@ -34,10 +34,14 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
   const native = [];
   const wasmAdapter = [
     "import * as wire from './taffy.generated.ts';",
-    "import type { TaffyWasmInstance } from './taffy-web.ts';",
     '',
-    'export function wasmCommands(instance: TaffyWasmInstance) {',
-    '  const cached = new wire.PurePacketCache(512, 512 * 1024);',
+    '/** An engine that answers each call before it returns: a WASM instance or a blocking host bridge. */',
+    'export interface TaffyEngine {',
+    '  call(operation: string, packet: Uint8Array): Uint8Array;',
+    '}',
+    '',
+    'export function engineCommands(instance: TaffyEngine, cacheRequest = 512, cacheBudget = 512 * 1024) {',
+    '  const cached = new wire.PurePacketCache(cacheRequest, cacheBudget);',
     '  return {',
   ];
   const pureOperations = new Set([
@@ -333,9 +337,10 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
       '}',
       '',
     );
+    // No handler queries the WebView, so each one answers on the thread that receives the call.
     native.push(
       '#[tauri::command]',
-      `pub(crate) async fn ${command}<R: tauri::Runtime>(webview: tauri::Webview<R>, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {`,
+      `pub(crate) fn ${command}<R: tauri::Runtime>(webview: tauri::Webview<R>, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {`,
       `    super::taffy_session::dispatch(&webview, request, c"urivf.taffy.${name}", urivf_taffy::packet::${name})`,
       '}',
       '',
@@ -389,8 +394,15 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
   session.push(
     '}',
     '',
-    'export interface TaffySession<A extends boolean = boolean> {',
-    "  readonly target: 'web' | 'native';",
+    '/** How a session reaches its engine. */',
+    'export interface TaffyTransport {',
+    '  /** A reply can arrive after its call returns, so a box can be without a size between frames. */',
+    '  readonly deferred: boolean;',
+    '  /** Every call leaves the WebView. The framework combines requests where the engine has a combined command. */',
+    '  readonly remote: boolean;',
+    '}',
+    '',
+    'export interface TaffySession<A extends boolean = boolean> extends TaffyTransport {',
     '  readonly closed: boolean;',
     '  measureHost?(): { finish(): { calls:number; requestBytes:number; responseBytes:number; roundTripMs:number; failures:number; commands:Record<string,{calls:number;requestBytes:number;responseBytes:number;roundTripMs:number;failures:number}> } };',
     ...methods,
@@ -398,13 +410,13 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
     '}',
     '',
     'export function bindSession(',
-    "  target: 'web' | 'native', commands: Commands<boolean>,",
+    '  transport: TaffyTransport, commands: Commands<boolean>,',
     '  call: <T>(operation: (generation: number) => T | Promise<T>) => T | Promise<T>,',
     '  isClosed: () => boolean,',
     '  close: () => void | Promise<void>,',
     '): TaffySession {',
     '  return {',
-    '    target, get closed() { return isClosed(); }, close,',
+    '    deferred: transport.deferred, remote: transport.remote, get closed() { return isClosed(); }, close,',
     ...implementation,
     '  };',
     '}',
@@ -414,6 +426,16 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
     (name, index) => (index < 2 ? 'taffy_session::' : 'taffy_generated::') + name,
   );
   native.push(
+    '/// The synchronous bridge names its operation in the request.',
+    "pub(crate) fn operation(name: &str) -> Option<(&'static std::ffi::CStr, super::taffy_session::Operation)> {",
+    '    Some(match name {',
+    ...commands.map(
+      ({ name }) => `        "${name}" => (c"urivf.taffy.${name}", urivf_taffy::packet::${name}),`,
+    ),
+    '        _ => return None,',
+    '    })',
+    '}',
+    '',
     'macro_rules! handlers {',
     '    ($($other:path),* $(,)?) => {',
     '        tauri::generate_handler![$($other,)*',

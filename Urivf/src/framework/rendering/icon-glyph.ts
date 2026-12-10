@@ -8,6 +8,7 @@ import { RenderParagraph } from './paragraph.ts';
 import type { RichParagraphConfiguration } from './paragraph.ts';
 import type { RenderObject, TextBaseline } from './object.ts';
 import { BoxConstraints, taffyBounds } from './constraints.ts';
+import { registerTaffyFixedLeaf } from './taffy-tree.ts';
 import type { ParagraphContext } from '../../ui/paragraph.ts';
 import type { Size } from '../../ui/geometry.ts';
 import { multiply } from '../../ui/geometry.ts';
@@ -26,6 +27,9 @@ export interface IconGlyphConfiguration {
 export class RenderIconGlyph extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
   static readonly taffyBoundaryLabel: string = 'RenderIconGlyph';
+  static {
+    registerTaffyFixedLeaf(this.prototype, (node) => taffyBounds(node.additional));
+  }
   private readonly paragraph: RenderParagraph;
   private additional: BoxConstraints;
   constructor(

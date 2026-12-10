@@ -7,6 +7,7 @@ import { RenderObjectWidget } from '../framework.ts';
 import type { Widget, BuildContext } from '../framework.ts';
 import { Directionality } from '../app-data.ts';
 import { RenderStack } from '../../rendering/boxes.ts';
+import { extendTaffyBox } from '../../rendering/taffy-tree.ts';
 import type { BoxConstraints } from '../../rendering/constraints.ts';
 import type { RenderBox, RenderObject, HitTestEntry } from '../../rendering/object.ts';
 import type { PaintingContext } from '../../painting/context.ts';
@@ -25,6 +26,12 @@ import type { Clip } from '../../../ui/clip.ts';
 class RenderTheater extends RenderStack {
   /** @internal Frame diagnostics name; constructor names are minified. */
   static readonly taffyBoundaryLabel: string = 'RenderTheater';
+  static {
+    // The Stack rule over the entries that are on stage.
+    extendTaffyBox(this.prototype, RenderStack.prototype, {
+      children: (node) => node.stackLayoutChildren,
+    });
+  }
   protected override get stackLayoutChildren(): readonly RenderBox<RenderObject>[] {
     return this.children.slice(this.skipCount);
   }

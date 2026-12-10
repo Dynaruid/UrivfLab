@@ -1,18 +1,13 @@
 /// <reference lib="dom" />
 // SPDX-License-Identifier: BSD-3-Clause
 import { taffyVersion } from './taffy.generated.ts';
-import { wasmCommands } from './taffy-web.generated.ts';
-import { createTaffySession, measureTaffyTransport, prepareLayoutPolicy } from './taffy.ts';
-
-export interface TaffyWasmInstance {
-  call(operation: string, packet: Uint8Array): Uint8Array;
-}
+import { createEngineSession, measureTaffyTransport, type TaffyEngine } from './taffy.ts';
 
 /** One engine instance. `observe` reports each call to the frame diagnostics. */
 function bind(
   instance: WebAssembly.Instance,
   observe?: ReturnType<typeof measureTaffyTransport>,
-): TaffyWasmInstance {
+): TaffyEngine {
   const exports = instance.exports;
   function endpoint(name: string): (argument?: number) => number {
     const fn = exports[name];
@@ -50,13 +45,14 @@ function bind(
   };
 }
 
+/** One engine instance without a session, for a caller that sends its own packets. */
+export function webTaffyEngine(module: WebAssembly.Module): TaffyEngine {
+  return bind(new WebAssembly.Instance(module));
+}
+
 export function webTaffySession(module: WebAssembly.Module) {
   const transport = measureTaffyTransport(() => performance.now());
-  const session = createTaffySession(
-    'web',
-    wasmCommands(bind(new WebAssembly.Instance(module), transport)),
-  );
-  prepareLayoutPolicy(session);
+  const session = createEngineSession(bind(new WebAssembly.Instance(module), transport));
   return Object.assign(session, { measureHost: transport.measureHost });
 }
 
@@ -71,11 +67,7 @@ export async function loadWebViewTaffy(url: URL, signal?: AbortSignal) {
   const module = await WebAssembly.compile(await response.arrayBuffer());
   return async () => {
     const transport = measureTaffyTransport(() => performance.now());
-    const session = createTaffySession(
-      'web',
-      wasmCommands(bind(await WebAssembly.instantiate(module), transport)),
-    );
-    prepareLayoutPolicy(session);
+    const session = createEngineSession(bind(await WebAssembly.instantiate(module), transport));
     return Object.assign(session, { measureHost: transport.measureHost });
   };
 }

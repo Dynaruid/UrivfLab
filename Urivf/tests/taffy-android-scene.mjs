@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Measure an installed Testbed Release through the emulator's WebView DevTools socket.
+//   node Urivf/tests/taffy-android-scene.mjs <emulator-serial> [scene] [--engine=host|webview|ipc]
+// --engine selects where the layout engine runs. A bundle without taffy.wasm has no webview engine.
 import { execFileSync } from 'node:child_process';
 import {
   beginFrameIntervals,
@@ -69,6 +71,11 @@ function elevationGrids(columns) {
   return grids;
 }
 
+const option = (name) =>
+  process.argv.find((arg) => arg.startsWith('--' + name + '='))?.slice(name.length + 3);
+const engine = option('engine');
+// A URL pattern the WebView must fail to load, to measure a build without --engine.
+const blocked = option('block');
 const hostTrace = process.argv.includes('--host-trace');
 const startupTransport = process.argv.includes('--startup-transport');
 let tracing = false;
@@ -284,6 +291,16 @@ try {
     await send('Page.addScriptToEvaluateOnNewDocument', {
       source: '(' + installFrameProbe.toString() + ')()',
     });
+  if (engine) {
+    if (wideGrid) throw Error('--engine needs a scene that reloads the app');
+    await send('Page.addScriptToEvaluateOnNewDocument', {
+      source: 'window.__URIVF_LAYOUT_ENGINE__=' + JSON.stringify(engine),
+    });
+  }
+  if (blocked) {
+    await send('Network.enable');
+    await send('Network.setBlockedURLs', { urls: [blocked] });
+  }
   if (elevation)
     await send('Page.addScriptToEvaluateOnNewDocument', {
       source:
@@ -313,10 +330,14 @@ try {
       await evaluate(() => ({
         renderer: document.querySelector('canvas[data-urivf-render-path]')?.dataset.urivfRenderPath,
         host: document.documentElement.dataset.urivfHost,
+        layoutEngine: document.documentElement.dataset.urivfLayoutEngine,
         build: document.documentElement.dataset.urivfFrontendBuildId,
       })),
     ),
   );
+  const running = await evaluate(() => document.documentElement.dataset.urivfLayoutEngine);
+  if (engine && running !== engine)
+    throw Error('The app runs the ' + running + ' layout engine, not ' + engine);
   console.log('first observed layout and paint', JSON.stringify(first));
   if (startupTransport)
     console.log(
@@ -462,16 +483,6 @@ try {
       diagnosed = [],
       intervals = [];
     const probed = await evaluate(() => typeof window.readLayoutSamples === 'function');
-    if (!probed)
-      console.log(
-        'frame probe unavailable',
-        JSON.stringify(
-          await evaluate(() => ({
-            installed: typeof window.urivfTestbedFrameProbe,
-            samples: Array.isArray(window.samples),
-          })),
-        ),
-      );
     for (let i = 0; i < 8; i++) {
       const n = await count();
       const listed = probed ? await evaluate(() => window.readLayoutSamples().length) : 0;

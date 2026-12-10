@@ -6,10 +6,18 @@ import type {
   ScrollFrameRequest,
   ScrollFrameResult,
 } from './taffy.generated.ts';
-import { bindSession, type Commands, type TaffySession } from './taffy-session.generated.ts';
-import { admittedParagraphDemand } from './taffy-pipeline.ts';
+import {
+  bindSession,
+  type Commands,
+  type TaffySession,
+  type TaffyTransport,
+} from './taffy-session.generated.ts';
+import { engineCommands, type TaffyEngine } from './taffy-web.generated.ts';
+import { admittedParagraphDemand, prepareLayoutPolicy } from './taffy-pipeline.ts';
+import { compareBox, compareSliver, delegateSize, measuredSize } from './taffy-local.ts';
 export { prepareLayoutPolicy } from './taffy-pipeline.ts';
-export type { TaffySession } from './taffy-session.generated.ts';
+export type { TaffySession, TaffyTransport } from './taffy-session.generated.ts';
+export type { TaffyEngine } from './taffy-web.generated.ts';
 
 /** Shared by the two transports. No timing or per-call allocation without a reader. */
 export function measureTaffyTransport(now: () => number) {
@@ -102,8 +110,9 @@ const scrollPrefetch = new WeakMap<TaffySession, () => boolean>();
 export function canPrefetchScroll(session: TaffySession): boolean {
   return scrollPrefetch.get(session)?.() === true;
 }
+const paddedScrollSessions = new WeakSet<TaffySession>();
 export function supportsPaddedScroll(session: TaffySession): boolean {
-  return !session.closed && scrollPrefetch.has(session);
+  return !session.closed && paddedScrollSessions.has(session);
 }
 const sectionScrollSessions = new WeakSet<TaffySession>();
 export function supportsSectionScroll(session: TaffySession): boolean {
@@ -153,18 +162,13 @@ function cacheMeasurements(session: TaffySession): MeasurementOps {
       return result instanceof Promise ? result.then(save) : save(result);
     };
   }
-  // Both measured_size axes are independent. Recombine only exact results
-  // that this engine has returned, including negative zero and unbounded probes.
-  const axes = new Map<string, number>();
   const widths = new Map<string, import('./taffy.generated.ts').ParagraphDemand>();
   const heights = new Map<string, boolean>();
-  const naturalAxes = new Map<string, boolean>();
   function remember<T>(cache: Map<string, T>, key: string, value: T) {
     if (cache.size >= 512 && !cache.has(key)) cache.delete(cache.keys().next().value!);
     cache.set(key, value);
   }
-  const axisKey = (min: number, max: number, value?: number) =>
-    coordinate(min) + '/' + coordinate(max) + (value === undefined ? '' : '/' + coordinate(value));
+  const axisKey = (min: number, max: number) => coordinate(min) + '/' + coordinate(max);
   return {
     prepareParagraph(q) {
       if (session.closed) throw new Error('Taffy session is closed');
@@ -184,8 +188,6 @@ function cacheMeasurements(session: TaffySession): MeasurementOps {
       const save = (value: import('./taffy.generated.ts').ParagraphDemand) => {
         remember(widths, width, { ...value });
         remember(heights, height, value.accept_natural_height);
-        remember(naturalAxes, axisKey(b.min_width, b.max_width), value.accept_natural_width);
-        remember(naturalAxes, height, value.accept_natural_height);
         return value;
       };
       const projected = admittedParagraphDemand(session, q);
@@ -193,31 +195,7 @@ function cacheMeasurements(session: TaffySession): MeasurementOps {
       const result = session.prepareParagraph(q);
       return result instanceof Promise ? result.then(save) : save(result);
     },
-    measuredSize(q) {
-      if (session.closed) throw new Error('Taffy session is closed');
-      const b = q.bounds;
-      const x = axisKey(b.min_width, b.max_width, q.natural.width);
-      const y = axisKey(b.min_height, b.max_height, q.natural.height);
-      // The engine can accept the external measurement itself. An out-of-range
-      // dimension still requires a Rust result (or an exact previous reply).
-      const natural = (value: number, min: number, max: number, key: string) =>
-        typeof value === 'number' &&
-        value >= min &&
-        value <= max &&
-        naturalAxes.get(axisKey(min, max))
-          ? value
-          : axes.get(key);
-      const width = natural(q.natural.width, b.min_width, b.max_width, x),
-        height = natural(q.natural.height, b.min_height, b.max_height, y);
-      if (width !== undefined && height !== undefined) return { width, height };
-      const save = (value: { width: number; height: number }) => {
-        remember(axes, x, value.width);
-        remember(axes, y, value.height);
-        return value;
-      };
-      const result = session.measuredSize(q);
-      return result instanceof Promise ? result.then(save) : save(result);
-    },
+    measuredSize: (q) => session.measuredSize(q),
     editorViewport: memo(session.editorViewport, (q) => [
       q.size.width,
       q.size.height,
@@ -250,17 +228,22 @@ function cacheMeasurements(session: TaffySession): MeasurementOps {
   };
 }
 
-export function createTaffySession(target: 'web', commands: Commands<false>): TaffySession<false>;
 export function createTaffySession(
-  target: 'native',
+  transport: TaffyTransport & { readonly deferred: false },
+  commands: Commands<false>,
+  release?: () => void | Promise<void>,
+): TaffySession<false>;
+export function createTaffySession(
+  transport: TaffyTransport,
   commands: Commands<true>,
   release: () => Promise<void>,
 ): TaffySession<true>;
 export function createTaffySession(
-  target: 'web' | 'native',
+  transport: TaffyTransport,
   commands: Commands<boolean>,
   release: () => void | Promise<void> = () => {},
 ): TaffySession {
+  const { remote } = transport;
   let closed = false;
   let generation = 0;
   let pending: Promise<void> | undefined;
@@ -290,11 +273,11 @@ export function createTaffySession(
       });
   }
   const replay =
-    target === 'native' && typeof commands.publish_box_transition === 'function'
+    remote && typeof commands.publish_box_transition === 'function'
       ? nativeBatchReplay(commands, nextGeneration)
       : undefined;
   const session = bindSession(
-    target,
+    transport,
     replay?.commands ?? commands,
     call,
     () => closed,
@@ -304,14 +287,30 @@ export function createTaffySession(
       return release();
     },
   );
+  // These checks need no engine state. No transport carries them.
+  const open =
+    <I, O>(rule: (input: I) => O) =>
+    (input: I) => {
+      if (closed) throw new Error('Taffy session is closed');
+      return rule(input);
+    };
+  Object.assign(session, {
+    compareBox: open(compareBox),
+    compareSliver: open(compareSliver),
+    delegateSize: open(delegateSize),
+    measuredSize: open(measuredSize),
+  });
   if (replay) batchPublishers.set(session, (items) => call((g) => replay.commit(items, g)));
   measurementOps.set(session, cacheMeasurements(session));
   if (
-    target === 'native' &&
+    remote &&
     typeof commands.padded_scroll_start === 'function' &&
     typeof commands.padded_list_finish === 'function'
-  )
-    scrollPrefetch.set(session, () => !closed && !pending);
+  ) {
+    paddedScrollSessions.add(session);
+    // A speculative read uses the time a reply is in flight. A blocking engine has none.
+    if (transport.deferred) scrollPrefetch.set(session, () => !closed && !pending);
+  }
   if (
     typeof commands.scroll_frame === 'function' &&
     typeof commands.resume_scroll_frame === 'function'
@@ -320,9 +319,26 @@ export function createTaffySession(
       call((g) => (replay?.commands ?? commands).scroll_frame(read(), g)),
     );
   if (typeof commands.finish_prepared_scroll_list === 'function') preparedListSessions.add(session);
-  if (target === 'native' && typeof commands.section_scroll === 'function')
-    sectionScrollSessions.add(session);
-  if (target === 'native' && typeof commands.scroll_plan === 'function')
-    scrollPlanSessions.add(session);
+  if (remote && typeof commands.section_scroll === 'function') sectionScrollSessions.add(session);
+  if (remote && typeof commands.scroll_plan === 'function') scrollPlanSessions.add(session);
+  return session;
+}
+
+/**
+ * A session over an engine that answers each call before it returns. A remote
+ * engine is a native host behind a blocking bridge, where every call saved by
+ * the larger reply cache is a round trip.
+ */
+export function createEngineSession(
+  engine: TaffyEngine,
+  options: { readonly remote?: boolean; readonly release?: () => void | Promise<void> } = {},
+): TaffySession<false> {
+  const remote = options.remote === true;
+  const session = createTaffySession(
+    { deferred: false, remote },
+    remote ? engineCommands(engine, 4096, 2 * 1024 * 1024) : engineCommands(engine),
+    options.release,
+  );
+  prepareLayoutPolicy(session);
   return session;
 }

@@ -97,7 +97,7 @@ export abstract class RenderProxyBoxWithHitTestBehavior extends RenderProxyBox {
     result: HitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
-    if (!this.hasSize && this.owner?.taffy?.target === 'native') return false;
+    if (!this.hasSize && this.owner?.taffy?.deferred) return false;
     invariant(this.hasSize, 'missing-hit-test-size', 'Hit testing requires layout');
     if (!contains({ x: 0, y: 0, ...this.size }, position)) return false;
     const native = RenderBox._nativePointerQuery(this, position, result, toLocal);

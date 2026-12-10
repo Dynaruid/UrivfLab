@@ -207,6 +207,25 @@ impl Bounds {
     }
 }
 
+impl DelegatePolicy {
+    /// The number of children its one rule lays out.
+    fn slots(self) -> Option<usize> {
+        let count = |flags: &[bool]| flags.iter().filter(|v| **v).count();
+        let natural = |v: Option<f64>| v.is_none_or(|v| !v.is_nan());
+        if !natural(self.width) || !natural(self.height) {
+            return None;
+        }
+        match (self.toolbar, self.tile, self.title, self.scaffold) {
+            (Some(t), None, None, None) => Some(count(&[t.leading, t.middle, t.trailing])),
+            (None, Some(_), None, None) => Some(2),
+            (None, None, Some(_), None) => Some(1),
+            (None, None, None, Some(s)) => {
+                Some(1 + count(&[s.app_bar, s.bar, s.footer, s.banner, s.scrim]))
+            }
+            _ => None,
+        }
+    }
+}
 impl TextPolicy {
     const MAX_ROWS: usize = 16;
     fn valid(&self) -> bool {
@@ -344,6 +363,7 @@ impl BoxNode {
                 self.padding.is_some(),
                 self.constrained.is_some(),
                 self.rule.is_some(),
+                self.delegate.is_some(),
             ]
             .iter()
             .filter(|v| **v)
@@ -354,9 +374,13 @@ impl BoxNode {
                 .text
                 .as_ref()
                 .is_some_and(|text| self.external_revision.is_none() || !text.valid())
+            || self.fixed.is_some_and(|fixed| {
+                self.external_revision.is_none() || self.text.is_some() || !fixed.valid(false)
+            })
             || self.wrap.is_none()
                 && self.flex.is_none()
                 && self.stack.is_none()
+                && self.delegate.is_none()
                 && self.children.len() > 1
             || self.flex.as_ref().is_some_and(|p| {
                 p.items.len() != self.children.len()
@@ -378,6 +402,9 @@ impl BoxNode {
                 .is_some_and(|v| !(v.width >= 0.0 && v.height >= 0.0))
             || self.constrained.is_some_and(|c| !c.valid(false))
             || self.rule.is_some_and(|rule| !rule.valid())
+            || self
+                .delegate
+                .is_some_and(|p| p.slots() != Some(self.children.len()))
             || self.padding.is_some_and(|p| {
                 [p.top, p.left, p.right, p.bottom]
                     .iter()
@@ -459,6 +486,29 @@ impl Pass<'_> {
         if let Some(value) = self.answered(&demand) {
             return Ok(value);
         }
+        if let Some(fixed) = node.fixed {
+            use TreeQuery::*;
+            let known = match demand.kind {
+                Layout | Dry => demand.bounds.valid(true).then(|| NodeMeasurement {
+                    size: Some(fixed.enforce(demand.bounds).constrain(0.0, 0.0)),
+                    scalar: None,
+                }),
+                // The content decides its baseline after it is laid out.
+                Baseline | DryBaseline => None,
+                MinWidth | MaxWidth => Some(NodeMeasurement {
+                    size: None,
+                    scalar: Some(fixed.min_width),
+                }),
+                MinHeight | MaxHeight => Some(NodeMeasurement {
+                    size: None,
+                    scalar: Some(fixed.min_height),
+                }),
+            };
+            if let Some(value) = known {
+                self.modeled += 1;
+                return Ok(value);
+            }
+        }
         if let Some(text) = &node.text {
             let known = match demand.kind {
                 TreeQuery::Layout | TreeQuery::Dry => {
@@ -518,7 +568,9 @@ impl Pass<'_> {
                 )?
                 .scalar);
         }
-        if node.rule.is_some_and(|rule| rule.offstage) {
+        if node.rule.is_some_and(|rule| rule.offstage)
+            || node.delegate.is_some_and(|p| p.title.is_none())
+        {
             return Ok(None);
         }
         let mut answer: Option<f64> = None;
@@ -624,6 +676,37 @@ impl Pass<'_> {
             }
         } else if node.rule.is_some_and(|rule| rule.offstage) {
             0.0
+        } else if let Some(p) = node.delegate {
+            // The delegate's size under the other axis alone, as a custom layout reports it.
+            if argument.is_nan() {
+                return Err("invalid intrinsic extent".into());
+            }
+            let (low, high) = if argument.is_finite() {
+                (argument, argument)
+            } else {
+                (0.0, f64::INFINITY)
+            };
+            let size = p.size(if width {
+                Bounds {
+                    min_width: 0.0,
+                    max_width: f64::INFINITY,
+                    min_height: low,
+                    max_height: high,
+                }
+            } else {
+                Bounds {
+                    min_width: low,
+                    max_width: high,
+                    min_height: 0.0,
+                    max_height: f64::INFINITY,
+                }
+            })?;
+            let extent = if width { size.width } else { size.height };
+            if extent.is_finite() {
+                extent
+            } else {
+                0.0
+            }
         } else if let Some(ratio) = node.rule.and_then(|rule| rule.aspect) {
             if argument.is_nan() {
                 return Err("invalid intrinsic extent".into());
@@ -854,6 +937,8 @@ impl Pass<'_> {
                     slots[d.index as usize].size = Some(size);
                 }
             }
+        } else if let Some(policy) = node.delegate {
+            (self.delegate(&node.children, policy, bounds)?, false)
         } else if let Some(rule) = node.rule {
             let child = node.children.first().copied();
             let origin = Offset { x: 0.0, y: 0.0 };
@@ -959,6 +1044,222 @@ impl Pass<'_> {
             overflow,
             overflow_extent,
         });
+        Ok(size)
+    }
+}
+impl DelegatePolicy {
+    fn size(self, bounds: Bounds) -> Result<Size, BackendError> {
+        delegate_size(MeasuredSize {
+            bounds,
+            natural: Size {
+                width: self.width.unwrap_or(bounds.max_width),
+                height: self.height.unwrap_or(bounds.max_height),
+            },
+        })
+    }
+}
+impl Pass<'_> {
+    /// A framework-owned custom layout. Children are measured in the order of
+    /// the delegate it replaces. A dry measurement reads only the size.
+    fn delegate(
+        &mut self,
+        children: &[u32],
+        p: DelegatePolicy,
+        bounds: Bounds,
+    ) -> Result<Size, Evaluation> {
+        let size = p.size(bounds)?;
+        if self.dry {
+            return Ok(size);
+        }
+        if !size.width.is_finite() || !size.height.is_finite() {
+            return Err("unbounded Taffy box size".into());
+        }
+        let Size { width, height } = size;
+        let zero = Size {
+            width: 0.0,
+            height: 0.0,
+        };
+        let origin = Offset { x: 0.0, y: 0.0 };
+        let mut rest = children.iter().copied();
+        let mut slot = |present: bool| if present { rest.next() } else { None };
+        // Another child is measured after these, with constraints that depend on them.
+        let dependent = |e| match e {
+            Evaluation::Missing => Evaluation::Dependent,
+            other => other,
+        };
+        if let Some(t) = p.toolbar {
+            let (leading, middle, trailing) = (slot(t.leading), slot(t.middle), slot(t.trailing));
+            let first = leading
+                .map(|id| {
+                    let tall = Bounds {
+                        min_width: 0.0,
+                        max_width: width,
+                        min_height: height,
+                        max_height: height,
+                    };
+                    (id, tall)
+                })
+                .into_iter()
+                .chain(trailing.map(|id| {
+                    let loose = Bounds {
+                        min_width: 0.0,
+                        max_width: width,
+                        min_height: 0.0,
+                        max_height: height,
+                    };
+                    (id, loose)
+                }));
+            let mut sizes = self
+                .batch(first)
+                .map_err(|e| if middle.is_some() { dependent(e) } else { e })?
+                .into_iter();
+            let leading_size = leading.and_then(|_| sizes.next());
+            let trailing_size = trailing.and_then(|_| sizes.next());
+            let plan = |leading: f64, trailing: Size, middle: Option<Size>| {
+                navigation_toolbar(NavigationToolbar {
+                    size,
+                    leading,
+                    trailing,
+                    middle,
+                    spacing: t.spacing,
+                    center: t.center,
+                    rtl: t.rtl,
+                })
+            };
+            if let (Some(id), Some(leading)) = (leading, leading_size) {
+                self.offset(id, plan(leading.width, zero, None)?.leading);
+            }
+            let start = leading_size.map_or(0.0, |s| s.width);
+            let end = trailing_size.unwrap_or(zero);
+            let placed = plan(start, end, None)?;
+            if let Some(id) = trailing {
+                self.offset(id, placed.trailing);
+            }
+            if let Some(id) = middle {
+                let middle = self.measure(id, placed.slot)?;
+                self.offset(id, plan(start, end, Some(middle))?.middle);
+            }
+        } else if let Some(visibility) = p.tile {
+            let loose = Bounds {
+                min_width: 0.0,
+                max_width: width,
+                min_height: 0.0,
+                max_height: height,
+            };
+            let sizes = self.batch(children.iter().map(|id| (*id, loose)))?;
+            let offsets = navigation_tile(NavigationTile {
+                size,
+                icon: sizes[0],
+                label: sizes[1],
+                visibility,
+            })?;
+            self.offset(children[0], offsets.icon);
+            self.offset(children[1], offsets.label);
+        } else if let Some(t) = p.title {
+            let id = children[0];
+            let inner = title_bar_bounds(TitleBarBounds {
+                bounds,
+                height: t.height,
+                padding: t.padding,
+            })?;
+            let child = self.measure(id, inner)?;
+            let offset = title_bar_offset(TitleBarOffset {
+                size,
+                child,
+                rtl: t.rtl,
+                padding: t.padding,
+                maximum: t.maximum,
+            })?;
+            if !offset.x.is_finite() || !offset.y.is_finite() {
+                return Err("invalid title position".into());
+            }
+            self.offset(id, offset);
+        } else if let Some(s) = p.scaffold {
+            let (app_bar, bar, footer, banner) =
+                (slot(s.app_bar), slot(s.bar), slot(s.footer), slot(s.banner));
+            let body = slot(true).ok_or("missing scaffold body")?;
+            let scrim = slot(s.scrim);
+            let full = |limit: f64| Bounds {
+                min_width: width,
+                max_width: width,
+                min_height: 0.0,
+                max_height: limit,
+            };
+            let mut sizes = self
+                .batch(app_bar.into_iter().chain(bar).map(|id| (id, full(height))))
+                .map_err(dependent)?
+                .into_iter();
+            let top = app_bar.and_then(|_| sizes.next()).map_or(0.0, |s| s.height);
+            if let Some(id) = app_bar {
+                self.offset(id, origin);
+            }
+            let mut frame = ScaffoldFrame {
+                size,
+                top,
+                bar: bar.and_then(|_| sizes.next()).map_or(0.0, |s| s.height),
+                footer: 0.0,
+                banner: 0.0,
+                inset: s.inset,
+                view_padding: s.view_padding,
+                behind_app: s.behind_app,
+                behind_banner: s.behind_banner,
+                extend: s.extend,
+                floating: s.floating,
+            };
+            let mut areas = scaffold_areas(frame)?;
+            if let Some(id) = bar {
+                self.offset(
+                    id,
+                    Offset {
+                        x: 0.0,
+                        y: areas.bar_top,
+                    },
+                );
+            }
+            if let Some(id) = footer {
+                frame.footer = self
+                    .measure(id, full(areas.footer_limit))
+                    .map_err(dependent)?
+                    .height;
+                areas = scaffold_areas(frame)?;
+                self.offset(
+                    id,
+                    Offset {
+                        x: 0.0,
+                        y: areas.footer_top,
+                    },
+                );
+            }
+            if let Some(id) = banner {
+                frame.banner = self
+                    .measure(id, full(areas.banner_limit))
+                    .map_err(dependent)?
+                    .height;
+                self.offset(id, Offset { x: 0.0, y: top });
+                areas = scaffold_areas(frame)?;
+            }
+            let tight = |height: f64| Bounds {
+                min_width: width,
+                max_width: width,
+                min_height: height,
+                max_height: height,
+            };
+            let rest = [
+                Some((body, tight(areas.body_height))),
+                scrim.map(|id| (id, tight(areas.content_bottom))),
+            ];
+            self.batch(rest.into_iter().flatten())?;
+            self.offset(
+                body,
+                Offset {
+                    x: 0.0,
+                    y: areas.body_top,
+                },
+            );
+            if let Some(id) = scrim {
+                self.offset(id, origin);
+            }
+        }
         Ok(size)
     }
 }
@@ -1868,6 +2169,8 @@ pub(crate) fn single(q: SingleBox) -> Result<SinglePlacement, BackendError> {
         children: Vec::new(),
         external_revision: None,
         text: None,
+        fixed: None,
+        delegate: None,
         rule: None,
         wrap: None,
         padding: q.padding,

@@ -70,7 +70,7 @@ function tracedNativeSession(engine, calls) {
       return run(input);
     };
   }
-  return createTaffySession('native', commands, async () => {});
+  return createTaffySession({ deferred: true, remote: true }, commands, async () => {});
 }
 
 test('a native box scroll combines viewport and sliver layout and remeasures an edited box', async () => {
@@ -145,7 +145,8 @@ test('a drag preserves its distance across a suspended native layout and its ret
   const pipeline = new PipelineOwner({
     taffy: {
       ...engine,
-      target: 'native',
+      deferred: true,
+      remote: true,
       viewportPlan(q) {
         if (!delay) return engine.viewportPlan(q);
         entered = true;
@@ -342,7 +343,7 @@ test('scroll lookahead bounds in-flight work and checks the latest viewport on c
   let held,
     rejectNext = false;
   const session = createTaffySession(
-    'native',
+    { deferred: true, remote: true },
     {
       padded_scroll_start: (q) => engine.paddedScrollStart(q),
       padded_list_finish: (q) => engine.paddedListFinish(q),
@@ -649,7 +650,8 @@ test('an IPC-delayed Wrap publishes one complete layout and keeps dry queries re
   let resume;
   let calls = 0;
   const session = {
-    target: 'native',
+    deferred: true,
+    remote: true,
     pipelineRules: engine.pipelineRules,
     compareBox: engine.compareBox,
     compareSliver: engine.compareSliver,
@@ -706,7 +708,8 @@ test('Wrap, Padding and constrained children share one persistent Rust tree', as
   const wasm = webTaffySession(module);
   const calls = [];
   const session = {
-    target: 'web',
+    deferred: false,
+    remote: false,
     pipelineRules: wasm.pipelineRules,
     compareBox: wasm.compareBox,
     compareSliver: wasm.compareSliver,
@@ -763,6 +766,8 @@ test('a paragraph leaf is sized from its width rows and asks only for an uncover
   const node = (id, children, extra = {}) => ({
     id,
     text: null,
+    fixed: null,
+    delegate: null,
     rule: null,
     children,
     constrained: null,
@@ -865,6 +870,8 @@ test('laying out a registered subtree at other bounds invalidates its cached par
   const node = (id, children, constrained) => ({
     id,
     text: null,
+    fixed: null,
+    delegate: null,
     rule: null,
     children,
     constrained,
@@ -981,7 +988,8 @@ test('mixed tree resumes after the external child and respects a clean second fr
   const order = [];
   const session = {
     ...wasm,
-    target: 'native',
+    deferred: true,
+    remote: true,
     layoutTree: async (q) => {
       const r = wasm.layoutTree(q);
       order.push(['tree', r.demands.length]);
@@ -1053,7 +1061,8 @@ test('retrying a discarded mixed-tree frame publishes offsets omitted from the s
   let current = true;
   const session = {
     ...wasm,
-    target: 'native',
+    deferred: true,
+    remote: true,
     layoutTree: async (q) => wasm.layoutTree(q),
     resumeTree: async (q) => {
       const reply = wasm.resumeTree(q);
@@ -1093,7 +1102,8 @@ test('a superseded viewport cancels its Rust measurement handle before calling t
     current = true;
   const session = {
     ...wasm,
-    target: 'native',
+    deferred: true,
+    remote: true,
     async layoutTree(input) {
       const reply = wasm.layoutTree(input);
       if (first && reply.handle) {
@@ -1148,7 +1158,8 @@ test('a mixed tree measures flex phases once and resumes the containing padding 
     children = [];
   const session = {
     ...wasm,
-    target: 'native',
+    deferred: true,
+    remote: true,
     layoutTree: async (q) => {
       operations.push('layout');
       return wasm.layoutTree(q);
@@ -1387,7 +1398,8 @@ test('new box constraints are checked by the engine before the layout hook and c
     delayed = true;
   const session = {
     ...impl,
-    target: 'native',
+    deferred: true,
+    remote: true,
     compareBox(q) {
       events.push('check');
       if (!delayed) return impl.compareBox(q);
@@ -1729,7 +1741,8 @@ test('sibling rows measure paragraphs when first laid out and resize them from s
   const packets = [];
   const session = {
     ...engine,
-    target: 'native',
+    deferred: true,
+    remote: true,
     async layoutTree(request) {
       packets.push(request.ready.length);
       return engine.layoutTree(request);
@@ -1841,7 +1854,8 @@ test('focused IME queries use the last painted paragraph while native layout sha
     release;
   const session = {
     ...wasm,
-    target: 'native',
+    deferred: true,
+    remote: true,
     measuredSize(q) {
       return hold
         ? new Promise((resolve) => {
@@ -2268,7 +2282,8 @@ test('native linear trees share a host publication and keep the old frame readab
   const packets = [];
   const session = {
     ...wasm,
-    target: 'native',
+    deferred: true,
+    remote: true,
     publishPreparedTrees(items) {
       if (!block) return wasm.publishPreparedTrees(items);
       packets.push(items);
@@ -2467,7 +2482,8 @@ test('paragraph hit testing uses the published shaped text through a delayed res
     accept = true;
   const session = {
     ...view,
-    target: 'native',
+    deferred: true,
+    remote: true,
     measuredSize(q) {
       return hold
         ? new Promise((resolve) => {
@@ -2517,7 +2533,8 @@ test('tree reparenting between native views registers new render handles and lea
     const calls = [];
     const session = {
       ...engine,
-      target: 'native',
+      deferred: true,
+      remote: true,
       layoutTree: async (q) => {
         const result = engine.layoutTree(q);
         calls.push({
@@ -2576,7 +2593,7 @@ test('closing a native session while its reply is outstanding keeps previously p
     hold = false,
     closes = 0;
   const session = createTaffySession(
-    'native',
+    { deferred: true, remote: true },
     {
       pipeline_rules: (input) => wasm.pipelineRules(input),
       compare_box: (input) => wasm.compareBox(input),
@@ -2741,7 +2758,8 @@ test('a platform view starts its reservation only when the bounded layout is pub
     hold = true;
   const session = {
     ...wasm,
-    target: 'native',
+    deferred: true,
+    remote: true,
     platformSize: (q) =>
       hold
         ? new Promise((resolve) => {
@@ -2788,7 +2806,8 @@ test('a newly decoded image invalidates its natural size without changing the la
     release;
   const session = {
     ...wasm,
-    target: 'native',
+    deferred: true,
+    remote: true,
     layoutImage: (q) =>
       hold
         ? new Promise((resolve) => {
@@ -2827,7 +2846,8 @@ test('nested animated tree layout publishes row clip edges before painting and p
   const wasm = webTaffySession(module);
   const session = {
     ...wasm,
-    target: 'native',
+    deferred: true,
+    remote: true,
     treeRowOffset: (q) => Promise.resolve(wasm.treeRowOffset(q)),
   };
   const animations = treeNodesAnimationMap();
@@ -2914,7 +2934,8 @@ test('revisited native Wrap branches verify both measured leaves before publicat
   const batches = [];
   const session = {
     ...engine,
-    target: 'native',
+    deferred: true,
+    remote: true,
     publishPreparedTrees(items) {
       batches.push(
         items.map((item) =>
@@ -3050,7 +3071,8 @@ test('Rust issues the next external measurement batch for a revisited width incl
   let reusedTickets = 0;
   const session = {
     ...wasm,
-    target: 'native',
+    deferred: true,
+    remote: true,
     layoutTree(q) {
       batches.push(q.ready.map((m) => m.size.width));
       return wasm.layoutTree(q);
@@ -3113,7 +3135,8 @@ test('a section viewport preserves the anchor inside its row when a leading sect
   const corrections = [];
   const session = {
     ...wasm,
-    target: 'native',
+    deferred: true,
+    remote: true,
     sectionAnchor: async (q) => {
       const result = wasm.sectionAnchor(q);
       if (result.correction !== null) corrections.push(result.correction);
@@ -3399,7 +3422,7 @@ test('a repeated native Flex plan measures each child once when a baseline or si
     fixed = 26,
     base = 7;
   const session = createTaffySession(
-    'native',
+    { deferred: true, remote: true },
     {
       layout_flex: async (q) => {
         trips++;
@@ -3467,7 +3490,7 @@ test('confirmed native resize cycles reconcile once before the next tree query, 
   const events = [];
   let lose = false;
   const session = createTaffySession(
-    'native',
+    { deferred: true, remote: true },
     {
       layout_tree: async (q, g) => {
         events.push(['layout', g]);
@@ -3492,6 +3515,8 @@ test('confirmed native resize cycles reconcile once before the next tree query, 
   const node = {
     id: 1,
     text: null,
+    fixed: null,
+    delegate: null,
     rule: null,
     children: [],
     padding: null,
@@ -3590,7 +3615,7 @@ test('transparent single boxes forward measured children and keep Rust validatio
   const wasm = webTaffySession(module);
   let calls = 0;
   const session = createTaffySession(
-    'native',
+    { deferred: true, remote: true },
     {
       layout_single: async (q) => {
         calls++;

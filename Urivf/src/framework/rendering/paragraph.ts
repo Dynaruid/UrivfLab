@@ -392,7 +392,7 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
     if (this.painter === this.lastInput?.painter) this.painter = this.painter._copyConfiguration();
   }
   private publishInputPainter(): void {
-    if (this.owner?.taffy?.target !== 'native') return;
+    if (!this.owner?.taffy?.deferred) return;
     const next = { painter: this.painter, span: this.configuration.span };
     const publish = (value: typeof next) => {
       const old = this.lastInput;
@@ -1068,7 +1068,7 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
     result: HitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
-    const nativeLayout = this.owner?.taffy?.target === 'native';
+    const nativeLayout = this.owner?.taffy?.deferred === true;
     if (nativeLayout && !this.hasSize) return false;
     invariant(
       this.hasSize && (nativeLayout || !this.needsLayout),

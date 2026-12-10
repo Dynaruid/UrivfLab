@@ -2,7 +2,7 @@
 use crate::wire::{dispatch, Wire};
 use crate::BackendError;
 
-pub const VERSION: u32 = 127603367;
+pub const VERSION: u32 = 2073146735;
 
 impl Wire for crate::urivf_commands::AbsorbedSpace {
     const MIN: usize = 16;
@@ -419,10 +419,12 @@ impl Wire for crate::urivf_commands::BoxGeometry {
 }
 
 impl Wire for crate::urivf_commands::BoxNode {
-    const MIN: usize = 48;
+    const MIN: usize = 56;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
+            delegate: Wire::read(bytes)?,
             text: Wire::read(bytes)?,
+            fixed: Wire::read(bytes)?,
             rule: Wire::read(bytes)?,
             minimum: Wire::read(bytes)?,
             flex: Wire::read(bytes)?,
@@ -437,7 +439,9 @@ impl Wire for crate::urivf_commands::BoxNode {
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
+        self.delegate.write(bytes);
         self.text.write(bytes);
+        self.fixed.write(bytes);
         self.rule.write(bytes);
         self.minimum.write(bytes);
         self.flex.write(bytes);
@@ -1273,6 +1277,28 @@ impl Wire for crate::urivf_commands::DecorationStyle {
         self.gap.write(bytes);
         self.expands.write(bytes);
         self.vertical.write(bytes);
+    }
+}
+
+impl Wire for crate::urivf_commands::DelegatePolicy {
+    const MIN: usize = 24;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            width: Wire::read(bytes)?,
+            height: Wire::read(bytes)?,
+            toolbar: Wire::read(bytes)?,
+            tile: Wire::read(bytes)?,
+            title: Wire::read(bytes)?,
+            scaffold: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.width.write(bytes);
+        self.height.write(bytes);
+        self.toolbar.write(bytes);
+        self.tile.write(bytes);
+        self.title.write(bytes);
+        self.scaffold.write(bytes);
     }
 }
 
@@ -4150,6 +4176,38 @@ impl Wire for crate::urivf_commands::ScaffoldOverlay {
     }
 }
 
+impl Wire for crate::urivf_commands::ScaffoldSlots {
+    const MIN: usize = 52;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            app_bar: Wire::read(bytes)?,
+            bar: Wire::read(bytes)?,
+            footer: Wire::read(bytes)?,
+            banner: Wire::read(bytes)?,
+            scrim: Wire::read(bytes)?,
+            inset: Wire::read(bytes)?,
+            view_padding: Wire::read(bytes)?,
+            behind_app: Wire::read(bytes)?,
+            behind_banner: Wire::read(bytes)?,
+            extend: Wire::read(bytes)?,
+            floating: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.app_bar.write(bytes);
+        self.bar.write(bytes);
+        self.footer.write(bytes);
+        self.banner.write(bytes);
+        self.scrim.write(bytes);
+        self.inset.write(bytes);
+        self.view_padding.write(bytes);
+        self.behind_app.write(bytes);
+        self.behind_banner.write(bytes);
+        self.extend.write(bytes);
+        self.floating.write(bytes);
+    }
+}
+
 impl Wire for crate::urivf_commands::ScaledExtent {
     const MIN: usize = 20;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
@@ -5660,6 +5718,24 @@ impl Wire for crate::urivf_commands::TitleBarOffset {
     }
 }
 
+impl Wire for crate::urivf_commands::TitleSlot {
+    const MIN: usize = 48;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            height: Wire::read(bytes)?,
+            padding: Wire::read(bytes)?,
+            rtl: Wire::read(bytes)?,
+            maximum: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.height.write(bytes);
+        self.padding.write(bytes);
+        self.rtl.write(bytes);
+        self.maximum.write(bytes);
+    }
+}
+
 impl Wire for crate::urivf_commands::ToolbarAnchor {
     const MIN: usize = 4;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
@@ -5825,6 +5901,28 @@ impl Wire for crate::urivf_commands::ToolbarPlacement {
         self.above.write(bytes);
         self.below.write(bytes);
         self.fits_above.write(bytes);
+    }
+}
+
+impl Wire for crate::urivf_commands::ToolbarSlots {
+    const MIN: usize = 28;
+    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
+        Ok(Self {
+            leading: Wire::read(bytes)?,
+            middle: Wire::read(bytes)?,
+            trailing: Wire::read(bytes)?,
+            spacing: Wire::read(bytes)?,
+            center: Wire::read(bytes)?,
+            rtl: Wire::read(bytes)?,
+        })
+    }
+    fn write(&self, bytes: &mut Vec<u8>) {
+        self.leading.write(bytes);
+        self.middle.write(bytes);
+        self.trailing.write(bytes);
+        self.spacing.write(bytes);
+        self.center.write(bytes);
+        self.rtl.write(bytes);
     }
 }
 

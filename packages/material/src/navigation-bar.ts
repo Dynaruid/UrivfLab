@@ -27,7 +27,10 @@ import { RoundedRectangleBorder } from '@urivf/core/framework/painting/rounded-r
 import type { ShapeBorder } from '@urivf/core/framework/painting/borders';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
-import { MultiChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
+import {
+  MultiChildLayoutDelegate,
+  registerTaffyDelegate,
+} from '@urivf/core/framework/rendering/custom-layout';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import { MediaQuery } from '@urivf/core/framework/widgets/app-data';
 import {
@@ -429,6 +432,12 @@ class NavigationTileState extends SingleTickerProviderStateMixin<NavigationTile>
 }
 
 class NavigationTileLayout extends MultiChildLayoutDelegate {
+  static {
+    registerTaffyDelegate(this.prototype, (delegate) => ({
+      policy: { tile: delegate.visibility.value },
+      children: ['icon', 'label'],
+    }));
+  }
   constructor(private readonly visibility: Animation<number>) {
     super({ relayout: visibility });
   }

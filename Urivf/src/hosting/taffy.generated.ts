@@ -155,7 +155,9 @@ export interface BoxGeometry {
 }
 
 export interface BoxNode {
+  "delegate": DelegatePolicy | null;
   "text": TextPolicy | null;
+  "fixed": Bounds | null;
   "rule": RulePolicy | null;
   "minimum": Size | null;
   "flex": FlexPolicy | null;
@@ -466,6 +468,15 @@ export interface DecorationStyle {
   "gap": number;
   "expands": boolean;
   "vertical": number | null;
+}
+
+export interface DelegatePolicy {
+  "width": number | null;
+  "height": number | null;
+  "toolbar": ToolbarSlots | null;
+  "tile": number | null;
+  "title": TitleSlot | null;
+  "scaffold": ScaffoldSlots | null;
 }
 
 export interface DialogHeights {
@@ -1532,6 +1543,20 @@ export interface ScaffoldOverlay {
   "snack_height": number;
 }
 
+export interface ScaffoldSlots {
+  "app_bar": boolean;
+  "bar": boolean;
+  "footer": boolean;
+  "banner": boolean;
+  "scrim": boolean;
+  "inset": number;
+  "view_padding": number;
+  "behind_app": boolean;
+  "behind_banner": boolean;
+  "extend": boolean;
+  "floating": boolean;
+}
+
 export interface ScaledExtent {
   "value": number;
   "scale": number;
@@ -2111,6 +2136,13 @@ export interface TitleBarOffset {
   "maximum": number;
 }
 
+export interface TitleSlot {
+  "height": number | null;
+  "padding": Padding;
+  "rtl": boolean;
+  "maximum": number;
+}
+
 export type ToolbarAnchor = "Selection" | "Desktop" | "Spelling" | "Midpoint";
 
 export interface ToolbarFit {
@@ -2168,6 +2200,15 @@ export interface ToolbarPlacement {
   "above": Offset;
   "below": Offset;
   "fits_above": boolean | null;
+}
+
+export interface ToolbarSlots {
+  "leading": boolean;
+  "middle": boolean;
+  "trailing": boolean;
+  "spacing": number;
+  "center": boolean;
+  "rtl": boolean;
 }
 
 export interface ToolbarWidth {
@@ -2453,7 +2494,7 @@ export interface WrapResult {
   "offsets": Array<Offset>;
 }
 
-export const taffyVersion = 127603367;
+export const taffyVersion = 2073146735;
 
 function readAbsorbedSpace(r: PacketReader): AbsorbedSpace {
   return {
@@ -2633,7 +2674,9 @@ function readBoxGeometry(r: PacketReader): BoxGeometry {
 }
 
 function writeBoxNode(w: PacketWriter, value: BoxNode): void {
+  w.optional(value["delegate"], (w, item) => writeDelegatePolicy(w, item));
   w.optional(value["text"], (w, item) => writeTextPolicy(w, item));
+  w.optional(value["fixed"], (w, item) => writeBounds(w, item));
   w.optional(value["rule"], (w, item) => writeRulePolicy(w, item));
   w.optional(value["minimum"], (w, item) => writeSize(w, item));
   w.optional(value["flex"], (w, item) => writeFlexPolicy(w, item));
@@ -3029,6 +3072,15 @@ function writeDecorationStyle(w: PacketWriter, value: DecorationStyle): void {
   w.f64(value["gap"]);
   w.bool(value["expands"]);
   w.optional(value["vertical"], (w, item) => w.f64(item));
+}
+
+function writeDelegatePolicy(w: PacketWriter, value: DelegatePolicy): void {
+  w.optional(value["width"], (w, item) => w.f64(item));
+  w.optional(value["height"], (w, item) => w.f64(item));
+  w.optional(value["toolbar"], (w, item) => writeToolbarSlots(w, item));
+  w.optional(value["tile"], (w, item) => w.f64(item));
+  w.optional(value["title"], (w, item) => writeTitleSlot(w, item));
+  w.optional(value["scaffold"], (w, item) => writeScaffoldSlots(w, item));
 }
 
 function writeDialogHeights(w: PacketWriter, value: DialogHeights): void {
@@ -4265,6 +4317,20 @@ function writeScaffoldOverlay(w: PacketWriter, value: ScaffoldOverlay): void {
   w.f64(value["snack_height"]);
 }
 
+function writeScaffoldSlots(w: PacketWriter, value: ScaffoldSlots): void {
+  w.bool(value["app_bar"]);
+  w.bool(value["bar"]);
+  w.bool(value["footer"]);
+  w.bool(value["banner"]);
+  w.bool(value["scrim"]);
+  w.f64(value["inset"]);
+  w.f64(value["view_padding"]);
+  w.bool(value["behind_app"]);
+  w.bool(value["behind_banner"]);
+  w.bool(value["extend"]);
+  w.bool(value["floating"]);
+}
+
 function writeScaledExtent(w: PacketWriter, value: ScaledExtent): void {
   w.f64(value["value"]);
   w.f64(value["scale"]);
@@ -4999,6 +5065,13 @@ function writeTitleBarOffset(w: PacketWriter, value: TitleBarOffset): void {
   w.f64(value["maximum"]);
 }
 
+function writeTitleSlot(w: PacketWriter, value: TitleSlot): void {
+  w.optional(value["height"], (w, item) => w.f64(item));
+  writePadding(w, value["padding"]);
+  w.bool(value["rtl"]);
+  w.f64(value["maximum"]);
+}
+
 function writeToolbarAnchor(w: PacketWriter, value: ToolbarAnchor): void {
   w.u32(["Selection","Desktop","Spelling","Midpoint"].indexOf(value));
 }
@@ -5074,6 +5147,15 @@ function writeToolbarPlacement(w: PacketWriter, value: ToolbarPlacement): void {
   writeOffset(w, value["above"]);
   writeOffset(w, value["below"]);
   w.optional(value["fits_above"], (w, item) => w.bool(item));
+}
+
+function writeToolbarSlots(w: PacketWriter, value: ToolbarSlots): void {
+  w.bool(value["leading"]);
+  w.bool(value["middle"]);
+  w.bool(value["trailing"]);
+  w.f64(value["spacing"]);
+  w.bool(value["center"]);
+  w.bool(value["rtl"]);
 }
 
 function writeToolbarWidth(w: PacketWriter, value: ToolbarWidth): void {

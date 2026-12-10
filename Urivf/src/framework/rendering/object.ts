@@ -4860,7 +4860,7 @@ export abstract class RenderBox<
     return !!(this.onPointer || this.semantics);
   }
   hitTest(position: Offset, result: HitTestEntry[], toLocal: TransformMatrix = identity): boolean {
-    if (!this.hasSize && this.owner?.taffy?.target === 'native') return false;
+    if (!this.hasSize && this.owner?.taffy?.deferred) return false;
     if (!this.hasSize)
       invariant(false, 'missing-hit-test-size', 'Hit testing requires a laid-out size');
     const size = this.size;

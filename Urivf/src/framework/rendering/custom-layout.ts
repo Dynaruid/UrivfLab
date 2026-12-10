@@ -9,6 +9,8 @@ import type { Listenable } from '../../foundation/notifier.ts';
 import type { Size, Offset } from '../../ui/geometry.ts';
 import { BoxConstraints, taffyBounds } from './constraints.ts';
 import { RenderBox, ContainerBoxParentData } from './object.ts';
+import { registerTaffyLayout } from './taffy-tree.ts';
+import type { DelegatePolicy } from '../../hosting/taffy.generated.ts';
 import type { RenderObject, PipelineOwner, TextBaseline } from './object.ts';
 export type LayoutIdentifier = object | string | number | boolean | bigint | symbol;
 /** Ordinary objects use identity; Urivf Key values opt into explicit value equality/hash. */
@@ -43,6 +45,44 @@ function position(value: Offset): Offset {
     'Custom layout positions must be finite',
   );
   return Object.freeze({ x: value.x, y: value.y });
+}
+/** How the engine lays a framework-owned delegate out without calling it. */
+export interface TaffyDelegateRule {
+  /** The delegate's rule. Its size axes default to the incoming maximum. */
+  readonly policy: Partial<DelegatePolicy>;
+  /** A multi-child delegate: the layout IDs of its children, in the rule's order. */
+  readonly children?: readonly LayoutIdentifier[];
+  /** Runs after the engine has placed the children. */
+  placed?(child: (id: LayoutIdentifier) => RenderBox<RenderObject> | undefined): void;
+}
+type HasChild = (id: LayoutIdentifier) => boolean;
+const delegateRules = new WeakMap<
+  object,
+  (delegate: never, has: HasChild) => TaffyDelegateRule | undefined
+>();
+/** @internal Framework delegates only. The rule must equal the delegate's own
+ * getSize, child constraints and positions; a subclass keeps calling its methods.
+ * `has` tells which layout IDs the box currently holds. */
+export function registerTaffyDelegate<D extends object>(
+  prototype: D,
+  rule: (delegate: D, has: HasChild) => TaffyDelegateRule | undefined,
+): void {
+  delegateRules.set(prototype, rule);
+}
+function delegateRule(delegate: object, has: HasChild): TaffyDelegateRule | undefined {
+  return delegateRules.get(Object.getPrototypeOf(delegate))?.(delegate as never, has);
+}
+const onlyChild: HasChild = () => true;
+function delegatePolicy(rule: TaffyDelegateRule): DelegatePolicy {
+  return {
+    width: null,
+    height: null,
+    toolbar: null,
+    tile: null,
+    title: null,
+    scaffold: null,
+    ...rule.policy,
+  };
 }
 export interface LayoutDelegateOptions {
   readonly relayout?: Listenable | null;
@@ -406,6 +446,12 @@ abstract class RenderDelegateBox<D extends SizeLayoutDelegate> extends RenderBox
 export class RenderCustomSingleChildLayoutBox extends RenderDelegateBox<SingleChildLayoutDelegate> {
   /** @internal Frame diagnostics name; constructor names are minified. */
   static readonly taffyBoundaryLabel: string = 'RenderCustomSingleChildLayoutBox';
+  static {
+    registerTaffyLayout(this.prototype, {
+      describe: (node) => ({ delegate: delegatePolicy(delegateRule(node.delegate, onlyChild)!) }),
+      supports: (node) => node.children.length === 1 && !!delegateRule(node.delegate, onlyChild),
+    });
+  }
   constructor(delegate: SingleChildLayoutDelegate, child?: RenderBox<RenderObject>) {
     super(delegate, SingleChildLayoutDelegate);
     if (child) this.insert(child);
@@ -489,6 +535,30 @@ export class RenderCustomSingleChildLayoutBox extends RenderDelegateBox<SingleCh
 export class RenderCustomMultiChildLayoutBox extends RenderDelegateBox<MultiChildLayoutDelegate> {
   /** @internal Frame diagnostics name; constructor names are minified. */
   static readonly taffyBoundaryLabel: string = 'RenderCustomMultiChildLayoutBox';
+  static {
+    const child = (node: RenderCustomMultiChildLayoutBox, id: LayoutIdentifier) =>
+      node.children.find((child) => (child.parentData as MultiChildLayoutParentData).id === id);
+    const rule = (node: RenderCustomMultiChildLayoutBox) =>
+      delegateRule(node.delegate, (id) => !!child(node, id));
+    registerTaffyLayout(this.prototype, {
+      describe: (node) => ({ delegate: delegatePolicy(rule(node)!) }),
+      // Every child is one the rule names, and the rule names no other.
+      supports(node) {
+        const ids = rule(node)?.children;
+        return (
+          !!ids &&
+          ids.length === node.children.length &&
+          new Set(ids).size === ids.length &&
+          node.children.every((child) => {
+            const data = child.parentData;
+            return data instanceof MultiChildLayoutParentData && ids.includes(data.id!);
+          })
+        );
+      },
+      children: (node) => rule(node)!.children!.map((id) => child(node, id)!),
+      placed: (node) => rule(node)?.placed?.((id) => child(node, id)),
+    });
+  }
   constructor(
     delegate: MultiChildLayoutDelegate,
     children: readonly RenderBox<RenderObject>[] = [],

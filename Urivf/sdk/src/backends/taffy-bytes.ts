@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { measureTaffyTransport } from '@urivf/core/hosting/taffy';
 import { PurePacketCache } from '@urivf/core/hosting/taffy.generated';
+/** Android's message bridge carries JSON only. Its packets travel as base64 text. */
+export function packetText(bytes: Uint8Array): string {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000) as unknown as number[]);
+  return btoa(text);
+}
+
 export function responseBytes(data: unknown): Uint8Array {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (data instanceof Uint8Array) return data;
-  if (!Array.isArray(data) || data.length > 64 * 1024 * 1024)
+  if (typeof data !== 'string' || data.length > 96 * 1024 * 1024)
     throw new Error('Invalid native Taffy byte response');
-  const bytes = new Uint8Array(data.length);
-  for (let i = 0; i < data.length; i++) {
-    const value = data[i];
-    if (!Number.isInteger(value) || value < 0 || value > 255)
-      throw new Error('Invalid native Taffy byte');
-    bytes[i] = value;
-  }
+  const text = atob(data);
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
   return bytes;
 }
 
@@ -47,8 +51,8 @@ export function measuredHost(send: Send) {
             const bytes =
               result instanceof ArrayBuffer || ArrayBuffer.isView(result)
                 ? result.byteLength
-                : Array.isArray(result)
-                  ? result.length
+                : typeof result === 'string'
+                  ? Math.floor((result.replace(/=+$/, '').length * 3) / 4)
                   : 0;
             finish(bytes);
             return result;
