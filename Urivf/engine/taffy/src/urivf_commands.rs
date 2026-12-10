@@ -291,23 +291,6 @@ pub struct RootForecast {
     pub ticket: u32,
     pub forecast: Option<TreeForecast>,
 }
-pub struct RestoreTransition {
-    pub before: u32,
-    pub after: u32,
-}
-pub fn restore_box_transition(q: RestoreTransition) -> Result<bool, BackendError> {
-    crate::tree::with_tree(|tree| tree.restore_transition(q))
-}
-pub struct BatchTransition {
-    pub before: u32,
-    pub after: u32,
-    pub receipt: PreparedReceipt,
-}
-pub fn publish_box_transition(
-    items: Vec<PreparedBoxTree>,
-) -> Result<BatchTransition, BackendError> {
-    crate::tree::with_tree(|tree| tree.commit_batch(items, true))
-}
 pub struct PreparedReceipt {
     pub count: u32,
     pub forecasts: Vec<RootForecast>,
@@ -342,18 +325,6 @@ pub struct TreeResume {
     pub handle: u32,
     pub measured: Vec<NodeMeasurement>,
     pub cancel: bool,
-}
-pub struct ComputeStats {
-    pub calls: u32,
-    pub micros: f64,
-}
-/// Diagnostic totals of the native host's time inside the engine for this view.
-/// The WASM transport is synchronous and reports zero; its round trip is the computation.
-pub fn compute_stats(version: u32) -> Result<ComputeStats, BackendError> {
-    if version != 1 {
-        return Err("unsupported compute statistics version");
-    }
-    Ok(crate::tree::with_tree(|tree| tree.compute_stats()))
 }
 pub fn resume_tree(input: TreeResume) -> Result<TreeResult, BackendError> {
     crate::tree::with_tree(|tree| tree.resume(input))
@@ -962,30 +933,9 @@ pub fn viewport_step(q: SequenceInput) -> Result<SequenceResult, BackendError> {
     crate::viewport::step(q)
 }
 
-pub struct ScrollPlanRequest {
-    pub plan: ViewportPlan,
-    pub carousel: Option<FixedCarouselConfig>,
-    pub extent: Option<f64>,
-    pub axis: PaintAxis,
-    pub cross: f64,
-    pub direction: u32,
-    pub cross_direction: u32,
-    pub debug: bool,
-}
-pub struct ScrollPlanResult {
-    pub plan: ViewportSequences,
-    pub carousel: Option<CarouselPlan>,
-    pub begin: SequenceResult,
-    pub record: SliverRecord,
-    pub valid_users: Vec<bool>,
-    pub placement: Option<BoxScrollPlacement>,
-}
 pub struct BoxScrollPlacement {
     pub shape: SliverShape,
     pub end: SequenceResult,
-}
-pub fn scroll_plan(q: ScrollPlanRequest) -> Result<ScrollPlanResult, BackendError> {
-    crate::viewport::scroll_plan(q)
 }
 
 #[derive(Clone, Copy)]
@@ -993,38 +943,6 @@ pub struct ScrollInsets {
     pub before: f64,
     pub main: f64,
     pub cross: f64,
-}
-pub struct PaddedScrollRequest {
-    pub scroll: ScrollPlanRequest,
-    pub insets: ScrollInsets,
-    pub fixed: Option<FixedListHint>,
-    pub measured: Option<MeasuredListHint>,
-}
-pub struct MeasuredListHint {
-    pub children: Vec<ChildSpan>,
-    pub from: f64,
-    pub to: f64,
-    pub extent: f64,
-}
-pub struct FixedListHint {
-    pub extent: f64,
-    pub count: f64,
-}
-pub struct PaddedFixedList {
-    pub extent: f64,
-    pub page: ExtentPage,
-    pub finish: PaddedListResult,
-}
-pub struct PaddedScrollStart {
-    pub scroll: ScrollPlanResult,
-    pub padding: PaddedSliverPlan,
-    pub record: SliverRecord,
-    pub valid_users: Vec<bool>,
-    pub fixed: Option<PaddedFixedList>,
-    pub measured: Option<PaddedListResult>,
-}
-pub fn padded_scroll_start(q: PaddedScrollRequest) -> Result<PaddedScrollStart, BackendError> {
-    crate::viewport::padded_start(q)
 }
 pub struct PaddedListRequest {
     pub list: ListGeometry,
@@ -1038,9 +956,6 @@ pub struct PaddedListResult {
     pub list: ListPlacement,
     pub placement: BoxScrollPlacement,
     pub offset: f64,
-}
-pub fn padded_list_finish(q: PaddedListRequest) -> Result<PaddedListResult, BackendError> {
-    crate::viewport::padded_finish(q)
 }
 
 #[derive(Clone, Copy)]
@@ -1244,23 +1159,6 @@ pub fn section_change(input: SectionChange) -> Result<Vec<f64>, BackendError> {
 }
 pub fn section_ranks(input: SectionRanks) -> Result<Vec<u32>, BackendError> {
     crate::tree::with_tree(|t| t.sections.ranks(input))
-}
-pub struct SectionScrollRequest {
-    pub handle: u32,
-    pub view: SectionWindowInput,
-}
-pub struct SectionScrollPlan {
-    pub window: SectionWindow,
-    pub anchor: u32,
-    pub start: u32,
-    pub before: u32,
-    pub after: u32,
-    pub prefix: f64,
-    pub inside: f64,
-    pub correction: Option<f64>,
-}
-pub fn section_scroll(input: SectionScrollRequest) -> Result<SectionScrollPlan, BackendError> {
-    crate::tree::with_tree(|t| t.sections.scroll(input))
 }
 pub fn section_close(handle: u32) -> Result<bool, BackendError> {
     crate::tree::with_tree(|t| Ok(t.sections.close(handle)))
@@ -2050,11 +1948,6 @@ pub struct CarouselWindow {
     pub count: f64,
     pub cross: f64,
     pub horizontal: bool,
-}
-pub struct FixedCarouselConfig {
-    pub count: f64,
-    pub item: f64,
-    pub shrink: f64,
 }
 pub struct CarouselRow {
     pub offset: f64,
@@ -4090,23 +3983,4 @@ pub fn resume_scroll_frame(q: ScrollFrameResume) -> Result<ScrollFrameResult, Ba
 }
 pub fn cancel_scroll_frame(handle: u32) -> Result<bool, BackendError> {
     crate::tree::with_tree(|tree| Ok(tree.frames.cancel(handle)))
-}
-
-pub struct PreparedScrollList {
-    pub request: PaddedListRequest,
-    pub prepared: Vec<PreparedBoxTree>,
-}
-pub struct ScrollListReceipt {
-    pub placement: PaddedListResult,
-    pub forecasts: Vec<RootForecast>,
-}
-pub fn finish_prepared_scroll_list(
-    q: PreparedScrollList,
-) -> Result<ScrollListReceipt, BackendError> {
-    let placement = padded_list_finish(q.request)?;
-    let receipt = publish_prepared_trees(q.prepared)?;
-    Ok(ScrollListReceipt {
-        placement,
-        forecasts: receipt.forecasts,
-    })
 }

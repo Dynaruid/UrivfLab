@@ -120,41 +120,6 @@ impl Sections {
             })
             .collect())
     }
-    pub fn scroll(&self, q: SectionScrollRequest) -> Result<SectionScrollPlan, BackendError> {
-        let t = self.trees.get(&q.handle).ok_or("invalid section handle")?;
-        let scroll = q.view.scroll;
-        let window = section_window(q.view)?;
-        if [scroll, window.start, window.before, window.after]
-            .iter()
-            .any(|n| !n.is_finite())
-        {
-            return Err("invalid section rank query");
-        }
-        let anchor = t.rank(scroll);
-        let prefix = t.prefix(anchor);
-        let inside = section_anchor(SectionAnchorInput {
-            scroll,
-            prefix,
-            within: None,
-        })?
-        .inside;
-        let correction = section_anchor(SectionAnchorInput {
-            scroll,
-            prefix,
-            within: Some(inside),
-        })?
-        .correction;
-        Ok(SectionScrollPlan {
-            anchor: anchor as u32,
-            start: t.rank(window.start) as u32,
-            before: t.rank(window.before) as u32,
-            after: t.rank(window.after) as u32,
-            window,
-            prefix,
-            inside,
-            correction,
-        })
-    }
     pub fn close(&mut self, id: u32) -> bool {
         self.trees.remove(&id).is_some()
     }

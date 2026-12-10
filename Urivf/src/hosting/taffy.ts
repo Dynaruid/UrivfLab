@@ -1,22 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import { nativeBatchReplay } from './taffy-batch.ts';
-import type {
-  PreparedBoxTree,
-  PreparedReceipt,
-  ScrollFrameRequest,
-  ScrollFrameResult,
-} from './taffy.generated.ts';
-import {
-  bindSession,
-  type Commands,
-  type TaffySession,
-  type TaffyTransport,
-} from './taffy-session.generated.ts';
+import type { ScrollFrameRequest, ScrollFrameResult } from './taffy.generated.ts';
+import { bindSession, type Commands, type TaffySession } from './taffy-session.generated.ts';
 import { engineCommands, type TaffyEngine } from './taffy-web.generated.ts';
 import { admittedParagraphDemand, prepareLayoutPolicy } from './taffy-pipeline.ts';
 import { compareBox, compareSliver, delegateSize, measuredSize } from './taffy-local.ts';
 export { prepareLayoutPolicy } from './taffy-pipeline.ts';
-export type { TaffySession, TaffyTransport } from './taffy-session.generated.ts';
+export type { TaffySession } from './taffy-session.generated.ts';
 export type { TaffyEngine } from './taffy-web.generated.ts';
 
 /** Shared by the two transports. No timing or per-call allocation without a reader. */
@@ -81,54 +70,24 @@ type MeasurementOps = Pick<
   | 'editorViewport'
   | 'editorBaseline'
 >;
-const batchPublishers = new WeakMap<
-  TaffySession,
-  (items: PreparedBoxTree[]) => PreparedReceipt | Promise<PreparedReceipt>
->();
-/** @internal Publish a measured framework batch, reusing confirmed native transitions. */
-export function publishLayoutBatch(session: TaffySession, items: PreparedBoxTree[]) {
-  const publish = batchPublishers.get(session);
-  return publish ? publish(items) : session.publishPreparedTrees(items);
-}
 const measurementOps = new WeakMap<TaffySession, MeasurementOps>();
-type DeferredFrame = (
-  read: () => ScrollFrameRequest,
-) => ScrollFrameResult | Promise<ScrollFrameResult>;
-const preparedListSessions = new WeakSet<TaffySession>();
-export function supportsPreparedScrollList(session: TaffySession) {
-  return !session.closed && preparedListSessions.has(session);
-}
-const frameSessions = new WeakMap<TaffySession, DeferredFrame>();
+const frameSessions = new WeakMap<
+  TaffySession,
+  (read: () => ScrollFrameRequest) => ScrollFrameResult
+>();
 export function requestScrollFrame(session: TaffySession, read: () => ScrollFrameRequest) {
   return frameSessions.get(session)!(read);
 }
 export function supportsScrollFrame(session: TaffySession) {
   return !session.closed && frameSessions.has(session);
 }
-const scrollPlanSessions = new WeakSet<TaffySession>();
-const scrollPrefetch = new WeakMap<TaffySession, () => boolean>();
-export function canPrefetchScroll(session: TaffySession): boolean {
-  return scrollPrefetch.get(session)?.() === true;
-}
-const paddedScrollSessions = new WeakSet<TaffySession>();
-export function supportsPaddedScroll(session: TaffySession): boolean {
-  return !session.closed && paddedScrollSessions.has(session);
-}
-const sectionScrollSessions = new WeakSet<TaffySession>();
-export function supportsSectionScroll(session: TaffySession): boolean {
-  return !session.closed && sectionScrollSessions.has(session);
-}
-export function supportsScrollPlan(session: TaffySession): boolean {
-  return !session.closed && scrollPlanSessions.has(session);
-}
 /** A session backed by the generated engine contract can reuse pure computation results. */
 export function isEngineLayoutSession(session: TaffySession): boolean {
   return !session.closed && measurementOps.has(session);
 }
 
-// Renderers can reuse a completed scalar Rust reply without entering the
-// IPC promise queue. Public session commands retain their normal transport
-// and generation semantics, including for caller-supplied measurement hosts.
+// Renderers reuse a completed scalar Rust reply. Public session commands keep
+// their generation semantics, including for caller-supplied measurement hosts.
 export function layoutMeasurements(session: TaffySession): MeasurementOps {
   return measurementOps.get(session) ?? session;
 }
@@ -143,7 +102,7 @@ function cacheMeasurements(session: TaffySession): MeasurementOps {
     b.max_height,
   ];
   function memo<I, T extends object | number>(
-    operation: (input: I) => T | Promise<T>,
+    operation: (input: I) => T,
     fields: (input: I) => Scalar[],
   ) {
     const cache = new Map<string, T>();
@@ -158,8 +117,7 @@ function cacheMeasurements(session: TaffySession): MeasurementOps {
         cache.set(key, copy(value));
         return value;
       };
-      const result = operation(input);
-      return result instanceof Promise ? result.then(save) : save(result);
+      return save(operation(input));
     };
   }
   const widths = new Map<string, import('./taffy.generated.ts').ParagraphDemand>();
@@ -192,8 +150,7 @@ function cacheMeasurements(session: TaffySession): MeasurementOps {
       };
       const projected = admittedParagraphDemand(session, q);
       if (projected) return save(projected);
-      const result = session.prepareParagraph(q);
-      return result instanceof Promise ? result.then(save) : save(result);
+      return save(session.prepareParagraph(q));
     },
     measuredSize: (q) => session.measuredSize(q),
     editorViewport: memo(session.editorViewport, (q) => [
@@ -228,57 +185,21 @@ function cacheMeasurements(session: TaffySession): MeasurementOps {
   };
 }
 
+/** A session over engine commands that answer before they return. */
 export function createTaffySession(
-  transport: TaffyTransport & { readonly deferred: false },
-  commands: Commands<false>,
-  release?: () => void | Promise<void>,
-): TaffySession<false>;
-export function createTaffySession(
-  transport: TaffyTransport,
-  commands: Commands<true>,
-  release: () => Promise<void>,
-): TaffySession<true>;
-export function createTaffySession(
-  transport: TaffyTransport,
-  commands: Commands<boolean>,
-  release: () => void | Promise<void> = () => {},
+  commands: Commands,
+  release: () => void = () => {},
 ): TaffySession {
-  const { remote } = transport;
   let closed = false;
   let generation = 0;
-  let pending: Promise<void> | undefined;
   function nextGeneration() {
     if (closed) throw new Error('Taffy session is closed');
     if (generation === 0xffffffff) throw new Error('Taffy session exhausted its generations');
     return ++generation;
   }
-  function call<T>(operation: (generation: number) => T | Promise<T>): T | Promise<T> {
-    const run = () => {
-      return operation(nextGeneration());
-    };
-    const result = pending ? pending.then(run) : run();
-    if (!(result instanceof Promise)) return result;
-    const tail = result.then(
-      () => {},
-      () => {},
-    );
-    pending = tail;
-    return result
-      .then((value) => {
-        if (closed) throw new Error('Taffy session closed during layout');
-        return value;
-      })
-      .finally(() => {
-        if (pending === tail) pending = undefined;
-      });
-  }
-  const replay =
-    remote && typeof commands.publish_box_transition === 'function'
-      ? nativeBatchReplay(commands, nextGeneration)
-      : undefined;
+  const call = <T>(operation: (generation: number) => T): T => operation(nextGeneration());
   const session = bindSession(
-    transport,
-    replay?.commands ?? commands,
+    commands,
     call,
     () => closed,
     () => {
@@ -300,45 +221,21 @@ export function createTaffySession(
     delegateSize: open(delegateSize),
     measuredSize: open(measuredSize),
   });
-  if (replay) batchPublishers.set(session, (items) => call((g) => replay.commit(items, g)));
   measurementOps.set(session, cacheMeasurements(session));
-  if (
-    remote &&
-    typeof commands.padded_scroll_start === 'function' &&
-    typeof commands.padded_list_finish === 'function'
-  ) {
-    paddedScrollSessions.add(session);
-    // A speculative read uses the time a reply is in flight. A blocking engine has none.
-    if (transport.deferred) scrollPrefetch.set(session, () => !closed && !pending);
-  }
   if (
     typeof commands.scroll_frame === 'function' &&
     typeof commands.resume_scroll_frame === 'function'
   )
-    frameSessions.set(session, (read) =>
-      call((g) => (replay?.commands ?? commands).scroll_frame(read(), g)),
-    );
-  if (typeof commands.finish_prepared_scroll_list === 'function') preparedListSessions.add(session);
-  if (remote && typeof commands.section_scroll === 'function') sectionScrollSessions.add(session);
-  if (remote && typeof commands.scroll_plan === 'function') scrollPlanSessions.add(session);
+    frameSessions.set(session, (read) => call((g) => commands.scroll_frame(read(), g)));
   return session;
 }
 
-/**
- * A session over an engine that answers each call before it returns. A remote
- * engine is a native host behind a blocking bridge, where every call saved by
- * the larger reply cache is a round trip.
- */
+/** A session over an engine instance: the WASM module in the page or WebView. */
 export function createEngineSession(
   engine: TaffyEngine,
-  options: { readonly remote?: boolean; readonly release?: () => void | Promise<void> } = {},
-): TaffySession<false> {
-  const remote = options.remote === true;
-  const session = createTaffySession(
-    { deferred: false, remote },
-    remote ? engineCommands(engine, 4096, 2 * 1024 * 1024) : engineCommands(engine),
-    options.release,
-  );
+  options: { readonly release?: () => void } = {},
+): TaffySession {
+  const session = createTaffySession(engineCommands(engine), options.release);
   prepareLayoutPolicy(session);
   return session;
 }

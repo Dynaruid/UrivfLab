@@ -1855,10 +1855,6 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     projected = false,
   ): LayoutResult<void> {
     const rules = prepareLayoutPolicy(this.requiredLayoutSession);
-    if (rules instanceof Promise)
-      return afterLayout(rules, (policy) =>
-        this.runPolicyLayout(policy, constraints, options, perform, projected),
-      );
     return this.runPolicyLayout(rules, constraints, options, perform, projected);
   }
   private static boundaryFact(node: RenderObject, constraints: Constraints, fact: number): boolean {
@@ -4860,7 +4856,6 @@ export abstract class RenderBox<
     return !!(this.onPointer || this.semantics);
   }
   hitTest(position: Offset, result: HitTestEntry[], toLocal: TransformMatrix = identity): boolean {
-    if (!this.hasSize && this.owner?.taffy?.deferred) return false;
     if (!this.hasSize)
       invariant(false, 'missing-hit-test-size', 'Hit testing requires a laid-out size');
     const size = this.size;

@@ -6,24 +6,9 @@ export interface TaffyEngine {
   call(operation: string, packet: Uint8Array): Uint8Array;
 }
 
-export function engineCommands(instance: TaffyEngine, cacheRequest = 512, cacheBudget = 512 * 1024) {
-  const cached = new wire.PurePacketCache(cacheRequest, cacheBudget);
+export function engineCommands(instance: TaffyEngine) {
+  const cached = new wire.PurePacketCache(512, 512 * 1024);
   return {
-    restore_box_transition(input: wire.RestoreTransition, generation: number) {
-      const packet = wire.encode_restore_box_transition(input, generation);
-      const bytes = instance.call("restore_box_transition",packet);
-      return wire.decode_restore_box_transition(bytes, generation);
-    },
-    publish_box_transition(input: Array<wire.PreparedBoxTree>, generation: number) {
-      const packet = wire.encode_publish_box_transition(input, generation);
-      const bytes = instance.call("publish_box_transition",packet);
-      return wire.decode_publish_box_transition(bytes, generation);
-    },
-    compute_stats(input: number, generation: number) {
-      const packet = wire.encode_compute_stats(input, generation);
-      const bytes = instance.call("compute_stats",packet);
-      return wire.decode_compute_stats(bytes, generation);
-    },
     resume_tree(input: wire.TreeResume, generation: number) {
       const packet = wire.encode_resume_tree(input, generation);
       const bytes = instance.call("resume_tree",packet);
@@ -163,21 +148,6 @@ export function engineCommands(instance: TaffyEngine, cacheRequest = 512, cacheB
       const packet = wire.encode_viewport_step(input, generation);
       return cached.execute("viewport_step",packet,generation,wire.decode_viewport_step,()=>instance.call("viewport_step",packet));
     },
-    scroll_plan(input: wire.ScrollPlanRequest, generation: number) {
-      const packet = wire.encode_scroll_plan(input, generation);
-      const bytes = instance.call("scroll_plan",packet);
-      return wire.decode_scroll_plan(bytes, generation);
-    },
-    padded_scroll_start(input: wire.PaddedScrollRequest, generation: number) {
-      const packet = wire.encode_padded_scroll_start(input, generation);
-      const bytes = instance.call("padded_scroll_start",packet);
-      return wire.decode_padded_scroll_start(bytes, generation);
-    },
-    padded_list_finish(input: wire.PaddedListRequest, generation: number) {
-      const packet = wire.encode_padded_list_finish(input, generation);
-      const bytes = instance.call("padded_list_finish",packet);
-      return wire.decode_padded_list_finish(bytes, generation);
-    },
     tile_plan(input: wire.TilePlanInput, generation: number) {
       const packet = wire.encode_tile_plan(input, generation);
       return cached.execute("tile_plan",packet,generation,wire.decode_tile_plan,()=>instance.call("tile_plan",packet));
@@ -224,11 +194,6 @@ export function engineCommands(instance: TaffyEngine, cacheRequest = 512, cacheB
       const packet = wire.encode_section_ranks(input, generation);
       const bytes = instance.call("section_ranks",packet);
       return wire.decode_section_ranks(bytes, generation);
-    },
-    section_scroll(input: wire.SectionScrollRequest, generation: number) {
-      const packet = wire.encode_section_scroll(input, generation);
-      const bytes = instance.call("section_scroll",packet);
-      return wire.decode_section_scroll(bytes, generation);
     },
     section_close(input: number, generation: number) {
       const packet = wire.encode_section_close(input, generation);
@@ -725,11 +690,6 @@ export function engineCommands(instance: TaffyEngine, cacheRequest = 512, cacheB
       const packet = wire.encode_cancel_scroll_frame(input, generation);
       const bytes = instance.call("cancel_scroll_frame",packet);
       return wire.decode_cancel_scroll_frame(bytes, generation);
-    },
-    finish_prepared_scroll_list(input: wire.PreparedScrollList, generation: number) {
-      const packet = wire.encode_finish_prepared_scroll_list(input, generation);
-      const bytes = instance.call("finish_prepared_scroll_list",packet);
-      return wire.decode_finish_prepared_scroll_list(bytes, generation);
     },
   };
 }

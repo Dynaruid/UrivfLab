@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 import { execution } from './layout-context.ts';
-import {
-  innerScrollConstraints,
-  measuredFixedLists,
-  scrollPlanConstraints,
-} from './taffy-scroll.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
   RenderSliverMultiBoxAdaptor,
@@ -338,35 +333,16 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
       const mainExtent = this.itemExtentBuilder === null ? this.itemExtent : null;
       const paintEnd = constraints.scrollOffset + constraints.remainingPaintExtent;
       const base = RenderSliverFixedExtentBoxAdaptor.prototype;
-      const inner = innerScrollConstraints.get(constraints);
-      const outer = scrollPlanConstraints.get(constraints);
       const extent =
         this.supportsFixedChildLayoutReuse && constraints.constructor === SliverConstraints
           ? mainExtent
           : null;
       const fixed = extent !== null && Number.isFinite(extent) && extent > 0;
-      const predictPage = fixed && !this.childManager.boundedChildren;
-      const predicted = inner?.start.fixed ?? outer?.directFixed;
-      const r = inner?.start.record ?? outer?.result.record;
-      const fixedPage =
-        predictPage &&
-        predicted &&
-        r &&
-        Object.is(predicted.extent, mainExtent) &&
-        Object.is(constraints.scrollOffset, r.scroll) &&
-        Object.is(constraints.cacheOrigin, r.origin) &&
-        Object.is(constraints.remainingCacheExtent, r.cache) &&
-        Object.is(constraints.remainingPaintExtent, r.paint)
-          ? predicted
-          : undefined;
-      if (inner && fixedPage) inner.fixed = fixedPage;
-      if (outer?.directFixed && !fixedPage) delete outer.directFixed;
       const page =
         mainExtent !== null &&
         this.getMinChildIndexForScrollOffset === base.getMinChildIndexForScrollOffset &&
         this.getMaxChildIndexForScrollOffset === base.getMaxChildIndexForScrollOffset
-          ? (fixedPage?.page ??
-            (yield* readLayout(
+          ? yield* readLayout(
               this.fixedPage(
                 mainExtent,
                 scrollOffset,
@@ -375,7 +351,7 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
                 null,
                 128,
               ),
-            )))
+            )
           : undefined;
       if (page && mainExtent !== null) this.extentPage = { extent: mainExtent, page };
       let firstIndex = page
@@ -551,14 +527,6 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
           : undefined;
       this.childManager.didFinishLayout();
       this.childPlacement = placement;
-      // Use the delegate's observed estimate, including custom delegates,
-      // without invoking its count or estimate hooks during input lookahead.
-      const count = predictPage ? Math.round(estimatedMaxScrollOffset / extent) : 0;
-      if (count > 0 && Number.isSafeInteger(count) && extent !== null) {
-        const previousHint = measuredFixedLists.get(this);
-        if (previousHint?.extent !== extent || previousHint.count !== count)
-          measuredFixedLists.set(this, { extent, count });
-      } else measuredFixedLists.delete(this);
     });
   }
 }

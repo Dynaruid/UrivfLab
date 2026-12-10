@@ -232,3 +232,32 @@ Android(Pixel 5 AVD, Elevation 폭 변경 8회):
 - 모두 기준선의 ±10% 안이거나 더 좋다. Android의 타일 좌표·시맨틱 순서는 작업 전 APK와 같고 텍스트 모델 불일치는 0건이다.
 - Components 2회차의 오류는 측정 도구가 아직 URL이 없는 DevTools 탭에 붙은 경우다. 이 작업 전에도 가끔 났다.
 - `runtime/taffy.wasm` 요청을 막은 Windows 실행에서는 앱이 위 시작 오류로 멈췄다(`TypeError: Failed to fetch`가 원인으로 붙는다).
+
+### 4단계. `deferred`·`remote` 분기 제거
+
+- 세션 계약(`taffy-session.generated.ts`)에서 `deferred`, `remote`, `Reply<A, T>` 제네릭이 빠졌다. 모든 명령은 값을 바로 돌려주고 `close()`도 동기다. `createTaffySession(commands, release?)` 하나만 남았고 `TaffyTransport`·`publishLayoutBatch`·비동기 메모 분기를 지웠다.
+- 원격 세션에서만 쓰던 프레임워크 경로를 지웠다: 뷰포트의 scroll plan과 미리 준비한 스크롤(`ScrollLookahead`, `taffy-scroll.ts`의 대부분, `taffy-batch.ts`), SliverPadding·고정 범위 목록·고정 캐러셀의 합친 요청, 섹션 목록의 안정 스크롤 계획, SliverList의 advance 재사용, 문단의 게시 입력 보존, 히트 테스트의 `deferred` 예외, 대기 중인 섹션 임대(`pending`).
+- Rust 계약에서 지운 명령: `publish_box_transition`, `restore_box_transition`, `scroll_plan`, `padded_scroll_start`, `padded_list_finish`, `section_scroll`, `finish_prepared_scroll_list`, `compute_stats`. 엔진 안의 배치 스냅샷(`batch_states`), 뷰별 실행·계산 통계(`Tree::execute`)도 함께 지웠다. `padded_finish`는 `scroll_frame`이 쓰므로 내부 함수로 남겼다. 패킷 버전은 계약 해시라서 2073146735 → 3357346611로 바뀌었다. 4단계 전부터 TS에서 부르지 않던 `calendar_grid`, `tree_*`, `wheel_*`, `viewport_tiles`는 원격 전용이 아니어서 이 단계의 범위가 아니다.
+- 진단의 `taffy-compute` 항목과 `root.ts`의 호스트 계산 기록, 측정 도구의 `rustMs`를 지웠다.
+- 테스트: 지연된 응답이나 원격 명령을 전제로 한 16개를 지웠다(지연 IPC Wrap, 보류된 드래그, 대기 중 취소, IME 보류, 호스트 일괄 게시·전이, scroll plan·padded·prepared scroll 대조, 섹션 스크롤 창, 늦은 섹션 핸들, 지연 문단 히트 테스트 등). 나머지는 동기 세션으로 바꿨다. 가짜 세션에 `remote: true`를 붙여 예측 경로를 타던 테스트는 실제 엔진 세션(`engineSessionWith`)으로 바꿨고 기대값은 그대로 통과한다. `scroll-frame-fixture.mjs`, `timer-picker.test.mjs`도 동기로 바꿨다.
+- `generate:backend-bindings`·`check:backend-bindings`가 통과한다. 노드 테스트는 Urivf 85개, SDK·CLI·패키지 50개(건너뜀 1개)가 통과한다. `cargo test`(urivf-taffy)도 통과한다.
+
+크기:
+
+| 산출물 | 3단계 빌드 | 4단계 빌드 |
+| --- | --- | --- |
+| `runtime/taffy.wasm` | 662,183 B | 630,583 B (−31,600 B) |
+| Windows 실행 파일 | 26,516,992 B | 26,503,680 B |
+| Android x64 APK | 24,628,327 B | 24,614,871 B |
+
+수치(빌드 `c08dc5e1…`, 1차 스윕 fps / layout p50 ms):
+
+| 화면 | 1회 | 2회 | 3회 | 1단계 기준선 |
+| --- | --- | --- | --- | --- |
+| Components | 38.0 / 11.00 | 40.4 / 10.26 | 36.8 / 10.20 | 중앙값 10.4 |
+| Color | 64.2 / 4.56 | 62.4 / 4.75 | 59.5 / 5.14 | 4.90~5.08 |
+| Elevation | 54.3 / 8.64 | 41.5 / 10.86 | 40.5 / 11.24 | 8.84~11.02 |
+| Android Elevation 첫 폭 변경 | 35.0 | 36.1 | 40.2 | 38~48 |
+| Android Elevation layout p50 | 22.7 | 23.0 | 24.6 | 21.7~28.3 |
+
+- 모두 기준선의 ±10% 안이다. Android 타일 좌표·시맨틱은 3단계 빌드와 같고 텍스트 모델 불일치는 0건이다.

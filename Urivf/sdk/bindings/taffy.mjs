@@ -39,8 +39,8 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
     '  call(operation: string, packet: Uint8Array): Uint8Array;',
     '}',
     '',
-    'export function engineCommands(instance: TaffyEngine, cacheRequest = 512, cacheBudget = 512 * 1024) {',
-    '  const cached = new wire.PurePacketCache(cacheRequest, cacheBudget);',
+    'export function engineCommands(instance: TaffyEngine) {',
+    '  const cached = new wire.PurePacketCache(512, 512 * 1024);',
     '  return {',
   ];
   const pureOperations = new Set([
@@ -297,11 +297,7 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
       );
   }
   for (const { name, input, output } of commands) {
-    const compactFrame = [
-      'scroll_frame',
-      'resume_scroll_frame',
-      'finish_prepared_scroll_list',
-    ].includes(name);
+    const compactFrame = ['scroll_frame', 'resume_scroll_frame'].includes(name);
     rust.push(
       `pub fn ${name}(packet: &[u8]) -> Result<Vec<u8>, BackendError> {`,
       `    dispatch::<${rustType(input, types)}, ${rustType(output, types)}>(packet, crate::urivf_commands::${name})${compactFrame ? '.and_then(crate::wire::pack_frame)' : ''}`,
@@ -344,14 +340,13 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
   const session = [
     "import type * as wire from './taffy.generated.ts';",
     '',
-    'type Reply<A extends boolean, T> = A extends true ? T | Promise<T> : T;',
-    'export interface Commands<A extends boolean> {',
+    'export interface Commands {',
   ];
   const methods = [];
   const implementation = [];
   for (const { name, input, output } of commands) {
     const method = name.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
-    const reply = 'Reply<A, ' + valueType(output) + '>';
+    const reply = valueType(output);
     session.push(
       '  ' + name + '(input: ' + valueType(input) + ', generation: number): ' + reply + ';',
     );
@@ -363,29 +358,21 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
   session.push(
     '}',
     '',
-    '/** How a session reaches its engine. */',
-    'export interface TaffyTransport {',
-    '  /** A reply can arrive after its call returns, so a box can be without a size between frames. */',
-    '  readonly deferred: boolean;',
-    '  /** Every call leaves the WebView. The framework combines requests where the engine has a combined command. */',
-    '  readonly remote: boolean;',
-    '}',
-    '',
-    'export interface TaffySession<A extends boolean = boolean> extends TaffyTransport {',
+    'export interface TaffySession {',
     '  readonly closed: boolean;',
     '  measureHost?(): { finish(): { calls:number; requestBytes:number; responseBytes:number; roundTripMs:number; failures:number; commands:Record<string,{calls:number;requestBytes:number;responseBytes:number;roundTripMs:number;failures:number}> } };',
     ...methods,
-    '  close(): void | Promise<void>;',
+    '  close(): void;',
     '}',
     '',
     'export function bindSession(',
-    '  transport: TaffyTransport, commands: Commands<boolean>,',
-    '  call: <T>(operation: (generation: number) => T | Promise<T>) => T | Promise<T>,',
+    '  commands: Commands,',
+    '  call: <T>(operation: (generation: number) => T) => T,',
     '  isClosed: () => boolean,',
-    '  close: () => void | Promise<void>,',
+    '  close: () => void,',
     '): TaffySession {',
     '  return {',
-    '    deferred: transport.deferred, remote: transport.remote, get closed() { return isClosed(); }, close,',
+    '    get closed() { return isClosed(); }, close,',
     ...implementation,
     '  };',
     '}',

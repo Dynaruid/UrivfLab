@@ -64,8 +64,6 @@ struct IssuedProjection {
 }
 #[derive(Default)]
 pub struct Tree {
-    batch_states: VecDeque<(u32, Vec<SourceGeometry>)>,
-    next_batch_state: u32,
     projections: VecDeque<IssuedProjection>,
     next_projection: u32,
     pub(crate) frames: crate::scroll_frame::Frames,
@@ -79,43 +77,6 @@ pub struct Tree {
     published: HashMap<u32, BoxGeometry>,
     alternate: HashMap<u32, BoxGeometry>,
     intrinsic: HashMap<u32, HashMap<(TreeQuery, u64), f64>>,
-    compute_calls: u32,
-    compute_micros: f64,
-}
-
-impl Tree {
-    pub fn execute(
-        &mut self,
-        packet: &[u8],
-        op: fn(&[u8]) -> Result<Vec<u8>, BackendError>,
-    ) -> Result<Vec<u8>, BackendError> {
-        #[cfg(not(target_arch = "wasm32"))]
-        let started = std::time::Instant::now();
-        let result = {
-            ACTIVE.with_borrow_mut(|active| std::mem::swap(active, self));
-            struct Restore<'a>(&'a mut Tree);
-            impl Drop for Restore<'_> {
-                fn drop(&mut self) {
-                    ACTIVE.with_borrow_mut(|active| std::mem::swap(active, self.0));
-                }
-            }
-            let _restore = Restore(self);
-            op(packet)
-        };
-        // Diagnostic totals for this view. A frame observer reads their difference.
-        self.compute_calls = self.compute_calls.wrapping_add(1);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.compute_micros += started.elapsed().as_secs_f64() * 1e6;
-        }
-        result
-    }
-    pub(crate) fn compute_stats(&self) -> ComputeStats {
-        ComputeStats {
-            calls: self.compute_calls,
-            micros: self.compute_micros,
-        }
-    }
 }
 
 pub(crate) fn with_tree<T>(f: impl FnOnce(&mut Tree) -> T) -> T {
@@ -1509,100 +1470,9 @@ impl Tree {
         &mut self,
         items: Vec<PreparedBoxTree>,
     ) -> Result<PreparedReceipt, BackendError> {
-        Ok(self.commit_batch(items, false)?.receipt)
-    }
-
-    // A token identifies an exact snapshot in this view, including the
-    // alternates that determine what the next geometry diff will restore.
-    fn batch_state(&mut self, members: &HashSet<u32>) -> u32 {
-        if let Some((token, _)) = self.batch_states.iter().find(|(_, state)| {
-            state.len() == members.len()
-                && state
-                    .iter()
-                    .all(|g| members.contains(&g.id) && g.current(self))
-        }) {
-            return *token;
-        }
-        let Some(token) = self.next_batch_state.checked_add(1) else {
-            return 0;
-        };
-        let mut snapshot: Vec<SourceGeometry> = members
-            .iter()
-            .map(|id| SourceGeometry {
-                id: *id,
-                measured: self.measured.get(id).copied(),
-                published: self.published.get(id).copied(),
-                alternate: self.alternate.get(id).copied(),
-            })
-            .collect();
-        snapshot.sort_unstable_by_key(|entry| entry.id);
-        let mut nodes = members.len()
-            + self
-                .batch_states
-                .iter()
-                .map(|(_, s)| s.len())
-                .sum::<usize>();
-        while self.batch_states.len() >= 4 || nodes > 4096 {
-            let Some((_, old)) = self.batch_states.pop_front() else {
-                break;
-            };
-            nodes -= old.len();
-        }
-        self.batch_states.push_back((token, snapshot));
-        self.next_batch_state = token;
-        token
-    }
-
-    /// The same request can be retried if the response was lost after commit.
-    pub(crate) fn restore_transition(
-        &mut self,
-        q: RestoreTransition,
-    ) -> Result<bool, BackendError> {
-        let state = |token| {
-            self.batch_states
-                .iter()
-                .find(|(id, _)| *id == token)
-                .map(|(_, nodes)| nodes)
-        };
-        let before = state(q.before).ok_or("expired Taffy batch source")?;
-        let after = state(q.after).ok_or("expired Taffy batch destination")?;
-        if before.len() != after.len() || !before.iter().zip(after).all(|(a, b)| a.id == b.id) {
-            return Err("different Taffy batch scopes");
-        }
-        if after.iter().all(|g| g.current(self)) {
-            return Ok(true);
-        }
-        if !before.iter().all(|g| g.current(self)) {
-            return Err("stale Taffy batch source");
-        }
-        fn restore(entries: &mut HashMap<u32, BoxGeometry>, id: u32, value: Option<BoxGeometry>) {
-            if let Some(value) = value {
-                entries.insert(id, value);
-            } else {
-                entries.remove(&id);
-            }
-        }
-        for g in after {
-            restore(&mut self.measured, g.id, g.measured);
-            restore(&mut self.published, g.id, g.published);
-            restore(&mut self.alternate, g.id, g.alternate);
-        }
-        Ok(true)
-    }
-    pub(crate) fn commit_batch(
-        &mut self,
-        items: Vec<PreparedBoxTree>,
-        certify: bool,
-    ) -> Result<BatchTransition, BackendError> {
         if items.len() > 64 {
             return Err("oversized prepared tree batch");
         }
-        // A standalone root cannot invalidate an ancestor outside the snapshot.
-        let independent = certify
-            && !items.is_empty()
-            && items
-                .iter()
-                .all(|item| item.revisions.is_empty() && !self.parents.contains_key(&item.root));
         let count = items.len() as u32;
         let mut members = HashSet::new();
         let mut verified = Vec::with_capacity(items.len());
@@ -1641,25 +1511,6 @@ impl Tree {
             let draft = self.verify_prepared(item, &mut members)?;
             verified.push((root, observed, previous, draft, revisions, known));
         }
-        let certify = independent
-            && members.len() <= 2048
-            && verified.iter().all(|(_, _, _, draft, _, _)| {
-                draft.iter().all(|(id, g)| {
-                    self.parents
-                        .get(id)
-                        .is_none_or(|parent| draft.contains_key(parent))
-                        || self
-                            .measured
-                            .get(id)
-                            .is_some_and(|old| old.size == g.size && old.bounds == g.bounds)
-                })
-            });
-        let before = if certify {
-            self.batch_state(&members)
-        } else {
-            self.batch_states.clear();
-            0
-        };
         let mut next = Vec::new();
         for (root, observed, previous, draft, revisions, known) in verified {
             for update in revisions {
@@ -1704,16 +1555,7 @@ impl Tree {
                 })
             })
             .collect();
-        let after = if certify {
-            self.batch_state(&members)
-        } else {
-            0
-        };
-        Ok(BatchTransition {
-            before,
-            after,
-            receipt: PreparedReceipt { count, forecasts },
-        })
+        Ok(PreparedReceipt { count, forecasts })
     }
 
     pub(crate) fn resume(&mut self, reply: TreeResume) -> Result<TreeResult, BackendError> {
@@ -1897,7 +1739,6 @@ impl Tree {
         }
     }
     fn layout(&mut self, q: TreeRequest, answers: Answers) -> Result<TreeResult, BackendError> {
-        self.batch_states.clear();
         let previous = if q.request_forecast && q.query == TreeQuery::Layout {
             self.measured
                 .get(&q.root)

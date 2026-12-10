@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
-import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
-import { isEngineLayoutSession, type TaffySession } from '../../hosting/taffy.ts';
-import type { ListDemand } from '../../hosting/taffy.generated.ts';
+import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
   RenderSliverMultiBoxAdaptor,
   SliverMultiBoxAdaptorParentData,
@@ -22,16 +20,6 @@ export class RenderSliverList extends RenderSliverMultiBoxAdaptor {
   /** @internal Frame diagnostics name; constructor names are minified. */
   static readonly taffyBoundaryLabel: string = 'RenderSliverList';
   private streamingRetirement = false;
-  private readonly advances = new WeakMap<
-    RenderBox,
-    {
-      session: TaffySession;
-      index: number;
-      start: number;
-      extent: number;
-      demand: ListDemand;
-    }
-  >();
   /** @internal The real widget manager uses this scope for local owner retirement. */
   override get _retireInactiveChildrenDuringLayout(): boolean {
     return this.streamingRetirement || super._retireInactiveChildrenDuringLayout;
@@ -181,36 +169,14 @@ export class RenderSliverList extends RenderSliverMultiBoxAdaptor {
         trailingChildWithLayout = earliestUsefulChild;
       }
       const session = this.requiredLayoutSession;
-      const reuseAdvance = session.remote && isEngineLayoutSession(session);
-      const requestNext = (child: RenderBox, index: number) => {
-        const start = this.childScrollOffset(child)!;
-        const extent = this.paintExtentOf(child);
-        const known = reuseAdvance && this.advances.get(child);
-        // Keep Rust's continue or stop decision while the trailing edge stays
-        // on the same side of the cache end and the row has not retired.
-        if (
-          known &&
-          known.session === session &&
-          known.index === index &&
-          Object.is(known.start, start) &&
-          Object.is(known.extent, extent) &&
-          scrollOffset <= known.demand.end &&
-          (known.demand.next !== null) === known.demand.end < targetEndScrollOffset
-        )
-          return known.demand;
-        const result = session.listAdvance({
+      const requestNext = (child: RenderBox, index: number) =>
+        session.listAdvance({
           index,
-          start,
-          extent,
+          start: this.childScrollOffset(child)!,
+          extent: this.paintExtentOf(child),
           from: scrollOffset,
           to: targetEndScrollOffset,
         });
-        if (!reuseAdvance) return result;
-        return afterLayout(result, (demand) => {
-          if (!demand.retire) this.advances.set(child, { session, index, start, extent, demand });
-          return demand;
-        });
-      };
       let inLayoutRange = true,
         child: RenderBox | null = earliestUsefulChild,
         index = this.indexOf(child!);

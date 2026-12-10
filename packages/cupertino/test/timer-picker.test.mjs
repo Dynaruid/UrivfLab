@@ -416,8 +416,6 @@ test(
       placements = 0;
     const session = {
       ...wasm,
-      deferred: true,
-      remote: true,
       wheelWindow: async (q) => {
         windows++;
         return wasm.wheelWindow(q);

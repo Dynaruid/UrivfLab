@@ -120,12 +120,6 @@ export interface BaselineSlot {
   "baseline": number | null;
 }
 
-export interface BatchTransition {
-  "before": number;
-  "after": number;
-  "receipt": PreparedReceipt;
-}
-
 export interface Bounds {
   "min_width": number;
   "max_width": number;
@@ -175,11 +169,6 @@ export interface BoxOverflow {
   "parent": Size;
   "child": Size;
   "offset": Offset;
-}
-
-export interface BoxScrollPlacement {
-  "shape": SliverShape;
-  "end": SequenceResult;
 }
 
 export interface ButtonBox {
@@ -352,11 +341,6 @@ export interface ColumnSizes {
   "widths": Array<number>;
   "positions": Array<number>;
   "total": number;
-}
-
-export interface ComputeStats {
-  "calls": number;
-  "micros": number;
 }
 
 export interface ConfirmedBox {
@@ -648,17 +632,6 @@ export interface FittedSize {
   "bounds": Bounds;
   "child": Size;
   "scale_down": boolean;
-}
-
-export interface FixedCarouselConfig {
-  "count": number;
-  "item": number;
-  "shrink": number;
-}
-
-export interface FixedListHint {
-  "extent": number;
-  "count": number;
 }
 
 export type FlexCross = "Start" | "End" | "Center" | "Stretch" | "Baseline";
@@ -1042,13 +1015,6 @@ export interface MaterialToolbarPlan {
   "stretch": Bounds | null;
 }
 
-export interface MeasuredListHint {
-  "children": Array<ChildSpan>;
-  "from": number;
-  "to": number;
-  "extent": number;
-}
-
 export interface MeasuredSize {
   "bounds": Bounds;
   "natural": Size;
@@ -1202,43 +1168,6 @@ export interface PaddedExtent {
   "deflate": boolean;
 }
 
-export interface PaddedFixedList {
-  "extent": number;
-  "page": ExtentPage;
-  "finish": PaddedListResult;
-}
-
-export interface PaddedListRequest {
-  "list": ListGeometry;
-  "view": SliverMetrics;
-  "insets": ScrollInsets;
-  "leading": ClippedRange;
-  "axis": PaintAxis;
-  "cursor": SequenceCursor;
-}
-
-export interface PaddedListResult {
-  "list": ListPlacement;
-  "placement": BoxScrollPlacement;
-  "offset": number;
-}
-
-export interface PaddedScrollRequest {
-  "scroll": ScrollPlanRequest;
-  "insets": ScrollInsets;
-  "fixed": FixedListHint | null;
-  "measured": MeasuredListHint | null;
-}
-
-export interface PaddedScrollStart {
-  "scroll": ScrollPlanResult;
-  "padding": PaddedSliverPlan;
-  "record": SliverRecord;
-  "valid_users": Array<boolean>;
-  "fixed": PaddedFixedList | null;
-  "measured": PaddedListResult | null;
-}
-
 export interface PaddedSliverPlan {
   "child": SliverMetrics;
   "cross": number;
@@ -1374,11 +1303,6 @@ export interface PreparedReceipt {
   "forecasts": Array<RootForecast>;
 }
 
-export interface PreparedScrollList {
-  "request": PaddedListRequest;
-  "prepared": Array<PreparedBoxTree>;
-}
-
 export interface PreparedTreeLayout {
   "prepared": Array<PreparedBoxTree>;
   "request": TreeRequest;
@@ -1452,11 +1376,6 @@ export interface RefreshStep {
   "retained": number;
   "compensated": number;
   "overlap": number;
-}
-
-export interface RestoreTransition {
-  "before": number;
-  "after": number;
 }
 
 export interface RestoredGeometry {
@@ -1602,31 +1521,6 @@ export interface ScrollLimits {
   "maximum": number;
 }
 
-export interface ScrollListReceipt {
-  "placement": PaddedListResult;
-  "forecasts": Array<RootForecast>;
-}
-
-export interface ScrollPlanRequest {
-  "plan": ViewportPlan;
-  "carousel": FixedCarouselConfig | null;
-  "extent": number | null;
-  "axis": PaintAxis;
-  "cross": number;
-  "direction": number;
-  "cross_direction": number;
-  "debug": boolean;
-}
-
-export interface ScrollPlanResult {
-  "plan": ViewportSequences;
-  "carousel": CarouselPlan | null;
-  "begin": SequenceResult;
-  "record": SliverRecord;
-  "valid_users": Array<boolean>;
-  "placement": BoxScrollPlacement | null;
-}
-
 export interface SearchPanel {
   "screen": Size;
   "anchor": LayoutRect;
@@ -1673,22 +1567,6 @@ export interface SectionRanks {
   "count": number;
   "estimate": number;
   "offsets": Array<number>;
-}
-
-export interface SectionScrollPlan {
-  "window": SectionWindow;
-  "anchor": number;
-  "start": number;
-  "before": number;
-  "after": number;
-  "prefix": number;
-  "inside": number;
-  "correction": number | null;
-}
-
-export interface SectionScrollRequest {
-  "handle": number;
-  "view": SectionWindowInput;
 }
 
 export interface SectionSeed {
@@ -2494,7 +2372,7 @@ export interface WrapResult {
   "offsets": Array<Offset>;
 }
 
-export const taffyVersion = 2073146735;
+export const taffyVersion = 3357346611;
 
 function readAbsorbedSpace(r: PacketReader): AbsorbedSpace {
   return {
@@ -2626,14 +2504,6 @@ function writeBaselineSlot(w: PacketWriter, value: BaselineSlot): void {
   w.optional(value["baseline"], (w, item) => w.f64(item));
 }
 
-function readBatchTransition(r: PacketReader): BatchTransition {
-  return {
-    "before": r.u32(),
-    "after": r.u32(),
-    "receipt": readPreparedReceipt(r),
-  };
-}
-
 function writeBounds(w: PacketWriter, value: Bounds): void {
   w.f64(value["min_width"]);
   w.f64(value["max_width"]);
@@ -2694,13 +2564,6 @@ function writeBoxOverflow(w: PacketWriter, value: BoxOverflow): void {
   writeSize(w, value["parent"]);
   writeSize(w, value["child"]);
   writeOffset(w, value["offset"]);
-}
-
-function readBoxScrollPlacement(r: PacketReader): BoxScrollPlacement {
-  return {
-    "shape": readSliverShape(r),
-    "end": readSequenceResult(r),
-  };
 }
 
 function writeButtonBox(w: PacketWriter, value: ButtonBox): void {
@@ -2939,13 +2802,6 @@ function readColumnSizes(r: PacketReader): ColumnSizes {
     "widths": r.list(8, (r) => r.f64()),
     "positions": r.list(8, (r) => r.f64()),
     "total": r.f64(),
-  };
-}
-
-function readComputeStats(r: PacketReader): ComputeStats {
-  return {
-    "calls": r.u32(),
-    "micros": r.f64(),
   };
 }
 
@@ -3272,17 +3128,6 @@ function writeFittedSize(w: PacketWriter, value: FittedSize): void {
   writeBounds(w, value["bounds"]);
   writeSize(w, value["child"]);
   w.bool(value["scale_down"]);
-}
-
-function writeFixedCarouselConfig(w: PacketWriter, value: FixedCarouselConfig): void {
-  w.f64(value["count"]);
-  w.f64(value["item"]);
-  w.f64(value["shrink"]);
-}
-
-function writeFixedListHint(w: PacketWriter, value: FixedListHint): void {
-  w.f64(value["extent"]);
-  w.f64(value["count"]);
 }
 
 function writeFlexCross(w: PacketWriter, value: FlexCross): void {
@@ -3743,13 +3588,6 @@ function readMaterialToolbarPlan(r: PacketReader): MaterialToolbarPlan {
   };
 }
 
-function writeMeasuredListHint(w: PacketWriter, value: MeasuredListHint): void {
-  w.list(value["children"], (w, item) => writeChildSpan(w, item));
-  w.f64(value["from"]);
-  w.f64(value["to"]);
-  w.f64(value["extent"]);
-}
-
 function writeMeasuredSize(w: PacketWriter, value: MeasuredSize): void {
   writeBounds(w, value["bounds"]);
   writeSize(w, value["natural"]);
@@ -3930,49 +3768,6 @@ function writePaddedExtent(w: PacketWriter, value: PaddedExtent): void {
   w.bool(value["deflate"]);
 }
 
-function readPaddedFixedList(r: PacketReader): PaddedFixedList {
-  return {
-    "extent": r.f64(),
-    "page": readExtentPage(r),
-    "finish": readPaddedListResult(r),
-  };
-}
-
-function writePaddedListRequest(w: PacketWriter, value: PaddedListRequest): void {
-  writeListGeometry(w, value["list"]);
-  writeSliverMetrics(w, value["view"]);
-  writeScrollInsets(w, value["insets"]);
-  writeClippedRange(w, value["leading"]);
-  writePaintAxis(w, value["axis"]);
-  writeSequenceCursor(w, value["cursor"]);
-}
-
-function readPaddedListResult(r: PacketReader): PaddedListResult {
-  return {
-    "list": readListPlacement(r),
-    "placement": readBoxScrollPlacement(r),
-    "offset": r.f64(),
-  };
-}
-
-function writePaddedScrollRequest(w: PacketWriter, value: PaddedScrollRequest): void {
-  writeScrollPlanRequest(w, value["scroll"]);
-  writeScrollInsets(w, value["insets"]);
-  w.optional(value["fixed"], (w, item) => writeFixedListHint(w, item));
-  w.optional(value["measured"], (w, item) => writeMeasuredListHint(w, item));
-}
-
-function readPaddedScrollStart(r: PacketReader): PaddedScrollStart {
-  return {
-    "scroll": readScrollPlanResult(r),
-    "padding": readPaddedSliverPlan(r),
-    "record": readSliverRecord(r),
-    "valid_users": r.list(4, (r) => r.bool()),
-    "fixed": r.optional((r) => readPaddedFixedList(r)),
-    "measured": r.optional((r) => readPaddedListResult(r)),
-  };
-}
-
 function readPaddedSliverPlan(r: PacketReader): PaddedSliverPlan {
   return {
     "child": readSliverMetrics(r),
@@ -4126,11 +3921,6 @@ function readPreparedReceipt(r: PacketReader): PreparedReceipt {
   };
 }
 
-function writePreparedScrollList(w: PacketWriter, value: PreparedScrollList): void {
-  writePaddedListRequest(w, value["request"]);
-  w.list(value["prepared"], (w, item) => writePreparedBoxTree(w, item));
-}
-
 function writePreparedTreeLayout(w: PacketWriter, value: PreparedTreeLayout): void {
   w.list(value["prepared"], (w, item) => writePreparedBoxTree(w, item));
   writeTreeRequest(w, value["request"]);
@@ -4216,11 +4006,6 @@ function writeRefreshStep(w: PacketWriter, value: RefreshStep): void {
   w.f64(value["retained"]);
   w.f64(value["compensated"]);
   w.f64(value["overlap"]);
-}
-
-function writeRestoreTransition(w: PacketWriter, value: RestoreTransition): void {
-  w.u32(value["before"]);
-  w.u32(value["after"]);
 }
 
 function readRestoredGeometry(r: PacketReader): RestoredGeometry {
@@ -4380,35 +4165,6 @@ function readScrollLimits(r: PacketReader): ScrollLimits {
   };
 }
 
-function readScrollListReceipt(r: PacketReader): ScrollListReceipt {
-  return {
-    "placement": readPaddedListResult(r),
-    "forecasts": r.list(12, (r) => readRootForecast(r)),
-  };
-}
-
-function writeScrollPlanRequest(w: PacketWriter, value: ScrollPlanRequest): void {
-  writeViewportPlan(w, value["plan"]);
-  w.optional(value["carousel"], (w, item) => writeFixedCarouselConfig(w, item));
-  w.optional(value["extent"], (w, item) => w.f64(item));
-  writePaintAxis(w, value["axis"]);
-  w.f64(value["cross"]);
-  w.u32(value["direction"]);
-  w.u32(value["cross_direction"]);
-  w.bool(value["debug"]);
-}
-
-function readScrollPlanResult(r: PacketReader): ScrollPlanResult {
-  return {
-    "plan": readViewportSequences(r),
-    "carousel": r.optional((r) => readCarouselPlan(r)),
-    "begin": readSequenceResult(r),
-    "record": readSliverRecord(r),
-    "valid_users": r.list(4, (r) => r.bool()),
-    "placement": r.optional((r) => readBoxScrollPlacement(r)),
-  };
-}
-
 function writeSearchPanel(w: PacketWriter, value: SearchPanel): void {
   writeSize(w, value["screen"]);
   writeLayoutRect(w, value["anchor"]);
@@ -4461,24 +4217,6 @@ function writeSectionRanks(w: PacketWriter, value: SectionRanks): void {
   w.u32(value["count"]);
   w.f64(value["estimate"]);
   w.list(value["offsets"], (w, item) => w.f64(item));
-}
-
-function readSectionScrollPlan(r: PacketReader): SectionScrollPlan {
-  return {
-    "window": readSectionWindow(r),
-    "anchor": r.u32(),
-    "start": r.u32(),
-    "before": r.u32(),
-    "after": r.u32(),
-    "prefix": r.f64(),
-    "inside": r.f64(),
-    "correction": r.optional((r) => r.f64()),
-  };
-}
-
-function writeSectionScrollRequest(w: PacketWriter, value: SectionScrollRequest): void {
-  w.u32(value["handle"]);
-  writeSectionWindowInput(w, value["view"]);
 }
 
 function writeSectionSeed(w: PacketWriter, value: SectionSeed): void {
@@ -4789,23 +4527,6 @@ function writeSliverRecord(w: PacketWriter, value: SliverRecord): void {
   w.f64(value["viewport"]);
   w.f64(value["cache"]);
   w.f64(value["origin"]);
-}
-
-function readSliverRecord(r: PacketReader): SliverRecord {
-  return {
-    "direction": r.u32(),
-    "growth": r.u32(),
-    "user": r.u32(),
-    "cross_direction": r.u32(),
-    "scroll": r.f64(),
-    "preceding": r.f64(),
-    "overlap": r.f64(),
-    "paint": r.f64(),
-    "cross": r.f64(),
-    "viewport": r.f64(),
-    "cache": r.f64(),
-    "origin": r.f64(),
-  };
 }
 
 function writeSliverResponse(w: PacketWriter, value: SliverResponse): void {
@@ -5473,45 +5194,6 @@ function readWrapResult(r: PacketReader): WrapResult {
   };
 }
 
-export function encode_restore_box_transition(input: RestoreTransition, generation: number): Uint8Array {
-  const w = new PacketWriter(taffyVersion, generation);
-  writeRestoreTransition(w, input);
-  return w.finish();
-}
-
-export function decode_restore_box_transition(bytes: Uint8Array, generation: number): boolean {
-  const r = new PacketReader(bytes, taffyVersion, generation);
-  const result = r.bool();
-  r.finish();
-  return result;
-}
-
-export function encode_publish_box_transition(input: Array<PreparedBoxTree>, generation: number): Uint8Array {
-  const w = new PacketWriter(taffyVersion, generation);
-  w.list(input, (w, item) => writePreparedBoxTree(w, item));
-  return w.finish();
-}
-
-export function decode_publish_box_transition(bytes: Uint8Array, generation: number): BatchTransition {
-  const r = new PacketReader(bytes, taffyVersion, generation);
-  const result = readBatchTransition(r);
-  r.finish();
-  return result;
-}
-
-export function encode_compute_stats(input: number, generation: number): Uint8Array {
-  const w = new PacketWriter(taffyVersion, generation);
-  w.u32(input);
-  return w.finish();
-}
-
-export function decode_compute_stats(bytes: Uint8Array, generation: number): ComputeStats {
-  const r = new PacketReader(bytes, taffyVersion, generation);
-  const result = readComputeStats(r);
-  r.finish();
-  return result;
-}
-
 export function encode_resume_tree(input: TreeResume, generation: number): Uint8Array {
   const w = new PacketWriter(taffyVersion, generation);
   writeTreeResume(w, input);
@@ -5954,45 +5636,6 @@ export function decode_viewport_step(bytes: Uint8Array, generation: number): Seq
   return result;
 }
 
-export function encode_scroll_plan(input: ScrollPlanRequest, generation: number): Uint8Array {
-  const w = new PacketWriter(taffyVersion, generation);
-  writeScrollPlanRequest(w, input);
-  return w.finish();
-}
-
-export function decode_scroll_plan(bytes: Uint8Array, generation: number): ScrollPlanResult {
-  const r = new PacketReader(bytes, taffyVersion, generation);
-  const result = readScrollPlanResult(r);
-  r.finish();
-  return result;
-}
-
-export function encode_padded_scroll_start(input: PaddedScrollRequest, generation: number): Uint8Array {
-  const w = new PacketWriter(taffyVersion, generation);
-  writePaddedScrollRequest(w, input);
-  return w.finish();
-}
-
-export function decode_padded_scroll_start(bytes: Uint8Array, generation: number): PaddedScrollStart {
-  const r = new PacketReader(bytes, taffyVersion, generation);
-  const result = readPaddedScrollStart(r);
-  r.finish();
-  return result;
-}
-
-export function encode_padded_list_finish(input: PaddedListRequest, generation: number): Uint8Array {
-  const w = new PacketWriter(taffyVersion, generation);
-  writePaddedListRequest(w, input);
-  return w.finish();
-}
-
-export function decode_padded_list_finish(bytes: Uint8Array, generation: number): PaddedListResult {
-  const r = new PacketReader(bytes, taffyVersion, generation);
-  const result = readPaddedListResult(r);
-  r.finish();
-  return result;
-}
-
 export function encode_tile_plan(input: TilePlanInput, generation: number): Uint8Array {
   const w = new PacketWriter(taffyVersion, generation);
   writeTilePlanInput(w, input);
@@ -6132,19 +5775,6 @@ export function encode_section_ranks(input: SectionRanks, generation: number): U
 export function decode_section_ranks(bytes: Uint8Array, generation: number): Array<number> {
   const r = new PacketReader(bytes, taffyVersion, generation);
   const result = r.list(4, (r) => r.u32());
-  r.finish();
-  return result;
-}
-
-export function encode_section_scroll(input: SectionScrollRequest, generation: number): Uint8Array {
-  const w = new PacketWriter(taffyVersion, generation);
-  writeSectionScrollRequest(w, input);
-  return w.finish();
-}
-
-export function decode_section_scroll(bytes: Uint8Array, generation: number): SectionScrollPlan {
-  const r = new PacketReader(bytes, taffyVersion, generation);
-  const result = readSectionScrollPlan(r);
   r.finish();
   return result;
 }
@@ -7731,19 +7361,6 @@ export function encode_cancel_scroll_frame(input: number, generation: number): U
 export function decode_cancel_scroll_frame(bytes: Uint8Array, generation: number): boolean {
   const r = new PacketReader(bytes, taffyVersion, generation);
   const result = r.bool();
-  r.finish();
-  return result;
-}
-
-export function encode_finish_prepared_scroll_list(input: PreparedScrollList, generation: number): Uint8Array {
-  const w = new PacketWriter(taffyVersion, generation);
-  writePreparedScrollList(w, input);
-  return w.finish();
-}
-
-export function decode_finish_prepared_scroll_list(bytes: Uint8Array, generation: number): ScrollListReceipt {
-  const r = new PacketReader(expandFramePacket(bytes), taffyVersion, generation);
-  const result = readScrollListReceipt(r);
   r.finish();
   return result;
 }

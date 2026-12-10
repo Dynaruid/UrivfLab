@@ -13,7 +13,6 @@ export type FrameDiagnosticStage =
   | 'taffy-response'
   | 'taffy-command'
   | 'taffy-boundary'
-  | 'taffy-compute'
   | 'taffy-text-model'
   | SectionDiagnosticStage
   | 'section-scroll-offset'

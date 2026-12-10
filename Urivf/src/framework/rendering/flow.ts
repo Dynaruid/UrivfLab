@@ -503,7 +503,6 @@ export class RenderFlow extends RenderBox implements FlowPaintingContext {
     result: HitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
-    if (!this.hasSize && this.owner?.taffy?.deferred) return false;
     invariant(this.hasSize, 'missing-hit-test-size', 'Flow hit testing requires layout');
     if (!contains(this.paintBounds, position) || this.needsLayout) return false;
     let hit = this.hitTestChildren(position, result, toLocal);

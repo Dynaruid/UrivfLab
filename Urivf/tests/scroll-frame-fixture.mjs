@@ -35,14 +35,14 @@ export function scrollFrameFixture(columns, { reserved = true, intercept } = {})
     if (typeof fn !== 'function') continue;
     if (!reserved && key === 'scrollFrame') continue;
     const name = key.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
-    commands[name] = async (q) => {
+    commands[name] = (q) => {
       calls.push(name);
       const reply = fn(q);
-      if (intercept) await intercept(name, q, reply);
+      intercept?.(name, q, reply);
       return reply;
     };
   }
-  const session = createTaffySession({ deferred: true, remote: true }, commands, async () => {});
+  const session = createTaffySession(commands);
   const clock = { now: () => 0 },
     scheduler = new FrameScheduler(clock, () => {});
   const pipeline = new PipelineOwner({ taffy: session }),

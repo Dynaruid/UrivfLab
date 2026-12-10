@@ -160,21 +160,7 @@ export class PurePacketCache {
     generation: number,
     decode: DecodeReply<T>,
     fetch: () => Uint8Array,
-  ): T;
-  execute<T>(
-    command: string,
-    packet: Uint8Array,
-    generation: number,
-    decode: DecodeReply<T>,
-    fetch: () => Promise<Uint8Array>,
-  ): T | Promise<T>;
-  execute<T>(
-    command: string,
-    packet: Uint8Array,
-    generation: number,
-    decode: DecodeReply<T>,
-    fetch: () => Uint8Array | Promise<Uint8Array>,
-  ): T | Promise<T> {
+  ): T {
     const key =
       packet.length <= this.maxRequest
         ? command + '\0' + String.fromCharCode(...packet.subarray(12))
@@ -195,7 +181,6 @@ export class PurePacketCache {
       this.weight += cost;
       return value;
     };
-    const result = fetch();
-    return result instanceof Promise ? result.then(save) : save(result);
+    return save(fetch());
   }
 }

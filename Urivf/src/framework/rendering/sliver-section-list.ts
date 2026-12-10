@@ -139,16 +139,7 @@ export class RenderSliverSectionList extends RenderSliverMultiBoxAdaptor {
         return;
       }
       const session = this.requiredLayoutSession;
-      const stable = index._stableScroll(
-        c.crossAxisExtent,
-        this.revision,
-        this.environment,
-        c.axis,
-        session,
-      );
-      const oldAnchor = stable
-          ? undefined
-          : yield* readLayout(index.indexAtOffset(c.scrollOffset, session)),
+      const oldAnchor = yield* readLayout(index.indexAtOffset(c.scrollOffset, session)),
         oldInside =
           oldAnchor === undefined
             ? undefined
@@ -196,16 +187,13 @@ export class RenderSliverSectionList extends RenderSliverMultiBoxAdaptor {
         paint: c.remainingPaintExtent,
         viewport: c.viewportMainAxisExtent,
       };
-      const reply = stable && (yield* readLayout(stable.read(view)));
-      const planned = stable?.current() ? reply : undefined;
-      const window = planned?.window ?? (yield* readLayout(session.sectionWindow(view)));
-      const [rank, cacheStart] = planned
-        ? [planned.anchor, planned.start]
-        : yield* readLayout(index.ranks([c.scrollOffset, window.start], session));
+      const window = yield* readLayout(session.sectionWindow(view));
+      const [rank, cacheStart] = yield* readLayout(
+        index.ranks([c.scrollOffset, window.start], session),
+      );
       const anchor = changed || oldAnchor === undefined ? rank! : oldAnchor,
         inside =
-          planned?.inside ??
-          (changed || oldInside === undefined
+          changed || oldInside === undefined
             ? (yield* readLayout(
                 session.sectionAnchor({
                   scroll: c.scrollOffset,
@@ -213,7 +201,7 @@ export class RenderSliverSectionList extends RenderSliverMultiBoxAdaptor {
                   within: null,
                 }),
               )).inside
-            : oldInside),
+            : oldInside,
         requiredStart = deferColdCache
           ? this.startFromAttachedCache(anchor, cacheStart!)
           : cacheStart!,
@@ -245,16 +233,13 @@ export class RenderSliverSectionList extends RenderSliverMultiBoxAdaptor {
         // it before creating any rows for the viewport at the old offset.
         if (i === anchor) {
           const prefix = index.prefix(anchor);
-          const { correction } =
-            planned && Object.is(prefix, planned.prefix)
-              ? planned
-              : yield* readLayout(
-                  session.sectionAnchor({
-                    scroll: c.scrollOffset,
-                    prefix,
-                    within: inside,
-                  }),
-                );
+          const { correction } = yield* readLayout(
+            session.sectionAnchor({
+              scroll: c.scrollOffset,
+              prefix,
+              within: inside,
+            }),
+          );
           if (correction !== null) {
             this.geometry = new SliverGeometry({ scrollOffsetCorrection: correction });
             return;
@@ -309,10 +294,9 @@ export class RenderSliverSectionList extends RenderSliverMultiBoxAdaptor {
       const diagnostics = this.owner?._frameDiagnostics;
       diagnostics?.recorder.recordSectionScrollOffset(diagnostics.token, c.scrollOffset);
       if (this.childManager.deferColdCache || this.childManager.boundedChildren)
-        this.preparationLimits =
-          planned && stable?.current()
-            ? [planned.before, planned.after]
-            : yield* readLayout(index.ranks([window.before, window.after], session));
+        this.preparationLimits = yield* readLayout(
+          index.ranks([window.before, window.after], session),
+        );
       this.childManager.setDidUnderflow(last === index.count - 1);
       this.childManager.didFinishLayout();
     });

@@ -37,8 +37,8 @@ export function decideLayout<T extends Outcome, C, A>(
   while (typeof rule === 'object') rule = read(context, argument, rule.fact) ? rule.yes : rule.no;
   return rule;
 }
-const policies = new WeakMap<TaffySession, LayoutPolicy | Promise<LayoutPolicy>>();
-export function prepareLayoutPolicy(session: TaffySession): LayoutPolicy | Promise<LayoutPolicy> {
+const policies = new WeakMap<TaffySession, LayoutPolicy>();
+export function prepareLayoutPolicy(session: TaffySession): LayoutPolicy {
   if (session.closed) throw Error('Taffy session is closed');
   const known = policies.get(session);
   if (known) return known;
@@ -57,14 +57,7 @@ export function prepareLayoutPolicy(session: TaffySession): LayoutPolicy | Promi
     policies.set(session, policy);
     return policy;
   };
-  const reply = session.pipelineRules(1);
-  if (!(reply instanceof Promise)) return finish(reply);
-  const pending = reply.then(finish).catch((error) => {
-    policies.delete(session);
-    throw error;
-  });
-  policies.set(session, pending);
-  return pending;
+  return finish(session.pipelineRules(1));
 }
 
 /** Only ordinary, finite-lower-bound intervals are covered by the projection.
@@ -88,7 +81,6 @@ export function admittedParagraphDemand(
   const policy = policies.get(session);
   if (
     !policy ||
-    policy instanceof Promise ||
     !hasProjectionBounds(q.bounds) ||
     typeof q.soft_wrap !== 'boolean' ||
     typeof q.ellipsis !== 'boolean' ||

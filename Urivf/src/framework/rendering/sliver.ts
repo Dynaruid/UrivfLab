@@ -2,20 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 import { frameChildren, projectedGridList, type FrameSource } from './taffy-scroll-frame.ts';
 import { execution, PublishedLayoutValue } from './layout-context.ts';
-import type {
-  FixedCarouselConfig,
-  FrameViewport,
-  ListGeometry,
-  ListPlacement,
-} from '../../hosting/taffy.generated.ts';
-import {
-  approvedScrollRecord,
-  sameFields,
-  scrollPlanConstraints,
-  innerScrollConstraints,
-  matchingFixedList,
-  finishInnerList,
-} from './taffy-scroll.ts';
+import type { FrameViewport, ListGeometry, ListPlacement } from '../../hosting/taffy.generated.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { Constraints, BoxConstraints, compareLayoutRecord } from './constraints.ts';
 import type { ConstraintValidation } from './constraints.ts';
@@ -38,7 +25,6 @@ import type { DiagnosticsNode, DiagnosticPropertiesBuilder } from '../../foundat
 import { objectRuntimeType } from '../../foundation/object.ts';
 import { diagnosticDoubleString } from '../../foundation/debug.ts';
 import { fixed, protect } from '../../ui/value-math.ts';
-import { clampDouble } from '../../ui/math.ts';
 import { RenderObject, RenderBox, ParentData } from './object.ts';
 import type { LayoutOptions, HitTestEntry as LegacyHitTestEntry } from './object.ts';
 import { HitTestResult, HitTestEntry } from '../gestures/hit-test.ts';
@@ -293,13 +279,6 @@ export abstract class RenderSliver extends RenderObject {
   static readonly taffyBoundaryLabel: string = 'RenderSliver';
   /** @internal Allows a fixed carousel's first child sequence to share its viewport request. */
   _scrollFrameSource?(view: FrameViewport): FrameSource | undefined;
-  _fixedCarouselConfig?(): FixedCarouselConfig | null;
-  protected get preparedFixedCarousel() {
-    const scroll = scrollPlanConstraints.get(this.constraints);
-    if (!scroll?.result.carousel || !scroll.carousel) return;
-    const current = this._fixedCarouselConfig?.();
-    if (current && sameFields(current, scroll.carousel)) return scroll.result.carousel;
-  }
   protected override markNeedsPaintAfterLayout(): void {
     if (
       this.markNeedsPaint === RenderObject.prototype.markNeedsPaint &&
@@ -417,7 +396,7 @@ export abstract class RenderSliver extends RenderObject {
         constraints: SliverConstraints;
         from: number;
         to: number;
-        result: LayoutResult<{ paint: number; cache: number }>;
+        result: { paint: number; cache: number };
       };
   private clippedRange(c: SliverConstraints, from: number, to: number) {
     const last = this.lastRange;
@@ -438,12 +417,7 @@ export abstract class RenderSliver extends RenderObject {
       to,
     });
     if (c.constructor === SliverConstraints) {
-      const entry = { constraints: c, from, to, result };
-      this.lastRange = entry;
-      if (result instanceof Promise)
-        void result.catch(() => {
-          if (this.lastRange === entry) this.lastRange = undefined;
-        });
+      this.lastRange = { constraints: c, from, to, result };
     }
     return result;
   }
@@ -492,27 +466,6 @@ export abstract class RenderSliver extends RenderObject {
         if (!getPaintLast && context?.resolveBoxExtent)
           return sliverGeometry(yield* readLayout(context.resolveBoxExtent(extent)));
       }
-      const prepared = scrollPlanConstraints.get(c);
-      if (
-        prepared?.result.placement &&
-        prepared.session === this.requiredLayoutSession &&
-        policy === 'BoxAdapter' &&
-        !spans &&
-        !clipped &&
-        !getPaintLast &&
-        Object.is(start, 0) &&
-        Object.is(extent, prepared.result.placement.shape.scroll) &&
-        Object.is(to, extent)
-      ) {
-        const r = prepared.result.record;
-        if (
-          Object.is(c.scrollOffset, r.scroll) &&
-          Object.is(c.remainingPaintExtent, r.paint) &&
-          Object.is(c.cacheOrigin, r.origin) &&
-          Object.is(c.remainingCacheExtent, r.cache)
-        )
-          return sliverGeometry(prepared.result.placement.shape);
-      }
       const list: ListGeometry = {
         children: spans?.children ?? [],
         range: {
@@ -537,20 +490,7 @@ export abstract class RenderSliver extends RenderObject {
           return sliverGeometry(placed.shape);
         }
       }
-      const inner = innerScrollConstraints.get(c);
-      const fused =
-        inner && inner.outer.session === this.requiredLayoutSession
-          ? yield* readLayout(finishInnerList(this, inner, list))
-          : undefined;
-      if (inner && fused) inner.finish = fused;
-      const direct =
-        prepared?.directFixed && prepared.session === this.requiredLayoutSession
-          ? matchingFixedList(prepared.directFixed, list)
-          : undefined;
-      if (prepared && direct) prepared.finished = direct.placement;
       const placed =
-        fused?.list ??
-        direct?.list ??
         this.preparedListPlacement?.(list) ??
         (yield* readLayout(this.requiredLayoutSession.listGeometry(list)));
       spans?.apply(placed.positions, placed.shape.paint);
@@ -966,14 +906,7 @@ export class SliverConstraints extends Constraints implements SliverConstraintsO
     });
     const current = record(this),
       previous = other ? record(other as SliverConstraints) : null;
-    const prepared = scrollPlanConstraints.get(this);
-    const inner = innerScrollConstraints.get(this);
-    if (
-      frameChildren.get(this)?.session === session ||
-      (prepared && approvedScrollRecord(prepared, current, session, FoundationBuildMode.debug)) ||
-      (inner &&
-        approvedScrollRecord(inner.outer, current, session, FoundationBuildMode.debug, inner.start))
-    )
+    if (frameChildren.get(this)?.session === session)
       return (
         previous !== null &&
         (Object.keys(current) as (keyof typeof current)[]).every(

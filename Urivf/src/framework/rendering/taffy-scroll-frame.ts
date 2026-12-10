@@ -212,10 +212,7 @@ export class FrameRun {
       session = this.state.session;
     this.active = false;
     this.handle = 0;
-    if (h && !session.closed) {
-      const cancelled = session.cancelScrollFrame(h);
-      if (cancelled instanceof Promise) void cancelled.catch(() => {});
-    }
+    if (h && !session.closed) session.cancelScrollFrame(h);
   }
   private resume(shape: SliverShape | null, extent: number | null = null) {
     const h = this.handle;

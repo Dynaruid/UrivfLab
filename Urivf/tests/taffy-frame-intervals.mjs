@@ -88,7 +88,6 @@ export function frameBreakdown(frames) {
       waitMs: round(frame.wait),
       hostCalls: frame.ipc,
       roundTripMs: round(frame.roundTrip),
-      rustMs: round(frame.compute),
       applyMs: round(frame.apply),
       applied: frame.applied,
       textModeled: frame.modeled,
@@ -156,7 +155,6 @@ export function installFrameProbe() {
           mismatches: 0,
           ipc: 0,
           roundTrip: 0,
-          compute: null,
           commands: {},
           boundaries: {},
         };
@@ -189,9 +187,6 @@ export function installFrameProbe() {
           case 'taffy-text-model':
             sample.modeled += entry.count;
             sample.mismatches += entry.bytes;
-            break;
-          case 'taffy-compute':
-            sample.compute = (sample.compute ?? 0) + entry.duration;
             break;
           case 'taffy-command':
             sample.commands[entry.name] = {

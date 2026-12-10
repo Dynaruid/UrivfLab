@@ -10,20 +10,7 @@ import {
 import type { Clip } from '../../ui/clip.ts';
 import { ViewportFrames, frameChildren, type FrameRun } from './taffy-scroll-frame.ts';
 import type { ScrollLimits } from '../../hosting/taffy.generated.ts';
-import {
-  supportsScrollFrame,
-  supportsPaddedScroll,
-  supportsScrollPlan,
-} from '../../hosting/taffy.ts';
-import {
-  scrollPlanConstraints,
-  matchesScrollResponse,
-  measuredPadding,
-  measuredFixedLists,
-  measuredLists,
-  ScrollLookahead,
-  type PreparedScroll,
-} from './taffy-scroll.ts';
+import { supportsScrollFrame } from '../../hosting/taffy.ts';
 import { RenderBox, RenderObject } from './object.ts';
 import type {
   PipelineOwner,
@@ -34,7 +21,6 @@ import { BoxConstraints, taffyBounds } from './constraints.ts';
 import {
   RenderSliver,
   sliverShape,
-  RenderSliverToBoxAdapter,
   SliverConstraints,
   SliverHitTestResult,
   SliverPhysicalParentData,
@@ -53,7 +39,6 @@ import { hashValues } from '../painting/value-equality.ts';
 import { FoundationBuildMode } from '../../foundation/constants.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { diagnosticDoubleString } from '../../foundation/debug.ts';
-import { clampDouble } from '../../ui/math.ts';
 import { protect } from '../../ui/value-math.ts';
 import { Offset } from '../../ui/offset.ts';
 import {
@@ -228,7 +213,6 @@ export interface RenderViewportBaseOptions {
   readonly clipBehavior?: Clip;
 }
 // Only predict from a size actually read after child.layout(parentUsesSize: true).
-const measuredScrollExtents = new WeakMap<RenderSliver, number>();
 function sequenceOptions(plan: import('../../hosting/taffy.generated.ts').SequenceStart) {
   return {
     scrollOffset: plan.scroll,
@@ -336,14 +320,7 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
   private readonly clipRectLayer = new LayerHandle<ClipRectLayer>();
   protected _calculatedCacheExtent = 0;
   private observingOffset = false;
-  protected scrollLookahead?: ScrollLookahead;
-  private readonly offsetChanged = () => {
-    this.markNeedsLayout();
-    if (this.scrollLookahead) {
-      const sample = this.offset._pixelsForScrollPlan();
-      if (sample !== undefined) this.scrollLookahead.onMotion(sample);
-    }
-  };
+  private readonly offsetChanged = () => this.markNeedsLayout();
   constructor({
     axisDirection = AxisDirection.down,
     crossAxisDirection,
@@ -690,7 +667,6 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
     return children[index + direction] ?? null;
   }
   private syncSiblings(): void {
-    delete this.scrollLookahead;
     this.children.forEach((child, index) => {
       const data = child.parentData;
       if (
@@ -751,7 +727,6 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
       }
   }
   override detach(): void {
-    delete this.scrollLookahead;
     const errors: unknown[] = [];
     if (this.observingOffset) {
       this.observingOffset = false;
@@ -834,7 +809,6 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
       remainingCacheExtent,
       cacheOrigin,
     }: SliverChildSequence,
-    prepared?: PreparedScroll,
     frame?: FrameRun,
   ): LayoutResult<number> {
     return layoutSteps(this, function* () {
@@ -852,7 +826,6 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
       const session = this.requiredLayoutSession;
       let step =
         frame?.reply.begin ??
-        prepared?.result.begin ??
         (yield* readLayout(
           session.viewportStep({
             start: {
@@ -883,7 +856,6 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
           remainingCacheExtent: d.cache,
           cacheOrigin: d.origin,
         });
-        if (prepared) scrollPlanConstraints.set(childConstraints, prepared);
         frame?.prepare(child, childConstraints);
         try {
           yield* readLayout(child.layout(childConstraints, { parentUsesSize: true }));
@@ -912,17 +884,12 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
           cache: g.cacheExtent,
           visible: g.visible,
         };
-        if (prepared && Object.getPrototypeOf(child) === RenderSliverToBoxAdapter.prototype)
-          measuredScrollExtents.set(child, response.scroll);
         const reserved = frame ? yield* readLayout(frame.finish(step, sliverShape(g))) : undefined;
         step =
           reserved ??
-          (prepared && matchesScrollResponse(prepared, response)
-            ? (prepared.finished ?? prepared.result.placement)!.end
-            : yield* readLayout(
-                session.viewportStep({ start: null, cursor: step.cursor, geometry: response }),
-              ));
-        prepared = undefined;
+          (yield* readLayout(
+            session.viewportStep({ start: null, cursor: step.cursor, geometry: response }),
+          ));
         if (step.correction !== null) return step.correction;
         let prefix = this.sliverPrefixes.get(child);
         if (!prefix)
@@ -1022,7 +989,6 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
     result: LegacyHitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
-    if (!this.hasSize && this.owner?.taffy?.deferred) return false;
     invariant(this.hasSize, 'missing-hit-test-size', 'Viewport hit testing requires layout');
     if (!contains({ x: 0, y: 0, ...this.size }, position)) return false;
     let hit = false;
@@ -1244,7 +1210,6 @@ export class RenderViewport extends RenderViewportBase {
         reverse: negative !== null,
         shrink: false,
       };
-      let prepared: PreparedScroll | undefined;
       const center = this.center;
       const standard =
         !negative &&
@@ -1271,7 +1236,6 @@ export class RenderViewport extends RenderViewportBase {
           return pixels === undefined ? undefined : pixels + center.centerOffsetAdjustment;
         });
         if (reservation) {
-          delete this.scrollLookahead;
           const frame = yield* readLayout(reservation);
           try {
             const correction = yield* readLayout(
@@ -1284,7 +1248,6 @@ export class RenderViewport extends RenderViewportBase {
                   growthDirection: GrowthDirection.forward,
                   advance: this.childAfter,
                 },
-                undefined,
                 frame,
               ),
             );
@@ -1296,34 +1259,7 @@ export class RenderViewport extends RenderViewportBase {
           }
         }
       }
-      if (standard && supportsScrollPlan(session)) {
-        const extent = measuredScrollExtents.get(center);
-        const axis = this.paintAxis(main, GrowthDirection.forward);
-        const debug = FoundationBuildMode.debug;
-        const padding = supportsPaddedScroll(session) ? measuredPadding.get(center) : undefined;
-        prepared = yield* readLayout(
-          (this.scrollLookahead ??= new ScrollLookahead()).take({
-            session,
-            insets: padding?.insets,
-            measured: padding && measuredLists.get(padding.child),
-            fixed: supportsPaddedScroll(session)
-              ? measuredFixedLists.get(padding?.child ?? center)
-              : undefined,
-            q: {
-              plan: request,
-              carousel: center._fixedCarouselConfig?.() ?? null,
-              extent:
-                extent !== undefined && Number.isFinite(extent) && extent >= 0 ? extent : null,
-              axis,
-              cross,
-              direction: this.axisDirection.index,
-              cross_direction: this.crossAxisDirection.index,
-              debug,
-            },
-          }),
-        );
-      }
-      const plan = prepared?.result.plan ?? (yield* readLayout(session.viewportPlan(request)));
+      const plan = yield* readLayout(session.viewportPlan(request));
       if (negative !== null) {
         const result = yield* readLayout(
           this.layoutChildSequence({
@@ -1338,17 +1274,14 @@ export class RenderViewport extends RenderViewportBase {
         if (result !== 0) return -result;
       }
       return yield* readLayout(
-        this.layoutChildSequence(
-          {
-            child: this.center,
-            ...sequenceOptions(plan.forward),
-            mainAxisExtent: main,
-            crossAxisExtent: cross,
-            growthDirection: GrowthDirection.forward,
-            advance: this.childAfter,
-          },
-          prepared,
-        ),
+        this.layoutChildSequence({
+          child: this.center,
+          ...sequenceOptions(plan.forward),
+          mainAxisExtent: main,
+          crossAxisExtent: cross,
+          growthDirection: GrowthDirection.forward,
+          advance: this.childAfter,
+        }),
       );
     });
   }

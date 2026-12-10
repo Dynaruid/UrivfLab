@@ -10,8 +10,6 @@ import {
   type LayoutResult,
 } from './layout-result.ts';
 import type { TaffySession } from '../../hosting/taffy.ts';
-import { supportsSectionScroll } from '../../hosting/taffy.ts';
-import type { SectionWindowInput } from '../../hosting/taffy.generated.ts';
 import { invariant } from '../../foundation/errors.ts';
 import type { TextScaler } from '../painting/text-scaler.ts';
 import { Axis } from '../painting/basic-types.ts';
@@ -31,7 +29,6 @@ interface Configuration {
     edits: number;
     revision: number;
   };
-  pending?: { session: TaffySession; task: Promise<number> };
   version: number;
   readonly states: Uint8Array;
 }
@@ -191,7 +188,6 @@ export class SectionExtentIndex {
   }
   private ensureLease(config: Configuration, session: TaffySession): LayoutResult<number> {
     if (config.lease?.session === session) return config.lease.handle;
-    if (config.pending?.session === session) return config.pending.task;
     this.release(config);
     const epoch = this.epoch,
       version = config.version;
@@ -211,67 +207,17 @@ export class SectionExtentIndex {
         return result.handle;
       },
     );
-    if (!(task instanceof Promise)) return task;
-    const promise = task.finally(() => {
-      if (config.pending?.task === promise) delete config.pending;
-    });
-    config.pending = { session, task: promise };
-    return promise;
-  }
-  /** @internal Use one read of the existing Rust index during an ordinary scroll.
-   * A size edit, replacement index or detached view invalidates the ranked window. */
-  _stableScroll(
-    width: number,
-    revision: object | null,
-    environment: SectionExtentEnvironment | null,
-    axis: Axis,
-    session: TaffySession,
-  ) {
-    const config = this.current,
-      lease = config?.lease;
-    if (
-      !supportsSectionScroll(session) ||
-      Object.getPrototypeOf(this) !== SectionExtentIndex.prototype ||
-      !config ||
-      !lease ||
-      lease.session !== session ||
-      lease.edits ||
-      this.request ||
-      config.width !== width ||
-      config.revision !== revision ||
-      config.axis !== axis ||
-      !sameEnvironment(config.environment, environment)
-    )
-      return;
-    const version = lease.revision;
-    const current = () =>
-      this.current === config &&
-      config.lease === lease &&
-      !session.closed &&
-      !lease.edits &&
-      lease.revision === version;
-    return {
-      current,
-      read: (view: SectionWindowInput) =>
-        current() && Number.isFinite(view.scroll + view.paint + view.viewport) &&
-        Number.isFinite(view.scroll + view.origin)
-          ? afterLayout(session.sectionScroll({ handle: lease.handle, view }), (result) =>
-              current() ? result : undefined,
-            )
-          : undefined,
-    };
+    return task;
   }
   private release(config: Configuration | null): void {
     if (!config) return;
     const lease = config.lease;
     config.version++;
-    delete config.pending;
     delete config.lease;
     if (lease && !lease.session.closed) this.closeLease(lease.session, lease.handle);
   }
   private closeLease(session: TaffySession, handle: number): void {
-    const reply = session.sectionClose(handle);
-    if (reply instanceof Promise) void reply.catch(() => {});
+    session.sectionClose(handle);
   }
   /** @internal Only the owning sliver may configure and measure this index. */
   _attach(observer: () => void): void {

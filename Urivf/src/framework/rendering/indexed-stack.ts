@@ -109,7 +109,6 @@ export class RenderIndexedStack extends RenderStack {
     result: HitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
-    if (!this.hasSize && this.owner?.taffy?.deferred) return false;
     invariant(this.hasSize, 'missing-hit-test-size', 'Hit testing requires a laid-out size');
     if (!contains({ x: 0, y: 0, ...this.size }, position)) return false;
     let hit = this.hitTestChildren(position, result, toLocal);

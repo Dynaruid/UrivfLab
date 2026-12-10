@@ -363,12 +363,9 @@ abstract class RenderCarouselLayout extends RenderSliverFixedExtentBoxAdaptor {
   private readonly profile = new PublishedLayoutValue<CarouselPlan | undefined>(undefined);
   protected abstract carouselInput(c: SliverConstraints): CarouselInput;
   protected override prepareExtentLayout(c: SliverConstraints): LayoutResult<void> {
-    return afterLayout(
-      this.preparedFixedCarousel ?? this.requiredLayoutSession.carouselPlan(this.carouselInput(c)),
-      (plan) => {
-        this.profile.value = plan;
-      },
-    );
+    return afterLayout(this.requiredLayoutSession.carouselPlan(this.carouselInput(c)), (plan) => {
+      this.profile.value = plan;
+    });
   }
   protected get plan() {
     const p = this.profile.value;
@@ -448,11 +445,6 @@ class RenderFixedCarousel extends RenderCarouselLayout {
     this.shrink = shrink;
     this.markNeedsLayout();
   }
-  override _fixedCarouselConfig() {
-    const count = this.childManager.estimatedChildCount;
-    return count === null ? null : { count, item: this.extent, shrink: this.shrink };
-  }
-
   protected carouselInput(c: SliverConstraints): CarouselInput {
     const count = this.childManager.estimatedChildCount;
     return {

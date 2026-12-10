@@ -7,7 +7,7 @@ import {
   taffyBounds,
 } from './taffy-tree.ts';
 import type { ParagraphDemand, TextPolicy, TextRow } from '../../hosting/taffy.generated.ts';
-import { execution, PublishedLayoutValue } from './layout-context.ts';
+import { PublishedLayoutValue } from './layout-context.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
   ParentData,
@@ -56,7 +56,7 @@ import type { TextAlign, TextHeightBehavior, Hyphens } from '../../ui/typography
 import type { SelectionRegistrar } from './selection.ts';
 import { Offset as OffsetValue } from '../../ui/offset.ts';
 import type { TextBox, BoxHeightStyle, BoxWidthStyle } from '../../ui/text-box.ts';
-import { listEquals, valueEquals } from '../painting/value-equality.ts';
+import { valueEquals } from '../painting/value-equality.ts';
 import { FoundationBuildMode } from '../../foundation/constants.ts';
 import { copyResourceId } from '../../ui/resource-retention.ts';
 import { Gradient } from '../../ui/shader.ts';
@@ -376,39 +376,6 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
     return Infinity;
   }
 
-  private lastInput: { painter: TextPainter; span: InlineSpan } | undefined;
-  private get publishedInput() {
-    if (!this.lastInput || !this.owner) return;
-    if (
-      this.owner.readingPublishedLayout ||
-      (this.needsLayout && !execution.active && !execution.queries.length)
-    )
-      return this.lastInput;
-  }
-  override get selectionPainter(): TextPainter {
-    return this.publishedInput?.painter ?? this.painter;
-  }
-  protected preservePublishedPainter(): void {
-    if (this.painter === this.lastInput?.painter) this.painter = this.painter._copyConfiguration();
-  }
-  private publishInputPainter(): void {
-    if (!this.owner?.taffy?.deferred) return;
-    const next = { painter: this.painter, span: this.configuration.span };
-    const publish = (value: typeof next) => {
-      const old = this.lastInput;
-      this.lastInput = value;
-      if (old && old.painter !== value.painter && old.painter !== this.painter)
-        old.painter.dispose();
-    };
-    if (execution.draft) execution.draft.write(this, 'inputPainter', next, publish);
-    else publish(next);
-  }
-  private releaseInputPainter(): void {
-    const old = this.lastInput;
-    this.lastInput = undefined;
-    if (old && old.painter !== this.painter) old.painter.dispose();
-  }
-
   private configuration: RichParagraphConfiguration;
   private paintWidth: number | null = null;
   private paintDimensions: readonly PlaceholderDimensions[] = [];
@@ -490,23 +457,6 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
       damage = span.index > style.index ? span : style;
     const prototype = Object.getPrototypeOf(this),
       sameSemantics = this.samePlainTextSemantics(old, value, prototype);
-    if (
-      damage === RenderComparison.layout ||
-      old.scale !== value.scale ||
-      old.font.id !== value.font.id ||
-      old.font.generation !== value.font.generation ||
-      !valueEquals(old.scaler, value.scaler) ||
-      old.paragraphOptions?.textWidthBasis !== value.paragraphOptions?.textWidthBasis ||
-      Object.keys({ ...old.painterOptions, ...value.painterOptions }).some(
-        (key) =>
-          !valueEquals(
-            Reflect.get(old.painterOptions ?? {}, key),
-            Reflect.get(value.painterOptions ?? {}, key),
-          ),
-      )
-    ) {
-      this.preservePublishedPainter();
-    }
     this.configuration = value;
     if (old.span !== value.span && !sameSemantics) {
       this.cachedCombinedSemanticsInfo = null;
@@ -577,7 +527,6 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
   ): void {
     this.assertCanMutateLayoutProperty();
     this.painter.validateResources({ font: value.font });
-    if (damage === 'layout') this.preservePublishedPainter();
     this.configuration = value;
     this.configurePainter(this.painter);
     if (clearOverflow) this.clearOverflowShader();
@@ -585,7 +534,6 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
     else this.markNeedsPaint();
   }
   protected ensureTextLayout(): void {
-    if (this.publishedInput) return;
     if (FoundationBuildMode.debug)
       invariant(
         !this.debugNeedsLayout,
@@ -868,14 +816,6 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
       if (dry) return yield* readLayout(this.canonicalProbe(constraints));
       const demand = yield* readLayout(this.measurementDemand(constraints, false));
       const dimensions = yield* readLayout(this.dimensions(demand.inline_width, false));
-      if (
-        this.painter._needsLayout ||
-        demand.min_width !== this.retainedDemand?.min_width ||
-        demand.max_width !== this.retainedDemand?.max_width ||
-        !listEquals(dimensions, this.paintDimensions)
-      ) {
-        this.preservePublishedPainter();
-      }
       const layout = this.layoutCanonical(demand, dimensions);
       this.retainedDemand = demand;
       this.paintWidth = constraints.maxWidth;
@@ -962,7 +902,6 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
         );
       }
       this.updateCanonicalOverflow(size);
-      this.publishInputPainter();
       this.learnTextRow();
       return size;
     });
@@ -1003,7 +942,6 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
       () => {
         this.painter.paint(context.canvas, OffsetValue.zero);
         this.paragraph = this.painter._layoutSnapshot();
-        this.publishInputPainter();
         this.paintInlineChildren(context, OffsetValue.zero);
       },
       this.canonicalTextSize?.width,
@@ -1020,7 +958,6 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
     }
     if (!this.attached) {
       try {
-        this.releaseInputPainter();
         this.intrinsicPainter?._releaseLayoutResources();
       } catch (error) {
         errors.push(error);
@@ -1046,7 +983,6 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
       this.intrinsicPainter = undefined;
       this.canonicalFade = undefined;
       try {
-        this.releaseInputPainter();
         painter?.dispose();
       } catch (error) {
         errors.push(error);
@@ -1068,10 +1004,8 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
     result: HitTestEntry[],
     toLocal: TransformMatrix = identity,
   ): boolean {
-    const nativeLayout = this.owner?.taffy?.deferred === true;
-    if (nativeLayout && !this.hasSize) return false;
     invariant(
-      this.hasSize && (nativeLayout || !this.needsLayout),
+      this.hasSize && !this.needsLayout,
       'missing-hit-test-size',
       'RichText requires current layout before hit test',
     );
@@ -1088,7 +1022,7 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
     const glyph = this.paragraph ? this.selectionPainter.getClosestGlyphForOffset(position) : null,
       span =
         glyph !== null && contains(glyph.graphemeClusterLayoutBounds, position)
-          ? (this.publishedInput?.span ?? this.configuration.span).getSpanForPosition(
+          ? this.configuration.span.getSpanForPosition(
               new TextPosition({ offset: glyph.graphemeClusterCodeUnitRange.start }),
             )
           : null;
@@ -1896,7 +1830,6 @@ export class RenderParagraph extends RelayoutWhenSystemFontsChangeMixin(RenderRi
   }
   override systemFontsDidChange(): void {
     super.systemFontsDidChange();
-    this.preservePublishedPainter();
     this.painter.markNeedsLayout();
   }
 }

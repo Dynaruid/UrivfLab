@@ -491,8 +491,6 @@ try {
     }
     const sorted = samples.map((s) => s.layout).sort((a, b) => a - b);
     if (probed) {
-      // Native compute totals arrive in a host reply after the frame was published.
-      await pause(500);
       const frames = await evaluate(
         '(() => { const ids = ' +
           JSON.stringify(diagnosed) +

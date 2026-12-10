@@ -4,13 +4,7 @@ import { frameChildren, type FrameSource } from './taffy-scroll-frame.ts';
 import type { FrameViewport } from '../../hosting/taffy.generated.ts';
 import { RenderSliverGrid } from './sliver-grid.ts';
 import { PublishedLayoutValue } from './layout-context.ts';
-import {
-  scrollPlanConstraints,
-  measuredPadding,
-  sameFields,
-  innerScrollConstraints,
-  type InnerScroll,
-} from './taffy-scroll.ts';
+import { sameFields } from './taffy-scroll.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
   RenderSliver,
@@ -147,32 +141,7 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
       const customPaint = this.calculatePaintOffset !== RenderSliver.prototype.calculatePaintOffset;
       const customCache = this.calculateCacheOffset !== RenderSliver.prototype.calculateCacheOffset;
       const first = child === null ? mainAxisPadding : beforePadding;
-      const outer = scrollPlanConstraints.get(constraints);
       const dims = { before: beforePadding, main: mainAxisPadding, cross: crossAxisPadding };
-      const std =
-        !!outer && child !== null && !customPaint && !customCache && this.supportsPreparedPadding;
-      if (std) {
-        const prev = measuredPadding.get(this);
-        if (prev?.child !== child || !sameFields(prev.insets, dims))
-          measuredPadding.set(this, { insets: dims, child });
-      } else measuredPadding.delete(this);
-      const match =
-        std &&
-        outer.padded &&
-        sameFields(outer.padded.insets, dims) &&
-        constraints.axisDirection.index === outer.result.record.direction &&
-        constraints.growthDirection.index === outer.result.record.growth &&
-        Object.is(constraints.crossAxisExtent, outer.result.record.cross) &&
-        Object.is(view.scroll, outer.result.record.scroll) &&
-        Object.is(view.cache_origin, outer.result.record.origin) &&
-        Object.is(view.cache, outer.result.record.cache) &&
-        Object.is(view.paint, outer.result.record.paint) &&
-        Object.is(view.overlap, outer.result.record.overlap) &&
-        Object.is(view.preceding, outer.result.record.preceding) &&
-        Object.is(view.viewport, outer.result.record.viewport) &&
-        outer.session === this.requiredLayoutSession
-          ? outer.padded.start
-          : undefined;
       const context = frameChildren.get(constraints);
       const candidate = context?.grid;
       const frame =
@@ -186,7 +155,6 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
           : undefined;
       const plan =
         frame?.grid.padding ??
-        match?.padding ??
         (yield* readLayout(
           this.requiredLayoutSession.paddedSliverPlan({
             view,
@@ -216,16 +184,12 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
         crossAxisExtent: plan.cross,
         precedingScrollExtent: next.preceding,
       });
-      const inner: InnerScroll | undefined =
-        match && outer ? { outer, insets: dims, view, start: match } : undefined;
       if (frame) {
         frameChildren.set(innerConstraints, { session: frame.session, grid: frame });
       }
-      if (inner) innerScrollConstraints.set(innerConstraints, inner);
       try {
         yield* readLayout(child.layout(innerConstraints, { parentUsesSize: true }));
       } finally {
-        innerScrollConstraints.delete(innerConstraints);
         if (frame) {
           frameChildren.delete(innerConstraints);
         }
@@ -247,16 +211,6 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
         return;
       }
       const scrollExtent = childGeometry.scrollExtent;
-      const fused = inner?.finish;
-      if (fused && outer && sameFields(fused.list.shape, sliverShape(childGeometry))) {
-        this.geometry = sliverGeometry(fused.placement.shape);
-        (child.parentData as SliverPhysicalParentData).paintOffset =
-          constraints.axis === Axis.horizontal
-            ? new Offset(fused.offset, padding.top)
-            : new Offset(padding.left, fused.offset);
-        outer.finished = fused.placement;
-        return;
-      }
       const from = beforePadding + scrollExtent,
         to = mainAxisPadding + scrollExtent;
       const leading = {

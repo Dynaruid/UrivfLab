@@ -13,7 +13,6 @@ import { RenderPlatformView } from '@urivf/core/framework/widgets/platform-view'
 import { RenderImage } from '@urivf/core/framework/rendering/image';
 import { Image } from '@urivf/core/ui/image';
 import { RenderParagraph } from '@urivf/core/framework/rendering/paragraph';
-import { RenderEditable } from '@urivf/core/framework/rendering/editable';
 import { TextSpan } from '@urivf/core/framework/painting/text-span';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { SectionExtentIndex } from '@urivf/core/framework/rendering/section-extent-index';
@@ -40,7 +39,7 @@ import { RenderSliverBoxChildManager } from '@urivf/core/framework/rendering/sli
 import { RenderViewport } from '@urivf/core/framework/rendering/viewport';
 import { RenderSliverToBoxAdapter } from '@urivf/core/framework/rendering/sliver';
 import { ViewportOffset } from '@urivf/core/framework/rendering/viewport-offset';
-import { Axis, AxisDirection } from '@urivf/core/framework/painting/basic-types';
+import { AxisDirection } from '@urivf/core/framework/painting/basic-types';
 import { dartNamedRecord } from '@urivf/core/foundation/dart-named-record';
 import { boxSourceDartInt, boxSourceDartDouble } from '@urivf/core/foundation/dart-numeric';
 import { UniqueKey } from '@urivf/core/foundation/key';
@@ -65,15 +64,26 @@ function tracedNativeSession(engine, calls) {
   for (const [name, run] of Object.entries(engine)) {
     if (typeof run !== 'function') continue;
     const command = name.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
-    commands[command] = async (input) => {
+    commands[command] = (input) => {
       calls.push(command);
       return run(input);
     };
   }
-  return createTaffySession({ deferred: true, remote: true }, commands, async () => {});
+  return createTaffySession(commands);
 }
 
-test('a native box scroll combines viewport and sliver layout and remeasures an edited box', async () => {
+// An engine session whose named methods are observed or replaced by a test.
+function engineSessionWith(engine, overrides) {
+  const commands = {};
+  for (const [name, run] of Object.entries(engine)) {
+    if (typeof run !== 'function') continue;
+    const command = name.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
+    commands[command] = overrides[name] ?? ((input) => run(input));
+  }
+  return createTaffySession(commands);
+}
+
+test('a native box scroll steps its viewport and sliver and remeasures an edited box', async () => {
   const wasm = webTaffySession(module),
     calls = [];
   const session = tracedNativeSession(wasm, calls);
@@ -92,7 +102,13 @@ test('a native box scroll combines viewport and sliver layout and remeasures an 
     root.offset = ViewportOffset.fixed(45);
     calls.length = 0;
     await owner.flushLayout(size);
-    assert.deepEqual(calls, ['scroll_plan', 'content_extents']);
+    assert.deepEqual(calls, [
+      'viewport_plan',
+      'viewport_step',
+      'list_geometry',
+      'viewport_step',
+      'content_extents',
+    ]);
     assert.equal(adapter.geometry.scrollExtent, 400);
     assert.equal(child.parentData.paintOffset.dy, -45);
     child.preferred.height = 600;
@@ -111,304 +127,6 @@ test('a native box scroll combines viewport and sliver layout and remeasures an 
   }
 });
 
-test('a drag preserves its distance across a suspended native layout and its retry', async () => {
-  const { BuildOwner } = await import('@urivf/core/framework/widgets/framework');
-  const { Viewport } = await import('@urivf/core/framework/widgets/viewport');
-  const { SizedBox, SliverToBoxAdapter } = await import('@urivf/core/framework/widgets/basic');
-  const { ScrollPositionWithSingleContext } =
-    await import('@urivf/core/framework/widgets/scroll-position-with-single-context');
-  const { ScrollPhysics } = await import('@urivf/core/framework/widgets/scroll-physics');
-  const { DragStartDetails, DragUpdateDetails } =
-    await import('@urivf/core/framework/gestures/drag-details');
-  const { FrameScheduler } = await import('@urivf/core/framework/scheduler/scheduler');
-  const { registerTickerScheduler, unregisterTickerScheduler } =
-    await import('@urivf/core/internal/framework/widgets/ticker-scheduler');
-  const clock = { now: () => 0 },
-    scheduler = new FrameScheduler(clock, () => {});
-  const owner = new BuildOwner(
-    { clock, scheduler },
-    () => {},
-    (cb) => scheduler.addPostFrame(cb),
-  );
-  const initial = ViewportOffset.zero(),
-    size = { width: 90, height: 40 };
-  const element = new Viewport({
-    offset: initial,
-    crossAxisDirection: AxisDirection.right,
-    slivers: [new SliverToBoxAdapter({ child: new SizedBox(90, 300) })],
-  }).createElement();
-  const engine = webTaffySession(module);
-  const held = Promise.withResolvers();
-  let position,
-    delay = false,
-    entered = false;
-  const pipeline = new PipelineOwner({
-    taffy: {
-      ...engine,
-      deferred: true,
-      remote: true,
-      viewportPlan(q) {
-        if (!delay) return engine.viewportPlan(q);
-        entered = true;
-        assert.throws(() => position.setPixels(7), /outside build\/layout\/paint/);
-        return held.promise.then(() => engine.viewportPlan(q));
-      },
-    },
-  });
-  registerTickerScheduler(owner, scheduler);
-  try {
-    element.mount(undefined, owner);
-    owner.flushBuild();
-    const viewport = element.findRenderObject();
-    position = new ScrollPositionWithSingleContext({
-      physics: new ScrollPhysics(),
-      keepScrollOffset: false,
-      context: {
-        storageContext: element,
-        notificationContext: null,
-        axisDirection: AxisDirection.down,
-        devicePixelRatio: 1,
-        setIgnorePointer() {},
-        setCanDrag() {},
-        setSemanticsActions() {},
-        saveOffset() {},
-      },
-    });
-    viewport.offset = position;
-    pipeline.rootNode = viewport;
-    await pipeline.flushLayout(size);
-    const drag = position.drag(new DragStartDetails(), () => {});
-    const move = (distance) =>
-      drag.update(
-        new DragUpdateDetails({
-          globalPosition: Offset.zero,
-          delta: new Offset(0, -distance),
-          primaryDelta: -distance,
-        }),
-      );
-    move(12);
-    delay = true;
-    scheduler.phase = 'layout';
-    const pending = pipeline.flushLayout(size);
-    assert.ok(entered);
-    move(19);
-    move(23);
-    assert.equal(position.pixels, 54);
-    delay = false;
-    held.resolve();
-    await pending;
-    assert.equal(pipeline.didPublishLayout, false);
-    await pipeline.flushLayout(size);
-    assert.equal(viewport.center.constraints.scrollOffset, 54);
-    assert.equal(pipeline.didPublishLayout, true);
-  } finally {
-    held.resolve();
-    scheduler.phase = 'idle';
-    pipeline.rootNode = null;
-    if (element.mounted) element.unmount();
-    position?.dispose();
-    initial.dispose();
-    pipeline.dispose();
-    unregisterTickerScheduler(owner);
-    scheduler.dispose();
-    engine.close();
-  }
-});
-
-test('a section scroll window shares one Rust index revision through ranking and anchor correction', async () => {
-  const wasm = webTaffySession(module),
-    calls = [];
-  const session = tracedNativeSession(wasm, calls);
-  const index = new SectionExtentIndex(5, { estimatedExtent: 20 });
-  const view = { scroll: 42, origin: -17, cache: 65, paint: 30, viewport: 30 };
-  try {
-    await index._configure(80, null, null, Axis.vertical, session);
-    const plan = index._stableScroll(80, null, null, Axis.vertical, session);
-    calls.length = 0;
-    const response = await plan.read(view);
-    assert.deepEqual(calls, ['section_scroll']);
-    assert.deepEqual(
-      [response.anchor, response.start, response.before, response.after],
-      [2, 1, 0, 4],
-    );
-    assert.equal(response.inside, 2);
-    assert.equal(response.correction, null);
-    await index._measure(0, 29, session);
-    assert.equal(plan.current(), false);
-    assert.equal(plan.read(view), undefined);
-    assert.equal(index._stableScroll(100, null, null, Axis.vertical, session), undefined);
-    const updated = await index._stableScroll(80, null, null, Axis.vertical, session).read(view);
-    assert.equal(updated.anchor, 1);
-    assert.equal(updated.inside, 13);
-  } finally {
-    await session.close();
-    wasm.close();
-  }
-});
-
-test('padded scrolling prepares the exact input before layout and preserves real child geometry in both directions', async () => {
-  const { RenderSliverPadding } = await import('@urivf/core/framework/rendering/sliver-padding');
-  const { EdgeInsets } = await import('@urivf/core/framework/painting/edge-insets');
-  for (const axisDirection of [AxisDirection.down, AxisDirection.up]) {
-    const engine = webTaffySession(module),
-      calls = [];
-    const session = tracedNativeSession(engine, calls);
-    const box = new Fixed(95, 450);
-    const adapter = new RenderSliverToBoxAdapter({ child: box });
-    const padding = new RenderSliverPadding({
-      padding: EdgeInsets.fromLTRB(2, 4, 3, 12),
-      child: adapter,
-    });
-    const offset = ViewportOffset.zero();
-    const root = new RenderViewport({
-      axisDirection,
-      crossAxisDirection: AxisDirection.right,
-      offset,
-      children: [padding],
-    });
-    const owner = new PipelineOwner({ taffy: session });
-    try {
-      owner.setRoot(root);
-      const size = { width: 100, height: 80 };
-      await owner.flushLayout(size);
-      root.offset = ViewportOffset.fixed(5);
-      await owner.flushLayout(size);
-      calls.length = 0;
-      root.offset.correctBy(30);
-      root.offset.notifyListeners();
-      assert.deepEqual(calls, ['padded_scroll_start']);
-      await owner.flushLayout(size);
-      assert.deepEqual(calls, ['padded_scroll_start', 'padded_list_finish', 'content_extents']);
-      assert.equal(padding.geometry.scrollExtent, 466);
-      assert.equal(padding.geometry.paintExtent, 80);
-      assert.equal(adapter.parentData.paintOffset.dx, 2);
-      assert.equal(adapter.parentData.paintOffset.dy, 0);
-      root.offset.correctBy(10);
-      root.offset.notifyListeners();
-      padding.padding = EdgeInsets.fromLTRB(7, 8, 9, 15);
-      box.preferred.height = 500;
-      box.markNeedsLayout();
-      await owner.flushLayout(size);
-      assert.equal(adapter.parentData.paintOffset.dx, 7);
-      assert.equal(padding.geometry.scrollExtent, 523);
-      assert.ok(calls.includes('padded_sliver_plan'));
-    } finally {
-      owner.setRoot(undefined);
-      owner.dispose();
-      await session.close();
-      engine.close();
-    }
-  }
-});
-
-test('horizontal page padding reuses its measured extent during a drag and updates on resize', async () => {
-  const { SliverFillViewport } = await import('@urivf/core/framework/widgets/sliver-fill');
-  const engine = webTaffySession(module),
-    calls = [];
-  const session = tracedNativeSession(engine, calls);
-  const padding = new SliverFillViewport({ viewportFraction: 0.8 }).build().createRenderObject();
-  padding.child = new RenderSliverToBoxAdapter({ child: new Fixed(450, 80) });
-  const root = new RenderViewport({
-    axisDirection: AxisDirection.right,
-    crossAxisDirection: AxisDirection.down,
-    offset: ViewportOffset.zero(),
-    children: [padding],
-  });
-  const owner = new PipelineOwner({ taffy: session });
-  try {
-    owner.setRoot(root);
-    const size = { width: 100, height: 80 };
-    await owner.flushLayout(size);
-    root.offset = ViewportOffset.fixed(30);
-    calls.length = 0;
-    await owner.flushLayout(size);
-    assert.ok(calls.includes('padded_list_finish'));
-    assert.ok(!calls.includes('padded_sliver_plan') && !calls.includes('scale_extent'));
-    assert.equal(padding.geometry.scrollExtent, 470);
-    await owner.flushLayout({ width: 150, height: 80 });
-    assert.ok(calls.includes('scale_extent'));
-    assert.equal(padding.geometry.scrollExtent, 480);
-  } finally {
-    owner.setRoot(undefined);
-    owner.dispose();
-    await session.close();
-    engine.close();
-  }
-});
-
-test('scroll lookahead bounds in-flight work and checks the latest viewport on consumption', async () => {
-  const { ScrollLookahead } = await import('../dist/framework/rendering/taffy-scroll.js');
-  const engine = webTaffySession(module);
-  const offsets = [];
-  let held,
-    rejectNext = false;
-  const session = createTaffySession(
-    { deferred: true, remote: true },
-    {
-      padded_scroll_start: (q) => engine.paddedScrollStart(q),
-      padded_list_finish: (q) => engine.paddedListFinish(q),
-      async scroll_plan(q) {
-        offsets.push(q.plan.offset);
-        if (held) await held.promise;
-        if (rejectNext) {
-          rejectNext = false;
-          throw Error('discarded read');
-        }
-        return engine.scrollPlan(q);
-      },
-    },
-    async () => {},
-  );
-  const request = (offset) => ({
-    session,
-    q: {
-      plan: { main: 80, anchor: 0, offset, cache: 30, reverse: false, shrink: false },
-      carousel: null,
-      extent: null,
-      axis: { main: 80, horizontal: false, reverse: false },
-      cross: 100,
-      direction: 2,
-      cross_direction: 1,
-      debug: true,
-    },
-  });
-  const lookahead = new ScrollLookahead();
-  try {
-    await lookahead.take(request(0));
-    held = Promise.withResolvers();
-    lookahead.onMotion(4);
-    lookahead.onMotion(9);
-    const actual = lookahead.take(request(9));
-    assert.deepEqual(offsets, [0, 4]);
-    held.resolve();
-    held = undefined;
-    assert.equal((await actual).result.record.scroll, 9);
-    rejectNext = true;
-    lookahead.onMotion(13);
-    assert.equal((await lookahead.take(request(13))).result.record.scroll, 13);
-    assert.deepEqual(offsets, [0, 4, 9, 13, 13]);
-    lookahead.onMotion(15);
-    await new Promise((resolve) => setImmediate(resolve));
-    const settled = lookahead.take(request(15));
-    assert.ok(!(settled instanceof Promise));
-    assert.equal(settled.result.record.scroll, 15);
-    const carousel = (offset, count) => {
-      const input = request(offset);
-      input.q.plan.cache = 0;
-      input.q.carousel = { item: 40, shrink: 10, count };
-      return input;
-    };
-    await lookahead.take(carousel(13, 10));
-    lookahead.onMotion(16);
-    const updated = await lookahead.take(carousel(16, 2));
-    assert.equal(updated.result.carousel.page.placement.shape.scroll, 80);
-  } finally {
-    held?.resolve();
-    await session.close();
-    engine.close();
-  }
-});
-
 async function checkPrototypeScroll(padded) {
   const { BuildOwner } = await import('@urivf/core/framework/widgets/framework');
   const { Directionality } = await import('@urivf/core/framework/widgets/app-data');
@@ -418,9 +136,7 @@ async function checkPrototypeScroll(padded) {
   const { SizedBox, SliverPadding } = await import('@urivf/core/framework/widgets/basic');
   const { LayoutBuilder } = await import('@urivf/core/framework/widgets/layout-builder');
   const { EdgeInsets } = await import('@urivf/core/framework/painting/edge-insets');
-  const engine = webTaffySession(module),
-    calls = [];
-  const session = tracedNativeSession(engine, calls);
+  const session = webTaffySession(module);
   const pipeline = new PipelineOwner({ taffy: session }),
     offset = ViewportOffset.zero();
   const owner = new BuildOwner(
@@ -453,7 +169,6 @@ async function checkPrototypeScroll(padded) {
     owner.flushBuild();
     const root = (pipeline.rootNode = element.findRenderObject());
     const layout = async (width, pixels, expectedHeight) => {
-      calls.length = 0;
       offset.correctBy(pixels - offset.pixels);
       root.markNeedsLayout();
       await pipeline.flushLayout({ width, height: 120 });
@@ -471,104 +186,25 @@ async function checkPrototypeScroll(padded) {
     };
     await layout(120, 0, 40);
     await layout(120, 59, 40);
-    assert.ok(calls.includes('padded_scroll_start'));
-    const finish = padded ? 'padded_list_finish' : 'list_geometry';
-    assert.ok(
-      !calls.includes('extent_page') && !calls.includes(finish) && !calls.includes('viewport_step'),
-    );
     await layout(78, 65, 62);
-    assert.ok(calls.includes('extent_page') && calls.includes(finish));
     await layout(78, 14, 62);
-    assert.ok(!calls.includes('extent_page') && !calls.includes(finish));
+    // An early end uses the actual child spans.
     available = 5;
     await layout(78, 225, 62);
-    assert.ok(calls.includes(finish), 'An early end must use the actual child spans');
   } finally {
     pipeline.rootNode = null;
     if (element.mounted) element.unmount();
     pipeline.dispose();
     offset.dispose();
-    await session.close();
-    engine.close();
+    session.close();
   }
 }
 
-test('padded prototype rows reuse a prepared scroll and remeasure on resize', () =>
+test('padded prototype rows remeasure on resize and end at the actual child spans', () =>
   checkPrototypeScroll(true));
-test('unpadded prototype rows reuse a prepared scroll and remeasure on resize', () =>
+test('unpadded prototype rows remeasure on resize and end at the actual child spans', () =>
   checkPrototypeScroll(false));
 
-test('prepared scrolls match the individual engine operations across axis and cache boundaries', () => {
-  const engine = webTaffySession(module);
-  try {
-    for (const [offset, extent, horizontal, reverse] of [
-      [-5, 25, true, false],
-      [0, 0, false, false],
-      [70, 92, true, true],
-      [250, 180, false, true],
-    ]) {
-      const plan = { main: 80, anchor: 0, offset, cache: 30, reverse: false, shrink: false };
-      const axis = { main: plan.main, horizontal, reverse };
-      const input = {
-        plan,
-        carousel: null,
-        extent,
-        axis,
-        cross: 30,
-        direction: horizontal ? 1 : 2,
-        cross_direction: horizontal ? 2 : 1,
-        debug: true,
-      };
-      const result = engine.scrollPlan(input);
-      assert.deepEqual(result.plan, engine.viewportPlan(plan));
-      assert.deepEqual(
-        result.begin,
-        engine.viewportStep({ start: result.plan.forward, cursor: null, geometry: null }),
-      );
-      const d = result.begin.child;
-      const { shape } = engine.listGeometry({
-        range: {
-          scroll: d.scroll,
-          paint_extent: d.paint,
-          cache_origin: d.origin,
-          cache_extent: d.cache,
-          from: 0,
-          to: extent,
-        },
-        extent,
-        clipped: null,
-        children: [],
-        policy: 'BoxAdapter',
-        overlap: 0,
-        last_index: 0,
-        paint_last: null,
-      });
-      assert.deepEqual(result.placement.shape, shape);
-      assert.deepEqual(
-        result.placement.end,
-        engine.viewportStep({
-          start: null,
-          cursor: result.begin.cursor,
-          geometry: {
-            axis,
-            paint_origin: shape.origin,
-            paint: shape.paint,
-            visible: shape.paint > 0,
-            scroll: shape.scroll,
-            layout: shape.layout,
-            cache: shape.cache,
-            maximum: shape.maximum,
-            obstruction: shape.obstruction,
-            correction: null,
-          },
-        }),
-      );
-      assert.equal(engine.scrollPlan({ ...input, extent: null }).placement, null);
-    }
-  } finally {
-    engine.close();
-  }
-});
 const example = {
   min_width: 0,
   max_width: 40,
@@ -645,71 +281,10 @@ class Fixed extends RenderBox {
   }
 }
 
-test('an IPC-delayed Wrap publishes one complete layout and keeps dry queries read-only', async () => {
-  const engine = webTaffySession(module);
-  let resume;
-  let calls = 0;
-  const session = {
-    deferred: true,
-    remote: true,
-    pipelineRules: engine.pipelineRules,
-    compareBox: engine.compareBox,
-    compareSliver: engine.compareSliver,
-    positionedBaseline: engine.positionedBaseline,
-    layoutWrap(input) {
-      calls++;
-      return new Promise((resolve) => {
-        resume = () => resolve(engine.layoutWrap(input));
-      });
-    },
-    close() {},
-  };
-  const children = [new Fixed(22.5, 6), new Fixed(20, 8)];
-  const wrap = new RenderWrap({ textDirection: 'rtl', spacing: 2, runSpacing: 3.5, children });
-  const owner = new PipelineOwner({ taffy: session });
-  owner.setRoot(wrap);
-  const flush = owner.flushLayout({ width: 40, height: 25 });
-  assert.equal(calls, 1);
-  assert.equal(wrap.hasSize, false);
-  assert.throws(() => wrap.constraints, /constraints/i);
-  assert.equal(children[0].hasSize, false);
-  resume();
-  await flush;
-  assert.deepEqual(wrap.size, { width: 40, height: 25 });
-  assert.deepEqual(
-    children.map((c) => c.layoutOffset),
-    [
-      { x: 17.5, y: 0 },
-      { x: 20, y: 9.5 },
-    ],
-  );
-  await owner.flushLayout({ width: 40, height: 25 });
-  assert.equal(calls, 1);
-  const dry = wrap.getDryLayout(new BoxConstraints(0, 90));
-  resume();
-  assert.deepEqual(await dry, { width: 44.5, height: 8 });
-  const baseline = wrap.getDryBaseline(new BoxConstraints(0, 90), 'alphabetic');
-  resume();
-  assert.equal(await baseline, 3);
-  assert.deepEqual(children[1].layoutOffset, { x: 20, y: 9.5 });
-  const pending = owner.flushLayout({ width: 80, height: 25 }, () => false);
-  assert.deepEqual(wrap.size, { width: 40, height: 25 });
-  assert.equal(wrap.constraints.maxWidth, 40);
-  resume();
-  await pending;
-  assert.deepEqual(wrap.size, { width: 40, height: 25 });
-  assert.equal(wrap.needsLayout, true);
-  owner.setRoot(undefined);
-  owner.dispose();
-  engine.close();
-});
-
 test('Wrap, Padding and constrained children share one persistent Rust tree', async () => {
   const wasm = webTaffySession(module);
   const calls = [];
   const session = {
-    deferred: false,
-    remote: false,
     pipelineRules: wasm.pipelineRules,
     compareBox: wasm.compareBox,
     compareSliver: wasm.compareSliver,
@@ -988,14 +563,12 @@ test('mixed tree resumes after the external child and respects a clean second fr
   const order = [];
   const session = {
     ...wasm,
-    deferred: true,
-    remote: true,
-    layoutTree: async (q) => {
+    layoutTree: (q) => {
       const r = wasm.layoutTree(q);
       order.push(['tree', r.demands.length]);
       return r;
     },
-    resumeTree: async (q) => {
+    resumeTree: (q) => {
       order.push(['resume', q.measured.length]);
       return wasm.resumeTree(q);
     },
@@ -1061,10 +634,8 @@ test('retrying a discarded mixed-tree frame publishes offsets omitted from the s
   let current = true;
   const session = {
     ...wasm,
-    deferred: true,
-    remote: true,
-    layoutTree: async (q) => wasm.layoutTree(q),
-    resumeTree: async (q) => {
+    layoutTree: (q) => wasm.layoutTree(q),
+    resumeTree: (q) => {
       const reply = wasm.resumeTree(q);
       if (!reply.handle) current = false;
       return reply;
@@ -1092,79 +663,17 @@ test('retrying a discarded mixed-tree frame publishes offsets omitted from the s
   }
 });
 
-test('a superseded viewport cancels its Rust measurement handle before calling the child', async () => {
-  const wasm = webTaffySession(module);
-  const requested = Promise.withResolvers(),
-    release = Promise.withResolvers();
-  const resumed = [],
-    measured = [];
-  let first = true,
-    current = true;
-  const session = {
-    ...wasm,
-    deferred: true,
-    remote: true,
-    async layoutTree(input) {
-      const reply = wasm.layoutTree(input);
-      if (first && reply.handle) {
-        first = false;
-        requested.resolve(reply.handle);
-        await release.promise;
-      }
-      return reply;
-    },
-    async resumeTree(input) {
-      resumed.push(input);
-      return wasm.resumeTree(input);
-    },
-  };
-  class Child extends Fixed {
-    performLayout(c) {
-      measured.push(c.maxWidth);
-      return super.performLayout(c);
-    }
-  }
-  const child = new Child(20, 10);
-  const root = new RenderPadding(
-    { left: 3, top: 0, right: 3, bottom: 0 },
-    new RenderConstrainedBox(new BoxConstraints(), child),
-  );
-  const owner = new PipelineOwner({ taffy: session });
-  try {
-    owner.setRoot(root);
-    const old = owner.flushLayout({ width: 50, height: 20 }, () => current);
-    const handle = await requested.promise;
-    current = false;
-    release.resolve();
-    await old;
-    assert.deepEqual(resumed, [{ handle, measured: [], cancel: true }]);
-    assert.deepEqual(measured, []);
-    assert.equal(owner.didPublishLayout, false);
-    await owner.flushLayout({ width: 70, height: 20 });
-    assert.deepEqual(measured, [64]);
-    assert.equal(child.size.width, 64);
-    assert.equal(owner.didPublishLayout, true);
-  } finally {
-    release.resolve();
-    owner.setRoot(undefined);
-    owner.dispose();
-    wasm.close();
-  }
-});
-
 test('a mixed tree measures flex phases once and resumes the containing padding and alignment', async () => {
   const wasm = webTaffySession(module),
     operations = [],
     children = [];
   const session = {
     ...wasm,
-    deferred: true,
-    remote: true,
-    layoutTree: async (q) => {
+    layoutTree: (q) => {
       operations.push('layout');
       return wasm.layoutTree(q);
     },
-    resumeTree: async (q) => {
+    resumeTree: (q) => {
       operations.push('resume');
       return wasm.resumeTree(q);
     },
@@ -1394,18 +903,11 @@ test('one async delegate can serve two views and recover after a child throws', 
 test('new box constraints are checked by the engine before the layout hook and custom constraints keep their hooks', async () => {
   const impl = webTaffySession(module),
     events = [];
-  let release,
-    delayed = true;
   const session = {
     ...impl,
-    deferred: true,
-    remote: true,
     compareBox(q) {
       events.push('check');
-      if (!delayed) return impl.compareBox(q);
-      return new Promise((resolve) => {
-        release = () => resolve(impl.compareBox(q));
-      });
+      return impl.compareBox(q);
     },
   };
   class Leaf extends Fixed {
@@ -1417,19 +919,9 @@ test('new box constraints are checked by the engine before the layout hook and c
   const leaf = new Leaf(7, 12);
   leaf.setLayoutSession(session);
   try {
-    const pending = leaf.layout(new BoxConstraints(0, 17, 0, 20));
-    assert.deepEqual(events, ['check']);
-    assert.equal(leaf.hasSize, false);
-    assert.throws(() => leaf.layout(new BoxConstraints(0, 17, 0, 20)), /reentrant|active/);
-    release();
-    await pending;
-    delayed = false;
-    await leaf.layout(new BoxConstraints(0, 17, 0, 20));
+    leaf.layout(new BoxConstraints(0, 17, 0, 20));
     assert.deepEqual(events, ['check', 'layout']);
-    await assert.rejects(
-      async () => leaf.layout(new BoxConstraints(3, 2)),
-      /BoxConstraints|valid|normal/i,
-    );
+    assert.throws(() => leaf.layout(new BoxConstraints(3, 2)), /BoxConstraints|valid|normal/i);
     assert.deepEqual(leaf.size, { width: 7, height: 12 });
     class Custom extends BoxConstraints {
       debugAssertIsValid(o) {
@@ -1539,45 +1031,6 @@ test('section offsets retain fractional boundaries and measured heights across w
     second.close();
   }
 });
-test('a detached section index closes a late native handle and can reopen', async () => {
-  const wasm = webTaffySession(module),
-    observer = () => {},
-    index = new SectionExtentIndex(3);
-  let resolve, late;
-  const closed = [];
-  const delayed = {
-    ...wasm,
-    sectionOpen(q) {
-      return new Promise((done) => {
-        resolve = () => {
-          late = wasm.sectionOpen(q);
-          done(late);
-        };
-      });
-    },
-    sectionClose(id) {
-      closed.push(id);
-      return wasm.sectionClose(id);
-    },
-  };
-  try {
-    index._attach(observer);
-    const opening = index._configure(300, null, null, 'vertical', delayed);
-    const lookup = index.ranks([0], delayed);
-    index._detach(observer);
-    resolve();
-    await assert.rejects(opening, /detached/);
-    await assert.rejects(lookup, /detached/);
-    assert.deepEqual(closed, [late.handle]);
-    index._attach(observer);
-    await index._configure(300, null, null, 'vertical', wasm);
-    assert.deepEqual(await index.ranks([601], wasm), [2]);
-  } finally {
-    index._detach(observer);
-    wasm.close();
-  }
-});
-
 test('list paint positions reflect leading gaps, reverse growth and fixed list overflow', () => {
   const session = webTaffySession(module);
   try {
@@ -1739,23 +1192,20 @@ function shapedTextFixture() {
 test('sibling rows measure paragraphs when first laid out and resize them from shared width rows', async () => {
   const engine = webTaffySession(module);
   const packets = [];
-  const session = {
-    ...engine,
-    deferred: true,
-    remote: true,
-    async layoutTree(request) {
+  const session = engineSessionWith(engine, {
+    layoutTree(request) {
       packets.push(request.ready.length);
       return engine.layoutTree(request);
     },
-    async layoutPreparedTree(packet) {
+    layoutPreparedTree(packet) {
       packets.push({ prepared: packet.prepared.length, ready: packet.request.ready.length });
       return engine.layoutPreparedTree(packet);
     },
-    async resumeTree(request) {
+    resumeTree(request) {
       packets.push('resume');
       return engine.resumeTree(request);
     },
-  };
+  });
   const { resources, font, text } = shapedTextFixture();
   function paragraph(width) {
     const backend = {
@@ -1848,100 +1298,6 @@ test('sibling rows measure paragraphs when first laid out and resize them from s
   }
 });
 
-test('focused IME queries use the last painted paragraph while native layout shapes a new width', async () => {
-  const wasm = webTaffySession(module);
-  let hold = false,
-    release;
-  const session = {
-    ...wasm,
-    deferred: true,
-    remote: true,
-    measuredSize(q) {
-      return hold
-        ? new Promise((resolve) => {
-            release = () => resolve(wasm.measuredSize(q));
-          })
-        : wasm.measuredSize(q);
-    },
-  };
-  const { resources, font, text } = shapedTextFixture();
-  class Editor extends RenderEditable {
-    get coreEditingGeometry() {
-      return {
-        coordinates: 'editable-local',
-        epoch: 1,
-        width: this.size.width,
-        height: this.size.height,
-        caret: { x: 0, y: 0, width: 1, height: 8 },
-        caretBaseline: { x: 0, y: 7 },
-        selectionRects: [],
-      };
-    }
-  }
-  const owner = new PipelineOwner({ taffy: session }),
-    editor = new Editor(),
-    id = { id: 'ime-layout', generation: 1 };
-  const metrics = {
-    logicalWidth: 200,
-    logicalHeight: 100,
-    scale: 1,
-    viewportGeneration: 1,
-    nativeSurfaceGeneration: null,
-  };
-  try {
-    const layout = {
-      context: { resources, font, text, scale: 1 },
-      options: { text: new TextSpan({ text: 'x' }), textDirection: 'ltr' },
-      expands: true,
-      maxLines: null,
-      minLines: null,
-    };
-    editor.textLayout = layout;
-    editor.editingValue = {
-      selection: { anchor: 0, focus: 0 },
-      composing: { status: 'none' },
-      focused: true,
-      cursorVisible: true,
-    };
-    owner.setRoot(editor);
-    await owner.flushLayout({ width: 80, height: 30 });
-    editor.commitTextInputGeometries({ owner: id, metrics }).commit();
-    const original = editor.readTextInputGeometry(id, metrics),
-      rect = editor.getCharacterBounds(0, 1)[0];
-    assert.ok(original);
-    assert.equal(rect.x, 20);
-    editor.textLayout = {
-      ...layout,
-      options: { ...layout.options, text: new TextSpan({ text: 'x' }) },
-    };
-    editor.editingValue = {
-      selection: { anchor: 0, focus: 1 },
-      composing: { status: 'none' },
-      focused: true,
-      cursorVisible: false,
-    };
-    assert.equal(editor.needsLayout, false, 'moving a handle must retain the shaped paragraph');
-    hold = true;
-    const pending = owner.flushLayout({ width: 120, height: 30 });
-    assert.equal(typeof release, 'function');
-    assert.equal(editor.readTextInputGeometry(id, metrics), original);
-    assert.equal(editor.getCharacterBounds(0, 1)[0].x, 20);
-    hold = false;
-    release();
-    await pending;
-    const next = editor.commitTextInputGeometries({ owner: id, metrics });
-    assert.equal(editor.readTextInputGeometry(id, metrics, next.token).clip.width, 120);
-    next.commit();
-    assert.equal(editor.getCharacterBounds(0, 1)[0].x, 30);
-  } finally {
-    owner.setRoot(undefined);
-    editor.dispose();
-    owner.dispose();
-    wasm.close();
-    resources.dispose();
-  }
-});
-
 test('a repeated linear policy publishes its actual external measurement with the prepared tree', async () => {
   const wasm = webTaffySession(module),
     calls = [];
@@ -1986,103 +1342,6 @@ test('a repeated linear policy publishes its actual external measurement with th
     wasm.close();
   }
 });
-test('fixed carousel scroll plan agrees with scalar edge lookup and the actual visible child spans', () => {
-  const engine = webTaffySession(module);
-  try {
-    for (const [scroll, count, horizontal, reverse] of [
-      [0, 20, true, false],
-      [31.5, 20, true, false],
-      [179.999, 20, false, true],
-      [180, 3, true, true],
-      [0, 1, false, false],
-      [0, 0, true, false],
-      [720, 3, true, false],
-    ]) {
-      const input = {
-        plan: { main: 375, anchor: 0, offset: scroll, cache: 0, reverse: false, shrink: false },
-        carousel: { count, item: 180, shrink: 100 },
-        extent: null,
-        axis: { main: 375, horizontal, reverse },
-        cross: 150,
-        direction: horizontal ? (reverse ? 3 : 1) : reverse ? 0 : 2,
-        cross_direction: horizontal ? 2 : 1,
-        debug: true,
-      };
-      const prepared = engine.scrollPlan(input);
-      const original = engine.carouselPlan({
-        viewport: 375,
-        paint: 375,
-        scroll,
-        item: 180,
-        weights: [],
-        consume: false,
-        shrink: 100,
-        window: null,
-      });
-      const lookup = (kind, value) =>
-        engine.carouselLookup({ plan: original, kind, value, exhausted: false });
-      const { page, ...edges } = prepared.carousel;
-      assert.deepEqual({ ...edges, page: null }, original);
-      if (original.first >= count) {
-        assert.equal(page, null);
-        continue;
-      }
-      const last = Math.min(original.last, count - 1);
-      assert.equal(page.rows.length, last - original.first + 1);
-      const children = page.rows.map(({ offset, extent, bounds }, i) => {
-        const index = original.first + i;
-        assert.equal(offset, lookup('Offset', index));
-        assert.equal(
-          extent,
-          original.slots.find((slot) => slot.index === index)?.extent ?? original.step,
-        );
-        assert.deepEqual(
-          [bounds.min_width, bounds.max_width, bounds.min_height, bounds.max_height],
-          horizontal ? [extent, extent, 150, 150] : [150, 150, extent, extent],
-        );
-        return { offset, extent };
-      });
-      assert.equal(page.trailing, lookup('Trailing', last));
-      const list = engine.listGeometry({
-        children,
-        policy: 'Fixed',
-        clipped: null,
-        overlap: 0,
-        last_index: last,
-        paint_last: original.last,
-        extent: lookup('Total', count),
-        range: {
-          scroll,
-          paint_extent: 375,
-          cache_origin: 0,
-          cache_extent: 375,
-          from: children[0].offset,
-          to: page.trailing,
-        },
-      });
-      assert.deepEqual(page.placement, list);
-      assert.deepEqual(prepared.placement.shape, list.shape);
-    }
-    const many = engine.carouselPlan({
-      viewport: 256,
-      paint: 256,
-      scroll: 0,
-      item: 1,
-      weights: [],
-      consume: false,
-      shrink: 0,
-      window: { count: 1000, cross: 20, horizontal: true },
-    });
-    assert.equal(many.page, null);
-    assert.equal(
-      engine.carouselLookup({ plan: many, kind: 'Offset', value: 129, exhausted: false }),
-      129,
-    );
-  } finally {
-    engine.close();
-  }
-});
-
 test('weighted carousel extents interpolate around the first maximum in both terminal and cached space', () => {
   const view = webTaffySession(module);
   try {
@@ -2275,134 +1534,6 @@ test('toolbar overflow and page cursors preserve hidden actions, RTL and repeate
   }
 });
 
-test('native linear trees share a host publication and keep the old frame readable until it finishes', async () => {
-  const wasm = webTaffySession(module);
-  let release,
-    block = false;
-  const packets = [];
-  const session = {
-    ...wasm,
-    deferred: true,
-    remote: true,
-    publishPreparedTrees(items) {
-      if (!block) return wasm.publishPreparedTrees(items);
-      packets.push(items);
-      return new Promise((resolve) => {
-        release = () => resolve(wasm.publishPreparedTrees(items));
-      });
-    },
-  };
-  const leaves = [new Fixed(9, 6), new Fixed(12, 7)];
-  const chains = leaves.map(
-    (leaf) =>
-      new RenderPadding(
-        { left: 2, top: 1, right: 2, bottom: 1 },
-        new RenderConstrainedBox(new BoxConstraints(), leaf),
-      ),
-  );
-  class Parent extends RenderBox {
-    performLayout(c) {
-      return layoutSteps(this, function* () {
-        for (const child of this.children)
-          yield* readLayout(child.layout(c, { parentUsesSize: true }));
-        return c.biggest;
-      });
-    }
-  }
-  const root = new Parent();
-  root.setChildren(chains);
-  const owner = new PipelineOwner({ taffy: session });
-  owner.setRoot(root);
-  try {
-    await owner.flushLayout({ width: 40, height: 20 });
-    await owner.flushLayout({ width: 60, height: 20 });
-    block = true;
-    const frame = owner.flushLayout({ width: 40, height: 20 });
-    for (let i = 0; i < 20 && !release; i++) await Promise.resolve();
-    assert.deepEqual(
-      packets.map((p) => p.length),
-      [2],
-    );
-    assert.equal(root.size.width, 60);
-    for (const leaf of leaves) assert.equal(leaf.size.width, 56);
-    release();
-    await frame;
-    assert.equal(root.size.width, 40);
-    for (const leaf of leaves) assert.equal(leaf.size.width, 36);
-    const bad = { ...packets[0][0], expected: { width: 500, height: 20 } };
-    assert.throws(() => wasm.publishPreparedTrees([bad]), /prepared tree geometry differs|Taffy/);
-    assert.throws(
-      () => wasm.publishPreparedTrees([packets[0][0], packets[0][0]]),
-      /overlapping|Taffy/,
-    );
-    assert.equal(wasm.publishPreparedTrees(packets[0]).count, 2);
-    const axis = { main: 80, horizontal: false, reverse: false };
-    const plan = { main: 80, anchor: 0, offset: 10, cache: 50, reverse: false, shrink: false };
-    const viewport = {
-      owner: 1,
-      plan,
-      cross: 40,
-      axis,
-      direction: 2,
-      cross_direction: 1,
-      user: 0,
-      debug: true,
-    };
-    const request = {
-      viewport,
-      revision: 0,
-      basis: 0,
-      prepared: packets[0],
-      slivers: [{ extent: 100, grid: null }],
-    };
-    const jointly = wasm.scrollFrame(request);
-    assert.deepEqual(jointly.limits, { minimum: 0, maximum: 20 });
-    const list = {
-      list: {
-        policy: 'List',
-        children: [{ offset: 0, extent: 100 }],
-        range: {
-          scroll: 10,
-          paint_extent: 80,
-          cache_origin: 0,
-          cache_extent: 130,
-          from: 0,
-          to: 100,
-        },
-        extent: 100,
-        clipped: null,
-        overlap: 0,
-        last_index: 0,
-        paint_last: null,
-      },
-      view: {
-        scroll: 10,
-        paint: 80,
-        cache: 130,
-        cache_origin: 0,
-        preceding: 0,
-        overlap: 0,
-        viewport: 80,
-      },
-      insets: { before: 0, main: 0, cross: 0 },
-      leading: { paint: 0, cache: 0 },
-      axis,
-      cursor: jointly.begin.cursor,
-    };
-    const finished = wasm.finishPreparedScrollList({ request: list, prepared: packets[0] });
-    assert.deepEqual(finished.placement, wasm.paddedListFinish(list));
-    assert.throws(
-      () => wasm.finishPreparedScrollList({ request: list, prepared: [bad] }),
-      /prepared|Taffy/,
-    );
-  } finally {
-    release?.();
-    owner.setRoot(undefined);
-    owner.dispose();
-    wasm.close();
-  }
-});
-
 test('varied sliver search verifies current extents before advancing past a predicted rank', async () => {
   const engine = webTaffySession(module);
   const calls = [];
@@ -2475,67 +1606,13 @@ test('Material segment group resolves expanded and intrinsic axes before positio
   }
 });
 
-test('paragraph hit testing uses the published shaped text through a delayed resize and a discarded frame', async () => {
-  const view = webTaffySession(module);
-  let gate,
-    hold = false,
-    accept = true;
-  const session = {
-    ...view,
-    deferred: true,
-    remote: true,
-    measuredSize(q) {
-      return hold
-        ? new Promise((resolve) => {
-            gate = () => resolve(view.measuredSize(q));
-          })
-        : view.measuredSize(q);
-    },
-  };
-  const { resources, font, text } = shapedTextFixture();
-  const paragraph = new RenderParagraph(
-    new TextSpan({ text: 'xy' }),
-    { textDirection: 'ltr' },
-    { resources, font, text, scale: 1 },
-  );
-  const owner = new PipelineOwner({ taffy: session });
-  owner.setRoot(paragraph);
-  const hit = () => paragraph.getPositionForOffset({ x: 0, y: 0 }).offset;
-  try {
-    await owner.flushLayout({ width: 80, height: 20 });
-    assert.equal(hit(), 0);
-    hold = true;
-    const pending = owner.flushLayout({ width: 120, height: 20 }, () => accept);
-    assert.equal(typeof gate, 'function');
-    assert.equal(paragraph.paragraph.input.width, 80);
-    assert.equal(hit(), 0);
-    accept = false;
-    gate();
-    await pending;
-    assert.equal(hit(), 0);
-    assert.equal(paragraph.paragraph.input.width, 80);
-    hold = false;
-    await owner.flushLayout({ width: 120, height: 20 });
-    assert.equal(paragraph.paragraph.input.width, 120);
-    assert.equal(hit(), 1);
-  } finally {
-    owner.setRoot(undefined);
-    owner.dispose();
-    paragraph.dispose();
-    view.close();
-    resources.dispose();
-  }
-});
-
 test('tree reparenting between native views registers new render handles and leaves a clean flush idle', async () => {
   function view() {
     const engine = webTaffySession(module);
     const calls = [];
     const session = {
       ...engine,
-      deferred: true,
-      remote: true,
-      layoutTree: async (q) => {
+      layoutTree: (q) => {
         const result = engine.layoutTree(q);
         calls.push({
           registered: q.changed.length,
@@ -2584,52 +1661,6 @@ test('tree reparenting between native views registers new render handles and lea
       v.owner.dispose();
       v.engine.close();
     }
-  }
-});
-
-test('closing a native session while its reply is outstanding keeps previously published geometry', async () => {
-  const wasm = webTaffySession(module);
-  let release,
-    hold = false,
-    closes = 0;
-  const session = createTaffySession(
-    { deferred: true, remote: true },
-    {
-      pipeline_rules: (input) => wasm.pipelineRules(input),
-      compare_box: (input) => wasm.compareBox(input),
-      layout_wrap: async (q) => {
-        if (hold)
-          await new Promise((resolve) => {
-            release = resolve;
-          });
-        return wasm.layoutWrap(q);
-      },
-    },
-    async () => {
-      closes++;
-    },
-  );
-  const owner = new PipelineOwner({ taffy: session });
-  const children = [new Fixed(30, 5), new Fixed(20, 8)];
-  const root = new RenderWrap({ children, textDirection: 'ltr' });
-  owner.setRoot(root);
-  try {
-    await owner.flushLayout({ width: 80, height: 25 });
-    assert.equal(children[1].layoutOffset.y, 0);
-    hold = true;
-    const pending = owner.flushLayout({ width: 35, height: 25 });
-    await session.close();
-    release();
-    await assert.rejects(pending, /session closed/);
-    assert.equal(root.size.width, 80);
-    assert.equal(children[1].layoutOffset.y, 0);
-    assert.equal(closes, 1);
-  } finally {
-    release?.();
-    owner.setRoot(undefined);
-    owner.dispose();
-    await session.close();
-    wasm.close();
   }
 });
 
@@ -2754,41 +1785,20 @@ test('table combines builtin policies in Rust and calls custom maximum, minimum 
 
 test('a platform view starts its reservation only when the bounded layout is published', async () => {
   const wasm = webTaffySession(module);
-  let release,
-    hold = true;
-  const session = {
-    ...wasm,
-    deferred: true,
-    remote: true,
-    platformSize: (q) =>
-      hold
-        ? new Promise((resolve) => {
-            release = () => resolve(wasm.platformSize(q));
-          })
-        : wasm.platformSize(q),
-  };
-  const owner = new PipelineOwner({ taffy: session }),
+  const owner = new PipelineOwner({ taffy: wasm }),
     started = [];
   const reservation = (id) => ({ identity: { instanceId: id }, start: () => started.push(id) });
   const view = new RenderPlatformView(reservation(4), true, () => {});
   owner.setRoot(view);
   try {
-    const rejected = owner.flushLayout({ width: 90, height: 50 }, () => false);
-    release();
-    await rejected;
+    await owner.flushLayout({ width: 90, height: 50 }, () => false);
     assert.deepEqual(started, []);
     assert.equal(view.platformViewId, undefined);
-    hold = false;
     await owner.flushLayout({ width: 90, height: 50 });
     assert.deepEqual(started, [4]);
     assert.equal(view.platformViewId, 4);
     view.update(reservation(9), true);
-    hold = true;
-    const resized = owner.flushLayout({ width: 120, height: 50 });
-    assert.equal(view.platformViewId, 4);
-    assert.equal(view.size.width, 90);
-    release();
-    await resized;
+    await owner.flushLayout({ width: 120, height: 50 });
     assert.deepEqual(started, [4, 9]);
     assert.equal(view.platformViewId, 9);
   } finally {
@@ -2799,23 +1809,10 @@ test('a platform view starts its reservation only when the bounded layout is pub
   }
 });
 
-test('a newly decoded image invalidates its natural size without changing the last published frame', async () => {
+test('a newly decoded image invalidates its natural size', async () => {
   const wasm = webTaffySession(module),
     resources = new ResourceRegistry();
-  let hold = false,
-    release;
-  const session = {
-    ...wasm,
-    deferred: true,
-    remote: true,
-    layoutImage: (q) =>
-      hold
-        ? new Promise((resolve) => {
-            release = () => resolve(wasm.layoutImage(q));
-          })
-        : wasm.layoutImage(q),
-  };
-  const owner = new PipelineOwner({ taffy: session });
+  const owner = new PipelineOwner({ taffy: wasm });
   const picture = new RenderImage(),
     parent = new RenderPositionedBox({ child: picture });
   owner.setRoot(parent);
@@ -2825,12 +1822,7 @@ test('a newly decoded image invalidates its natural size without changing the la
     const resource = resources.allocateId('image');
     resources.register({ ...resource, kind: 'image' }, () => {});
     picture.image = Image.fromResource(resources, resource, 40, 20);
-    hold = true;
-    const pending = owner.flushLayout({ width: 100, height: 90 });
-    assert.deepEqual(picture.size, { width: 0, height: 0 });
-    if (!release) await new Promise((resolve) => setImmediate(resolve));
-    release();
-    await pending;
+    await owner.flushLayout({ width: 100, height: 90 });
     assert.deepEqual(picture.size, { width: 40, height: 20 });
   } finally {
     owner.setRoot(undefined);
@@ -2846,9 +1838,7 @@ test('nested animated tree layout publishes row clip edges before painting and p
   const wasm = webTaffySession(module);
   const session = {
     ...wasm,
-    deferred: true,
-    remote: true,
-    treeRowOffset: (q) => Promise.resolve(wasm.treeRowOffset(q)),
+    treeRowOffset: (q) => wasm.treeRowOffset(q),
   };
   const animations = treeNodesAnimationMap();
   function range(from, to, value) {
@@ -2932,10 +1922,7 @@ test('nested animated tree layout publishes row clip edges before painting and p
 test('revisited native Wrap branches verify both measured leaves before publication', async () => {
   const engine = webTaffySession(module);
   const batches = [];
-  const session = {
-    ...engine,
-    deferred: true,
-    remote: true,
+  const session = engineSessionWith(engine, {
     publishPreparedTrees(items) {
       batches.push(
         items.map((item) =>
@@ -2944,7 +1931,7 @@ test('revisited native Wrap branches verify both measured leaves before publicat
       );
       return engine.publishPreparedTrees(items);
     },
-  };
+  });
   const leaves = [new Fixed(24, 8), new Fixed(16, 9)];
   const children = leaves.map(
     (child) => new RenderPadding({ left: 1, right: 1, top: 0, bottom: 0 }, child),
@@ -3069,10 +2056,7 @@ test('Rust issues the next external measurement batch for a revisited width incl
     proofs = [],
     calls = [];
   let reusedTickets = 0;
-  const session = {
-    ...wasm,
-    deferred: true,
-    remote: true,
+  const session = engineSessionWith(wasm, {
     layoutTree(q) {
       batches.push(q.ready.map((m) => m.size.width));
       return wasm.layoutTree(q);
@@ -3087,7 +2071,7 @@ test('Rust issues the next external measurement batch for a revisited width incl
       reusedTickets += reply.forecasts.filter((r) => r.ticket && !r.forecast).length;
       return reply;
     },
-  };
+  });
   class ObservedLeaf extends Fixed {
     constructor(name, width) {
       super(width, 8);
@@ -3135,9 +2119,7 @@ test('a section viewport preserves the anchor inside its row when a leading sect
   const corrections = [];
   const session = {
     ...wasm,
-    deferred: true,
-    remote: true,
-    sectionAnchor: async (q) => {
+    sectionAnchor: (q) => {
       const result = wasm.sectionAnchor(q);
       if (result.correction !== null) corrections.push(result.correction);
       return result;
@@ -3293,7 +2275,6 @@ async function checkVariableRowScroll(padded) {
     offset.correctBy(1);
     root.markNeedsLayout();
     await flush();
-    assert.ok(!calls.includes('list_advance'));
     assert.equal(sliver.indexOf(sliver.lastChild), 2);
     for (const [pixels, last] of [
       [7, 2],
@@ -3305,8 +2286,6 @@ async function checkVariableRowScroll(padded) {
       await flush();
       assert.equal(sliver.indexOf(sliver.lastChild), last);
       if (padded) {
-        assert.ok(calls.includes('padded_scroll_start'));
-        assert.equal(calls.includes('padded_list_finish'), last === 3);
         for (let row = sliver.firstChild; row !== null; row = sliver.childAfter(row)) {
           assert.equal(sliver.childMainAxisPosition(row), sliver.childScrollOffset(row) - pixels);
         }
@@ -3329,7 +2308,6 @@ async function checkVariableRowScroll(padded) {
     element.update(build());
     await flush();
     assert.equal(sliver.childScrollOffset(sliver.childAfter(first)), 20);
-    if (padded) assert.ok(calls.includes('padded_list_finish'));
     rows[0].height = 14;
     rows[1].height = 19;
     element.update(build());
@@ -3421,16 +2399,12 @@ test('a repeated native Flex plan measures each child once when a baseline or si
   let trips = 0,
     fixed = 26,
     base = 7;
-  const session = createTaffySession(
-    { deferred: true, remote: true },
-    {
-      layout_flex: async (q) => {
-        trips++;
-        return wasm.layoutFlex(q);
-      },
+  const session = createTaffySession({
+    layout_flex: (q) => {
+      trips++;
+      return wasm.layoutFlex(q);
     },
-    async () => {},
-  );
+  });
   const start = {
     bounds: { min_width: 0, max_width: 100, min_height: 0, max_height: 40 },
     check_unbounded: true,
@@ -3484,95 +2458,6 @@ test('a repeated native Flex plan measures each child once when a baseline or si
   }
 });
 
-test('confirmed native resize cycles reconcile once before the next tree query, including a lost acknowledgement', async () => {
-  const { publishLayoutBatch } = await import('@urivf/core/hosting/taffy');
-  const wasm = webTaffySession(module);
-  const events = [];
-  let lose = false;
-  const session = createTaffySession(
-    { deferred: true, remote: true },
-    {
-      layout_tree: async (q, g) => {
-        events.push(['layout', g]);
-        return wasm.layoutTree(q);
-      },
-      publish_box_transition: async (q, g) => {
-        events.push(['commit', g]);
-        return wasm.publishBoxTransition(q);
-      },
-      restore_box_transition: async (q, g) => {
-        events.push(['restore', g]);
-        const result = wasm.restoreBoxTransition(q);
-        if (lose) {
-          lose = false;
-          throw Error('lost receipt');
-        }
-        return result;
-      },
-    },
-    async () => {},
-  );
-  const node = {
-    id: 1,
-    text: null,
-    fixed: null,
-    delegate: null,
-    rule: null,
-    children: [],
-    padding: null,
-    constrained: null,
-    minimum: null,
-    external_revision: null,
-    align: null,
-    flex: null,
-    stack: null,
-    wrap: null,
-  };
-  const bounds = (w) => ({ min_width: w, max_width: w, min_height: 8, max_height: 8 });
-  const query = (w, changed = []) => ({
-    root: 1,
-    bounds: bounds(w),
-    changed,
-    removed: [],
-    ready: [],
-    request_forecast: false,
-    query: 'Layout',
-    argument: 0,
-  });
-  const batch = (w) => [
-    {
-      root: 1,
-      known_return: 0,
-      revisions: [],
-      fingerprint: null,
-      bounds: bounds(w),
-      leaves: [],
-      expected: { width: w, height: 8 },
-    },
-  ];
-  try {
-    await session.layoutTree(query(40, [node]));
-    await publishLayoutBatch(session, batch(60));
-    await publishLayoutBatch(session, batch(40));
-    const sent = events.length;
-    for (const w of [60, 40, 60])
-      assert.equal((await publishLayoutBatch(session, batch(w))).count, 1);
-    assert.equal(events.length, sent);
-    lose = true;
-    await assert.rejects(session.layoutTree(query(60)), /lost receipt/);
-    assert.equal((await session.layoutTree(query(60))).visited, 0);
-    assert.deepEqual(
-      events.map((e) => e[0]),
-      ['layout', 'commit', 'commit', 'restore', 'restore', 'layout'],
-    );
-    assert.ok(events.every((e, i) => i === 0 || events[i - 1][1] < e[1]));
-    assert.throws(() => wasm.restoreBoxTransition({ before: 123456, after: 123457 }), /expired/);
-  } finally {
-    await session.close();
-    wasm.close();
-  }
-});
-
 test('session paragraph projections match Rust for every flag and retain unbounded probe validation', () => {
   const w = webTaffySession(module);
   const measure = layoutMeasurements(w);
@@ -3614,16 +2499,12 @@ test('transparent single boxes forward measured children and keep Rust validatio
   const { singleBoxLayout } = await import('../dist/framework/rendering/taffy-tree.js');
   const wasm = webTaffySession(module);
   let calls = 0;
-  const session = createTaffySession(
-    { deferred: true, remote: true },
-    {
-      layout_single: async (q) => {
-        calls++;
-        return wasm.layoutSingle(q);
-      },
+  const session = createTaffySession({
+    layout_single: (q) => {
+      calls++;
+      return wasm.layoutSingle(q);
     },
-    async () => {},
-  );
+  });
   let measured = { width: 12, height: 8 };
   const child = { getDryLayout: () => measured };
   const layout = (maxWidth, policy = {}) =>
@@ -3639,8 +2520,9 @@ test('transparent single boxes forward measured children and keep Rust validatio
     assert.ok(Object.is((await layout(50)).width, 0));
     assert.equal(calls, before + 1);
     measured = { width: 27, height: 8 };
-    await assert.rejects(
-      layout(50, { constrained: { min_width: 0, max_width: 20, min_height: 0, max_height: 30 } }),
+    assert.throws(
+      () =>
+        layout(50, { constrained: { min_width: 0, max_width: 20, min_height: 0, max_height: 30 } }),
       /invalid measured/,
     );
   } finally {
