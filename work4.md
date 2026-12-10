@@ -203,3 +203,32 @@ Android(Pixel 5 AVD, Elevation 폭 변경 8회):
 - 1번은 기획의 예상(프레임당 0.3ms 안팎)보다 훨씬 크다. WASM 호출 한 번에는 엔진 계산 말고도 패킷 인코딩·디코딩, 캐시 키 비교, 진단 계측이 붙는다. 그래서 호출당 실제 비용이 0.03ms보다 크다. 기준(5% 이상)에 따라 남기고, Rust 규칙과의 비트 대조 테스트(`taffy-local.test.mjs`)도 유지한다.
 - 2번은 WASM 경로에서 수치 차이가 없다. 재개 라운드와 측정 콜백을 없애는 구조 변경이라 기획대로 남긴다.
 - `__URIVF_TAFFY_RULES__`, 측정 도구의 `URIVF_POC_*`, 측정용으로 잠시 넣었던 `__URIVF_TAFFY_LOCAL__`을 지웠다. `__URIVF_LAYOUT_REMOTE__`와 `taffy_session.rs`의 POC 코드는 3단계에서 파일째 지운다.
+
+### 3단계. 호스트 엔진 경로 제거
+
+- SDK의 `openTaffy`는 `runtime/taffy.wasm`으로 WASM 세션만 연다. 로드에 실패하면 `Urivf layout engine initialization failed at <URL>`(원인 포함) 오류로 앱 시작이 멈춘다. 동기 브리지(`taffy-bridge.ts`), IPC 어댑터(`generated/taffy.ts`), 패킷 인코딩(`taffy-bytes.ts`)을 지웠다.
+- 플러그인 crate에서 `taffy_session.rs`, `taffy_generated.rs`, `taffy_permissions.rs`, Android `taffy_trace.rs`, 커스텀 프로토콜·페이지 이동 훅·세션 상태·Taffy 명령 등록, `urivf-taffy` 의존을 지웠다. `build-supply.mjs`는 더 이상 엔진 crate를 플러그인 배포물에 복사하지 않는다.
+- 바인딩 생성기가 Tauri 핸들러, IPC 어댑터, 권한 목록(`taffy_permissions.rs`, `taffy-permissions.generated.mjs`)을 만들지 않는다. 브리지의 `echo`는 계약이 아니라 `taffy_session.rs` 안의 분기여서 파일과 함께 사라졌다.
+- `targets.native.layoutEngine`, `window.__URIVF_LAYOUT_ENGINE__`, `data-urivf-layout-engine`, CSP의 `urivf.localhost`와 `allowLayoutBridge`를 지웠다. 툴링 파일은 work3 이전 상태로 되돌렸다. 측정 도구에서는 `--engine`과 `taffy-bridge-latency.mjs`를 지웠다. Android 도구의 `--host-trace`(호스트 atrace)는 결과 반영 시간만 재는 `--apply-trace`로 줄였다.
+- `npm run generate:backend-bindings`와 `check:backend-bindings`가 통과한다. 노드 테스트는 Urivf 101개, SDK·CLI·패키지 50개(건너뜀 1개)가 통과한다.
+
+크기:
+
+| 산출물 | 2단계 빌드 | 3단계 빌드 |
+| --- | --- | --- |
+| Windows 실행 파일 `urivf-tauri.exe` | 29,467,136 B | 26,516,992 B (−2.95 MB) |
+| Android x64 APK | 26,549,691 B | 24,628,327 B (−1.92 MB) |
+
+수치(빌드 `55cd5864…`, 1차 스윕 fps / layout p50 ms):
+
+| 화면 | 1회 | 2회 | 3회 | 1단계 기준선 |
+| --- | --- | --- | --- | --- |
+| Components | 40.2 / 9.93 | 측정 도구 오류 | 38.6 / 10.84 | 중앙값 10.4 |
+| Color | 75.9 / 4.23 | 64.8 / 4.56 | 63.2 / 5.02 | 4.90~5.08 |
+| Elevation | 47.3 / 9.87 | 50.9 / 9.64 | 52.3 / 9.44 | 8.84~11.02 |
+| Android Elevation 첫 폭 변경 | 36.3 | 36.4 | 48.0 | 38~48 |
+| Android Elevation layout p50 | 19.4 | 21.7 | 23.2 | 21.7~28.3 |
+
+- 모두 기준선의 ±10% 안이거나 더 좋다. Android의 타일 좌표·시맨틱 순서는 작업 전 APK와 같고 텍스트 모델 불일치는 0건이다.
+- Components 2회차의 오류는 측정 도구가 아직 URL이 없는 DevTools 탭에 붙은 경우다. 이 작업 전에도 가끔 났다.
+- `runtime/taffy.wasm` 요청을 막은 Windows 실행에서는 앱이 위 시작 오류로 멈췄다(`TypeError: Failed to fetch`가 원인으로 붙는다).

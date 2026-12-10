@@ -13,7 +13,7 @@ fn main() {
             .flag("-fblocks")
             .compile("urivf_selection_menu");
     }
-    let mut commands = vec![
+    let commands = [
         "describe",
         "preferred_locales",
         "invoke",
@@ -41,7 +41,5 @@ fn main() {
         "desktop_window",
         "restoration_checkpoint",
     ];
-    let taffy: &[&str] = include!("tauri/taffy_permissions.rs");
-    commands.extend_from_slice(taffy);
     tauri_plugin::Builder::new(&commands).android_path("android").build();
 }

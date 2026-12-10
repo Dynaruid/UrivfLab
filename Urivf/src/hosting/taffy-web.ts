@@ -57,14 +57,19 @@ export function webTaffySession(module: WebAssembly.Module) {
 }
 
 /**
- * The whole layout engine for a view inside a native host's WebView, where a
- * host round trip per layout request costs more than the layout itself.
+ * The layout engine for a view inside a native host's WebView. It is the only
+ * engine of a native app: without it the app does not start.
  * A WebView main thread admits only asynchronous instantiation of this module.
  */
 export async function loadWebViewTaffy(url: URL, signal?: AbortSignal) {
-  const response = await fetch(url, { redirect: 'error', ...(signal ? { signal } : {}) });
-  if (!response.ok) throw new Error('HTTP ' + response.status);
-  const module = await WebAssembly.compile(await response.arrayBuffer());
+  let module: WebAssembly.Module;
+  try {
+    const response = await fetch(url, { redirect: 'error', ...(signal ? { signal } : {}) });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    module = await WebAssembly.compile(await response.arrayBuffer());
+  } catch (cause) {
+    throw new Error('Urivf layout engine initialization failed at ' + url, { cause });
+  }
   return async () => {
     const transport = measureTaffyTransport(() => performance.now());
     const session = createEngineSession(bind(await WebAssembly.instantiate(module), transport));

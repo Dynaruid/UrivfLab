@@ -302,13 +302,6 @@ export function generateTaffyBindings({
       [path.join(urivf, 'src/hosting/taffy.generated.ts'), generated.client],
       [path.join(urivf, 'src/hosting/taffy-web.generated.ts'), generated.wasmAdapter],
       [path.join(urivf, 'src/hosting/taffy-session.generated.ts'), generated.session],
-      [path.join(urivf, 'sdk/src/backends/generated/taffy.ts'), generated.nativeAdapter],
-      [path.join(urivf, 'platform/tauri/taffy_generated.rs'), generated.native],
-      [path.join(urivf, 'platform/tauri/taffy_permissions.rs'), generated.permissions],
-      [
-        path.join(urivf, 'sdk/tooling/cli/src/taffy-permissions.generated.mjs'),
-        generated.capabilities,
-      ],
     ],
     sources,
     check,

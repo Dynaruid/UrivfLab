@@ -31,11 +31,10 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
     `export const taffyVersion = ${version};`,
     '',
   ];
-  const native = [];
   const wasmAdapter = [
     "import * as wire from './taffy.generated.ts';",
     '',
-    '/** An engine that answers each call before it returns: a WASM instance or a blocking host bridge. */',
+    '/** An engine that answers each call before it returns: the WASM instance. */',
     'export interface TaffyEngine {',
     '  call(operation: string, packet: Uint8Array): Uint8Array;',
     '}',
@@ -199,14 +198,6 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
     'flex_intrinsic',
     'layout_wrap',
   ]);
-  const nativeAdapter = [
-    "import * as wire from '@urivf/core/hosting/taffy.generated';",
-    "import { responseBytes, cachedGeometry } from '../taffy-bytes.ts';",
-    '',
-    'export function tauriCommands(send: (command: string, packet: Uint8Array) => Promise<unknown>) {',
-    '  const cached=cachedGeometry(send);',
-    '  return {',
-  ];
 
   const minimum = (t) => {
     if (Array.isArray(t)) return 4;
@@ -306,7 +297,6 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
       );
   }
   for (const { name, input, output } of commands) {
-    const command = 'taffy_' + name;
     const compactFrame = [
       'scroll_frame',
       'resume_scroll_frame',
@@ -337,14 +327,6 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
       '}',
       '',
     );
-    // No handler queries the WebView, so each one answers on the thread that receives the call.
-    native.push(
-      '#[tauri::command]',
-      `pub(crate) fn ${command}<R: tauri::Runtime>(webview: tauri::Webview<R>, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {`,
-      `    super::taffy_session::dispatch(&webview, request, c"urivf.taffy.${name}", urivf_taffy::packet::${name})`,
-      '}',
-      '',
-    );
     wasmAdapter.push(
       `    ${name}(input: ${valueType(input)}, generation: number) {`,
       `      const packet = wire.encode_${name}(input, generation);`,
@@ -358,19 +340,6 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
           ]),
       '    },',
     );
-    if (pureOperations.has(name)) {
-      nativeAdapter.push(
-        `    ${name}(input: ${valueType(input)}, generation: number) {`,
-        `      return cached("plugin:urivf-platform|${command}",wire.encode_${name}(input,generation),generation,wire.decode_${name});`,
-        '    },',
-      );
-    } else
-      nativeAdapter.push(
-        `    async ${name}(input: ${valueType(input)}, generation: number) {`,
-        `      const bytes = await send("plugin:urivf-platform|${command}", wire.encode_${name}(input, generation));`,
-        `      return wire.decode_${name}(responseBytes(bytes), generation);`,
-        '    },',
-      );
   }
   const session = [
     "import type * as wire from './taffy.generated.ts';",
@@ -421,44 +390,10 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
     '  };',
     '}',
   );
-  const endpoints = ['taffy_open', 'taffy_close', ...commands.map(({ name }) => 'taffy_' + name)];
-  const handlerPaths = endpoints.map(
-    (name, index) => (index < 2 ? 'taffy_session::' : 'taffy_generated::') + name,
-  );
-  native.push(
-    '/// The synchronous bridge names its operation in the request.',
-    "pub(crate) fn operation(name: &str) -> Option<(&'static std::ffi::CStr, super::taffy_session::Operation)> {",
-    '    Some(match name {',
-    ...commands.map(
-      ({ name }) => `        "${name}" => (c"urivf.taffy.${name}", urivf_taffy::packet::${name}),`,
-    ),
-    '        _ => return None,',
-    '    })',
-    '}',
-    '',
-    'macro_rules! handlers {',
-    '    ($($other:path),* $(,)?) => {',
-    '        tauri::generate_handler![$($other,)*',
-    ...handlerPaths.map((name) => '            ' + name + ','),
-    '        ]',
-    '    };',
-    '}',
-    'pub(crate) use handlers;',
-  );
   return {
     session: file(session),
-    permissions: file(['&[' + endpoints.map((name) => JSON.stringify(name)).join(', ') + ']']),
-    capabilities: file([
-      'export const taffyPermissions = [',
-      ...endpoints.map(
-        (name) => '  "' + 'urivf-platform:allow-' + name.replaceAll('_', '-') + '",',
-      ),
-      '];',
-    ]),
     rust: file(rust),
     client: file(client),
-    native: file(native),
     wasmAdapter: file([...wasmAdapter, '  };', '}']),
-    nativeAdapter: file([...nativeAdapter, '  };', '}']),
   };
 }

@@ -98,19 +98,10 @@ export interface TauriWindowConfig {
 export const appPlatforms = ['web', 'android', 'ios', 'windows', 'macos', 'linux'] as const;
 export type AppPlatform = (typeof appPlatforms)[number];
 
-/** Where a native app runs the layout engine: in the host process, or as WASM in the WebView. */
-export type LayoutEngine = 'host' | 'webview';
-export const defaultLayoutEngine: LayoutEngine = 'webview';
-
 export interface UrivfTargetConfig {
   readonly html?: string;
   readonly identifier: string;
   readonly productName?: string;
-  /**
-   * `host` runs the engine in the host process, behind a blocking bridge.
-   * `webview` bundles the engine as WASM (about 650 KB) and runs it in the WebView.
-   */
-  readonly layoutEngine?: LayoutEngine;
   /** Opt the bundled HTTPS app origin into Android WebView's cross-origin-isolated APIs. */
   readonly androidCrossOriginIsolated?: boolean;
   /** Enable or disable Android WebView feedback for gestures such as a long press. */
@@ -501,7 +492,6 @@ function defineTauri(tauri: UrivfTargetConfig): UrivfTargetConfig {
           'webFontOrigins',
           'androidCrossOriginIsolated',
           'androidWebViewHaptics',
-          'layoutEngine',
           'deviceUsage',
           'deepLinks',
         ].includes(key),
@@ -524,8 +514,6 @@ function defineTauri(tauri: UrivfTargetConfig): UrivfTargetConfig {
     throw new Error('targets.native.androidCrossOriginIsolated must be a boolean');
   if (tauri.androidWebViewHaptics !== undefined && typeof tauri.androidWebViewHaptics !== 'boolean')
     throw new Error('targets.native.androidWebViewHaptics must be a boolean');
-  if (tauri.layoutEngine !== undefined && !['host', 'webview'].includes(tauri.layoutEngine))
-    throw new Error("targets.native.layoutEngine must be 'host' or 'webview'");
   const fontOrigins = tauri.webFontOrigins;
   if (
     fontOrigins !== undefined &&

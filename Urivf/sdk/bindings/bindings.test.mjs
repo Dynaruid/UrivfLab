@@ -236,16 +236,10 @@ test('the policy client binds the platform entry point and validates both transp
   assert.equal(checks, 2);
 });
 
-test('Taffy layout contract changes invalidate the generated packets and both target adapters', () => {
+test('Taffy layout contract changes invalidate the generated packets and the engine adapter', () => {
   const workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'urivf-taffy-schema-')));
   try {
-    for (const folder of [
-      'engine/taffy/src',
-      'src/hosting',
-      'sdk/src/backends/generated',
-      'platform/tauri',
-      'sdk/tooling/cli/src',
-    ])
+    for (const folder of ['engine/taffy/src', 'src/hosting'])
       fs.mkdirSync(path.join(workspace, folder), { recursive: true });
     const input = path.join(workspace, 'engine/taffy/src/urivf_commands.rs');
     const declare = (field) =>
@@ -267,7 +261,6 @@ test('Taffy layout contract changes invalidate the generated packets and both ta
     generateTaffyBindings({ workspace });
     assert.notEqual(read('src/hosting/taffy.generated.ts'), old);
     assert.match(read('engine/taffy/bindings/packet.rs'), /width/);
-    assert.match(read('platform/tauri/taffy_generated.rs'), /urivf_taffy::packet::measure/);
     assert.match(read('src/hosting/taffy-web.generated.ts'), /measure/);
     generateTaffyBindings({ workspace, check: true });
   } finally {

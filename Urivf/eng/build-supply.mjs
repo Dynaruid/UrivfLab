@@ -101,10 +101,7 @@ function crateFiles(name) {
   // The Tauri crate shares its root with the development workspace.
   if (name === 'platform-tauri') excludeRoot.push('core', 'web', '.cache', 'Cargo.lock');
   if (name === 'platform-web') excludeRoot.push('default');
-  const files = rustInputFiles(crateRoot(name), { excludeRoot });
-  if (name === 'platform-tauri')
-    files.push(...rustInputFiles(path.resolve(root, '../engine/taffy')));
-  return files;
+  return rustInputFiles(crateRoot(name), { excludeRoot });
 }
 
 function publishedManifest(name) {
@@ -115,7 +112,6 @@ function publishedManifest(name) {
   if (name === 'platform-tauri') {
     delete cargo.workspace;
     delete cargo.profile;
-    cargo.dependencies['urivf-taffy'].path = 'taffy';
   }
   const core = backendCrates['platform-core'];
   const dependency = cargo.dependencies[core];
@@ -256,11 +252,7 @@ export async function buildRustSupply(signal, writeBindings = false) {
     const stage = fs.mkdtempSync(path.join(directory, '.dist-'));
     try {
       for (const file of files) {
-        const engine = path.resolve(root, '../engine/taffy');
-        const relative = file.startsWith(engine + path.sep)
-          ? path.join('taffy', path.relative(engine, file))
-          : path.relative(source, file);
-        const destination = path.join(stage, 'crates', crate, relative);
+        const destination = path.join(stage, 'crates', crate, path.relative(source, file));
         fs.mkdirSync(path.dirname(destination), { recursive: true });
         if (file === path.join(source, 'Cargo.toml'))
           fs.writeFileSync(destination, publishedManifest(name));

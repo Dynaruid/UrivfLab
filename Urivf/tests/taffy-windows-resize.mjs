@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Drags the width of a Release Windows app window and reports every frame.
 //   node Urivf/tests/taffy-windows-resize.mjs <app.exe> [--from 900] [--to 1400] [--step 8]
-//     [--interval 16] [--label "<semantics label to open first>"] [--engine host|webview|ipc]
-// --engine selects where the layout engine runs. A bundle without taffy.wasm has no webview engine.
+//     [--interval 16] [--label "<semantics label to open first>"] [--block <url pattern>]
 // The app must be built with URIVF_WEBVIEW_DEVTOOLS=1.
 import { spawn, execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
@@ -20,8 +19,7 @@ const { values, positionals } = parseArgs({
     // Client coordinates to click first, as x,y. The semantics tree may be off on desktop.
     click: { type: 'string' },
     shot: { type: 'string' },
-    engine: { type: 'string' },
-    // URL patterns the WebView must fail to load, to measure a build without --engine.
+    // URL patterns the WebView must fail to load, such as runtime/taffy.wasm.
     block: { type: 'string', multiple: true },
     rows: { type: 'boolean' },
   },
@@ -119,9 +117,6 @@ try {
       '(' +
       installFrameProbe.toString() +
       ')();' +
-      (values.engine
-        ? 'window.__URIVF_LAYOUT_ENGINE__=' + JSON.stringify(values.engine) + ';'
-        : '') +
       'window.rafTimes=[];(function tick(t){window.rafTimes.push(t);requestAnimationFrame(tick)})(performance.now());',
   });
   // Reload only a started app: an early reload can leave an empty document.
@@ -149,10 +144,6 @@ try {
         }),
     );
   await pause(1500);
-  const engine = await evaluate(() => document.documentElement.dataset.urivfLayoutEngine ?? null);
-  if (values.engine && engine !== values.engine)
-    throw Error('The app runs the ' + engine + ' layout engine, not ' + values.engine);
-  console.log('engine', engine);
   if (values.label) {
     const point = await evaluate((label) => {
       const node = [...document.querySelectorAll('[aria-label]')].find((n) => {

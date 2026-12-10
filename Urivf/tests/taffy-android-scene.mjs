@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Measure an installed Testbed Release through the emulator's WebView DevTools socket.
-//   node Urivf/tests/taffy-android-scene.mjs <emulator-serial> [scene] [--engine=host|webview|ipc]
-// --engine selects where the layout engine runs. A bundle without taffy.wasm has no webview engine.
+//   node Urivf/tests/taffy-android-scene.mjs <emulator-serial> [scene] [--block=<url pattern>]
+//     [--apply-trace] [--startup-transport]
+// --apply-trace times the application of engine results to the render tree.
 import { execFileSync } from 'node:child_process';
 import {
   beginFrameIntervals,
@@ -73,43 +74,10 @@ function elevationGrids(columns) {
 
 const option = (name) =>
   process.argv.find((arg) => arg.startsWith('--' + name + '='))?.slice(name.length + 3);
-const engine = option('engine');
-// A URL pattern the WebView must fail to load, to measure a build without --engine.
+// A URL pattern the WebView must fail to load, such as runtime/taffy.wasm.
 const blocked = option('block');
-const hostTrace = process.argv.includes('--host-trace');
+const applyTrace = process.argv.includes('--apply-trace');
 const startupTransport = process.argv.includes('--startup-transport');
-let tracing = false;
-function startTrace() {
-  if (adb('shell', 'cat', '/sys/kernel/tracing/tracing_on') !== '0')
-    throw Error('The emulator is already tracing');
-  adb('shell', 'atrace', '--async_start', '-b', '4096', '-a', pkg);
-  tracing = true;
-}
-function stopTrace() {
-  const lines = adb('shell', 'atrace', '--async_stop').split('\n');
-  tracing = false;
-  const stacks = new Map(),
-    operations = {};
-  for (const line of lines) {
-    const row =
-      /-(\d+)\s+(?:\([^)]*\)\s+)?\[\d+\].*?\s(\d+\.\d+):\s+tracing_mark_write:\s*([BE])(?:\|(\d+)(?:\|(.*))?)?/.exec(
-        line,
-      );
-    if (!row) continue;
-    const [, tid, when, kind, , name] = row;
-    let stack = stacks.get(tid);
-    if (!stack) stacks.set(tid, (stack = []));
-    if (kind === 'B') stack.push({ name, when: Number(when) });
-    else {
-      const begin = stack.pop();
-      if (!begin?.name?.startsWith('urivf.taffy.')) continue;
-      const sample = (operations[begin.name] ??= { calls: 0, ms: 0 });
-      sample.calls++;
-      sample.ms += (Number(when) - begin.when) * 1000;
-    }
-  }
-  return operations;
-}
 let port;
 let ws,
   send,
@@ -291,12 +259,6 @@ try {
     await send('Page.addScriptToEvaluateOnNewDocument', {
       source: '(' + installFrameProbe.toString() + ')()',
     });
-  if (engine) {
-    if (wideGrid) throw Error('--engine needs a scene that reloads the app');
-    await send('Page.addScriptToEvaluateOnNewDocument', {
-      source: 'window.__URIVF_LAYOUT_ENGINE__=' + JSON.stringify(engine),
-    });
-  }
   if (blocked) {
     await send('Network.enable');
     await send('Network.setBlockedURLs', { urls: [blocked] });
@@ -330,14 +292,10 @@ try {
       await evaluate(() => ({
         renderer: document.querySelector('canvas[data-urivf-render-path]')?.dataset.urivfRenderPath,
         host: document.documentElement.dataset.urivfHost,
-        layoutEngine: document.documentElement.dataset.urivfLayoutEngine,
         build: document.documentElement.dataset.urivfFrontendBuildId,
       })),
     ),
   );
-  const running = await evaluate(() => document.documentElement.dataset.urivfLayoutEngine);
-  if (engine && running !== engine)
-    throw Error('The app runs the ' + running + ' layout engine, not ' + engine);
   console.log('first observed layout and paint', JSON.stringify(first));
   if (startupTransport)
     console.log(
@@ -436,7 +394,7 @@ try {
     const initial = await evaluate(() => window.urivfHostDurations);
     const tiles = {};
     const semantics = {};
-    if (hostTrace) {
+    if (applyTrace) {
       await evaluate(() => {
         const pipeline = window.urivfSceneRoot.pipeline;
         let box = pipeline.rootNode;
@@ -474,7 +432,6 @@ try {
           return metrics;
         };
       });
-      startTrace();
     }
     await evaluate(() => {
       window.urivfIpcMeasurement = window.urivfSceneRoot?.pipeline?.taffy?.measureHost?.();
@@ -545,12 +502,7 @@ try {
     }
     results.push({
       scene: name,
-      ...(hostTrace
-        ? {
-            hostCompute: stopTrace(),
-            resultApplication: await evaluate(() => window.urivfEndApply()),
-          }
-        : {}),
+      ...(applyTrace ? { resultApplication: await evaluate(() => window.urivfEndApply()) } : {}),
       resizes: 8,
       ...(elevation
         ? { tiles, semantics, layoutTrialsMs: samples.map((sample) => sample.layout) }
@@ -786,8 +738,7 @@ try {
   assert.ok(results.length);
   console.log('emulator samples', JSON.stringify(results));
 } finally {
-  if (tracing) stopTrace();
-  if (send && hostTrace)
+  if (send && applyTrace)
     await send('Runtime.evaluate', { expression: 'window.urivfEndApply?.()' }).catch(() => {});
   if (send && debug) await send('Debugger.disable').catch(() => {});
   if (send && override) await send('Emulation.clearDeviceMetricsOverride').catch(() => {});
