@@ -122,16 +122,7 @@ try {
       (values.engine
         ? 'window.__URIVF_LAYOUT_ENGINE__=' + JSON.stringify(values.engine) + ';'
         : '') +
-      // POC: stage 4 measures the items of one build one by one.
-      (process.env.URIVF_POC_LOCAL ? 'window.__URIVF_LAYOUT_REMOTE__=false;' : '') +
-      (process.env.URIVF_POC_RULES
-        ? 'window.__URIVF_TAFFY_RULES__=' + JSON.stringify(process.env.URIVF_POC_RULES) + ';'
-        : '') +
-      // POC: command order of the host bridge calls, one '|' per animation frame.
-      (process.env.URIVF_POC_SEQ
-        ? 'window.seq=[];(function(){const set=XMLHttpRequest.prototype.setRequestHeader;XMLHttpRequest.prototype.setRequestHeader=function(k,v){if(k==="x-urivf-layout"){try{const b=atob(v);let i=17;const names=[];while(i<b.length){const n=b.charCodeAt(i);names.push(b.slice(i+1,i+1+n));i+=1+n;const l=b.charCodeAt(i)|b.charCodeAt(i+1)<<8|b.charCodeAt(i+2)<<16|b.charCodeAt(i+3)<<24;names.push(l);i+=4+l}window.seq.push(names.join(":"))}catch(e){window.seq.push("?")}}return set.call(this,k,v)}})();'
-        : '') +
-      'window.rafTimes=[];(function tick(t){window.rafTimes.push(t);if(window.seq)window.seq.push("|");requestAnimationFrame(tick)})(performance.now());',
+      'window.rafTimes=[];(function tick(t){window.rafTimes.push(t);requestAnimationFrame(tick)})(performance.now());',
   });
   // Reload only a started app: an early reload can leave an empty document.
   const started = () =>
@@ -272,9 +263,6 @@ try {
     console.log(pass + ' classes', JSON.stringify(breakdown.classes));
     console.log(pass + ' commands', JSON.stringify(breakdown.commands));
     if (values.rows) console.log(pass + ' rows', JSON.stringify(breakdown.rows));
-    // POC: see URIVF_POC_SEQ above.
-    if (process.env.URIVF_POC_SEQ)
-      console.log(pass + ' seq', await evaluate(() => window.seq.splice(0).join(' ')));
   }
 } finally {
   ws?.close();

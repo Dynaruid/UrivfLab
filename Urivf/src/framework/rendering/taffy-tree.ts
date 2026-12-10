@@ -101,7 +101,7 @@ export function registerTaffyFixedLeaf<T extends Box>(
 function fixedLeaf(box: Box): ((node: Box) => Bounds) | undefined {
   const leaf = fixedLeaves.get(Object.getPrototypeOf(box));
   return leaf &&
-    (frameworkRules || pocRules === 'leaf') &&
+    frameworkRules &&
     !unmodeledLeaves.has(box) &&
     !layoutHooks.some((key) => Object.hasOwn(box, key))
     ? leaf
@@ -181,11 +181,10 @@ export function extendTaffyBox<T extends Box>(
   if (!adapter) throw new Error('The base box has no Taffy policy');
   adapters.set(prototype, { ...adapter, ...(hooks as Partial<Adapter>), framework: true });
 }
-// POC: the stage 4 measurement turns the items of one build on one by one.
-const pocRules = (globalThis as { __URIVF_TAFFY_RULES__?: string }).__URIVF_TAFFY_RULES__;
-let frameworkRules = pocRules !== 'none' && pocRules !== 'leaf';
+let frameworkRules = true;
 /** @internal Rule tests lay a framework-owned class out both by its engine
- * rule and as the measurement boundary it was, and compare the two. */
+ * rule and as the measurement boundary it was, and compare the two. Fixed
+ * leaves follow the same switch. */
 export function _setTaffyFrameworkRules(enabled: boolean): void {
   frameworkRules = enabled;
 }
