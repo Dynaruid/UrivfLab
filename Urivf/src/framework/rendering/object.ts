@@ -832,7 +832,7 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
     this.layoutCallbacks.add(node);
   }
   private pendingDraft: LayoutDraft | undefined;
-  /** @internal Invalidate an IPC layout when the tree changes outside its continuation. */
+  /** @internal Invalidate an asynchronous layout when the tree changes outside its continuation. */
   private publishedLayout = true;
   /** @internal Input arriving between native responses reads the last published frame. */
   get readingPublishedLayout(): boolean {
@@ -1018,8 +1018,8 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
           for (const observe of [...this.geometryObservers])
             if (!draft.obsolete && this.geometryObservers.has(observe))
               yield* readLayout(observe());
-        // A branch may already have installed a Rust forecast in the mirror.
-        // Complete those commits before discarding this generation's JS draft.
+        // A branch may have queued prepared trees in the mirror. Publish them
+        // before discarding this generation's JS draft.
         yield* readLayout(flushTaffyTrees(this.taffy));
         if (deferred && !draft.obsolete) {
           if (![...this.dirtyLayout].every((node) => deferred.has(node)))
@@ -4618,7 +4618,7 @@ export abstract class RenderBox<
     return this.runLayout(constraints, options);
   }
   private static readonly standardLayout = RenderBox.prototype.layout;
-  /** @internal A known constraint may be supplied to the ordinary layout method before IPC. */
+  /** @internal A known constraint may be supplied to the ordinary layout method before the engine call. */
   get _usesDefaultBoxLayout(): boolean {
     return this.layout === RenderBox.standardLayout;
   }

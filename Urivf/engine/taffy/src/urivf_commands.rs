@@ -206,7 +206,6 @@ pub struct ReadyBox {
     pub size: Size,
 }
 pub struct TreeRequest {
-    pub request_forecast: bool,
     pub ready: Vec<ReadyBox>,
     pub root: u32,
     pub bounds: Bounds,
@@ -257,47 +256,10 @@ pub struct RestoredGeometry {
     pub first: u32,
     pub last: u32,
 }
-#[derive(Clone, PartialEq)]
-pub struct ConfirmedBox {
-    pub id: u32,
-    pub alternate: bool,
-}
-#[derive(Clone)]
-pub struct ForecastWave {
-    pub leaves: Vec<ConfirmedBox>,
-}
-#[derive(Clone, Copy, PartialEq)]
-pub struct GeometryFingerprint {
-    pub high: u32,
-    pub low: u32,
-}
-#[derive(Clone)]
-pub struct ForecastPlacement {
-    pub fingerprint: GeometryFingerprint,
-    pub size: Size,
-    pub changed: Vec<GeometryChange>,
-    pub restored: Vec<RestoredGeometry>,
-}
-#[derive(Clone)]
-pub struct TreeForecast {
-    pub ticket: u32,
-    pub waves: Vec<ForecastWave>,
-    pub placement: Option<ForecastPlacement>,
-    pub bounds: Bounds,
-    pub demands: Vec<NodeDemand>,
-}
-pub struct RootForecast {
-    pub root: u32,
-    pub ticket: u32,
-    pub forecast: Option<TreeForecast>,
-}
 pub struct PreparedReceipt {
     pub count: u32,
-    pub forecasts: Vec<RootForecast>,
 }
 pub struct TreeResult {
-    pub prepared_forecasts: Vec<RootForecast>,
-    pub forecast: Option<TreeForecast>,
     pub handle: u32,
     pub demands: Vec<NodeDemand>,
     pub size: Size,
@@ -2154,9 +2116,7 @@ pub struct ExternalRevision {
     pub text: Option<TextPolicy>,
 }
 pub struct PreparedBoxTree {
-    pub known_return: u32,
     pub revisions: Vec<ExternalRevision>,
-    pub fingerprint: Option<GeometryFingerprint>,
     pub root: u32,
     pub bounds: Bounds,
     pub leaves: Vec<ReadyBox>,
@@ -2308,20 +2268,16 @@ pub struct PreparedTreeLayout {
     pub request: TreeRequest,
 }
 pub fn layout_prepared_tree(q: PreparedTreeLayout) -> Result<TreeResult, BackendError> {
-    let receipt = publish_prepared_trees(q.prepared)?;
-    let mut result = layout_tree(q.request)?;
-    result.prepared_forecasts = receipt.forecasts;
-    Ok(result)
+    publish_prepared_trees(q.prepared)?;
+    layout_tree(q.request)
 }
 pub struct PreparedTreeResume {
     pub prepared: Vec<PreparedBoxTree>,
     pub request: TreeResume,
 }
 pub fn resume_prepared_tree(q: PreparedTreeResume) -> Result<TreeResult, BackendError> {
-    let receipt = publish_prepared_trees(q.prepared)?;
-    let mut result = resume_tree(q.request)?;
-    result.prepared_forecasts = receipt.forecasts;
-    Ok(result)
+    publish_prepared_trees(q.prepared)?;
+    resume_tree(q.request)
 }
 
 pub struct ViewportTile {
@@ -3947,20 +3903,16 @@ pub struct ScrollFrameResult {
     pub measure: bool,
     pub pending: Option<FramePlacement>,
     pub limits: Option<ScrollLimits>,
-    pub forecasts: Vec<RootForecast>,
 }
 pub fn scroll_frame(q: ScrollFrameRequest) -> Result<ScrollFrameResult, BackendError> {
     crate::tree::with_tree(|tree| {
-        let mut result = tree
+        let result = tree
             .frames
             .start(q.viewport, q.revision, q.basis, q.slivers)?;
         if !q.prepared.is_empty() {
-            match tree.publish_prepared(q.prepared) {
-                Ok(receipt) => result.forecasts = receipt.forecasts,
-                Err(error) => {
-                    tree.frames.cancel(result.handle);
-                    return Err(error);
-                }
+            if let Err(error) = tree.publish_prepared(q.prepared) {
+                tree.frames.cancel(result.handle);
+                return Err(error);
             }
         }
         Ok(result)
@@ -3968,14 +3920,11 @@ pub fn scroll_frame(q: ScrollFrameRequest) -> Result<ScrollFrameResult, BackendE
 }
 pub fn resume_scroll_frame(q: ScrollFrameResume) -> Result<ScrollFrameResult, BackendError> {
     crate::tree::with_tree(|tree| {
-        let mut result = tree.frames.resume(q.handle, q.measured, q.box_extent)?;
+        let result = tree.frames.resume(q.handle, q.measured, q.box_extent)?;
         if !q.prepared.is_empty() {
-            match tree.publish_prepared(q.prepared) {
-                Ok(receipt) => result.forecasts = receipt.forecasts,
-                Err(error) => {
-                    tree.frames.cancel(result.handle);
-                    return Err(error);
-                }
+            if let Err(error) = tree.publish_prepared(q.prepared) {
+                tree.frames.cancel(result.handle);
+                return Err(error);
             }
         }
         Ok(result)

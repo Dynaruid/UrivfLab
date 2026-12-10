@@ -13,8 +13,6 @@ import type {
   Padding,
   TreeQuery,
   TreeResult,
-  TreeForecast,
-  RootForecast,
   ExternalRevision,
   PreparedBoxTree,
   PreparedReceipt,
@@ -50,15 +48,6 @@ export function taffyRule(rule: Partial<RulePolicy>): RulePolicy {
   return { limit: null, aspect: null, offstage: false, ...rule };
 }
 type LinearShape = { policy: string; id: number; box: Box; boxes: Box[] };
-type RowMeasurement = { index: number; bounds: Bounds; size: Size };
-type SiblingMeasurements = {
-  outer: Bounds;
-  nodes: BoxNode[];
-  waves: RowMeasurement[][];
-  geometry: BoxGeometry[] | undefined;
-};
-/** Only ordinary childless paragraphs may be premeasured for a new sibling. */
-export const paragraphMeasurementPrototypes = new WeakSet<object>();
 /** A paragraph leaf that shares its measured width rows with the engine. The
  * leaf stays a measurement boundary: an uncovered width is still measured here. */
 export interface TaffyTextLeaf<T extends Box = Box> {
@@ -488,86 +477,7 @@ type BranchPlacement = {
   bounds: Bounds;
   nodes: { spec: BoxNode; geometry: BoxGeometry }[];
 };
-type ScopedForecast = { forecast: TreeForecast; boxes: Box[]; members: Set<number> };
 class Mirror {
-  // A sibling at either of the last two widths can use an observed sequence of
-  // demands. The cache holds numeric policies and measurements, without boxes.
-  private readonly siblingMeasurements = new WeakMap<RenderObject, SiblingMeasurements[]>();
-
-  private siblingMembers(id: number, visited: TreeMember[], hasUnvisitedMember: boolean) {
-    const limit = 64;
-    let members: { box: Box; spec: BoxNode }[] = visited;
-    if (hasUnvisitedMember) {
-      const current = new Map(visited.map((member) => [member.spec.id, member]));
-      const pending = [id];
-      members = [];
-      while (pending.length) {
-        const child = pending.pop()!;
-        const changed = current.get(child);
-        const box = changed?.box ?? this.nodes.get(child)?.deref();
-        const spec = changed?.spec ?? (box && this.entries.get(box)?.spec);
-        if (!box || !spec || members.length + pending.length + spec.children.length >= limit)
-          return;
-        members.push({ box, spec });
-        pending.push(...spec.children);
-      }
-      members.reverse();
-    }
-    if (members.length > limit) return;
-    let leaves = 0;
-    for (const { box, spec } of members) {
-      if (spec.external_revision === null) continue;
-      if (
-        box.children.length ||
-        !paragraphMeasurementPrototypes.has(Object.getPrototypeOf(box)) ||
-        layoutHooks.some((key) => Object.hasOwn(box, key))
-      )
-        return;
-      leaves++;
-    }
-    if (leaves) return { members, leaves };
-  }
-  private readonly forecasts = new Map<number, ScopedForecast>();
-  private readonly scopes = new Map<number, { boxes: Box[]; members: Set<number> }>();
-  private readonly lastUsedForecast = new Map<number, TreeForecast>();
-  private readonly playing = new Set<{ root: number; members: Set<number>; valid: boolean }>();
-  private storeForecast(root: number, forecast: TreeForecast): void {
-    if (this.forecasts.size >= 32 && !this.forecasts.has(root))
-      this.forecasts.delete(this.forecasts.keys().next().value!);
-    let scope = this.scopes.get(root);
-    if (!scope) {
-      const boxes = this.registeredBoxes(root);
-      if (!boxes) return;
-      scope = { boxes, members: new Set(boxes.map((b) => this.entries.get(b)!.id)) };
-      if (this.scopes.size >= 16) this.scopes.delete(this.scopes.keys().next().value!);
-      this.scopes.set(root, scope);
-    }
-    this.forecasts.set(root, { forecast, ...scope });
-  }
-  private receiveForecasts(results: RootForecast[], current?: number): void {
-    for (const { root, forecast } of results)
-      if (
-        this.nodes.get(root)?.deref() &&
-        (current === undefined ||
-          (!this.containsRoot(root, current) && !this.containsRoot(current, root)))
-      ) {
-        if (!forecast) throw Error('Missing acknowledged Taffy projection');
-        this.storeForecast(root, forecast);
-      }
-  }
-  private registeredBoxes(root: number): Box[] | undefined {
-    const pending = [root],
-      boxes: Box[] = [];
-    while (pending.length) {
-      const box = this.nodes.get(pending.pop()!)?.deref(),
-        spec = box && this.entries.get(box)?.spec;
-      if (!box || !spec || boxes.length >= 2048 || pending.length + spec.children.length > 2048)
-        return;
-      boxes.push(box);
-      for (const child of spec.children) pending.push(child);
-    }
-    return boxes;
-  }
   // Two recently issued sizes per root, bounded across the view. Only branches
   // whose children's constraints are independent of sibling sizes qualify.
   private readonly branches = new Map<number, BranchPlacement[]>();
@@ -659,15 +569,7 @@ class Mirror {
       }
       const size = template[0]!.size;
       this.prepared.push({
-        input: {
-          root,
-          known_return: 0,
-          bounds: outer,
-          leaves,
-          expected: size,
-          fingerprint: null,
-          revisions,
-        },
+        input: { root, bounds: outer, leaves, expected: size, revisions },
         boxes,
       });
 
@@ -675,8 +577,6 @@ class Mirror {
         size,
         changed,
         restored: [],
-        forecast: null,
-        prepared_forecasts: [],
         handle: 0,
         demands: [],
         visited: 0,
@@ -686,12 +586,7 @@ class Mirror {
     });
   }
 
-  private readonly linearPlacements = new Map<string, readonly BoxGeometry[]>();
-  private prepared: {
-    input: PreparedBoxTree;
-    boxes: Box[];
-    previous?: TreeForecast | undefined;
-  }[] = [];
+  private prepared: { input: PreparedBoxTree; boxes: Box[] }[] = [];
   private overlapsPrepared(root: number): boolean {
     return this.prepared.some(
       ({ input }) => this.containsRoot(input.root, root) || this.containsRoot(root, input.root),
@@ -707,17 +602,14 @@ class Mirror {
               if (receipt.count !== items.length) throw Error('Incomplete prepared Taffy batch');
               return receipt;
             })
-          : { count: 0, forecasts: [] },
+          : { count: 0 },
       ),
-      (receipt) => this.receiveForecasts(receipt.forecasts),
+      () => {},
     );
   }
 
   scrollFrame<T extends ScrollFrameResult>(send: (items: PreparedBoxTree[]) => LayoutResult<T>) {
-    return afterLayout(this.submit(send), (reply) => {
-      this.receiveForecasts(reply.forecasts);
-      return reply;
-    });
+    return this.submit(send);
   }
 
   private submit<T extends TreeResult | PreparedReceipt | ScrollFrameResult>(
@@ -730,27 +622,12 @@ class Mirror {
     const fail = (error: unknown): never => {
       // A lost response could have committed on the host. Re-register the
       // affected nodes with fresh handles on the retry in either case.
-      this.linearPlacements.clear();
       this.branches.clear();
-      this.forecasts.clear();
-      this.lastUsedForecast.clear();
-      this.scopes.clear();
       for (const item of group) for (const box of item.boxes) this.remove(box);
       throw error;
     };
     try {
-      const result = afterLayout(send(group.map((item) => item.input)), (reply) => {
-        const forecasts =
-          'prepared_forecasts' in reply ? reply.prepared_forecasts : reply.forecasts;
-        for (const response of forecasts) {
-          if (response.forecast) continue;
-          const saved = group.find((item) => item.input.root === response.root)?.previous;
-          if (!saved || !response.ticket || saved.ticket !== response.ticket)
-            throw Error('Unrecognized Taffy projection ticket');
-          response.forecast = saved;
-        }
-        return reply;
-      });
+      const result = send(group.map((item) => item.input));
       if (!(result instanceof Promise)) return result;
       const done = result.catch(fail).finally(() => {
         this.publishing = undefined;
@@ -860,7 +737,6 @@ class Mirror {
     for (let node: RenderObject | undefined = box; node; node = node.parent) {
       const entry = this.entries.get(node as Box);
       if (!entry) break;
-      this.scopes.delete(entry.id);
       if (entry.revision < 0) break;
       entry.revision = -1;
       entry.shape = undefined;
@@ -874,10 +750,6 @@ class Mirror {
     if (entry.spec) this.removed.add(entry.id);
     this.nodes.delete(entry.id);
     this.branches.delete(entry.id);
-    this.lastUsedForecast.delete(entry.id);
-    for (const [root, scope] of this.forecasts)
-      if (scope.members.has(entry.id)) this.forecasts.delete(root);
-    for (const scope of this.playing) if (scope.members.has(entry.id)) scope.valid = false;
     this.entries.delete(box);
     this.retired.unregister(box);
     handles.delete(box);
@@ -891,7 +763,6 @@ class Mirror {
     session: TaffySession,
   ): LayoutResult<TreeResult> | undefined {
     const dry = query !== 'Layout';
-    let hasUnvisitedMember = false;
     const changed: BoxNode[] = [];
     const visited: TreeMember[] = [];
     const visit = (box: Box): number | undefined => {
@@ -907,10 +778,7 @@ class Mirror {
         !box.needsLayout &&
         !entry.needsPublication &&
         entry.children === box.children;
-      if (clean && box !== root) {
-        hasUnvisitedMember = true;
-        return entry!.id;
-      }
+      if (clean && box !== root) return entry!.id;
       const adapter = boxAdapter(box);
       const external = !adapter;
       if ((external && box === root) || (dry && adapter?.wetOnly)) return;
@@ -922,10 +790,7 @@ class Mirror {
         this.retired.register(box, entry.id, box);
       }
 
-      if (clean) {
-        hasUnvisitedMember = true;
-        return entry.id;
-      }
+      if (clean) return entry.id;
       const children: number[] = [];
       if (!external)
         for (const child of adapter!.children?.(box) ?? box.children) {
@@ -1036,28 +901,8 @@ class Mirror {
     };
     const chain = linear();
     const removed = Array.from(this.removed);
-    const canPrepare = chain && execution.draft && chain.boxes.length <= 64;
-    const placementKey = (size: Size) =>
-      chain!.key +
-      '/' +
-      (Object.is(size.width, -0) ? '-0' : size.width) +
-      '/' +
-      (Object.is(size.height, -0) ? '-0' : size.height);
     const branchEligible = !dry && !chain && !!execution.draft && isEngineLayoutSession(session);
     const outer = bounds(constraints);
-    const rowParent = branchEligible && root.parent;
-    let row: ReturnType<Mirror['siblingMembers']>;
-    let measuredWaves: RowMeasurement[][] | undefined;
-    const lease =
-      branchEligible && !changed.length && !removed.length ? this.forecasts.get(id) : undefined;
-    const forecast = lease?.forecast;
-    const overlaps = (root: number, members: Set<number>) =>
-      (!dry && (members.has(id) || this.containsRoot(id, root))) ||
-      removed.some((n) => members.has(n)) ||
-      changed.some((n) => members.has(n.id) || n.children.some((child) => members.has(child)));
-    for (const [root, scope] of this.forecasts)
-      if (overlaps(root, scope.members)) this.forecasts.delete(root);
-    for (const scope of this.playing) if (overlaps(scope.root, scope.members)) scope.valid = false;
     const revisionOnly = changed.every((n) => {
       const box = this.nodes.get(n.id)?.deref();
       return (
@@ -1068,16 +913,10 @@ class Mirror {
       ? changed.map((n) => ({ id: n.id, revision: n.external_revision!, text: n.text }))
       : [];
     let reused = false;
-    let usedForecast = false;
     return afterLayout(
       layoutSteps(this, function* () {
         const ready: ReadyBox[] = [];
-        if (
-          branchEligible &&
-          revisionOnly &&
-          !removed.length &&
-          !(forecast?.placement && equalPolicy(forecast.bounds, outer))
-        ) {
+        if (branchEligible && revisionOnly && !removed.length) {
           const branch = this.branches.get(id)?.find((b) => equalPolicy(b.bounds, outer));
           if (branch) {
             const boxes = branch.nodes.map(({ spec }) => this.nodes.get(spec.id)?.deref());
@@ -1144,180 +983,8 @@ class Mirror {
           );
           const leaf = { id: chain.id, bounds: known, size: measurement.size! };
           ready.push(leaf);
-          if (canPrepare && revisionOnly && !removed.length && !this.removed.size) {
-            const template = this.linearPlacements.get(placementKey(leaf.size));
-            if (template && chain.boxes.every((box) => this.entries.get(box)?.spec)) {
-              reused = true;
-              return yield* readLayout(
-                this.prepareGeometry(session, chain.boxes, template, id, outer, ready, revisions),
-              );
-            }
-          }
-        }
-        if (!ready.length && forecast && equalPolicy(forecast.bounds, outer)) {
-          const playing = { root: id, members: lease!.members, valid: true };
-          this.playing.add(playing);
-          try {
-            let matches = true;
-            for (const wave of forecast.waves) {
-              const leaves = wave.leaves.map((ref) => {
-                const box = this.nodes.get(ref.id)?.deref();
-                const entry = box && this.entries.get(box);
-                const geometry = ref.alternate ? entry?.alternate : entry?.geometry;
-                return box && geometry && { box, geometry, id: ref.id };
-              });
-              if (leaves.some((leaf) => !leaf)) {
-                matches = false;
-                break;
-              }
-              for (const leaf of leaves) {
-                const { box, geometry: d, id } = leaf!;
-                const m = yield* readLayout(
-                  externalMeasurement(
-                    box,
-                    {
-                      id,
-                      bounds: d.bounds,
-                      kind: 'Layout',
-                      argument: 0,
-                    },
-                    session,
-                  ),
-                );
-                const size = m.size!;
-                ready.push({ id, bounds: d.bounds, size });
-                if (!Object.is(size.width, d.size.width) || !Object.is(size.height, d.size.height))
-                  matches = false;
-              }
-              if (!matches || !playing.valid) break;
-            }
-            if (matches && playing.valid) {
-              const projection = forecast.placement;
-              if (projection) {
-                const boxes = lease!.boxes;
-                if (boxes && !this.overlapsPrepared(id) && !this.removed.size) {
-                  if (this.prepared.length >= 64) yield* readLayout(this.flush(session));
-                  const previous = this.lastUsedForecast.get(id);
-                  if (this.lastUsedForecast.size >= 32 && !previous)
-                    this.lastUsedForecast.delete(this.lastUsedForecast.keys().next().value!);
-                  this.lastUsedForecast.set(id, forecast);
-                  this.prepared.push({
-                    boxes,
-                    previous,
-                    input: {
-                      root: id,
-                      known_return: previous?.ticket ?? 0,
-                      bounds: outer,
-                      leaves: [],
-                      expected: projection.size,
-                      fingerprint: projection.fingerprint,
-                      revisions: [],
-                    },
-                  });
-
-                  usedForecast = true;
-                  return {
-                    ...projection,
-                    handle: 0,
-                    demands: [],
-                    visited: 0,
-                    modeled: 0,
-                    scalar: null,
-                    forecast: null,
-                    prepared_forecasts: [],
-                  };
-                }
-              } else {
-                const children = forecast.demands.map((d) => this.nodes.get(d.id)?.deref());
-                if (children.every((child): child is Box => !!child))
-                  for (let i = 0; i < children.length; i++) {
-                    const d = forecast.demands[i]!;
-                    const m = yield* readLayout(externalMeasurement(children[i]!, d, session));
-                    ready.push({ id: d.id, bounds: d.bounds, size: m.size! });
-                  }
-              }
-            }
-          } finally {
-            this.playing.delete(playing);
-          }
-        }
-        if (rowParent && !ready.length && this.entries.get(root)?.mixed)
-          row = this.siblingMembers(id, visited, hasUnvisitedMember);
-        if (row && rowParent) {
-          const { members } = row;
-          measuredWaves = [];
-          // Ordered postorder and child arity identify the edges. A previously
-          // registered sibling can use this match at a new width as well.
-          const matchingRow = this.siblingMeasurements.get(rowParent)?.find(
-            (sample) =>
-              equalPolicy(sample.outer, outer) &&
-              sample.nodes.length === members.length &&
-              members.every(({ spec }, i) => {
-                const old = sample.nodes[i]!;
-                return (
-                  (spec.external_revision === null) === (old.external_revision === null) &&
-                  spec.children.length === old.children.length &&
-                  sameLayoutPolicies(spec, old, false)
-                );
-              }),
-          );
-          let sameSizes = true;
-          for (const wave of matchingRow?.waves ?? []) {
-            const actual: RowMeasurement[] = [];
-            for (const leaf of wave) {
-              execution.draft?.checkContinuation();
-              const { box, spec } = members[leaf.index]!;
-              const size = (yield* readLayout(
-                externalMeasurement(
-                  box,
-                  {
-                    id: spec.id,
-                    bounds: leaf.bounds,
-                    kind: 'Layout',
-                    argument: 0,
-                  },
-                  session,
-                ),
-              )).size!;
-              ready.push({ id: spec.id, bounds: leaf.bounds, size });
-              actual.push({ index: leaf.index, bounds: leaf.bounds, size });
-              sameSizes &&=
-                Object.is(size.width, leaf.size.width) && Object.is(size.height, leaf.size.height);
-            }
-            measuredWaves.push(actual);
-            // The next wave may depend on these sizes. Let Rust determine its
-            // constraints if any paragraph measured differently.
-            if (!sameSizes) break;
-          }
-          execution.draft?.checkContinuation();
-          if (
-            matchingRow?.geometry &&
-            sameSizes &&
-            ready.length === row.leaves &&
-            revisionOnly &&
-            !removed.length &&
-            !this.removed.size &&
-            members.every(({ box }) => this.entries.get(box)?.spec)
-          ) {
-            // All constraints, policies and measurements match a completed
-            // Rust layout. The next scroll or tree request verifies the live
-            // registered tree before publishing the current draft.
-            reused = true;
-            return yield* readLayout(
-              this.prepareGeometry(
-                session,
-                members.map(({ box }) => box).reverse(),
-                matchingRow.geometry,
-                id,
-                outer,
-                ready,
-                revisions,
-              ),
-            );
-          }
         }
         const request = {
-          request_forecast: branchEligible,
           ready,
           root: id,
           bounds: bounds(constraints),
@@ -1333,7 +1000,6 @@ class Mirror {
               : session.layoutTree(request),
           ),
         );
-        this.receiveForecasts(result.prepared_forecasts, id);
         while (result.handle) {
           if (chain && result.demands.length === 1) {
             const demand = result.demands[0]!;
@@ -1367,25 +1033,6 @@ class Mirror {
             }
             throw error;
           }
-          if (measuredWaves) {
-            const wave: RowMeasurement[] = [];
-            for (const [i, demand] of result.demands.entries()) {
-              const size = measured[i]!.size;
-              const index = row!.members.findIndex((member) => member.spec.id === demand.id);
-              if (
-                demand.kind !== 'Layout' ||
-                !size ||
-                index < 0 ||
-                wave.some((m) => m.index === index) ||
-                measuredWaves.some((w) => w.some((m) => m.index === index))
-              ) {
-                measuredWaves = undefined;
-                break;
-              }
-              wave.push({ index, bounds: demand.bounds, size });
-            }
-            measuredWaves?.push(wave);
-          }
           const boundaries = root.owner?._frameDiagnostics?.boundaries;
           if (boundaries) {
             const seen = new Set<string>();
@@ -1403,7 +1050,6 @@ class Mirror {
                 : session.resumeTree(reply),
             ),
           );
-          this.receiveForecasts(result.prepared_forecasts, id);
         }
         return result;
       }),
@@ -1453,17 +1099,7 @@ class Mirror {
             apply.add(box);
           }
         }
-        if (result.forecast && !this.removed.size) this.storeForecast(id, result.forecast);
-        if (branchEligible && !reused && !usedForecast) this.rememberBranch(id, outer);
-        if (canPrepare && chain && !reused) {
-          const geometry = chain.boxes.map((box) => this.entries.get(box)?.geometry);
-          if (geometry.every((g): g is BoxGeometry => !!g)) {
-            const key = placementKey(geometry.at(-1)!.size);
-            if (this.linearPlacements.size >= 512 && !this.linearPlacements.has(key))
-              this.linearPlacements.delete(this.linearPlacements.keys().next().value!);
-            this.linearPlacements.set(key, geometry);
-          }
-        }
+        if (branchEligible && !reused) this.rememberBranch(id, outer);
         for (const item of visited)
           if (item.box.needsLayout || item.entry.needsPublication) apply.add(item.box);
         const draft = execution.draft;
@@ -1476,42 +1112,6 @@ class Mirror {
             draft.visited.add(box);
           }
           draft.checkContinuation();
-        }
-        if (rowParent && row && measuredWaves) {
-          // The engine sized these paragraphs from their width rows, so no demand
-          // named them. A sibling measures them last, at the constraints found here.
-          const modeled: RowMeasurement[] = [];
-          for (const [index, { box, spec }] of row.members.entries()) {
-            const geometry = (spec.text || spec.fixed) && this.entries.get(box)?.geometry;
-            if (geometry && !measuredWaves.some((wave) => wave.some((m) => m.index === index)))
-              modeled.push({
-                index,
-                bounds: geometry.bounds,
-                size: geometry.size,
-              });
-          }
-          if (modeled.length) measuredWaves.push(modeled);
-        }
-        if (
-          rowParent &&
-          row &&
-          measuredWaves?.reduce((count, wave) => count + wave.length, 0) === row.leaves
-        ) {
-          // Rust can omit demands for clean members. Never reuse a partial
-          // sequence as a template for a sibling with different cached bounds.
-          const prior = this.siblingMeasurements.get(rowParent) ?? [];
-          const geometry = row.members.map(({ box }) => this.entries.get(box)?.geometry).reverse();
-          this.siblingMeasurements.set(rowParent, [
-            {
-              outer,
-              nodes: row.members.map(({ spec }) => spec),
-              waves: measuredWaves,
-              geometry: geometry.every((item): item is BoxGeometry => item !== undefined)
-                ? geometry
-                : undefined,
-            },
-            ...prior.filter((sample) => !equalPolicy(sample.outer, outer)).slice(0, 1),
-          ]);
         }
         // The Rust diff is against its own last result. If the frontend discards
         // this frame, Rust may omit an identical offset when the frame is retried.

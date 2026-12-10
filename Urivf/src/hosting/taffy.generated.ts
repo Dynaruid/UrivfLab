@@ -343,11 +343,6 @@ export interface ColumnSizes {
   "total": number;
 }
 
-export interface ConfirmedBox {
-  "id": number;
-  "alternate": boolean;
-}
-
 export interface ConstraintVerdict {
   "valid": boolean;
   "same": boolean;
@@ -685,17 +680,6 @@ export interface FlexStep {
   "result": FlexPlacement | null;
 }
 
-export interface ForecastPlacement {
-  "fingerprint": GeometryFingerprint;
-  "size": Size;
-  "changed": Array<GeometryChange>;
-  "restored": Array<RestoredGeometry>;
-}
-
-export interface ForecastWave {
-  "leaves": Array<ConfirmedBox>;
-}
-
 export interface FrameAdvance {
   "mask": number;
   "values": Array<number>;
@@ -747,11 +731,6 @@ export interface GeometryChange {
 }
 
 export type GeometryField = "MinWidth" | "MaxWidth" | "MinHeight" | "MaxHeight" | "Width" | "Height" | "X" | "Y" | "Overflow" | "OverflowExtent";
-
-export interface GeometryFingerprint {
-  "high": number;
-  "low": number;
-}
 
 export interface GeometryValue {
   "field": GeometryField;
@@ -1289,9 +1268,7 @@ export interface PopupPlacement {
 }
 
 export interface PreparedBoxTree {
-  "known_return": number;
   "revisions": Array<ExternalRevision>;
-  "fingerprint": GeometryFingerprint | null;
   "root": number;
   "bounds": Bounds;
   "leaves": Array<ReadyBox>;
@@ -1300,7 +1277,6 @@ export interface PreparedBoxTree {
 
 export interface PreparedReceipt {
   "count": number;
-  "forecasts": Array<RootForecast>;
 }
 
 export interface PreparedTreeLayout {
@@ -1382,12 +1358,6 @@ export interface RestoredGeometry {
   "after": number;
   "first": number;
   "last": number;
-}
-
-export interface RootForecast {
-  "root": number;
-  "ticket": number;
-  "forecast": TreeForecast | null;
 }
 
 export interface RotatedBox {
@@ -1500,7 +1470,6 @@ export interface ScrollFrameResult {
   "measure": boolean;
   "pending": FramePlacement | null;
   "limits": ScrollLimits | null;
-  "forecasts": Array<RootForecast>;
 }
 
 export interface ScrollFrameResume {
@@ -2165,14 +2134,6 @@ export interface TreeDistanceProgress {
   "more": boolean;
 }
 
-export interface TreeForecast {
-  "ticket": number;
-  "waves": Array<ForecastWave>;
-  "placement": ForecastPlacement | null;
-  "bounds": Bounds;
-  "demands": Array<NodeDemand>;
-}
-
 export interface TreeIndex {
   "kind": TreeIndexKind;
   "extent": number;
@@ -2212,7 +2173,6 @@ export interface TreeRankProgress {
 }
 
 export interface TreeRequest {
-  "request_forecast": boolean;
   "ready": Array<ReadyBox>;
   "root": number;
   "bounds": Bounds;
@@ -2223,8 +2183,6 @@ export interface TreeRequest {
 }
 
 export interface TreeResult {
-  "prepared_forecasts": Array<RootForecast>;
-  "forecast": TreeForecast | null;
   "handle": number;
   "demands": Array<NodeDemand>;
   "size": Size;
@@ -2372,7 +2330,7 @@ export interface WrapResult {
   "offsets": Array<Offset>;
 }
 
-export const taffyVersion = 3357346611;
+export const taffyVersion = 2661708847;
 
 function readAbsorbedSpace(r: PacketReader): AbsorbedSpace {
   return {
@@ -2805,13 +2763,6 @@ function readColumnSizes(r: PacketReader): ColumnSizes {
   };
 }
 
-function readConfirmedBox(r: PacketReader): ConfirmedBox {
-  return {
-    "id": r.u32(),
-    "alternate": r.bool(),
-  };
-}
-
 function readConstraintVerdict(r: PacketReader): ConstraintVerdict {
   return {
     "valid": r.bool(),
@@ -3187,21 +3138,6 @@ function readFlexStep(r: PacketReader): FlexStep {
   };
 }
 
-function readForecastPlacement(r: PacketReader): ForecastPlacement {
-  return {
-    "fingerprint": readGeometryFingerprint(r),
-    "size": readSize(r),
-    "changed": r.list(12, (r) => readGeometryChange(r)),
-    "restored": r.list(12, (r) => readRestoredGeometry(r)),
-  };
-}
-
-function readForecastWave(r: PacketReader): ForecastWave {
-  return {
-    "leaves": r.list(8, (r) => readConfirmedBox(r)),
-  };
-}
-
 function readFrameAdvance(r: PacketReader): FrameAdvance {
   return {
     "mask": r.u32(),
@@ -3262,18 +3198,6 @@ function readGeometryChange(r: PacketReader): GeometryChange {
 
 function readGeometryField(r: PacketReader): GeometryField {
   return r.enumeration(["MinWidth","MaxWidth","MinHeight","MaxHeight","Width","Height","X","Y","Overflow","OverflowExtent"] as const);
-}
-
-function writeGeometryFingerprint(w: PacketWriter, value: GeometryFingerprint): void {
-  w.u32(value["high"]);
-  w.u32(value["low"]);
-}
-
-function readGeometryFingerprint(r: PacketReader): GeometryFingerprint {
-  return {
-    "high": r.u32(),
-    "low": r.u32(),
-  };
 }
 
 function readGeometryValue(r: PacketReader): GeometryValue {
@@ -3905,9 +3829,7 @@ function writePopupPlacement(w: PacketWriter, value: PopupPlacement): void {
 }
 
 function writePreparedBoxTree(w: PacketWriter, value: PreparedBoxTree): void {
-  w.u32(value["known_return"]);
   w.list(value["revisions"], (w, item) => writeExternalRevision(w, item));
-  w.optional(value["fingerprint"], (w, item) => writeGeometryFingerprint(w, item));
   w.u32(value["root"]);
   writeBounds(w, value["bounds"]);
   w.list(value["leaves"], (w, item) => writeReadyBox(w, item));
@@ -3917,7 +3839,6 @@ function writePreparedBoxTree(w: PacketWriter, value: PreparedBoxTree): void {
 function readPreparedReceipt(r: PacketReader): PreparedReceipt {
   return {
     "count": r.u32(),
-    "forecasts": r.list(12, (r) => readRootForecast(r)),
   };
 }
 
@@ -4013,14 +3934,6 @@ function readRestoredGeometry(r: PacketReader): RestoredGeometry {
     "after": r.u32(),
     "first": r.u32(),
     "last": r.u32(),
-  };
-}
-
-function readRootForecast(r: PacketReader): RootForecast {
-  return {
-    "root": r.u32(),
-    "ticket": r.u32(),
-    "forecast": r.optional((r) => readTreeForecast(r)),
   };
 }
 
@@ -4141,7 +4054,6 @@ function readScrollFrameResult(r: PacketReader): ScrollFrameResult {
     "measure": r.bool(),
     "pending": r.optional((r) => readFramePlacement(r)),
     "limits": r.optional((r) => readScrollLimits(r)),
-    "forecasts": r.list(12, (r) => readRootForecast(r)),
   };
 }
 
@@ -4961,16 +4873,6 @@ function readTreeDistanceProgress(r: PacketReader): TreeDistanceProgress {
   };
 }
 
-function readTreeForecast(r: PacketReader): TreeForecast {
-  return {
-    "ticket": r.u32(),
-    "waves": r.list(4, (r) => readForecastWave(r)),
-    "placement": r.optional((r) => readForecastPlacement(r)),
-    "bounds": readBounds(r),
-    "demands": r.list(48, (r) => readNodeDemand(r)),
-  };
-}
-
 function writeTreeIndex(w: PacketWriter, value: TreeIndex): void {
   writeTreeIndexKind(w, value["kind"]);
   w.f64(value["extent"]);
@@ -5022,7 +4924,6 @@ function readTreeRankProgress(r: PacketReader): TreeRankProgress {
 }
 
 function writeTreeRequest(w: PacketWriter, value: TreeRequest): void {
-  w.bool(value["request_forecast"]);
   w.list(value["ready"], (w, item) => writeReadyBox(w, item));
   w.u32(value["root"]);
   writeBounds(w, value["bounds"]);
@@ -5034,8 +4935,6 @@ function writeTreeRequest(w: PacketWriter, value: TreeRequest): void {
 
 function readTreeResult(r: PacketReader): TreeResult {
   return {
-    "prepared_forecasts": r.list(12, (r) => readRootForecast(r)),
-    "forecast": r.optional((r) => readTreeForecast(r)),
     "handle": r.u32(),
     "demands": r.list(48, (r) => readNodeDemand(r)),
     "size": readSize(r),

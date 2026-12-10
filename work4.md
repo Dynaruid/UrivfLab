@@ -261,3 +261,59 @@ Android(Pixel 5 AVD, Elevation 폭 변경 8회):
 | Android Elevation layout p50 | 22.7 | 23.0 | 24.6 | 21.7~28.3 |
 
 - 모두 기준선의 ±10% 안이다. Android 타일 좌표·시맨틱은 3단계 빌드와 같고 텍스트 모델 불일치는 0건이다.
+
+### 5단계. 측정 후 결정하는 단순화
+
+**프로파일.** 소스맵을 넣은 Release 빌드(측정 전용, 커밋하지 않음)에서 Components 1차 스윕을 세 번 찍었다(1ms 표본, `taffy-windows-resize.mjs --profile`). 레이아웃(`PipelineOwner.flushLayout`) 안의 자기 시간 2,754ms를 나누면 다음과 같다.
+
+| 항목 | 비중 |
+| --- | --- |
+| 렌더 객체의 레이아웃·무효화 코드(`object.ts` 등) | 27.6% |
+| 레이아웃 중 위젯 빌드(LayoutBuilder) | 21.1% |
+| WASM 엔진 | 13.7% |
+| Taffy 어댑터(`taffy-tree.ts` 등) | 13.1% |
+| 기타(값 비교·기하 등) | 7.7% |
+| 페인팅·UI 값 | 6.4% |
+| 세션·패킷 캐시·전송 계측 | 5.9% |
+| `layout-result.ts`(제너레이터 보조 함수) | 3.1% |
+| 패킷 인코딩·디코딩 | 1.4% |
+
+- 전체 바쁜 시간에서 레이아웃은 약 47%다. 나머지는 페인트, 시맨틱, 프레임 제출이다.
+
+**1. 제너레이터 기반 레이아웃 — 유지(타입·주석만 정리).** `flushLayoutSteps`, `performLayoutInScope`, 트리 레이아웃 루프(`Mirror.run`), `singleBoxLayout`을 직접 호출로 바꾼 측정 빌드(`d63c3b47…`)와 4단계 빌드를 번갈아 10쌍 쟀다. 1차 스윕 layout p50 중앙값은 12.19 대 12.26ms(−0.6%), 2차는 10.21 대 10.47ms(−2.5%)로 기준(10%)에 크게 못 미친다. 코드는 되돌리고 `layout-result.ts`와 `object.ts`의 주석에서 호스트 IPC 설명을 "비동기 사용자 delegate"로 고쳤다. `LayoutResult<T>`는 비동기 delegate를 위해 그대로 둔다.
+
+**2. 왕복을 피하려던 휴리스틱.** 페이지 전역 값으로 하나씩 끄는 측정 빌드(`196baa71…`)로 쟀다. 같은 라운드 안에서도 기계가 점점 느려져서, 순서를 바꾼 반복과 ABBA 순서로 다시 쟀다.
+
+| 휴리스틱 | 끈 쪽의 layout p50 변화 | 결정 |
+| --- | --- | --- |
+| forecast wave | Components −19% / −4% / −7%, 호출당 왕복 1.6 → 0.9ms | 지움 |
+| 형제 측정 순서 재사용 | ABBA −2% / −5% / −10% | 지움 |
+| `linearPlacements` | ABBA −8% / −9% / −25% (처음의 +11~29%는 측정 순서 탓) | 지움 |
+| 제목 크기 재사용 | 스크롤 프레임 쪽 절반만 끈 측정은 Color·Elevation 모두 차이 없음 | 유지 |
+
+- forecast: Rust 계약에서 `TreeRequest.request_forecast`, `TreeResult.forecast`·`prepared_forecasts`, `PreparedReceipt.forecasts`, `ScrollFrameResult.forecasts`, `PreparedBoxTree.fingerprint`·`known_return`과 관련 타입을 지웠다. 엔진의 투영 보관(`IssuedProjection`, 지문, 읽기 전용 예측 패스)과 TS 미러의 예측 임대·재생 상태도 지웠다.
+- 형제 측정 순서 재사용(`siblingMembers`, `siblingMeasurements`, 문단 프로토타입 등록)과 `linearPlacements` 템플릿을 지웠다. 선형 체인의 제약 기억(`linearConstraints`)과 분기 재사용(`branches`)은 이 기획의 대상이 아니어서 남겼다.
+- 제목 크기 재사용은 지우지 않았다. 어댑터가 기억한 높이는 스크롤 프레임 등록(revision)의 일부여서, 다 지우면 다시 방문한 폭의 프레임이 개별 경로로 떨어진다(테스트에서 BoxAdapter 개별 계산 6회). 기획의 "나빠지는 것은 남긴다"에 해당한다.
+- 테스트: forecast 전용 테스트 1개를 지우고, 휴리스틱의 호출 순서를 확인하던 3개는 새 순서로 고쳤다(기하 결과는 같다). Urivf 84개, SDK·CLI·패키지 50개(건너뜀 1개), `cargo test`가 통과한다.
+
+크기: `runtime/taffy.wasm` 630,583 → 609,645 B, Windows 실행 파일 26,503,680 → 26,494,976 B.
+
+수치(빌드 `2ab3312e…`, 4단계 빌드와 ABBA 3라운드, 1차 스윕 layout p50 ms):
+
+| 화면 | 5단계 중앙값 | 4단계 중앙값 | 라운드별 차이 | 호출 수(프레임당 p50) |
+| --- | --- | --- | --- | --- |
+| Components | 8.82 | 9.56 | −0.6% / −14.7% / −7.9% | 13 → 13 |
+| Color | 3.80 | 4.35 | −11.8% / −11.6% / −13.4% | 19 → 20 |
+| Elevation | 7.67 | 8.39 | −6.1% / −11.6% / −9.5% | 26 → 36 |
+
+- 호출 수는 늘었지만 forecast 계산이 빠져 호출당 시간이 줄었다(Elevation 1.3~1.4 → 1.0~1.2ms).
+
+Android x64 APK 24,614,871 → 24,606,375 B. 에뮬레이터 Elevation(5회, 3회째는 첫 폭 변경에서 엔진 왕복 3.6ms에 JS 쪽이 느렸던 튀는 값):
+
+| 항목 | 1 | 2 | 3 | 4 | 5 | 중앙값 | 4단계 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 첫 폭 변경(ms) | 34.2 | 30.4 | 62.9 | 42.3 | 27.9 | 34.2 | 36.1 |
+| layout p50(ms) | 21.3 | 23.7 | 21.5 | 18.3 | 23.8 | 21.5 | 23.0 |
+
+- 타일 좌표·시맨틱은 다섯 번 모두 4단계 빌드와 같고 텍스트 모델 불일치는 0건이다.
+- 프로파일용으로 `taffy-windows-resize.mjs`에 `--profile <file.cpuprofile>`을 남겼다(1ms 표본. 더 촘촘하면 응답이 연결 한도를 넘는다).

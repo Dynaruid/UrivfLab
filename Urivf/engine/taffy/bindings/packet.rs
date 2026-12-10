@@ -2,7 +2,7 @@
 use crate::wire::{dispatch, Wire};
 use crate::BackendError;
 
-pub const VERSION: u32 = 3357346611;
+pub const VERSION: u32 = 2661708847;
 
 impl Wire for crate::urivf_commands::AbsorbedSpace {
     const MIN: usize = 16;
@@ -946,20 +946,6 @@ impl Wire for crate::urivf_commands::ColumnSizes {
     }
 }
 
-impl Wire for crate::urivf_commands::ConfirmedBox {
-    const MIN: usize = 8;
-    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
-        Ok(Self {
-            id: Wire::read(bytes)?,
-            alternate: Wire::read(bytes)?,
-        })
-    }
-    fn write(&self, bytes: &mut Vec<u8>) {
-        self.id.write(bytes);
-        self.alternate.write(bytes);
-    }
-}
-
 impl Wire for crate::urivf_commands::ConstraintVerdict {
     const MIN: usize = 8;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
@@ -1858,36 +1844,6 @@ impl Wire for crate::urivf_commands::FlexStep {
     }
 }
 
-impl Wire for crate::urivf_commands::ForecastPlacement {
-    const MIN: usize = 32;
-    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
-        Ok(Self {
-            fingerprint: Wire::read(bytes)?,
-            size: Wire::read(bytes)?,
-            changed: Wire::read(bytes)?,
-            restored: Wire::read(bytes)?,
-        })
-    }
-    fn write(&self, bytes: &mut Vec<u8>) {
-        self.fingerprint.write(bytes);
-        self.size.write(bytes);
-        self.changed.write(bytes);
-        self.restored.write(bytes);
-    }
-}
-
-impl Wire for crate::urivf_commands::ForecastWave {
-    const MIN: usize = 4;
-    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
-        Ok(Self {
-            leaves: Wire::read(bytes)?,
-        })
-    }
-    fn write(&self, bytes: &mut Vec<u8>) {
-        self.leaves.write(bytes);
-    }
-}
-
 impl Wire for crate::urivf_commands::FrameAdvance {
     const MIN: usize = 24;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
@@ -2047,20 +2003,6 @@ impl Wire for crate::urivf_commands::GeometryField {
             Self::OverflowExtent => 9,
         };
         tag.write(bytes);
-    }
-}
-
-impl Wire for crate::urivf_commands::GeometryFingerprint {
-    const MIN: usize = 8;
-    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
-        Ok(Self {
-            high: Wire::read(bytes)?,
-            low: Wire::read(bytes)?,
-        })
-    }
-    fn write(&self, bytes: &mut Vec<u8>) {
-        self.high.write(bytes);
-        self.low.write(bytes);
     }
 }
 
@@ -3523,12 +3465,10 @@ impl Wire for crate::urivf_commands::PopupPlacement {
 }
 
 impl Wire for crate::urivf_commands::PreparedBoxTree {
-    const MIN: usize = 68;
+    const MIN: usize = 60;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
-            known_return: Wire::read(bytes)?,
             revisions: Wire::read(bytes)?,
-            fingerprint: Wire::read(bytes)?,
             root: Wire::read(bytes)?,
             bounds: Wire::read(bytes)?,
             leaves: Wire::read(bytes)?,
@@ -3536,9 +3476,7 @@ impl Wire for crate::urivf_commands::PreparedBoxTree {
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
-        self.known_return.write(bytes);
         self.revisions.write(bytes);
-        self.fingerprint.write(bytes);
         self.root.write(bytes);
         self.bounds.write(bytes);
         self.leaves.write(bytes);
@@ -3547,21 +3485,19 @@ impl Wire for crate::urivf_commands::PreparedBoxTree {
 }
 
 impl Wire for crate::urivf_commands::PreparedReceipt {
-    const MIN: usize = 8;
+    const MIN: usize = 4;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             count: Wire::read(bytes)?,
-            forecasts: Wire::read(bytes)?,
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
         self.count.write(bytes);
-        self.forecasts.write(bytes);
     }
 }
 
 impl Wire for crate::urivf_commands::PreparedTreeLayout {
-    const MIN: usize = 68;
+    const MIN: usize = 64;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             prepared: Wire::read(bytes)?,
@@ -3767,22 +3703,6 @@ impl Wire for crate::urivf_commands::RestoredGeometry {
         self.after.write(bytes);
         self.first.write(bytes);
         self.last.write(bytes);
-    }
-}
-
-impl Wire for crate::urivf_commands::RootForecast {
-    const MIN: usize = 12;
-    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
-        Ok(Self {
-            root: Wire::read(bytes)?,
-            ticket: Wire::read(bytes)?,
-            forecast: Wire::read(bytes)?,
-        })
-    }
-    fn write(&self, bytes: &mut Vec<u8>) {
-        self.root.write(bytes);
-        self.ticket.write(bytes);
-        self.forecast.write(bytes);
     }
 }
 
@@ -4031,7 +3951,7 @@ impl Wire for crate::urivf_commands::ScrollFrameRequest {
 }
 
 impl Wire for crate::urivf_commands::ScrollFrameResult {
-    const MIN: usize = 40;
+    const MIN: usize = 36;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
             revision: Wire::read(bytes)?,
@@ -4043,7 +3963,6 @@ impl Wire for crate::urivf_commands::ScrollFrameResult {
             measure: Wire::read(bytes)?,
             pending: Wire::read(bytes)?,
             limits: Wire::read(bytes)?,
-            forecasts: Wire::read(bytes)?,
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
@@ -4056,7 +3975,6 @@ impl Wire for crate::urivf_commands::ScrollFrameResult {
         self.measure.write(bytes);
         self.pending.write(bytes);
         self.limits.write(bytes);
-        self.forecasts.write(bytes);
     }
 }
 
@@ -5810,26 +5728,6 @@ impl Wire for crate::urivf_commands::TreeDistanceProgress {
     }
 }
 
-impl Wire for crate::urivf_commands::TreeForecast {
-    const MIN: usize = 48;
-    fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
-        Ok(Self {
-            ticket: Wire::read(bytes)?,
-            waves: Wire::read(bytes)?,
-            placement: Wire::read(bytes)?,
-            bounds: Wire::read(bytes)?,
-            demands: Wire::read(bytes)?,
-        })
-    }
-    fn write(&self, bytes: &mut Vec<u8>) {
-        self.ticket.write(bytes);
-        self.waves.write(bytes);
-        self.placement.write(bytes);
-        self.bounds.write(bytes);
-        self.demands.write(bytes);
-    }
-}
-
 impl Wire for crate::urivf_commands::TreeIndex {
     const MIN: usize = 32;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
@@ -5969,10 +5867,9 @@ impl Wire for crate::urivf_commands::TreeRankProgress {
 }
 
 impl Wire for crate::urivf_commands::TreeRequest {
-    const MIN: usize = 64;
+    const MIN: usize = 60;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
-            request_forecast: Wire::read(bytes)?,
             ready: Wire::read(bytes)?,
             root: Wire::read(bytes)?,
             bounds: Wire::read(bytes)?,
@@ -5983,7 +5880,6 @@ impl Wire for crate::urivf_commands::TreeRequest {
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
-        self.request_forecast.write(bytes);
         self.ready.write(bytes);
         self.root.write(bytes);
         self.bounds.write(bytes);
@@ -5995,11 +5891,9 @@ impl Wire for crate::urivf_commands::TreeRequest {
 }
 
 impl Wire for crate::urivf_commands::TreeResult {
-    const MIN: usize = 52;
+    const MIN: usize = 44;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         Ok(Self {
-            prepared_forecasts: Wire::read(bytes)?,
-            forecast: Wire::read(bytes)?,
             handle: Wire::read(bytes)?,
             demands: Wire::read(bytes)?,
             size: Wire::read(bytes)?,
@@ -6011,8 +5905,6 @@ impl Wire for crate::urivf_commands::TreeResult {
         })
     }
     fn write(&self, bytes: &mut Vec<u8>) {
-        self.prepared_forecasts.write(bytes);
-        self.forecast.write(bytes);
         self.handle.write(bytes);
         self.demands.write(bytes);
         self.size.write(bytes);

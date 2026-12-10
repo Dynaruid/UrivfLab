@@ -384,7 +384,6 @@ test('a paragraph leaf is sized from its width rows and asks only for an uncover
       changed,
       removed: [],
       ready: [],
-      request_forecast: false,
       query,
       argument,
     });
@@ -465,7 +464,6 @@ test('laying out a registered subtree at other bounds invalidates its cached par
       changed,
       removed: [],
       ready: [],
-      request_forecast: false,
       query: 'Layout',
       argument: 0,
     });
@@ -1259,7 +1257,20 @@ test('sibling rows measure paragraphs when first laid out and resize them from s
   try {
     owner.setRoot(parent);
     await owner.flushLayout({ width: 70, height: 24 });
-    assert.deepEqual(packets, [0, 'resume', 'resume', 2, 1, 'resume', 0, 'resume', 'resume']);
+    assert.deepEqual(packets, [
+      0,
+      'resume',
+      'resume',
+      0,
+      'resume',
+      'resume',
+      0,
+      'resume',
+      'resume',
+      0,
+      'resume',
+      'resume',
+    ]);
     assert.deepEqual(
       rows.map((box) => box.children[1].size.width),
       [56, 56, 41, 38],
@@ -1271,16 +1282,15 @@ test('sibling rows measure paragraphs when first laid out and resize them from s
     packets.length = 0;
     await owner.flushLayout({ width: 90, height: 28 });
     // Each unwrapped paragraph shared its width row after the first layout, so
-    // the engine sizes every row without a measurement round trip. The second
-    // row equals the first, so its placement joins the next request.
-    assert.deepEqual(packets, [0, { prepared: 1, ready: 2 }, 0]);
+    // the engine sizes every row without a measurement round trip.
+    assert.deepEqual(packets, [0, 0, 0, 0]);
     assert.deepEqual(
       rows.map((box) => box.children[1].size.width),
       [76, 76, 61, 58],
     );
     packets.length = 0;
     await owner.flushLayout({ width: 110, height: 28 });
-    assert.deepEqual(packets, [0, { prepared: 1, ready: 2 }, 0]);
+    assert.deepEqual(packets, [0, 0, 0, 0]);
     assert.deepEqual(
       rows.map((box) => box.children[1].size.width),
       [96, 96, 81, 78],
@@ -1298,7 +1308,7 @@ test('sibling rows measure paragraphs when first laid out and resize them from s
   }
 });
 
-test('a repeated linear policy publishes its actual external measurement with the prepared tree', async () => {
+test('a repeated linear policy sends its known external measurement with the tree request', async () => {
   const wasm = webTaffySession(module),
     calls = [];
   const session = {
@@ -1333,7 +1343,7 @@ test('a repeated linear policy publishes its actual external measurement with th
       ['resume'],
       ['start', null],
       ['resume'],
-      ['prepared', 36],
+      ['start', 36],
     ]);
     assert.deepEqual(child.size, { width: 36, height: 22 });
   } finally {
@@ -1924,11 +1934,7 @@ test('revisited native Wrap branches verify both measured leaves before publicat
   const batches = [];
   const session = engineSessionWith(engine, {
     publishPreparedTrees(items) {
-      batches.push(
-        items.map((item) =>
-          item.fingerprint ? 'issued' : item.leaves.map((leaf) => leaf.size.width),
-        ),
-      );
+      batches.push(items.map((item) => item.leaves.map((leaf) => leaf.size.width)));
       return engine.publishPreparedTrees(items);
     },
   });
@@ -1941,7 +1947,7 @@ test('revisited native Wrap branches verify both measured leaves before publicat
   owner.setRoot(root);
   try {
     for (const width of [55, 35, 55]) await owner.flushLayout({ width, height: 30 });
-    assert.deepEqual(batches.at(-1), ['issued']);
+    assert.deepEqual(batches.at(-1), [[24, 16]]);
     assert.deepEqual(
       leaves.map((child) => child.size.width),
       [24, 16],
@@ -2047,68 +2053,6 @@ test('alternating widths restore earlier Rust geometry while retaining child pla
   } finally {
     owner.setRoot(undefined);
     engine.close();
-  }
-});
-
-test('Rust issues the next external measurement batch for a revisited width including layout overrides', async () => {
-  const wasm = webTaffySession(module),
-    batches = [],
-    proofs = [],
-    calls = [];
-  let reusedTickets = 0;
-  const session = engineSessionWith(wasm, {
-    layoutTree(q) {
-      batches.push(q.ready.map((m) => m.size.width));
-      return wasm.layoutTree(q);
-    },
-    publishPreparedTrees(items) {
-      for (const item of items)
-        if (item.fingerprint) {
-          proofs.push(item.fingerprint);
-          assert.deepEqual(item.leaves, []);
-        }
-      const reply = wasm.publishPreparedTrees(items);
-      reusedTickets += reply.forecasts.filter((r) => r.ticket && !r.forecast).length;
-      return reply;
-    },
-  });
-  class ObservedLeaf extends Fixed {
-    constructor(name, width) {
-      super(width, 8);
-      this.name = name;
-    }
-    layout(c, o) {
-      calls.push(this.name);
-      return super.layout(c, o);
-    }
-  }
-  const children = [new ObservedLeaf('a', 34), new ObservedLeaf('b', 42)].map(
-    (child) => new RenderPadding({ left: 1, top: 0, right: 1, bottom: 0 }, child),
-  );
-  const root = new RenderWrap({ children, spacing: 0, textDirection: 'ltr' }),
-    owner = new PipelineOwner({ taffy: session });
-  owner.setRoot(root);
-  try {
-    for (const width of [60, 35, 60, 35, 60, 35, 60]) {
-      calls.length = 0;
-      await owner.flushLayout({ width, height: 40 });
-      assert.deepEqual(calls, ['a', 'b']);
-    }
-    assert.equal(children[0].child.size.width, 34);
-    assert.equal(children[1].child.size.width, 42);
-    assert.ok(proofs.length > 0);
-    assert.ok(reusedTickets > 0);
-    const before = proofs.length;
-    children[1].child.preferred = { width: 1, height: 8 };
-    calls.length = 0;
-    await owner.flushLayout({ width: 35, height: 40 });
-    assert.deepEqual(calls, ['a', 'b']);
-    assert.equal(children[1].child.size.width, 1);
-    assert.equal(proofs.length, before);
-    assert.equal(children[1].layoutOffset.y, 8);
-  } finally {
-    owner.setRoot(undefined);
-    wasm.close();
   }
 });
 

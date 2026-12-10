@@ -3,7 +3,7 @@ use crate::urivf_commands::*;
 use crate::BackendError;
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
 };
 
 type Answers = HashMap<u32, Vec<(NodeDemand, NodeMeasurement)>>;
@@ -36,36 +36,8 @@ thread_local! {
     static ACTIVE: RefCell<Tree> = RefCell::new(Tree::default());
 }
 
-struct SourceGeometry {
-    id: u32,
-    measured: Option<BoxGeometry>,
-    published: Option<BoxGeometry>,
-    alternate: Option<BoxGeometry>,
-}
-impl SourceGeometry {
-    fn current(&self, tree: &Tree) -> bool {
-        fn equal(saved: Option<BoxGeometry>, current: Option<&BoxGeometry>) -> bool {
-            match (saved, current) {
-                (None, None) => true,
-                (Some(a), Some(b)) => a.same_bits(*b),
-                _ => false,
-            }
-        }
-        equal(self.measured, tree.measured.get(&self.id))
-            && equal(self.published, tree.published.get(&self.id))
-            && equal(self.alternate, tree.alternate.get(&self.id))
-    }
-}
-struct IssuedProjection {
-    root: u32,
-    source: Vec<SourceGeometry>,
-    forecast: TreeForecast,
-    draft: HashMap<u32, BoxGeometry>,
-}
 #[derive(Default)]
 pub struct Tree {
-    projections: VecDeque<IssuedProjection>,
-    next_projection: u32,
     pub(crate) frames: crate::scroll_frame::Frames,
     pub(crate) sections: crate::sections::Sections,
     pub(crate) flex: crate::flex::FlexJobs,
@@ -129,12 +101,6 @@ pub(crate) fn layout(mut request: TreeRequest) -> Result<TreeResult, BackendErro
 }
 
 impl Bounds {
-    fn same_bits(self, b: Self) -> bool {
-        self.min_width.to_bits() == b.min_width.to_bits()
-            && self.max_width.to_bits() == b.max_width.to_bits()
-            && self.min_height.to_bits() == b.min_height.to_bits()
-            && self.max_height.to_bits() == b.max_height.to_bits()
-    }
     pub(crate) fn valid(self, applied: bool) -> bool {
         self.min_width >= 0.0
             && self.min_width <= self.max_width
@@ -1263,40 +1229,6 @@ impl Tree {
         }
         (updates, restored)
     }
-    /// Include the original publication order and every bit of a changed
-    /// geometry. A parent can keep its size while two children exchange places.
-    fn fingerprint(&self, order: &[u32], draft: &HashMap<u32, BoxGeometry>) -> GeometryFingerprint {
-        let mut value = 0xcbf29ce484222325u64;
-        let mut mix = |bits: u64| {
-            value ^= bits;
-            value = value.rotate_left(13).wrapping_mul(0x100000001b3);
-        };
-        for &id in order {
-            let g = draft[&id];
-            if self.published.get(&id).is_some_and(|old| old.same_bits(g)) {
-                continue;
-            }
-            mix(u64::from(id));
-            for n in [
-                g.bounds.min_width,
-                g.bounds.max_width,
-                g.bounds.min_height,
-                g.bounds.max_height,
-                g.size.width,
-                g.size.height,
-                g.offset.x,
-                g.offset.y,
-                g.overflow_extent,
-            ] {
-                mix(n.to_bits());
-            }
-            mix(u64::from(g.overflow));
-        }
-        GeometryFingerprint {
-            high: (value >> 32) as u32,
-            low: value as u32,
-        }
-    }
     fn commit_geometry(&mut self, draft: HashMap<u32, BoxGeometry>, retain_alternate: bool) {
         // A subtree can also be laid out as its own root. Its registered parent
         // must revisit it before reusing a measurement made at other constraints.
@@ -1381,34 +1313,6 @@ impl Tree {
         q: PreparedBoxTree,
         members: &mut HashSet<u32>,
     ) -> Result<HashMap<u32, BoxGeometry>, BackendError> {
-        if let Some(fingerprint) = q.fingerprint {
-            if !q.leaves.is_empty() {
-                return Err("unexpected leaves with a projection");
-            }
-            if self.issued_projection(q.root, q.bounds).is_none() {
-                // An evicted projection can be issued again from exactly the same registered state.
-                self.forecast(q.root, q.bounds)
-                    .ok_or("expired prepared projection")?;
-            }
-            let plan = self
-                .issued_projection(q.root, q.bounds)
-                .ok_or("incomplete or oversized prepared projection")?;
-            let placement = plan
-                .forecast
-                .placement
-                .as_ref()
-                .ok_or("incomplete prepared projection")?;
-            if placement.fingerprint != fingerprint
-                || placement.size.width.to_bits() != q.expected.width.to_bits()
-                || placement.size.height.to_bits() != q.expected.height.to_bits()
-            {
-                return Err("prepared tree geometry differs");
-            }
-            if plan.source.iter().any(|s| !members.insert(s.id)) {
-                return Err("overlapping prepared trees");
-            }
-            return Ok(plan.draft.clone());
-        }
         if q.leaves.len() > 256 {
             return Err("oversized prepared tree");
         }
@@ -1479,7 +1383,7 @@ impl Tree {
         for mut item in items {
             let revisions = std::mem::take(&mut item.revisions);
             if !revisions.is_empty() {
-                if item.fingerprint.is_some() || revisions.len() > item.leaves.len() {
+                if revisions.len() > item.leaves.len() {
                     return Err("invalid prepared revisions");
                 }
                 let leaves: HashSet<_> = item.leaves.iter().map(|leaf| leaf.id).collect();
@@ -1497,25 +1401,11 @@ impl Tree {
                     }
                 }
             }
-            let root = item.root;
-            let known = item.known_return;
-            let observed = item.fingerprint.is_some();
-            let previous = if observed {
-                self.measured
-                    .get(&root)
-                    .map(|g| g.bounds)
-                    .filter(|b| *b != item.bounds)
-            } else {
-                None
-            };
             let draft = self.verify_prepared(item, &mut members)?;
-            verified.push((root, observed, previous, draft, revisions, known));
+            verified.push((draft, revisions));
         }
-        let mut next = Vec::new();
-        for (root, observed, previous, draft, revisions, known) in verified {
+        for (draft, revisions) in verified {
             for update in revisions {
-                self.projections
-                    .retain(|p| !p.source.iter().any(|s| s.id == update.id));
                 let node = self.nodes.get_mut(&update.id).unwrap();
                 node.external_revision = Some(update.revision);
                 node.text = update.text;
@@ -1528,34 +1418,9 @@ impl Tree {
                     cursor = self.parents.get(&id).copied();
                 }
             }
-            self.commit_geometry(draft, observed);
-            if let Some(bounds) = previous {
-                next.push((root, bounds, known));
-            }
+            self.commit_geometry(draft, false);
         }
-        let forecasts = next
-            .into_iter()
-            .filter_map(|(root, bounds, known)| {
-                if known != 0
-                    && self
-                        .issued_projection(root, bounds)
-                        .is_some_and(|p| p.forecast.ticket == known)
-                {
-                    return Some(RootForecast {
-                        root,
-                        ticket: known,
-                        forecast: None,
-                    });
-                }
-                let forecast = self.forecast(root, bounds)?;
-                Some(RootForecast {
-                    root,
-                    ticket: forecast.ticket,
-                    forecast: Some(forecast),
-                })
-            })
-            .collect();
-        Ok(PreparedReceipt { count, forecasts })
+        Ok(PreparedReceipt { count })
     }
 
     pub(crate) fn resume(&mut self, reply: TreeResume) -> Result<TreeResult, BackendError> {
@@ -1579,174 +1444,7 @@ impl Tree {
         self.layout(request, answers)
     }
 
-    /// An alternate viewport can reuse this first demand batch only while the
-    /// registered subtree is unchanged. This pass never commits or runs a leaf.
-    fn issued_projection(&self, root: u32, bounds: Bounds) -> Option<&IssuedProjection> {
-        self.projections.iter().rev().find(|p| {
-            p.root == root
-                && p.forecast.bounds.same_bits(bounds)
-                && p.source.iter().all(|g| g.current(self))
-        })
-    }
-    fn remember_projection(
-        &mut self,
-        root: u32,
-        forecast: &mut TreeForecast,
-        draft: HashMap<u32, BoxGeometry>,
-    ) {
-        let mut pending = vec![root];
-        let mut source = Vec::new();
-        while let Some(id) = pending.pop() {
-            let Some(n) = self.nodes.get(&id) else { return };
-            if source.len() + pending.len() + n.children.len() >= 2048 {
-                return;
-            }
-            pending.extend(n.children.iter().copied());
-            source.push(SourceGeometry {
-                id,
-                measured: self.measured.get(&id).copied(),
-                published: self.published.get(&id).copied(),
-                alternate: self.alternate.get(&id).copied(),
-            });
-        }
-        self.projections
-            .retain(|p| p.root != root || !p.forecast.bounds.same_bits(forecast.bounds));
-        let mut weight = source.len()
-            + self
-                .projections
-                .iter()
-                .map(|p| p.source.len())
-                .sum::<usize>();
-        while weight > 4096 || self.projections.len() >= 32 {
-            let Some(old) = self.projections.pop_front() else {
-                break;
-            };
-            weight -= old.source.len();
-        }
-        if let Some(ticket) = self.next_projection.checked_add(1) {
-            self.next_projection = ticket;
-            forecast.ticket = ticket;
-        }
-        self.projections.push_back(IssuedProjection {
-            root,
-            source,
-            forecast: forecast.clone(),
-            draft,
-        });
-    }
-    fn forecast(&mut self, root: u32, bounds: Bounds) -> Option<TreeForecast> {
-        if let Some(plan) = self.issued_projection(root, bounds) {
-            return Some(plan.forecast.clone());
-        }
-
-        let mut answers = Answers::new();
-        let mut waves = Vec::new();
-        // A bounded read-only pass can follow dependent constraints using prior
-        // actual leaf sizes. The view must confirm each complete wave in order.
-        for _ in 0..16 {
-            let mut pass = self.readonly_pass(&answers, self.measured_ancestors(&answers));
-            match pass.measure(root, bounds) {
-                Ok(size) if pass.visited <= 2048 => {
-                    let (changed, restored) = self.geometry_diff(&pass.order, &pass.draft);
-                    let mut forecast = TreeForecast {
-                        ticket: 0,
-                        bounds,
-                        waves,
-                        demands: Vec::new(),
-                        placement: Some(ForecastPlacement {
-                            fingerprint: self.fingerprint(&pass.order, &pass.draft),
-                            size,
-                            changed,
-                            restored,
-                        }),
-                    };
-                    let draft = pass.draft;
-                    self.remember_projection(root, &mut forecast, draft);
-                    return Some(forecast);
-                }
-                Err(Evaluation::Missing | Evaluation::Dependent)
-                    if !pass.demands.is_empty()
-                        && pass.demands.len() + answers.len() <= 256
-                        && pass.demands.iter().all(|d| d.kind == TreeQuery::Layout) =>
-                {
-                    let demands = pass.demands;
-                    let mut leaves = Vec::new();
-                    let mut seen = HashSet::new();
-                    if demands
-                        .iter()
-                        .any(|d| answers.contains_key(&d.id) || !seen.insert(d.id))
-                    {
-                        break;
-                    }
-                    let mut measurements = Vec::with_capacity(demands.len());
-                    for d in &demands {
-                        let known = [
-                            (false, self.published.get(&d.id)),
-                            (true, self.alternate.get(&d.id)),
-                        ]
-                        .into_iter()
-                        .find_map(|(alternate, g)| {
-                            let g = g?;
-                            let b = g.bounds;
-                            (b.min_width.to_bits() == d.bounds.min_width.to_bits()
-                                && b.max_width.to_bits() == d.bounds.max_width.to_bits()
-                                && b.min_height.to_bits() == d.bounds.min_height.to_bits()
-                                && b.max_height.to_bits() == d.bounds.max_height.to_bits())
-                            .then_some((alternate, g))
-                        });
-                        let Some((alternate, g)) = known else {
-                            return Some(TreeForecast {
-                                ticket: 0,
-                                bounds,
-                                waves,
-                                demands,
-                                placement: None,
-                            });
-                        };
-                        leaves.push(ConfirmedBox {
-                            id: d.id,
-                            alternate,
-                        });
-                        measurements.push(g.size);
-                    }
-                    for (d, size) in demands.into_iter().zip(measurements) {
-                        answers.insert(
-                            d.id,
-                            vec![(
-                                d,
-                                NodeMeasurement {
-                                    size: Some(size),
-                                    scalar: None,
-                                },
-                            )],
-                        );
-                    }
-                    waves.push(ForecastWave { leaves });
-                }
-                _ => break,
-            }
-        }
-        if waves.is_empty() {
-            None
-        } else {
-            Some(TreeForecast {
-                ticket: 0,
-                bounds,
-                waves,
-                demands: Vec::new(),
-                placement: None,
-            })
-        }
-    }
     fn layout(&mut self, q: TreeRequest, answers: Answers) -> Result<TreeResult, BackendError> {
-        let previous = if q.request_forecast && q.query == TreeQuery::Layout {
-            self.measured
-                .get(&q.root)
-                .map(|g| g.bounds)
-                .filter(|bounds| *bounds != q.bounds)
-        } else {
-            None
-        };
         let mut changed = HashMap::new();
         let removed: HashSet<_> = q.removed.into_iter().collect();
         for node in q.changed {
@@ -1867,13 +1565,6 @@ impl Tree {
             ..
         } = pass;
         // All fallible validation and computation precedes mutation of the live session.
-        if !changed.is_empty() || !removed.is_empty() {
-            self.projections.retain(|p| {
-                !p.source
-                    .iter()
-                    .any(|s| changed.contains_key(&s.id) || removed.contains(&s.id))
-            });
-        }
         for id in removed.iter().chain(changed.keys()) {
             if let Some(old) = self.nodes.remove(id) {
                 for child in old.children {
@@ -1907,8 +1598,6 @@ impl Tree {
             (Vec::new(), Vec::new())
         };
         Ok(TreeResult {
-            prepared_forecasts: Vec::new(),
-            forecast: previous.and_then(|b| self.forecast(q.root, b)),
             handle: 0,
             demands: Vec::new(),
             size,
@@ -1983,8 +1672,6 @@ impl BoxGeometry {
 impl TreeResult {
     fn pending(handle: u32, demands: Vec<NodeDemand>) -> Self {
         Self {
-            prepared_forecasts: Vec::new(),
-            forecast: None,
             handle,
             demands,
             size: Size {

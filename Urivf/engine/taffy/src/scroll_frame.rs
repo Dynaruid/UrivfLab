@@ -51,7 +51,6 @@ fn empty() -> ScrollFrameResult {
         measure: false,
         pending: None,
         limits: None,
-        forecasts: vec![],
     }
 }
 impl Frames {

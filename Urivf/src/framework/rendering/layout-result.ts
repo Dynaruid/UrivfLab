@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
-/** A WASM operation completes in the caller's stack. Host IPC resumes the same
- * calculation after its response arrives. Both results can be awaited by delegates. */
+/** The layout engine always answers in the caller's stack. Only an asynchronous
+ * user delegate makes a layout step a Promise; the steps then resume in order. */
 import { captureLayout, inLayout } from './layout-context.ts';
 export { PublishedLayoutValue } from './layout-context.ts';
 
 export type LayoutResult<T> = T | Promise<T>;
 
-/** Yield only at an actual host boundary. A synchronous child runs inline. */
+/** Yield only for an asynchronous delegate. A synchronous child runs inline. */
 export function* readLayout<T>(value: LayoutResult<T>): Generator<Promise<unknown>, T, unknown> {
   if (value instanceof Promise) return (yield value) as T;
   return value;
@@ -28,7 +28,7 @@ export function layoutSteps<C, T>(
   return resume(steps.next());
 }
 
-/** Sequential child measurement preserves delegate order across IPC boundaries. */
+/** Sequential child measurement preserves delegate order across asynchronous delegates. */
 export function mapLayout<T, U>(
   items: readonly T[],
   measure: (item: T, index: number) => LayoutResult<U>,

@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { layoutMeasurements } from '../../hosting/taffy.ts';
 // Copyright 2014 The Flutter Authors. All rights reserved.
-import {
-  paragraphMeasurementPrototypes,
-  registerTaffyTextLeaf,
-  taffyBounds,
-} from './taffy-tree.ts';
+import { registerTaffyTextLeaf, taffyBounds } from './taffy-tree.ts';
 import type { ParagraphDemand, TextPolicy, TextRow } from '../../hosting/taffy.generated.ts';
 import { PublishedLayoutValue } from './layout-context.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
@@ -1596,7 +1592,6 @@ export class RenderParagraph extends RelayoutWhenSystemFontsChangeMixin(RenderRi
   /** @internal Frame diagnostics name; constructor names are minified. */
   static readonly taffyBoundaryLabel: string = 'RenderParagraph';
   static {
-    paragraphMeasurementPrototypes.add(this.prototype);
     registerTaffyTextLeaf(this.prototype, {
       model: (node) => node._textModel(),
       version: (node) => node._textModelVersion(),

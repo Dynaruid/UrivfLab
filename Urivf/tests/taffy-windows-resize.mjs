@@ -2,6 +2,7 @@
 // Drags the width of a Release Windows app window and reports every frame.
 //   node Urivf/tests/taffy-windows-resize.mjs <app.exe> [--from 900] [--to 1400] [--step 8]
 //     [--interval 16] [--label "<semantics label to open first>"] [--block <url pattern>]
+//     [--profile <file.cpuprofile>]  (a CPU profile of the first sweep)
 // The app must be built with URIVF_WEBVIEW_DEVTOOLS=1.
 import { spawn, execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
@@ -22,6 +23,7 @@ const { values, positionals } = parseArgs({
     // URL patterns the WebView must fail to load, such as runtime/taffy.wasm.
     block: { type: 'string', multiple: true },
     rows: { type: 'boolean' },
+    profile: { type: 'string' },
   },
 });
 const exe = positionals[0];
@@ -85,6 +87,11 @@ try {
     pending.delete(m.id);
     if (m.error) p.reject(Error(m.error.message));
     else p.resolve(m.result);
+  };
+  // A lost connection fails the outstanding calls, so the app is still closed below.
+  ws.onclose = () => {
+    for (const p of pending.values()) p.reject(Error('The WebView debugging connection closed'));
+    pending.clear();
   };
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
@@ -200,8 +207,19 @@ try {
       raf: window.rafTimes.length,
       now: performance.now(),
     }));
+    const profile = values.profile && pass === 'first';
+    if (profile) {
+      await send('Profiler.enable');
+      // 1 ms samples. A finer interval made the reply too large for the connection.
+      await send('Profiler.setSamplingInterval', { interval: 1000 });
+      await send('Profiler.start');
+    }
     const elapsed = +sweep(widths, height, interval);
     await pause(600);
+    if (profile) {
+      const result = await send('Profiler.stop');
+      (await import('node:fs')).writeFileSync(values.profile, JSON.stringify(result.profile));
+    }
     const after = await evaluate(
       (samples, raf, start) => ({
         frames: window.readLayoutSamples().slice(samples),
