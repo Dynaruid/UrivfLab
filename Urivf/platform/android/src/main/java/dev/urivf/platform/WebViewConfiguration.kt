@@ -7,7 +7,7 @@ import androidx.webkit.WebViewFeature
 import com.fasterxml.jackson.databind.JsonNode
 
 internal fun configureWebView(webView: WebView, config: JsonNode) {
-    config.get("androidWebViewHaptics")?.let { webView.isHapticFeedbackEnabled = it.asBoolean() }
+    webView.isHapticFeedbackEnabled = config.path("androidWebViewHaptics").asBoolean(false)
     if (
         config.path("androidCrossOriginIsolated").asBoolean(false) &&
         WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) &&

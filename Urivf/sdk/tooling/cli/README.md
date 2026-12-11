@@ -122,6 +122,8 @@ Set the identifier, window sizes and app capabilities in `targets.native`. This 
 
 Omit `clipboard` to use the WebView clipboard. Each explicit `false` disables that action. Omit `haptics` to use WebView vibration, or set it to `false` to disable feedback. With `haptics: true`, Android and iOS use the native plugin and desktop calls complete quietly. Android registers a system Back listener while a framework owner requests it. The generated ACL is scoped to the declared WebView labels. Re-run `prepare --target <os> --update-lock` when adopting the plugin.
 
+Android WebView's own long-press feedback is separate from widget haptics and is off by default. Set `targets.native.androidWebViewHaptics` to `true` and rebuild the Android app to enable it.
+
 Set `windowsRetainedViewport: true` on a Windows window whose Urivf canvas fills the document. The host keeps a WebView2 surface large enough for the monitor work area and updates the document root to the current client size. Use the app container's dimensions for responsive layout. `window.innerWidth`, `window.innerHeight`, and CSS viewport units use the retained WebView2 size. Re-run `prepare --target windows --update-lock` when changing this option.
 
 Set `windowsMenu: false` on a window to omit its declared native menu and accelerators on Windows. Linux and macOS use the window's `menu` declaration.

@@ -122,6 +122,8 @@ npx.cmd --no-install urivf run --app . --target windows
 
 `clipboard`를 생략하면 WebView 클립보드를 사용합니다. 읽기·쓰기에 명시한 `false`는 해당 작업을 끕니다. `haptics`를 생략하면 WebView 진동을 사용하고 `false`는 햅틱을 끕니다. `haptics: true`이면 Android·iOS에서 네이티브 플러그인을 사용하고 데스크톱 호출은 조용히 완료됩니다. Android는 뒤로 가기를 요청한 프레임워크 소유자가 있는 동안 시스템 리스너를 등록합니다. 생성한 권한은 지정된 WebView 라벨에만 적용됩니다. 플러그인을 도입할 때 `prepare --target <os> --update-lock`을 실행합니다.
 
+Android WebView를 길게 눌렀을 때 WebView가 내는 햅틱은 위젯 햅틱과 별개이며 기본적으로 꺼져 있습니다. 켜려면 `targets.native.androidWebViewHaptics`를 `true`로 설정하고 Android 앱을 다시 빌드합니다.
+
 Urivf 캔버스가 문서를 채우는 Windows 창에 `windowsRetainedViewport: true`를 지정할 수 있습니다. 호스트는 모니터 작업 영역을 담을 크기의 WebView2 표면을 유지하고 문서 루트를 현재 클라이언트 크기에 맞춥니다. 반응형 레이아웃에는 앱 컨테이너의 크기를 사용합니다. `window.innerWidth`, `window.innerHeight`, CSS 뷰포트 단위는 유지한 WebView2 표면 크기를 기준으로 합니다. 이 옵션을 변경하면 `prepare --target windows --update-lock`을 다시 실행합니다.
 
 창에 `windowsMenu: false`를 지정하면 Windows에서 해당 창의 네이티브 메뉴와 단축키를 제외합니다. Linux와 macOS에서는 창의 `menu` 선언을 사용합니다.
