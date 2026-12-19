@@ -7,7 +7,7 @@ export type VelloApi = 'webgpu' | 'webgl2';
 /** Written by the package build next to the files it describes. */
 export interface VelloRuntimeManifest {
   readonly schema: 'urivf.vello/v1';
-  readonly abi: 2;
+  readonly abi: 3;
   readonly version: string;
   readonly engine: {
     readonly velloGpu: string;
@@ -41,10 +41,14 @@ export type VelloFailureStage =
   | 'frame-size'
   | 'frame-decode'
   | 'frame-scene'
+  | 'frame-rasters'
   | 'frame-unsupported'
   | 'frame-render'
   | 'frame-fence'
   | 'picture-budget'
+  | 'image-size'
+  | 'image-budget'
+  | 'raster-budget'
   | 'panic';
 
 /** Commands a frame needs that the renderer cannot draw yet. */
@@ -55,6 +59,20 @@ export interface VelloUnsupported {
   readonly opcodes: readonly number[];
   /** Picture identities around the first refused command, outermost first. */
   readonly pictures: readonly number[];
+  /** What the renderer refused about those commands, such as `blend mode clear`. */
+  readonly reasons: readonly string[];
+}
+
+/** A paragraph raster the frame needs before it can draw. */
+export interface VelloRasterNeed {
+  readonly id: number;
+  /** Raster pixels per paragraph unit. */
+  readonly scale: number;
+  /**
+   * How far right of the raster's pixel grid to draw the glyphs, in quarters of a pixel: the
+   * quarter pixel the paragraph's origin falls on, where Ganesh places glyphs.
+   */
+  readonly phase: number;
 }
 
 export class VelloError extends Error {
@@ -63,6 +81,8 @@ export class VelloError extends Error {
     message: string,
     options?: ErrorOptions,
     readonly unsupported?: VelloUnsupported,
+    /** For `frame-rasters`: the paragraphs to rasterize before submitting again. */
+    readonly rasters?: readonly VelloRasterNeed[],
   ) {
     super(message, options);
     this.name = 'VelloError';
@@ -85,6 +105,38 @@ export interface VelloFrameResult {
   readonly sequence: number;
   /** Draw commands that reached the scene. */
   readonly drawn: number;
+  /** Paragraph draws, each from a raster the surface holds. */
+  readonly paragraphs: number;
+}
+
+/** One tile of a paragraph raster, in raster pixels. */
+export interface VelloRasterTile {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface VelloParagraphRaster {
+  readonly generation: number;
+  /** Raster pixels per paragraph unit and glyph offset in pixels, as the frame asked. */
+  readonly scale: number;
+  readonly phase: number;
+  /** The paragraph-local point raster pixel (0, 0) shows. */
+  readonly left: number;
+  readonly top: number;
+  readonly tiles: readonly VelloRasterTile[];
+  /** Premultiplied RGBA rows of each tile in turn. */
+  readonly pixels: Uint8Array;
+}
+
+export interface VelloTextureStats {
+  readonly images: number;
+  readonly imageBytes: number;
+  readonly rasters: number;
+  readonly rasterBytes: number;
+  /** Raster bytes uploaded since the last call. */
+  readonly uploadedRasterBytes: number;
 }
 
 export interface VelloSurface {
@@ -95,7 +147,24 @@ export interface VelloSurface {
   /** Keep a picture's Web frame bytes so later frames can draw it by identity. */
   registerPicture(id: number, generation: number, frame: Uint8Array): void;
   releasePicture(id: number): void;
-  /** Draw one Web frame. The GPU work is still pending when this returns. */
+  /** Keep a decoded image as a texture: premultiplied sRGB RGBA rows. */
+  registerImage(
+    id: number,
+    generation: number,
+    width: number,
+    height: number,
+    pixels: Uint8Array,
+  ): void;
+  releaseImage(id: number): void;
+  /** Keep a paragraph raster, replacing any earlier one of that paragraph. */
+  registerParagraph(id: number, raster: VelloParagraphRaster): void;
+  releaseParagraph(id: number): void;
+  takeTextureStats(): VelloTextureStats;
+  /**
+   * Draw one Web frame. The GPU work is still pending when this returns. Fails with
+   * `frame-rasters` and the paragraphs to rasterize when the surface lacks one; nothing
+   * reaches the GPU then.
+   */
   submit(frame: Uint8Array, target: VelloTarget): VelloFrameResult;
   /** Wait for the GPU to finish; WebGPU cannot wait and returns at once. */
   finish(): void;
@@ -119,6 +188,26 @@ interface WasmSurface {
   max_dimension(): number;
   register_picture(id: number, generation: number, bytes: Uint8Array): void;
   release_picture(id: number): boolean;
+  register_image(
+    id: number,
+    generation: number,
+    width: number,
+    height: number,
+    pixels: Uint8Array,
+  ): void;
+  release_image(id: number): boolean;
+  register_paragraph(
+    id: number,
+    generation: number,
+    scale: number,
+    phase: number,
+    left: number,
+    top: number,
+    tiles: Float64Array,
+    pixels: Uint8Array,
+  ): void;
+  release_paragraph(id: number): boolean;
+  take_texture_stats(): Float64Array;
   submit(
     bytes: Uint8Array,
     width: number,
@@ -142,7 +231,7 @@ interface WasmModule {
   open_webgl2(canvas: HTMLCanvasElement): WasmSurface;
 }
 
-const abi = 2;
+const abi = 3;
 const files = ['vello-web.mjs', 'vello-web.wasm'] as const;
 const maxFileBytes = 16 * 1024 * 1024;
 const hex = /^[a-f0-9]{64}$/;
@@ -234,7 +323,14 @@ async function instantiate(
     if (error instanceof VelloError) return error;
     const stage = (error as { stage?: unknown } | null)?.stage;
     if (error instanceof Error && typeof stage === 'string') {
-      const details = error as Error & { opcodes?: unknown; pictures?: unknown; count?: unknown };
+      const details = error as Error & {
+        opcodes?: unknown;
+        pictures?: unknown;
+        count?: unknown;
+        reasons?: unknown;
+        needs?: unknown;
+      };
+      const needs = details.needs instanceof Float64Array ? details.needs : undefined;
       return new VelloError(
         stage as VelloFailureStage,
         error.message,
@@ -244,7 +340,17 @@ async function instantiate(
               count: typeof details.count === 'number' ? details.count : 0,
               opcodes: numbers(details.opcodes),
               pictures: numbers(details.pictures),
+              reasons: Array.isArray(details.reasons)
+                ? details.reasons.filter((item): item is string => typeof item === 'string')
+                : [],
             }
+          : undefined,
+        needs
+          ? Array.from({ length: Math.floor(needs.length / 3) }, (_, index) => ({
+              id: needs[index * 3]!,
+              scale: needs[index * 3 + 1]!,
+              phase: needs[index * 3 + 2]!,
+            }))
           : undefined,
       );
     }
@@ -299,6 +405,38 @@ async function instantiate(
         releasePicture(id) {
           if (open) call(() => surface.release_picture(id));
         },
+        registerImage: (id, generation, width, height, pixels) =>
+          call(() => surface.register_image(id, generation, width, height, pixels)),
+        releaseImage(id) {
+          if (open) call(() => surface.release_image(id));
+        },
+        registerParagraph(id, raster) {
+          const tiles = new Float64Array(raster.tiles.length * 4);
+          raster.tiles.forEach((tile, index) =>
+            tiles.set([tile.x, tile.y, tile.width, tile.height], index * 4),
+          );
+          call(() =>
+            surface.register_paragraph(
+              id,
+              raster.generation,
+              raster.scale,
+              raster.phase,
+              raster.left,
+              raster.top,
+              tiles,
+              raster.pixels,
+            ),
+          );
+        },
+        releaseParagraph(id) {
+          if (open) call(() => surface.release_paragraph(id));
+        },
+        takeTextureStats() {
+          const [images = 0, imageBytes = 0, rasters = 0, rasterBytes = 0, uploaded = 0] = open
+            ? call(() => surface.take_texture_stats())
+            : [];
+          return { images, imageBytes, rasters, rasterBytes, uploadedRasterBytes: uploaded };
+        },
         submit(frame, target) {
           const result = call(() =>
             surface.submit(
@@ -311,7 +449,7 @@ async function instantiate(
               target.scale,
             ),
           );
-          return { sequence: result[0]!, drawn: result[1]! };
+          return { sequence: result[0]!, drawn: result[1]!, paragraphs: result[2]! };
         },
         finish() {
           if (open) call(() => surface.finish());

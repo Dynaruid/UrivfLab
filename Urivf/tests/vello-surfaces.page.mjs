@@ -4,7 +4,6 @@ import { Canvas } from '@urivf/core/ui/canvas';
 import { freezeFrame } from '@urivf/core/ui/frame';
 import { encodeFrame } from '@urivf/core/ui/frame-wire';
 import { Paint } from '@urivf/core/ui/paint';
-import { Path } from '@urivf/core/ui/path';
 import { Rect } from '@urivf/core/ui/rect';
 import { loadVello } from '@urivf/vello-web/loader';
 import { VelloDisplay } from '/Urivf/sdk/dist/backends/browser/vello-display.js';
@@ -168,21 +167,19 @@ async function refusals(runtime, api) {
   const canvas = canvasOf(40, 40);
   const surface = await runtime.open(canvas, api);
   const target = { width: 40, height: 40, scale: 2, left: 0, right: 40, bottom: 40 };
-  const path = new Path();
-  path.moveTo(0, 0);
-  path.lineTo(10, 10);
-  path.lineTo(0, 10);
-  path.close();
   const unsupported = {};
   try {
+    // Vello cannot clear what lies outside the drawn shape.
+    const clear = new Paint({ color: 0xff000000, blendMode: 'clear' });
     surface.submit(
-      encode(record(viewMetrics(20, 20), (c) => c.drawPath(path, fill(0xff000000)))),
+      encode(record(viewMetrics(20, 20), (c) => c.drawRect(Rect.fromLTWH(0, 0, 5, 5), clear))),
       target,
     );
     unsupported.stage = 'accepted';
   } catch (error) {
     unsupported.stage = error.stage;
     unsupported.opcodes = error.unsupported?.opcodes;
+    unsupported.reasons = error.unsupported?.reasons;
     unsupported.message = error.message;
   }
   const green = record(viewMetrics(20, 20), () => {}, [], 0xff00ff00);
@@ -205,6 +202,89 @@ async function refusals(runtime, api) {
   surface.dispose();
   canvas.remove();
   return { unsupported, sizes, maxDimension: surface.maxDimension };
+}
+
+/** Quadrants of `colors` (RGBA, straight alpha 255), each `half` pixels square. */
+function quadrants(half, colors) {
+  const size = half * 2;
+  const pixels = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++)
+      pixels.set(colors[(y >= half ? 2 : 0) + (x >= half ? 1 : 0)], (y * size + x) * 4);
+  return pixels;
+}
+
+const solid = (width, height, color) =>
+  new Uint8Array(width * height * 4).map((_, index) => color[index % 4]);
+
+/** An image texture and a paragraph raster, drawn through the GPU's own textures. */
+async function textures(runtime, api) {
+  const canvas = canvasOf(80, 40);
+  const surface = await runtime.open(canvas, api);
+  const target = { width: 80, height: 40, scale: 2, left: 0, right: 80, bottom: 40 };
+  const red = [255, 0, 0, 255],
+    green = [0, 255, 0, 255],
+    blue = [0, 0, 255, 255],
+    white = [255, 255, 255, 255];
+  surface.registerImage(1, 1, 4, 4, quadrants(2, [red, green, blue, white]));
+  const image = { id: 'image', generation: 1 };
+  const paragraph = { id: 'paragraph', generation: 1 };
+  const frame = freezeFrame({ owner, sequence: ++sequence, metrics: viewMetrics(40, 20) }, [
+    { op: 'clear', color: 0xff000000 },
+    { op: 'image', resource: image, rect: { x: 0, y: 0, width: 20, height: 20 } },
+    { op: 'paragraph', resource: paragraph, x: 24, y: 4 },
+  ]);
+  const bytes = encodeFrame(
+    frame,
+    (resource) => ({ id: resource.id === image.id ? 1 : 2, generation: 1 }),
+    { format: 'web' },
+  );
+  const result = {};
+  try {
+    surface.submit(bytes, target);
+    result.first = 'accepted';
+  } catch (error) {
+    result.first = error.stage;
+    result.needs = error.rasters;
+  }
+  // A 6x5-unit paragraph at raster scale 2, its local origin 1 unit inside the raster.
+  surface.registerParagraph(2, {
+    generation: 1,
+    scale: 2,
+    phase: 0,
+    left: -1,
+    top: -1,
+    tiles: [
+      { x: 0, y: 0, width: 8, height: 12 },
+      { x: 8, y: 0, width: 6, height: 12 },
+    ],
+    pixels: new Uint8Array([...solid(8, 12, green), ...solid(6, 12, [255, 255, 0, 255])]),
+  });
+  result.drawn = surface.submit(bytes, target);
+  const data = read(canvas);
+  result.stats = surface.takeTextureStats();
+  // The same frame again draws from the kept textures without asking.
+  surface.submit(bytes, target);
+  result.again = surface.takeTextureStats().uploadedRasterBytes;
+  await completion(surface);
+  surface.dispose();
+  canvas.remove();
+  result.mismatches = compare(data, 80, [
+    [10, 10, red],
+    [30, 10, green],
+    [10, 30, blue],
+    [30, 30, white],
+    // Raster pixels are device pixels: the paragraph's origin (24, 4) less one unit lands at
+    // (46, 6); the green tile covers x 46..54, the yellow one 54..60, rows 6..18.
+    [47, 7, green],
+    [53, 12, green],
+    [54, 12, [255, 255, 0, 255]],
+    [59, 17, [255, 255, 0, 255]],
+    [61, 12, [0, 0, 0, 255]],
+    [50, 19, [0, 0, 0, 255]],
+    [45, 12, [0, 0, 0, 255]],
+  ]);
+  return result;
 }
 
 /** Frames through `VelloDisplay`, with a loss part way and closing while frames are pending. */
@@ -237,6 +317,13 @@ async function lifetime(runtime, api) {
     {
       resourceSource: () => ({ kind: 'picture', frame: picture }),
       setResourceRetirementListener() {},
+      imagePixels() {
+        throw new Error('no images');
+      },
+      paragraphRaster() {
+        throw new Error('no paragraphs');
+      },
+      useCpuRasterization() {},
     },
     owner,
     api,
@@ -247,6 +334,7 @@ async function lifetime(runtime, api) {
       frame() {},
       refused() {},
       resources() {},
+      textures() {},
       recovered: () => counts.recovered++,
       lost: (reason) => (counts.lost = reason),
     },
@@ -320,6 +408,7 @@ try {
     result.pixels = await pixels(runtime, api);
     result.partial = await partial(runtime, api);
     Object.assign(result, await refusals(runtime, api));
+    result.textures = await textures(runtime, api);
     result.lifetime = await lifetime(runtime, api);
   }
   const [a, b] = [results.webgpu.pixels.data, results.webgl2.pixels.data];

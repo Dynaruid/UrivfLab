@@ -15,17 +15,19 @@ import type {
 import { retainedBackingSize, webBackingSize } from '@urivf/skia-web/library';
 import type {
   WebBackingSize,
-  WebSkiaLibrary,
+  WebResourceService,
   WebSkiaResourceSource,
   WebSurfaceMetrics,
 } from '@urivf/skia-web/library';
 import type {
   VelloApi,
   VelloFrameResult,
+  VelloRasterNeed,
   VelloRuntime,
   VelloRuntimeManifest,
   VelloSurface,
   VelloTarget,
+  VelloTextureStats,
   VelloUnsupported,
 } from '@urivf/vello-web/loader';
 import type { DirectDisplay } from './direct-display.ts';
@@ -81,6 +83,12 @@ function unsupportedOf(error: unknown): VelloUnsupported | undefined {
     : undefined;
 }
 
+function rasterNeeds(error: unknown): readonly VelloRasterNeed[] | undefined {
+  return velloFailureStage(error) === 'frame-rasters'
+    ? (error as { rasters?: readonly VelloRasterNeed[] }).rasters
+    : undefined;
+}
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const runtimeStages = ['manifest', 'missing-file', 'integrity', 'module'];
 /** Stages after which the GPU may hold the frame, so its lease cannot return yet. */
@@ -89,17 +97,29 @@ const fenceTimeoutMs = 5000;
 /** A device or context lost more often than this in the window is not opened again. */
 const recoveryLimit = 3;
 const recoveryWindowMs = 60_000;
+/**
+ * Submits of one frame: the first names the paragraph rasters missing, the second draws. A
+ * third covers rasters the surface let go of in between.
+ */
+const rasterAttempts = 3;
+/** The largest paragraph raster tile; larger rasters are cut, as GPUs bound texture sizes. */
+const maxRasterTile = 2048;
 
 interface Entry extends NativeFrameResource {
   readonly kind: WebSkiaResourceSource['kind'];
+  readonly resource: ResourceId;
   /** Wire bytes the surface holds for a picture; zero for other kinds. */
   readonly bytes: number;
 }
 
 /** What a Vello display reads from the CanvasKit library that holds the view's resources. */
 export type VelloResourceSource = Pick<
-  WebSkiaLibrary,
-  'resourceSource' | 'setResourceRetirementListener'
+  WebResourceService,
+  | 'resourceSource'
+  | 'setResourceRetirementListener'
+  | 'imagePixels'
+  | 'paragraphRaster'
+  | 'useCpuRasterization'
 >;
 
 export interface VelloDisplayOptions {
@@ -115,6 +135,8 @@ export interface VelloDisplayReport {
   refused(unsupported: VelloUnsupported): void;
   /** Picture bytes the surface holds, and bytes uploaded for the last frame. */
   resources(bytes: number, uploadBytes: number): void;
+  /** Textures the surface holds after a frame, and paragraphs rasterized for it. */
+  textures(stats: VelloTextureStats, rasterized: number): void;
   /** The surface draws again after a device or context loss; the view needs a new frame. */
   recovered(): void;
   /** The surface is gone and this display cannot bring it back. */
@@ -137,6 +159,8 @@ export class VelloDisplay implements DirectDisplay {
   private readonly events: RendererEvents;
   private readonly pending = new Map<number, { lease: ResourceLease; started: number }>();
   private readonly entries = new Map<string, Entry>();
+  /** Entries by wire identity, for the paragraphs a frame asks to rasterize. */
+  private readonly identities = new Map<number, Entry>();
   /** The last resource identity given out. Identities stay unique for the display's life. */
   private sequence = 0;
   private bytes = 0;
@@ -166,6 +190,8 @@ export class VelloDisplay implements DirectDisplay {
   ) {
     this.failureStage = api === 'webgpu' ? 'vello-webgpu' : 'vello-webgl2';
     this.events = new RendererEvents(owner);
+    // Captures must not open a WebGL2 context: under WebGPU the page may have none.
+    library.useCpuRasterization();
   }
 
   stageOf(error: unknown): RenderFailureStage {
@@ -240,8 +266,9 @@ export class VelloDisplay implements DirectDisplay {
       frame.resources,
       (resource) => this.library.resourceSource(resource),
       { entries: this.entries, count: this.entries.size, sequence: this.sequence },
-      (_resource, source, stage, identity) => {
-        if (source.kind !== 'picture') return { ...identity(), kind: source.kind, bytes: 0 };
+      (resource, source, stage, identity) => {
+        if (source.kind !== 'picture')
+          return { ...identity(), kind: source.kind, resource, bytes: 0 };
         source.frame.resources.forEach(stage);
         const bytes = encodeFrame(source.frame, stage, {
           format: 'web',
@@ -252,29 +279,64 @@ export class VelloDisplay implements DirectDisplay {
           },
         });
         staged += bytes.byteLength;
-        const entry = { ...identity(), kind: 'picture' as const, bytes: bytes.byteLength };
+        const entry = {
+          ...identity(),
+          kind: 'picture' as const,
+          resource,
+          bytes: bytes.byteLength,
+        };
         encoded.set(entry, bytes);
         return entry;
       },
     );
+    let uploaded = staged;
     for (const [key, entry] of entries) {
       const bytes = encoded.get(entry);
       if (bytes) surface.registerPicture(entry.id, entry.generation, bytes);
+      else if (entry.kind === 'image') {
+        // Encoded assets and codec frames alike arrive decoded at their target size.
+        const image = this.library.imagePixels(entry.resource);
+        surface.registerImage(entry.id, entry.generation, image.width, image.height, image.pixels);
+        uploaded += image.pixels.byteLength;
+      }
       this.entries.set(key, entry);
+      this.identities.set(entry.id, entry);
       this.sequence = entry.id;
       this.bytes += entry.bytes;
     }
-    return staged;
+    return uploaded;
+  }
+
+  /** Rasterizes the paragraphs a frame needs and gives them to the surface. */
+  private rasterize(needs: readonly VelloRasterNeed[], surface: VelloSurface): number {
+    const tile = Math.min(maxRasterTile, surface.maxDimension);
+    for (const need of needs) {
+      const entry = this.identities.get(need.id);
+      if (entry?.kind !== 'paragraph')
+        throw new Error('Vello asked for a raster of an unknown paragraph ' + need.id);
+      const raster = this.library.paragraphRaster(entry.resource, need.scale, tile, need.phase);
+      surface.registerParagraph(entry.id, {
+        generation: entry.generation,
+        scale: need.scale,
+        phase: need.phase,
+        ...raster,
+      });
+    }
+    return needs.length;
   }
 
   private retire(key: string): void {
     const entry = this.entries.get(key);
     if (!entry) return;
     this.entries.delete(key);
+    this.identities.delete(entry.id);
     this.bytes -= entry.bytes;
-    if (entry.kind !== 'picture' || !this.surface) return;
+    const surface = this.surface;
+    if (!surface) return;
     try {
-      this.surface.releasePicture(entry.id);
+      if (entry.kind === 'picture') surface.releasePicture(entry.id);
+      else if (entry.kind === 'image') surface.releaseImage(entry.id);
+      else if (entry.kind === 'paragraph') surface.releaseParagraph(entry.id);
     } catch (error) {
       this.report.failure('vello-frame', error);
     }
@@ -331,12 +393,22 @@ export class VelloDisplay implements DirectDisplay {
       );
       return { status: 'rejected', reason: 'oversize' };
     }
-    let result: VelloFrameResult, encodedBytes: number, uploadBytes: number;
+    let result: VelloFrameResult | undefined,
+      encodedBytes: number,
+      uploadBytes: number,
+      rasterized = 0;
     try {
       uploadBytes = this.register(frame, surface);
       const bytes = encodeFrame(frame, this.resolve, { format: 'web' });
       encodedBytes = bytes.byteLength;
-      result = surface.submit(bytes, target);
+      for (let attempt = 1; !result; attempt++)
+        try {
+          result = surface.submit(bytes, target);
+        } catch (error) {
+          const needs = rasterNeeds(error);
+          if (!needs || attempt === rasterAttempts) throw error;
+          rasterized += this.rasterize(needs, surface);
+        }
     } catch (error) {
       return this.refuse(error);
     }
@@ -346,6 +418,11 @@ export class VelloDisplay implements DirectDisplay {
     this.events.accepted(sequence, frame.token);
     this.report.frame(result, encodedBytes);
     this.report.resources(this.bytes, uploadBytes);
+    try {
+      this.report.textures(surface.takeTextureStats(), rasterized);
+    } catch (error) {
+      this.report.failure('vello-frame', error);
+    }
     this.schedule();
     return { status: 'accepted', submission: sequence };
   }
@@ -458,6 +535,7 @@ export class VelloDisplay implements DirectDisplay {
     this.releasePending('discarded');
     // Resources live in the surface. Its replacement starts empty and receives them again.
     this.entries.clear();
+    this.identities.clear();
     this.bytes = 0;
     this.backing = undefined;
   }
@@ -536,6 +614,7 @@ export class VelloDisplay implements DirectDisplay {
       this.releasePending('drained');
     } finally {
       this.entries.clear();
+      this.identities.clear();
       this.bytes = 0;
       this.events.drain();
       surface?.dispose();

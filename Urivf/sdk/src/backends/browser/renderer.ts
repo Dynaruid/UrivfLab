@@ -152,11 +152,17 @@ export class BrowserRenderer implements Renderer {
               this.telemetry.encodedBytes += encodedBytes;
               this.telemetry.commands(result.drawn, 0, []);
             },
-            refused: ({ count, opcodes }) => this.telemetry.commands(0, count, opcodes),
+            refused: ({ count, opcodes, reasons }) =>
+              this.telemetry.commands(0, count, opcodes, reasons),
             resources: (bytes, uploadBytes) => {
               this.telemetry.resourceBytes = bytes;
               this.telemetry.peakResourceBytes = Math.max(bytes, this.telemetry.peakResourceBytes);
               this.telemetry.resourceUploadBytes += uploadBytes;
+            },
+            textures: (stats, rasterized) => {
+              this.telemetry.textureBytes = stats.imageBytes + stats.rasterBytes;
+              this.telemetry.paragraphRasterizations += rasterized;
+              this.telemetry.rasterUploadBytes += stats.uploadedRasterBytes;
             },
             recovered: () => {
               if (this.closed) return;

@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: BSD-3-Clause
+import type { BlendMode } from '@urivf/core/ui/paint';
+import type {
+  BlurStyle,
+  ColorFilterSnapshot,
+  ImageFilterSnapshot,
+  ShaderSnapshot,
+} from '@urivf/core/ui/paint-effects-data';
+import type { PaintCommand } from '@urivf/core/ui/types';
+
+/**
+ * How the Vello profiles draw a command or a paint effect.
+ *
+ * - `direct`: Vello draws every case.
+ * - `raster`: Vello draws pixels CanvasKit drew on the CPU, as for paragraphs.
+ * - `partial`: Vello draws the cases its scene builder accepts and refuses the others by name.
+ * - `refused`: a frame that needs it fails before reaching the GPU, naming it.
+ *
+ * Nothing is dropped silently: a refused case fails the frame with the command, the effect,
+ * the picture path and the profile. Each table names every member of its union, so a new
+ * command or effect does not type-check until it is classified here, and the Rust scene
+ * builder's tests hold its own table to this one.
+ */
+export type VelloSupport = 'direct' | 'raster' | 'partial' | 'refused';
+
+export const velloCommandSupport: { readonly [Op in PaintCommand['op']]: VelloSupport } =
+  Object.freeze({
+    drawPicture: 'direct',
+    // A translucent clear after a draw would need a destructive blend mode.
+    clear: 'partial',
+    save: 'direct',
+    restore: 'direct',
+    // A perspective matrix is refused.
+    transform: 'partial',
+    clip: 'direct',
+    rect: 'direct',
+    rrect: 'direct',
+    image: 'partial',
+    drawImageRect: 'partial',
+    drawImageNine: 'partial',
+    paragraph: 'raster',
+    drawRect: 'partial',
+    drawPaint: 'partial',
+    drawOval: 'partial',
+    drawRRect: 'partial',
+    drawLine: 'partial',
+    // Layers with a color filter, shader, mask or image filter are refused.
+    saveLayer: 'partial',
+    saveBackdropFilter: 'refused',
+    // Difference clips of a path are refused.
+    clipRect: 'partial',
+    clipRRect: 'partial',
+    drawPath: 'partial',
+    // Rounded rectangles and circles are blurred analytically, other paths in a blur layer;
+    // under a perspective matrix it is refused.
+    drawShadow: 'partial',
+    clipPath: 'partial',
+  });
+
+export const velloShaderSupport: { readonly [Kind in ShaderSnapshot['kind']]: VelloSupport } =
+  Object.freeze({
+    // Gradients with the decal tile mode or a perspective matrix are refused.
+    linear: 'partial',
+    radial: 'partial',
+    sweep: 'partial',
+    // Image shaders with a color filter or a perspective matrix are refused.
+    image: 'partial',
+    runtime: 'refused',
+  });
+
+/** Color filters fold into solid colors and gradient stops; on images they are refused. */
+export const velloColorFilterSupport: {
+  readonly [Kind in ColorFilterSnapshot['kind']]: VelloSupport;
+} = Object.freeze({
+  colorMode: 'partial',
+  colorMatrix: 'partial',
+  linearToSrgb: 'partial',
+  srgbToLinear: 'partial',
+});
+
+export const velloImageFilterSupport: {
+  readonly [Kind in ImageFilterSnapshot['kind']]: VelloSupport;
+} = Object.freeze({
+  blur: 'refused',
+  dilate: 'refused',
+  erode: 'refused',
+  matrix: 'refused',
+  compose: 'refused',
+  colorMode: 'refused',
+  colorMatrix: 'refused',
+  linearToSrgb: 'refused',
+  srgbToLinear: 'refused',
+  runtimeFilter: 'refused',
+  variableBlur: 'refused',
+});
+
+/**
+ * Normal blurs draw for solid paints: analytically for rectangles, rounded rectangles and
+ * circles, in a blur layer for other shapes and strokes. Shader paints are refused.
+ */
+export const velloMaskFilterSupport: { readonly [Style in BlurStyle]: VelloSupport } =
+  Object.freeze({
+    normal: 'partial',
+    solid: 'refused',
+    outer: 'refused',
+    inner: 'refused',
+  });
+
+/** Vello cannot draw the modes that clear what lies outside the drawn shape. */
+export const velloBlendSupport: { readonly [Mode in BlendMode]: VelloSupport } = Object.freeze({
+  clear: 'refused',
+  src: 'refused',
+  dst: 'direct',
+  srcOver: 'direct',
+  dstOver: 'direct',
+  srcIn: 'refused',
+  dstIn: 'refused',
+  srcOut: 'refused',
+  dstOut: 'direct',
+  srcATop: 'direct',
+  dstATop: 'refused',
+  xor: 'direct',
+  plus: 'direct',
+  modulate: 'refused',
+  screen: 'direct',
+  overlay: 'direct',
+  darken: 'direct',
+  lighten: 'direct',
+  colorDodge: 'direct',
+  colorBurn: 'direct',
+  hardLight: 'direct',
+  softLight: 'direct',
+  difference: 'direct',
+  exclusion: 'direct',
+  multiply: 'direct',
+  hue: 'direct',
+  saturation: 'direct',
+  color: 'direct',
+  luminosity: 'direct',
+});

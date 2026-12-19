@@ -572,7 +572,9 @@ async function openWebApplication(
     ...binding.services,
     ...(frameDiagnostics ? { frameDiagnostics } : {}),
     ...(taffy ? { taffy } : {}),
-    ...(options.enableDialogWindows
+    // Vello's WebGL2 surface only takes canvases of the window that loaded its module, so a
+    // view drawn with it shows dialogs inside the view. WebGPU draws into popup canvases.
+    ...(options.enableDialogWindows && render.vello?.api !== 'webgl2'
       ? {
           dialogWindows: webDialogWindows(
             binding.definition,

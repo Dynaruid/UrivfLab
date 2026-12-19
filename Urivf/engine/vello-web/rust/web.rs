@@ -2,6 +2,7 @@
 //! The surface the browser loader drives: one canvas, one GPU API, frames in and fences out.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::{Arc, Mutex};
 
@@ -9,19 +10,25 @@ use vello_gpu::color::{AlphaColor, Srgb};
 use vello_gpu::kurbo::{Affine, Rect};
 use vello_gpu::{
     ClearSettings, RenderOptions, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene,
-    TargetInit, TextureBindings, WebGlError, WebGlRenderOptions, WebGlRenderTarget, WebGlRenderer,
-    WebGlTextureBindings,
+    TargetInit, TextureBindings, TextureId, WebGlError, WebGlRenderOptions, WebGlRenderTarget,
+    WebGlRenderer, WebGlTextureBindings,
 };
 use wasm_bindgen::prelude::*;
-use web_sys::{HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlSync};
+use web_sys::{HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlSync, WebGlTexture};
 
-use crate::scene::{self, Pictures, Placement, SceneError};
+use crate::scene::{self, ImageInfo, Library, Placement, Raster, SceneError, Tile};
 use crate::wire;
 
 /// Changes whenever the exported functions or their arguments change.
-const ABI_VERSION: u32 = 2;
+const ABI_VERSION: u32 = 3;
 /// Vello sizes its scene in `u16`.
 const MAX_SCENE_DIMENSION: u32 = u16::MAX as u32;
+/// Image textures, as much as CanvasKit keeps for decoded images (`webImageByteBudget`).
+const IMAGE_BYTES: usize = 256 * 1024 * 1024;
+/// Paragraph rasters. Rasters no frame drew lately make way for new ones.
+const RASTER_BYTES: usize = 128 * 1024 * 1024;
+/// Paragraph raster textures take identities above every image's.
+const RASTER_TEXTURES: u64 = 1 << 32;
 
 thread_local! {
     static LAST_PANIC: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -58,6 +65,20 @@ fn numbers(values: impl IntoIterator<Item = u32>) -> js_sys::Array {
 }
 
 fn scene_failure(error: SceneError) -> JsValue {
+    if let SceneError::Rasters(needs) = &error {
+        // The SDK rasterizes these paragraphs and submits the frame again.
+        let value = fail("frame-rasters", &error);
+        let list: Vec<f64> = needs
+            .iter()
+            .flat_map(|need| [f64::from(need.id), need.scale, need.phase])
+            .collect();
+        let _ = js_sys::Reflect::set(
+            &value,
+            &"needs".into(),
+            &js_sys::Float64Array::from(list.as_slice()),
+        );
+        return value;
+    }
     let SceneError::Unsupported(unsupported) = &error else {
         return fail("frame-scene", error);
     };
@@ -70,6 +91,12 @@ fn scene_failure(error: SceneError) -> JsValue {
         &numbers(unsupported.pictures.iter().copied()),
     );
     let _ = js_sys::Reflect::set(&value, &"count".into(), &unsupported.count.into());
+    let reasons: js_sys::Array = unsupported
+        .reasons
+        .iter()
+        .map(|reason| JsValue::from_str(reason))
+        .collect();
+    let _ = js_sys::Reflect::set(&value, &"reasons".into(), &reasons);
     value
 }
 
@@ -105,6 +132,8 @@ struct WebGpu {
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
     resources: Resources,
+    bindings: TextureBindings,
+    textures: HashMap<u64, wgpu::Texture>,
     done: Shared<Vec<f64>>,
     lost: Shared<Option<String>>,
     fault: Shared<Option<String>>,
@@ -115,6 +144,8 @@ struct WebGl {
     canvas: HtmlCanvasElement,
     renderer: WebGlRenderer,
     resources: Resources,
+    bindings: WebGlTextureBindings,
+    textures: HashMap<u64, WebGlTexture>,
     fences: Vec<(f64, WebGlSync)>,
 }
 
@@ -127,9 +158,115 @@ enum Backend {
 pub struct VelloSurface {
     backend: Backend,
     scene: Scene,
-    pictures: Pictures,
+    library: Library,
     /// The largest target width or height this GPU accepts.
     max_dimension: u32,
+    image_bytes: usize,
+    raster_bytes: usize,
+    /// Counts the frames drawn, to find the rasters drawn least recently.
+    frames: u64,
+    next_raster_texture: u64,
+    /// Raster texture bytes uploaded since the last call to `take_upload_bytes`.
+    uploaded: usize,
+}
+
+impl VelloSurface {
+    fn new(backend: Backend, size: (u16, u16), max_dimension: u32) -> Self {
+        Self {
+            backend,
+            scene: Scene::new(size.0, size.1),
+            library: Library::default(),
+            max_dimension,
+            image_bytes: 0,
+            raster_bytes: 0,
+            frames: 0,
+            next_raster_texture: RASTER_TEXTURES,
+            uploaded: 0,
+        }
+    }
+
+    fn free_texture(&mut self, texture: u64) {
+        match &mut self.backend {
+            Backend::WebGpu(gpu) => {
+                gpu.bindings.remove(TextureId(texture));
+                // WebGPU frees the texture once the frames that read it are done.
+                if let Some(texture) = gpu.textures.remove(&texture) {
+                    texture.destroy();
+                }
+            }
+            Backend::WebGl(gl) => {
+                gl.bindings.remove(TextureId(texture));
+                if let Some(texture) = gl.textures.remove(&texture) {
+                    gl.renderer.gl_context().delete_texture(Some(&texture));
+                }
+            }
+        }
+    }
+
+    /// Uploads premultiplied RGBA pixels as a texture the scene samples by `texture`.
+    fn upload(
+        &mut self,
+        texture: u64,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<(), JsValue> {
+        if width == 0 || height == 0 || width > self.max_dimension || height > self.max_dimension {
+            return Err(fail(
+                "image-size",
+                format!(
+                    "a {width}x{height} texture is outside 1..={} pixels",
+                    self.max_dimension
+                ),
+            ));
+        }
+        if pixels.len() != width as usize * height as usize * 4 {
+            return Err(fail(
+                "image-size",
+                format!(
+                    "{width}x{height} pixels need {} bytes, not {}",
+                    width as usize * height as usize * 4,
+                    pixels.len()
+                ),
+            ));
+        }
+        match &mut self.backend {
+            Backend::WebGpu(gpu) => gpu.upload(texture, width, height, pixels),
+            Backend::WebGl(gl) => gl.upload(texture, width, height, pixels)?,
+        }
+        Ok(())
+    }
+
+    fn drop_raster(&mut self, id: u32) -> bool {
+        let Some(raster) = self.library.rasters.remove(&id) else {
+            return false;
+        };
+        self.raster_bytes -= raster.bytes;
+        for tile in raster.tiles {
+            self.free_texture(tile.texture);
+        }
+        true
+    }
+
+    /// Frees the rasters drawn least recently, not by the last frame, until `wanted` more
+    /// bytes fit the budget.
+    fn evict_rasters(&mut self, wanted: usize, keep: u32) {
+        while self.raster_bytes + wanted > RASTER_BYTES {
+            let oldest = self
+                .library
+                .rasters
+                .iter()
+                .filter(|(&id, raster)| id != keep && raster.used < self.frames)
+                .min_by_key(|(_, raster)| raster.used)
+                .map(|(&id, _)| id);
+            match oldest {
+                Some(id) => {
+                    self.drop_raster(id);
+                }
+                None => break,
+            }
+        }
+    }
 }
 
 /// Opens the canvas with the browser's WebGPU. The canvas must not have another context.
@@ -241,24 +378,25 @@ pub async fn open_webgpu(canvas: HtmlCanvasElement) -> Result<VelloSurface, JsVa
         },
     );
     let info = adapter.get_info();
-    Ok(VelloSurface {
-        backend: Backend::WebGpu(Box::new(WebGpu {
+    Ok(VelloSurface::new(
+        Backend::WebGpu(Box::new(WebGpu {
             surface,
             device,
             queue,
             config,
             renderer,
             resources,
+            bindings: TextureBindings::new(),
+            textures: HashMap::new(),
             done: Shared::default(),
             lost,
             fault,
             // Browsers leave the adapter name empty unless the page may see it.
             description: format!("WebGPU {format:?} {}", info.name).trim().to_owned(),
         })),
-        scene: Scene::new(scene_size.0, scene_size.1),
-        pictures: Pictures::default(),
+        scene_size,
         max_dimension,
-    })
+    ))
 }
 
 /// Opens the canvas with WebGL2. The canvas must not have a context of another kind. Vello
@@ -292,18 +430,19 @@ pub fn open_webgl2(canvas: HtmlCanvasElement) -> Result<VelloSurface, JsValue> {
     .into_iter()
     .min()
     .unwrap_or(0);
-    let (width, height) = scene_size(canvas.width().max(1), canvas.height().max(1), max_dimension)?;
-    Ok(VelloSurface {
-        backend: Backend::WebGl(Box::new(WebGl {
+    let size = scene_size(canvas.width().max(1), canvas.height().max(1), max_dimension)?;
+    Ok(VelloSurface::new(
+        Backend::WebGl(Box::new(WebGl {
             canvas,
             renderer,
             resources,
+            bindings: WebGlTextureBindings::new(),
+            textures: HashMap::new(),
             fences: Vec::new(),
         })),
-        scene: Scene::new(width, height),
-        pictures: Pictures::default(),
+        size,
         max_dimension,
-    })
+    ))
 }
 
 fn scene_size(width: u32, height: u32, max: u32) -> Result<(u16, u16), JsValue> {
@@ -352,17 +491,170 @@ impl VelloSurface {
         bytes: &[u8],
     ) -> Result<(), JsValue> {
         let frame = decode(bytes)?;
-        self.pictures
+        self.library
+            .pictures
             .insert(id, generation, frame)
             .map_err(|error| fail("picture-budget", error))
     }
 
     pub fn release_picture(&mut self, id: u32) -> bool {
-        self.pictures.remove(id)
+        self.library.pictures.remove(id)
     }
 
     pub fn picture_count(&self) -> usize {
-        self.pictures.len()
+        self.library.pictures.len()
+    }
+
+    /// Keeps an image as a texture: `pixels` are premultiplied sRGB RGBA rows.
+    pub fn register_image(
+        &mut self,
+        id: u32,
+        generation: f64,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<(), JsValue> {
+        if self.library.images.contains_key(&id) {
+            return Err(fail("image-budget", "image identity is already registered"));
+        }
+        let bytes = pixels.len();
+        if self.image_bytes + bytes > IMAGE_BYTES {
+            return Err(fail(
+                "image-budget",
+                format!(
+                    "image textures would hold {} bytes, more than {IMAGE_BYTES}",
+                    self.image_bytes + bytes
+                ),
+            ));
+        }
+        self.upload(u64::from(id), width, height, pixels)?;
+        self.image_bytes += bytes;
+        self.library.images.insert(
+            id,
+            ImageInfo {
+                generation,
+                width,
+                height,
+                texture: u64::from(id),
+            },
+        );
+        Ok(())
+    }
+
+    pub fn release_image(&mut self, id: u32) -> bool {
+        let Some(image) = self.library.images.remove(&id) else {
+            return false;
+        };
+        self.image_bytes -= image.width as usize * image.height as usize * 4;
+        self.free_texture(image.texture);
+        true
+    }
+
+    /// Keeps a paragraph raster drawn at `scale` pixels per unit and `phase` pixels right,
+    /// replacing the one before. Raster pixel (0, 0) is the paragraph's local point (`left`,
+    /// `top`). `tiles` holds `x, y, width, height` for each tile; `pixels` their premultiplied
+    /// RGBA rows in turn.
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_paragraph(
+        &mut self,
+        id: u32,
+        generation: f64,
+        scale: f64,
+        phase: f64,
+        left: f64,
+        top: f64,
+        tiles: &[f64],
+        pixels: &[u8],
+    ) -> Result<(), JsValue> {
+        if !(scale.is_finite()
+            && scale > 0.0
+            && (0.0..1.0).contains(&phase)
+            && left.is_finite()
+            && top.is_finite())
+            || tiles.len() % 4 != 0
+        {
+            return Err(fail("image-size", "invalid paragraph raster placement"));
+        }
+        let bytes = pixels.len();
+        if bytes > RASTER_BYTES {
+            return Err(fail(
+                "raster-budget",
+                format!("a paragraph raster of {bytes} bytes exceeds {RASTER_BYTES}"),
+            ));
+        }
+        self.drop_raster(id);
+        self.evict_rasters(bytes, id);
+        if self.raster_bytes + bytes > RASTER_BYTES {
+            return Err(fail(
+                "raster-budget",
+                format!(
+                    "paragraph rasters drawn by one frame would hold more than {RASTER_BYTES} bytes"
+                ),
+            ));
+        }
+        let mut placed = Vec::with_capacity(tiles.len() / 4);
+        let mut at = 0;
+        for tile in tiles.chunks_exact(4) {
+            let [x, y, width, height] = [tile[0], tile[1], tile[2], tile[3]].map(|v| v as u32);
+            let size = width as usize * height as usize * 4;
+            let Some(rows) = pixels.get(at..at + size) else {
+                for tile in &placed {
+                    let tile: &Tile = tile;
+                    self.free_texture(tile.texture);
+                }
+                return Err(fail("image-size", "paragraph raster pixels end early"));
+            };
+            let texture = self.next_raster_texture;
+            self.next_raster_texture += 1;
+            if let Err(error) = self.upload(texture, width, height, rows) {
+                for tile in &placed {
+                    let tile: &Tile = tile;
+                    self.free_texture(tile.texture);
+                }
+                return Err(error);
+            }
+            placed.push(Tile {
+                texture,
+                x,
+                y,
+                width,
+                height,
+            });
+            at += size;
+        }
+        self.raster_bytes += bytes;
+        self.uploaded += bytes;
+        self.library.rasters.insert(
+            id,
+            Raster {
+                generation,
+                scale,
+                phase,
+                left,
+                top,
+                tiles: placed,
+                bytes,
+                used: self.frames,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn release_paragraph(&mut self, id: u32) -> bool {
+        self.drop_raster(id)
+    }
+
+    /// `[image textures, image bytes, paragraph rasters, raster bytes, raster bytes uploaded
+    /// since the last call]`.
+    pub fn take_texture_stats(&mut self) -> Vec<f64> {
+        let uploaded = std::mem::take(&mut self.uploaded);
+        vec![
+            self.library.images.len() as f64,
+            self.image_bytes as f64,
+            self.library.rasters.len() as f64,
+            self.raster_bytes as f64,
+            uploaded as f64,
+        ]
     }
 
     /// Draws one frame into a `width` by `height` pixel target.
@@ -405,7 +697,7 @@ impl VelloSurface {
         let content = Rect::new(f64::from(left), 0.0, f64::from(right), f64::from(bottom));
         let outcome = scene::build(
             &frame,
-            &self.pictures,
+            &self.library,
             Placement {
                 transform: Affine::translate((f64::from(left), 0.0)) * Affine::scale(scale),
                 content,
@@ -423,7 +715,17 @@ impl VelloSurface {
             Backend::WebGpu(gpu) => gpu.render(&self.scene, width, height, clear, sequence)?,
             Backend::WebGl(gl) => gl.render(&self.scene, width, height, clear, sequence)?,
         }
-        Ok(vec![sequence, f64::from(outcome.drawn)])
+        self.frames += 1;
+        for id in &outcome.paragraphs {
+            if let Some(raster) = self.library.rasters.get_mut(id) {
+                raster.used = self.frames;
+            }
+        }
+        Ok(vec![
+            sequence,
+            f64::from(outcome.drawn),
+            outcome.paragraphs.len() as f64,
+        ])
     }
 
     /// Sequences of the frames the GPU has finished since the last call.
@@ -464,6 +766,45 @@ impl VelloSurface {
 }
 
 impl WebGpu {
+    fn upload(&mut self, id: u64, width: u32, height: u32, pixels: &[u8]) {
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Urivf Vello image"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            // The scene samples sRGB-encoded values without conversion, as it draws them.
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            size,
+        );
+        self.bindings.insert(
+            TextureId(id),
+            texture.create_view(&wgpu::TextureViewDescriptor::default()),
+        );
+        self.textures.insert(id, texture);
+    }
+
     fn acquire(&mut self) -> Result<wgpu::SurfaceTexture, JsValue> {
         // A canvas resized behind wgpu's back reports an outdated configuration once.
         for _ in 0..2 {
@@ -513,7 +854,7 @@ impl WebGpu {
                     view: &view,
                     depth_view: None,
                 },
-                &TextureBindings::new(),
+                &self.bindings,
                 options,
             )
             .map_err(|error| fail("frame-render", error))?;
@@ -527,6 +868,52 @@ impl WebGpu {
 }
 
 impl WebGl {
+    fn upload(&mut self, id: u64, width: u32, height: u32, pixels: &[u8]) -> Result<(), JsValue> {
+        let gl = self.renderer.gl_context();
+        let texture = gl
+            .create_texture()
+            .ok_or_else(|| fail("surface-lost", "WebGL2 could not create a texture"))?;
+        // Leave the unit's binding as Vello set it.
+        let previous = gl
+            .get_parameter(Gl::TEXTURE_BINDING_2D)
+            .ok()
+            .and_then(|value| value.dyn_into::<WebGlTexture>().ok());
+        gl.bind_texture(Gl::TEXTURE_2D, Some(&texture));
+        gl.tex_storage_2d(Gl::TEXTURE_2D, 1, Gl::RGBA8, width as i32, height as i32);
+        let result = gl.tex_sub_image_2d_with_i32_and_i32_and_u32_and_type_and_opt_u8_array(
+            Gl::TEXTURE_2D,
+            0,
+            0,
+            0,
+            width as i32,
+            height as i32,
+            Gl::RGBA,
+            Gl::UNSIGNED_BYTE,
+            Some(pixels),
+        );
+        for (name, value) in [
+            (Gl::TEXTURE_MIN_FILTER, Gl::LINEAR),
+            (Gl::TEXTURE_MAG_FILTER, Gl::LINEAR),
+            (Gl::TEXTURE_WRAP_S, Gl::CLAMP_TO_EDGE),
+            (Gl::TEXTURE_WRAP_T, Gl::CLAMP_TO_EDGE),
+        ] {
+            gl.tex_parameteri(Gl::TEXTURE_2D, name, value as i32);
+        }
+        gl.bind_texture(Gl::TEXTURE_2D, previous.as_ref());
+        if let Err(error) = result {
+            gl.delete_texture(Some(&texture));
+            return Err(fail(
+                "image-size",
+                format!("WebGL2 texture upload: {error:?}"),
+            ));
+        }
+        // Vello's WebGL2 bindings hold sizes in u16; `upload` bounded them by the GPU's.
+        self.bindings
+            .insert(TextureId(id), texture.clone(), width as u16, height as u16);
+        self.textures.insert(id, texture);
+        Ok(())
+    }
+
     fn render(
         &mut self,
         scene: &Scene,
@@ -548,7 +935,7 @@ impl WebGl {
                 scene,
                 &mut self.resources,
                 WebGlRenderTarget::DrawingBuffer,
-                &WebGlTextureBindings::new(),
+                &self.bindings,
                 options,
             )
             .map_err(|error| fail("frame-render", error))?;

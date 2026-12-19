@@ -172,6 +172,7 @@ $RECYCLE.BIN/
 /Urivf/sdk/.cache/
 /Urivf/engine/skia-web/.cache/
 /Urivf/engine/taffy/target/
+/Urivf/engine/vello-web/target/
 /Urivf/engine/skia-web/generated/
 **/.cxx/
 **/android/**/build/

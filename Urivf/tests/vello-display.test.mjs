@@ -2,7 +2,7 @@
 // Submission lifetime of the Vello display, against a surface that records what it receives.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { freezeFrame } from '@urivf/core/ui/frame';
+import { freezeFrame, resourceKey } from '@urivf/core/ui/frame';
 import { VelloDisplay } from '../sdk/dist/backends/browser/vello-display.js';
 
 const owner = Object.freeze({ id: 'vello-display', generation: 1 });
@@ -31,10 +31,11 @@ function frame(
 }
 
 class VelloError extends Error {
-  constructor(stage, message) {
+  constructor(stage, message, rasters) {
     super(message);
     this.name = 'VelloError';
     this.stage = stage;
+    if (rasters) this.rasters = rasters;
   }
 }
 
@@ -58,6 +59,11 @@ class Surface {
   maxDimension = 4096;
   submits = [];
   pictures = new Map();
+  images = new Map();
+  rasters = new Map();
+  /** Wire identities of the paragraphs the frames draw, and the raster scale they need. */
+  paragraphs = [];
+  rasterScale = 2;
   done = [];
   lostReason = undefined;
   next = undefined;
@@ -72,6 +78,29 @@ class Surface {
   releasePicture(id) {
     this.pictures.delete(id);
   }
+  registerImage(id, generation, width, height, pixels) {
+    assert.ok(!this.images.has(id), 'an image identity is registered once');
+    assert.equal(pixels.byteLength, width * height * 4);
+    this.images.set(id, { generation, width, height });
+  }
+  releaseImage(id) {
+    this.images.delete(id);
+  }
+  registerParagraph(id, raster) {
+    this.rasters.set(id, raster);
+  }
+  releaseParagraph(id) {
+    this.rasters.delete(id);
+  }
+  takeTextureStats() {
+    return {
+      images: this.images.size,
+      imageBytes: 0,
+      rasters: this.rasters.size,
+      rasterBytes: 0,
+      uploadedRasterBytes: 0,
+    };
+  }
   submit(bytes, target) {
     // As the module does, a surface whose device is gone takes no frame.
     if (this.lostReason) throw new VelloError('surface-lost', this.lostReason);
@@ -80,6 +109,16 @@ class Surface {
       this.next = undefined;
       throw error;
     }
+    // As the module does, a frame drawing a paragraph without its raster names it and stops.
+    const missing = this.paragraphs.filter(
+      (id) => this.rasters.get(id)?.scale !== this.rasterScale,
+    );
+    if (missing.length)
+      throw new VelloError(
+        'frame-rasters',
+        `${missing.length} paragraphs need a raster`,
+        missing.map((id) => ({ id, scale: this.rasterScale, phase: 0.25 })),
+      );
     const sequence = new DataView(bytes.buffer, bytes.byteOffset).getFloat64(24, true);
     this.submits.push({ sequence, target });
     return { sequence, drawn: 1 };
@@ -102,11 +141,14 @@ class Surface {
 
 async function open(api = 'webgl2', options = {}, library = {}) {
   const surfaces = [];
-  const report = { failures: [], refused: [], recovered: 0, lost: [] };
+  const report = { failures: [], refused: [], recovered: 0, lost: [], textures: [], cpu: 0 };
   const display = new VelloDisplay(
     {
       resourceSource: library.resourceSource ?? (() => assert.fail('no resources')),
       setResourceRetirementListener: (listener) => (report.retire = listener),
+      imagePixels: library.imagePixels ?? (() => assert.fail('no images')),
+      paragraphRaster: library.paragraphRaster ?? (() => assert.fail('no paragraphs')),
+      useCpuRasterization: () => report.cpu++,
     },
     owner,
     api,
@@ -123,6 +165,7 @@ async function open(api = 'webgl2', options = {}, library = {}) {
       frame() {},
       refused: (unsupported) => report.refused.push(unsupported),
       resources() {},
+      textures: (stats, rasterized) => report.textures.push([stats.rasters, rasterized]),
       recovered: () => report.recovered++,
       lost: (reason) => report.lost.push(reason),
     },
@@ -338,5 +381,129 @@ test('a retained backing grows ahead of the view and keeps the frame in its corn
     right: 220,
     bottom: 100,
   });
+  display.dispose();
+});
+
+test('captures of a Vello view draw on the CPU, not on a hidden WebGL2 context', async () => {
+  const { display, report } = await open('webgpu');
+  assert.equal(report.cpu, 1);
+  display.dispose();
+});
+
+test('an image uploads once, as pixels, and its texture goes when the image retires', async () => {
+  const resource = { id: 'image', generation: 1 };
+  const reads = [];
+  const { display, surfaces, report, metrics } = await open(
+    'webgpu',
+    {},
+    {
+      resourceSource: () => ({
+        kind: 'image',
+        width: 2,
+        height: 1,
+        encoding: 'encoded',
+        byteLength: 9,
+        read: () => assert.fail('encoded bytes are not pixels'),
+      }),
+      imagePixels: (image) => {
+        reads.push(image);
+        return { width: 2, height: 1, pixels: new Uint8Array(8) };
+      },
+    },
+  );
+  const draw = [{ op: 'image', resource, rect: { x: 0, y: 0, width: 2, height: 1 } }];
+  for (let index = 0; index < 3; index++) {
+    const lease = new Lease();
+    assert.equal(display.submit(frame(metrics, draw), lease).status, 'accepted');
+    surfaces[0].complete();
+    display.pollCompletedFrames();
+  }
+  assert.deepEqual(reads, [resource]);
+  assert.deepEqual([...surfaces[0].images], [[1, { generation: 1, width: 2, height: 1 }]]);
+  report.retire(resourceKey(resource));
+  assert.equal(surfaces[0].images.size, 0);
+  display.dispose();
+});
+
+test('a paragraph is rasterized when a frame asks, then drawn from the kept raster', async () => {
+  const resource = { id: 'text', generation: 1 };
+  const rasters = [];
+  const { display, surfaces, report, metrics } = await open(
+    'webgl2',
+    {},
+    {
+      resourceSource: () => ({ kind: 'paragraph', input: {}, fonts: [] }),
+      paragraphRaster: (paragraph, scale, tile, phase) => {
+        rasters.push([paragraph, scale, tile, phase]);
+        return {
+          left: -2,
+          top: -1,
+          tiles: [{ x: 0, y: 0, width: 1, height: 1 }],
+          pixels: new Uint8Array(4),
+        };
+      },
+    },
+  );
+  surfaces[0].paragraphs = [1];
+  const draw = [{ op: 'paragraph', resource, x: 4, y: 8 }];
+  const submit = () => {
+    const lease = new Lease();
+    assert.equal(display.submit(frame(metrics, draw), lease).status, 'accepted');
+    surfaces[0].complete();
+    display.pollCompletedFrames();
+  };
+  submit();
+  assert.deepEqual(rasters, [[resource, 2, 2048, 0.25]]);
+  assert.deepEqual(surfaces[0].rasters.get(1), {
+    generation: 1,
+    scale: 2,
+    phase: 0.25,
+    left: -2,
+    top: -1,
+    tiles: [{ x: 0, y: 0, width: 1, height: 1 }],
+    pixels: new Uint8Array(4),
+  });
+  assert.equal(surfaces[0].submits.length, 1, 'the refused attempt reached no GPU');
+
+  // Scrolling keeps the raster; only a new raster scale draws the paragraph again.
+  submit();
+  submit();
+  assert.equal(rasters.length, 1);
+  surfaces[0].rasterScale = 3;
+  submit();
+  assert.deepEqual(rasters.at(-1), [resource, 3, 2048, 0.25]);
+  assert.deepEqual(
+    report.textures.map(([, rasterized]) => rasterized),
+    [1, 0, 0, 1],
+  );
+
+  report.retire(resourceKey(resource));
+  assert.equal(surfaces[0].rasters.size, 0);
+  display.dispose();
+});
+
+test('a frame whose rasters keep going missing fails instead of looping', async () => {
+  const resource = { id: 'text', generation: 1 };
+  let calls = 0;
+  const { display, surfaces, report, metrics } = await open(
+    'webgpu',
+    {},
+    {
+      resourceSource: () => ({ kind: 'paragraph', input: {}, fonts: [] }),
+      paragraphRaster: () => {
+        calls++;
+        return { left: 0, top: 0, tiles: [], pixels: new Uint8Array(0) };
+      },
+    },
+  );
+  surfaces[0].paragraphs = [1];
+  // A surface that drops each raster at once never has the one the frame needs.
+  surfaces[0].registerParagraph = () => {};
+  assert.throws(
+    () => display.submit(frame(metrics, [{ op: 'paragraph', resource, x: 0, y: 0 }]), new Lease()),
+    /vello-webgpu cannot draw this frame: 1 paragraphs need a raster/,
+  );
+  assert.equal(calls, 2);
+  assert.equal(report.failures.at(-1)[0], 'vello-frame');
   display.dispose();
 });

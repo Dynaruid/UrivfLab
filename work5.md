@@ -112,11 +112,32 @@
 | 텍스트 | 기존 문단 배치·폰트 fallback·줄바꿈·선택·hit test를 유지하고 문단별 픽셀을 캐시해 Vello로 합성한다. | 직접 glyph run 전송은 폰트 파일·face index·변형 정보와 glyph ID가 정확히 대응할 때만 후속 최적화로 검토한다. |
 | 캡처·경로 질의 | 기존 경로 판정과 동기 캡처 계약을 보존한다. 지원되는 picture는 CanvasKit CPU 표면으로 replay한다. | GPU 전용 효과가 있는 캡처는 별도 지원 여부를 반환한다. WebGPU 실행 중 숨은 WebGL2 의존성이 생기지 않게 한다. |
 
-- [ ] `WebSkiaLibrary`에서 자원 서비스 인터페이스를 추출한다. 표시 표면과 분리한 상태에서 `registerFont`, layout, 이미지 디코더, picture 참조, 캡처, 자원 해제가 동작해야 한다. [기존 문단 그리기](Urivf/engine/skia-web/src/replay.ts)의 하이픈, 장식, 그림자, glyph가 문단 경계 밖으로 나오는 여백까지 CPU 표면에 담는다.
-- [ ] 문단 ID·세대, 글꼴 카탈로그 세대, 폭, 그리기 스타일과 실제 래스터 배율로 캐시를 구분한다. 스크롤 위치만 바뀌면 재사용한다. 메모리 예산을 넘으면 참조가 끝난 항목부터 회수한다. 고정된 CanvasKit 0.42.0의 [타입 선언](https://unpkg.com/canvaskit-wasm@0.42.0/types/index.d.ts)에는 `GlyphRun.typeface`가 현재 null이라는 주석이 있어 기본 폰트로 glyph를 추정하지 않는다.
-- [ ] 모든 `PaintCommand`와 중첩된 paint 효과에 대해 직접 지원, 보조 처리, 지원 불가를 분류한다. 누락된 분기는 타입 검사나 테스트에서 드러나게 한다. 지원 불가 시 명령, picture 경로, 효과 종류, 프로필을 알려 프레임 일부가 조용히 사라지는 일을 막는다.
+- [x] `WebSkiaLibrary`에서 자원 서비스 인터페이스를 추출한다. 표시 표면과 분리한 상태에서 `registerFont`, layout, 이미지 디코더, picture 참조, 캡처, 자원 해제가 동작해야 한다. [기존 문단 그리기](Urivf/engine/skia-web/src/replay.ts)의 하이픈, 장식, 그림자, glyph가 문단 경계 밖으로 나오는 여백까지 CPU 표면에 담는다.
+- [x] 문단 ID·세대, 글꼴 카탈로그 세대, 폭, 그리기 스타일과 실제 래스터 배율로 캐시를 구분한다. 스크롤 위치만 바뀌면 재사용한다. 메모리 예산을 넘으면 참조가 끝난 항목부터 회수한다. 고정된 CanvasKit 0.42.0의 [타입 선언](https://unpkg.com/canvaskit-wasm@0.42.0/types/index.d.ts)에는 `GlyphRun.typeface`가 현재 null이라는 주석이 있어 기본 폰트로 glyph를 추정하지 않는다.
+- [x] 모든 `PaintCommand`와 중첩된 paint 효과에 대해 직접 지원, 보조 처리, 지원 불가를 분류한다. 누락된 분기는 타입 검사나 테스트에서 드러나게 한다. 지원 불가 시 명령, picture 경로, 효과 종류, 프로필을 알려 프레임 일부가 조용히 사라지는 일을 막는다.
 
 **첫 인수 완료 조건**은 Testbed 3의 일반 위젯 화면과 텍스트 입력 화면이 양쪽에서 동작하고, 한글·혼합 문자·이모지의 줄바꿈과 커서·선택 영역이 기준과 일치하는 것이다. WebGL2 생성을 차단한 환경에서도 WebGPU로 해당 화면과 기본 캡처가 동작해야 한다. 정지한 문단이 매 프레임 다시 업로드되면 캐시를 고친 뒤 w5.4로 넘어간다.
+
+**w5.3 결과** (2026-12-19, w5.1과 같은 기기·브라우저)
+
+| 항목 | 결과 |
+| --- | --- |
+| 자원 서비스 | [`WebResourceService`](Urivf/engine/skia-web/src/library.ts)는 `WebSkiaLibrary`에서 폰트 등록, layout·hit·range, 이미지 디코더, picture 참조, 캡처, 자원 해제 통지, 이미지 픽셀, 문단 래스터를 골라 낸 타입이다. Vello display는 이 중 필요한 것만 받는다. Vello 프로필은 `useCpuRasterization`으로 캡처·플랫폼 뷰 래스터를 CanvasKit CPU 표면에서 처리하고 보조 WebGL2 context를 닫는다. Ganesh display가 붙은 라이브러리에는 쓸 수 없다. CPU 표면에서는 `MakeLazyImageFromTextureSource` 이미지가 아무것도 그리지 않고 `readPixels`도 null이므로, CPU 모드에서 WebP는 `MakeImage`로 만든다. [자원 서비스 테스트](Urivf/tests/web-resource-service.test.mjs)는 canvas 생성을 막은 Node에서 실제 CanvasKit으로 캡처 픽셀, premultiplied 이미지 픽셀, 문단 래스터의 여백·타일·위상, 폭이 무한인 문단을 확인한다. |
+| 이미지 | 등록 때 premultiplied RGBA8을 한 번 올리고 세대가 바뀌거나 해제 통지가 오면 지운다. WebGPU는 `Rgba8Unorm` 텍스처, WebGL2는 `TEXTURE_2D`(RGBA8)이며 표면마다 따로 가진다. 합계 256 MiB, 한 변은 장치 한도까지다(`image-budget`, `image-size`). 원본 영역, 샘플링, 투명도, nine-patch를 그린다. |
+| 문단 래스터 | Rust가 문단을 그릴 때 변환의 스펙트럼 노름을 1/64 단위로 반올림한 배율과, 축 정렬 변환이면 장치 원점의 ¼픽셀 위상을 정한다. 한 프레임에서 같은 문단의 첫 그리기가 배율·위상을 고정한다. 래스터가 없으면 GPU 제출 전에 `frame-rasters`로 필요 목록을 돌려주고, SDK가 CPU 표면에 그려 최대 2048픽셀 타일로 등록한 뒤 다시 제출한다(최대 3회). 래스터 범위는 줄과 placeholder 상자에 글꼴 크기 절반, 그림자 거리·blur, 외곽선, 장식, 하이픈 폭을 더한다. 캐시 키는 문단 자원 ID·세대, 배율, 위상이다. 문단 자원 ID는 layout마다 새로 정해지므로 글자, 폭, 스타일, 폰트 세대가 같아야 재사용된다. 예산은 128 MiB, 래스터 하나는 32 MiB이고, 초과 시 이번 프레임에 쓰지 않은 것부터 오래된 순으로 회수한다. 측정한 최대 보관량은 DPR 1에서 5.1 MiB, DPR 2에서 20.2 MiB(타이포그래피 화면)로 회수가 일어나지 않았다. 예산은 미리 잡는 메모리가 아니라 상한이다. 한 프레임이 그리는 래스터만으로 예산을 넘으면 회수 대신 프레임이 멈추므로, 4K 화면 전체 텍스트(약 33 MiB)의 4배 정도로 두었다. |
+| 명령 분류 | [지원 표](Urivf/sdk/src/backends/browser/vello-support.ts)는 모든 `PaintCommand` 종류, 셰이더, 색 필터, 이미지 필터, 마스크 필터, 블렌드 모드를 직접·래스터·부분·거절로 나누는 mapped type이라 종류가 늘면 타입 검사가 실패한다. crate 테스트가 이 파일을 읽어 Rust 쪽 opcode 분류와 대조한다. 거절된 프레임은 명령, picture 경로, opcode, 효과 이름(`blend mode clear` 등)을 telemetry `unsupportedReasons`와 오류에 담는다. 이번 단계에서 경로·둥근 사각형·타원·선·drawPaint, 그라디언트, 모든 경로의 그림자(분석 가능한 도형은 직접, 나머지는 blur 레이어), normal 마스크 blur를 추가했다. 이미지 필터, 배경 필터, 런타임 셰이더, 파괴적 블렌드 모드(clear, src, srcIn, dstIn, srcOut, dstATop, modulate)는 거절한다. |
+| Testbed 3 | 홈 화면 첫 프레임은 명령 205개를 그리고 미지원 0, 문단 래스터 82개다. 정지 상태에서는 다시 래스터하지 않는다. 400px 아래로 스크롤하면 새로 보이는 문단 14개, 되돌아오면 1개만 래스터한다. 모든 화면에서 WebGPU와 WebGL2 픽셀이 같다. Ganesh 대비 채널 차이 32 초과 픽셀은 홈 0.168%, 텍스트 필드(입력·선택 포함) 0.12~0.13%(차이 대부분이 커서 깜빡임 시점), 타이포그래피 최대 채널 차이 5, Material 대화상자 0.058%, 전체 화면 대화상자 0.006%다. DPR 2에서는 홈 0.071%, 타이포그래피 최대 7이다. 한글, 한중일 혼합, 이모지(두 렌더러 모두 글꼴이 없어 같은 빈 상자) 줄바꿈과 커서·선택 영역이 Ganesh와 같다. |
+| WebGL2 차단 | `getContext('webgl2'/'webgl')`를 막은 페이지에서 Vello WebGPU는 WebGL context를 한 번도 요청하지 않고 위 화면을 그린다. 이미지 색 추출(캡처)도 Ganesh와 같은 색(#88521C, Ganesh #87521A)을 낸다. 같은 차단에서 Ganesh 프로필은 열리지 않아 차단이 동작함을 확인했다. |
+| 대화상자 창 | 팝업 canvas는 다른 realm이다. 확인용 페이지에서 opener의 Vello WebGPU 모듈은 팝업 canvas를 열고 올바르게 그렸고, WebGL2는 `canvas-realm`으로 거절했다. 그래서 Vello WebGL2 뷰는 대화상자 창 서비스를 제공하지 않고 대화상자를 앱 안에서 연다. WebGPU와 Ganesh는 그대로다. 창마다 모듈을 따로 불러오는 방식은 쓰지 않았다. |
+| 테스트 | crate 단위 테스트 34개, 노드 테스트 110개 통과. [GPU 스크립트](Urivf/tests/vello-surfaces.browser.mjs)에 이미지 4분면 색, 두 타일로 나눈 문단 래스터의 배율 2 샘플, 다시 제출할 때 재업로드 없음을 추가했고 두 표면이 같다. |
+
+다음 단계로 넘긴 것:
+
+- 배경 필터, 이미지 필터와 레이어 효과, 런타임 셰이더는 w5.4에서 그린다. 플랫폼 뷰를 Vello 프레임에 합성하는 것도 w5.4다.
+- 문단을 통째로 ¼픽셀 위상에 맞추므로 Ganesh가 glyph마다 반올림하는 위치와 최대 ¼픽셀 차이가 남는다(일부 제목에서 RMS 10 안팎). 가로로 움직이는 문단은 위상마다 다시 래스터한다. glyph run 직접 전송은 `GlyphRun.typeface` 문제가 풀린 뒤 검토한다.
+- 래스터 하나가 32 MiB를 넘는 문단(DPR 2, 폭 1000px이면 높이 약 2100px 초과)은 `raster-budget`으로 그리지 못한다. 보이는 부분만 래스터하는 일은 w5.4 항목으로 넘겼다.
+- Testbed 3에는 이모지 글꼴이 없어 색 이모지 래스터는 확인하지 못했다.
+- 대화상자 창의 WebGPU 경로는 표면 수준 확인용 페이지로만 확인했다. 실제 앱에서 `enableDialogWindows`를 켠 실행, Cupertino 화면, DPR 1.25 비교는 w5.5에서 한다.
 
 ### w5.4 배경 효과와 플랫폼 뷰
 
@@ -126,6 +147,7 @@
 - [ ] [WebGL2 렌더 옵션](https://docs.rs/vello_gpu/latest/vello_gpu/struct.WebGlRenderOptions.html)은 그리기 전에 대상을 지운다. 뒤 명령을 새로 제출할 때는 이전 합성 결과를 첫 이미지로 넣고 다른 대상으로 그린다. 화면과 중간 텍스처의 `flip_y`를 따로 정하고, 효과가 연달아 두 번 나오는 장면으로 배경 소실과 상하 반전을 검사한다.
 - [ ] [Shallow Water](sample/urivf-shallow-water-app/src/shallow-water.ts)는 물·모래 조명·포인터 효과 외에 [모래와 부유물](sample/urivf-shallow-water-app/src/beach-paint.ts), [해저](sample/urivf-shallow-water-app/src/seabed.ts)의 SkSL도 사용한다. 먼저 Testbed 3 tint로 양쪽 효과 경로를 맞춘다. 그다음 샘플에 필요한 SkSL별 대응 셰이더를 작성하고 물·모래·포인터를 각각 비교한다. 범용 SkSL 변환기는 범위에서 제외한다. 대체 효과가 실행된 경우 원래 효과의 성공으로 세지 않는다.
 - [ ] [DOM 플랫폼 뷰](Urivf/sdk/src/backends/browser/platform-views.ts)의 background·foreground 구간마다 독립 표면을 두고, 모두 수락했을 때 같은 token으로 commit한다. 부분 제출 실패 후 같은 lease로 재제출하지 않는다. Windows 전경은 기존 패키지를 유지하고 `rasterPlatformView`의 동기 픽셀 요청을 지원 가능한 CPU replay 구간으로 제한한다. OS 컨트롤을 포함한 합성은 실제 Windows에서 별도로 인수한다.
+- [ ] 긴 문단은 보이는 부분만 래스터한다. 지금은 문단 전체를 한 래스터로 그리므로 래스터 하나의 상한 32 MiB를 넘는 문단(DPR 2, 폭 1000px이면 높이 약 2100px 초과)은 `raster-budget`으로 실패한다. 이미 2048픽셀 타일로 등록하므로 Rust가 클립과 화면에 걸친 타일 범위를 필요 목록에 담고, SDK가 그 타일만 CPU 표면에 그린다. 스크롤로 새 타일이 보이면 그 타일만 추가하고, 캐시 키와 회수 단위를 문단에서 타일로 바꾼다. 짧은 문단은 지금처럼 한 번에 그려 타일 수가 늘지 않게 한다. 문서 뷰어처럼 긴 문단이 든 화면을 Testbed 3에 추가해 두 프로필과 Ganesh를 대조한다.
 
 **완료 조건**은 효과 앞뒤의 텍스트와 컨트롤이 남고, 직접 실행한 효과와 보조 처리가 진단에서 구분되며, 플랫폼 뷰의 가림 순서와 입력 위치가 맞는 것이다. WebGL2와 WebGPU 중 한쪽만 통과하면 해당 경로만 기록한다.
 

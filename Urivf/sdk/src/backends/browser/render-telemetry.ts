@@ -35,6 +35,13 @@ export class WebRenderTelemetry {
   /** Direct GPU surfaces opened for the view, counting those opened again after a loss. */
   surfaceGeneration = 0;
   private readonly unsupportedOpcodes = new Set<number>();
+  /** What the renderer refused about those commands, such as `blend mode clear`. */
+  private readonly unsupportedReasons = new Set<string>();
+  /** Image and text-raster texture bytes a Vello surface holds. */
+  textureBytes = 0;
+  /** Paragraphs rasterized for a Vello surface, and the bytes those rasters uploaded. */
+  paragraphRasterizations = 0;
+  rasterUploadBytes = 0;
   path: WebRenderPath | undefined;
   workerIsolated: boolean | undefined;
   reservedBytes = 0;
@@ -68,10 +75,17 @@ export class WebRenderTelemetry {
     readonly selection: WebRenderSelection,
   ) {}
 
-  commands(drawn: number, unsupported: number, opcodes: readonly number[]): void {
+  commands(
+    drawn: number,
+    unsupported: number,
+    opcodes: readonly number[],
+    reasons: readonly string[] = [],
+  ): void {
     this.drawnCommands = drawn;
     this.unsupportedCommands = unsupported;
     for (const opcode of opcodes) this.unsupportedOpcodes.add(opcode);
+    for (const reason of reasons)
+      if (this.unsupportedReasons.size < 32) this.unsupportedReasons.add(reason);
   }
 
   sample(name: Timing, value: number): void {
@@ -156,6 +170,10 @@ export class WebRenderTelemetry {
       drawnCommands: this.drawnCommands,
       unsupportedCommands: this.unsupportedCommands,
       unsupportedOpcodes: Object.freeze([...this.unsupportedOpcodes].sort((a, b) => a - b)),
+      unsupportedReasons: Object.freeze([...this.unsupportedReasons].sort()),
+      textureBytes: this.textureBytes,
+      paragraphRasterizations: this.paragraphRasterizations,
+      rasterUploadBytes: this.rasterUploadBytes,
       p95Ms: Object.freeze(p95Ms),
     });
   }

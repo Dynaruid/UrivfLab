@@ -4,7 +4,7 @@
 
 `@urivf/vello-web` draws Urivf Web frames with [Vello GPU](https://github.com/linebender/vello) on a browser canvas, through WebGPU or WebGL2. The [SDK](../../sdk/README.md) selects it with the `vello-webgpu` and `vello-webgl2` render profiles and keeps using [`@urivf/skia-web`](../skia-web/README.md) for text and resources.
 
-The renderer is not qualified yet. It draws clear, save and restore, affine transforms, intersecting rectangle clips, solid rectangles, opaque plain layers and nested pictures. A rounded rectangle whose corners are all square counts as a rectangle. A frame that needs any other command is refused before the GPU receives it: the error names the first such command, the pictures around it, and the opcodes of all of them, so no frame is drawn with parts missing.
+The renderer is not qualified yet. It draws clear, save and restore, affine transforms, rectangle, rounded rectangle and path clips, rectangles, rounded rectangles, ovals, lines, paths, `drawPaint`, solid colors and gradients, plain and translucent layers, shadows, normal mask blurs, images, nine-patches and nested pictures. Paragraphs arrive as images: [`@urivf/skia-web`](../skia-web/README.md) renders them on the CanvasKit CPU surface and the SDK registers them. A frame that needs anything else, such as an image filter, a backdrop filter, a runtime shader or a destructive blend mode, is refused before the GPU receives it. The error names the first such command, the pictures around it, the effect and the opcodes of all of them, so no frame is drawn with parts missing. The SDK keeps the classification of every command and effect in [`vello-support.ts`](../../sdk/src/backends/browser/vello-support.ts), and the crate tests check the module against it.
 
 ## Contents
 
@@ -28,7 +28,11 @@ The WebGL2 path needs a canvas created by the window that loaded the runtime. A 
 
 ## Frames
 
-A surface reads the bytes of `encodeFrame(frame, resolve, { format: 'web' })` and checks the structure that `decodeWebFrame` checks: the header and length, at most 4096 records, finite values, the paint before each painted command, the rows each command declares, resource identities, flag masks, and balanced saves with at most 32 nested layers. Registered pictures share a budget of 96 MiB of records. The values inside a paint effect are read once effects are drawn.
+A surface reads the bytes of `encodeFrame(frame, resolve, { format: 'web' })` and checks the structure that `decodeWebFrame` checks: the header and length, at most 4096 records, finite values, the paint before each painted command, the rows each command declares, resource identities, flag masks, and balanced saves with at most 32 nested layers. Registered pictures share a budget of 96 MiB of records.
+
+## Images and paragraphs
+
+`registerImage` uploads premultiplied RGBA8 pixels once per surface; images share 256 MiB. A paragraph is drawn from a raster registered with `registerParagraph` at a scale and a quarter-pixel horizontal phase. When a frame draws a paragraph without a matching raster, `submit` fails with `frame-rasters` before the GPU receives anything, and the error lists the paragraph, scale and phase each missing raster needs. The SDK renders them and submits again. Rasters share 128 MiB; when that fills up, rasters the current frame does not draw are evicted, oldest first. A frame whose own rasters exceed 128 MiB fails with `raster-budget`. One raster holds at most 32 MiB, so a long paragraph at a high scale cannot be drawn yet. `takeTextureStats` reports the bytes held and the bytes uploaded since the previous call.
 
 A frame lands in part of the backing when the SDK keeps a larger backing across resizes: `submit` takes the backing size, the covered `left..right` and `0..bottom`, and the scale, and leaves the rest transparent. `maxDimension` is the largest width or height the GPU accepts; WebGPU asks the adapter for its full texture size.
 

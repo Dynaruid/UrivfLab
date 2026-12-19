@@ -21,6 +21,7 @@ web-sys = { version = "=0.3.107", features = [
   "HtmlCanvasElement",
   "WebGl2RenderingContext",
   "WebGlSync",
+  "WebGlTexture",
 ] }
 
 [profile.release]

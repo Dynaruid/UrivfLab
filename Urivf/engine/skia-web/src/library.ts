@@ -74,6 +74,54 @@ import { webFontStyleKeys, webTextStyle, webParagraphStyle } from './text-style.
 // Leave headroom for Skia's signed integer clip width and height.
 const framePictureCullExtent = 2 ** 29;
 const webImageByteBudget = 256 * 1024 * 1024;
+/** One paragraph raster at most: Vello keeps 64 MiB of them. */
+const paragraphRasterBytes = 32 * 1024 * 1024;
+
+/** Pixels of one image, premultiplied sRGB RGBA rows. */
+export interface WebImagePixels {
+  readonly width: number;
+  readonly height: number;
+  readonly pixels: Uint8Array;
+}
+
+/** A paragraph drawn into CPU pixels, cut into tiles a GPU texture can hold. */
+export interface WebParagraphRaster {
+  /** The paragraph-local point raster pixel (0, 0) shows. */
+  readonly left: number;
+  readonly top: number;
+  readonly tiles: readonly {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  }[];
+  /** Premultiplied sRGB RGBA rows of each tile in turn. */
+  readonly pixels: Uint8Array;
+}
+
+/** How far a paragraph's ink may reach past its line boxes, in paragraph units. */
+function paragraphInkMargin(input: TextLayoutInput): number {
+  const styles = [input.style, ...(input.runs ?? []).map((run) => run.style)];
+  let font = input.fontSize,
+    reach = 0;
+  for (const style of styles) {
+    if (!style) continue;
+    font = Math.max(font, style.fontSize ?? 0);
+    for (const shadow of style.shadows ?? [])
+      reach = Math.max(
+        reach,
+        Math.max(Math.abs(shadow.offset.x), Math.abs(shadow.offset.y)) + 3 * shadow.blurSigma,
+      );
+    const foreground = style.foreground;
+    if (foreground) {
+      reach = Math.max(reach, foreground.strokeWidth, 3 * (foreground.maskFilter?.sigma ?? 0));
+      if (foreground.imageFilter) reach = Math.max(reach, font);
+    }
+    reach = Math.max(reach, 2 * (style.decorationThickness ?? 1));
+  }
+  // Italic and swash glyphs, marks and wavy decorations overhang the line box by part of an em.
+  return Math.ceil(font * (input.textScale ?? 1) * 0.5 + reach + 1);
+}
 
 interface Font {
   resource: ResourceId;
@@ -213,6 +261,16 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
   });
   private images = new Map<string, Image>();
   private imageSources = new Map<string, ImageSource>();
+  /**
+   * Captures draw into CPU surfaces: a renderer that is not Ganesh opens no WebGL2 context for
+   * them, so a page whose WebGL2 is blocked still captures.
+   */
+  private cpuRasterization = false;
+  useCpuRasterization(): void {
+    if (this.display) throw new Error('A Ganesh display draws captures on its own context');
+    this.cpuRasterization = true;
+    this.closeAuxiliary();
+  }
   private resourceRetired: ((key: string) => void) | undefined;
   setResourceRetirementListener(listener: ((key: string) => void) | undefined): void {
     this.resourceRetired = listener;
@@ -231,8 +289,24 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
         fonts: paragraph.fonts.fonts.map((font) => font.resource),
       };
     if (picture) return { kind: 'picture', frame: picture.capture.frame };
-    const image = this.imageSources.get(key);
-    if (image) return image;
+    const source = this.imageSources.get(key);
+    if (source) return source;
+    const image = this.images.get(key);
+    // Decoded before anyone kept sources: its pixels describe it as well.
+    if (image)
+      return {
+        kind: 'image',
+        width: image.width(),
+        height: image.height(),
+        encoding: 'rgba8888-premul-srgb',
+        byteLength: image.width() * image.height() * 4,
+        read: () => {
+          const bytes = readWebImageBytes(this.ck, image, 'rawRgba');
+          if (!bytes || bytes.byteLength !== image.width() * image.height() * 4)
+            throw new Error('Web render image restoration readback failed');
+          return new Uint8Array(bytes);
+        },
+      };
     throw new Error('Web render resource retired or missing a restoration source');
   }
   private captureImageSource(
@@ -583,7 +657,7 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
       this.dynamicImageBytes + this.codecBytes + cost * 3 > webImageByteBudget
     )
       throw new Error('Web rasterization image/temporary byte budget');
-    const context = this.rasterContext();
+    const context = this.cpuRasterization ? undefined : this.rasterContext();
     let resource: { id: string; generation: number }, key: string;
     do {
       resource = this.allocateResource('raster');
@@ -612,8 +686,10 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
       texture: Image | null = null,
       output: Image | null = null;
     try {
-      surface = this.ck.MakeRenderTarget(context, info);
-      if (!surface) throw new Error('Web rasterization GPU surface unavailable');
+      surface = context
+        ? this.ck.MakeRenderTarget(context, info)
+        : this.ck.MakeSurface(width, height);
+      if (!surface) throw new Error('Web rasterization surface unavailable');
       surface.getCanvas().clear(this.ck.Color(0, 0, 0, 0));
       if (picture) surface.getCanvas().drawPicture(picture);
       else this.replay.draw(surface.getCanvas(), capture.frame, 1, capture.frame.commands, surface);
@@ -621,13 +697,17 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
       texture = surface.makeImageSnapshot();
       const pixels = texture.readPixels(0, 0, info);
       if (!(pixels instanceof Uint8Array) || pixels.byteLength !== cost)
-        throw new Error('Web rasterization GPU readback failed');
+        throw new Error('Web rasterization readback failed');
       output = this.ck.MakeImage(info, pixels, width * 4);
       if (!output) throw new Error('Web raster image copy failed');
     } catch (error) {
       errors.push(error);
     } finally {
-      for (const cleanup of [() => texture?.delete(), () => surface?.delete()])
+      // A CPU surface owns a CanvasKit-allocated pixel buffer that only dispose frees.
+      for (const cleanup of [
+        () => texture?.delete(),
+        () => (context ? surface?.delete() : surface?.dispose()),
+      ])
         try {
           cleanup();
         } catch (error) {
@@ -667,6 +747,125 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
         this.forgetImage(key);
       },
     };
+  }
+  /** The pixels of a live image resource, for a renderer that uploads images itself. */
+  imagePixels(resource: ResourceId): WebImagePixels {
+    this.ensureOpen();
+    const image = this.images.get(resourceKey(resource));
+    if (!image) throw new Error('Web image retired');
+    const width = image.width(),
+      height = image.height(),
+      pixels = readWebImageBytes(this.ck, image, 'rawRgba');
+    if (!pixels || pixels.byteLength !== width * height * 4)
+      throw new Error('Web image pixel readback failed');
+    return { width, height, pixels };
+  }
+  /**
+   * Draws a laid-out paragraph, with its painted hyphens, into CPU pixels at `scale` pixels
+   * per paragraph unit and `phase` pixels right of the raster's grid. Layout, fallback fonts
+   * and line breaking stay those of the paragraph resource; tiles are at most `maxTile`
+   * pixels on a side.
+   */
+  paragraphRaster(
+    resource: ResourceId,
+    scale: number,
+    maxTile: number,
+    phase = 0,
+  ): WebParagraphRaster {
+    this.ensureOpen();
+    const entry = this.paragraphs.get(resourceKey(resource));
+    if (!entry) throw new Error('Web paragraph retired');
+    if (
+      !Number.isFinite(scale) ||
+      scale <= 0 ||
+      !Number.isSafeInteger(maxTile) ||
+      maxTile < 1 ||
+      !(phase >= 0 && phase < 1)
+    )
+      throw new RangeError('Invalid paragraph raster scale, phase or tile size');
+    const { layout } = entry,
+      margin = paragraphInkMargin(layout.input);
+    // A paragraph laid out without a width limit reports an infinite width; its lines and
+    // placeholders bound what it paints.
+    let left = 0,
+      top = 0,
+      right = Number.isFinite(layout.width)
+        ? Math.max(layout.width, layout.longestLine)
+        : layout.longestLine,
+      bottom = layout.height;
+    for (const bounds of [
+      ...layout.lines.map((line) => line.bounds),
+      ...(layout.placeholderBoxes ?? []),
+    ]) {
+      if (![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) continue;
+      left = Math.min(left, bounds.x);
+      top = Math.min(top, bounds.y);
+      right = Math.max(right, bounds.x + bounds.width);
+      bottom = Math.max(bottom, bounds.y + bounds.height);
+    }
+    for (const hyphen of entry.hyphens ?? [])
+      right = Math.max(right, hyphen.x + hyphen.paragraph.getLongestLine());
+    // Whole raster pixels, so the raster's origin is a paragraph point the GPU can place.
+    const x0 = Math.floor((left - margin) * scale),
+      y0 = Math.floor((top - margin) * scale),
+      width = Math.ceil((right + margin) * scale + phase) - x0,
+      height = Math.ceil((bottom + margin) * scale) - y0;
+    if (!(width > 0 && height > 0) || width * height * 4 > paragraphRasterBytes)
+      throw new Error(
+        `A ${width}x${height} paragraph raster exceeds ${paragraphRasterBytes} bytes`,
+      );
+    const info = {
+      width,
+      height,
+      colorType: this.ck.ColorType.RGBA_8888,
+      alphaType: this.ck.AlphaType.Premul,
+      colorSpace: this.ck.ColorSpace.SRGB,
+    };
+    const surface = this.ck.MakeSurface(width, height);
+    if (!surface) throw new Error('Web paragraph raster surface unavailable');
+    let full: Uint8Array;
+    try {
+      const canvas = surface.getCanvas();
+      canvas.clear(this.ck.Color(0, 0, 0, 0));
+      canvas.translate(phase - x0, -y0);
+      canvas.scale(scale, scale);
+      canvas.drawParagraph(entry.paragraph, 0, 0);
+      for (const hyphen of entry.hyphens ?? [])
+        canvas.drawParagraph(hyphen.paragraph, hyphen.x, hyphen.y);
+      surface.flush();
+      const pixels = canvas.readPixels(0, 0, info);
+      if (!(pixels instanceof Uint8Array) || pixels.byteLength !== width * height * 4)
+        throw new Error('Web paragraph raster readback failed');
+      full = pixels;
+    } finally {
+      surface.dispose();
+    }
+    if (width <= maxTile && height <= maxTile)
+      return {
+        left: (x0 - phase) / scale,
+        top: y0 / scale,
+        tiles: [{ x: 0, y: 0, width, height }],
+        pixels: full,
+      };
+    const tiles: WebParagraphRaster['tiles'][number][] = [];
+    const pixels = new Uint8Array(full.byteLength);
+    let at = 0;
+    for (let y = 0; y < height; y += maxTile)
+      for (let x = 0; x < width; x += maxTile) {
+        const tile = {
+          x,
+          y,
+          width: Math.min(maxTile, width - x),
+          height: Math.min(maxTile, height - y),
+        };
+        for (let row = 0; row < tile.height; row++) {
+          const start = ((y + row) * width + x) * 4;
+          pixels.set(full.subarray(start, start + tile.width * 4), at);
+          at += tile.width * 4;
+        }
+        tiles.push(tile);
+      }
+    return { left: (x0 - phase) / scale, top: y0 / scale, tiles, pixels };
   }
   instantiateBrowserImageCodec(
     bytes: Uint8Array,
@@ -709,7 +908,11 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
       if (pixels) {
         // CanvasKit can upload these immutable browser bytes straight into
         // the drawing context, including a replacement context after loss.
-        image = this.ck.MakeLazyImageFromTextureSource?.(pixels, info, true) ?? null;
+        // Such an image draws nothing on a CPU surface and cannot be read back,
+        // so a library that captures on the CPU keeps the pixels instead.
+        image = this.cpuRasterization
+          ? null
+          : (this.ck.MakeLazyImageFromTextureSource?.(pixels, info, true) ?? null);
         if (image) retainedPixels = pixels;
         else image = this.ck.MakeImage(info, pixels, size.width * 4);
       }
@@ -1622,7 +1825,7 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
   /** Copy just the app pixels needed by the Windows compositor, in device coordinates. */
   rasterPlatformView(frame: PaintFrame, range: PlatformViewDrawRange, bounds: Rect): Uint8Array {
     const { x, y, width, height } = bounds;
-    const context = this.rasterContext();
+    const context = this.cpuRasterization ? undefined : this.rasterContext();
     const info = {
       width,
       height,
@@ -1630,7 +1833,9 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
       alphaType: this.ck.AlphaType.Premul,
       colorSpace: this.ck.ColorSpace.SRGB,
     };
-    const surface = this.ck.MakeRenderTarget(context, info);
+    const surface = context
+      ? this.ck.MakeRenderTarget(context, info)
+      : this.ck.MakeSurface(width, height);
     if (!surface) throw new Error('Native backdrop drawing surface unavailable');
     try {
       const canvas = surface.getCanvas();
@@ -1643,7 +1848,8 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
         throw new Error('Native backdrop drawing readback failed');
       return pixels;
     } finally {
-      surface.delete();
+      if (context) surface.delete();
+      else surface.dispose();
     }
   }
   canBuildFrame(): boolean {
@@ -1842,3 +2048,27 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
     return closing;
   }
 }
+
+/**
+ * What a renderer that draws by itself takes from CanvasKit. None of it needs a display
+ * surface: fonts, layout, hit testing, decoding, pictures and captures keep working when the
+ * page has no WebGL2.
+ */
+export type WebResourceService = Pick<
+  WebSkiaLibrary,
+  | 'registerFont'
+  | 'layout'
+  | 'hit'
+  | 'range'
+  | 'instantiateImageCodec'
+  | 'decode'
+  | 'contains'
+  | 'framePictureBackend'
+  | 'rasterize'
+  | 'retirePictures'
+  | 'resourceSource'
+  | 'setResourceRetirementListener'
+  | 'imagePixels'
+  | 'paragraphRaster'
+  | 'useCpuRasterization'
+>;
