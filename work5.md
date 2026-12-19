@@ -169,7 +169,7 @@
 다음 단계로 넘긴 것:
 
 - worker 경로는 효과를 인라인으로 보낸다. Vello는 direct 경로에서만 실행되기 때문이다. worker에서 Vello를 쓰게 되면 프로그램 등록을 handshake에 넣는다.
-- Vello는 경계 없는 blur 배경 필터도 Ganesh의 장면 효과 경로처럼 처리한다. 반투명 paint는 배경과 효과의 혼합에만 적용되고, 자식은 일반 save처럼 그린다. Skia 고유의 배경 레이어는 paint 투명도를 자식에도 적용하므로, 반투명 배경 blur 아래 자식의 투명도가 다를 수 있다. w5.5에서 대조한다.
+- 반투명 blur 배경 아래 자식의 투명도가 다르다. Ganesh는 경계 없는 blur를 Skia 배경 레이어로 그리므로 자식도 레이어 투명도를 받는다. Vello는 경계 유무와 관계없이 장면 효과처럼 blur만 투명도로 섞고 자식은 불투명하게 그린다. Ganesh의 경계 있는 blur도 Vello와 같은 방식이다. [비교 앱](sample/urivf-backdrop-opacity-app/README.ko.md)에서 투명도 50%일 때 흰 카드가 Ganesh (150,210,196), Vello (255,255,255)이고, 25%에서는 Ganesh (97,188,167)이다. 나머지 세 패널은 32 초과 차이가 없다. 공개 위젯 가운데 배경 레이어에 투명도를 넣는 것은 행렬 필터를 쓰는 `RawMagnifier`뿐이라, 지금 앱에서는 이 차이가 드러나지 않는다. w5.5에서 Vello를 Skia 방식에 맞춘다.
 - 회전한 변환의 셰이더 paint, 색 필터를 건 런타임 셰이더, compose 안의 경계 blur, 형태학·행렬 이미지 필터는 거절한다.
 - OS 컨트롤을 포함한 Windows 전경 합성은 실제 Windows에서 따로 인수한다. 이번에는 웹 DOM 플랫폼 뷰만 확인했다.
 - 부표처럼 시간에 따라 움직이는 장면의 대조는 정지 시점을 맞추지 못해 픽셀 차이가 남는다. 시간 고정 대조는 w5.5에서 한다.
@@ -191,9 +191,15 @@ npm run build "--" --app sample/urivf-shallow-water-app --target web
 | 두 Vello 프로필 | 같은 앱 빌드에서 실제 adapter 또는 GL context, 제출·완료 수, 보조 처리 수를 확인한다. WebGPU 차단 시 WebGL2 명시 실행, WebGL2 차단 시 WebGPU 명시 실행을 각각 확인한다. 소프트웨어 GPU 결과는 따로 표시한다. |
 | 화면과 입력 | Testbed 3와 [Cupertino 2](sample/urivf-cupertino-app-2/)에서 위젯, 스크롤, 텍스트, 이미지, dialog, 크기 변경을 비교한다. DPR 1·1.25·2에서 레이아웃과 hit test를 대조하고 윤곽 안티앨리어싱 차이와 픽셀 누락을 구분한다. |
 | 오류와 복원 | 잘못된 wire, 누락 자원, 거절·취소, GPU 유실, 백그라운드 복귀, 종료 중 재열기를 확인한다. 복구 불가 시 원인을 노출하고 재시도 루프를 남기지 않는다. |
-| 효과와 합성 | Testbed 3 장면 효과, Shallow Water 입력 반응, DOM 및 Windows 전경을 별도 판정한다. 단순 셰이더 컴파일 성공으로 앱 호환을 선언하지 않는다. |
+| 효과와 합성 | Testbed 3 장면 효과, Shallow Water 입력 반응, DOM 및 Windows 전경을 별도 판정한다. [Backdrop opacity](sample/urivf-backdrop-opacity-app/README.ko.md)의 네 패널이 투명도 25·50·75·100%에서 Ganesh와 일치한다. 단순 셰이더 컴파일 성공으로 앱 호환을 선언하지 않는다. |
 | 성능 | 같은 기기·창 크기·배율·release·direct 조건에서 세 프로필을 각 3회 비교한다. 초기 전송량과 첫 GPU 완료, 스크롤·리사이즈의 프레임 간격 p50/p95, TS 인코딩·Rust 장면 변환·제출 시간, 업로드 바이트, 캐시 적중률, 두 WASM의 메모리와 GPU 할당 추정치를 구분한다. GPU 완료 대기 시간을 화면 표시 시간으로 보고하지 않는다. |
 
+- [ ] 반투명 배경 필터의 자식 투명도를 Skia 방식에 맞춘다. 대상은 Ganesh가 Skia 배경 레이어(`saveLayer`의 backdrop)로 그리는 필터, 곧 경계 없는 blur와 색 행렬, 둘의 compose다. 지금 Vello는 이 필터도 장면 효과처럼 `(1−α)·B + α·F`를 만든 뒤 자식을 불투명하게 그린다(`B` 원래 내용, `F` 필터 결과, `α` paint 투명도). Skia의 결과는 `α·(자식 over F) + (1−α)·B`다. [원리와 측정값](sample/urivf-backdrop-opacity-app/README.ko.md)
+  - [장면 빌더](Urivf/engine/vello-web/rust/scene.rs)의 `save_backdrop`에서 `α < 1`이고 대상 필터이면 혼합 대신 레이어를 연다. 클립 안에 투명도 `α`인 레이어를 열고, 그 안에 `F` 텍스처를 그대로 그린 뒤 자식을 그리고, `restore`에서 닫는다. [planner](Urivf/engine/vello-web/rust/plan.rs)의 `Backdrop`에 혼합과 레이어를 구분하는 값을 둔다.
+  - 자식 안에 또 다른 배경 필터가 없으면 Vello 레이어를 쓴다. 있으면 `span_reads_backdrop`으로 미리 찾아 격리 레이어를 쓴다. Vello 레이어가 열린 동안에는 프레임을 자를 수 없기 때문이다. 격리 레이어는 `F`로 채운 대상에 자식을 그리고 `α`로 합성하며, 안쪽 배경 필터는 그 대상의 내용을 읽는다.
+  - `α = 1`인 경우와 장면 효과(경계 있는 blur, variableBlur, WGSL 효과)는 지금 경로를 유지한다. Ganesh도 장면 효과에서는 자식에 투명도를 주지 않는다. 배경 paint의 blend 모드가 srcOver가 아닌 경우는 Ganesh와 대조한 뒤 레이어 합성에 넘길지 정한다.
+  - crate 테스트로 명령 순서(레이어 열기 → `F` → 자식 → 닫기)와 중첩 배경의 격리 레이어 선택을 확인한다. [GPU 스크립트](Urivf/tests/vello-surfaces.browser.mjs)에 반투명 배경과 불투명 자식 프레임을 넣어 자식 자리 색이 `α·자식 + (1−α)·B`인지 두 표면에서 확인한다. 비교 앱의 "Translucent blur, child" 패널이 25·50·75%에서 Ganesh와 채널 차이 32 이내이고, 나머지 세 패널 결과가 바뀌지 않아야 한다.
+  - 고친 뒤 [지원 표](Urivf/sdk/src/backends/browser/vello-support.ts) 주석, [vello-web README](Urivf/engine/vello-web/README.ko.md), 비교 앱 README의 패널 표와 "Vello를 Skia 방식에 맞추려면" 절을 갱신한다.
 - [ ] Web 브라우저 → Windows WebView2 → Android WebView 순서로 확인한다. 빌드, 에뮬레이터, 실기기, 미확인을 분리해 프로필별 결과를 적는다. Apple·Linux는 직접 검사한 환경만 지원 표에 넣는다.
 - [ ] [저장소 지침](.github/copilot-instructions.md)에 따라 테스트별 제한 시간은 20분, 일반 반복은 30회 이내로 둔다. 임시 프로필과 결과는 `finally`에서 지운다. [루트 README](README.ko.md)와 [엔진](Urivf/engine/README.md)·[CLI 문서](Urivf/sdk/tooling/cli/README.ko.md)에 설정, 지원 표, 제한, 기본값 복귀 방법을 갱신한다.
 

@@ -67,7 +67,7 @@ npx.cmd --no-install urivf create-package packages/greetings --name @demo/greeti
 | [Skia](Urivf/engine/skia-web/README.ko.md) | CanvasKit 공급과 렌더링 |
 | [Vello](Urivf/engine/vello-web/README.ko.md) | 선택형 Vello WebGPU·WebGL2 렌더링 |
 | [CLI](Urivf/sdk/tooling/cli/README.ko.md) | 앱 생성, SDK 공급과 타깃별 명령 |
-| [Testbed 3](sample/urivf-testbed-app-3/README.ko.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.ko.md), [Shallow water](sample/urivf-shallow-water-app/README.ko.md) | 샘플 앱 |
+| [Testbed 3](sample/urivf-testbed-app-3/README.ko.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.ko.md), [Shallow water](sample/urivf-shallow-water-app/README.ko.md), [Backdrop opacity](sample/urivf-backdrop-opacity-app/README.ko.md) | 샘플 앱 |
 | [Web·Tauri 빌드 개편](history/26/11/23/work-summary.md) | 빌드 개편과 플랫폼 결과 |
 | [작업 이력](history/README.md) | 이전 작업 |
 

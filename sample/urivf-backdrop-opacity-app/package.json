@@ -1,0 +1,92 @@
+{
+  "name": "@urivf/backdrop-opacity",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "doctor:web": "urivf doctor --app . --target web",
+    "prepare:web": "urivf prepare --app . --target web",
+    "dev:web": "urivf dev --app . --target web",
+    "build:web": "urivf build --app . --target web",
+    "run:web": "urivf run --app . --target web",
+    "doctor": "urivf doctor --app .",
+    "prepare:app": "urivf prepare --app .",
+    "dev": "urivf dev --app .",
+    "build": "urivf build --app .",
+    "run": "urivf run --app .",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0.tgz",
+    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0.tgz",
+    "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0.tgz",
+    "@urivf/material": "file:.urivf/supply/urivf-material-0.2.0.tgz",
+    "@urivf/platform-core": "file:.urivf/supply/urivf-platform-core-0.1.0.tgz",
+    "@urivf/platform-web": "file:.urivf/supply/urivf-platform-web-0.1.0.tgz",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@urivf/vello-web": "file:.urivf/supply/urivf-vello-web-0.1.0.tgz",
+    "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0.tgz"
+  },
+  "devDependencies": {
+    "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0.tgz",
+    "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0.tgz",
+    "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0.tgz",
+    "typescript": "7.0.2",
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
+    "vite": "8.4.2"
+  },
+  "type": "module",
+  "urivf": {
+    "schema": "urivf.app/v5",
+    "platforms": [
+      "web"
+    ],
+    "name": "BackdropOpacity",
+    "displayName": "Backdrop opacity",
+    "appEntry": "./src/index.tsx",
+    "appEntryExport": "App",
+    "packages": [
+      "@urivf/material"
+    ],
+    "assets": [
+      {
+        "id": "roboto-regular",
+        "kind": "font",
+        "fontFamily": "Roboto",
+        "path": "./assets/fonts/Roboto-regular.ttf",
+        "notice": {
+          "path": "./assets/fonts/LICENSE.roboto.txt"
+        }
+      },
+      {
+        "id": "roboto-medium",
+        "kind": "font",
+        "fontFamily": "Roboto",
+        "path": "./assets/fonts/Roboto-medium.ttf",
+        "notice": {
+          "path": "./assets/fonts/LICENSE.roboto.txt"
+        }
+      },
+      {
+        "id": "roboto-bold",
+        "kind": "font",
+        "fontFamily": "Roboto",
+        "path": "./assets/fonts/Roboto-bold.ttf",
+        "notice": {
+          "path": "./assets/fonts/LICENSE.roboto.txt"
+        }
+      }
+    ],
+    "crossOriginIsolated": true,
+    "renderProfiles": [
+      "ganesh-webgl2",
+      "vello-webgpu",
+      "vello-webgl2"
+    ],
+    "targets": {
+      "web": {}
+    }
+  }
+}
