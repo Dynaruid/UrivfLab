@@ -19,7 +19,7 @@
 
 | 경로 | 조사 결과와 설계 영향 |
 | --- | --- |
-| [Vite client](Urivf/sdk/tooling/vite/src/client.mjs) → [openApplication](Urivf/sdk/src/frontend/dom/application.ts) → [BrowserRenderer](Urivf/sdk/src/backends/browser/renderer.ts) | Web과 Tauri 모두 이곳에서 화면을 연다. `?profile=`을 이미 읽지만 CanvasKit 사전 로드, artifact 목록, `WebSkiaLibrary` 생성과 direct 제출이 고정돼 있다. 앱 명령용 `web-wasm.ts`·`tauri.ts`나 [work4](work4.md)의 Taffy 세션은 변경할 이유가 없다. |
+| [Vite client](Urivf/sdk/tooling/vite/src/client.mjs) → [openApplication](Urivf/sdk/src/frontend/dom/application.ts) → [BrowserRenderer](Urivf/sdk/src/backends/browser/renderer.ts) | Web과 Tauri 모두 이곳에서 화면을 연다. `?profile=`을 이미 읽지만 CanvasKit 사전 로드, artifact 목록, `WebSkiaLibrary` 생성과 direct 제출이 고정돼 있다. 앱 명령용 `web-wasm.ts`·`tauri.ts`나 [work4](history/26/12/10/work4-summary.md)의 Taffy 세션은 변경할 이유가 없다. |
 | [플랫폼 타입](Urivf/src/hosting/platform.ts) · [provider 등록과 검증](Urivf/sdk/src/runtime/providers.ts) · [생성기](Urivf/eng/generate-providers.mjs) | 현재 허용하는 Web 조합은 `ganesh-webgl2` 하나다. 타입, 런타임 검증, 생성 스키마, 프로필별 자원과 기능 선언을 함께 바꾼다. 생성된 JSON만 수정하면 다음 SDK 빌드에서 사라진다. |
 | [runner](Urivf/sdk/tooling/vite/src/runner.mjs) · [release](Urivf/sdk/tooling/vite/src/release.mjs) · [배포 계약](Urivf/sdk/tooling/contracts/src/web-runtime.mjs) | 빌드 식별자와 검사기가 Ganesh/WebGL2를 전제한다. CanvasKit manifest는 0.42.0 파일 두 개만 허용한다. Vello용 manifest와 배포 검사가 별도로 필요하다. |
 | [createWebServices](Urivf/sdk/src/backends/browser/services.ts) · [WebSkiaLibrary](Urivf/engine/skia-web/src/library.ts) | 문단 측정·선택, 폰트, hit test, 디코딩, picture, 캡처와 화면 제출이 한 객체에 있다. 표시 캔버스가 없어도 `rasterContext()`가 보조 WebGL2 표면을 만든다. WebGPU 단독 동작을 막을 수 있는 경로다. |
