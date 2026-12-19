@@ -60,7 +60,12 @@ npm run deploy "--" web
 npm run deploy "--" web --app Testbed3 --mode release
 npm run deploy "--" web --app Testbed3 --mode debug --port 4173 --base /demo/ --no-launch
 npm run deploy "--" web --app Testbed3 --mode release --build-only
+npm run deploy "--" web --app Testbed3 --mode release --profile vello-webgpu
 ```
+
+### Render profile
+
+When the sample lists more than one profile in `urivf.renderProfiles`, the localhost and Quick Tunnel actions show a **Render profiles** menu after the sample. Pass `--profile ganesh-webgl2`, `--profile vello-webgpu`, or `--profile vello-webgl2` to skip it. The helper opens the preview at `?profile=<id>` and prints that URL. The first entry is the app default, which the page uses when the URL has no `profile`. A sample with one profile, a non-interactive terminal without `--profile`, and Build only use the app default. `web --list` shows each sample's profiles. Native apps open their bundled page without a URL query, so `--profile` applies only to Web previews. [Render profiles](../../Urivf/sdk/tooling/cli/README.md#web-rendering-and-cross-origin-isolation)
 
 **Build only** (`--build-only`) writes the app's `.urivf/web/` for Release or `.urivf/web-debug/` for Debug, then exits. The default local preview port is `0`, which chooses a free port. The default path is `/`. Use `web --list` to see the samples and actions, and `web --dry-run` to print the plan for a selected sample. You can also pass `web` to `node helpers/deploy-helper/deploy.mjs`.
 
@@ -70,6 +75,7 @@ Choose **Cloudflare Quick Tunnel** in the menu or pass `--tunnel`. The tunnel to
 
 ```powershell
 npm run deploy "--" web --app Testbed3 --tunnel
+npm run deploy "--" web --app Testbed3 --tunnel --profile vello-webgl2
 ```
 
 The helper stays in the terminal while the tunnel runs. Press Ctrl+C in that terminal to remove the containers, network, and URL file. Anyone with the HTTPS URL can access the sample while the tunnel runs. Use `--port` to set the Nginx port on `127.0.0.1`.

@@ -43,6 +43,7 @@ const cliOptions = {
   'development-team': { type: 'string' },
   architecture: { type: 'string' },
   'wsl-distro': { type: 'string' },
+  profile: { type: 'string' },
   port: { type: 'string' },
   base: { type: 'string' },
   tunnel: { type: 'boolean' },
@@ -63,6 +64,8 @@ const usage = `Usage: npm run deploy -- [--target ${platforms.join('|')}] [--app
   --development-team <id>                Apple Team ID for physical iOS deployment
   --architecture <arch>                  Tauri architecture (Android matches the device ABI)
   --wsl-distro <name>                    WSL distribution for Linux on Windows (uses WSL default)
+  --profile <id>                         Web render profile from the app's urivf.renderProfiles
+                                         (opens the preview with ?profile=<id>)
   --port <0..65535>                       Web preview port (0 selects a free port)
   --base </path/>                         Web preview path (default /)
   --tunnel                               Serve the Web Release build through Cloudflare Quick Tunnel
@@ -72,6 +75,24 @@ const usage = `Usage: npm run deploy -- [--target ${platforms.join('|')}] [--app
   --list                                 List apps and destinations for the selected platform
   --dry-run                              Print the build and run commands
   --help                                 Show usage`;
+
+/** Read a sample's package.json. */
+function manifest(app) {
+  return JSON.parse(readFileSync(path.join(root, apps[app], 'package.json'), 'utf8'));
+}
+
+/** Render profiles a sample's build ships, the app default first. */
+function renderProfiles(app) {
+  return manifest(app).urivf.renderProfiles ?? ['ganesh-webgl2'];
+}
+
+/** The preview URL that selects a render profile, or the URL itself for the app default. */
+function previewUrl(url, profile) {
+  if (!profile) return url;
+  const value = new URL(url);
+  value.searchParams.set('profile', profile);
+  return value.href;
+}
 
 function optionName(requested, values, flag) {
   if (requested === undefined) return;
@@ -128,6 +149,8 @@ function validateOptions(platform, options) {
     (!platform || platform === 'web' || !options.architecture)
   )
     throw new Error('--architecture requires a Tauri platform and an architecture');
+  if (options.profile !== undefined && (platform !== 'web' || options['build-only']))
+    throw new Error('--profile requires a Web preview (--target web without --build-only)');
   if (platform !== 'web' && (options.port !== undefined || options.base !== undefined))
     throw new Error('--port and --base require --target web');
   if (options.port !== undefined && (!/^\d+$/.test(options.port) || Number(options.port) > 65535))
@@ -143,6 +166,10 @@ function validateOptions(platform, options) {
     if (options.base !== undefined && options.base !== '/')
       throw new Error('--tunnel serves the app at /');
   }
+}
+
+function profileSuffix(profile) {
+  return profile ? ` at ?profile=${profile}` : '';
 }
 
 function deviceLabel({ name, kind, state, id }) {
@@ -175,7 +202,10 @@ async function deployTunnel(app, options, signal) {
   console.log(`Output ${buildOutput(app, 'web', undefined, 'release')}`);
   console.log(`> pwsh ${args.join(' ')}`);
   if (options['dry-run']) {
-    if (!noLaunch) console.log('Open the default browser after the Quick Tunnel starts');
+    if (!noLaunch)
+      console.log(
+        `Open the default browser${profileSuffix(options.profile)} after the Quick Tunnel starts`,
+      );
     return 0;
   }
 
@@ -202,7 +232,7 @@ async function deployTunnel(app, options, signal) {
         return;
       }
       if (url) return;
-      url = value;
+      url = previewUrl(value, options.profile);
       ready.resolve();
       if (signal.aborted) return;
       console.log(`Preview ${url} (Ctrl+C to stop)`);
@@ -324,7 +354,10 @@ async function deploy(platform, app, device, options, signal) {
     if (show) console.log(`> open ${show.join(' ')}`);
     if (!buildOnly) {
       console.log(`> node ${runArgs.join(' ')}`);
-      if (web && !noLaunch) console.log('Open the default browser after the preview starts');
+      if (web && !noLaunch)
+        console.log(
+          `Open the default browser${profileSuffix(options.profile)} after the preview starts`,
+        );
     }
     return 0;
   }
@@ -344,7 +377,7 @@ async function deploy(platform, app, device, options, signal) {
     onStderrLine: web
       ? (line) => {
           if (!line.startsWith('{"event":"urivf.preview.ready"')) return;
-          const { url } = JSON.parse(line);
+          const url = previewUrl(JSON.parse(line).url, options.profile);
           console.log(`Preview ${url} (Ctrl+C to stop)`);
           if (!noLaunch && !signal.aborted) openPreview(url);
         }
@@ -409,8 +442,7 @@ async function main(signal) {
   }
   const names = Object.keys(apps).filter((name) => {
     if (!platform) return true;
-    const manifest = JSON.parse(readFileSync(path.join(root, apps[name], 'package.json'), 'utf8'));
-    return manifest.urivf.platforms.includes(platform);
+    return manifest(name).urivf.platforms.includes(platform);
   });
   const app =
     optionName(options.app, names, '--app') ??
@@ -439,7 +471,12 @@ async function main(signal) {
     );
     console.log(`Apps       ${app ?? names.join(', ')}`);
     console.log('Build modes  ' + buildModes.join(', '));
-    if (platform === 'web') console.log('Web actions  ' + Object.values(webActions).join(', '));
+    if (platform === 'web') {
+      console.log('Web actions  ' + Object.values(webActions).join(', '));
+      console.log('Render profiles (app default first)');
+      for (const name of app ? [app] : names)
+        console.log(`  ${name}  ${renderProfiles(name).join(', ')}`);
+    }
     if (platform === 'linux' && distros.length)
       console.log('WSL distributions  ' + distros.join(', '));
     if (mobile(platform)) {
@@ -448,6 +485,17 @@ async function main(signal) {
       for (const device of candidates) console.log(`  ${deviceLabel(device)}`);
     }
     return 0;
+  }
+  if (platform === 'web' && !options['build-only']) {
+    const profiles = renderProfiles(app);
+    options.profile =
+      optionName(options.profile, profiles, '--profile') ??
+      (process.stdin.isTTY && profiles.length > 1
+        ? await select(profiles, 'Render profiles', '--profile', signal, (id) =>
+            id === profiles[0] ? `${id} (app default)` : id,
+          )
+        : undefined);
+    if (options.profile) console.log(`Render profile ${options.profile}`);
   }
   if (options.tunnel) return deployTunnel(apps[app], options, signal);
   let device;
