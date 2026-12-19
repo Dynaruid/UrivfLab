@@ -43,16 +43,16 @@
 
 ## 구현 순서
 
-### 1. 두 GPU 경로를 SDK와 샘플 빌드에 연결
+### w5.1 두 GPU 경로를 SDK와 샘플 빌드에 연결
 
 - [ ] `Urivf/engine/vello-web/`에 Rust crate와 얇은 TS 로더를 둔다. 제품 호출은 `openApplication → BrowserRenderer.open → Vello 표시 구현 → WASM`이다. [SDK 빌드](Urivf/eng/build-sdk.mjs)부터 npm workspace, 패키지 입력 해시, pack·샘플 supply, 설치된 패키지에서 Vite가 읽는 경로까지 한 단계로 잇는다. 독립 예제용 crate는 엔진에 넣지 않는다.
 - [ ] [배포 인덱스](https://index.crates.io/ve/ll/vello_gpu) 기준 `vello_gpu` 0.5.0, Rust 1.89 이상, [wgpu 30](https://index.crates.io/wg/pu/wgpu)을 출발점으로 lockfile을 고정한다. 두 의존성의 기본 기능을 끄고 Vello에는 `std`, `wgpu`, `webgl`, `full_image_support`, 필요한 gradient·blur 기능을 켠다. wgpu에는 `std`, `webgpu`, `wgsl`을 켠다. [0.5.0 소스](https://docs.rs/crate/vello_gpu/0.5.0/source/src/render/common/mod.rs)의 중복 경고에 맞춰 wgpu 쪽 `webgl`이 전이 의존성으로 켜지지 않는지 확인한다. 저장소 wasm-bindgen CLI와 crate 버전을 맞추고 `wasm32-unknown-unknown`에서 동시 빌드를 확인한다. 한 바이너리가 불가능하면 동일 변환 모듈로 기능별 WASM을 빌드하고 원인을 기록한다.
 - [ ] `@urivf/vello-web` 배포물에 JS glue, WASM, 버전·ABI·해시가 든 manifest, 라이선스를 포함한다. `runtime/vello/` 아래로 필요한 빌드에만 공급한다. dev·release·PWA 캐시·Tauri 번들 및 하위 base URL의 경로와 무결성을 맞춘다. 기존 CanvasKit 검사는 유지한다. Vello를 공급하지 않은 앱에 추가 바이너리나 초기화 요청이 없어야 한다.
 - [ ] 위 프로필 표를 provider·생성기·runner·release 검사에 적용한다. 실제 공급된 파일로 `select`를 호출하고 `prepareWebGraphics`와 본 로더가 중복 초기화하지 않게 한다. 기존 `BrowserRenderer`에 뷰 수명·공통 제출 검사를 남기고 direct 표시 구현을 분리한다. Ganesh worker 경로는 유지한다.
 
-**완료 조건**은 설치된 SDK로 만든 Testbed 3의 최소 장면에서 두 프로필이 각자의 GPU 표면에 첫 `PaintFrame`의 clear와 사각형을 내고, 잘못된 해시·누락 파일·지원하지 않는 GPU가 구별되는 것이다. 이 단계에서 해당 명령만 처리하는 작은 변환 경로를 먼저 연결하고 2단계에서 확장한다. 일반 UI 지원은 3단계에서 판정한다.
+**완료 조건**은 설치된 SDK로 만든 Testbed 3의 최소 장면에서 두 프로필이 각자의 GPU 표면에 첫 `PaintFrame`의 clear와 사각형을 내고, 잘못된 해시·누락 파일·지원하지 않는 GPU가 구별되는 것이다. 이 단계에서 해당 명령만 처리하는 작은 변환 경로를 먼저 연결하고 w5.2에서 확장한다. 일반 UI 지원은 w5.3에서 판정한다.
 
-### 2. 공통 장면 변환과 제출 수명 구현
+### w5.2 공통 장면 변환과 제출 수명 구현
 
 - [ ] [encodeFrame](Urivf/src/ui/frame-wire.ts)의 `format: 'web'`과 [Web wire](Urivf/src/ui/web-frame-wire-format.ts)를 재사용한다. [TS decoder](Urivf/src/ui/web-frame-wire.ts)와 Rust가 동일 바이트를 해석하도록 헤더, 길이, opcode, 유한수, 자원 종류·세대, 중첩과 복원 균형을 대조한다. 기본 한도는 [4096개 명령·512 KiB·32단계](Urivf/src/ui/frame.ts)이며 직렬화한 레코드와 자원 업로드에도 각각 상한을 둔다. 프레임당 일괄 전달하고 명령별 JS 호출과 JSON 변환을 피한다.
 - [ ] [자원 전송 코드](Urivf/sdk/src/backends/browser/render-resources.ts)에서 숫자 ID 대응과 의존 순서를 공유한다. 뷰·렌더러 세대별로 최초 등록, 변경, 해제만 반영한다. `drawPicture`는 보관한 명령을 재귀 변환하고 순환·과다 확장을 거른다. Vello에서는 SkPicture 선컴파일을 지연한다. 플랫폼 뷰 구간은 프레임의 별도 정보이므로 wire만으로 복원하지 않는다.
@@ -63,7 +63,7 @@
 
 **완료 조건**은 같은 명령으로 두 표면에 같은 위치와 색이 나오고, 연속 갱신·유실·종료 후 미회수 lease와 중복 완료 통지가 0건인 것이다.
 
-### 3. 실제 위젯과 자원 연결
+### w5.3 실제 위젯과 자원 연결
 
 | 명령 또는 서비스 | 첫 인수 범위 | 별도 처리할 경우 |
 | --- | --- | --- |
@@ -77,9 +77,9 @@
 - [ ] 문단 ID·세대, 글꼴 카탈로그 세대, 폭, 그리기 스타일과 실제 래스터 배율로 캐시를 구분한다. 스크롤 위치만 바뀌면 재사용한다. 메모리 예산을 넘으면 참조가 끝난 항목부터 회수한다. 고정된 CanvasKit 0.42.0의 [타입 선언](https://unpkg.com/canvaskit-wasm@0.42.0/types/index.d.ts)에는 `GlyphRun.typeface`가 현재 null이라는 주석이 있어 기본 폰트로 glyph를 추정하지 않는다.
 - [ ] 모든 `PaintCommand`와 중첩된 paint 효과에 대해 직접 지원, 보조 처리, 지원 불가를 분류한다. 누락된 분기는 타입 검사나 테스트에서 드러나게 한다. 지원 불가 시 명령, picture 경로, 효과 종류, 프로필을 알려 프레임 일부가 조용히 사라지는 일을 막는다.
 
-**첫 인수 완료 조건**은 Testbed 3의 일반 위젯 화면과 텍스트 입력 화면이 양쪽에서 동작하고, 한글·혼합 문자·이모지의 줄바꿈과 커서·선택 영역이 기준과 일치하는 것이다. WebGL2 생성을 차단한 환경에서도 WebGPU로 해당 화면과 기본 캡처가 동작해야 한다. 정지한 문단이 매 프레임 다시 업로드되면 캐시를 고친 뒤 다음 단계로 간다.
+**첫 인수 완료 조건**은 Testbed 3의 일반 위젯 화면과 텍스트 입력 화면이 양쪽에서 동작하고, 한글·혼합 문자·이모지의 줄바꿈과 커서·선택 영역이 기준과 일치하는 것이다. WebGL2 생성을 차단한 환경에서도 WebGPU로 해당 화면과 기본 캡처가 동작해야 한다. 정지한 문단이 매 프레임 다시 업로드되면 캐시를 고친 뒤 w5.4로 넘어간다.
 
-### 4. 배경 효과와 플랫폼 뷰
+### w5.4 배경 효과와 플랫폼 뷰
 
 - [ ] [Urivf.Wgsl](tools/Urivf.Wgsl/README.md)은 현재 WGSL을 WebGL2 GLSL ES 3.00과 바인딩 정보로 변환한다. [Testbed 3](sample/urivf-testbed-app-3/src/scene-effects.ts)의 `ImageFilter.webGL2Backdrop`에 전달된 결과만으로 WebGPU용 원본을 복원할 수 없다. 원본 WGSL, 진입점, WebGL2 결과와 두 레이아웃의 바인딩을 함께 지정하는 효과 자산 계약을 추가한다. 기존 WebGL2 API와 Ganesh 동작을 보존한다.
 - [ ] [효과 직렬화](Urivf/src/ui/paint-effects-wire.ts)에 프로그램 자원 ID와 가변 파라미터를 분리해 담는다. 소스 전체를 매 프레임 중복 전송하지 않는다. 포맷 변경 시 Web wire 버전, TS·Rust decoder, worker handshake와 빌드 호환성 검사를 같이 갱신한다. 기존 네이티브 wire와 구분한다.
@@ -90,9 +90,9 @@
 
 **완료 조건**은 효과 앞뒤의 텍스트와 컨트롤이 남고, 직접 실행한 효과와 보조 처리가 진단에서 구분되며, 플랫폼 뷰의 가림 순서와 입력 위치가 맞는 것이다. WebGL2와 WebGPU 중 한쪽만 통과하면 해당 경로만 기록한다.
 
-### 5. 비교와 인수
+### w5.5 비교와 인수
 
-구현 단계별로 해당 범위만 확인한다. 먼저 코드와 자원 흐름에서 원인을 좁힌 뒤 필요한 검증을 실행한다. 아래 명령은 저장소 루트의 기존 빌드 진입점이며 Vello 프로필을 사용할 수 있는 시점은 1단계 이후다.
+구현 단계별로 해당 범위만 확인한다. 먼저 코드와 자원 흐름에서 원인을 좁힌 뒤 필요한 검증을 실행한다. 아래 명령은 저장소 루트의 기존 빌드 진입점이며 Vello 프로필을 사용할 수 있는 시점은 w5.1 완료 이후다.
 
 ```powershell
 npm run build:sdk
