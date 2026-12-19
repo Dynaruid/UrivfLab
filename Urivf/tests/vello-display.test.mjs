@@ -92,6 +92,10 @@ class Surface {
   releaseParagraph(id) {
     this.rasters.delete(id);
   }
+  programs = new Map();
+  registerProgram(id, program) {
+    this.programs.set(id, program);
+  }
   takeTextureStats() {
     return {
       images: this.images.size,
@@ -102,6 +106,15 @@ class Surface {
     };
   }
   submit(bytes, target) {
+    const result = this.stage(bytes, target);
+    this.present();
+    return result;
+  }
+  staged = undefined;
+  /** Makes the next `present` fail with this error. */
+  presentError = undefined;
+  stage(bytes, target) {
+    this.staged = undefined;
     // As the module does, a surface whose device is gone takes no frame.
     if (this.lostReason) throw new VelloError('surface-lost', this.lostReason);
     if (this.next) {
@@ -120,8 +133,22 @@ class Surface {
         missing.map((id) => ({ id, scale: this.rasterScale, phase: 0.25 })),
       );
     const sequence = new DataView(bytes.buffer, bytes.byteOffset).getFloat64(24, true);
-    this.submits.push({ sequence, target });
+    this.staged = { sequence, target };
     return { sequence, drawn: 1 };
+  }
+  present() {
+    assert.ok(this.staged, 'a surface presents only a staged frame');
+    const staged = this.staged;
+    this.staged = undefined;
+    if (this.presentError) {
+      const error = this.presentError;
+      this.presentError = undefined;
+      throw error;
+    }
+    this.submits.push(staged);
+  }
+  discard() {
+    this.staged = undefined;
   }
   complete() {
     this.done.push(...this.submits.map((submit) => submit.sequence));
@@ -153,8 +180,9 @@ async function open(api = 'webgl2', options = {}, library = {}) {
     owner,
     api,
     async () => ({
-      async open(_canvas, kind) {
+      async open(canvas, kind) {
         const surface = new Surface(kind);
+        surface.canvas = canvas;
         surfaces.push(surface);
         return surface;
       },
@@ -505,5 +533,81 @@ test('a frame whose rasters keep going missing fails instead of looping', async 
   );
   assert.equal(calls, 2);
   assert.equal(report.failures.at(-1)[0], 'vello-frame');
+  display.dispose();
+});
+
+test('a frame split for platform views draws each part on its own surface, all or none', async () => {
+  const { display, surfaces, events, metrics } = await open();
+  const rect = (x) => ({ op: 'rect', rect: { x, y: 0, width: 4, height: 4 }, color: -1 >>> 0 });
+  const commands = [rect(0), rect(10), rect(20)];
+  const canvas = { id: 'foreground' };
+  const composition = {
+    background: { start: 0, end: 1, prefix: [], restoreCount: 0 },
+    layers: [{ canvas, range: { start: 2, end: 3, prefix: [], restoreCount: 0 } }],
+  };
+  // The foreground's surface opens on first use; the frame waits for it.
+  const first = new Lease();
+  assert.deepEqual(display.submit(frame(metrics, commands), first, undefined, composition), {
+    status: 'rejected',
+    reason: 'busy',
+  });
+  await settle();
+  const [main, layer] = surfaces;
+  assert.equal(layer.canvas, canvas);
+  assert.ok(layer.programs.size > 0, 'the foreground holds the SDK effects');
+  const accepted = display.submit(frame(metrics, commands), first, undefined, composition);
+  assert.equal(accepted.status, 'accepted');
+  assert.equal(main.submits.length, 1);
+  assert.equal(layer.submits.length, 1);
+  assert.equal(display.takeCompositionFailure(), undefined);
+  // The frame retires once both surfaces are done with it.
+  main.complete();
+  display.pollCompletedFrames();
+  assert.equal(first.returned, undefined);
+  layer.complete();
+  display.pollCompletedFrames();
+  assert.equal(first.returned, 'renderer');
+
+  // A part the foreground refuses reaches no surface, so the whole frame may draw instead.
+  const refused = new VelloError('frame-unsupported', 'blend mode clear');
+  refused.unsupported = { count: 1, opcodes: [11], pictures: [] };
+  layer.next = refused;
+  const second = new Lease();
+  let thrown;
+  try {
+    display.submit(frame(metrics, commands), second, undefined, composition);
+  } catch (error) {
+    thrown = error;
+  }
+  assert.ok(display.compositionFailed(thrown), String(thrown));
+  assert.equal(main.submits.length, 1, 'the background never drew');
+  assert.equal(main.staged, undefined, 'nor stays staged');
+  assert.equal(second.holder, 'caller');
+  assert.ok(layer.disposed, 'the refusing foreground lets its surface go');
+  assert.equal(display.submit(frame(metrics, commands), second).status, 'accepted');
+
+  // A foreground that fails to draw after the background did keeps the frame accepted, and
+  // the platform views hear why.
+  const third = new Lease();
+  assert.equal(
+    display.submit(frame(metrics, commands), third, undefined, composition).status,
+    'rejected',
+  );
+  await settle();
+  const replacement = surfaces[2];
+  replacement.presentError = new VelloError('surface-lost', 'context lost');
+  assert.equal(
+    display.submit(frame(metrics, commands), third, undefined, composition).status,
+    'accepted',
+  );
+  assert.match(display.takeCompositionFailure(), /could not draw the frame: context lost/);
+  assert.equal(display.takeCompositionFailure(), undefined);
+  main.complete();
+  display.pollCompletedFrames();
+  assert.equal(third.returned, 'renderer');
+  assert.deepEqual(
+    events.filter(([kind]) => kind === 'retired').map(([, , result]) => result),
+    ['gpu-retired', 'gpu-retired', 'gpu-retired'],
+  );
   display.dispose();
 });

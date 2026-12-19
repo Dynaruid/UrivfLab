@@ -2,7 +2,8 @@
 import { paintFrameLimits } from './frame.ts';
 
 export const webFrameMagic = 0x574c5a4e;
-export const webFrameWireVersion = 1;
+// Version 2 adds runtime effects that refer to a GPU program the receiver holds.
+export const webFrameWireVersion = 2;
 export const webFrameHeaderBytes = 104;
 export const webFrameRecordBytes = 72;
 export const maxWebFrameBytes =

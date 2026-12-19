@@ -25,7 +25,7 @@ import { ImageFilter } from '@urivf/core/ui/image-filter';
 import { Paint } from '@urivf/core/ui/paint';
 import * as M from '@urivf/material/widgets';
 import tintSource from '../assets/shaders/tint.sksl?raw';
-import { tintWebGL2 } from './tint.webgl2.ts';
+import { tintCounterpart, tintEffect } from './tint-effects.ts';
 
 const region = { x: 0, y: 0, width: 280, height: 112 };
 class Stripes extends CustomPainter {
@@ -53,7 +53,7 @@ class SceneEffectsState extends State<SceneEffectsScreen> {
   private strength = 1;
   override build(): Widget {
     const tint = ImageFilter.shader(
-      { source: tintSource, uniforms: [this.strength] },
+      { source: tintSource, uniforms: [this.strength], effect: tintCounterpart },
       { bounds: region },
     );
     const blur = ImageFilter.variableBlur({
@@ -74,7 +74,7 @@ class SceneEffectsState extends State<SceneEffectsScreen> {
     values.setFloat32(16, this.strength, true);
     values.setFloat32(20, 1 - this.strength, true);
     values.setFloat32(32, 1, true);
-    const glsl = ImageFilter.webGL2Backdrop(tintWebGL2, { bounds: region, parameters });
+    const glsl = ImageFilter.webGL2Backdrop(tintEffect, { bounds: region, parameters });
     const preview = (title: string, identifier: string, child: Widget) =>
       new Column(
         [

@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Page half of vello-surfaces.browser.mjs. Publishes its findings on `window.velloResults`.
+import { builtinEffectPrograms } from '@urivf/core/internal/ui/builtin-effects';
 import { Canvas } from '@urivf/core/ui/canvas';
+import { ColorFilter } from '@urivf/core/ui/color-filter';
 import { freezeFrame } from '@urivf/core/ui/frame';
 import { encodeFrame } from '@urivf/core/ui/frame-wire';
+import { ImageFilter } from '@urivf/core/ui/image-filter';
 import { Paint } from '@urivf/core/ui/paint';
 import { Rect } from '@urivf/core/ui/rect';
+import { RuntimeShader } from '@urivf/core/ui/shader';
 import { loadVello } from '@urivf/vello-web/loader';
 import { VelloDisplay } from '/Urivf/sdk/dist/backends/browser/vello-display.js';
 
@@ -254,11 +258,22 @@ async function textures(runtime, api) {
     phase: 0,
     left: -1,
     top: -1,
+    width: 14,
+    height: 12,
+    tile: 8,
+    // The four cells of its 8-unit grid: green on the left, yellow on the right.
     tiles: [
-      { x: 0, y: 0, width: 8, height: 12 },
-      { x: 8, y: 0, width: 6, height: 12 },
+      { x: 0, y: 0, width: 8, height: 8 },
+      { x: 8, y: 0, width: 6, height: 8 },
+      { x: 0, y: 8, width: 8, height: 4 },
+      { x: 8, y: 8, width: 6, height: 4 },
     ],
-    pixels: new Uint8Array([...solid(8, 12, green), ...solid(6, 12, [255, 255, 0, 255])]),
+    pixels: new Uint8Array([
+      ...solid(8, 8, green),
+      ...solid(6, 8, [255, 255, 0, 255]),
+      ...solid(8, 4, green),
+      ...solid(6, 4, [255, 255, 0, 255]),
+    ]),
   });
   result.drawn = surface.submit(bytes, target);
   const data = read(canvas);
@@ -398,13 +413,187 @@ async function lifetime(runtime, api) {
   return { ...counts, outstanding: outstanding.size, generation: display.surfaceGeneration };
 }
 
+/** Gives the surface the SDK's effects, and app effects as frames name them. */
+function programTable(surface) {
+  for (const [id, program] of builtinEffectPrograms)
+    surface.registerProgram(id, JSON.parse(program));
+  const ids = new Map();
+  return (gpu) => {
+    let id = ids.get(gpu);
+    if (id === undefined) {
+      id = 16 + ids.size;
+      ids.set(gpu, id);
+      surface.registerProgram(id, JSON.parse(gpu));
+    }
+    return id;
+  };
+}
+
+// Swaps red and green.
+const swapRedGreen = [0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+
+/**
+ * Backdrop effects one after another, a blurred strip, a filtered layer and a translucent
+ * layer holding a backdrop. Every region is asymmetric top to bottom, so a flipped input or
+ * output shows. Then runtime shader paints, which run their WGSL counterpart as a generator.
+ */
+async function effects(runtime, api, probe, quadrants) {
+  const canvas = canvasOf(120, 80);
+  const surface = await runtime.open(canvas, api);
+  const programs = programTable(surface);
+  const swap = (bounds) =>
+    new Paint({
+      imageFilter: ImageFilter.webGL2Backdrop(probe, {
+        bounds,
+        parameters: new Uint8Array(new Float32Array([1, 0, 0, 0]).buffer),
+      }),
+    });
+  const backdrops = record(
+    viewMetrics(60, 40),
+    (c) => {
+      c.drawRect(Rect.fromLTWH(0, 0, 30, 20), fill(0xffff0000));
+      c.drawRect(Rect.fromLTWH(0, 20, 30, 20), fill(0xff0000ff));
+      c.drawRect(Rect.fromLTWH(30, 0, 30, 40), fill(0xff00ff00));
+      // Red and blue trade places over the left half; the children draw after it.
+      c.saveBackdropFilter(swap(Rect.fromLTWH(0, 0, 30, 40)));
+      c.drawRect(Rect.fromLTWH(2, 2, 4, 4), fill(0xffffff00));
+      c.restore();
+      // Then red and green over the top right, which must not undo the first.
+      c.save();
+      c.clipRect(Rect.fromLTWH(30, 0, 30, 20));
+      c.saveBackdropFilter(new Paint({ imageFilter: ColorFilter.matrix(swapRedGreen) }));
+      c.restore();
+      c.restore();
+      // A bounded blur across the bottom edge between red and green.
+      c.saveBackdropFilter(
+        new Paint({
+          imageFilter: ImageFilter.blur({
+            sigmaX: 2,
+            sigmaY: 2,
+            bounds: Rect.fromLTWH(20, 30, 20, 10),
+          }),
+        }),
+      );
+      c.restore();
+    },
+    [],
+    0xffffffff,
+  );
+  const layers = record(
+    viewMetrics(60, 40),
+    (c) => {
+      c.saveLayer(null, new Paint({ imageFilter: ColorFilter.matrix(swapRedGreen) }));
+      c.drawRect(Rect.fromLTWH(0, 0, 20, 10), fill(0xffff0000));
+      c.drawRect(Rect.fromLTWH(0, 10, 20, 10), fill(0xff0000ff));
+      c.restore();
+      c.saveLayer(null, fill(0x80000000));
+      c.drawRect(Rect.fromLTWH(20, 0, 20, 20), fill(0xff0000ff));
+      c.saveBackdropFilter(swap(Rect.fromLTWH(20, 0, 20, 10)));
+      c.restore();
+      c.restore();
+    },
+    [],
+    0xffffffff,
+  );
+  // The SkSL is never read here: the surface runs the counterpart.
+  const shaderPaint = (color) =>
+    new Paint({
+      color,
+      shader: new RuntimeShader('half4 main(float2 p) { return half4(1); }', [30, 20], quadrants),
+    });
+  const shaders = record(
+    viewMetrics(60, 40),
+    (c) => {
+      c.save();
+      c.clipRect(Rect.fromLTWH(0, 0, 60, 30));
+      c.translate(2, 0);
+      c.drawRect(Rect.fromLTWH(8, 5, 40, 30), shaderPaint(0xff000000));
+      c.restore();
+      c.drawRect(Rect.fromLTWH(52, 5, 6, 30), shaderPaint(0x80000000));
+    },
+    [],
+    0xffffffff,
+  );
+  const target = { width: 120, height: 80, scale: 2, left: 0, right: 120, bottom: 80 };
+  const out = {};
+  for (const [name, frame, samples] of [
+    [
+      'backdrops',
+      backdrops,
+      [
+        [30, 20, [0, 0, 255, 255]],
+        [30, 60, [255, 0, 0, 255]],
+        [6, 6, [255, 255, 0, 255]],
+        [90, 20, [255, 0, 0, 255]],
+        [90, 50, [0, 255, 0, 255]],
+        // Outside the blur's bounds the edge stays sharp.
+        [58, 50, [255, 0, 0, 255]],
+        [62, 50, [0, 255, 0, 255]],
+      ],
+    ],
+    [
+      'layers',
+      layers,
+      [
+        [20, 10, [0, 255, 0, 255]],
+        [20, 30, [0, 0, 255, 255]],
+        // Half of the swapped red over white, then half of the untouched blue.
+        [60, 10, [255, 127, 127, 255]],
+        [60, 30, [127, 127, 255, 255]],
+        [100, 10, [255, 255, 255, 255]],
+      ],
+    ],
+    [
+      'shaders',
+      shaders,
+      [
+        // The quadrants split at local (30, 20), which the translation puts at canvas 32.
+        [40, 20, [255, 0, 0, 255]],
+        [62, 20, [255, 0, 0, 255]],
+        [66, 20, [255, 255, 0, 255]],
+        [40, 50, [0, 0, 255, 255]],
+        [90, 50, [0, 255, 255, 255]],
+        // Clipped away.
+        [40, 66, [255, 255, 255, 255]],
+        // Half of yellow over white.
+        [110, 20, [255, 255, 128, 255]],
+        [110, 60, [128, 255, 255, 255]],
+      ],
+    ],
+  ])
+    try {
+      const result = surface.submit(
+        encodeFrame(frame, resolve, { format: 'web', programs }),
+        target,
+      );
+      const data = read(canvas);
+      out[name] = {
+        passes: result.passes,
+        effects: result.effects,
+        mismatches: compare(data, 120, samples),
+        // Across the blurred edge: neither pure red nor pure green.
+        blurred: Array.from(data.subarray((70 * 120 + 60) * 4, (70 * 120 + 60) * 4 + 4)),
+      };
+    } catch (error) {
+      out[name] = { error: `${error.stage}: ${error.message}` };
+    }
+  await completion(surface);
+  out.fault = surface.takeFault();
+  surface.dispose();
+  canvas.remove();
+  return out;
+}
+
 const results = {};
 try {
   const root = new URL('/Urivf/engine/vello-web/dist/runtime/', location.href);
   const manifest = await (await fetch(new URL('manifest.json', root))).json();
   const runtime = await loadVello(root, manifest);
+  const probe = await (await fetch('/Urivf/tests/effects/probe/effect.json')).json();
+  const quadrants = await (await fetch('/Urivf/tests/effects/quadrants/effect.json')).json();
   for (const api of ['webgpu', 'webgl2']) {
     const result = (results[api] = {});
+    result.effects = await effects(runtime, api, probe, quadrants);
     result.pixels = await pixels(runtime, api);
     result.partial = await partial(runtime, api);
     Object.assign(result, await refusals(runtime, api));

@@ -71,7 +71,18 @@ function resource(row: Row, kind: ResourceDescriptor['kind'], resolve: Resolve):
   return resolve(row.id, row.generation, kind);
 }
 
-function effects(header: Row, read: Read, resolve: Resolve): Partial<PaintSnapshot> {
+/**
+ * The SkSL and GPU program of a program reference, for a receiver that holds them. A receiver
+ * without programs reads only inline effects.
+ */
+export type WebFrameProgram = (id: number) => { readonly source: string; readonly gpu: string };
+
+function effects(
+  header: Row,
+  read: Read,
+  resolve: Resolve,
+  programs: WebFrameProgram | undefined,
+): Partial<PaintSnapshot> {
   const flags = withMask(header.flags, 15);
   const matrix = (read: Read, length: number) => {
     const values: number[] = [];
@@ -134,6 +145,29 @@ function effects(header: Row, read: Read, resolve: Resolve): Partial<PaintSnapsh
           ...runtimeProgram(row, read),
           ...(row.color === 27 ? { webGL2: programSource(read, row.flags) } : {}),
         };
+      case 31: {
+        const flags = withMask(row.flags, 1);
+        const { source, gpu } = reference(row);
+        const bounds = rect(read(30).values);
+        const input = payload(read, row, flags === 1);
+        return {
+          kind: 'runtimeFilter',
+          samplingRadius: row.values[0]!,
+          bounds,
+          source,
+          gpu,
+          uniforms: input.uniforms ?? [],
+          ...(input.bytes
+            ? {
+                gpuInput: {
+                  bytes: input.bytes,
+                  time: row.values[1]!,
+                  resolutionScale: row.values[2]!,
+                },
+              }
+            : {}),
+        };
+      }
       case 26:
         return {
           kind: 'variableBlur',
@@ -146,6 +180,22 @@ function effects(header: Row, read: Read, resolve: Resolve): Partial<PaintSnapsh
       default:
         return colorFilter(read, row);
     }
+  }
+  function reference(row: Row) {
+    check(programs !== undefined && row.id > 0, 'Program reference without a program table');
+    return programs(row.id);
+  }
+  /** Parameter bytes four to a value, or float uniforms. */
+  function payload(read: Read, row: Row, bytes: boolean) {
+    const count = boundedCount(row.generation, bytes ? 16384 : 256);
+    const values = matrix(read, bytes ? Math.ceil(count / 4) : count);
+    if (!bytes) return { uniforms: values };
+    const unpacked: number[] = [];
+    for (const word of values) {
+      check(Number.isInteger(word) && word >= 0 && word <= 0xffffffff, 'Invalid parameter bytes');
+      unpacked.push(word & 255, (word >>> 8) & 255, (word >>> 16) & 255, word >>> 24);
+    }
+    return { bytes: unpacked.slice(0, count) };
   }
   function programSource(read: Read, sourceLength: number) {
     const length = boundedCount(sourceLength, 16384);
@@ -184,6 +234,11 @@ function effects(header: Row, read: Read, resolve: Resolve): Partial<PaintSnapsh
         kind: 'runtime',
         ...runtimeProgram(row, read),
       };
+    }
+    if (row.color === 6) {
+      check(row.flags === 0, 'Invalid record flags');
+      const { source, gpu } = reference(row);
+      return { kind: 'runtime', source, gpu, uniforms: payload(read, row, false).uniforms ?? [] };
     }
     const kind = item(['linear', 'radial', 'sweep'] as const, row.color - 1),
       flags = withMask(row.flags, 15),
@@ -231,7 +286,12 @@ function effects(header: Row, read: Read, resolve: Resolve): Partial<PaintSnapsh
 }
 
 /** Decode the command records shared with native encoding using Web scalar precision. */
-export function decodeWebFrame(bytes: Uint8Array, owner: ViewOwner, resolve: Resolve): PaintFrame {
+export function decodeWebFrame(
+  bytes: Uint8Array,
+  owner: ViewOwner,
+  resolve: Resolve,
+  programs?: WebFrameProgram,
+): PaintFrame {
   check(
     bytes.byteLength >= webFrameHeaderBytes && bytes.byteLength <= maxWebFrameBytes,
     'Web packet length',
@@ -316,7 +376,7 @@ export function decodeWebFrame(bytes: Uint8Array, owner: ViewOwner, resolve: Res
       blendMode: item(blendModes, row.flags >>> 6),
       strokeWidth: row.values[0]!,
       strokeMiterLimit: row.values[1]!,
-      ...(peek() === 27 ? effects(read(27), read, resolve) : {}),
+      ...(peek() === 27 ? effects(read(27), read, resolve, programs) : {}),
     };
   }
   function command(row: Row, style?: PaintSnapshot): PaintCommand {

@@ -14,6 +14,7 @@ import { pathOperationNames } from './path.ts';
 import type { PathSnapshot } from './path.ts';
 import type { PaintFrame, ResourceId, Rect } from './types.ts';
 import { encodePaintEffects } from './paint-effects-wire.ts';
+import type { EffectProgramResolver } from './paint-effects-wire.ts';
 import { filterQualities } from './paint-effects-data.ts';
 import {
   webFrameHeaderBytes,
@@ -30,6 +31,11 @@ export type NativeFrameResourceResolver = (resource: ResourceId) => NativeFrameR
 interface WebFrameEncoding {
   readonly format: 'web';
   readonly allocate?: (byteLength: number) => Uint8Array;
+  /**
+   * For a receiver that holds GPU effect programs: write runtime effects that have one as a
+   * reference to it instead of their sources.
+   */
+  readonly programs?: EffectProgramResolver;
 }
 const uint32 = (value: number, label: string) => {
   invariant(
@@ -97,7 +103,7 @@ export function encodeFrame(
         (p.isAntiAlias ? 32 : 0) |
         (blendModes.indexOf(p.blendMode) << 6);
       record(10, p.color, [p.strokeWidth, p.strokeMiterLimit], flags);
-      for (const row of encodePaintEffects(p, native, web !== undefined))
+      for (const row of encodePaintEffects(p, native, web !== undefined, web?.programs))
         record(row.op, row.color, row.values, row.flags, row.aux1, row.aux2);
     }
     function pathOperations(p: PathSnapshot): void {

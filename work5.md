@@ -141,15 +141,38 @@
 
 ### w5.4 배경 효과와 플랫폼 뷰
 
-- [ ] [Urivf.Wgsl](tools/Urivf.Wgsl/README.md)은 현재 WGSL을 WebGL2 GLSL ES 3.00과 바인딩 정보로 변환한다. [Testbed 3](sample/urivf-testbed-app-3/src/scene-effects.ts)의 `ImageFilter.webGL2Backdrop`에 전달된 결과만으로 WebGPU용 원본을 복원할 수 없다. 원본 WGSL, 진입점, WebGL2 결과와 두 레이아웃의 바인딩을 함께 지정하는 효과 자산 계약을 추가한다. 기존 WebGL2 API와 Ganesh 동작을 보존한다.
-- [ ] [효과 직렬화](Urivf/src/ui/paint-effects-wire.ts)에 프로그램 자원 ID와 가변 파라미터를 분리해 담는다. 소스 전체를 매 프레임 중복 전송하지 않는다. 포맷 변경 시 Web wire 버전, TS·Rust decoder, worker handshake와 빌드 호환성 검사를 같이 갱신한다. 기존 네이티브 wire와 구분한다.
-- [ ] 그리기 순서에 맞춰 **앞 장면을 중간 텍스처에 그림 → 지정 영역과 sampling radius 확보 → 별도 출력에 효과 적용 → 클립 안으로 합성 → 뒤 명령 재개** 순으로 처리한다. 같은 텍스처에 읽기·쓰기를 겹치지 않는다. WebGPU는 WGSL과 WGSL offset·stride를, WebGL2는 Vello의 RGBA8 texture target과 GLSL·std140을 사용한다. GL 상태 복구, 원점·DPR·시간·색 공간, 중첩 saveLayer를 확인한다. 매 프레임 CPU로 배경을 읽지 않는다.
-- [ ] [WebGL2 렌더 옵션](https://docs.rs/vello_gpu/latest/vello_gpu/struct.WebGlRenderOptions.html)은 그리기 전에 대상을 지운다. 뒤 명령을 새로 제출할 때는 이전 합성 결과를 첫 이미지로 넣고 다른 대상으로 그린다. 화면과 중간 텍스처의 `flip_y`를 따로 정하고, 효과가 연달아 두 번 나오는 장면으로 배경 소실과 상하 반전을 검사한다.
-- [ ] [Shallow Water](sample/urivf-shallow-water-app/src/shallow-water.ts)는 물·모래 조명·포인터 효과 외에 [모래와 부유물](sample/urivf-shallow-water-app/src/beach-paint.ts), [해저](sample/urivf-shallow-water-app/src/seabed.ts)의 SkSL도 사용한다. 먼저 Testbed 3 tint로 양쪽 효과 경로를 맞춘다. 그다음 샘플에 필요한 SkSL별 대응 셰이더를 작성하고 물·모래·포인터를 각각 비교한다. 범용 SkSL 변환기는 범위에서 제외한다. 대체 효과가 실행된 경우 원래 효과의 성공으로 세지 않는다.
-- [ ] [DOM 플랫폼 뷰](Urivf/sdk/src/backends/browser/platform-views.ts)의 background·foreground 구간마다 독립 표면을 두고, 모두 수락했을 때 같은 token으로 commit한다. 부분 제출 실패 후 같은 lease로 재제출하지 않는다. Windows 전경은 기존 패키지를 유지하고 `rasterPlatformView`의 동기 픽셀 요청을 지원 가능한 CPU replay 구간으로 제한한다. OS 컨트롤을 포함한 합성은 실제 Windows에서 별도로 인수한다.
-- [ ] 긴 문단은 보이는 부분만 래스터한다. 지금은 문단 전체를 한 래스터로 그리므로 래스터 하나의 상한 32 MiB를 넘는 문단(DPR 2, 폭 1000px이면 높이 약 2100px 초과)은 `raster-budget`으로 실패한다. 이미 2048픽셀 타일로 등록하므로 Rust가 클립과 화면에 걸친 타일 범위를 필요 목록에 담고, SDK가 그 타일만 CPU 표면에 그린다. 스크롤로 새 타일이 보이면 그 타일만 추가하고, 캐시 키와 회수 단위를 문단에서 타일로 바꾼다. 짧은 문단은 지금처럼 한 번에 그려 타일 수가 늘지 않게 한다. 문서 뷰어처럼 긴 문단이 든 화면을 Testbed 3에 추가해 두 프로필과 Ganesh를 대조한다.
+- [x] [Urivf.Wgsl](tools/Urivf.Wgsl/README.md)은 현재 WGSL을 WebGL2 GLSL ES 3.00과 바인딩 정보로 변환한다. [Testbed 3](sample/urivf-testbed-app-3/src/scene-effects.ts)의 `ImageFilter.webGL2Backdrop`에 전달된 결과만으로 WebGPU용 원본을 복원할 수 없다. 원본 WGSL, 진입점, WebGL2 결과와 두 레이아웃의 바인딩을 함께 지정하는 효과 자산 계약을 추가한다. 기존 WebGL2 API와 Ganesh 동작을 보존한다.
+- [x] [효과 직렬화](Urivf/src/ui/paint-effects-wire.ts)에 프로그램 자원 ID와 가변 파라미터를 분리해 담는다. 소스 전체를 매 프레임 중복 전송하지 않는다. 포맷 변경 시 Web wire 버전, TS·Rust decoder, worker handshake와 빌드 호환성 검사를 같이 갱신한다. 기존 네이티브 wire와 구분한다.
+- [x] 그리기 순서에 맞춰 **앞 장면을 중간 텍스처에 그림 → 지정 영역과 sampling radius 확보 → 별도 출력에 효과 적용 → 클립 안으로 합성 → 뒤 명령 재개** 순으로 처리한다. 같은 텍스처에 읽기·쓰기를 겹치지 않는다. WebGPU는 WGSL과 WGSL offset·stride를, WebGL2는 Vello의 RGBA8 texture target과 GLSL·std140을 사용한다. GL 상태 복구, 원점·DPR·시간·색 공간, 중첩 saveLayer를 확인한다. 매 프레임 CPU로 배경을 읽지 않는다.
+- [x] [WebGL2 렌더 옵션](https://docs.rs/vello_gpu/latest/vello_gpu/struct.WebGlRenderOptions.html)은 그리기 전에 대상을 지운다. 뒤 명령을 새로 제출할 때는 이전 합성 결과를 첫 이미지로 넣고 다른 대상으로 그린다. 화면과 중간 텍스처의 `flip_y`를 따로 정하고, 효과가 연달아 두 번 나오는 장면으로 배경 소실과 상하 반전을 검사한다.
+- [x] [Shallow Water](sample/urivf-shallow-water-app/src/shallow-water.ts)는 물·모래 조명·포인터 효과 외에 [모래와 부유물](sample/urivf-shallow-water-app/src/beach-paint.ts), [해저](sample/urivf-shallow-water-app/src/seabed.ts)의 SkSL도 사용한다. 먼저 Testbed 3 tint로 양쪽 효과 경로를 맞춘다. 그다음 샘플에 필요한 SkSL별 대응 셰이더를 작성하고 물·모래·포인터를 각각 비교한다. 범용 SkSL 변환기는 범위에서 제외한다. 대체 효과가 실행된 경우 원래 효과의 성공으로 세지 않는다.
+- [x] [DOM 플랫폼 뷰](Urivf/sdk/src/backends/browser/platform-views.ts)의 background·foreground 구간마다 독립 표면을 두고, 모두 수락했을 때 같은 token으로 commit한다. 부분 제출 실패 후 같은 lease로 재제출하지 않는다. Windows 전경은 기존 패키지를 유지하고 `rasterPlatformView`의 동기 픽셀 요청을 지원 가능한 CPU replay 구간으로 제한한다. OS 컨트롤을 포함한 합성은 실제 Windows에서 별도로 인수한다.
+- [x] 긴 문단은 보이는 부분만 래스터한다. 지금은 문단 전체를 한 래스터로 그리므로 래스터 하나의 상한 32 MiB를 넘는 문단(DPR 2, 폭 1000px이면 높이 약 2100px 초과)은 `raster-budget`으로 실패한다. 이미 2048픽셀 타일로 등록하므로 Rust가 클립과 화면에 걸친 타일 범위를 필요 목록에 담고, SDK가 그 타일만 CPU 표면에 그린다. 스크롤로 새 타일이 보이면 그 타일만 추가하고, 캐시 키와 회수 단위를 문단에서 타일로 바꾼다. 짧은 문단은 지금처럼 한 번에 그려 타일 수가 늘지 않게 한다. 문서 뷰어처럼 긴 문단이 든 화면을 Testbed 3에 추가해 두 프로필과 Ganesh를 대조한다.
 
 **완료 조건**은 효과 앞뒤의 텍스트와 컨트롤이 남고, 직접 실행한 효과와 보조 처리가 진단에서 구분되며, 플랫폼 뷰의 가림 순서와 입력 위치가 맞는 것이다. WebGL2와 WebGPU 중 한쪽만 통과하면 해당 경로만 기록한다.
+
+**w5.4 결과** (2026-12-20, w5.1과 같은 기기·브라우저)
+
+| 항목 | 결과 |
+| --- | --- |
+| 효과 자산 | `urivf-wgsl compile`이 `effect.json`도 쓴다. 스키마 1, 프로필 `urivf-effect`, assetId, 진입점, 원본 WGSL, WebGL2 vertex·fragment·바인딩이 들어가며 매니페스트가 해시를 기록한다. `module` 명령은 같은 자산을 TS 모듈로 쓰고, 내장 효과(경계 blur, gaussian blur, 색 행렬)가 이것을 쓴다. `ImageFilter.webGL2Backdrop`은 기존 세 파일과 효과 자산을 모두 받는다. `RuntimeShader`와 `ImageFilter.shader`는 WGSL 대응을 선택 인수로 받는다. Ganesh는 지금처럼 WebGL2 결과와 SkSL을 실행한다. 생성한 fragment에 `layout(std140) uniform;`을 넣어 블록 배치를 명시했다. |
+| 효과 wire | Web wire 버전 2. 효과에는 프로그램 ID와 매개변수(바이트 또는 float 목록)만 담는다. 프로그램은 표면마다 `registerProgram`으로 한 번 등록한다(로더 ABI 4). 내장 프로그램은 1~3, 앱 프로그램은 16부터다. TS encoder·decoder, Rust decoder, [계약 검사](Urivf/sdk/tooling/contracts/src/web-runtime.mjs)를 같이 갱신했고, [대조 테스트](Urivf/tests/vello-wire.test.mjs)가 두 decoder의 판정을 비교한다. worker 경로는 프로그램 참조 없이 효과를 인라인으로 보낸다. 네이티브 wire는 바꾸지 않았다. |
+| 효과 패스 | [planner](Urivf/engine/vello-web/rust/plan.rs)가 배경 필터, 효과가 든 레이어, 셰이더 paint 위치에서 프레임을 나눈다. 그 결과 Vello 장면 패스와 캡처·효과 패스 목록이 나온다. 텍스처는 가상 ID로 계획하고, [실행기](Urivf/engine/vello-web/rust/passes.rs)가 크기별 풀에서 마지막 사용이 끝난 텍스처를 재사용하므로 같은 텍스처에 읽기와 쓰기가 겹치지 않는다. 캡처는 클립 영역을 sampling radius만큼 넓혀 아래에서 위 방향의 입력 텍스처로 복사한다. WebGL2는 `blitFramebuffer`로 뒤집고, WebGPU는 자체 복사 파이프라인을 쓴다. 효과 출력도 아래에서 위 방향이며, Vello는 뒤집은 brush 변환으로 읽는다. 배경 합성은 클립 안에서 DestOut 뒤 Plus를 그려 Ganesh의 Src·`mix(입력, 효과, 투명도)`와 같은 결과를 낸다. WebGPU는 WGSL과 WGSL offset을, WebGL2는 GLSL과 std140 배치를 쓴다. 배경을 CPU로 읽지 않는다. 일반 blur 레이어는 Vello filter 레이어로 직접 그린다. |
+| WebGL2 대상 | 다음 장면 패스는 이전 합성 결과를 첫 이미지로 그린 뒤 다른 대상에 그린다. 화면 출력과 중간 텍스처의 `flip_y`를 따로 정한다. [GPU 스크립트](Urivf/tests/vello-surfaces.browser.mjs)의 배경 프레임은 효과 3개(내장 2, 앱 1)를 연달아 겹치고, 레이어 프레임에는 필터 레이어와 격리 레이어가 하나씩 있다. 두 프레임 모두 WebGPU와 WebGL2에서 샘플 색이 기대와 같고 GPU 오류가 없다. |
+| Testbed 3 | tint를 WGSL 대응(`tint-counterpart`)으로 맞추고, 기존 GLSL 파일과 `tint.webgl2.ts`를 지웠다. 장면 효과 화면은 Ganesh 대비 최대 채널 차이 12(32 초과 0)이고 WebGPU와 WebGL2가 같다. 플랫폼 뷰 화면의 첫 장면(DOM 편집기 위 배경 blur)은 telemetry에 배경 1, 내장 2, 패스 3이 기록되고 실패와 미지원은 0이다. 채널 차이 32 초과 픽셀은 Ganesh 대비 WebGPU 0.027%, WebGL2 0.028%, 두 경로 사이 0.002%(글자 가장자리)다. |
+| Shallow Water | 물·모래 조명·포인터 셰이더 정의에 `webgpu-fragment`를 추가하고 다시 컴파일했다. 모래·부표·해저 SkSL은 WGSL 대응(`sand`, `float`, `seabed`)을 직접 옮겨 작성했다. Vello는 셰이더 paint를 입력 없는 생성 패스로 그린 뒤 그 결과로 도형을 채운다. 세 프로필 모두 오류 없이 그린다. 물을 끈 화면에서 채널 차이 32 초과 픽셀은 Ganesh–WebGPU 0.171%, Ganesh–WebGL2 0.290%, WebGPU–WebGL2 0.238%다. 차이는 시간에 따라 회전하는 부표 둘레에 모이고, 확대하면 음영이 같다. 부표 드래그와 포인터 물결도 세 프로필에서 동작한다. |
+| 진단 | `submit` 결과와 telemetry에서 배경, 필터 레이어, 격리 레이어, 셰이더 paint, 앱 프로그램, WGSL 대응(`counterparts`), 내장 프로그램, Vello 자체 blur, 패스 수를 프레임마다 따로 센다. 대응 셰이더로 그린 효과는 `counterparts`로 세어 원래 효과의 성공과 구분한다. [지원 표](Urivf/sdk/src/backends/browser/vello-support.ts)에서 런타임 셰이더, runtimeFilter, blur, compose, 색 행렬, variableBlur, 배경 필터를 부분 지원으로 바꿨다. WGSL 없는 SkSL은 `runtime shader without a GPU program`으로 거절한다. |
+| 플랫폼 뷰 | background·foreground 구간마다 Vello 표면을 따로 연다. 모든 표면이 `stage`로 프레임을 만들어 검사한 뒤에만 `present`한다. `stage` 실패(`CompositionError`)는 어느 표면도 프레임을 받지 않았다는 뜻이다. 이때 렌더러는 플랫폼 뷰를 실패시키고, 나누지 않은 프레임을 같은 lease로 다시 제출한다. `present` 도중의 일부 실패는 프레임이 이미 수락된 뒤이므로 다시 제출하지 않고, commit 대신 플랫폼 뷰를 실패시킨다. CPU replay 중인 `rasterPlatformView`는 WebGL2 배경 효과를 만나면 대체 그림을 그리지 않고 오류를 낸다. Testbed 3 플랫폼 뷰에서 (150,320)과 (240,330)을 클릭하면 세 프로필 모두 "Host clicks: 2, Foreground taps: 0"이다. |
+| 긴 문단 | 장면 빌더가 클립 경계를 추적해 문단 좌표에서 보이는 영역을 구한다. 래스터 필요 목록에는 이 영역과 없는 타일 칸이 들어간다. SDK는 그 칸만 CPU 표면에 그리며, 한 번에 그리는 양은 32 MiB까지다. 타일 하나에 들어가는 문단은 지금처럼 통째로 그린다. 같은 문단·배율·위상·격자의 타일은 기존 래스터에 합쳐진다. 회수는 타일 단위이고, 프레임에 보이는 타일은 남긴다. 타일을 그리기 배율 대신 래스터 배율로 배치하도록 기존 버그도 고쳤다. Testbed 3에 [Document 화면](sample/urivf-testbed-app-3/src/document-viewer.ts)을 추가했다. 420px 열에 최대 4,000자 문단이 있고, DPR 2에서 약 4,600행이다. 한 `Text`의 글자 수는 4,096자로 제한된다. DPR 2에서 스크롤 0·2500·6000px 모두 Ganesh 대비 최대 채널 차이 6이고 WebGPU와 WebGL2가 같다. 스크롤할 때마다 884×2048 타일 하나(7.2 MB)씩 추가되며 오류와 실패가 없다. |
+| 테스트 | crate 단위 테스트 54개, 노드 테스트 112개가 통과했다. GPU 스크립트에 배경·레이어·셰이더 paint 프레임과 4칸 격자 문단 래스터를 추가했고, 두 표면이 같다(최대 차이 0). Shallow Water `package-lock.json`에 잘못 들어간 문자 하나를 지웠다. |
+
+다음 단계로 넘긴 것:
+
+- worker 경로는 효과를 인라인으로 보낸다. Vello는 direct 경로에서만 실행되기 때문이다. worker에서 Vello를 쓰게 되면 프로그램 등록을 handshake에 넣는다.
+- Vello는 경계 없는 blur 배경 필터도 Ganesh의 장면 효과 경로처럼 처리한다. 반투명 paint는 배경과 효과의 혼합에만 적용되고, 자식은 일반 save처럼 그린다. Skia 고유의 배경 레이어는 paint 투명도를 자식에도 적용하므로, 반투명 배경 blur 아래 자식의 투명도가 다를 수 있다. w5.5에서 대조한다.
+- 회전한 변환의 셰이더 paint, 색 필터를 건 런타임 셰이더, compose 안의 경계 blur, 형태학·행렬 이미지 필터는 거절한다.
+- OS 컨트롤을 포함한 Windows 전경 합성은 실제 Windows에서 따로 인수한다. 이번에는 웹 DOM 플랫폼 뷰만 확인했다.
+- 부표처럼 시간에 따라 움직이는 장면의 대조는 정지 시점을 맞추지 못해 픽셀 차이가 남는다. 시간 고정 대조는 w5.5에서 한다.
 
 ### w5.5 비교와 인수
 

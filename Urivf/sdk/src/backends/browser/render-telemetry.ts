@@ -42,6 +42,24 @@ export class WebRenderTelemetry {
   /** Paragraphs rasterized for a Vello surface, and the bytes those rasters uploaded. */
   paragraphRasterizations = 0;
   rasterUploadBytes = 0;
+  /**
+   * Effects a Vello surface ran, summed over frames. `appPrograms` are an app's own WGSL
+   * effects, `counterparts` the WGSL counterparts SkSL effects carry, `builtins` the SDK's
+   * blurs and color matrices; `velloBlurs` are layer blurs Vello draws itself.
+   * `shaderPaints` are draws that filled with what an SkSL paint's counterpart generated.
+   */
+  readonly effects = {
+    backdrops: 0,
+    filteredLayers: 0,
+    isolatedLayers: 0,
+    appPrograms: 0,
+    counterparts: 0,
+    builtins: 0,
+    velloBlurs: 0,
+    shaderPaints: 0,
+  };
+  /** GPU passes the last Vello frame took: scenes, region copies and effect programs. */
+  framePasses = 0;
   path: WebRenderPath | undefined;
   workerIsolated: boolean | undefined;
   reservedBytes = 0;
@@ -174,6 +192,8 @@ export class WebRenderTelemetry {
       textureBytes: this.textureBytes,
       paragraphRasterizations: this.paragraphRasterizations,
       rasterUploadBytes: this.rasterUploadBytes,
+      effects: Object.freeze({ ...this.effects }),
+      framePasses: this.framePasses,
       p95Ms: Object.freeze(p95Ms),
     });
   }

@@ -4,13 +4,15 @@
 
 `DorotiLab/samples/DorotiTestbedApp`의 기본 Material 3 샘플을 Urivf 위젯으로 옮겼습니다. 처음 실행하면 **Components**에서 시작합니다. 너비가 1000 논리 픽셀을 넘으면 탐색 레일과 따로 스크롤할 수 있는 두 열의 갤러리가 나타납니다. 1500을 넘으면 레일이 확장됩니다. 9개 시드 색상이나 앱에 포함된 6개 이미지로 테마를 바꿀 수 있습니다.
 
-**Settings** 탭에서 현재 창의 교차 출처 격리 상태, 보안 컨텍스트 여부, `SharedArrayBuffer` 사용 가능 여부를 확인할 수 있습니다. **Rendering**에는 요청한 모드, 실제 렌더러, 활성 워커의 격리 상태가 표시됩니다. 웹에서는 주소에 `?renderMode=auto`를 붙여 자동 선택 결과를 비교할 수 있습니다. 이 앱은 세 렌더 프로필을 모두 빌드에 넣으므로 `?profile=vello-webgpu&renderMode=direct`나 `?profile=vello-webgl2&renderMode=direct`로 같은 빌드를 Vello로 열 수 있습니다. Vello 프로필은 위젯, 텍스트 입력, 대화상자 화면을 그립니다. 텍스트는 CanvasKit CPU 표면이 그린 문단 이미지로 합성합니다. Vello WebGL2 프로필은 대화상자를 별도 창 대신 앱 창 안에서 엽니다. 배경 필터, 이미지 필터, 런타임 셰이더는 아직 그리지 않으며, 이런 효과가 필요한 프레임은 멈추고 오류에 명령과 효과를 알립니다.
+**Settings** 탭에서 현재 창의 교차 출처 격리 상태, 보안 컨텍스트 여부, `SharedArrayBuffer` 사용 가능 여부를 확인할 수 있습니다. **Rendering**에는 요청한 모드, 실제 렌더러, 활성 워커의 격리 상태가 표시됩니다. 웹에서는 주소에 `?renderMode=auto`를 붙여 자동 선택 결과를 비교할 수 있습니다. 이 앱은 세 렌더 프로필을 모두 빌드에 넣으므로 `?profile=vello-webgpu&renderMode=direct`나 `?profile=vello-webgl2&renderMode=direct`로 같은 빌드를 Vello로 열 수 있습니다. Vello 프로필은 위젯, 텍스트 입력, 대화상자 화면을 그립니다. 텍스트는 CanvasKit CPU 표면이 그린 문단 이미지로 합성합니다. Vello WebGL2 프로필은 대화상자를 별도 창 대신 앱 창 안에서 엽니다. 배경 필터, 이미지 필터, 런타임 셰이더는 WGSL 프로그램이 함께 있으면 GPU에서 그립니다. SkSL이나 GLSL만 있는 효과가 필요한 프레임은 멈추고, 오류에 명령과 효과를 알립니다. 호스트 뷰가 Urivf 레이어 사이에 있으면 레이어마다 별도의 Vello 표면에 그리며, 모든 표면이 같은 프레임을 표시합니다.
 
 웹과 Tauri 패키지는 문서와 워커에 격리 헤더를 적용합니다. Android 패키지는 번들 앱 출처에 WebView의 격리 API도 허용합니다. 기본 렌더러는 `direct`이며 공유 메모리는 독립적으로 사용할 수 있습니다. **SharedArrayBuffer**는 버퍼를 복제한 뒤 같은 메모리를 읽을 수 있는지 검사합니다. `?renderMode=auto`로 실행하여 워커와의 왕복까지 성공하면 **Active renderer**에 `worker-shared`가 표시됩니다.
 
 **CanvasKit memory (app)**는 실행 중인 엔진의 힙을 표시합니다. 공유 Wasm 메모리를 사용하면 `shared`, 전용 Wasm 메모리를 사용하면 `compatible`이며, 두 경우 모두 `direct`로 그릴 수 있습니다.
 
 Texture는 Canvas에 실시간 프레임을 표시합니다. 카메라와 WebCodecs는 호스트에서 지원하고 필요한 권한을 허용할 때 사용할 수 있습니다. macOS와 지원되는 Windows 11 Tauri 창에서는 **Acrylic window**로 창 뒤의 흐림 효과를 켜고 끌 수 있습니다.
+
+**Document**는 좁은 열에 짧은 문단과 긴 문단을 표시합니다. Vello 프로필에서는 래스터 타일 하나보다 높은 문단을 화면에 보이는 부분만 래스터하고, 스크롤하면 새로 보이는 타일을 추가합니다. [문서 화면 코드](src/document-viewer.ts)
 
 ## Platform views
 

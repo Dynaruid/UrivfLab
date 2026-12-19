@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "profile": "urivf-effect",
+  "assetId": "FloatCounterpart",
+  "entryPoint": "float_body",
+  "wgsl": "// SPDX-License-Identifier: BSD-3-Clause\n// The WGSL counterpart of float.sksl, for renderers that cannot run SkSL. Its parameter block\n// holds the SkSL uniforms in order; the frame block gives the local point of each pixel.\nstruct Frame {\n    input_size: vec2u,\n    output_size: vec2u,\n    origin: vec2f,\n    scale: f32,\n    time: f32,\n}\n\nstruct Parameters {\n    body: vec4f, // radius, kind (0 = ring), rotation, lamp power\n}\n\n@group(0) @binding(2) var<uniform> frame: Frame;\n@group(1) @binding(0) var<uniform> parameters: Parameters;\n\nfn local_point(uv: vec2f) -> vec2f {\n    return frame.origin + vec2f(uv.x, 1.0 - uv.y) * vec2f(frame.output_size) / frame.scale;\n}\n\n@fragment\nfn float_body(@location(0) uv: vec2f) -> @location(0) vec4f {\n    let body = parameters.body;\n    let q = local_point(uv) / body.x - 1.0;\n    let c = cos(body.z);\n    let s = sin(body.z);\n    let p = vec2f(c*q.x + s*q.y, -s*q.x + c*q.y);\n    let r = length(p);\n    let a = atan2(p.y, p.x);\n    var col: vec3f;\n    var mask: f32;\n    if (body.y < 0.5) {\n        let band = (r - 0.65) / 0.265;\n        let z = sqrt(max(0.0, 1.0 - band * band));\n        let n = vec3f(q / max(r, 0.001) * band, z);\n        let lighting = 0.76 + 0.38 * dot(n, vec3f(-0.48, -0.56, 0.67));\n        let strap = smoothstep(0.36, 0.44, cos(a * 4.0));\n        col = mix(vec3f(0.93, 0.29, 0.095), vec3f(0.98, 0.94, 0.80), strap) * lighting;\n        col *= 0.98 + 0.02 * cos(118.0 * r);\n        mask = 1.0 - smoothstep(0.25, 0.285, abs(r - 0.65));\n        let rope = 1.0 - smoothstep(0.017, 0.045, abs(r - 0.93 - 0.015 * cos(4.0*a)));\n        col = mix(col, vec3f(0.56, 0.39, 0.19) * (0.85 + 0.15 * sin(73.0*a)), rope);\n        mask = max(mask, rope);\n    } else {\n        mask = 1.0 - smoothstep(0.92, 0.97, r);\n        let bevel = clamp(0.5 - dot(q, vec2f(0.50, 0.72)), 0.0, 1.0);\n        col = mix(vec3f(0.11, 0.18, 0.17), vec3f(0.68, 0.53, 0.28), bevel);\n        col = mix(col, vec3f(0.17, 0.25, 0.23), 1.0 - smoothstep(0.73, 0.78, r));\n        let lens = 1.0 - smoothstep(0.55, 0.61, r);\n        var glass = mix(vec3f(0.19, 0.33, 0.32), vec3f(1.0, 0.78, 0.37), body.w);\n        glass += (1.0 - smoothstep(0.04, 0.53, length(q + vec2f(0.10)))) * (0.09 + 0.35 * body.w);\n        col = mix(col, glass, lens);\n        let cage = (1.0 - smoothstep(0.028, 0.064, min(abs(p.x), abs(p.y)))) * smoothstep(0.30, 0.55, r);\n        col = mix(col, vec3f(0.42, 0.32, 0.18) + bevel * 0.14, cage * (1.0 - smoothstep(0.8, 0.86, r)));\n    }\n    return vec4f(col * mask, mask);\n}\n",
+  "webgl2": {
+    "vertex": "#version 300 es\nprecision highp float;\nsmooth out vec2 _vs2fs_location0;\nvoid main() {\n    vec2 uv = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n    _vs2fs_location0 = uv;\n    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n}\n",
+    "fragment": "#version 300 es\nlayout(std140) uniform;\n\nprecision highp float;\nprecision highp int;\n\nstruct Frame {\n    uvec2 input_size;\n    uvec2 output_size;\n    vec2 origin;\n    float scale;\n    float time;\n};\nstruct Parameters {\n    vec4 body;\n};\nuniform Frame_block_0Fragment { Frame _group_0_binding_2_fs; };\n\nuniform Parameters_block_1Fragment { Parameters _group_1_binding_0_fs; };\n\nsmooth in vec2 _vs2fs_location0;\nlayout(location = 0) out vec4 _fs2p_location0;\n\nvec2 local_point(vec2 uv_1) {\n    vec2 _e3 = _group_0_binding_2_fs.origin;\n    uvec2 _e11 = _group_0_binding_2_fs.output_size;\n    float _e16 = _group_0_binding_2_fs.scale;\n    return (_e3 + ((vec2(uv_1.x, (1.0 - uv_1.y)) * vec2(_e11)) / vec2(_e16)));\n}\n\nvoid main() {\n    vec2 uv = _vs2fs_location0;\n    vec3 col = vec3(0.0);\n    float mask = 0.0;\n    vec3 glass = vec3(0.0);\n    vec4 body = _group_1_binding_0_fs.body;\n    vec2 _e4 = local_point(uv);\n    vec2 q = ((_e4 / vec2(body.x)) - vec2(1.0));\n    float c = cos(body.z);\n    float s = sin(body.z);\n    vec2 p = vec2(((c * q.x) + (s * q.y)), ((-(s) * q.x) + (c * q.y)));\n    float r = length(p);\n    float a = atan(p.y, p.x);\n    if ((body.y < 0.5)) {\n        float band = ((r - 0.65) / 0.265);\n        float z = sqrt(max(0.0, (1.0 - (band * band))));\n        vec3 n = vec3(((q / vec2(max(r, 0.001))) * band), z);\n        float lighting = (0.76 + (0.38 * dot(n, vec3(-0.48, -0.56, 0.67))));\n        float strap = smoothstep(0.36, 0.44, cos((a * 4.0)));\n        col = (mix(vec3(0.93, 0.29, 0.095), vec3(0.98, 0.94, 0.8), strap) * lighting);\n        vec3 _e84 = col;\n        col = (_e84 * (0.98 + (0.02 * cos((118.0 * r)))));\n        mask = (1.0 - smoothstep(0.25, 0.285, abs((r - 0.65))));\n        float rope = (1.0 - smoothstep(0.017, 0.045, abs(((r - 0.93) - (0.015 * cos((4.0 * a)))))));\n        vec3 _e108 = col;\n        col = mix(_e108, (vec3(0.56, 0.39, 0.19) * (0.85 + (0.15 * sin((73.0 * a))))), rope);\n        float _e122 = mask;\n        mask = max(_e122, rope);\n    } else {\n        mask = (1.0 - smoothstep(0.92, 0.97, r));\n        float bevel = clamp((0.5 - dot(q, vec2(0.5, 0.72))), 0.0, 1.0);\n        col = mix(vec3(0.11, 0.18, 0.17), vec3(0.68, 0.53, 0.28), bevel);\n        vec3 _e147 = col;\n        col = mix(_e147, vec3(0.17, 0.25, 0.23), (1.0 - smoothstep(0.73, 0.78, r)));\n        float lens = (1.0 - smoothstep(0.55, 0.61, r));\n        glass = mix(vec3(0.19, 0.33, 0.32), vec3(1.0, 0.78, 0.37), body.w);\n        vec3 _e189 = glass;\n        glass = (_e189 + vec3(((1.0 - smoothstep(0.04, 0.53, length((q + vec2(0.1))))) * (0.09 + (0.35 * body.w)))));\n        vec3 _e192 = col;\n        vec3 _e193 = glass;\n        col = mix(_e192, _e193, lens);\n        float cage = ((1.0 - smoothstep(0.028, 0.064, min(abs(p.x), abs(p.y)))) * smoothstep(0.3, 0.55, r));\n        vec3 _e209 = col;\n        col = mix(_e209, (vec3(0.42, 0.32, 0.18) + vec3((bevel * 0.14))), (cage * (1.0 - smoothstep(0.8, 0.86, r))));\n    }\n    vec3 _e225 = col;\n    float _e226 = mask;\n    float _e228 = mask;\n    _fs2p_location0 = vec4((_e225 * _e226), _e228);\n    return;\n}\n\n",
+    "bindings": {
+      "schema": 1,
+      "profile": "webgl2-fragment",
+      "samplers": [],
+      "uniforms": [
+        {
+          "name": "Frame_block_0Fragment",
+          "sourceName": "frame",
+          "binding": {
+            "group": 0,
+            "binding": 2
+          },
+          "slot": 0,
+          "wgslSize": 32,
+          "layout": {
+            "kind": "struct",
+            "alignment": 16,
+            "size": 32,
+            "members": [
+              {
+                "name": "input_size",
+                "offset": 0,
+                "wgslOffset": 0,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "u32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "output_size",
+                "offset": 8,
+                "wgslOffset": 8,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "u32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "origin",
+                "offset": 16,
+                "wgslOffset": 16,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "scale",
+                "offset": 24,
+                "wgslOffset": 24,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "f32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              },
+              {
+                "name": "time",
+                "offset": 28,
+                "wgslOffset": 28,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "f32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "Parameters_block_1Fragment",
+          "sourceName": "parameters",
+          "binding": {
+            "group": 1,
+            "binding": 0
+          },
+          "slot": 1,
+          "wgslSize": 16,
+          "layout": {
+            "kind": "struct",
+            "alignment": 16,
+            "size": 16,
+            "members": [
+              {
+                "name": "body",
+                "offset": 0,
+                "wgslOffset": 0,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 4,
+                  "alignment": 16,
+                  "size": 16
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "profile": "urivf-effect",
+  "assetId": "SeabedCounterpart",
+  "entryPoint": "seabed",
+  "wgsl": "// SPDX-License-Identifier: BSD-3-Clause\n// The WGSL counterpart of seabed.sksl, for renderers that cannot run SkSL. Its parameter block\n// holds the SkSL uniforms in order; the frame block gives the local point of each pixel.\nstruct Frame {\n    input_size: vec2u,\n    output_size: vec2u,\n    origin: vec2f,\n    scale: f32,\n    time: f32,\n}\n\nstruct Parameters {\n    item: vec3f, // diameter in logical pixels, valve flag, open flag\n}\n\n@group(0) @binding(2) var<uniform> frame: Frame;\n@group(1) @binding(0) var<uniform> parameters: Parameters;\n\nfn local_point(uv: vec2f) -> vec2f {\n    return frame.origin + vec2f(uv.x, 1.0 - uv.y) * vec2f(frame.output_size) / frame.scale;\n}\n\nfn disc(p: vec2f, radius: f32) -> f32 {\n    return 1.0 - smoothstep(radius - 0.018, radius + 0.018, length(p));\n}\n\nfn oyster(at: vec2f) -> vec4f {\n    let p = vec2f(0.97*at.x + 0.24*at.y, -0.24*at.x + 0.97*at.y);\n    let q = (p - vec2f(0.0, 0.08)) / vec2f(0.83, 0.66);\n    let angle = atan2(q.x, 1.28 - q.y);\n    let fan = cos(32.0 * angle);\n    let shell = disc(q, 0.95 + 0.044 * fan);\n    let rim = 0.5 + 0.5 * cos(32.0 * angle + 0.65);\n    let bands = sin(48.0 * length(q - vec2f(0.0, 1.18)));\n    var stone = mix(vec3f(0.53, 0.29, 0.21), vec3f(0.98, 0.79, 0.58), rim);\n    stone += 0.032 * bands - 0.10 * q.y;\n    var col = stone;\n    if (parameters.item.z > 0.5) {\n        let inner = disc(q + vec2f(0.0, 0.025), 0.80);\n        let sheen = sin(4.0 * q.x + 5.3 * q.y);\n        let nacre = mix(vec3f(0.48, 0.29, 0.35), vec3f(0.98, 0.82, 0.76),\n                        0.54 + 0.27 * sheen - 0.15 * q.y);\n        col = mix(stone, nacre, inner);\n        let gem = (p - vec2f(0.04, 0.09)) / 0.26;\n        col *= 1.0 - 0.36 * disc(gem - vec2f(0.24, 0.28), 1.04);\n        let z = sqrt(max(0.0, 1.0 - dot(gem, gem)));\n        let lighting = max(0.0, dot(vec3f(gem, z), vec3f(-0.42, -0.58, 0.69)));\n        var pearl = mix(vec3f(0.53, 0.56, 0.65), vec3f(1.0, 0.98, 0.87), lighting);\n        pearl += 0.26 * disc(gem + vec2f(0.28, 0.38), 0.20);\n        col = mix(col, pearl, disc(gem, 1.0));\n    }\n    let shadow = 0.29 * disc(q - vec2f(0.09, 0.14), 0.99);\n    return vec4f(col * shell + vec3f(0.22, 0.17, 0.12) * shadow * (1.0 - shell),\n                 shell + shadow * (1.0 - shell));\n}\n\nfn valve(p: vec2f) -> vec4f {\n    let r = length(p);\n    let a = atan2(p.y, p.x);\n    let foot = disc(p - vec2f(0.02, 0.05), 0.77 + 0.07*sin(3.0*a) + 0.035*sin(7.0*a));\n    let grain = fract(sin(dot(floor(p*68.0), vec2f(42.1, 15.9))) * 421.7);\n    var col = vec3f(0.40, 0.43, 0.36) - p.y*0.12 + 0.055*grain;\n    col = mix(col, vec3f(0.17, 0.22, 0.18), disc(p, 0.58));\n    let angle = a + parameters.item.z * 0.85;\n    let spokes = (1.0 - smoothstep(0.045, 0.082, r*abs(sin(3.0*angle)))) * disc(p, 0.49);\n    let ring = 1.0 - smoothstep(0.073, 0.105, abs(r - 0.48));\n    let bevel = 0.60 + 0.32*cos(a + 2.0) + 0.14*cos(29.0*(r - 0.46));\n    col = mix(col, vec3f(0.86, 0.52, 0.25) * bevel, max(ring, spokes));\n    col = mix(col, vec3f(0.86, 0.71, 0.43) - p.y*0.37, disc(p, 0.165));\n    col = mix(col, vec3f(0.16, 0.19, 0.16), disc(p, 0.085));\n    return vec4f(col * foot, foot);\n}\n\n@fragment\nfn seabed(@location(0) uv: vec2f) -> @location(0) vec4f {\n    let p = 2.0 * local_point(uv) / parameters.item.x - 1.0;\n    if (parameters.item.y > 0.5) {\n        return valve(p);\n    }\n    return oyster(p);\n}\n",
+  "webgl2": {
+    "vertex": "#version 300 es\nprecision highp float;\nsmooth out vec2 _vs2fs_location0;\nvoid main() {\n    vec2 uv = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n    _vs2fs_location0 = uv;\n    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n}\n",
+    "fragment": "#version 300 es\nlayout(std140) uniform;\n\nprecision highp float;\nprecision highp int;\n\nstruct Frame {\n    uvec2 input_size;\n    uvec2 output_size;\n    vec2 origin;\n    float scale;\n    float time;\n};\nstruct Parameters {\n    vec3 item;\n};\nuniform Frame_block_0Fragment { Frame _group_0_binding_2_fs; };\n\nuniform Parameters_block_1Fragment { Parameters _group_1_binding_0_fs; };\n\nsmooth in vec2 _vs2fs_location0;\nlayout(location = 0) out vec4 _fs2p_location0;\n\nvec2 local_point(vec2 uv_1) {\n    vec2 _e3 = _group_0_binding_2_fs.origin;\n    uvec2 _e11 = _group_0_binding_2_fs.output_size;\n    float _e16 = _group_0_binding_2_fs.scale;\n    return (_e3 + ((vec2(uv_1.x, (1.0 - uv_1.y)) * vec2(_e11)) / vec2(_e16)));\n}\n\nfloat disc(vec2 p, float radius) {\n    return (1.0 - smoothstep((radius - 0.018), (radius + 0.018), length(p)));\n}\n\nvec4 oyster(vec2 at) {\n    vec3 stone = vec3(0.0);\n    vec3 col = vec3(0.0);\n    vec3 pearl = vec3(0.0);\n    vec2 p_2 = vec2(((0.97 * at.x) + (0.24 * at.y)), ((-0.24 * at.x) + (0.97 * at.y)));\n    vec2 q = ((p_2 - vec2(0.0, 0.08)) / vec2(0.83, 0.66));\n    float angle = atan(q.x, (1.28 - q.y));\n    float fan = cos((32.0 * angle));\n    float _e36 = disc(q, (0.95 + (0.044 * fan)));\n    float rim = (0.5 + (0.5 * cos(((32.0 * angle) + 0.65))));\n    float bands = sin((48.0 * length((q - vec2(0.0, 1.18)))));\n    stone = mix(vec3(0.53, 0.29, 0.21), vec3(0.98, 0.79, 0.58), rim);\n    vec3 _e70 = stone;\n    stone = (_e70 + vec3(((0.032 * bands) - (0.1 * q.y))));\n    vec3 _e73 = stone;\n    col = _e73;\n    float _e78 = _group_1_binding_0_fs.item.z;\n    if ((_e78 > 0.5)) {\n        float _e86 = disc((q + vec2(0.0, 0.025)), 0.8);\n        float sheen = sin(((4.0 * q.x) + (5.3 * q.y)));\n        vec3 nacre = mix(vec3(0.48, 0.29, 0.35), vec3(0.98, 0.82, 0.76), ((0.54 + (0.27 * sheen)) - (0.15 * q.y)));\n        vec3 _e112 = stone;\n        col = mix(_e112, nacre, _e86);\n        vec2 gem = ((p_2 - vec2(0.04, 0.09)) / vec2(0.26));\n        float _e126 = disc((gem - vec2(0.24, 0.28)), 1.04);\n        vec3 _e131 = col;\n        col = (_e131 * (1.0 - (0.36 * _e126)));\n        float z = sqrt(max(0.0, (1.0 - dot(gem, gem))));\n        float lighting = max(0.0, dot(vec3(gem, z), vec3(-0.42, -0.58, 0.69)));\n        pearl = mix(vec3(0.53, 0.56, 0.65), vec3(1.0, 0.98, 0.87), lighting);\n        float _e162 = disc((gem + vec2(0.28, 0.38)), 0.2);\n        vec3 _e165 = pearl;\n        pearl = (_e165 + vec3((0.26 * _e162)));\n        vec3 _e168 = col;\n        vec3 _e169 = pearl;\n        float _e171 = disc(gem, 1.0);\n        col = mix(_e168, _e169, _e171);\n    }\n    float _e178 = disc((q - vec2(0.09, 0.14)), 0.99);\n    float shadow = (0.29 * _e178);\n    vec3 _e181 = col;\n    return vec4(((_e181 * _e36) + ((vec3(0.22, 0.17, 0.12) * shadow) * (1.0 - _e36))), (_e36 + (shadow * (1.0 - _e36))));\n}\n\nvec4 valve(vec2 p_1) {\n    vec3 col_1 = vec3(0.0);\n    float r = length(p_1);\n    float a = atan(p_1.y, p_1.x);\n    float _e22 = disc((p_1 - vec2(0.02, 0.05)), ((0.77 + (0.07 * sin((3.0 * a)))) + (0.035 * sin((7.0 * a)))));\n    float grain = fract((sin(dot(floor((p_1 * 68.0)), vec2(42.1, 15.9))) * 421.7));\n    col_1 = ((vec3(0.4, 0.43, 0.36) - vec3((p_1.y * 0.12))) + vec3((0.055 * grain)));\n    vec3 _e48 = col_1;\n    float _e54 = disc(p_1, 0.58);\n    col_1 = mix(_e48, vec3(0.17, 0.22, 0.18), _e54);\n    float _e59 = _group_1_binding_0_fs.item.z;\n    float angle_1 = (a + (_e59 * 0.85));\n    float _e74 = disc(p_1, 0.49);\n    float spokes = ((1.0 - smoothstep(0.045, 0.082, (r * abs(sin((3.0 * angle_1)))))) * _e74);\n    float ring = (1.0 - smoothstep(0.073, 0.105, abs((r - 0.48))));\n    float bevel = ((0.6 + (0.32 * cos((a + 2.0)))) + (0.14 * cos((29.0 * (r - 0.46)))));\n    vec3 _e99 = col_1;\n    col_1 = mix(_e99, (vec3(0.86, 0.52, 0.25) * bevel), max(ring, spokes));\n    vec3 _e107 = col_1;\n    float _e118 = disc(p_1, 0.165);\n    col_1 = mix(_e107, (vec3(0.86, 0.71, 0.43) - vec3((p_1.y * 0.37))), _e118);\n    vec3 _e120 = col_1;\n    float _e126 = disc(p_1, 0.085);\n    col_1 = mix(_e120, vec3(0.16, 0.19, 0.16), _e126);\n    vec3 _e128 = col_1;\n    return vec4((_e128 * _e22), _e22);\n}\n\nvoid main() {\n    vec2 uv = _vs2fs_location0;\n    vec2 _e1 = local_point(uv);\n    float _e7 = _group_1_binding_0_fs.item.x;\n    vec2 p_3 = (((2.0 * _e1) / vec2(_e7)) - vec2(1.0));\n    float _e16 = _group_1_binding_0_fs.item.y;\n    if ((_e16 > 0.5)) {\n        vec4 _e19 = valve(p_3);\n        _fs2p_location0 = _e19;\n        return;\n    }\n    vec4 _e20 = oyster(p_3);\n    _fs2p_location0 = _e20;\n    return;\n}\n\n",
+    "bindings": {
+      "schema": 1,
+      "profile": "webgl2-fragment",
+      "samplers": [],
+      "uniforms": [
+        {
+          "name": "Frame_block_0Fragment",
+          "sourceName": "frame",
+          "binding": {
+            "group": 0,
+            "binding": 2
+          },
+          "slot": 0,
+          "wgslSize": 32,
+          "layout": {
+            "kind": "struct",
+            "alignment": 16,
+            "size": 32,
+            "members": [
+              {
+                "name": "input_size",
+                "offset": 0,
+                "wgslOffset": 0,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "u32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "output_size",
+                "offset": 8,
+                "wgslOffset": 8,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "u32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "origin",
+                "offset": 16,
+                "wgslOffset": 16,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "scale",
+                "offset": 24,
+                "wgslOffset": 24,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "f32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              },
+              {
+                "name": "time",
+                "offset": 28,
+                "wgslOffset": 28,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "f32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "Parameters_block_1Fragment",
+          "sourceName": "parameters",
+          "binding": {
+            "group": 1,
+            "binding": 0
+          },
+          "slot": 1,
+          "wgslSize": 16,
+          "layout": {
+            "kind": "struct",
+            "alignment": 16,
+            "size": 16,
+            "members": [
+              {
+                "name": "item",
+                "offset": 0,
+                "wgslOffset": 0,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 3,
+                  "alignment": 16,
+                  "size": 12
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

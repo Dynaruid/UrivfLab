@@ -203,6 +203,7 @@
     "./services/binding": "./dist/services/binding.js",
     "./ui/paint-effects-data": "./dist/ui/paint-effects-data.js",
     "./ui/shader": "./dist/ui/shader.js",
+    "./internal/ui/builtin-effects": "./dist/ui/builtin-effects.js",
     "./ui/color-filter": "./dist/ui/color-filter.js",
     "./ui/image-filter": "./dist/ui/image-filter.js",
     "./ui/mask-filter": "./dist/ui/mask-filter.js",

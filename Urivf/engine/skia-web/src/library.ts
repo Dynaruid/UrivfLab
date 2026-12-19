@@ -89,6 +89,10 @@ export interface WebParagraphRaster {
   /** The paragraph-local point raster pixel (0, 0) shows. */
   readonly left: number;
   readonly top: number;
+  /** The whole raster's pixels, and the square tiles of the grid it is cut into. */
+  readonly width: number;
+  readonly height: number;
+  readonly tile: number;
   readonly tiles: readonly {
     readonly x: number;
     readonly y: number;
@@ -97,6 +101,20 @@ export interface WebParagraphRaster {
   }[];
   /** Premultiplied sRGB RGBA rows of each tile in turn. */
   readonly pixels: Uint8Array;
+}
+
+/**
+ * The part of a long paragraph to rasterize: grid cells as `[column, row]`, or else the cells
+ * a paragraph-local rectangle touches.
+ */
+export interface WebParagraphRasterRegion {
+  readonly visible?: {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+  };
+  readonly cells?: readonly (readonly [number, number])[];
 }
 
 /** How far a paragraph's ink may reach past its line boxes, in paragraph units. */
@@ -212,6 +230,11 @@ interface Pending {
   lease: ResourceLease;
   started: number;
 }
+/** Stops CPU replay of a range that holds a WebGL2 backdrop effect. */
+function refuseWebGL2Backdrop(): never {
+  throw new Error('A WebGL2 backdrop effect cannot be drawn by CPU replay');
+}
+
 export interface WebDisplayComposition {
   readonly background: PlatformViewDrawRange;
   readonly layers: readonly { canvas: WebSkiaCanvas; range: PlatformViewDrawRange }[];
@@ -771,6 +794,7 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
     scale: number,
     maxTile: number,
     phase = 0,
+    region?: WebParagraphRasterRegion,
   ): WebParagraphRaster {
     this.ensureOpen();
     const entry = this.paragraphs.get(resourceKey(resource));
@@ -810,62 +834,93 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
       y0 = Math.floor((top - margin) * scale),
       width = Math.ceil((right + margin) * scale + phase) - x0,
       height = Math.ceil((bottom + margin) * scale) - y0;
-    if (!(width > 0 && height > 0) || width * height * 4 > paragraphRasterBytes)
+    if (!(width > 0 && height > 0))
+      throw new Error(`A ${width}x${height} paragraph raster is empty`);
+    const columns = Math.ceil(width / maxTile),
+      rows = Math.ceil(height / maxTile);
+    // A paragraph that fits one tile, or one asked for whole, is drawn whole.
+    let cells: (readonly [number, number])[] = [];
+    if (region && (columns > 1 || rows > 1)) {
+      if (region.cells?.length) cells = region.cells.slice();
+      else if (region.visible) {
+        const { visible } = region;
+        const span = (from: number, to: number, origin: number, count: number) => [
+          Math.max(0, Math.floor((from * scale - origin) / maxTile)),
+          Math.min(count, Math.ceil((to * scale - origin) / maxTile)),
+        ];
+        const [c0, c1] = span(visible.left, visible.right, x0 - phase, columns);
+        const [r0, r1] = span(visible.top, visible.bottom, y0, rows);
+        for (let row = r0!; row < r1!; row++)
+          for (let column = c0!; column < c1!; column++) cells.push([column, row]);
+      }
+    } else
+      for (let row = 0; row < rows; row++)
+        for (let column = 0; column < columns; column++) cells.push([column, row]);
+    const tiles: WebParagraphRaster['tiles'][number][] = [];
+    for (const [column, row] of cells) {
+      if (
+        !Number.isSafeInteger(column) ||
+        !Number.isSafeInteger(row) ||
+        column < 0 ||
+        row < 0 ||
+        column >= columns ||
+        row >= rows
+      )
+        throw new RangeError('Paragraph raster cell outside its grid');
+      const x = column * maxTile,
+        y = row * maxTile;
+      tiles.push({
+        x,
+        y,
+        width: Math.min(maxTile, width - x),
+        height: Math.min(maxTile, height - y),
+      });
+    }
+    const bytes = tiles.reduce((sum, tile) => sum + tile.width * tile.height * 4, 0);
+    if (bytes > paragraphRasterBytes)
       throw new Error(
-        `A ${width}x${height} paragraph raster exceeds ${paragraphRasterBytes} bytes`,
+        `A ${width}x${height} paragraph raster needs ${bytes} bytes of tiles at once; ` +
+          `at most ${paragraphRasterBytes} are drawn`,
       );
-    const info = {
+    const pixels = new Uint8Array(bytes);
+    let at = 0;
+    for (const tile of tiles) {
+      const info = {
+        width: tile.width,
+        height: tile.height,
+        colorType: this.ck.ColorType.RGBA_8888,
+        alphaType: this.ck.AlphaType.Premul,
+        colorSpace: this.ck.ColorSpace.SRGB,
+      };
+      const surface = this.ck.MakeSurface(tile.width, tile.height);
+      if (!surface) throw new Error('Web paragraph raster surface unavailable');
+      try {
+        const canvas = surface.getCanvas();
+        canvas.clear(this.ck.Color(0, 0, 0, 0));
+        canvas.translate(phase - x0 - tile.x, -y0 - tile.y);
+        canvas.scale(scale, scale);
+        canvas.drawParagraph(entry.paragraph, 0, 0);
+        for (const hyphen of entry.hyphens ?? [])
+          canvas.drawParagraph(hyphen.paragraph, hyphen.x, hyphen.y);
+        surface.flush();
+        const rows = canvas.readPixels(0, 0, info);
+        if (!(rows instanceof Uint8Array) || rows.byteLength !== tile.width * tile.height * 4)
+          throw new Error('Web paragraph raster readback failed');
+        pixels.set(rows, at);
+        at += rows.byteLength;
+      } finally {
+        surface.dispose();
+      }
+    }
+    return {
+      left: (x0 - phase) / scale,
+      top: y0 / scale,
       width,
       height,
-      colorType: this.ck.ColorType.RGBA_8888,
-      alphaType: this.ck.AlphaType.Premul,
-      colorSpace: this.ck.ColorSpace.SRGB,
+      tile: maxTile,
+      tiles,
+      pixels,
     };
-    const surface = this.ck.MakeSurface(width, height);
-    if (!surface) throw new Error('Web paragraph raster surface unavailable');
-    let full: Uint8Array;
-    try {
-      const canvas = surface.getCanvas();
-      canvas.clear(this.ck.Color(0, 0, 0, 0));
-      canvas.translate(phase - x0, -y0);
-      canvas.scale(scale, scale);
-      canvas.drawParagraph(entry.paragraph, 0, 0);
-      for (const hyphen of entry.hyphens ?? [])
-        canvas.drawParagraph(hyphen.paragraph, hyphen.x, hyphen.y);
-      surface.flush();
-      const pixels = canvas.readPixels(0, 0, info);
-      if (!(pixels instanceof Uint8Array) || pixels.byteLength !== width * height * 4)
-        throw new Error('Web paragraph raster readback failed');
-      full = pixels;
-    } finally {
-      surface.dispose();
-    }
-    if (width <= maxTile && height <= maxTile)
-      return {
-        left: (x0 - phase) / scale,
-        top: y0 / scale,
-        tiles: [{ x: 0, y: 0, width, height }],
-        pixels: full,
-      };
-    const tiles: WebParagraphRaster['tiles'][number][] = [];
-    const pixels = new Uint8Array(full.byteLength);
-    let at = 0;
-    for (let y = 0; y < height; y += maxTile)
-      for (let x = 0; x < width; x += maxTile) {
-        const tile = {
-          x,
-          y,
-          width: Math.min(maxTile, width - x),
-          height: Math.min(maxTile, height - y),
-        };
-        for (let row = 0; row < tile.height; row++) {
-          const start = ((y + row) * width + x) * 4;
-          pixels.set(full.subarray(start, start + tile.width * 4), at);
-          at += tile.width * 4;
-        }
-        tiles.push(tile);
-      }
-    return { left: (x0 - phase) / scale, top: y0 / scale, tiles, pixels };
   }
   instantiateBrowserImageCodec(
     bytes: Uint8Array,
@@ -1841,7 +1896,10 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
       const canvas = surface.getCanvas();
       canvas.translate(-x, -y);
       const commands = platformViewDrawCommands(frame.commands, range);
-      this.replay.draw(canvas, frame, frame.token.metrics.scale, commands, surface);
+      // CPU replay cannot run an effect written for WebGL2. Its SkSL fallback is a stand-in,
+      // so such a range is refused instead of drawn with the stand-in.
+      const gpuOnly = context ? undefined : refuseWebGL2Backdrop;
+      this.replay.draw(canvas, frame, frame.token.metrics.scale, commands, surface, 0, gpuOnly);
       surface.flush();
       const pixels = canvas.readPixels(0, 0, info);
       if (!(pixels instanceof Uint8Array) || pixels.byteLength !== width * height * 4)

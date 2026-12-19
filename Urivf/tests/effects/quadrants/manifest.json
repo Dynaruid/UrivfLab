@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "generator": "urivf-wgsl",
+  "compiler": {
+    "version": "0.1.0",
+    "nagaWasiCli": "0.1.0"
+  },
+  "assetId": "Quadrants",
+  "profile": "webgl2-fragment",
+  "sourceEntryPoint": "quadrants",
+  "entryPoint": "main",
+  "sourceSha256": "cd81aec4b7e44471906491fbf5dfd6433e080672da15e6e44fb7630bb43fc44c",
+  "definitionSha256": "3db81af46945dd87c9d992c6186c171c74d66700aee2146bdd3dc40873380fc9",
+  "files": {
+    "vertex.glsl": "9953cf4496f92d44352092d56ba22b3120b0bb078d2148e0f26047a251da22d2",
+    "fragment.glsl": "fbe4f6d91df0bfd1db10636a49990233c782517e0370c3de4c14fccbcc790fad",
+    "webgl2-bindings.json": "24338da1b6220255b93df09b71e7a8d0bd5408d9ab192d28c5c1b4fa1caf430e",
+    "effect.json": "da0466744fcb95e45126d578c4d867e2f8f09119f4a339cc0d658aeabecdf107"
+  }
+}

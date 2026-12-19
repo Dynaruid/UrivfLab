@@ -16,6 +16,9 @@ use crate::wire::{Command, Record};
 /// Why a paint cannot be drawn.
 pub type Refusal = &'static str;
 
+/// The shader code of a runtime shader that names its GPU program.
+const RUNTIME_REFERENCE: u32 = 6;
+
 /// `blendModes` index of `srcOver`.
 pub const SRC_OVER: u32 = 3;
 
@@ -27,6 +30,17 @@ pub enum Brush {
     Gradient(Gradient, Affine),
     /// An image shader: the image's identity, its local matrix, tiling and quality.
     Image(ImageShader),
+    /// An SkSL runtime shader the surface runs as the WGSL counterpart it carries.
+    Runtime(RuntimeShader),
+}
+
+/// A runtime shader by its GPU program: the program generates the paint's colors in a pass of
+/// its own, from the SkSL float uniforms and the local point of each pixel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuntimeShader {
+    pub program: u32,
+    pub uniforms: Vec<f32>,
+    pub alpha: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -66,7 +80,7 @@ fn shader_kind(code: u32) -> &'static str {
         2 => "radial gradient",
         3 => "sweep gradient",
         4 => "image shader",
-        5 => "runtime shader",
+        5 => "runtime shader without a GPU program",
         _ => "shader",
     }
 }
@@ -322,13 +336,29 @@ fn color_filter(rows: &[Record]) -> Result<ColorFilter, Refusal> {
     }
 }
 
-/// Reads the paint before `command`.
+/// Reads the paint before `command`. Image filters are refused: only layers take them.
 pub fn paint(records: &[Record], command: &Command) -> Result<Paint, Refusal> {
+    read(records, command, false)
+}
+
+fn read(records: &[Record], command: &Command, layer: bool) -> Result<Paint, Refusal> {
+    read_with(records, command, layer, false)
+}
+
+fn read_with(
+    records: &[Record],
+    command: &Command,
+    layer: bool,
+    any_blend: bool,
+) -> Result<Paint, Refusal> {
     let Some(record) = command.paint.map(|index| &records[index]) else {
         return Err("no paint");
     };
     let flags = record.flags;
-    let blend = blend_mode(flags >> 6)?;
+    let blend = match blend_mode(flags >> 6) {
+        Err(_) if any_blend => BlendMode::default(),
+        other => other?,
+    };
     let stroke = (flags & 1 != 0).then(|| {
         let mut stroke = Stroke::new(record.values[0]);
         let cap = match (flags >> 1) & 3 {
@@ -362,7 +392,7 @@ pub fn paint(records: &[Record], command: &Command) -> Result<Paint, Refusal> {
     let header = &records[effects];
     result.quality = header.flags & 3;
     let sections = sections(records, effects);
-    if !sections.image.is_empty() {
+    if !sections.image.is_empty() && !layer {
         return Err("image filter");
     }
     if let Some(head) = sections.mask.first() {
@@ -389,6 +419,9 @@ pub fn paint(records: &[Record], command: &Command) -> Result<Paint, Refusal> {
     if let Some(head) = sections.shader.first() {
         if !filters.is_empty() && head.color == 4 {
             return Err("color filter on an image shader");
+        }
+        if !filters.is_empty() && head.color == RUNTIME_REFERENCE {
+            return Err("color filter on a runtime shader");
         }
         result.brush = shader(sections.shader, head, alpha, header.flags & 3, &filter)?;
     } else if !filters.is_empty() {
@@ -468,6 +501,23 @@ fn shader(
                 alpha: f32::from(alpha) / 255.0,
             }))
         }
+        RUNTIME_REFERENCE => {
+            let count = head.generation as usize;
+            let uniforms: Vec<f32> = rows[1..]
+                .iter()
+                .flat_map(|row| row.values)
+                .take(count)
+                .map(|value| value as f32)
+                .collect();
+            if uniforms.len() != count {
+                return Err("runtime shader uniforms end early");
+            }
+            Ok(Brush::Runtime(RuntimeShader {
+                program: head.id,
+                uniforms,
+                alpha: f32::from(alpha) / 255.0,
+            }))
+        }
         _ => Err(shader_kind(kind)),
     }
 }
@@ -475,7 +525,7 @@ fn shader(
 /// Whether the paint before a `saveLayer` composites like a plain group: only its alpha and
 /// blend mode take part. Returns them.
 pub fn layer(records: &[Record], command: &Command) -> Result<(f32, BlendMode), Refusal> {
-    let paint = paint(records, command)?;
+    let paint = read(records, command, true)?;
     if command.effects.is_some() {
         let sections = sections(records, command.effects.unwrap());
         if !sections.color.is_empty() || records[command.effects.unwrap()].flags & 4 != 0 {
@@ -489,6 +539,25 @@ pub fn layer(records: &[Record], command: &Command) -> Result<(f32, BlendMode), 
         }
     }
     Ok((f32::from(paint.alpha) / 255.0, paint.blend))
+}
+
+/// The alpha of the paint before a `saveBackdropFilter`. Its result replaces the content within
+/// the clip whatever the blend mode, as the Ganesh display draws it, so `src` is accepted too.
+pub fn backdrop(records: &[Record], command: &Command) -> Result<f32, Refusal> {
+    let paint = read_with(records, command, true, true)?;
+    if let Some(effects) = command.effects {
+        let sections = sections(records, effects);
+        if !sections.color.is_empty() || records[effects].flags & 4 != 0 {
+            return Err("backdrop color filter");
+        }
+        if !sections.shader.is_empty() {
+            return Err("backdrop shader");
+        }
+        if paint.mask.is_some() {
+            return Err("backdrop mask filter");
+        }
+    }
+    Ok(f32::from(paint.alpha) / 255.0)
 }
 
 /// Opcodes of commands that take a paint, for the coverage test.
@@ -599,6 +668,29 @@ mod tests {
     }
 
     #[test]
+    fn runtime_shaders_with_a_program_carry_their_uniforms() {
+        let paint = read(&[
+            fill(0x80ff_ffff),
+            record(op::EFFECTS, 0, &[3.0, 0.0, 0.0, 0.0]),
+            Record {
+                id: 17,
+                generation: 7.0,
+                ..record(op::EFFECT_ROW, 6, &[])
+            },
+            record(op::EFFECT_DATA, 0, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+            record(op::EFFECT_DATA, 0, &[7.0]),
+            record(op::DRAW_RECT, 0, &[0.0, 0.0, 1.0, 1.0]),
+        ])
+        .unwrap();
+        let Brush::Runtime(shader) = paint.brush else {
+            panic!("expected a runtime shader");
+        };
+        assert_eq!(shader.program, 17);
+        assert_eq!(shader.uniforms, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
+        assert!((shader.alpha - 128.0 / 255.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn refuses_what_it_cannot_draw() {
         let refused = |records: &[Record]| read(records).unwrap_err();
         assert_eq!(
@@ -618,7 +710,7 @@ mod tests {
                 record(op::EFFECT_ROW, 5, &[]),
                 record(op::DRAW_RECT, 0, &[]),
             ]),
-            "runtime shader"
+            "runtime shader without a GPU program"
         );
         assert_eq!(
             refused(&[

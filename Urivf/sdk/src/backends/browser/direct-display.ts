@@ -23,6 +23,16 @@ export interface DirectDisplay {
   stageOf?(error: unknown): RenderFailureStage;
   /** Why this display cannot split a frame across platform-view layers, if it cannot. */
   readonly compositionUnsupported?: string;
+  /**
+   * Whether an error `submit` threw for a split frame left every surface without the frame,
+   * so the whole frame may be submitted with the same lease. Without it, any error does.
+   */
+  compositionFailed?(error: unknown): boolean;
+  /**
+   * Why the last accepted split frame did not reach every platform-view layer, once. The
+   * platform views then fail instead of showing layers the frame did not draw.
+   */
+  takeCompositionFailure?(): string | undefined;
   /** Adapter or context description, once open. */
   readonly description?: string | undefined;
   open(canvas: HTMLCanvasElement): void | Promise<void>;

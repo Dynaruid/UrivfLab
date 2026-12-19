@@ -1,0 +1,260 @@
+{
+  "schema": 1,
+  "profile": "urivf-effect",
+  "assetId": "SandLight",
+  "entryPoint": "illuminate_sand",
+  "wgsl": "// SPDX-License-Identifier: BSD-3-Clause\nstruct Frame {\n    input_size: vec2u,\n    output_size: vec2u,\n    origin: vec2f,\n    scale: f32,\n    time: f32,\n}\n\n@group(0) @binding(0) var input_image: texture_2d<f32>;\n@group(0) @binding(1) var input_sampler: sampler;\n@group(0) @binding(2) var<uniform> frame: Frame;\n\nstruct Beach {\n    viewport: vec4f,\n    lamp: vec4f,\n    packets: array<vec4u, 16>, // pairs of normalized 16-bit values, packed by Beach.parameters()\n    dx: vec4f, dy: vec4f, k: vec4f, amp: vec4f, phase: vec4f,\n    detailed_foam: u32,\n    detailed_reflections: u32,\n    refracted_sand_light: u32,\n}\n@group(1) @binding(0) var<uniform> beach: Beach;\n\nconst sun_ray = vec3f(0.44, 0.10, -0.892);\nconst air_to_water = 1.0 / 1.333;\nconst view = vec3f(0.12, -0.36, 0.9252);\n\nfn hash(p: vec2f) -> f32 {\n    let v = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973));\n    let w = v + dot(v, v.yzx + 33.33);\n    return fract((w.x + w.y) * w.z);\n}\n\nfn noise(p: vec2f) -> f32 {\n    let c = floor(p);\n    let v = fract(p);\n    let u = v*v*(3.0 - 2.0*v);\n    return mix(mix(hash(c), hash(c + vec2f(1, 0)), u.x),\n               mix(hash(c + vec2f(0, 1)), hash(c + 1.0), u.x), u.y);\n}\n\n// A shoreward swell with a bound second harmonic gives broad troughs and\n// elongated crests. The alongshore bend lets different parts of a crest arrive\n// in succession. Differentiate that same surface for the viewing ray.\nfn waves(p: vec2f) -> vec4f {\n    let tangent = vec2f(0.8,-0.6);\n    let cross_shore = vec2f(0.6,0.8);\n    let bend = 0.014*dot(p,tangent) - 0.28*frame.time;\n    let u = p + cross_shore*(17.0*sin(bend));\n    let phase = beach.k*(beach.dx*u.x + beach.dy*u.y) + beach.phase;\n    let c = cos(phase);\n    let steepness = beach.k*beach.amp;\n    let heights = beach.amp*(c + 0.5*steepness*(2.0*c*c - 1.0));\n    let slopes = -steepness*sin(phase)*(1.0 + 2.0*steepness*c);\n    let g = vec2f(dot(slopes,beach.dx),dot(slopes,beach.dy));\n    let gradient = g + tangent*(0.238*cos(bend)*dot(g,cross_shore));\n    return vec4f(dot(heights,vec4f(1)), gradient, dot(steepness,c));\n}\n\nfn normal_at(wave: vec3f) -> vec3f {\n    return normalize(vec3f(-wave.yz, 1.0));\n}\n\n// Evaluate one damped travelling crest in local (front, side) coordinates.\nfn packet_wave(q: f32, side: f32, dq: vec2f, ds: vec2f, amplitude: f32, frequency: f32) -> vec3f {\n    if (max(abs(q),abs(side)) >= 3.0) { return vec3f(0); }\n    let env = amplitude*exp(-q*q-side*side);\n    let h = env*cos(frequency*q);\n    return vec3f(h, -(2.0*q*h + frequency*env*sin(frequency*q))*dq - 2.0*side*h*ds);\n}\n\nfn disturbance(d: vec2f, pulse: vec2f, shape: vec4f) -> vec3f {\n    let r = max(1.0,length(d));\n    let axis = d/r;\n    let along = dot(axis,shape.xy);\n    return packet_wave((r-pulse.x)*shape.w, along-shape.z, shape.w*axis,\n                       (shape.xy-along*axis)/r, pulse.y, 3.2);\n}\n\nfn disturbances(p: vec2f) -> vec3f {\n    var wave = vec3f(0);\n    for (var i = 0; i < i32(beach.viewport.z); i++) {\n        let packet = beach.packets[i];\n        let center = unpack2x16unorm(packet.x)*beach.viewport.xy;\n        let pulse = unpack2x16unorm(packet.y)*vec2f(256,8);\n        let shape = vec4f(unpack2x16unorm(packet.z)*8.0-4.0,\n                          unpack2x16unorm(packet.w)*vec2f(4,0.25));\n        wave += disturbance(p-center, pulse, shape);\n    }\n    return wave;\n}\n\nfn ray_offset(ray: vec3f, depth: f32) -> vec2f {\n    return ray.xy * (depth / -ray.z);\n}\n\n// Short crossing ripples tilt the sky and lamp reflections at the surface.\nfn capillary_slope(p: vec2f, h: f32) -> vec2f {\n    let phase = beach.k.x * vec2f(dot(p,vec2f(5.9,7.2)), dot(p,vec2f(-5.2,3.2)))\n        + frame.time*vec2f(1.24,-0.95) + h*vec2f(0.045,-0.036);\n    let bend = sin(vec2f(dot(p,vec2f(0.021,-0.016)), dot(p,vec2f(0.016,0.022)))\n        + frame.time*vec2f(0.31,-0.24));\n    let c = cos(phase + bend) * (vec2f(0.78,0.74) + vec2f(0.22,-0.26)*bend.yx);\n    return vec2f(0.038,0.047)*c.x + vec2f(-0.048,0.030)*c.y;\n}\n\nconst shore_amplitude = vec3f(11.0,7.0,3.5);\nfn shore_phases(along: f32) -> vec3f {\n    return along*vec3f(0.013,0.038,0.087) + frame.time*vec3f(-0.38,-1.0,0.72);\n}\nfn shore_at(centered: vec2f, phase: vec3f) -> f32 {\n    return dot(centered,vec2f(0.6,0.8)) + beach.viewport.w + dot(shore_amplitude,sin(phase));\n}\nfn bed_depth(p: vec2f, shore: f32) -> f32 {\n    let offshore = max(shore,0.0);\n    return (23.0*(1.0-exp(-offshore/42.0)) + 42.0*(1.0-exp(-offshore/320.0)))\n        * (0.82+0.28*noise(p*0.007));\n}\n\nstruct Surface { wave: vec3f, shoal: f32, pinch: f32 }\nfn surface_at(p: vec2f, shore: f32, along: f32) -> Surface {\n    let shoal_k = 3.7 * beach.k.x;\n    let shoal_phase = shore*shoal_k + frame.time*0.86 + 1.65*sin(along*0.012);\n    let shoal_band = smoothstep(2.0,14.0,shore)*(1.0-smoothstep(25.0,88.0,shore));\n    let shoal = max(sin(shoal_phase),0.0);\n    let height = 3.8*shoal_band*shoal*shoal;\n    let slope = 7.6*shoal_k*shoal_band*shoal*cos(shoal_phase);\n    let swell = waves(p);\n    let wake = disturbances(p);\n    let wave = swell.xyz + wake + vec3f(height,vec2f(0.6,0.8)*slope);\n    let pinch = swell.w + 0.20*shoal_band*shoal + 0.35*length(wake.yz)*smoothstep(0.0,2.0,wake.x);\n    return Surface(wave,shoal,pinch);\n}\n\nfn optical_slope(p: vec2f, wave: vec3f) -> vec2f {\n    return -wave.yz - capillary_slope(p,wave.x);\n}\n\n// Return the landing point on the receiving bed plane and the projected area\n// exposed to the incident beam. Both passes evaluate the same moving surface.\nfn sun_beam(p: vec2f, depth: f32) -> vec3f {\n    let centered = p - 0.5*beach.viewport.xy;\n    let along = dot(centered,vec2f(0.8,-0.6));\n    let shore = shore_at(centered,shore_phases(along));\n    let wave = surface_at(p,shore,along).wave;\n    let normal_xy = optical_slope(p,wave);\n    let ray = refract(normalize(sun_ray),normalize(vec3f(normal_xy,1.0)),air_to_water);\n    let height = smoothstep(0.0,12.0,depth)*wave.x;\n    let area = max(0.0,1.0-dot(sun_ray.xy/(-sun_ray.z),normal_xy));\n    return vec3f(p+ray_offset(ray,max(0.0,depth+height)),area*smoothstep(0.0,5.0,shore));\n}\n\n@fragment\nfn illuminate_sand(@location(0) uv: vec2f) -> @location(0) vec4f {\n    let sand = textureSample(input_image,input_sampler,uv);\n    let p = frame.origin + vec2f(uv.x,1.0-uv.y)*vec2f(frame.input_size)/frame.scale;\n    let centered = p - 0.5*beach.viewport.xy;\n    let shore = shore_at(centered,shore_phases(dot(centered,vec2f(0.8,-0.6))));\n    if (shore <= 0.0 || beach.lamp.w <= 0.0) { return sand; }\n    let depth = bed_depth(p,shore);\n    let flat_ray = refract(normalize(sun_ray),vec3f(0,0,1),air_to_water);\n    let flat_entry = p - ray_offset(flat_ray,depth);\n    let entry = flat_entry + 0.85*(p-sun_beam(flat_entry,depth).xy);\n    // Gather nine finite light bundles around the estimated entry. Overlapping\n    // footprints add energy; a flat surface gives unit irradiance at every depth.\n    let pitch = 4.0 + 0.075*depth;\n    let sigma = 0.70*pitch;\n    var flux = 0.0;\n    for (var y = -1; y <= 1; y++) {\n        for (var x = -1; x <= 1; x++) {\n            let beam = sun_beam(entry + pitch*vec2f(f32(x),f32(y)),depth);\n            let miss = (beam.xy-p)/sigma;\n            flux += beam.z*exp(-0.5*dot(miss,miss));\n        }\n    }\n    let row = 1.0+2.0*exp(-0.5/(0.70*0.70));\n    let gain = clamp(flux/(row*row)-1.0,-0.65,2.5);\n    let direct = beach.lamp.w * smoothstep(1.5,17.0,depth) * exp(-0.004*depth);\n    let irradiance = vec3f(1.0) + direct*gain*vec3f(1.0,0.96,0.86);\n    return vec4f(min(vec3f(sand.a),sand.rgb*sqrt(irradiance)),sand.a);\n}\n\n// Average a specular lobe over the distribution of unresolved slopes in a pixel.\nfn glimmer(slope: vec2f, half_vector: vec3f, variance: vec2f, footprint: vec2f) -> f32 {\n    let error = slope - half_vector.xy / half_vector.z;\n    let width = variance + footprint;\n    return sqrt((variance.x * variance.y) / (width.x * width.y))\n        * exp(-0.5 * dot(error, error / width));\n}\n\n// Difference between the two nearest sites outlines the walls between foam cells.\nfn bubble_wall(p: vec2f) -> f32 {\n    let cell = floor(p);\n    let uv = fract(p);\n    var near = vec2f(8.0);\n    for (var y = -1; y <= 1; y++) {\n        for (var x = -1; x <= 1; x++) {\n            let tile = vec2f(f32(x), f32(y));\n            let id = cell + tile;\n            let site = tile + 0.10 + 0.80 * vec2f(hash(id), hash(id + 36.7)) - uv;\n            let d = dot(site, site);\n            near = vec2f(min(near.x, d), min(near.y, max(near.x, d)));\n        }\n    }\n    let film = 1.0 - smoothstep(0.055, 0.36, near.y - near.x);\n    return smoothstep(0.045, 0.29, near.x) * (0.36 + 0.64*film);\n}\n\nfn beach_foam(distance: f32, along: f32, advance: f32, shoal: f32, pixel: f32) -> f32 {\n    if (distance < -16.0 - pixel || distance > 156.0) { return 0.0; }\n    let t = frame.time;\n    let density = noise(vec2f(along * 0.018 - 0.13*t, distance * 0.029));\n    let drift = vec2f(along * 0.052 - 0.15*t, distance * 0.071 + 0.23*t);\n    let grain = noise(2.7*drift);\n    var wall = grain;\n    if (beach.detailed_foam != 0u) {\n        wall = bubble_wall(drift + vec2f(1.8*density, 0.62*sin(drift.x*0.61 + t*0.3) + 0.22*grain));\n    }\n    // Air piles up at the leading edge. Farther back, holes open in the draining sheet.\n    let front = distance + 3.0 + 7.0*advance + 7.0*(density - 0.5) + 2.5*(wall - 0.5);\n    let edge = smoothstep(-0.45*pixel, 0.55*pixel, front);\n    let core = 14.0 + 14.0*density + 12.0*advance;\n    let head = 1.0 - smoothstep(core*0.16, core + 4.0, front);\n    let width = core + 55.0 + 32.0*density + 28.0*advance;\n    let sheet = 1.0 - smoothstep(core*0.7, width, distance);\n    let holes = smoothstep(0.24, 0.74, density+0.44*wall+0.25*(grain-0.5))\n        * (0.17 + 0.69*wall + 0.12*grain);\n    let breaker = smoothstep(0.70, 0.97, shoal) * smoothstep(0.34, 0.69, density)\n        * (1.0 - smoothstep(72.0, 150.0, distance));\n    return edge * max(mix(sheet * holes, 0.69 + 0.14*grain + 0.16*wall, head), breaker * wall * 0.72);\n}\n\n@fragment\nfn shade(@location(0) uv: vec2f) -> @location(0) vec4f {\n    let texels = vec2f(frame.input_size);\n    let output_scale = frame.scale * vec2f(frame.output_size) / texels;\n    let capture_size = texels / frame.scale;\n    let local = vec2f(uv.x, 1.0 - uv.y) * capture_size;\n    let size = beach.viewport.xy;\n    let p = frame.origin + local;\n    let centered = p - 0.5 * size;\n    let along = dot(centered, vec2f(0.80, -0.60));\n    let shore_phase = shore_phases(along);\n    let shore = shore_at(centered,shore_phase);\n    let shore_slopes = shore_amplitude * cos(shore_phase);\n    let tangent_slope = dot(shore_slopes, vec3f(0.013, 0.038, 0.087));\n    let shore_distance = shore * inverseSqrt(1.0 + tangent_slope*tangent_slope);\n    let tide_speed = min(38.0, 0.10 * min(size.x, size.y)) * 0.52 * cos(frame.time * 0.52) - 3.64 * sin(frame.time * 0.52);\n    let advance = smoothstep(-16.0, 16.0, tide_speed + dot(shore_slopes, vec3f(-0.38, -1.0, 0.72)));\n    let wet = smoothstep(0.0, 3.0, shore);\n    let depth = bed_depth(p,shore);\n    let surface = surface_at(p,shore,along);\n    let wave = surface.wave;\n    let normal = normal_at(wave);\n    let view_ray = refract(-view, normal, air_to_water);\n    let column = max(0.0, depth + smoothstep(0.0,12.0,depth)*wave.x);\n    // The flat-water image is registered to the actual hit targets. Only the\n    // displacement relative to that plane shifts the sampled widgets.\n    let offset = ray_offset(view_ray, column) - ray_offset(refract(-view, vec3f(0,0,1), air_to_water), depth);\n    let edges = min(local, capture_size - local);\n    let edge_fade = smoothstep(0.0, 3.0, min(edges.x, edges.y));\n    let shift = offset * (4.5 / sqrt(20.25 + dot(offset, offset))) * edge_fade * wet;\n    let sample_uv = clamp(uv + vec2f(shift.x, -shift.y) * frame.scale / texels,\n                          0.5 / texels, 1.0 - 0.5 / texels);\n    let source = textureSample(input_image, input_sampler, uv);\n    let bed = textureSample(input_image, input_sampler, sample_uv);\n\n    let submerged = smoothstep(0.0, 34.0, depth);\n    var sand = bed.rgb / max(bed.a, 1e-6);\n    if (beach.refracted_sand_light == 0u && beach.lamp.w > 0.0) {\n        // Estimate how the wave curvature focuses sunlight on the bed, using\n        // the slopes this pass already has. Logical Y runs opposite to GL Y.\n        let curvature = dpdx(wave.y)*output_scale.x - dpdy(wave.z)*output_scale.y;\n        let area = clamp(1.0 + (1.0-air_to_water)*depth*curvature, 0.45, 1.7);\n        let gain = beach.lamp.w * submerged * (1.0/area - 1.0);\n        sand *= sqrt(vec3f(1.0) + gain*vec3f(1.0,0.96,0.86));\n    }\n    let transmission = exp(-column * 0.0068);\n    let water = mix(vec3f(0.37,0.37,0.35), sand, transmission);\n    var surface_slope = -wave.yz;\n    if (beach.detailed_reflections != 0u) {\n        surface_slope = optical_slope(p,wave);\n    }\n    let surface_normal = normalize(vec3f(surface_slope, 1.0));\n    let dx = dpdx(surface_slope);\n    let dy = dpdy(surface_slope);\n    let footprint = (dx*dx + dy*dy) / 12.0;\n    let view_reflection = reflect(-view, surface_normal);\n    let fresnel = 0.0204 + 0.9796 * pow(1.0 - clamp(dot(view,surface_normal),0.0,1.0), 5.0);\n    let sky = mix(vec3f(0.54, 0.54, 0.51), vec3f(0.92, 0.91, 0.87),\n                  smoothstep(-0.35, 0.64, view_reflection.y));\n    let halfway = normalize(view - normalize(sun_ray));\n    // The large wave face sets the sunlit area. Fine slopes vary the glints\n    // within that area, including where a passing float tips the surface.\n    let sun_face = glimmer(-wave.yz, halfway, vec2f(0.016,0.012), footprint);\n    let glint = glimmer(surface_slope, halfway, vec2f(0.0048,0.0034), footprint);\n    let sunlight = submerged * sun_face * (0.23 + 0.77*glint);\n    let lamp_ray = vec3f(beach.lamp.xy - p, 54.0);\n    let attenuation = beach.lamp.z * 1900.0 / dot(lamp_ray, lamp_ray);\n    let lamp_half = normalize(normalize(lamp_ray) + view);\n    let reflection = attenuation * glimmer(surface_slope, lamp_half, vec2f(0.027), footprint);\n    let sunlit = mix(mix(water,sky,fresnel), vec3f(1.0,0.985,0.95), 0.78*sunlight);\n    let rgb = clamp(sunlit + vec3f(0.80,0.54,0.23)*reflection, vec3f(0.0), vec3f(1.0));\n    let flecks = noise(vec2f(along*0.030,shore*0.135 + frame.time*1.05));\n    let froth = smoothstep(0.39,0.63,surface.pinch) * smoothstep(0.32,0.72,flecks);\n    let foam = max(0.38*froth*submerged, beach_foam(shore_distance, along, advance, surface.shoal, 1.0 / min(output_scale.x,output_scale.y)));\n    let damp = smoothstep(-32.0, -3.0, shore) * (1.0 - wet);\n    let background = mix(source.rgb * (1.0 - 0.18 * damp), rgb * source.a, wet);\n    return vec4f(mix(background, vec3f(0.97, 0.985, 0.96) * source.a, foam), source.a);\n}\n",
+  "webgl2": {
+    "vertex": "#version 300 es\nprecision highp float;\nsmooth out vec2 _vs2fs_location0;\nvoid main() {\n    vec2 uv = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n    _vs2fs_location0 = uv;\n    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n}\n",
+    "fragment": "#version 300 es\nlayout(std140) uniform;\n\nprecision highp float;\nprecision highp int;\n\nstruct Frame {\n    uvec2 input_size;\n    uvec2 output_size;\n    vec2 origin;\n    float scale;\n    float time;\n};\nstruct Beach {\n    vec4 viewport;\n    vec4 lamp;\n    uvec4 packets[16];\n    vec4 dx;\n    vec4 dy;\n    vec4 k;\n    vec4 amp;\n    vec4 phase;\n    uint detailed_foam;\n    uint detailed_reflections;\n    uint refracted_sand_light;\n};\nstruct Surface {\n    vec3 wave;\n    float shoal;\n    float pinch;\n};\nconst vec3 sun_ray = vec3(0.44, 0.1, -0.892);\nconst float air_to_water = 0.7501876;\nconst vec3 view = vec3(0.12, -0.36, 0.9252);\nconst vec3 shore_amplitude = vec3(11.0, 7.0, 3.5);\n\nuniform highp sampler2D _group_0_binding_0_fs;\n\nuniform Frame_block_0Fragment { Frame _group_0_binding_2_fs; };\n\nuniform Beach_block_1Fragment { Beach _group_1_binding_0_fs; };\n\nsmooth in vec2 _vs2fs_location0;\nlayout(location = 0) out vec4 _fs2p_location0;\n\nfloat hash(vec2 p) {\n    vec3 v = fract((vec3(p.xyx) * vec3(0.1031, 0.103, 0.0973)));\n    vec3 w = (v + vec3(dot(v, (v.yzx + vec3(33.33)))));\n    return fract(((w.x + w.y) * w.z));\n}\n\nfloat noise(vec2 p_1) {\n    vec2 c = floor(p_1);\n    vec2 v_1 = fract(p_1);\n    vec2 u = ((v_1 * v_1) * (vec2(3.0) - (2.0 * v_1)));\n    float _e10 = hash(c);\n    float _e15 = hash((c + vec2(1.0, 0.0)));\n    float _e22 = hash((c + vec2(0.0, 1.0)));\n    float _e26 = hash((c + vec2(1.0)));\n    return mix(mix(_e10, _e15, u.x), mix(_e22, _e26, u.x), u.y);\n}\n\nvec4 waves(vec2 p_2) {\n    vec2 tangent = vec2(0.8, -0.6);\n    vec2 cross_shore = vec2(0.6, 0.8);\n    float _e12 = _group_0_binding_2_fs.time;\n    float bend = ((0.014 * dot(p_2, tangent)) - (0.28 * _e12));\n    vec2 u_1 = (p_2 + (cross_shore * (17.0 * sin(bend))));\n    vec4 _e23 = _group_1_binding_0_fs.k;\n    vec4 _e26 = _group_1_binding_0_fs.dx;\n    vec4 _e31 = _group_1_binding_0_fs.dy;\n    vec4 _e38 = _group_1_binding_0_fs.phase;\n    vec4 phase_1 = ((_e23 * ((_e26 * u_1.x) + (_e31 * u_1.y))) + _e38);\n    vec4 c_1 = cos(phase_1);\n    vec4 _e43 = _group_1_binding_0_fs.k;\n    vec4 _e46 = _group_1_binding_0_fs.amp;\n    vec4 steepness = (_e43 * _e46);\n    vec4 _e50 = _group_1_binding_0_fs.amp;\n    vec4 heights = (_e50 * (c_1 + ((0.5 * steepness) * (((2.0 * c_1) * c_1) - vec4(1.0)))));\n    vec4 slopes = ((-(steepness) * sin(phase_1)) * (vec4(1.0) + ((2.0 * steepness) * c_1)));\n    vec4 _e74 = _group_1_binding_0_fs.dx;\n    vec4 _e78 = _group_1_binding_0_fs.dy;\n    vec2 g = vec2(dot(slopes, _e74), dot(slopes, _e78));\n    vec2 gradient = (g + (tangent * ((0.238 * cos(bend)) * dot(g, cross_shore))));\n    return vec4(dot(heights, vec4(1.0)), gradient, dot(steepness, c_1));\n}\n\nvec3 normal_at(vec3 wave) {\n    return normalize(vec3(-(wave.yz), 1.0));\n}\n\nvec3 packet_wave(float q, float side, vec2 dq, vec2 ds, float amplitude, float frequency) {\n    if ((max(abs(q), abs(side)) >= 3.0)) {\n        return vec3(0.0);\n    }\n    float env = (amplitude * exp(((-(q) * q) - (side * side))));\n    float h_1 = (env * cos((frequency * q)));\n    return vec3(h_1, ((-((((2.0 * q) * h_1) + ((frequency * env) * sin((frequency * q))))) * dq) - (((2.0 * side) * h_1) * ds)));\n}\n\nvec3 disturbance(vec2 d, vec2 pulse, vec4 shape) {\n    float r = max(1.0, length(d));\n    vec2 axis = (d / vec2(r));\n    float along_3 = dot(axis, shape.xy);\n    vec3 _e25 = packet_wave(((r - pulse.x) * shape.w), (along_3 - shape.z), (shape.w * axis), ((shape.xy - (along_3 * axis)) / vec2(r)), pulse.y, 3.2);\n    return _e25;\n}\n\nvec3 disturbances(vec2 p_3) {\n    vec3 wave_1 = vec3(0.0);\n    int i = 0;\n    bool loop_init = true;\n    while(true) {\n        if (!loop_init) {\n            int _e50 = i;\n            i = (_e50 + 1);\n        }\n        loop_init = false;\n        int _e6 = i;\n        float _e10 = _group_1_binding_0_fs.viewport.z;\n        if ((_e6 < int(_e10))) {\n        } else {\n            break;\n        }\n        {\n            int _e15 = i;\n            uvec4 packet = _group_1_binding_0_fs.packets[_e15];\n            vec4 _e22 = _group_1_binding_0_fs.viewport;\n            vec2 center = (unpackUnorm2x16(packet.x) * _e22.xy);\n            vec2 pulse_1 = (unpackUnorm2x16(packet.y) * vec2(256.0, 8.0));\n            vec4 shape_1 = vec4(((unpackUnorm2x16(packet.z) * 8.0) - vec2(4.0)), (unpackUnorm2x16(packet.w) * vec2(4.0, 0.25)));\n            vec3 _e46 = disturbance((p_3 - center), pulse_1, shape_1);\n            vec3 _e47 = wave_1;\n            wave_1 = (_e47 + _e46);\n        }\n    }\n    vec3 _e52 = wave_1;\n    return _e52;\n}\n\nvec2 ray_offset(vec3 ray, float depth) {\n    return (ray.xy * (depth / -(ray.z)));\n}\n\nvec2 capillary_slope(vec2 p_4, float h) {\n    float _e5 = _group_1_binding_0_fs.k.x;\n    float _e18 = _group_0_binding_2_fs.time;\n    vec2 phase_2 = (((_e5 * vec2(dot(p_4, vec2(5.9, 7.2)), dot(p_4, vec2(-5.2, 3.2)))) + (_e18 * vec2(1.24, -0.95))) + (h * vec2(0.045, -0.036)));\n    float _e40 = _group_0_binding_2_fs.time;\n    vec2 bend_1 = sin((vec2(dot(p_4, vec2(0.021, -0.016)), dot(p_4, vec2(0.016, 0.022))) + (_e40 * vec2(0.31, -0.24))));\n    vec2 c_2 = (cos((phase_2 + bend_1)) * (vec2(0.78, 0.74) + (vec2(0.22, -0.26) * bend_1.yx)));\n    return ((vec2(0.038, 0.047) * c_2.x) + (vec2(-0.048, 0.03) * c_2.y));\n}\n\nvec3 shore_phases(float along) {\n    float _e8 = _group_0_binding_2_fs.time;\n    return ((along * vec3(0.013, 0.038, 0.087)) + (_e8 * vec3(-0.38, -1.0, 0.72)));\n}\n\nfloat shore_at(vec2 centered, vec3 phase) {\n    float _e9 = _group_1_binding_0_fs.viewport.w;\n    return ((dot(centered, vec2(0.6, 0.8)) + _e9) + dot(shore_amplitude, sin(phase)));\n}\n\nfloat bed_depth(vec2 p_5, float shore) {\n    float offshore = max(shore, 0.0);\n    float _e23 = noise((p_5 * 0.007));\n    return (((23.0 * (1.0 - exp((-(offshore) / 42.0)))) + (42.0 * (1.0 - exp((-(offshore) / 320.0))))) * (0.82 + (0.28 * _e23)));\n}\n\nSurface surface_at(vec2 p_6, float shore_1, float along_1) {\n    float _e6 = _group_1_binding_0_fs.k.x;\n    float shoal_k = (3.7 * _e6);\n    float _e12 = _group_0_binding_2_fs.time;\n    float shoal_phase = (((shore_1 * shoal_k) + (_e12 * 0.86)) + (1.65 * sin((along_1 * 0.012))));\n    float shoal_band = (smoothstep(2.0, 14.0, shore_1) * (1.0 - smoothstep(25.0, 88.0, shore_1)));\n    float shoal_1 = max(sin(shoal_phase), 0.0);\n    float height = (((3.8 * shoal_band) * shoal_1) * shoal_1);\n    float slope_1 = ((((7.6 * shoal_k) * shoal_band) * shoal_1) * cos(shoal_phase));\n    vec4 _e44 = waves(p_6);\n    vec3 _e45 = disturbances(p_6);\n    vec3 wave_3 = ((_e44.xyz + _e45) + vec3(height, (vec2(0.6, 0.8) * slope_1)));\n    float pinch = ((_e44.w + ((0.2 * shoal_band) * shoal_1)) + ((0.35 * length(_e45.yz)) * smoothstep(0.0, 2.0, _e45.x)));\n    return Surface(wave_3, shoal_1, pinch);\n}\n\nvec2 optical_slope(vec2 p_7, vec3 wave_2) {\n    vec2 _e5 = capillary_slope(p_7, wave_2.x);\n    return (-(wave_2.yz) - _e5);\n}\n\nvec3 sun_beam(vec2 p_8, float depth_1) {\n    vec4 _e4 = _group_1_binding_0_fs.viewport;\n    vec2 centered_1 = (p_8 - (0.5 * _e4.xy));\n    float along_4 = dot(centered_1, vec2(0.8, -0.6));\n    vec3 _e13 = shore_phases(along_4);\n    float _e14 = shore_at(centered_1, _e13);\n    Surface _e15 = surface_at(p_8, _e14, along_4);\n    vec3 wave_4 = _e15.wave;\n    vec2 _e17 = optical_slope(p_8, wave_4);\n    vec3 ray_1 = refract(normalize(sun_ray), normalize(vec3(_e17, 1.0)), air_to_water);\n    float height_1 = (smoothstep(0.0, 12.0, depth_1) * wave_4.x);\n    float area = max(0.0, (1.0 - dot(vec2(0.49327353, 0.11210762), _e17)));\n    vec2 _e41 = ray_offset(ray_1, max(0.0, (depth_1 + height_1)));\n    return vec3((p_8 + _e41), (area * smoothstep(0.0, 5.0, _e14)));\n}\n\nfloat glimmer(vec2 slope, vec3 half_vector, vec2 variance, vec2 footprint) {\n    vec2 error = (slope - (half_vector.xy / vec2(half_vector.z)));\n    vec2 width = (variance + footprint);\n    return (sqrt(((variance.x * variance.y) / (width.x * width.y))) * exp((-0.5 * dot(error, (error / width)))));\n}\n\nfloat bubble_wall(vec2 p_9) {\n    vec2 near = vec2(8.0);\n    int y_1 = -1;\n    int x_1 = 0;\n    vec2 cell = floor(p_9);\n    vec2 uv_2 = fract(p_9);\n    bool loop_init_1 = true;\n    while(true) {\n        if (!loop_init_1) {\n            int _e50 = y_1;\n            y_1 = (_e50 + 1);\n        }\n        loop_init_1 = false;\n        int _e8 = y_1;\n        if ((_e8 <= 1)) {\n        } else {\n            break;\n        }\n        {\n            x_1 = -1;\n            bool loop_init_2 = true;\n            while(true) {\n                if (!loop_init_2) {\n                    int _e47 = x_1;\n                    x_1 = (_e47 + 1);\n                }\n                loop_init_2 = false;\n                int _e13 = x_1;\n                if ((_e13 <= 1)) {\n                } else {\n                    break;\n                }\n                {\n                    int _e16 = x_1;\n                    int _e18 = y_1;\n                    vec2 tile = vec2(float(_e16), float(_e18));\n                    vec2 id = (cell + tile);\n                    float _e25 = hash(id);\n                    float _e29 = hash((id + vec2(36.7)));\n                    vec2 site = (((tile + vec2(0.1)) + (0.8 * vec2(_e25, _e29))) - uv_2);\n                    float d_1 = dot(site, site);\n                    float _e37 = near.x;\n                    float _e40 = near.y;\n                    float _e42 = near.x;\n                    near = vec2(min(_e37, d_1), min(_e40, max(_e42, d_1)));\n                }\n            }\n        }\n    }\n    float _e55 = near.y;\n    float _e57 = near.x;\n    float film = (1.0 - smoothstep(0.055, 0.36, (_e55 - _e57)));\n    float _e65 = near.x;\n    return (smoothstep(0.045, 0.29, _e65) * (0.36 + (0.64 * film)));\n}\n\nfloat beach_foam(float distance_, float along_2, float advance, float shoal, float pixel) {\n    float wall = 0.0;\n    if (((distance_ < (-16.0 - pixel)) || (distance_ > 156.0))) {\n        return 0.0;\n    }\n    float t = _group_0_binding_2_fs.time;\n    float _e23 = noise(vec2(((along_2 * 0.018) - (0.13 * t)), (distance_ * 0.029)));\n    vec2 drift = vec2(((along_2 * 0.052) - (0.15 * t)), ((distance_ * 0.071) + (0.23 * t)));\n    float _e37 = noise((2.7 * drift));\n    wall = _e37;\n    uint _e41 = _group_1_binding_0_fs.detailed_foam;\n    if ((_e41 != 0u)) {\n        float _e60 = bubble_wall((drift + vec2((1.8 * _e23), ((0.62 * sin(((drift.x * 0.61) + (t * 0.3)))) + (0.22 * _e37)))));\n        wall = _e60;\n    }\n    float _e71 = wall;\n    float front = ((((distance_ + 3.0) + (7.0 * advance)) + (7.0 * (_e23 - 0.5))) + (2.5 * (_e71 - 0.5)));\n    float edge = smoothstep((-0.45 * pixel), (0.55 * pixel), front);\n    float core = ((14.0 + (14.0 * _e23)) + (12.0 * advance));\n    float head = (1.0 - smoothstep((core * 0.16), (core + 4.0), front));\n    float width_1 = (((core + 55.0) + (32.0 * _e23)) + (28.0 * advance));\n    float sheet = (1.0 - smoothstep((core * 0.7), width_1, distance_));\n    float _e111 = wall;\n    float _e121 = wall;\n    float holes = (smoothstep(0.24, 0.74, ((_e23 + (0.44 * _e111)) + (0.25 * (_e37 - 0.5)))) * ((0.17 + (0.69 * _e121)) + (0.12 * _e37)));\n    float breaker = ((smoothstep(0.7, 0.97, shoal) * smoothstep(0.34, 0.69, _e23)) * (1.0 - smoothstep(72.0, 150.0, distance_)));\n    float _e148 = wall;\n    float _e153 = wall;\n    return (edge * max(mix((sheet * holes), ((0.69 + (0.14 * _e37)) + (0.16 * _e148)), head), ((breaker * _e153) * 0.72)));\n}\n\nvoid main() {\n    vec2 uv = _vs2fs_location0;\n    float flux = 0.0;\n    int y = -1;\n    int x = 0;\n    vec4 sand_1 = texture(_group_0_binding_0_fs, vec2(uv));\n    vec2 _e6 = _group_0_binding_2_fs.origin;\n    uvec2 _e14 = _group_0_binding_2_fs.input_size;\n    float _e19 = _group_0_binding_2_fs.scale;\n    vec2 p_10 = (_e6 + ((vec2(uv.x, (1.0 - uv.y)) * vec2(_e14)) / vec2(_e19)));\n    vec4 _e25 = _group_1_binding_0_fs.viewport;\n    vec2 centered_2 = (p_10 - (0.5 * _e25.xy));\n    vec3 _e34 = shore_phases(dot(centered_2, vec2(0.8, -0.6)));\n    float _e35 = shore_at(centered_2, _e34);\n    float _e41 = _group_1_binding_0_fs.lamp.w;\n    if (((_e35 <= 0.0) || (_e41 <= 0.0))) {\n        _fs2p_location0 = sand_1;\n        return;\n    }\n    float _e45 = bed_depth(p_10, _e35);\n    vec3 flat_ray = refract(normalize(sun_ray), vec3(0.0, 0.0, 1.0), air_to_water);\n    vec2 _e54 = ray_offset(flat_ray, _e45);\n    vec2 flat_entry = (p_10 - _e54);\n    vec3 _e56 = sun_beam(flat_entry, _e45);\n    vec2 entry = (flat_entry + (0.85 * (p_10 - _e56.xy)));\n    float pitch = (4.0 + (0.075 * _e45));\n    float sigma = (0.7 * pitch);\n    bool loop_init_3 = true;\n    while(true) {\n        if (!loop_init_3) {\n            int _e104 = y;\n            y = (_e104 + 1);\n        }\n        loop_init_3 = false;\n        int _e72 = y;\n        if ((_e72 <= 1)) {\n        } else {\n            break;\n        }\n        {\n            x = -1;\n            bool loop_init_4 = true;\n            while(true) {\n                if (!loop_init_4) {\n                    int _e101 = x;\n                    x = (_e101 + 1);\n                }\n                loop_init_4 = false;\n                int _e77 = x;\n                if ((_e77 <= 1)) {\n                } else {\n                    break;\n                }\n                {\n                    int _e80 = x;\n                    int _e82 = y;\n                    vec3 _e87 = sun_beam((entry + (pitch * vec2(float(_e80), float(_e82)))), _e45);\n                    vec2 miss = ((_e87.xy - p_10) / vec2(sigma));\n                    float _e98 = flux;\n                    flux = (_e98 + (_e87.z * exp((-0.5 * dot(miss, miss)))));\n                }\n            }\n        }\n    }\n    float _e107 = flux;\n    float gain = clamp(((_e107 / (1.7208955 * 1.7208955)) - 1.0), -0.65, 2.5);\n    float _e118 = _group_1_binding_0_fs.lamp.w;\n    float direct = ((_e118 * smoothstep(1.5, 17.0, _e45)) * exp((-0.004 * _e45)));\n    vec3 irradiance = (vec3(1.0) + ((direct * gain) * vec3(1.0, 0.96, 0.86)));\n    _fs2p_location0 = vec4(min(vec3(sand_1.w), (sand_1.xyz * sqrt(irradiance))), sand_1.w);\n    return;\n}\n\n",
+    "bindings": {
+      "schema": 1,
+      "profile": "webgl2-fragment",
+      "samplers": [
+        {
+          "name": "_group_0_binding_0_fs",
+          "textureUnit": 0,
+          "texture": {
+            "group": 0,
+            "binding": 0
+          },
+          "sampler": {
+            "group": 0,
+            "binding": 1
+          }
+        }
+      ],
+      "uniforms": [
+        {
+          "name": "Frame_block_0Fragment",
+          "sourceName": "frame",
+          "binding": {
+            "group": 0,
+            "binding": 2
+          },
+          "slot": 0,
+          "wgslSize": 32,
+          "layout": {
+            "kind": "struct",
+            "alignment": 16,
+            "size": 32,
+            "members": [
+              {
+                "name": "input_size",
+                "offset": 0,
+                "wgslOffset": 0,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "u32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "output_size",
+                "offset": 8,
+                "wgslOffset": 8,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "u32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "origin",
+                "offset": 16,
+                "wgslOffset": 16,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "scale",
+                "offset": 24,
+                "wgslOffset": 24,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "f32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              },
+              {
+                "name": "time",
+                "offset": 28,
+                "wgslOffset": 28,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "f32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "Beach_block_1Fragment",
+          "sourceName": "beach",
+          "binding": {
+            "group": 1,
+            "binding": 0
+          },
+          "slot": 1,
+          "wgslSize": 384,
+          "layout": {
+            "kind": "struct",
+            "alignment": 16,
+            "size": 384,
+            "members": [
+              {
+                "name": "viewport",
+                "offset": 0,
+                "wgslOffset": 0,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 4,
+                  "alignment": 16,
+                  "size": 16
+                }
+              },
+              {
+                "name": "lamp",
+                "offset": 16,
+                "wgslOffset": 16,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 4,
+                  "alignment": 16,
+                  "size": 16
+                }
+              },
+              {
+                "name": "packets",
+                "offset": 32,
+                "wgslOffset": 32,
+                "layout": {
+                  "kind": "array",
+                  "alignment": 16,
+                  "size": 256,
+                  "count": 16,
+                  "stride": 16,
+                  "wgslStride": 16,
+                  "element": {
+                    "kind": "vector",
+                    "scalar": "u32",
+                    "length": 4,
+                    "alignment": 16,
+                    "size": 16
+                  }
+                }
+              },
+              {
+                "name": "dx",
+                "offset": 288,
+                "wgslOffset": 288,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 4,
+                  "alignment": 16,
+                  "size": 16
+                }
+              },
+              {
+                "name": "dy",
+                "offset": 304,
+                "wgslOffset": 304,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 4,
+                  "alignment": 16,
+                  "size": 16
+                }
+              },
+              {
+                "name": "k",
+                "offset": 320,
+                "wgslOffset": 320,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 4,
+                  "alignment": 16,
+                  "size": 16
+                }
+              },
+              {
+                "name": "amp",
+                "offset": 336,
+                "wgslOffset": 336,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 4,
+                  "alignment": 16,
+                  "size": 16
+                }
+              },
+              {
+                "name": "phase",
+                "offset": 352,
+                "wgslOffset": 352,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 4,
+                  "alignment": 16,
+                  "size": 16
+                }
+              },
+              {
+                "name": "detailed_foam",
+                "offset": 368,
+                "wgslOffset": 368,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "u32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              },
+              {
+                "name": "detailed_reflections",
+                "offset": 372,
+                "wgslOffset": 372,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "u32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              },
+              {
+                "name": "refracted_sand_light",
+                "offset": 376,
+                "wgslOffset": 376,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "u32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

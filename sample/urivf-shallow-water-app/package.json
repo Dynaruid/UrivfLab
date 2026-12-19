@@ -26,7 +26,8 @@
     "@urivf/platform-tauri": "file:.urivf/supply/urivf-platform-tauri-0.1.0.tgz",
     "@tauri-apps/api": "2.13.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "@urivf/vello-web": "file:.urivf/supply/urivf-vello-web-0.1.0.tgz"
   },
   "devDependencies": {
     "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0.tgz",
@@ -57,6 +58,11 @@
       "@urivf/material"
     ],
     "crossOriginIsolated": true,
+    "renderProfiles": [
+      "ganesh-webgl2",
+      "vello-webgpu",
+      "vello-webgl2"
+    ],
     "assets": [
       {
         "id": "roboto-regular",

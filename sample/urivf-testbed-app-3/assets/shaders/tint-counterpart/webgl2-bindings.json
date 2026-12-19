@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "profile": "webgl2-fragment",
+  "samplers": [
+    {
+      "name": "_group_0_binding_0_fs",
+      "textureUnit": 0,
+      "texture": {
+        "group": 0,
+        "binding": 0
+      },
+      "sampler": {
+        "group": 0,
+        "binding": 1
+      }
+    }
+  ],
+  "uniforms": [
+    {
+      "name": "Parameters_block_0Fragment",
+      "sourceName": "parameters",
+      "binding": {
+        "group": 1,
+        "binding": 0
+      },
+      "slot": 1,
+      "wgslSize": 4,
+      "layout": {
+        "kind": "struct",
+        "alignment": 16,
+        "size": 16,
+        "members": [
+          {
+            "name": "amount",
+            "offset": 0,
+            "wgslOffset": 0,
+            "layout": {
+              "kind": "scalar",
+              "scalar": "f32",
+              "alignment": 4,
+              "size": 4
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

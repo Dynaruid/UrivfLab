@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "generator": "urivf-wgsl",
+  "compiler": {
+    "version": "0.1.0",
+    "nagaWasiCli": "0.1.0"
+  },
+  "assetId": "Tint",
+  "profile": "webgl2-fragment",
+  "sourceEntryPoint": "shade",
+  "entryPoint": "main",
+  "sourceSha256": "ddfa7e29975729b462f1de2a8352cb4eb46b27412ae251d283adc4f6644e2da6",
+  "definitionSha256": "10f456c42a3ef31783491ec17b9215234b9000b6055b03876293933cf3457ba2",
+  "files": {
+    "vertex.glsl": "9953cf4496f92d44352092d56ba22b3120b0bb078d2148e0f26047a251da22d2",
+    "fragment.glsl": "197278dc5154f42a7ccb9bbef8255d756689001918c586edec270d78f04313b9",
+    "webgl2-bindings.json": "a55792a4a2317a8aaa2e9e9b891d7e5c9505b7a6c43be25a8759b20b45462dfe",
+    "effect.json": "4f23265814001b38d35a23d75a95ab5f7ab894c59d437ef5a0a016530232fdd6"
+  }
+}

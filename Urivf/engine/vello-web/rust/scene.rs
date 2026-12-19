@@ -12,12 +12,14 @@
 //! submits again. Like Skia's subpixel glyph positioning, an unrotated raster is drawn at the
 //! quarter pixel the paragraph's origin falls on horizontally, and lands on whole pixels.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 
 use vello_gpu::kurbo::{Affine, BezPath, Rect, Shape as _, Stroke};
 use vello_gpu::peniko::{BlendMode, Extend, ImageQuality};
 
+use crate::effect::{self, Effect, Filter, Payload, Programs};
 use crate::geometry::{self, FillRule, PathShape, RoundedRect, Simple};
 use crate::paint::{self, Brush, MaskBlur, Paint};
 use crate::shadow::{self, BlurredShape};
@@ -69,7 +71,7 @@ pub fn support(code: u32) -> Option<Support> {
         op::CLIP_RECT | op::CLIP_SIMPLE_RRECT | op::CLIP_RRECT | op::CLIP_PATH => Support::Partial,
         op::DRAW_PICTURE => Support::Direct,
         op::DRAW_SHADOW => Support::Partial,
-        op::SAVE_BACKDROP => Support::Refused,
+        op::SAVE_BACKDROP => Support::Partial,
         // Paint, effect and continuation rows belong to a command.
         _ => return None,
     })
@@ -119,7 +121,7 @@ pub struct Style {
 }
 
 impl Style {
-    fn solid(color: u32) -> Self {
+    pub(crate) fn solid(color: u32) -> Self {
         Self {
             brush: SinkBrush::Solid(color),
             brush_transform: Affine::IDENTITY,
@@ -147,7 +149,69 @@ pub trait Sink {
     /// A group whose content is blurred by a Gaussian of `deviation` local units, then
     /// composited source-over. `pop_layer` ends it.
     fn push_blur(&mut self, transform: Affine, deviation: f64);
+    /// A group blurred by Gaussians of `sigmas` local units, then composited with `blend` and
+    /// `opacity`, clipped to `clip` when given. `pop_layer` ends it.
+    fn push_filter(
+        &mut self,
+        transform: Affine,
+        clip: Option<&Shape>,
+        blend: BlendMode,
+        opacity: f32,
+        sigmas: (f64, f64),
+    );
     fn pop_layer(&mut self);
+}
+
+/// A sink that can also draw a frame in parts: effects over what was drawn, and layers drawn
+/// apart before they join the content.
+pub trait Composer: Sink {
+    /// The frame starts by clearing the whole target to this ARGB color.
+    fn clear_target(&mut self, color: u32);
+    /// Runs an effect over the content drawn so far and puts its result in place of that
+    /// content, within the current clip.
+    fn backdrop(&mut self, backdrop: Backdrop);
+    /// Draws what follows into a layer of its own, transparent to begin with, until
+    /// `pop_isolated`. The layer covers `region` (target pixels) when given; `clip_limited`
+    /// further limits it to the current clip.
+    fn push_isolated(&mut self, region: Option<Rect>, clip_limited: bool);
+    fn pop_isolated(&mut self, composite: Composite);
+    /// Runs a runtime shader's program over the target pixels its draw may cover within the
+    /// current clip. Returns the texture holding the shader's colors and the transform from
+    /// that texture's pixels to target pixels, or `None` when no pixel shows.
+    fn generate(&mut self, generator: Generator) -> Option<(u64, Affine)>;
+}
+
+/// A runtime shader paint, run as its WGSL counterpart in a pass of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Generator {
+    pub program: u32,
+    pub uniforms: Vec<f32>,
+    /// Maps the draw's local space to target pixels.
+    pub transform: Affine,
+    /// The local rectangle the draw may cover.
+    pub bounds: Rect,
+}
+
+/// A backdrop effect: what it runs, over which part, and how its result replaces the content.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Backdrop {
+    pub effect: Effect,
+    /// Maps the effect's local space to target pixels.
+    pub transform: Affine,
+    /// The paint's alpha: the result is mixed with the content it replaces.
+    pub opacity: f32,
+}
+
+/// How an isolated layer returns to the content under it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Composite {
+    /// An effect over the layer, whose result is drawn in its bounds.
+    pub effect: Option<Effect>,
+    pub transform: Affine,
+    pub opacity: f32,
+    pub blend: BlendMode,
+    /// The layer's bounds, in local units, outside which nothing of it shows.
+    pub bounds: Option<Rect>,
 }
 
 /// Commands a frame needs that this renderer cannot draw.
@@ -172,6 +236,7 @@ impl Unsupported {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SceneError {
+    MissingProgram(u32),
     MissingPicture {
         id: u32,
         generation: f64,
@@ -183,23 +248,33 @@ pub enum SceneError {
     PictureDepth,
     Expansion,
     Unsupported(Unsupported),
-    /// Paragraphs whose raster at the needed scale and phase the surface does not hold.
-    Rasters(Vec<RasterNeed>),
+    /// Paragraphs whose raster at the needed scale and phase the surface does not hold, or
+    /// whose raster lacks tiles the frame shows. Also the raster tiles the frame draws, which
+    /// must stay while the missing ones are registered.
+    Rasters(Vec<RasterNeed>, Vec<u64>),
 }
 
 /// A paragraph raster a frame needs.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RasterNeed {
     pub id: u32,
     /// Raster pixels per paragraph unit.
     pub scale: f64,
     /// Horizontal offset of the glyphs within the raster's pixels, in quarters of a pixel.
     pub phase: f64,
+    /// The part of the paragraph the frame shows, in paragraph units: the clip and the
+    /// target, mapped back.
+    pub visible: Rect,
+    /// Tiles of the held raster the frame shows and the surface lacks, as grid columns and
+    /// rows. Empty when the surface holds no raster at this scale and phase: the SDK then
+    /// draws the tiles `visible` touches.
+    pub cells: Vec<[u32; 2]>,
 }
 
 impl fmt::Display for SceneError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::MissingProgram(id) => write!(f, "effect program {id} is not registered"),
             Self::MissingPicture { id, generation } => {
                 write!(f, "picture {id} generation {generation} is not registered")
             }
@@ -213,7 +288,7 @@ impl fmt::Display for SceneError {
                     "frame expands to more than {MAX_EXPANDED_RECORDS} records"
                 )
             }
-            Self::Rasters(needs) => {
+            Self::Rasters(needs, _) => {
                 write!(f, "{} paragraphs need a raster:", needs.len())?;
                 for need in needs.iter().take(8) {
                     write!(
@@ -337,10 +412,13 @@ pub struct Tile {
     pub y: u32,
     pub width: u32,
     pub height: u32,
+    /// The last frame that drew it.
+    pub used: u64,
 }
 
 /// A paragraph rasterized at `scale` pixels per unit. Raster pixel (0, 0) is the paragraph's
-/// local point `(left, top)`.
+/// local point `(left, top)`. The raster is `width` by `height` pixels, cut into a grid of
+/// `tile` pixel squares; the surface holds the tiles frames have shown, not all of them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Raster {
     pub generation: f64,
@@ -348,10 +426,40 @@ pub struct Raster {
     pub phase: f64,
     pub left: f64,
     pub top: f64,
+    pub width: u32,
+    pub height: u32,
+    pub tile: u32,
     pub tiles: Vec<Tile>,
     pub bytes: usize,
-    /// The last frame that drew it.
-    pub used: u64,
+}
+
+impl Raster {
+    /// The grid cells that `visible` (paragraph units) touches.
+    pub fn cells(&self, visible: Rect) -> Vec<[u32; 2]> {
+        let tile = f64::from(self.tile.max(1));
+        let columns = self.width.div_ceil(self.tile.max(1));
+        let rows = self.height.div_ceil(self.tile.max(1));
+        let span = |from: f64, to: f64, origin: f64, count: u32| {
+            let first = (((from - origin) * self.scale) / tile).floor().max(0.0);
+            let last = (((to - origin) * self.scale) / tile).ceil().min(f64::from(count));
+            (first as u32, (last as u32).max(first as u32))
+        };
+        let (x0, x1) = span(visible.x0, visible.x1, self.left, columns);
+        let (y0, y1) = span(visible.y0, visible.y1, self.top, rows);
+        let mut cells = Vec::new();
+        for row in y0..y1 {
+            for column in x0..x1 {
+                cells.push([column, row]);
+            }
+        }
+        cells
+    }
+
+    /// The tile at grid cell `cell`, if the surface holds it.
+    pub fn tile_at(&self, [column, row]: [u32; 2]) -> Option<&Tile> {
+        let (x, y) = (column * self.tile, row * self.tile);
+        self.tiles.iter().find(|tile| tile.x == x && tile.y == y)
+    }
 }
 
 /// What frames refer to by identity, besides pictures.
@@ -360,6 +468,9 @@ pub struct Library {
     pub pictures: Pictures,
     pub images: HashMap<u32, ImageInfo>,
     pub rasters: HashMap<u32, Raster>,
+    pub programs: Programs,
+    /// The surface draws with WebGPU, so effect programs need their WGSL.
+    pub webgpu: bool,
 }
 
 /// The raster scale a transform needs, rounded so a still view keeps its raster.
@@ -376,6 +487,39 @@ pub struct Outcome {
     pub drawn: u32,
     /// Paragraph identities the frame drew.
     pub paragraphs: Vec<u32>,
+    /// Textures of the paragraph raster tiles the frame drew.
+    pub tiles: Vec<u64>,
+    pub effects: EffectCounts,
+}
+
+/// The effects a frame ran, by what ran them.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct EffectCounts {
+    /// Backdrop effects.
+    pub backdrops: u32,
+    /// Layers drawn apart and run through an effect.
+    pub filtered_layers: u32,
+    /// Layers drawn apart because a backdrop inside them reads their content.
+    pub isolated_layers: u32,
+    /// Program runs of an app's own WGSL effect, or its WebGL2 translation.
+    pub app_programs: u32,
+    /// Program runs of the WGSL counterpart an SkSL effect carries.
+    pub counterparts: u32,
+    /// Program runs of the SDK's own effects: blurs and color matrices.
+    pub builtins: u32,
+    /// Draws whose runtime shader paint ran its counterpart as a pass of its own, which the
+    /// draw then fills with. Each is also one of `counterparts`.
+    pub shader_paints: u32,
+    /// Layer blurs Vello draws itself.
+    pub vello_blurs: u32,
+}
+
+/// The layer a save opened, which its restore closes.
+#[derive(Debug, Clone, PartialEq)]
+enum Layer {
+    None,
+    Vello,
+    Isolated(Box<Composite>),
 }
 
 /// Where the frame lands in the target, in target pixels.
@@ -389,22 +533,24 @@ pub struct Placement {
     pub whole: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Saved {
     transform: Affine,
     clips: usize,
     blocked: bool,
     /// A layer opened by this save, closed when it is restored.
-    layer: bool,
+    layer: Layer,
 }
 
-struct Builder<'a, S: Sink> {
+struct Builder<'a, S: Composer> {
     sink: &'a mut S,
     library: &'a Library,
     content: Rect,
     whole: bool,
     transform: Affine,
     clips: usize,
+    /// Target-pixel bounds of the content each open clip leaves, innermost last.
+    clip_bounds: Vec<Rect>,
     /// Clips the builder opened itself, below which a clear is the frame's first draw.
     root_clips: usize,
     /// Set while the current transform has perspective, which these draws cannot follow.
@@ -419,10 +565,12 @@ struct Builder<'a, S: Sink> {
     /// the paragraph use that raster, so a frame never needs two of one paragraph and a
     /// resubmit after registering the rasters always finds them.
     chosen: HashMap<u32, (f64, f64)>,
+    /// Whether a picture holds a backdrop filter anywhere, by identity.
+    backdrops: RefCell<HashMap<u32, bool>>,
 }
 
 /// Draws `frame` into `sink`, or explains why it cannot.
-pub fn build<S: Sink>(
+pub fn build<S: Composer>(
     frame: &Frame,
     library: &Library,
     placement: Placement,
@@ -435,6 +583,7 @@ pub fn build<S: Sink>(
         whole: placement.whole,
         transform: placement.transform,
         clips: 0,
+        clip_bounds: Vec::new(),
         root_clips: 0,
         blocked: false,
         saves: Vec::new(),
@@ -444,6 +593,7 @@ pub fn build<S: Sink>(
         unsupported: Unsupported::default(),
         needs: Vec::new(),
         chosen: HashMap::new(),
+        backdrops: RefCell::new(HashMap::new()),
     };
     if !placement.whole {
         builder.sink.push_clip(
@@ -453,6 +603,7 @@ pub fn build<S: Sink>(
             true,
         );
         builder.clips = 1;
+        builder.clip_bounds.push(placement.content);
         builder.root_clips = 1;
     }
     let result = builder.run(frame, 0);
@@ -463,7 +614,7 @@ pub fn build<S: Sink>(
         return Err(SceneError::Unsupported(builder.unsupported));
     }
     if !builder.needs.is_empty() {
-        return Err(SceneError::Rasters(builder.needs));
+        return Err(SceneError::Rasters(builder.needs, builder.outcome.tiles));
     }
     builder.outcome.paragraphs.sort_unstable();
     builder.outcome.paragraphs.dedup();
@@ -508,7 +659,7 @@ fn rounded_shape(rounded: RoundedRect) -> (Shape, Simple) {
     }
 }
 
-impl<S: Sink> Builder<'_, S> {
+impl<S: Composer> Builder<'_, S> {
     fn refuse(&mut self, op: u32, reason: &'static str) {
         if self.unsupported.count == 0 {
             self.unsupported.first = op;
@@ -528,7 +679,7 @@ impl<S: Sink> Builder<'_, S> {
         self.unsupported.count == 0 && self.needs.is_empty()
     }
 
-    fn save(&mut self, layer: bool) {
+    fn save(&mut self, layer: Layer) {
         self.saves.push(Saved {
             transform: self.transform,
             clips: self.clips,
@@ -540,8 +691,10 @@ impl<S: Sink> Builder<'_, S> {
     fn restore(&mut self) {
         if let Some(saved) = self.saves.pop() {
             self.pop_clips(saved.clips);
-            if saved.layer {
-                self.sink.pop_layer();
+            match saved.layer {
+                Layer::None => {}
+                Layer::Vello => self.sink.pop_layer(),
+                Layer::Isolated(composite) => self.sink.pop_isolated(*composite),
             }
             self.transform = saved.transform;
             self.blocked = saved.blocked;
@@ -552,6 +705,7 @@ impl<S: Sink> Builder<'_, S> {
         while self.clips > depth {
             self.sink.pop_clip();
             self.clips -= 1;
+            self.clip_bounds.pop();
         }
     }
 
@@ -576,9 +730,21 @@ impl<S: Sink> Builder<'_, S> {
             .ok_or(SceneError::MissingImage { id, generation })
     }
 
-    /// The style a paint draws with, its image shader resolved to a texture.
-    fn style(&self, paint: &Paint) -> Result<Style, SceneError> {
+    /// The style a paint draws with over `bounds` (local), its image shader resolved to a
+    /// texture and its runtime shader run into one. `None` when the paint is refused.
+    fn style(
+        &mut self,
+        code: u32,
+        paint: &Paint,
+        bounds: Rect,
+    ) -> Result<Option<Style>, SceneError> {
         let (brush, brush_transform) = match &paint.brush {
+            Brush::Runtime(shader) => {
+                let Some(brush) = self.runtime_brush(code, shader, paint, bounds)? else {
+                    return Ok(None);
+                };
+                brush
+            }
             Brush::Solid(color) => (SinkBrush::Solid(*color), Affine::IDENTITY),
             Brush::Gradient(gradient, matrix) => (SinkBrush::Gradient(gradient.clone()), *matrix),
             Brush::Image(shader) => {
@@ -603,14 +769,74 @@ impl<S: Sink> Builder<'_, S> {
             }
             stroke
         });
-        Ok(Style {
+        Ok(Some(Style {
             brush,
             brush_transform,
             stroke,
             rule: FillRule::NonZero,
             blend: paint.blend,
             anti_alias: paint.anti_alias,
-        })
+        }))
+    }
+
+    /// Runs a runtime shader's counterpart over what the draw covers and returns the texture
+    /// brush that holds its colors, or `None` after refusing it.
+    fn runtime_brush(
+        &mut self,
+        code: u32,
+        shader: &paint::RuntimeShader,
+        paint: &Paint,
+        bounds: Rect,
+    ) -> Result<Option<(SinkBrush, Affine)>, SceneError> {
+        let effect = Effect {
+            steps: vec![effect::Step {
+                program: shader.program,
+                payload: Payload::Floats(shader.uniforms.clone()),
+                time: 0.0,
+            }],
+            bounds: Some(bounds),
+            padding: 0.0,
+            resolution: 1.0,
+        };
+        if !self.check_effect(code, &effect)? {
+            return Ok(None);
+        }
+        let program = self.library.programs.get(shader.program).unwrap();
+        let reads_input = program.glsl.sampler.is_some()
+            || program.wgsl.as_ref().is_some_and(|wgsl| wgsl.texture || wgsl.sampler);
+        if reads_input {
+            self.refuse(code, "runtime shader program reads an input image");
+            return Ok(None);
+        }
+        self.count_programs(&effect);
+        self.outcome.effects.shader_paints += 1;
+        // A stroke reaches past its path by half its width, and a miter join further.
+        let reach = paint.stroke.as_ref().map_or(0.0, |stroke| {
+            let width = if stroke.width > 0.0 { stroke.width } else { 1.0 };
+            width * 0.5 * stroke.miter_limit.max(1.0) + 1.0
+        });
+        let generated = if self.drawing() {
+            self.sink.generate(Generator {
+                program: shader.program,
+                uniforms: shader.uniforms.clone(),
+                transform: self.transform,
+                bounds: bounds.inflate(reach, reach),
+            })
+        } else {
+            None
+        };
+        // Nothing of the draw shows, or nothing is drawn: any brush will do.
+        let (texture, device) = generated.unwrap_or((0, Affine::IDENTITY));
+        Ok(Some((
+            SinkBrush::Texture {
+                texture,
+                region: None,
+                extend: (Extend::Pad, Extend::Pad),
+                quality: ImageQuality::Low,
+                alpha: shader.alpha,
+            },
+            self.transform.inverse() * device,
+        )))
     }
 
     /// Draws `shape` with the command's paint; `simple` is set when it is a rectangle, oval or
@@ -650,7 +876,9 @@ impl<S: Sink> Builder<'_, S> {
                     self.refuse(code, "mask filter with a blend mode");
                     return Ok(());
                 }
-                let mut style = self.style(&paint)?;
+                let Some(mut style) = self.style(code, &paint, shape.bounds())? else {
+                    return Ok(());
+                };
                 style.rule = rule;
                 if self.drawing() {
                     if sigma > 0.0 {
@@ -685,7 +913,9 @@ impl<S: Sink> Builder<'_, S> {
             self.drew();
             return Ok(());
         }
-        let mut style = self.style(&paint)?;
+        let Some(mut style) = self.style(code, &paint, shape.bounds())? else {
+            return Ok(());
+        };
         style.rule = rule;
         if self.drawing() {
             self.sink.draw(self.transform, &shape, &style);
@@ -699,6 +929,7 @@ impl<S: Sink> Builder<'_, S> {
             self.outcome.drawn == 0 && self.clips == self.root_clips && self.saves.is_empty();
         if first && self.whole {
             self.outcome.clear = Some(color);
+            self.sink.clear_target(color);
         } else if first || color >> 24 == 0xff {
             // The target starts transparent, and an opaque clear replaces the clipped pixels,
             // so either is a fill of the content in target space.
@@ -729,6 +960,12 @@ impl<S: Sink> Builder<'_, S> {
     }
 
     /// The content in the current local space, for draws that cover the whole clip.
+    /// The target pixels the open clips and the content leave.
+    fn visible(&self) -> Rect {
+        let clip = self.clip_bounds.last().copied().unwrap_or(self.content);
+        clip.intersect(self.content)
+    }
+
     fn local_content(&self) -> Option<Rect> {
         (self.transform.determinant() != 0.0)
             .then(|| self.transform.inverse().transform_rect_bbox(self.content))
@@ -771,6 +1008,7 @@ impl<S: Sink> Builder<'_, S> {
                     anti_alias,
                 );
                 self.clips += 1;
+                self.clip_bounds.push(self.visible());
             }
             return;
         } else {
@@ -780,26 +1018,205 @@ impl<S: Sink> Builder<'_, S> {
             self.sink
                 .push_clip(self.transform, &shape, rule, anti_alias);
             self.clips += 1;
+            let bounds = self.transform.transform_rect_bbox(shape.bounds());
+            self.clip_bounds.push(self.visible().intersect(bounds));
         }
     }
 
-    fn save_layer(&mut self, records: &[Record], command: &Command) {
+    /// Whether a frame command reads the content under it through a backdrop filter, in its
+    /// own frame or a picture it draws, before the restore that matches the save at `start`.
+    fn span_reads_backdrop(&self, frame: &Frame, start: usize) -> bool {
+        let mut depth = 0usize;
+        for command in &frame.commands[start + 1..] {
+            let record = &frame.records[command.head];
+            match record.op {
+                op::SAVE | op::SAVE_LAYER => depth += 1,
+                op::SAVE_BACKDROP => return true,
+                op::RESTORE => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                op::DRAW_PICTURE
+                    if self.picture_reads_backdrop(record.id, record.generation, 0) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn picture_reads_backdrop(&self, id: u32, generation: f64, depth: usize) -> bool {
+        if depth >= MAX_PICTURE_DEPTH {
+            return false;
+        }
+        if let Some(&known) = self.backdrops.borrow().get(&id) {
+            return known;
+        }
+        let Some(frame) = self.library.pictures.get(id, generation) else {
+            return false;
+        };
+        let reads = frame.commands.iter().any(|command| {
+            let record = &frame.records[command.head];
+            record.op == op::SAVE_BACKDROP
+                || (record.op == op::DRAW_PICTURE
+                    && self.picture_reads_backdrop(record.id, record.generation, depth + 1))
+        });
+        self.backdrops.borrow_mut().insert(id, reads);
+        reads
+    }
+
+    /// Checks that every step of an effect can run here, refusing `code` otherwise.
+    fn check_effect(&mut self, code: u32, effect: &Effect) -> Result<bool, SceneError> {
+        for step in &effect.steps {
+            let program = self
+                .library
+                .programs
+                .get(step.program)
+                .ok_or(SceneError::MissingProgram(step.program))?;
+            if let Err(reason) = program.std140(&step.payload) {
+                self.refuse(code, reason);
+                return Ok(false);
+            }
+            if self.library.webgpu && program.wgsl.is_none() {
+                self.refuse(code, "effect without WGSL on WebGPU");
+                return Ok(false);
+            }
+        }
+        // The frame block gives one scale and the origin of an unrotated input.
+        let [a, b, c, d, _, _] = self.transform.as_coeffs();
+        if b != 0.0 || c != 0.0 || a <= 0.0 || (a - d).abs() > 1e-9 * a {
+            self.refuse(code, "effect under a rotated, flipped or unevenly scaled transform");
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn count_programs(&mut self, effect: &Effect) {
+        for step in &effect.steps {
+            let counts = &mut self.outcome.effects;
+            match (step.program, &step.payload) {
+                (effect::BOUNDED_BLUR | effect::GAUSSIAN_BLUR | effect::COLOR_MATRIX, _) => {
+                    counts.builtins += 1
+                }
+                (_, Payload::Floats(_)) => counts.counterparts += 1,
+                (_, Payload::Bytes(_)) => counts.app_programs += 1,
+            }
+        }
+    }
+
+    /// The image filter of the paint before `command`, or `None` after refusing it.
+    fn filter(&mut self, code: u32, records: &[Record], command: &Command) -> Option<Option<Filter>> {
+        match effect::image_filter(effect::image_rows(records, command)) {
+            Ok(filter) => Some(filter),
+            Err(reason) => {
+                self.refuse(code, reason);
+                None
+            }
+        }
+    }
+
+    fn save_layer(
+        &mut self,
+        frame: &Frame,
+        index: usize,
+        records: &[Record],
+        command: &Command,
+    ) -> Result<(), SceneError> {
         let record = &records[command.head];
         let (opacity, blend) = match paint::layer(records, command) {
             Ok(value) => value,
             Err(reason) => {
                 self.refuse(op::SAVE_LAYER, reason);
-                return self.save(false);
+                self.save(Layer::None);
+                return Ok(());
             }
         };
+        let Some(filter) = self.filter(op::SAVE_LAYER, records, command) else {
+            self.save(Layer::None);
+            return Ok(());
+        };
         let bounds = (record.flags & 1 != 0).then(|| rect(&record.values).abs());
-        let plain = opacity >= 1.0 && blend == BlendMode::default() && bounds.is_none();
-        if plain || !self.drawing() {
-            return self.save(false);
+        if !self.drawing() {
+            self.save(Layer::None);
+            return Ok(());
         }
         if self.blocked {
             self.refuse(op::SAVE_LAYER, "perspective transform");
-            return self.save(false);
+            self.save(Layer::None);
+            return Ok(());
+        }
+        let reads = self.span_reads_backdrop(frame, index);
+        let effect = match filter {
+            Some(Filter::Effect(effect)) => Some(effect),
+            // A backdrop inside needs the layer drawn apart, so its blur is an effect pass.
+            Some(Filter::Blur(x, y)) if reads => Some(Effect {
+                steps: effect::gaussian(x, y),
+                bounds: None,
+                padding: 3.0 * x.max(y),
+                resolution: 1.0,
+            }),
+            Some(Filter::Blur(x, y)) if x > 0.0 || y > 0.0 => {
+                self.sink.push_filter(
+                    self.transform,
+                    bounds.map(Shape::Rect).as_ref(),
+                    blend,
+                    opacity,
+                    (x, y),
+                );
+                self.outcome.effects.vello_blurs += 1;
+                self.save(Layer::Vello);
+                return Ok(());
+            }
+            _ => None,
+        }
+        .filter(|effect| !effect.steps.is_empty());
+        if let Some(effect) = effect {
+            if !self.check_effect(op::SAVE_LAYER, &effect)? {
+                self.save(Layer::None);
+                return Ok(());
+            }
+            // The effect may read around its bounds, so the layer is not cut to the clip.
+            let region = effect.bounds.map(|area| {
+                self.transform
+                    .transform_rect_bbox(area.inflate(effect.padding, effect.padding))
+            });
+            self.sink.push_isolated(region, region.is_none());
+            self.count_programs(&effect);
+            self.outcome.effects.filtered_layers += 1;
+            let composite = Composite {
+                effect: Some(effect),
+                transform: self.transform,
+                opacity,
+                blend,
+                bounds,
+            };
+            self.save(Layer::Isolated(Box::new(composite)));
+            return Ok(());
+        }
+        if reads {
+            self.sink.push_isolated(
+                bounds.map(|area| self.transform.transform_rect_bbox(area)),
+                true,
+            );
+            self.outcome.effects.isolated_layers += 1;
+            let composite = Composite {
+                effect: None,
+                transform: self.transform,
+                opacity,
+                blend,
+                bounds,
+            };
+            self.save(Layer::Isolated(Box::new(composite)));
+            return Ok(());
+        }
+        let plain = opacity >= 1.0 && blend == BlendMode::default() && bounds.is_none();
+        if plain {
+            self.save(Layer::None);
+            return Ok(());
         }
         // Drawing nothing at full transparency still needs the save for its restore.
         self.sink.push_layer(
@@ -808,7 +1225,88 @@ impl<S: Sink> Builder<'_, S> {
             blend,
             opacity,
         );
-        self.save(true);
+        self.save(Layer::Vello);
+        Ok(())
+    }
+
+    /// Whether a Vello layer is open in the content a backdrop would read.
+    fn in_vello_layer(&self) -> bool {
+        for saved in self.saves.iter().rev() {
+            match saved.layer {
+                Layer::Vello => return true,
+                Layer::Isolated(_) => return false,
+                Layer::None => {}
+            }
+        }
+        false
+    }
+
+    /// `saveBackdropFilter`: the filter replaces the content under it, then the children draw
+    /// as they would in a save. A filterless backdrop layer is a plain layer.
+    fn save_backdrop(&mut self, records: &[Record], command: &Command) -> Result<(), SceneError> {
+        let opacity = match paint::backdrop(records, command) {
+            Ok(value) => value,
+            Err(reason) => {
+                self.refuse(op::SAVE_BACKDROP, reason);
+                self.save(Layer::None);
+                return Ok(());
+            }
+        };
+        let Some(filter) = self.filter(op::SAVE_BACKDROP, records, command) else {
+            self.save(Layer::None);
+            return Ok(());
+        };
+        if self.blocked {
+            self.refuse(op::SAVE_BACKDROP, "perspective transform");
+            self.save(Layer::None);
+            return Ok(());
+        }
+        let effect = match filter {
+            // Without a filter it is a plain layer of its children.
+            None => {
+                match paint::layer(records, command) {
+                    Ok((opacity, blend)) if opacity < 1.0 || blend != BlendMode::default() => {
+                        if self.drawing() {
+                            self.sink.push_layer(self.transform, None, blend, opacity);
+                            self.save(Layer::Vello);
+                        } else {
+                            self.save(Layer::None);
+                        }
+                    }
+                    Ok(_) => self.save(Layer::None),
+                    Err(reason) => {
+                        self.refuse(op::SAVE_BACKDROP, reason);
+                        self.save(Layer::None);
+                    }
+                }
+                return Ok(());
+            }
+            Some(Filter::Blur(x, y)) => Effect {
+                steps: effect::gaussian(x, y),
+                bounds: None,
+                padding: 3.0 * x.max(y),
+                resolution: 1.0,
+            },
+            Some(Filter::Effect(effect)) => effect,
+        };
+        if !effect.steps.is_empty() && self.check_effect(op::SAVE_BACKDROP, &effect)? {
+            if self.in_vello_layer() {
+                self.refuse(op::SAVE_BACKDROP, "backdrop inside a layer drawn in place");
+            } else {
+                self.count_programs(&effect);
+                self.outcome.effects.backdrops += 1;
+                if self.drawing() {
+                    self.sink.backdrop(Backdrop {
+                        effect,
+                        transform: self.transform,
+                        opacity,
+                    });
+                }
+                self.drew();
+            }
+        }
+        self.save(Layer::None);
+        Ok(())
     }
 
     fn shadow(&mut self, record: &Record, rows: &[Record]) {
@@ -1014,23 +1512,61 @@ impl<S: Sink> Builder<'_, S> {
             0.0
         };
         let (wanted, phase) = *self.chosen.entry(record.id).or_insert((scale, phase));
+        // Only the part of a paragraph the clips and the target leave needs its raster.
+        let shown = self.visible();
+        if shown.width() <= 0.0 || shown.height() <= 0.0 {
+            self.drew();
+            return;
+        }
+        let visible = transform.inverse().transform_rect_bbox(shown);
         let raster = self.library.rasters.get(&record.id).filter(|raster| {
             raster.generation == record.generation
                 && raster.scale == wanted
                 && raster.phase == phase
         });
-        let Some(raster) = raster else {
-            if !self.needs.iter().any(|need| need.id == record.id) {
-                self.needs.push(RasterNeed {
+        let cells = raster.map(|raster| raster.cells(visible));
+        let missing: Vec<[u32; 2]> = match (raster, &cells) {
+            (Some(raster), Some(cells)) => cells
+                .iter()
+                .copied()
+                .filter(|&cell| raster.tile_at(cell).is_none())
+                .collect(),
+            _ => Vec::new(),
+        };
+        if raster.is_none() || !missing.is_empty() {
+            match self.needs.iter_mut().find(|need| need.id == record.id) {
+                // Another draw of the paragraph shows another part of it.
+                Some(need) => {
+                    need.visible = need.visible.union(visible);
+                    for cell in missing {
+                        if !need.cells.contains(&cell) {
+                            need.cells.push(cell);
+                        }
+                    }
+                }
+                None => self.needs.push(RasterNeed {
                     id: record.id,
                     scale: wanted,
                     phase,
-                });
+                    visible,
+                    cells: missing,
+                }),
             }
+            if raster.is_none() {
+                return;
+            }
+        }
+        let (Some(raster), Some(cells)) = (raster, cells) else {
             return;
         };
         // Another draw of the paragraph chose the raster: this one resamples it.
         let aligned = aligned && wanted == scale;
+        let shown: Vec<Tile> = cells
+            .into_iter()
+            .filter_map(|cell| raster.tile_at(cell).copied())
+            .collect();
+        // Held tiles the frame shows stay even while it waits for the others.
+        self.outcome.tiles.extend(shown.iter().map(|tile| tile.texture));
         self.outcome.paragraphs.push(record.id);
         if !self.drawing() {
             return;
@@ -1042,7 +1578,9 @@ impl<S: Sink> Builder<'_, S> {
         } else {
             transform
         };
-        for tile in &raster.tiles {
+        // Raster pixels per unit: another draw may have chosen the raster at another scale.
+        let scale = raster.scale;
+        for tile in shown {
             let x = raster.left + f64::from(tile.x) / scale;
             let y = raster.top + f64::from(tile.y) / scale;
             let bounds = Rect::new(
@@ -1076,7 +1614,7 @@ impl<S: Sink> Builder<'_, S> {
 
     fn run(&mut self, frame: &Frame, depth: usize) -> Result<(), SceneError> {
         let records = &frame.records;
-        for command in &frame.commands {
+        for (index, command) in frame.commands.iter().enumerate() {
             let record = &records[command.head];
             let rows = &records[command.rows()];
             self.expanded += command.end - command.paint.unwrap_or(command.head);
@@ -1085,7 +1623,7 @@ impl<S: Sink> Builder<'_, S> {
             }
             match record.op {
                 op::CLEAR => self.clear(record.color),
-                op::SAVE => self.save(false),
+                op::SAVE => self.save(Layer::None),
                 op::RESTORE => self.restore(),
                 op::TRANSFORM => self.transform *= Affine::new(record.values),
                 op::MATRIX_A => self.concat_matrix(&records[command.head..command.end]),
@@ -1224,11 +1762,8 @@ impl<S: Sink> Builder<'_, S> {
                     None => self.drew(),
                 },
                 op::DRAW_SHADOW => self.shadow(record, rows),
-                op::SAVE_LAYER => self.save_layer(records, command),
-                op::SAVE_BACKDROP => {
-                    self.refuse(op::SAVE_BACKDROP, "backdrop filter");
-                    self.save(false);
-                }
+                op::SAVE_LAYER => self.save_layer(frame, index, records, command)?,
+                op::SAVE_BACKDROP => self.save_backdrop(records, command)?,
                 op::IMAGE => {
                     if self.blocked {
                         self.refuse(op::IMAGE, "perspective transform");
@@ -1287,7 +1822,7 @@ impl<S: Sink> Builder<'_, S> {
                             generation: record.generation,
                         })?;
                     let (saves, clips) = (self.saves.len(), self.clips);
-                    self.save(false);
+                    self.save(Layer::None);
                     self.path.push(record.id);
                     self.run(nested, depth + 1)?;
                     self.path.pop();
@@ -1335,7 +1870,9 @@ impl<S: Sink> Builder<'_, S> {
             self.refuse(op::DRAW_LINE, "perspective transform");
             return Ok(());
         }
-        let style = self.style(&paint)?;
+        let Some(style) = self.style(op::DRAW_LINE, &paint, path.bounding_box())? else {
+            return Ok(());
+        };
         if self.drawing() {
             self.sink.draw(self.transform, &Shape::Path(path), &style);
         }
@@ -1472,6 +2009,36 @@ impl Sink for vello_gpu::Scene {
         }));
     }
 
+    fn push_filter(
+        &mut self,
+        transform: Affine,
+        clip: Option<&Shape>,
+        blend: BlendMode,
+        opacity: f32,
+        sigmas: (f64, f64),
+    ) {
+        use vello_gpu::filter_effects::{EdgeMode, Filter, FilterPrimitive};
+        self.set_transform(transform);
+        self.set_fill_rule(vello_gpu::peniko::Fill::NonZero);
+        let clip = clip.map(|shape| match shape {
+            Shape::Rect(rect) => rect.to_path(0.1),
+            Shape::Path(path) => path.clone(),
+        });
+        let filter = Filter::from_primitive(FilterPrimitive::GaussianBlur {
+            std_deviation_x: sigmas.0 as f32,
+            std_deviation_y: sigmas.1 as f32,
+            edge_mode: EdgeMode::None,
+        });
+        vello_gpu::Scene::push_layer(
+            self,
+            clip.as_ref(),
+            Some(blend),
+            Some(opacity),
+            None,
+            Some(filter),
+        );
+    }
+
     fn pop_layer(&mut self) {
         vello_gpu::Scene::pop_layer(self);
     }
@@ -1492,7 +2059,12 @@ mod tests {
         Pop,
         Layer(f32),
         BlurLayer(f64),
+        FilterLayer(f64, f64, f32),
         PopLayer,
+        Backdrop(Backdrop),
+        Isolated(Option<[f64; 4]>, bool),
+        PopIsolated(Composite),
+        Generate(Generator),
     }
 
     #[derive(Default)]
@@ -1535,8 +2107,35 @@ mod tests {
         fn push_blur(&mut self, _t: Affine, deviation: f64) {
             self.0.push(Call::BlurLayer(deviation));
         }
+        fn push_filter(
+            &mut self,
+            _t: Affine,
+            _clip: Option<&Shape>,
+            _b: BlendMode,
+            opacity: f32,
+            sigmas: (f64, f64),
+        ) {
+            self.0.push(Call::FilterLayer(sigmas.0, sigmas.1, opacity));
+        }
         fn pop_layer(&mut self) {
             self.0.push(Call::PopLayer);
+        }
+    }
+
+    impl Composer for Log {
+        fn clear_target(&mut self, _color: u32) {}
+        fn backdrop(&mut self, backdrop: Backdrop) {
+            self.0.push(Call::Backdrop(backdrop));
+        }
+        fn push_isolated(&mut self, region: Option<Rect>, clip_limited: bool) {
+            self.0.push(Call::Isolated(region.map(edges), clip_limited));
+        }
+        fn pop_isolated(&mut self, composite: Composite) {
+            self.0.push(Call::PopIsolated(composite));
+        }
+        fn generate(&mut self, generator: Generator) -> Option<(u64, Affine)> {
+            self.0.push(Call::Generate(generator));
+            Some((99, Affine::IDENTITY))
         }
     }
 
@@ -1918,7 +2517,10 @@ mod tests {
             5,
             1.0,
             &[
+                // A runtime filter that carries only SkSL.
                 fill_paint(RED),
+                record(op::EFFECTS, 0, &[0.0, 0.0, 1.0, 0.0]),
+                record(op::EFFECT_ROW, 25, &[]),
                 record(op::SAVE_BACKDROP, 0, &[]),
                 record(op::RESTORE, 0, &[]),
             ],
@@ -1965,13 +2567,13 @@ mod tests {
         );
         assert_eq!(
             (unsupported.first, unsupported.first_reason),
-            (op::DRAW_RECT, "runtime shader")
+            (op::DRAW_RECT, "runtime shader without a GPU program")
         );
         assert!(unsupported.pictures.is_empty());
         let message = SceneError::Unsupported(unsupported).to_string();
-        assert!(message.starts_with("drawRect (runtime shader, opcode 11) is not drawn yet"));
+        assert!(message.starts_with("drawRect (runtime shader without a GPU program, opcode 11) is not drawn yet"));
         assert!(message.contains("saveBackdropFilter (38)"));
-        assert!(message.contains("backdrop filter"));
+        assert!(message.contains("runtime filter without a GPU program"));
 
         let unsupported = refused(run(&[picture(5, 1.0)], &library).0);
         assert_eq!(
@@ -2148,6 +2750,73 @@ mod tests {
         );
     }
 
+    /// The paragraph rasters a frame asks for, as `(id, scale, phase)`.
+    fn needed(result: Result<Outcome, SceneError>) -> Vec<(u32, f64, f64)> {
+        match result {
+            Err(SceneError::Rasters(needs, _)) => {
+                needs.iter().map(|need| (need.id, need.scale, need.phase)).collect()
+            }
+            other => panic!("expected raster needs, not {other:?}"),
+        }
+    }
+
+    #[test]
+    fn long_paragraphs_ask_for_the_tiles_they_show_and_draw_those_only() {
+        let paragraph = |y: f64| Record {
+            id: 6,
+            generation: 1.0,
+            ..record(op::PARAGRAPH, 0, &[0.0, y])
+        };
+        let mut library = Library::default();
+        // Nothing held: the need names what the frame shows, 200x100 pixels at scale 2.
+        let Err(SceneError::Rasters(needs, _)) = run(&[paragraph(0.0)], &library).0 else {
+            panic!("expected a raster need");
+        };
+        assert_eq!(needs[0].visible, Rect::new(0.0, 0.0, 100.0, 50.0));
+        assert!(needs[0].cells.is_empty());
+        let tile = |texture: u64, y: u32| Tile {
+            texture,
+            x: 0,
+            y,
+            width: 64,
+            height: 64,
+            used: 0,
+        };
+        // A raster 64 by 6000 pixels in 64-pixel tiles, of which the surface holds four.
+        library.rasters.insert(
+            6,
+            Raster {
+                generation: 1.0,
+                scale: 2.0,
+                phase: 0.0,
+                left: 0.0,
+                top: 0.0,
+                width: 64,
+                height: 6000,
+                tile: 64,
+                tiles: vec![tile(7, 0), tile(8, 64), tile(9, 128), tile(10, 1024)],
+                bytes: 4 * 64 * 64 * 4,
+            },
+        );
+        // Rows 0 and 1 cover the first 100 pixels; row 2 and row 16 stay undrawn.
+        let (outcome, calls) = run(&[paragraph(0.0)], &library);
+        assert_eq!(outcome.unwrap().tiles, vec![7, 8]);
+        assert_eq!(calls.len(), 2);
+        // Scrolled 500 units down, it shows raster rows 1000..1100: cells 15, 16 and 17.
+        let Err(SceneError::Rasters(needs, tiles)) = run(&[paragraph(-500.0)], &library).0 else {
+            panic!("expected a raster need");
+        };
+        assert_eq!(needs[0].cells, vec![[0, 15], [0, 17]]);
+        assert_eq!(tiles, vec![10], "the held tile it shows stays");
+        // Clipped to its top 10 units, it shows row 0 alone.
+        let clip = Record {
+            flags: 1,
+            ..record(op::CLIP_RECT, 0, &[0.0, 0.0, 100.0, 10.0])
+        };
+        let (outcome, _) = run(&[clip, paragraph(0.0)], &library);
+        assert_eq!(outcome.unwrap().tiles, vec![7]);
+    }
+
     #[test]
     fn paragraphs_need_a_raster_at_their_scale() {
         let paragraph = |x: f64| Record {
@@ -2156,15 +2825,8 @@ mod tests {
             ..record(op::PARAGRAPH, 0, &[x, 0.0])
         };
         let mut library = Library::default();
-        let need = |scale, phase| RasterNeed {
-            id: 4,
-            scale,
-            phase,
-        };
-        assert_eq!(
-            run(&[paragraph(0.5)], &library).0,
-            Err(SceneError::Rasters(vec![need(2.0, 0.0)]))
-        );
+        let need = |scale, phase| (4u32, scale, phase);
+        assert_eq!(needed(run(&[paragraph(0.5)], &library).0), vec![need(2.0, 0.0)]);
         library.rasters.insert(
             4,
             Raster {
@@ -2173,15 +2835,18 @@ mod tests {
                 phase: 0.0,
                 left: -1.0,
                 top: -1.0,
+                width: 20,
+                height: 10,
+                tile: 2048,
                 tiles: vec![Tile {
                     texture: 1 << 32,
                     x: 0,
                     y: 0,
                     width: 20,
                     height: 10,
+                    used: 0,
                 }],
                 bytes: 800,
-                used: 0,
             },
         );
         let (outcome, calls) = run(&[paragraph(0.5)], &library);
@@ -2191,10 +2856,7 @@ mod tests {
             vec![Call::Draw([2.0, 0.0, 0.0, 2.0, 1.0, 0.0], "texture")]
         );
         // An origin at 0.2 device pixels takes the raster drawn a quarter pixel right.
-        assert_eq!(
-            run(&[paragraph(0.1)], &library).0,
-            Err(SceneError::Rasters(vec![need(2.0, 0.25)]))
-        );
+        assert_eq!(needed(run(&[paragraph(0.1)], &library).0), vec![need(2.0, 0.25)]);
         let raster = library.rasters.get_mut(&4).unwrap();
         raster.phase = 0.25;
         // Raster pixel 0 shows the paragraph point (-2 - 0.25) / 2.
@@ -2225,7 +2887,7 @@ mod tests {
             ],
             &library,
         );
-        assert_eq!(outcome, Err(SceneError::Rasters(vec![need(4.0, 0.0)])));
+        assert_eq!(needed(outcome), vec![need(4.0, 0.0)]);
 
         // Drawn at two scales in one frame, the paragraph needs the first draw's raster only,
         // and the frame draws once that is registered.
@@ -2243,9 +2905,172 @@ mod tests {
         assert_eq!(outcome.unwrap().drawn, 2);
         assert_eq!(calls.len(), 2);
         library.rasters.clear();
-        assert_eq!(
-            run(&twice, &library).0,
-            Err(SceneError::Rasters(vec![need(2.0, 0.0)]))
-        );
+        assert_eq!(needed(run(&twice, &library).0), vec![need(2.0, 0.0)]);
     }
+
+    fn effect_row(color: u32, values: &[f64], id: u32, generation: f64) -> Record {
+        Record {
+            id,
+            generation,
+            ..record(op::EFFECT_ROW, color, values)
+        }
+    }
+
+    fn with_program(id: u32) -> Library {
+        let mut library = Library::default();
+        library.programs.insert(
+            id,
+            effect::Program {
+                wgsl: None,
+                glsl: effect::Glsl {
+                    vertex: String::new(),
+                    fragment: String::new(),
+                    sampler: Some("input".into()),
+                    frame: Some("Frame".into()),
+                    parameters: Some(("Parameters".into(), 16)),
+                },
+                spans: Vec::new(),
+                floats: Some(vec![0, 4]),
+            },
+        );
+        library
+    }
+
+    /// A backdrop filter running program `id` over `bounds` with two floats.
+    fn backdrop(id: u32, alpha: u32) -> Vec<Record> {
+        vec![
+            fill_paint(alpha << 24 | 0xff_ffff),
+            record(op::EFFECTS, 0, &[0.0, 0.0, 3.0, 0.0]),
+            effect_row(31, &[2.0, 0.5, 1.0], id, 2.0),
+            record(op::EFFECT_DATA, 0, &[10.0, 10.0, 20.0, 20.0]),
+            record(op::EFFECT_DATA, 0, &[0.25, 0.75]),
+            record(op::SAVE_BACKDROP, 0, &[]),
+        ]
+    }
+
+    #[test]
+    fn backdrop_filters_run_their_program_over_what_was_drawn() {
+        let mut records = vec![record(op::RECT, RED, &[0.0, 0.0, 50.0, 50.0])];
+        records.extend(backdrop(20, 0x80));
+        records.push(record(op::RECT, WHITE, &[12.0, 12.0, 4.0, 4.0]));
+        records.push(record(op::RESTORE, 0, &[]));
+        let (outcome, calls) = run(&records, &with_program(20));
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.effects.backdrops, 1);
+        assert_eq!(outcome.effects.counterparts, 1);
+        let Call::Backdrop(backdrop) = &calls[1] else {
+            panic!("expected a backdrop, not {:?}", calls[1]);
+        };
+        assert_eq!(backdrop.transform.as_coeffs(), SCALE);
+        assert!((backdrop.opacity - 128.0 / 255.0).abs() < 1e-6);
+        assert_eq!(backdrop.effect.bounds, Some(Rect::new(10.0, 10.0, 30.0, 30.0)));
+        assert_eq!(backdrop.effect.padding, 2.0);
+        assert_eq!(
+            backdrop.effect.steps[0].payload,
+            Payload::Floats(vec![0.25, 0.75])
+        );
+        // The children draw after it as in a plain save.
+        assert!(matches!(calls[2], Call::Fill(_, [12.0, 12.0, 16.0, 16.0], WHITE)));
+        assert_eq!(calls.len(), 3);
+    }
+
+    #[test]
+    fn runtime_shader_paints_fill_with_the_colors_their_program_generates() {
+        let mut library = with_program(20);
+        let mut generator = library.programs.get(20).unwrap().clone();
+        generator.glsl.sampler = None;
+        library.programs.insert(22, generator);
+        let shader_paint = |id: u32| {
+            vec![
+                fill_paint(0x80ff_ffff),
+                record(op::EFFECTS, 0, &[2.0, 0.0, 0.0, 0.0]),
+                effect_row(6, &[], id, 2.0),
+                record(op::EFFECT_DATA, 0, &[0.25, 0.75]),
+                record(op::DRAW_RECT, 0, &[2.0, 3.0, 10.0, 20.0]),
+            ]
+        };
+        let (outcome, calls) = run(&shader_paint(22), &library);
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.effects.shader_paints, 1);
+        assert_eq!(outcome.effects.counterparts, 1);
+        let Call::Generate(generator) = &calls[0] else {
+            panic!("expected a generator, not {:?}", calls[0]);
+        };
+        assert_eq!(generator.program, 22);
+        assert_eq!(generator.uniforms, [0.25, 0.75]);
+        assert_eq!(generator.bounds, Rect::new(2.0, 3.0, 12.0, 23.0));
+        assert_eq!(generator.transform.as_coeffs(), SCALE);
+        assert_eq!(calls[1], Call::Draw(SCALE, "texture"));
+        // A program that reads an input image cannot generate a paint.
+        let (outcome, calls) = run(&shader_paint(20), &library);
+        assert_eq!(
+            refused(outcome).first_reason,
+            "runtime shader program reads an input image"
+        );
+        assert!(calls.is_empty());
+    }
+
+    #[test]
+    fn a_frame_naming_an_unregistered_program_fails() {
+        let mut records = backdrop(21, 0xff);
+        records.push(record(op::RESTORE, 0, &[]));
+        let (outcome, _) = run(&records, &with_program(20));
+        assert_eq!(outcome, Err(SceneError::MissingProgram(21)));
+    }
+
+    #[test]
+    fn layers_a_backdrop_reads_are_drawn_apart_and_blurred_layers_by_vello() {
+        let mut records = vec![
+            // A blurred layer Vello draws.
+            fill_paint(WHITE),
+            record(op::EFFECTS, 0, &[0.0, 0.0, 1.0, 0.0]),
+            record(op::EFFECT_ROW, 20, &[3.0, 4.0]),
+            record(op::SAVE_LAYER, 0, &[]),
+            record(op::RECT, RED, &[0.0, 0.0, 4.0, 4.0]),
+            record(op::RESTORE, 0, &[]),
+            // A translucent layer holding a backdrop.
+            fill_paint(0x80ff_ffff),
+            record(op::SAVE_LAYER, 0, &[]),
+            record(op::RECT, RED, &[0.0, 0.0, 4.0, 4.0]),
+        ];
+        records.extend(backdrop(20, 0xff));
+        records.extend([record(op::RESTORE, 0, &[]), record(op::RESTORE, 0, &[])]);
+        let (outcome, calls) = run(&records, &with_program(20));
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.effects.vello_blurs, 1);
+        assert_eq!(outcome.effects.isolated_layers, 1);
+        assert_eq!(calls[0], Call::FilterLayer(3.0, 4.0, 1.0));
+        assert_eq!(calls[2], Call::PopLayer);
+        assert_eq!(calls[3], Call::Isolated(None, true));
+        assert!(matches!(calls[5], Call::Backdrop(_)));
+        let Call::PopIsolated(composite) = &calls[6] else {
+            panic!("expected the layer to close, not {:?}", calls[6]);
+        };
+        assert!(composite.effect.is_none());
+        assert!((composite.opacity - 128.0 / 255.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn layers_whose_pictures_hold_a_backdrop_are_drawn_apart() {
+        let library = {
+            let mut library = with_program(20);
+            let mut picture = backdrop(20, 0xff);
+            picture.push(record(op::RESTORE, 0, &[]));
+            library
+                .pictures
+                .insert(5, 1.0, frame(&picture))
+                .unwrap();
+            library
+        };
+        let records = [
+            fill_paint(0x80ff_ffff),
+            record(op::SAVE_LAYER, 0, &[]),
+            picture(5, 1.0),
+            record(op::RESTORE, 0, &[]),
+        ];
+        let (outcome, calls) = run(&records, &library);
+        assert!(outcome.is_ok());
+        assert_eq!(calls[0], Call::Isolated(None, true));
+    }
+
 }

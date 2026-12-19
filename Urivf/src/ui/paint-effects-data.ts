@@ -4,8 +4,12 @@ import { copyResourceId } from './resource-retention.ts';
 import { blendModeValues as blendModes } from './blend-mode-data.ts';
 import type { BlendMode } from './paint.ts';
 import type { ResourceId, Rect } from './types.ts';
-import { validWebGL2EffectText } from './webgl2-effect.ts';
-export type { WebGL2EffectInvocation, WebGL2EffectProgram } from './webgl2-effect.ts';
+import { validGpuEffectText, validWebGL2EffectText } from './webgl2-effect.ts';
+export type {
+  GpuEffectProgram,
+  WebGL2EffectInvocation,
+  WebGL2EffectProgram,
+} from './webgl2-effect.ts';
 export type TileMode = 'clamp' | 'repeated' | 'mirror' | 'decal';
 export type FilterQuality = 'none' | 'low' | 'medium' | 'high';
 export type BlurStyle = 'normal' | 'solid' | 'outer' | 'inner';
@@ -28,7 +32,13 @@ interface GradientData {
   readonly matrix: readonly number[] | null;
 }
 export type ShaderSnapshot =
-  | { readonly kind: 'runtime'; readonly source: string; readonly uniforms: readonly number[] }
+  | {
+      readonly kind: 'runtime';
+      readonly source: string;
+      readonly uniforms: readonly number[];
+      /** `GpuEffectProgram` JSON of a WGSL counterpart, for renderers without SkSL. */
+      readonly gpu?: string;
+    }
   | (GradientData & { readonly kind: 'linear'; readonly points: readonly number[] })
   | (GradientData & { readonly kind: 'radial'; readonly points: readonly number[] })
   | (GradientData & { readonly kind: 'sweep'; readonly points: readonly number[] })
@@ -71,8 +81,18 @@ export interface RuntimeFilterSnapshot {
   readonly source: string;
   readonly uniforms: readonly number[];
   readonly webGL2?: string;
+  /** `GpuEffectProgram` JSON, for renderers that run WGSL or GLSL instead of SkSL. */
+  readonly gpu?: string;
+  /** What a `webGL2` effect is called with, apart from its program. */
+  readonly gpuInput?: GpuEffectInput;
   readonly bounds: Rect;
   readonly samplingRadius: number;
+}
+export interface GpuEffectInput {
+  /** std140 parameter bytes. */
+  readonly bytes: readonly number[];
+  readonly time: number;
+  readonly resolutionScale: number;
 }
 export interface VariableBlurFilterSnapshot {
   readonly kind: 'variableBlur';
@@ -159,10 +179,43 @@ function freezeRuntimeValues(
     uniforms: Object.freeze(value.uniforms.map((v) => effectScalar(v, 'runtime uniform'))),
   });
 }
+function freezeGpuInput(input: GpuEffectInput | undefined): { gpuInput?: GpuEffectInput } {
+  if (input === undefined) return {};
+  invariant(
+    input &&
+      Array.isArray(input.bytes) &&
+      input.bytes.length <= 16384 &&
+      input.bytes.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255) &&
+      Number.isFinite(Math.fround(input.time)) &&
+      input.resolutionScale > 0 &&
+      input.resolutionScale <= 1,
+    'invalid-paint-effect',
+    'Invalid GPU effect input',
+  );
+  return {
+    gpuInput: Object.freeze({
+      bytes: Object.freeze([...input.bytes]),
+      time: Math.fround(input.time),
+      resolutionScale: input.resolutionScale,
+    }),
+  };
+}
+function freezeGpu(gpu: string | undefined): { gpu?: string } {
+  invariant(
+    gpu === undefined || validGpuEffectText(gpu),
+    'invalid-paint-effect',
+    'Invalid GPU effect program',
+  );
+  return gpu === undefined ? {} : { gpu };
+}
 export function freezeShader(value: ShaderSnapshot): ShaderSnapshot {
   invariant(value && typeof value === 'object', 'invalid-paint-effect', 'Invalid shader');
   if (value.kind === 'runtime') {
-    return Object.freeze({ kind: 'runtime', ...freezeRuntimeValues(value, 0) });
+    return Object.freeze({
+      kind: 'runtime',
+      ...freezeRuntimeValues(value, 0),
+      ...freezeGpu(value.gpu),
+    });
   }
   if (value.kind === 'image') {
     const image = value.image;
@@ -293,6 +346,8 @@ export function freezeImageFilter(value: ImageFilterSnapshot): ImageFilterSnapsh
             kind: item.kind,
             ...freezeRuntimeValues(item, 1),
             ...(item.webGL2 === undefined ? {} : { webGL2: item.webGL2 }),
+            ...freezeGpu(item.gpu),
+            ...freezeGpuInput(item.gpuInput),
             bounds: Object.freeze({
               x: effectScalar(x),
               y: effectScalar(y),

@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "generator": "urivf-wgsl",
+  "compiler": {
+    "version": "0.1.0",
+    "nagaWasiCli": "0.1.0"
+  },
+  "assetId": "SandCounterpart",
+  "profile": "webgl2-fragment",
+  "sourceEntryPoint": "sand",
+  "entryPoint": "main",
+  "sourceSha256": "23f4ead9cb7591d089aaa3f7440eeb9214a502ad747d6b2520562915eb8faf2e",
+  "definitionSha256": "974901fddfbb8cdd3be563f7a53faacf3401f42d723b29a52b71b9024cc14cb5",
+  "files": {
+    "vertex.glsl": "9953cf4496f92d44352092d56ba22b3120b0bb078d2148e0f26047a251da22d2",
+    "fragment.glsl": "01dc9e165f64f8b41cee9fdd899006cdbd7d2a75ef0546e0d5f0f7508d837c37",
+    "webgl2-bindings.json": "3ce77e52fc131682b71e198338ac1afc20cb54cb97d175f7e435fb6c09159047",
+    "effect.json": "609634a4b19aeb491b66041f10c7065ba306359c1566e36c477e409c7a54ff7c"
+  }
+}

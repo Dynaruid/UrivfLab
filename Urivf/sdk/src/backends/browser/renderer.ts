@@ -151,6 +151,10 @@ export class BrowserRenderer implements Renderer {
             frame: (result, encodedBytes) => {
               this.telemetry.encodedBytes += encodedBytes;
               this.telemetry.commands(result.drawn, 0, []);
+              this.telemetry.framePasses = result.passes;
+              const effects = this.telemetry.effects;
+              for (const key of Object.keys(effects) as (keyof typeof effects)[])
+                effects[key] += result.effects[key];
             },
             refused: ({ count, opcodes, reasons }) =>
               this.telemetry.commands(0, count, opcodes, reasons),
@@ -600,13 +604,22 @@ export class BrowserRenderer implements Renderer {
       if (prepared?.split) {
         try {
           result = display.submit(frame, lease, diagnostics, prepared);
-        } catch {
-          platformViews!.fail(frame, 'The foreground drawing surface could not submit the frame');
+        } catch (error) {
+          // A display that may have given part of the frame to the GPU keeps its lease.
+          if (display.compositionFailed && !display.compositionFailed(error)) throw error;
+          platformViews!.fail(
+            frame,
+            display.compositionFailed
+              ? (error as Error).message
+              : 'The foreground drawing surface could not submit the frame',
+          );
           prepared = undefined;
           result = display.submit(frame, lease, diagnostics);
         }
       } else result = display.submit(frame, lease, diagnostics);
-      if (result.status === 'accepted') commit?.();
+      const partial = result.status === 'accepted' ? display.takeCompositionFailure?.() : undefined;
+      if (partial) platformViews!.fail(frame, partial);
+      else if (result.status === 'accepted') commit?.();
     } else
       result = this.worker?.submit(frame, lease, diagnostics, prepared, commit) ?? {
         status: 'rejected',

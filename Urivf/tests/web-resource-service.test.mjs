@@ -8,6 +8,10 @@ import CanvasKitInit from 'canvaskit-wasm';
 import { WebSkiaLibrary } from '@urivf/skia-web/library';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { freezeFrame } from '@urivf/core/ui/frame';
+import { Canvas } from '@urivf/core/ui/canvas';
+import { ImageFilter } from '@urivf/core/ui/image-filter';
+import { Paint } from '@urivf/core/ui/paint';
+import { Rect } from '@urivf/core/ui/rect';
 
 const asset = (name) =>
   fs.readFileSync(
@@ -118,6 +122,53 @@ test('a paragraph raster holds all its ink, in tiles, at the scale and phase ask
       }
   }
   assert.equal(at, tiled.pixels.byteLength);
+  assert.equal(tiled.width, width);
+  assert.equal(tiled.tile, 64);
+
+  // A long paragraph draws only the cells a visible part touches, or the cells asked for,
+  // with the same pixels the whole raster holds there.
+  const sameAsWhole = (part) => {
+    let offset = 0;
+    for (const tile of part.tiles)
+      for (let row = 0; row < tile.height; row++)
+        for (let column = 0; column < tile.width; column++, offset += 4) {
+          const from = ((tile.y + row) * width + tile.x + column) * 4;
+          if (part.pixels[offset + 3] !== whole.pixels[from + 3])
+            assert.fail(`cell pixel ${tile.x + column}, ${tile.y + row} differs`);
+        }
+    assert.equal(offset, part.pixels.byteLength);
+  };
+  const top = library.paragraphRaster(layout.resource, 2, 64, 0, {
+    visible: { left: 0, top: 0, right: 10, bottom: 10 },
+  });
+  assert.deepEqual(
+    top.tiles.map(({ x, y }) => [x, y]),
+    [[0, 0]],
+  );
+  sameAsWhole(top);
+  const asked = library.paragraphRaster(layout.resource, 2, 64, 0, {
+    cells: [
+      [1, 1],
+      [0, 1],
+    ],
+  });
+  assert.deepEqual(
+    asked.tiles.map(({ x, y }) => [x, y]),
+    [
+      [64, 64],
+      [0, 64],
+    ],
+  );
+  sameAsWhole(asked);
+  assert.throws(
+    () => library.paragraphRaster(layout.resource, 2, 64, 0, { cells: [[99, 0]] }),
+    RangeError,
+  );
+  // One that fits a tile is drawn whole whatever part shows.
+  const short = library.paragraphRaster(layout.resource, 2, 4096, 0, {
+    visible: { left: 0, top: 0, right: 1, bottom: 1 },
+  });
+  assert.deepEqual(short.pixels, whole.pixels);
 
   // A phase moves the glyphs right within the raster, and pixel 0 stays where it says.
   const phased = library.paragraphRaster(layout.resource, 2, 4096, 0.5);
@@ -139,4 +190,33 @@ test('a paragraph laid out without a width limit rasterizes to its lines', async
   });
   const raster = library.paragraphRaster(layout.resource, 1, 4096);
   assert.ok(raster.tiles[0].width < layout.longestLine + 40);
+});
+
+test('a platform-view raster on the CPU refuses a WebGL2 effect instead of drawing a stand-in', async (t) => {
+  const { library } = await open(t);
+  const probe = JSON.parse(
+    fs.readFileSync(new URL('./effects/probe/effect.json', import.meta.url), 'utf8'),
+  );
+  const canvas = new Canvas();
+  canvas.drawRect(Rect.fromLTWH(0, 0, 20, 20), new Paint({ color: 0xffff0000 }));
+  const plain = canvas.commands.length;
+  canvas.saveBackdropFilter(
+    new Paint({
+      imageFilter: ImageFilter.webGL2Backdrop(probe, {
+        bounds: Rect.fromLTWH(0, 0, 20, 20),
+        parameters: new Uint8Array(16),
+      }),
+    }),
+  );
+  canvas.restore();
+  const frame = freezeFrame({ owner, sequence: 2, metrics }, canvas.commands);
+  const bounds = { x: 0, y: 0, width: 40, height: 20 };
+  const range = (end) => ({ start: 0, end, prefix: [], restoreCount: 0 });
+  // A range CPU replay draws as the GPU would comes back as pixels.
+  const pixels = library.rasterPlatformView(frame, range(plain), bounds);
+  assert.deepEqual(pixel(pixels, 40, 5, 5), [255, 0, 0, 255]);
+  assert.throws(
+    () => library.rasterPlatformView(frame, range(frame.commands.length), bounds),
+    /WebGL2 backdrop effect cannot be drawn by CPU replay/,
+  );
 });

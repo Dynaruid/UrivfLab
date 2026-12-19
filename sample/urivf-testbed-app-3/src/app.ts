@@ -39,6 +39,7 @@ import { GalleryDrawer } from './gallery-drawer.ts';
 import { HostSlot, type HostPlacement } from './host-slot.ts';
 import { imageScheme, themeImages, themeImageAsset } from './image-palette.ts';
 import { ColorScreen, ElevationScreen, TypographyScreen } from './theme-screens.ts';
+import { DocumentViewerScreen } from './document-viewer.ts';
 import { PlatformViewsGallery } from './platform-views-gallery.ts';
 import { PlatformViewsScreen, type nativeEditorDemos } from './platform-views.ts';
 import { HostServicesScreen } from './host-services.ts';
@@ -64,6 +65,7 @@ const platformDestination = 4;
 const editorAndIframeExample = 7;
 const hostServicesExample = 8;
 const settingsDestination = 9;
+const documentDestination = 10;
 const destinations = [
   { page: 0, label: 'Components', icon: Icons.widgets_outlined, selected: Icons.widgets },
   { page: 1, label: 'Color', icon: Icons.format_paint_outlined, selected: Icons.format_paint },
@@ -77,6 +79,12 @@ const destinations = [
   },
   { page: 5, label: 'WebView', icon: Icons.language, selected: Icons.language },
   { page: 6, label: 'Texture', icon: Icons.image, selected: Icons.image },
+  {
+    page: documentDestination,
+    label: 'Document',
+    icon: Icons.article_outlined,
+    selected: Icons.article,
+  },
   {
     page: settingsDestination,
     label: 'Settings',
@@ -533,6 +541,8 @@ class HomeState extends RestorationMixin<Home> {
         );
       case 6:
         return new HostSlot(this.widget.options.showHost, !this.popupOpen);
+      case documentDestination:
+        return new DocumentViewerScreen();
       case settingsDestination:
         return settingsScreen(this.widget.options.application);
       case editorAndIframeExample:

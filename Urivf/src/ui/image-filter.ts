@@ -11,10 +11,11 @@ import type {
   VariableBlurQuality,
 } from './paint-effects-data.ts';
 import type { Rect } from './types.ts';
-import { encodeWebGL2Effect } from './webgl2-effect.ts';
-import type { WebGL2EffectAssets } from './webgl2-effect.ts';
+import boundedBlurEffect from './effects/bounded-blur.effect.ts';
+import { encodeGpuEffect, encodeWebGL2Effect, encodeWebGL2OnlyEffect } from './webgl2-effect.ts';
+import type { EffectAsset, WebGL2EffectAssets } from './webgl2-effect.ts';
 export type { VariableBlurQuality } from './paint-effects-data.ts';
-export type { WebGL2EffectAssets } from './webgl2-effect.ts';
+export type { EffectAsset, WebGL2EffectAssets } from './webgl2-effect.ts';
 export abstract class ImageFilter {
   protected constructor() {}
   abstract snapshot(): ImageFilterSnapshot;
@@ -65,8 +66,16 @@ export abstract class ImageFilter {
   static get isRuntimeFilterSupported(): boolean {
     return true;
   }
+  /**
+   * An SkSL layer filter. `effect` is its WGSL counterpart compiled by `urivf-wgsl`, which
+   * renderers without SkSL run instead: its parameter block holds the float uniforms in order.
+   */
   static shader(
-    program: { readonly source: string; readonly uniforms: readonly number[] },
+    program: {
+      readonly source: string;
+      readonly uniforms: readonly number[];
+      readonly effect?: EffectAsset;
+    },
     options: { readonly bounds: Rect; readonly samplingRadius?: number },
   ): ImageFilter;
   static shader(_fragmentShader: unknown): never;
@@ -84,17 +93,24 @@ export abstract class ImageFilter {
       !Array.isArray(program.uniforms)
     )
       throw new TypeError('A SkSL layer filter requires source, float uniforms and bounds');
+    const effect = 'effect' in program ? (program.effect as EffectAsset | undefined) : undefined;
     return new ValueImageFilter({
       kind: 'runtimeFilter',
       source: program.source,
       uniforms: program.uniforms,
+      ...(effect ? { gpu: encodeGpuEffect(effect, program.uniforms.length) } : {}),
       bounds: options.bounds,
       samplingRadius: options.samplingRadius ?? 0,
     });
   }
-  /** Run a compiled WGSL fragment over a display backdrop. Provide SkSL for isolated layers. */
+  /**
+   * Run a compiled WGSL fragment over a display backdrop. Provide SkSL for isolated layers.
+   *
+   * Pass the compiler's `effect.json` so renderers on WebGPU can run the WGSL itself; the
+   * WebGL2 files alone serve WebGL2 renderers only.
+   */
   static webGL2Backdrop(
-    assets: WebGL2EffectAssets,
+    assets: WebGL2EffectAssets | EffectAsset,
     {
       bounds,
       samplingRadius = 0,
@@ -112,9 +128,13 @@ export abstract class ImageFilter {
       readonly fallback?: { readonly source: string; readonly uniforms: readonly number[] };
     },
   ): ImageFilter {
+    const effect = 'wgsl' in assets ? assets : undefined;
+    const webgl2 = effect ? effect.webgl2 : (assets as WebGL2EffectAssets);
     return new ValueImageFilter({
       kind: 'runtimeFilter',
-      webGL2: encodeWebGL2Effect(assets, parameters, time, resolutionScale),
+      webGL2: encodeWebGL2Effect(webgl2, parameters, time, resolutionScale),
+      gpu: effect ? encodeGpuEffect(effect) : encodeWebGL2OnlyEffect(webgl2),
+      gpuInput: { bytes: Array.from(parameters), time, resolutionScale },
       source: fallback.source,
       uniforms: fallback.uniforms,
       bounds,
@@ -171,6 +191,7 @@ export function boundedBlur(
     {
       source: boundedBlurSource,
       uniforms: [bounds.x, bounds.y, bounds.width, bounds.height, x, y, xEnd, yEnd, axis],
+      effect: boundedBlurEffect,
     },
     { bounds, samplingRadius: Math.max(x, y, xEnd, yEnd) * 2.5 },
   );

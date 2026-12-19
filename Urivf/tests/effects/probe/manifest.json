@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "generator": "urivf-wgsl",
+  "compiler": {
+    "version": "0.1.0",
+    "nagaWasiCli": "0.1.0"
+  },
+  "assetId": "Probe",
+  "profile": "webgl2-fragment",
+  "sourceEntryPoint": "shade",
+  "entryPoint": "main",
+  "sourceSha256": "a7179d416d879c6a731cea52f071bbe3fb73d44c930d0aa16fbfc71d897ae136",
+  "definitionSha256": "87bee8266c959836bfa7a9e4f780c44d497707ec5be1b702d4db8cf78551e57c",
+  "files": {
+    "vertex.glsl": "9953cf4496f92d44352092d56ba22b3120b0bb078d2148e0f26047a251da22d2",
+    "fragment.glsl": "f6eacda3eb99fb5c6cd0a84160da8e5ace94b30f880720aefa7cab76d98fe999",
+    "webgl2-bindings.json": "9fc4051a6d41cb80c72d08d0cb1ac58b916063e15a68a45522110593cb763117",
+    "effect.json": "96517cda607f6c26e879c11b53e79fa898f12e7b3330d1c413658515aac2e6b7"
+  }
+}

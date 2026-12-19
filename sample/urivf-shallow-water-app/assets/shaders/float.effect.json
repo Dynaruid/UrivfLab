@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "assetId": "FloatCounterpart",
+  "entryPoint": "float_body",
+  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+}

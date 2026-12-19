@@ -8,6 +8,8 @@ import { Image } from './image.ts';
 import { retainResource } from './resource-retention.ts';
 import { freezeShader } from './paint-effects-data.ts';
 import type { ShaderSnapshot, TileMode, FilterQuality } from './paint-effects-data.ts';
+import { encodeGpuEffect } from './webgl2-effect.ts';
+import type { EffectAsset } from './webgl2-effect.ts';
 /** CPU descriptions own no GPU handle; a recorded frame retains image leases. */
 export abstract class Shader {
   private _debugDisposed = false;
@@ -112,9 +114,19 @@ export class ImageShader extends Shader {
 /** Urivf SkSL value shader. Float uniforms only; compilation errors surface at render.
  * Recorded frames own immutable values and remain valid after this wrapper retires.
  * This is not Flutter's asset-based FragmentProgram API.
+ *
+ * `effect` is a WGSL counterpart compiled by `urivf-wgsl`, for renderers that cannot run SkSL.
+ * Its parameter block holds the float uniforms in the order SkSL declares them.
  */
 export class RuntimeShader extends Shader {
-  constructor(source: string, uniforms: readonly number[]) {
-    super(freezeShader({ kind: 'runtime', source, uniforms }));
+  constructor(source: string, uniforms: readonly number[], effect?: EffectAsset) {
+    super(
+      freezeShader({
+        kind: 'runtime',
+        source,
+        uniforms,
+        ...(effect ? { gpu: encodeGpuEffect(effect, uniforms.length) } : {}),
+      }),
+    );
   }
 }

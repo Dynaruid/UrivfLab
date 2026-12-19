@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "assetId": "SandCounterpart",
+  "entryPoint": "sand",
+  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+}

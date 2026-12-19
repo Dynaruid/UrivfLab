@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "assetId": "Quadrants",
+  "entryPoint": "quadrants",
+  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+}

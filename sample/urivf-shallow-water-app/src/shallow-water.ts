@@ -41,17 +41,13 @@ import { SingleTickerProviderStateMixin } from '@urivf/core/framework/widgets/ti
 import { Wrap } from '@urivf/core/framework/widgets/wrap';
 import { Color } from '@urivf/core/ui/color';
 import type { Size } from '@urivf/core/ui/geometry';
-import { ImageFilter } from '@urivf/core/ui/image-filter';
+import { ImageFilter, type EffectAsset } from '@urivf/core/ui/image-filter';
 import type { Rect } from '@urivf/core/ui/types';
 import { FontWeight } from '@urivf/core/ui/typography';
 import * as M from '@urivf/material/widgets';
-import fragment from '../assets/shaders/shallow-water-webgl2/fragment.glsl?raw';
-import vertex from '../assets/shaders/shallow-water-webgl2/vertex.glsl?raw';
-import bindings from '../assets/shaders/shallow-water-webgl2/webgl2-bindings.json';
-import sandLightFragment from '../assets/shaders/sand-light-webgl2/fragment.glsl?raw';
-import pointerFragment from '../assets/shaders/pointer-water-webgl2/fragment.glsl?raw';
-import pointerVertex from '../assets/shaders/pointer-water-webgl2/vertex.glsl?raw';
-import pointerBindings from '../assets/shaders/pointer-water-webgl2/webgl2-bindings.json';
+import pointerAsset from '../assets/shaders/pointer-water-webgl2/effect.json';
+import sandLightAsset from '../assets/shaders/sand-light-webgl2/effect.json';
+import waterAsset from '../assets/shaders/shallow-water-webgl2/effect.json';
 import { Beach, type FloatBody } from './beach.ts';
 import { FloatPainter, FloatShadowPainter, GroovesPainter, SandPainter } from './beach-paint.ts';
 import {
@@ -85,16 +81,17 @@ function compactFragment(source: string): string {
     .replace(/ *([(),;{}=*<>+/]) */g, '$1')
     .replace(/\n{2,}/g, '\n');
 }
-function waterPass(source: string) {
-  return { vertex, fragment: compactFragment(source), bindings };
+// WebGPU runs the WGSL; WebGL2 renderers the compacted translation.
+function compact(asset: unknown): EffectAsset {
+  const effect = asset as EffectAsset;
+  return Object.freeze({
+    ...effect,
+    webgl2: { ...effect.webgl2, fragment: compactFragment(effect.webgl2.fragment) },
+  });
 }
-const waterEffect = waterPass(fragment);
-const sandLightEffect = waterPass(sandLightFragment);
-const pointerEffect = {
-  vertex: pointerVertex,
-  fragment: compactFragment(pointerFragment),
-  bindings: pointerBindings,
-};
+const waterEffect = compact(waterAsset);
+const sandLightEffect = compact(sandLightAsset);
+const pointerEffect = compact(pointerAsset);
 // Includes the shader's 2.5 px maximum refraction and the texture filter footprint.
 const pointerSamplingRadius = 3;
 const ink = new Color(0xff243c35);

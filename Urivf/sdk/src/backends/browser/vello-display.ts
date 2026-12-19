@@ -3,8 +3,14 @@ import type { Disposable } from '@urivf/core/foundation/disposable';
 import { RendererEvents } from '@urivf/core/hosting/renderer-events';
 import type { ResourceLease } from '@urivf/core/hosting/resources';
 import { isCurrent, paintFrameLimits, resourceKey } from '@urivf/core/ui/frame';
+import {
+  builtinEffectPrograms,
+  firstAppEffectProgram,
+} from '@urivf/core/internal/ui/builtin-effects';
 import { encodeFrame } from '@urivf/core/ui/frame-wire';
 import type { NativeFrameResource } from '@urivf/core/ui/frame-wire';
+import type { PlatformViewDrawRange } from '@urivf/core/hosting/platform-views';
+import { platformViewDrawCommands } from '@urivf/core/ui/platform-view-scene';
 import type {
   PaintFrame,
   RendererNotification,
@@ -15,12 +21,14 @@ import type {
 import { retainedBackingSize, webBackingSize } from '@urivf/skia-web/library';
 import type {
   WebBackingSize,
+  WebDisplayComposition,
   WebResourceService,
   WebSkiaResourceSource,
   WebSurfaceMetrics,
 } from '@urivf/skia-web/library';
 import type {
   VelloApi,
+  VelloEffectProgram,
   VelloFrameResult,
   VelloRasterNeed,
   VelloRuntime,
@@ -90,6 +98,22 @@ function rasterNeeds(error: unknown): readonly VelloRasterNeed[] | undefined {
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** One report for a frame drawn on several surfaces. */
+function combined(results: readonly VelloFrameResult[]): VelloFrameResult {
+  const [first, ...rest] = results;
+  if (!rest.length) return first!;
+  const effects = { ...first!.effects } as Record<keyof VelloFrameResult['effects'], number>;
+  let { drawn, paragraphs, passes } = first!;
+  for (const result of rest) {
+    drawn += result.drawn;
+    paragraphs += result.paragraphs;
+    passes += result.passes;
+    for (const key of Object.keys(effects) as (keyof typeof effects)[])
+      effects[key] += result.effects[key];
+  }
+  return { sequence: first!.sequence, drawn, paragraphs, passes, effects };
+}
 const runtimeStages = ['manifest', 'missing-file', 'integrity', 'module'];
 /** Stages after which the GPU may hold the frame, so its lease cannot return yet. */
 const uncertainStages = ['frame-fence', 'panic'];
@@ -104,6 +128,24 @@ const recoveryWindowMs = 60_000;
 const rasterAttempts = 3;
 /** The largest paragraph raster tile; larger rasters are cut, as GPUs bound texture sizes. */
 const maxRasterTile = 2048;
+
+/** Names the effect program a frame uses by its encoded form. */
+type EffectProgramResolver = (gpu: string) => number;
+
+/** A platform-view foreground canvas and the surface that draws its part of each frame. */
+interface Foreground {
+  readonly canvas: HTMLCanvasElement;
+  surface: VelloSurface | undefined;
+  /** Why the surface could not open; frames that need it are drawn whole instead. */
+  failure: string | undefined;
+  /** Identities of the entries the surface holds. */
+  readonly held: Set<number>;
+  /** Programs the surface holds. */
+  readonly programs: Set<number>;
+}
+
+/** An error that only drawing the frame in platform-view parts met; the whole frame may draw. */
+class CompositionError extends Error {}
 
 interface Entry extends NativeFrameResource {
   readonly kind: WebSkiaResourceSource['kind'];
@@ -154,16 +196,27 @@ export interface VelloDisplayReport {
  */
 export class VelloDisplay implements DirectDisplay {
   readonly failureStage: RenderFailureStage;
-  readonly compositionUnsupported = 'This render profile does not draw platform-view layers yet';
   description: string | undefined;
   private readonly events: RendererEvents;
-  private readonly pending = new Map<number, { lease: ResourceLease; started: number }>();
+  /** Frames the GPU holds, and the surfaces that have not finished each yet. */
+  private readonly pending = new Map<
+    number,
+    { lease: ResourceLease; started: number; waiting: Set<VelloSurface> }
+  >();
+  /** Platform-view foregrounds by canvas, each with a surface of its own. */
+  private readonly foregrounds = new Map<HTMLCanvasElement, Foreground>();
+  /** Why the last accepted frame did not reach every platform-view layer. */
+  private compositionFailure: string | undefined;
   private readonly entries = new Map<string, Entry>();
   /** Entries by wire identity, for the paragraphs a frame asks to rasterize. */
   private readonly identities = new Map<number, Entry>();
   /** The last resource identity given out. Identities stay unique for the display's life. */
   private sequence = 0;
   private bytes = 0;
+  /** Effect programs by their encoded form; identities stay for the display's life. */
+  private readonly programIds = new Map<string, number>();
+  /** Programs the current surface holds. */
+  private readonly registeredPrograms = new Set<number>();
   private runtime: Pick<VelloRuntime, 'open'> | undefined;
   private surface: VelloSurface | undefined;
   /** Counts the surfaces opened; a loss moves on to the next. */
@@ -219,9 +272,131 @@ export class VelloDisplay implements DirectDisplay {
   }
 
   private install(surface: VelloSurface): void {
+    this.registeredPrograms.clear();
+    for (const [id, program] of builtinEffectPrograms) {
+      surface.registerProgram(id, JSON.parse(program) as VelloEffectProgram);
+      this.registeredPrograms.add(id);
+    }
     this.surface = surface;
     this.generation++;
     this.description = surface.description;
+  }
+
+  /**
+   * The identity frames name an effect program by. The surface receives the program the first
+   * time a frame names it, so frames carry only its inputs.
+   */
+  private readonly programs = (gpu: string): number => {
+    const surface = this.surface;
+    if (!surface) throw new Error('Vello effect program without a surface');
+    return this.program(gpu, surface, this.registeredPrograms);
+  };
+
+  private program(gpu: string, surface: VelloSurface, registered: Set<number>): number {
+    let id = this.programIds.get(gpu);
+    if (id === undefined) {
+      id = firstAppEffectProgram + this.programIds.size;
+      this.programIds.set(gpu, id);
+    }
+    if (!registered.has(id)) {
+      surface.registerProgram(id, JSON.parse(gpu) as VelloEffectProgram);
+      registered.add(id);
+    }
+    return id;
+  }
+
+  /** The program resolver of a foreground's surface. */
+  private programsOn(foreground: Foreground): EffectProgramResolver {
+    return (gpu) => this.program(gpu, foreground.surface!, foreground.programs);
+  }
+
+  /**
+   * The foreground drawing on `canvas`. Its surface opens on first use; until it has, frames
+   * that need it wait.
+   */
+  private foreground(canvas: HTMLCanvasElement): Foreground {
+    let foreground = this.foregrounds.get(canvas);
+    if (foreground) return foreground;
+    const opening: Foreground = {
+      canvas,
+      surface: undefined,
+      failure: undefined,
+      held: new Set(),
+      programs: new Set(),
+    };
+    this.foregrounds.set(canvas, (foreground = opening));
+    const runtime = this.runtime;
+    if (!runtime) {
+      opening.failure = 'The Vello runtime is not loaded';
+      return opening;
+    }
+    void runtime.open(canvas, this.api).then(
+      (surface) => {
+        // A foreground released or lost while it opened never draws with it.
+        if (this.closed || this.foregrounds.get(canvas) !== opening) return surface.dispose();
+        for (const [id, program] of builtinEffectPrograms) {
+          surface.registerProgram(id, JSON.parse(program) as VelloEffectProgram);
+          opening.programs.add(id);
+        }
+        opening.surface = surface;
+      },
+      (error: unknown) => {
+        opening.failure = message(error);
+        this.report.failure(this.stageOf(error), error);
+      },
+    );
+    return opening;
+  }
+
+  /** Lets a foreground go once the GPU is done with what it drew. */
+  private dropForeground(foreground: Foreground): void {
+    if (this.foregrounds.get(foreground.canvas) === foreground)
+      this.foregrounds.delete(foreground.canvas);
+    const surface = foreground.surface;
+    foreground.surface = undefined;
+    if (!surface) return;
+    try {
+      surface.finish();
+    } catch (error) {
+      this.report.failure('vello-frame', error);
+    }
+    for (const pending of this.pending.values()) pending.waiting.delete(surface);
+    try {
+      surface.dispose();
+    } catch (error) {
+      this.report.failure('vello-frame', error);
+    }
+  }
+
+  /**
+   * Gives a foreground's surface every resource a frame names that it does not hold yet,
+   * pictures after what they draw. The display's own surface registered them first.
+   */
+  private registerOn(foreground: Foreground, resources: readonly ResourceId[]): number {
+    const surface = foreground.surface!;
+    let uploaded = 0;
+    const visit = (resource: ResourceId): void => {
+      const entry = this.resolve(resource);
+      if (foreground.held.has(entry.id)) return;
+      if (entry.kind === 'picture') {
+        const source = this.library.resourceSource(resource);
+        if (source.kind !== 'picture') throw new Error('Vello picture without its frame');
+        source.frame.resources.forEach(visit);
+        const bytes = encodeFrame(source.frame, this.resolve, {
+          format: 'web',
+          programs: this.programsOn(foreground),
+        });
+        surface.registerPicture(entry.id, entry.generation, bytes);
+        uploaded += bytes.byteLength;
+      } else if (entry.kind === 'image') {
+        const image = this.library.imagePixels(entry.resource);
+        surface.registerImage(entry.id, entry.generation, image.width, image.height, image.pixels);
+        uploaded += image.pixels.byteLength;
+      }
+      foreground.held.add(entry.id);
+    };
+    resources.forEach(visit);
+    return uploaded;
   }
 
   observe(listener: (event: RendererNotification) => void): Disposable {
@@ -272,6 +447,7 @@ export class VelloDisplay implements DirectDisplay {
         source.frame.resources.forEach(stage);
         const bytes = encodeFrame(source.frame, stage, {
           format: 'web',
+          programs: this.programs,
           allocate: (size) => {
             if (this.bytes + staged + size > workerResourceBytes)
               throw new Error('Vello picture byte budget');
@@ -314,7 +490,11 @@ export class VelloDisplay implements DirectDisplay {
       const entry = this.identities.get(need.id);
       if (entry?.kind !== 'paragraph')
         throw new Error('Vello asked for a raster of an unknown paragraph ' + need.id);
-      const raster = this.library.paragraphRaster(entry.resource, need.scale, tile, need.phase);
+      // A long paragraph draws only the tiles the frame shows; later frames add others.
+      const raster = this.library.paragraphRaster(entry.resource, need.scale, tile, need.phase, {
+        visible: need.visible,
+        cells: need.cells,
+      });
       surface.registerParagraph(entry.id, {
         generation: entry.generation,
         scale: need.scale,
@@ -331,14 +511,21 @@ export class VelloDisplay implements DirectDisplay {
     this.entries.delete(key);
     this.identities.delete(entry.id);
     this.bytes -= entry.bytes;
-    const surface = this.surface;
-    if (!surface) return;
-    try {
-      if (entry.kind === 'picture') surface.releasePicture(entry.id);
-      else if (entry.kind === 'image') surface.releaseImage(entry.id);
-      else if (entry.kind === 'paragraph') surface.releaseParagraph(entry.id);
-    } catch (error) {
-      this.report.failure('vello-frame', error);
+    const surfaces = [this.surface];
+    for (const foreground of this.foregrounds.values()) {
+      // Paragraph rasters arrive as frames ask, so any surface may hold one.
+      if (foreground.held.delete(entry.id) || entry.kind === 'paragraph')
+        surfaces.push(foreground.surface);
+    }
+    for (const surface of surfaces) {
+      if (!surface) continue;
+      try {
+        if (entry.kind === 'picture') surface.releasePicture(entry.id);
+        else if (entry.kind === 'image') surface.releaseImage(entry.id);
+        else if (entry.kind === 'paragraph') surface.releaseParagraph(entry.id);
+      } catch (error) {
+        this.report.failure('vello-frame', error);
+      }
     }
   }
 
@@ -370,7 +557,12 @@ export class VelloDisplay implements DirectDisplay {
     };
   }
 
-  submit(frame: PaintFrame, lease: ResourceLease): SubmitResult {
+  submit(
+    frame: PaintFrame,
+    lease: ResourceLease,
+    _diagnostics?: unknown,
+    composition?: WebDisplayComposition,
+  ): SubmitResult {
     if (this.closed) return { status: 'rejected', reason: 'closed' };
     const metrics = this.metrics;
     if (!metrics || !isCurrent(frame, this.owner, metrics))
@@ -393,30 +585,87 @@ export class VelloDisplay implements DirectDisplay {
       );
       return { status: 'rejected', reason: 'oversize' };
     }
-    let result: VelloFrameResult | undefined,
-      encodedBytes: number,
-      uploadBytes: number,
-      rasterized = 0;
+    const layers = (composition?.layers ?? []).map(({ canvas, range }) => ({
+      foreground: this.foreground(canvas as HTMLCanvasElement),
+      range,
+    }));
+    for (const { foreground } of layers)
+      if (foreground.failure)
+        throw new CompositionError(
+          'A platform-view foreground surface could not open: ' + foreground.failure,
+        );
+    // Nothing is staged yet; the frame waits for the surfaces still opening.
+    if (layers.some(({ foreground }) => !foreground.surface))
+      return { status: 'rejected', reason: 'busy' };
+    // Every surface builds and checks its part before any draws, so a part one refuses
+    // reaches no GPU and the frame may still be drawn whole with the same lease.
+    const staged: VelloSurface[] = [];
+    const discard = () => {
+      for (const each of staged) each.discard();
+    };
+    let result: VelloFrameResult, encodedBytes: number, uploadBytes: number;
+    let rasterized = 0;
     try {
       uploadBytes = this.register(frame, surface);
-      const bytes = encodeFrame(frame, this.resolve, { format: 'web' });
+      const bytes = this.encodePart(frame, composition?.background, this.programs);
       encodedBytes = bytes.byteLength;
-      for (let attempt = 1; !result; attempt++)
-        try {
-          result = surface.submit(bytes, target);
-        } catch (error) {
-          const needs = rasterNeeds(error);
-          if (!needs || attempt === rasterAttempts) throw error;
-          rasterized += this.rasterize(needs, surface);
-        }
+      [result, rasterized] = this.stage(surface, bytes, target);
+      staged.push(surface);
     } catch (error) {
+      discard();
       return this.refuse(error);
+    }
+    const results = [result];
+    for (const { foreground, range } of layers) {
+      const layer = foreground.surface!;
+      try {
+        uploadBytes += this.registerOn(foreground, frame.resources);
+        const bytes = this.encodePart(frame, range, this.programsOn(foreground));
+        encodedBytes += bytes.byteLength;
+        const [part, count] = this.stage(layer, bytes, target);
+        staged.push(layer);
+        results.push(part);
+        rasterized += count;
+      } catch (error) {
+        discard();
+        this.report.failure('vello-frame', error);
+        const unsupported = unsupportedOf(error);
+        if (unsupported) this.report.refused(unsupported);
+        // A foreground that failed this way may hold resources half registered.
+        this.dropForeground(foreground);
+        throw new CompositionError(
+          'A platform-view foreground cannot draw its part of the frame: ' + message(error),
+          { cause: error },
+        );
+      }
+    }
+    // The display's own surface draws first: when it fails, no surface has the frame.
+    try {
+      surface.present();
+    } catch (error) {
+      discard();
+      return this.refuse(error);
+    }
+    const waiting = new Set([surface]);
+    for (const { foreground } of layers) {
+      const layer = foreground.surface!;
+      try {
+        layer.present();
+        waiting.add(layer);
+      } catch (error) {
+        // Other surfaces hold the frame now: it is accepted, and the platform views fail so
+        // the next frames draw whole.
+        this.compositionFailure ??=
+          'A platform-view foreground could not draw the frame: ' + message(error);
+        this.report.failure('vello-frame', error);
+        this.dropForeground(foreground);
+      }
     }
     this.backing = { width: target.width, height: target.height, scale: target.scale };
     lease.transfer();
-    this.pending.set(sequence, { lease, started: performance.now() });
+    this.pending.set(sequence, { lease, started: performance.now(), waiting });
     this.events.accepted(sequence, frame.token);
-    this.report.frame(result, encodedBytes);
+    this.report.frame(combined(results), encodedBytes);
     this.report.resources(this.bytes, uploadBytes);
     try {
       this.report.textures(surface.takeTextureStats(), rasterized);
@@ -425,6 +674,47 @@ export class VelloDisplay implements DirectDisplay {
     }
     this.schedule();
     return { status: 'accepted', submission: sequence };
+  }
+
+  /** Whether `submit` threw because only drawing in platform-view parts failed. */
+  compositionFailed(error: unknown): boolean {
+    return error instanceof CompositionError;
+  }
+
+  /** Why the last accepted frame did not reach every platform-view layer, once. */
+  takeCompositionFailure(): string | undefined {
+    const failure = this.compositionFailure;
+    this.compositionFailure = undefined;
+    return failure;
+  }
+
+  /** The Web frame of `range` of the frame, or the whole frame. */
+  private encodePart(
+    frame: PaintFrame,
+    range: PlatformViewDrawRange | undefined,
+    programs: EffectProgramResolver,
+  ): Uint8Array {
+    const part = range
+      ? { ...frame, commands: platformViewDrawCommands(frame.commands, range) }
+      : frame;
+    return encodeFrame(part, this.resolve, { format: 'web', programs });
+  }
+
+  /** Stages a frame, rasterizing the paragraphs it asks for. Returns how many it rasterized. */
+  private stage(
+    surface: VelloSurface,
+    bytes: Uint8Array,
+    target: VelloTarget,
+  ): [VelloFrameResult, number] {
+    let rasterized = 0;
+    for (let attempt = 1; ; attempt++)
+      try {
+        return [surface.stage(bytes, target), rasterized];
+      } catch (error) {
+        const needs = rasterNeeds(error);
+        if (!needs || attempt === rasterAttempts) throw error;
+        rasterized += this.rasterize(needs, surface);
+      }
   }
 
   /**
@@ -456,6 +746,8 @@ export class VelloDisplay implements DirectDisplay {
     let reason: string | undefined;
     try {
       reason = this.surface?.lost();
+      // A lost foreground loses the frames it drew too; the display starts over.
+      for (const { surface } of this.foregrounds.values()) reason ??= surface?.lost();
     } catch (error) {
       reason = message(error);
     }
@@ -479,11 +771,15 @@ export class VelloDisplay implements DirectDisplay {
   pollCompletedFrames(): void {
     const surface = this.surface;
     if (this.closed || this.lost || this.failed || !surface || !this.pending.size) return;
-    let done: readonly number[];
+    const surfaces = [surface];
+    for (const { surface: layer } of this.foregrounds.values()) if (layer) surfaces.push(layer);
+    const done: [VelloSurface, readonly number[]][] = [];
     try {
-      done = surface.poll();
-      const fault = surface.takeFault();
-      if (fault !== undefined) this.report.failure('vello-frame', fault);
+      for (const each of surfaces) {
+        done.push([each, each.poll()]);
+        const fault = each.takeFault();
+        if (fault !== undefined) this.report.failure('vello-frame', fault);
+      }
     } catch (error) {
       this.failed = true;
       this.clearTimer();
@@ -496,10 +792,12 @@ export class VelloDisplay implements DirectDisplay {
       this.recover();
       return;
     }
-    for (const sequence of done) {
-      // The surface reports each frame once; one it did not receive is not ours to retire.
-      const pending = this.pending.get(sequence);
-      if (!pending) continue;
+    // The surface reports each frame once; one it did not receive is not ours to retire.
+    for (const [each, sequences] of done)
+      for (const sequence of sequences) this.pending.get(sequence)?.waiting.delete(each);
+    for (const [sequence, pending] of this.pending) {
+      // A frame retires once every surface that drew it is done with it.
+      if (pending.waiting.size) continue;
       this.pending.delete(sequence);
       try {
         pending.lease.returnBy('renderer');
@@ -533,6 +831,8 @@ export class VelloDisplay implements DirectDisplay {
     this.lost = true;
     this.clearTimer();
     this.releasePending('discarded');
+    // Their surfaces open again when a frame needs them.
+    for (const foreground of [...this.foregrounds.values()]) this.disposeForeground(foreground);
     // Resources live in the surface. Its replacement starts empty and receives them again.
     this.entries.clear();
     this.identities.clear();
@@ -595,7 +895,24 @@ export class VelloDisplay implements DirectDisplay {
   parkCanvas(): boolean {
     return false;
   }
-  releaseCanvas(): void {}
+
+  /** A platform-view foreground canvas is gone; its surface goes once its frames are done. */
+  releaseCanvas(canvas: HTMLCanvasElement): void {
+    const foreground = this.foregrounds.get(canvas);
+    if (foreground) this.dropForeground(foreground);
+  }
+
+  /** Disposes a foreground's surface without waiting: its frames were let go. */
+  private disposeForeground(foreground: Foreground): void {
+    this.foregrounds.delete(foreground.canvas);
+    const surface = foreground.surface;
+    foreground.surface = undefined;
+    try {
+      surface?.dispose();
+    } catch (error) {
+      this.report.failure('vello-frame', error);
+    }
+  }
 
   dispose(): void {
     if (this.closed) return;
@@ -606,7 +923,10 @@ export class VelloDisplay implements DirectDisplay {
     this.surface = undefined;
     try {
       // Let WebGL2 finish reading the frames in flight before their leases return.
-      if (!this.lost) surface?.finish();
+      if (!this.lost) {
+        surface?.finish();
+        for (const { surface: layer } of this.foregrounds.values()) layer?.finish();
+      }
     } catch (error) {
       this.report.failure('vello-frame', error);
     }
@@ -617,6 +937,7 @@ export class VelloDisplay implements DirectDisplay {
       this.identities.clear();
       this.bytes = 0;
       this.events.drain();
+      for (const foreground of [...this.foregrounds.values()]) this.disposeForeground(foreground);
       surface?.dispose();
     }
   }

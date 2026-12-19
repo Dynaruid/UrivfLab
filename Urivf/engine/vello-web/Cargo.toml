@@ -20,8 +20,16 @@ js-sys = "=0.3.107"
 web-sys = { version = "=0.3.107", features = [
   "HtmlCanvasElement",
   "WebGl2RenderingContext",
+  "WebGlBuffer",
+  "WebGlFramebuffer",
+  "WebGlProgram",
+  "WebGlRenderbuffer",
+  "WebGlSampler",
+  "WebGlShader",
   "WebGlSync",
   "WebGlTexture",
+  "WebGlUniformLocation",
+  "WebGlVertexArrayObject",
 ] }
 
 [profile.release]

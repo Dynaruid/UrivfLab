@@ -216,7 +216,7 @@ test('the module refuses frames beyond the record budget', () => {
   const header = new Uint8Array(104);
   const view = new DataView(header.buffer);
   view.setUint32(0, 0x574c5a4e, true);
-  view.setUint32(4, 1, true);
+  view.setUint32(4, 2, true);
   view.setUint32(8, 104 + 4097 * 72, true);
   view.setUint32(12, 4097, true);
   assert.throws(

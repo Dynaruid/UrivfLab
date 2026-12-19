@@ -44,9 +44,12 @@ export const velloCommandSupport: { readonly [Op in PaintCommand['op']]: VelloSu
     drawOval: 'partial',
     drawRRect: 'partial',
     drawLine: 'partial',
-    // Layers with a color filter, shader, mask or image filter are refused.
+    // Layers with a color filter, shader or mask are refused, and those with an image filter
+    // `velloImageFilterSupport` refuses.
     saveLayer: 'partial',
-    saveBackdropFilter: 'refused',
+    // The filter runs in effect passes between parts of the scene. Refused inside a layer Vello
+    // draws in place, and for filters `velloImageFilterSupport` refuses.
+    saveBackdropFilter: 'partial',
     // Difference clips of a path are refused.
     clipRect: 'partial',
     clipRRect: 'partial',
@@ -65,7 +68,9 @@ export const velloShaderSupport: { readonly [Kind in ShaderSnapshot['kind']]: Ve
     sweep: 'partial',
     // Image shaders with a color filter or a perspective matrix are refused.
     image: 'partial',
-    runtime: 'refused',
+    // SkSL with a WGSL counterpart runs it in a pass of its own, which the draw fills with;
+    // SkSL alone, a color filter or a rotated transform is refused.
+    runtime: 'partial',
   });
 
 /** Color filters fold into solid colors and gradient stops; on images they are refused. */
@@ -81,17 +86,22 @@ export const velloColorFilterSupport: {
 export const velloImageFilterSupport: {
   readonly [Kind in ImageFilterSnapshot['kind']]: VelloSupport;
 } = Object.freeze({
-  blur: 'refused',
+  // Vello blurs a layer itself; a backdrop blur, a bounded blur and a blur a backdrop inside
+  // the layer reads run as effect passes. A bounded blur inside `compose` is refused.
+  blur: 'partial',
   dilate: 'refused',
   erode: 'refused',
   matrix: 'refused',
-  compose: 'refused',
+  // Chains of blurs and color matrices.
+  compose: 'partial',
   colorMode: 'refused',
-  colorMatrix: 'refused',
+  colorMatrix: 'partial',
   linearToSrgb: 'refused',
   srgbToLinear: 'refused',
-  runtimeFilter: 'refused',
-  variableBlur: 'refused',
+  // Effects with a WGSL program (or a WebGL2 one on WebGL2); SkSL alone is refused.
+  runtimeFilter: 'partial',
+  // Without a quality setting, which only the SkSL program reads.
+  variableBlur: 'partial',
 });
 
 /**

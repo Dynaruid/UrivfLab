@@ -7,7 +7,7 @@ export type VelloApi = 'webgpu' | 'webgl2';
 /** Written by the package build next to the files it describes. */
 export interface VelloRuntimeManifest {
   readonly schema: 'urivf.vello/v1';
-  readonly abi: 3;
+  readonly abi: 4;
   readonly version: string;
   readonly engine: {
     readonly velloGpu: string;
@@ -49,6 +49,9 @@ export type VelloFailureStage =
   | 'image-size'
   | 'image-budget'
   | 'raster-budget'
+  | 'program-invalid'
+  | 'program-compile'
+  | 'program-budget'
   | 'panic';
 
 /** Commands a frame needs that the renderer cannot draw yet. */
@@ -73,6 +76,39 @@ export interface VelloRasterNeed {
    * quarter pixel the paragraph's origin falls on, where Ganesh places glyphs.
    */
   readonly phase: number;
+  /** The part of the paragraph the frame shows, in paragraph units. */
+  readonly visible: {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+  };
+  /**
+   * Grid cells, as `[column, row]`, of the raster the surface holds that the frame shows and
+   * the surface lacks. Empty when it holds no raster at this scale and phase: draw the cells
+   * `visible` touches then.
+   */
+  readonly cells: readonly (readonly [number, number])[];
+}
+
+/** Reads `id, scale, phase, left, top, right, bottom, cell count, cells…` records. */
+function rasterNeeds(values: Float64Array): VelloRasterNeed[] {
+  const needs: VelloRasterNeed[] = [];
+  for (let at = 0; at + 8 <= values.length;) {
+    const [id, scale, phase, left, top, right, bottom, count] = values.subarray(at, at + 8);
+    at += 8;
+    const cells: [number, number][] = [];
+    for (let cell = 0; cell < count! && at + 2 <= values.length; cell++, at += 2)
+      cells.push([values[at]!, values[at + 1]!]);
+    needs.push({
+      id: id!,
+      scale: scale!,
+      phase: phase!,
+      visible: { left: left!, top: top!, right: right!, bottom: bottom! },
+      cells,
+    });
+  }
+  return needs;
 }
 
 export class VelloError extends Error {
@@ -107,6 +143,58 @@ export interface VelloFrameResult {
   readonly drawn: number;
   /** Paragraph draws, each from a raster the surface holds. */
   readonly paragraphs: number;
+  /** GPU passes the frame took: Vello scenes, region copies and effect programs. */
+  readonly passes: number;
+  readonly effects: VelloEffectCounts;
+}
+
+/** The effects a frame ran, by what ran them. */
+export interface VelloEffectCounts {
+  readonly backdrops: number;
+  /** Layers drawn apart and run through an effect. */
+  readonly filteredLayers: number;
+  /** Layers drawn apart because a backdrop inside them reads their content. */
+  readonly isolatedLayers: number;
+  /** Program runs of an app's own WGSL effect, or its WebGL2 translation. */
+  readonly appPrograms: number;
+  /** Program runs of the WGSL counterpart an SkSL effect carries. */
+  readonly counterparts: number;
+  /** Program runs of the SDK's own effects: blurs and color matrices. */
+  readonly builtins: number;
+  /** Layer blurs Vello draws itself. */
+  readonly velloBlurs: number;
+  /**
+   * Draws whose SkSL runtime shader paint ran its WGSL counterpart in a pass of its own, then
+   * filled with the result. Each is also one of `counterparts`.
+   */
+  readonly shaderPaints: number;
+}
+
+/**
+ * An effect program as `GpuEffectProgram` carries it: WGSL for WebGPU, its GLSL ES 3.00
+ * translation for WebGL2, and how parameters reach each.
+ */
+export interface VelloEffectProgram {
+  readonly wgsl: {
+    readonly source: string;
+    readonly entryPoint: string;
+    readonly texture: boolean;
+    readonly sampler: boolean;
+    readonly frame: boolean;
+    /** WGSL bytes of the parameter block; zero when the program reads none. */
+    readonly parameters: number;
+  } | null;
+  readonly webgl2: {
+    readonly vertex: string;
+    readonly fragment: string;
+    readonly sampler: string | null;
+    readonly frame: { readonly name: string; readonly size: number } | null;
+    readonly parameters: { readonly name: string; readonly size: number } | null;
+  };
+  /** `[std140 offset, WGSL offset, length]` triples. */
+  readonly spans: readonly number[];
+  /** The std140 offset of each float an SkSL counterpart takes; `null` for parameter bytes. */
+  readonly floats: readonly number[] | null;
 }
 
 /** One tile of a paragraph raster, in raster pixels. */
@@ -125,6 +213,11 @@ export interface VelloParagraphRaster {
   /** The paragraph-local point raster pixel (0, 0) shows. */
   readonly left: number;
   readonly top: number;
+  /** The whole raster's pixels, and the square tiles of the grid it is cut into. */
+  readonly width: number;
+  readonly height: number;
+  readonly tile: number;
+  /** Some tiles of the grid; tiles of the same raster the surface holds already stay. */
   readonly tiles: readonly VelloRasterTile[];
   /** Premultiplied RGBA rows of each tile in turn. */
   readonly pixels: Uint8Array;
@@ -156,16 +249,33 @@ export interface VelloSurface {
     pixels: Uint8Array,
   ): void;
   releaseImage(id: number): void;
-  /** Keep a paragraph raster, replacing any earlier one of that paragraph. */
+  /**
+   * Keep tiles of a paragraph raster. Tiles of the raster held at the same scale, phase and
+   * grid join it; any other raster of the paragraph is replaced.
+   */
   registerParagraph(id: number, raster: VelloParagraphRaster): void;
   releaseParagraph(id: number): void;
   takeTextureStats(): VelloTextureStats;
+  /**
+   * Keep an effect program that frames name by `id`, replacing any earlier one. WebGL2
+   * compiles it at once and fails with `program-compile` when it does not build.
+   */
+  registerProgram(id: number, program: VelloEffectProgram): void;
   /**
    * Draw one Web frame. The GPU work is still pending when this returns. Fails with
    * `frame-rasters` and the paragraphs to rasterize when the surface lacks one; nothing
    * reaches the GPU then.
    */
   submit(frame: Uint8Array, target: VelloTarget): VelloFrameResult;
+  /**
+   * Build and check one Web frame as `submit` does, without drawing it. `present` draws it
+   * and `discard` drops it. A frame drawn on several surfaces is staged on each before any
+   * draws, so one a surface refuses reaches none. Releasing a resource drops a staged frame.
+   */
+  stage(frame: Uint8Array, target: VelloTarget): VelloFrameResult;
+  /** Draw the staged frame. */
+  present(): void;
+  discard(): void;
   /** Wait for the GPU to finish; WebGPU cannot wait and returns at once. */
   finish(): void;
   /** Sequences of the frames the GPU finished since the last call. */
@@ -203,11 +313,29 @@ interface WasmSurface {
     phase: number,
     left: number,
     top: number,
+    width: number,
+    height: number,
+    tile: number,
     tiles: Float64Array,
     pixels: Uint8Array,
   ): void;
   release_paragraph(id: number): boolean;
   take_texture_stats(): Float64Array;
+  register_program(
+    id: number,
+    wgsl: string | undefined,
+    entry_point: string,
+    wgsl_inputs: number,
+    wgsl_parameters: number,
+    vertex: string,
+    fragment: string,
+    sampler: string | undefined,
+    frame: string | undefined,
+    parameters: string | undefined,
+    parameter_bytes: number,
+    spans: Uint32Array,
+    floats: Uint32Array | undefined,
+  ): void;
   submit(
     bytes: Uint8Array,
     width: number,
@@ -217,6 +345,17 @@ interface WasmSurface {
     bottom: number,
     scale: number,
   ): Float64Array;
+  stage(
+    bytes: Uint8Array,
+    width: number,
+    height: number,
+    left: number,
+    right: number,
+    bottom: number,
+    scale: number,
+  ): Float64Array;
+  present(): void;
+  discard(): void;
   poll(): Float64Array;
   finish(): void;
   lost(): string | undefined;
@@ -231,7 +370,7 @@ interface WasmModule {
   open_webgl2(canvas: HTMLCanvasElement): WasmSurface;
 }
 
-const abi = 3;
+const abi = 4;
 const files = ['vello-web.mjs', 'vello-web.wasm'] as const;
 const maxFileBytes = 16 * 1024 * 1024;
 const hex = /^[a-f0-9]{64}$/;
@@ -345,13 +484,7 @@ async function instantiate(
                 : [],
             }
           : undefined,
-        needs
-          ? Array.from({ length: Math.floor(needs.length / 3) }, (_, index) => ({
-              id: needs[index * 3]!,
-              scale: needs[index * 3 + 1]!,
-              phase: needs[index * 3 + 2]!,
-            }))
-          : undefined,
+        needs ? rasterNeeds(needs) : undefined,
       );
     }
     let panic: string | undefined;
@@ -396,6 +529,45 @@ async function instantiate(
       let open = true;
       const description = call(() => surface.describe());
       const maxDimension = call(() => surface.max_dimension());
+      type Draw = (
+        bytes: Uint8Array,
+        width: number,
+        height: number,
+        left: number,
+        right: number,
+        bottom: number,
+        scale: number,
+      ) => Float64Array;
+      const frameResult = (draw: Draw, frame: Uint8Array, target: VelloTarget) => {
+        const result = call(() =>
+          draw(
+            frame,
+            target.width,
+            target.height,
+            target.left,
+            target.right,
+            target.bottom,
+            target.scale,
+          ),
+        );
+        const at = (index: number) => result[index] ?? 0;
+        return {
+          sequence: at(0),
+          drawn: at(1),
+          paragraphs: at(2),
+          passes: at(3),
+          effects: {
+            backdrops: at(4),
+            filteredLayers: at(5),
+            isolatedLayers: at(6),
+            appPrograms: at(7),
+            counterparts: at(8),
+            builtins: at(9),
+            velloBlurs: at(10),
+            shaderPaints: at(11),
+          },
+        };
+      };
       return {
         api,
         description,
@@ -423,6 +595,9 @@ async function instantiate(
               raster.phase,
               raster.left,
               raster.top,
+              raster.width,
+              raster.height,
+              raster.tile,
               tiles,
               raster.pixels,
             ),
@@ -437,19 +612,33 @@ async function instantiate(
             : [];
           return { images, imageBytes, rasters, rasterBytes, uploadedRasterBytes: uploaded };
         },
-        submit(frame, target) {
-          const result = call(() =>
-            surface.submit(
-              frame,
-              target.width,
-              target.height,
-              target.left,
-              target.right,
-              target.bottom,
-              target.scale,
+        registerProgram(id, program) {
+          const { wgsl, webgl2 } = program;
+          call(() =>
+            surface.register_program(
+              id,
+              wgsl?.source,
+              wgsl?.entryPoint ?? '',
+              wgsl ? (wgsl.texture ? 1 : 0) | (wgsl.sampler ? 2 : 0) | (wgsl.frame ? 4 : 0) : 0,
+              wgsl?.parameters ?? 0,
+              webgl2.vertex,
+              webgl2.fragment,
+              webgl2.sampler ?? undefined,
+              webgl2.frame?.name,
+              webgl2.parameters?.name,
+              webgl2.parameters?.size ?? 0,
+              Uint32Array.from(program.spans),
+              program.floats ? Uint32Array.from(program.floats) : undefined,
             ),
           );
-          return { sequence: result[0]!, drawn: result[1]!, paragraphs: result[2]! };
+        },
+        submit: (frame, target) => frameResult(surface.submit.bind(surface), frame, target),
+        stage: (frame, target) => frameResult(surface.stage.bind(surface), frame, target),
+        present() {
+          call(() => surface.present());
+        },
+        discard() {
+          call(() => surface.discard());
         },
         finish() {
           if (open) call(() => surface.finish());

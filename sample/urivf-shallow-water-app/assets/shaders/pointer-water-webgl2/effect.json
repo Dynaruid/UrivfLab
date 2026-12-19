@@ -1,0 +1,167 @@
+{
+  "schema": 1,
+  "profile": "urivf-effect",
+  "assetId": "PointerWater",
+  "entryPoint": "shade",
+  "wgsl": "// SPDX-License-Identifier: BSD-3-Clause\nstruct Frame {\n    input_size: vec2u, output_size: vec2u, origin: vec2f, scale: f32, time: f32,\n}\nstruct Field {\n    grid: vec4f,     // patch origin.xy and sample spacing.xy\n    beach: vec4f,    // viewport size, shoreline offset and maximum encoded slope\n    slopes: array<vec4u, 137>,\n}\n@group(0) @binding(0) var water_image: texture_2d<f32>;\n@group(0) @binding(1) var water_sampler: sampler;\n@group(0) @binding(2) var<uniform> frame: Frame;\n@group(1) @binding(0) var<uniform> field: Field;\n\nfn gradient(node: vec2i) -> vec2f {\n    let n = clamp(node, vec2i(0), vec2i(32));\n    let i = n.y*33 + n.x;\n    let pair = field.slopes[i/8][(i/2)%4] >> u32(16*(i%2));\n    let sx = i32(pair << 24u) >> 24u;\n    let sy = i32(pair << 16u) >> 24u;\n    return vec2f(f32(sx),f32(sy)) * (field.beach.w/127.0);\n}\n\n@fragment\nfn shade(@location(0) uv: vec2f) -> @location(0) vec4f {\n    let texels = vec2f(frame.input_size);\n    let p = frame.origin + vec2f(uv.x, 1.0-uv.y)*texels/frame.scale;\n    let g = clamp((p-field.grid.xy)/field.grid.zw, vec2f(0), vec2f(32));\n    let node = vec2i(min(floor(g), vec2f(31)));\n    let f = g - vec2f(node);\n    let dx = vec2i(1,0);\n    let dy = vec2i(0,1);\n    let a = gradient(node);\n    let b = gradient(node+dx);\n    let c = gradient(node+dy);\n    let d = gradient(node+dx+dy);\n    let slope = mix(mix(a,b,f.x), mix(c,d,f.x), f.y);\n    let centred = p - 0.5*field.beach.xy;\n    let along = dot(centred, vec2f(0.8,-0.6));\n    let shore = dot(centred,vec2f(0.6,0.8)) + field.beach.z +\n        dot(vec3f(11,7,3.5),sin(along*vec3f(0.013,0.038,0.087) + frame.time*vec3f(-0.38,-1,0.72)));\n    let wet = smoothstep(1.5,14.0,shore);\n    // Refract the already lit scene through the local disturbance.\n    let depth = smoothstep(0.0,85.0,shore);\n    let bend = wet*slope*mix(7.0,22.0,depth);\n    let offset = bend/sqrt(1.0+dot(bend,bend)/6.25);\n    let sample_uv = clamp(uv+vec2f(offset.x,-offset.y)*frame.scale/texels, 0.5/texels, 1.0-0.5/texels);\n    let water = textureSample(water_image,water_sampler,sample_uv);\n    // Change in reflected sunlight as the local wave tilts toward the same\n    // sun and viewer as the main surface. A resting patch adds zero light.\n    let half_dir = vec3f(0.12,-0.36,0.9252) - normalize(vec3f(0.44,0.10,-0.892));\n    let sun_slope = -half_dir.xy/half_dir.z;\n    let delta = slope-sun_slope;\n    let response = wet*(exp(-dot(delta,delta)/0.075)-exp(-dot(sun_slope,sun_slope)/0.075));\n    let reflected = mix(water.rgb, vec3f(1.0,0.985,0.95)*water.a, max(response,0.0));\n    return vec4f(reflected*(1.0+0.40*min(response,0.0)),water.a);\n}\n",
+  "webgl2": {
+    "vertex": "#version 300 es\nprecision highp float;\nsmooth out vec2 _vs2fs_location0;\nvoid main() {\n    vec2 uv = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n    _vs2fs_location0 = uv;\n    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n}\n",
+    "fragment": "#version 300 es\nlayout(std140) uniform;\n\nprecision highp float;\nprecision highp int;\n\nstruct Frame {\n    uvec2 input_size;\n    uvec2 output_size;\n    vec2 origin;\n    float scale;\n    float time;\n};\nstruct Field {\n    vec4 grid;\n    vec4 beach;\n    uvec4 slopes[137];\n};\nuniform highp sampler2D _group_0_binding_0_fs;\n\nuniform Frame_block_0Fragment { Frame _group_0_binding_2_fs; };\n\nuniform Field_block_1Fragment { Field _group_1_binding_0_fs; };\n\nsmooth in vec2 _vs2fs_location0;\nlayout(location = 0) out vec4 _fs2p_location0;\n\nvec2 gradient(ivec2 node) {\n    ivec2 n = min(max(node, ivec2(0)), ivec2(32));\n    int i = ((n.y * 33) + n.x);\n    uint _e21 = _group_1_binding_0_fs.slopes[(i / 8)][((i / 2) % 4)];\n    uint pair = (_e21 >> uint((16 * (i % 2))));\n    int sx = (int((pair << 24u)) >> 24u);\n    int sy = (int((pair << 16u)) >> 24u);\n    float _e44 = _group_1_binding_0_fs.beach.w;\n    return (vec2(float(sx), float(sy)) * (_e44 / 127.0));\n}\n\nvoid main() {\n    vec2 uv = _vs2fs_location0;\n    uvec2 _e3 = _group_0_binding_2_fs.input_size;\n    vec2 texels = vec2(_e3);\n    vec2 _e7 = _group_0_binding_2_fs.origin;\n    float _e16 = _group_0_binding_2_fs.scale;\n    vec2 p = (_e7 + ((vec2(uv.x, (1.0 - uv.y)) * texels) / vec2(_e16)));\n    vec4 _e22 = _group_1_binding_0_fs.grid;\n    vec4 _e27 = _group_1_binding_0_fs.grid;\n    vec2 g = clamp(((p - _e22.xy) / _e27.zw), vec2(0.0), vec2(32.0));\n    ivec2 node_1 = ivec2(min(floor(g), vec2(31.0)));\n    vec2 f = (g - vec2(node_1));\n    ivec2 dx = ivec2(1, 0);\n    ivec2 dy = ivec2(0, 1);\n    vec2 _e48 = gradient(node_1);\n    vec2 _e50 = gradient((node_1 + dx));\n    vec2 _e52 = gradient((node_1 + dy));\n    vec2 _e55 = gradient(((node_1 + dx) + dy));\n    vec2 slope = mix(mix(_e48, _e50, f.x), mix(_e52, _e55, f.x), f.y);\n    vec4 _e64 = _group_1_binding_0_fs.beach;\n    vec2 centred = (p - (0.5 * _e64.xy));\n    float along = dot(centred, vec2(0.8, -0.6));\n    float _e80 = _group_1_binding_0_fs.beach.z;\n    float _e93 = _group_0_binding_2_fs.time;\n    float shore = ((dot(centred, vec2(0.6, 0.8)) + _e80) + dot(vec3(11.0, 7.0, 3.5), sin(((along * vec3(0.013, 0.038, 0.087)) + (_e93 * vec3(-0.38, -1.0, 0.72))))));\n    float wet = smoothstep(1.5, 14.0, shore);\n    float depth = smoothstep(0.0, 85.0, shore);\n    vec2 bend = ((wet * slope) * mix(7.0, 22.0, depth));\n    vec2 offset = (bend / vec2(sqrt((1.0 + (dot(bend, bend) / 6.25)))));\n    float _e128 = _group_0_binding_2_fs.scale;\n    vec2 sample_uv = clamp((uv + ((vec2(offset.x, -(offset.y)) * _e128) / texels)), (vec2(0.5) / texels), (vec2(1.0) - (vec2(0.5) / texels)));\n    vec4 water = texture(_group_0_binding_0_fs, vec2(sample_uv));\n    vec3 half_dir = (vec3(0.12, -0.36, 0.9252) - normalize(vec3(0.44, 0.1, -0.892)));\n    vec2 sun_slope = (-(half_dir.xy) / vec2(half_dir.z));\n    vec2 delta = (slope - sun_slope);\n    float response = (wet * (exp((-(dot(delta, delta)) / 0.075)) - exp((-(dot(sun_slope, sun_slope)) / 0.075))));\n    vec3 reflected = mix(water.xyz, (vec3(1.0, 0.985, 0.95) * water.w), max(response, 0.0));\n    _fs2p_location0 = vec4((reflected * (1.0 + (0.4 * min(response, 0.0)))), water.w);\n    return;\n}\n\n",
+    "bindings": {
+      "schema": 1,
+      "profile": "webgl2-fragment",
+      "samplers": [
+        {
+          "name": "_group_0_binding_0_fs",
+          "textureUnit": 0,
+          "texture": {
+            "group": 0,
+            "binding": 0
+          },
+          "sampler": {
+            "group": 0,
+            "binding": 1
+          }
+        }
+      ],
+      "uniforms": [
+        {
+          "name": "Frame_block_0Fragment",
+          "sourceName": "frame",
+          "binding": {
+            "group": 0,
+            "binding": 2
+          },
+          "slot": 0,
+          "wgslSize": 32,
+          "layout": {
+            "kind": "struct",
+            "alignment": 16,
+            "size": 32,
+            "members": [
+              {
+                "name": "input_size",
+                "offset": 0,
+                "wgslOffset": 0,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "u32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "output_size",
+                "offset": 8,
+                "wgslOffset": 8,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "u32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "origin",
+                "offset": 16,
+                "wgslOffset": 16,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "scale",
+                "offset": 24,
+                "wgslOffset": 24,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "f32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              },
+              {
+                "name": "time",
+                "offset": 28,
+                "wgslOffset": 28,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "f32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "Field_block_1Fragment",
+          "sourceName": "field",
+          "binding": {
+            "group": 1,
+            "binding": 0
+          },
+          "slot": 1,
+          "wgslSize": 2224,
+          "layout": {
+            "kind": "struct",
+            "alignment": 16,
+            "size": 2224,
+            "members": [
+              {
+                "name": "grid",
+                "offset": 0,
+                "wgslOffset": 0,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 4,
+                  "alignment": 16,
+                  "size": 16
+                }
+              },
+              {
+                "name": "beach",
+                "offset": 16,
+                "wgslOffset": 16,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 4,
+                  "alignment": 16,
+                  "size": 16
+                }
+              },
+              {
+                "name": "slopes",
+                "offset": 32,
+                "wgslOffset": 32,
+                "layout": {
+                  "kind": "array",
+                  "alignment": 16,
+                  "size": 2192,
+                  "count": 137,
+                  "stride": 16,
+                  "wgslStride": 16,
+                  "element": {
+                    "kind": "vector",
+                    "scalar": "u32",
+                    "length": 4,
+                    "alignment": 16,
+                    "size": 16
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

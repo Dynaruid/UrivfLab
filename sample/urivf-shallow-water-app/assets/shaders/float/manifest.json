@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "generator": "urivf-wgsl",
+  "compiler": {
+    "version": "0.1.0",
+    "nagaWasiCli": "0.1.0"
+  },
+  "assetId": "FloatCounterpart",
+  "profile": "webgl2-fragment",
+  "sourceEntryPoint": "float_body",
+  "entryPoint": "main",
+  "sourceSha256": "0f36553b32d1745b3ccb0a0cd3831c546a74226c194153cf028ea7ef3524e00c",
+  "definitionSha256": "296cfc2c3b2ccf1613cf13a2aabe095d6e7f847bdb42cb35fc77d3aaa26ce7a2",
+  "files": {
+    "vertex.glsl": "9953cf4496f92d44352092d56ba22b3120b0bb078d2148e0f26047a251da22d2",
+    "fragment.glsl": "62f9e8e208367ca253a44b6f6a268a67591a4f56eea894b9bc861420793f8980",
+    "webgl2-bindings.json": "e8c1b88696761f03f23949d6a3d3af3dc1799364976df31d26374a8b9b0ff6fd",
+    "effect.json": "a4eec2c593dbae955de923caddb5ec4b9005bb06bf9b4c315a342e43d82e7dd1"
+  }
+}

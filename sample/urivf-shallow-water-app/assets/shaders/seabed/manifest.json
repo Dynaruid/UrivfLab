@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "generator": "urivf-wgsl",
+  "compiler": {
+    "version": "0.1.0",
+    "nagaWasiCli": "0.1.0"
+  },
+  "assetId": "SeabedCounterpart",
+  "profile": "webgl2-fragment",
+  "sourceEntryPoint": "seabed",
+  "entryPoint": "main",
+  "sourceSha256": "25df6751c553bada0129113c9e35b1ce83a7c992df49891004f6ac7385a4d538",
+  "definitionSha256": "ed167b1423fc16a34d4070d117219a283f1732f7342d762284ac89636318624d",
+  "files": {
+    "vertex.glsl": "9953cf4496f92d44352092d56ba22b3120b0bb078d2148e0f26047a251da22d2",
+    "fragment.glsl": "386df93aa153e7d73ddbf908448a853c52d1f2728c07e10cc662b8106aab1df2",
+    "webgl2-bindings.json": "2678e82009aa3911300e28ed323f300f175d199696081240ca071b6c2bc38435",
+    "effect.json": "9264b4e1aecec2430061c91cf62b9b4a94d8e44a80eb857c4b92ddaa6a2a3ecc"
+  }
+}

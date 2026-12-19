@@ -13,11 +13,11 @@ npm run typecheck --workspace @urivf/wgsl-tool
 node tools/Urivf.Wgsl/check-webgl2.ts
 ```
 
-`validate`는 WGSL 검증, GLSL 변환과 바인딩 생성을 실행한다. `compile`은 `vertex.glsl`, `fragment.glsl`, `webgl2-bindings.json`, `manifest.json`을 쓴다. 같은 경로에서 재컴파일하면 도구가 만든 디렉터리를 갱신한다. 매니페스트에는 원본, 정의와 결과물의 SHA-256이 들어간다. 검사 스크립트는 설치된 Chrome에서 결과를 링크하고, 텍스처와 두 uniform 블록으로 2×2 픽셀을 그려 비교한다.
+`validate`는 WGSL 검증, GLSL 변환과 바인딩 생성을 실행한다. `compile`은 `vertex.glsl`, `fragment.glsl`, `webgl2-bindings.json`, `effect.json`, `manifest.json`을 쓴다. `module SOURCE.wgsl DEFINITION.effect.json OUTPUT.ts`는 같은 효과 자산을 TypeScript 모듈 하나로 쓴다. Urivf 내장 효과가 이 형식을 사용한다. 같은 경로에서 재컴파일하면 도구가 만든 디렉터리를 갱신한다. 매니페스트에는 원본, 정의와 결과물의 SHA-256이 들어간다. 검사 스크립트는 설치된 Chrome에서 결과를 링크하고, 텍스처와 두 uniform 블록으로 2×2 픽셀을 그려 비교한다.
 
 ## 효과 계약
 
-정의 파일에서 `schema: 1`, `assetId`, `entryPoint`, `requiredBackends`를 지정한다. `requiredBackends`에 `webgl2-fragment`가 들어간 Doroti 정의도 사용할 수 있다. Urivf는 WebGL2 결과를 생성한다.
+정의 파일에서 `schema: 1`, `assetId`, `entryPoint`, `requiredBackends`를 지정한다. `requiredBackends`에는 `webgl2-fragment`가 들어가야 하며 `webgpu-fragment`, `metal-fragment`, `vulkan-fragment`를 함께 적을 수 있다. 같은 형식의 Doroti 정의도 사용할 수 있다. Urivf는 WebGL2 결과를 생성하고, WebGPU 렌더러는 원본 WGSL을 그대로 실행한다.
 
 fragment 함수는 기본 perspective/center 보간의 `@location(0) vec2<f32>`를 받아 `@location(0) vec4<f32>`를 반환한다. 생성한 vertex shader는 정점 속성 없이 삼각형 하나를 그린다. 이 패스의 UV 원점은 GL 뷰포트의 왼쪽 아래다.
 
@@ -38,6 +38,14 @@ fragment 함수는 기본 perspective/center 보간의 `@location(0) vec2<f32>`�
 
 `ImageFilter.webGL2Backdrop({ vertex, fragment, bindings }, { bounds, parameters })`에 컴파일 결과 세 개를 전달하고 `BackdropFilter`에 지정한다. `parameters`는 `webgl2-bindings.json`의 사용자 블록 크기와 오프셋으로 채운 `Uint8Array`다. 프레임 블록에는 캡처 크기, 논리 원점, 배율과 옵션의 `time`을 넣는다. 출력 색상은 premultiplied RGBA다. [Testbed 3 예제](../../sample/urivf-testbed-app-3/src/scene-effects.ts)
 
+`effect.json`은 효과 자산 하나다. 원본 WGSL, 진입점, WebGL2 결과와 결합 정보를 함께 담는다. `ImageFilter.webGL2Backdrop`은 세 파일 대신 이 자산도 받는다. 이때 Ganesh는 WebGL2 결과를, Vello WebGPU는 WGSL을, Vello WebGL2는 GLSL을 실행한다. 두 바인딩 배치 중 어느 쪽에서도 사용자 블록은 같은 바이트를 받는다.
+
 디스플레이 표면에서는 기존 프레임버퍼의 지정 영역을 GPU 텍스처로 복사하고 같은 WebGL2 컨텍스트에서 효과를 실행한다. 효과가 성공하면 CanvasKit이 출력 텍스처의 수명을 관리한다. `ImageFiltered`의 자식이나 격리된 레이어 표면에서는 옵션의 `fallback` SkSL을 사용한다. 기본 대체 동작은 입력 색상을 유지한다. [CanvasKit 합성 경로](../../Urivf/engine/skia-web/src/scene-effects.ts)
 
 `resolutionScale`은 입력 캡처에 대한 출력 텍스처의 가로·세로 배율이다. 기본값은 1이며 0보다 크고 1 이하인 값을 받는다. 예를 들어 0.5이면 `frame.input_size`는 캡처 크기, `frame.output_size`는 절반 크기가 된다. `frame.scale`은 입력 캡처의 논리 픽셀당 배율이며, 출력은 캡처 영역에 맞춰 선형 보간한다.
+
+## SkSL 페인트의 WGSL 대응
+
+`new RuntimeShader(sksl, uniforms, effect)`와 `ImageFilter.shader({ source, uniforms, effect }, options)`의 `effect`는 SkSL을 실행하지 못하는 렌더러가 대신 실행할 효과 자산이다. 사용자 블록 `1/0`의 `f32` 멤버를 선언 순서대로 SkSL `uniforms` 값으로 채운다. 값의 개수가 멤버 수와 다르면 프레임을 거부한다.
+
+`RuntimeShader` 대응은 입력 이미지 없이 색을 만든다. 따라서 `0/0` 텍스처와 `0/1` sampler를 읽으면 거부된다. 프레임 블록의 `origin`은 출력 왼쪽 위의 로컬 좌표, `scale`은 로컬 단위당 출력 픽셀 수다. 로컬 좌표는 `frame.origin + vec2f(uv.x, 1.0 - uv.y) * vec2f(frame.output_size) / frame.scale`이다. [Shallow Water 예제](../../sample/urivf-shallow-water-app/assets/shaders/sand.wgsl)

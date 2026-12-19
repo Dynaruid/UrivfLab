@@ -4,7 +4,7 @@
 
 `@urivf/vello-web`은 Urivf Web 프레임을 [Vello GPU](https://github.com/linebender/vello)로 브라우저 canvas에 그립니다. WebGPU와 WebGL2 두 경로가 있습니다. [SDK](../../sdk/README.ko.md)는 렌더 프로필 `vello-webgpu`, `vello-webgl2`로 이 렌더러를 선택하고, 텍스트와 자원은 계속 [`@urivf/skia-web`](../skia-web/README.ko.md)에서 가져옵니다.
 
-아직 검증을 마치지 않은 렌더러입니다. clear, save·restore, affine 변환, 사각형·둥근 사각형·경로 클립, 사각형, 둥근 사각형, 타원, 선, 경로, `drawPaint`, 단색과 그라디언트, 일반·반투명 레이어, 그림자, normal 마스크 blur, 이미지, nine-patch, 중첩 picture를 그립니다. 문단은 이미지로 받습니다. [`@urivf/skia-web`](../skia-web/README.ko.md)이 CanvasKit CPU 표면에 그리고 SDK가 등록합니다. 이미지 필터, 배경 필터, 런타임 셰이더, 파괴적 블렌드 모드처럼 다른 것이 필요한 프레임은 GPU에 보내기 전에 거절합니다. 오류에 첫 미지원 명령, 그 명령을 감싼 picture, 효과, 미지원 명령 전체의 opcode가 들어가므로 일부가 빠진 프레임을 그리지 않습니다. SDK는 모든 명령과 효과의 분류를 [`vello-support.ts`](../../sdk/src/backends/browser/vello-support.ts)에 두고, crate 테스트가 모듈을 이 표와 대조합니다.
+아직 검증을 마치지 않은 렌더러입니다. clear, save·restore, affine 변환, 사각형·둥근 사각형·경로 클립, 사각형, 둥근 사각형, 타원, 선, 경로, `drawPaint`, 단색과 그라디언트, 일반·반투명 레이어, 그림자, normal 마스크 blur, 이미지, nine-patch, 중첩 picture를 그립니다. 이미지 필터와 배경 필터로 쓰인 blur, 색 행렬, WGSL 효과와, WGSL 대응이 있는 런타임 셰이더 paint도 그립니다. 문단은 이미지로 받습니다. [`@urivf/skia-web`](../skia-web/README.ko.md)이 CanvasKit CPU 표면에 그리고 SDK가 등록합니다. WGSL 없는 SkSL 프로그램, 형태학 필터, 파괴적 블렌드 모드처럼 다른 것이 필요한 프레임은 GPU에 보내기 전에 거절합니다. 오류에 첫 미지원 명령, 그 명령을 감싼 picture, 효과, 미지원 명령 전체의 opcode가 들어가므로 일부가 빠진 프레임을 그리지 않습니다. SDK는 모든 명령과 효과의 분류를 [`vello-support.ts`](../../sdk/src/backends/browser/vello-support.ts)에 두고, crate 테스트가 모듈을 이 표와 대조합니다.
 
 ## 구성
 
@@ -32,7 +32,17 @@ WebGL2 경로는 런타임을 불러온 창이 만든 canvas가 필요합니다.
 
 ## 이미지와 문단
 
-`registerImage`는 premultiplied RGBA8 픽셀을 표면마다 한 번 올립니다. 이미지는 합쳐서 256 MiB까지입니다. 문단은 `registerParagraph`로 등록한 래스터를 배율과 가로 ¼픽셀 위상에 맞춰 그립니다. 맞는 래스터가 없는 문단을 그리는 프레임은 GPU에 보내기 전에 `frame-rasters`로 실패하고, 오류에 없는 래스터마다 문단, 배율, 위상이 들어갑니다. SDK는 이것을 그려 등록한 뒤 다시 제출합니다. 래스터는 합쳐서 128 MiB까지이고, 넘으면 이번 프레임이 그리지 않는 래스터부터 오래된 순으로 회수합니다. 한 프레임이 그리는 래스터만으로 128 MiB를 넘으면 `raster-budget`으로 실패합니다. 래스터 하나는 32 MiB까지라서 높은 배율의 긴 문단은 아직 그리지 못합니다. `takeTextureStats`는 보관 중인 바이트와 지난 호출 뒤 올린 바이트를 알려 줍니다.
+`registerImage`는 premultiplied RGBA8 픽셀을 표면마다 한 번 올립니다. 이미지는 합쳐서 256 MiB까지입니다. 문단은 `registerParagraph`로 등록한 래스터를 배율과 가로 ¼픽셀 위상에 맞춰 그립니다. 맞는 래스터가 없는 문단을 그리는 프레임은 GPU에 보내기 전에 `frame-rasters`로 실패하고, 오류에 없는 래스터마다 문단, 배율, 위상이 들어갑니다. SDK는 이것을 그려 등록한 뒤 다시 제출합니다. 래스터는 합쳐서 128 MiB까지이고, 넘으면 이번 프레임이 그리지 않는 래스터부터 오래된 순으로 회수합니다. 한 프레임이 그리는 래스터만으로 128 MiB를 넘으면 `raster-budget`으로 실패합니다.
+
+래스터는 한 변이 최대 2048픽셀(또는 `maxDimension`)인 정사각형 타일의 격자입니다. 래스터 요청에는 프레임이 보여 주는 문단 영역과 없는 칸이 들어갑니다. SDK는 그 칸만 그리므로 타일 하나보다 높은 문단은 스크롤하여 보이는 대로 그립니다. 같은 문단, 배율, 위상, 격자로 등록한 타일은 기존 래스터에 합쳐지고, 다른 등록은 래스터를 바꿉니다. 회수는 타일 단위이며 프레임에 보이는 타일은 남겨 둡니다. `takeTextureStats`는 보관 중인 바이트와 지난 호출 뒤 올린 바이트를 알려 줍니다.
+
+## 효과
+
+프로그램은 `registerProgram`으로 표면마다 한 번 등록합니다. `urivf-wgsl`이 쓰는 그대로 WGSL, 진입점, WebGL2 GLSL, 두 바인딩 배치를 받습니다. 프레임에는 프로그램 ID와 매개변수만 들어갑니다. 장면 빌더는 효과마다 중간 텍스처 위의 패스를 계획합니다. 배경 필터는 이미 그린 내용을, 레이어 필터는 레이어를 읽습니다. 런타임 셰이더 paint는 별도 패스에서 색을 만들고, 그리기 명령이 그 결과로 채웁니다. WebGPU는 WGSL을, WebGL2는 GLSL을 실행합니다. `submit`은 프레임마다 필요했던 배경, 레이어, 셰이더 paint, 내장·앱 프로그램, 패스 수를 알려 줍니다.
+
+## 한 프레임에 여러 표면
+
+`stage`는 프레임을 보여 주지 않고 만들어 검사하고, `present`는 준비된 프레임을 보여 주며, `discard`는 버립니다. `submit`은 두 단계를 한 번에 합니다. 호스트 뷰가 프레임의 부분 사이에 있으면 SDK는 모든 부분을 각자의 표면에 준비한 뒤에야 보여 줍니다. 한 부분이라도 준비에 실패하면 모든 표면이 이전 프레임에 머뭅니다.
 
 SDK가 크기 변경 동안 더 큰 backing을 유지하면 프레임은 backing의 일부에 그려집니다. `submit`은 backing 크기, 프레임이 덮는 `left..right`와 `0..bottom`, 배율을 받고 나머지를 투명하게 둡니다. `maxDimension`은 GPU가 받는 최대 너비·높이입니다. WebGPU는 adapter가 지원하는 텍스처 크기 전체를 요청합니다.
 

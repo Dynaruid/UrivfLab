@@ -13,6 +13,7 @@ import { RuntimeShader } from '@urivf/core/ui/shader';
 import { TextButton } from '@urivf/material/widgets';
 import source from '../assets/shaders/seabed.sksl?raw';
 import type { Beach } from './beach.ts';
+import { seabedCounterpart } from './sksl-counterparts.ts';
 
 type SeabedItem = 'oyster' | 'valve';
 const buttonStyle = TextButton.styleFrom({ padding: EdgeInsets.zero, shape: new CircleBorder() });
@@ -29,7 +30,11 @@ class SeabedPainter extends CustomPainter {
     canvas.drawRect(
       { x: 0, y: 0, ...size },
       new Paint({
-        shader: new RuntimeShader(source, [size.width, +(this.item === 'valve'), +this.open]),
+        shader: new RuntimeShader(
+          source,
+          [size.width, +(this.item === 'valve'), +this.open],
+          seabedCounterpart,
+        ),
       }),
     );
   }

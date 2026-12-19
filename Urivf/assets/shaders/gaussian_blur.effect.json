@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "assetId": "GaussianBlur",
+  "entryPoint": "blur",
+  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+}

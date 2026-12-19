@@ -11,7 +11,7 @@ use std::fmt;
 use std::ops::Range;
 
 pub const MAGIC: u32 = 0x574c_5a4e;
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const HEADER_BYTES: usize = 104;
 pub const RECORD_BYTES: usize = 72;
 /// `paintFrameLimits.commands` in the TypeScript encoder. Frames count expanded records.
@@ -377,6 +377,11 @@ impl Parser<'_> {
             // An image shader names its image.
             if section == 0 && rows[0].color == 4 {
                 self.resource(start)?;
+            }
+            // Effects with a GPU program name it by the identity the surface registered.
+            let reference = (section == 0 && rows[0].color == 6) || (section == 2 && rows[0].color == 31);
+            if reference && rows[0].id == 0 {
+                return self.fail(start, "paint effect names no program");
             }
             if section == 3 && rows[0].color != 30 {
                 return self.fail(start, "mask filter is not a blur");

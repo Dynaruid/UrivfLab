@@ -8,9 +8,10 @@ import { Gradient, RuntimeShader } from '@urivf/core/ui/shader';
 import sandSource from '../assets/shaders/sand.sksl?raw';
 import floatSource from '../assets/shaders/float.sksl?raw';
 import type { Beach } from './beach.ts';
+import { floatCounterpart, sandCounterpart } from './sksl-counterparts.ts';
 
 export class SandPainter extends CustomPainter {
-  private readonly sand = new Paint({ shader: new RuntimeShader(sandSource, []) });
+  private readonly sand = new Paint({ shader: new RuntimeShader(sandSource, [], sandCounterpart) });
   override paint(canvas: Canvas, size: Size): void {
     canvas.drawRect({ x: 0, y: 0, ...size }, this.sand);
   }
@@ -117,7 +118,11 @@ export class FloatPainter extends CustomPainter {
     canvas.drawRect(
       { x: 0, y: 0, ...size },
       new Paint({
-        shader: new RuntimeShader(floatSource, [size.width / 2, +this.lamp, this.angle, +this.lit]),
+        shader: new RuntimeShader(
+          floatSource,
+          [size.width / 2, +this.lamp, this.angle, +this.lit],
+          floatCounterpart,
+        ),
       }),
     );
   }

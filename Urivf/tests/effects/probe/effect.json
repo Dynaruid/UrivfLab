@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "profile": "urivf-effect",
+  "assetId": "Probe",
+  "entryPoint": "shade",
+  "wgsl": "// SPDX-License-Identifier: BSD-3-Clause\n// A test effect: swaps red and blue, scales green by `gain`, and goes black when the frame\n// block is missing. An upside-down input or output shows as swapped rows.\nstruct Frame {\n    input_size: vec2u,\n    output_size: vec2u,\n    origin: vec2f,\n    scale: f32,\n    time: f32,\n}\n\nstruct Parameters {\n    gain: f32,\n}\n\n@group(0) @binding(0) var input_image: texture_2d<f32>;\n@group(0) @binding(1) var input_sampler: sampler;\n@group(0) @binding(2) var<uniform> frame: Frame;\n@group(1) @binding(0) var<uniform> parameters: Parameters;\n\n@fragment\nfn shade(@location(0) uv: vec2f) -> @location(0) vec4f {\n    let texel = textureSample(input_image, input_sampler, uv);\n    return vec4f(texel.b, texel.g * parameters.gain, texel.r, texel.a) * min(frame.scale, 1.0);\n}\n",
+  "webgl2": {
+    "vertex": "#version 300 es\nprecision highp float;\nsmooth out vec2 _vs2fs_location0;\nvoid main() {\n    vec2 uv = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n    _vs2fs_location0 = uv;\n    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n}\n",
+    "fragment": "#version 300 es\nlayout(std140) uniform;\n\nprecision highp float;\nprecision highp int;\n\nstruct Frame {\n    uvec2 input_size;\n    uvec2 output_size;\n    vec2 origin;\n    float scale;\n    float time;\n};\nstruct Parameters {\n    float gain;\n};\nuniform highp sampler2D _group_0_binding_0_fs;\n\nuniform Frame_block_0Fragment { Frame _group_0_binding_2_fs; };\n\nuniform Parameters_block_1Fragment { Parameters _group_1_binding_0_fs; };\n\nsmooth in vec2 _vs2fs_location0;\nlayout(location = 0) out vec4 _fs2p_location0;\n\nvoid main() {\n    vec2 uv = _vs2fs_location0;\n    vec4 texel = texture(_group_0_binding_0_fs, vec2(uv));\n    float _e8 = _group_1_binding_0_fs.gain;\n    float _e15 = _group_0_binding_2_fs.scale;\n    _fs2p_location0 = (vec4(texel.z, (texel.y * _e8), texel.x, texel.w) * min(_e15, 1.0));\n    return;\n}\n\n",
+    "bindings": {
+      "schema": 1,
+      "profile": "webgl2-fragment",
+      "samplers": [
+        {
+          "name": "_group_0_binding_0_fs",
+          "textureUnit": 0,
+          "texture": {
+            "group": 0,
+            "binding": 0
+          },
+          "sampler": {
+            "group": 0,
+            "binding": 1
+          }
+        }
+      ],
+      "uniforms": [
+        {
+          "name": "Frame_block_0Fragment",
+          "sourceName": "frame",
+          "binding": {
+            "group": 0,
+            "binding": 2
+          },
+          "slot": 0,
+          "wgslSize": 32,
+          "layout": {
+            "kind": "struct",
+            "alignment": 16,
+            "size": 32,
+            "members": [
+              {
+                "name": "input_size",
+                "offset": 0,
+                "wgslOffset": 0,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "u32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "output_size",
+                "offset": 8,
+                "wgslOffset": 8,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "u32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "origin",
+                "offset": 16,
+                "wgslOffset": 16,
+                "layout": {
+                  "kind": "vector",
+                  "scalar": "f32",
+                  "length": 2,
+                  "alignment": 8,
+                  "size": 8
+                }
+              },
+              {
+                "name": "scale",
+                "offset": 24,
+                "wgslOffset": 24,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "f32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              },
+              {
+                "name": "time",
+                "offset": 28,
+                "wgslOffset": 28,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "f32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "Parameters_block_1Fragment",
+          "sourceName": "parameters",
+          "binding": {
+            "group": 1,
+            "binding": 0
+          },
+          "slot": 1,
+          "wgslSize": 4,
+          "layout": {
+            "kind": "struct",
+            "alignment": 16,
+            "size": 16,
+            "members": [
+              {
+                "name": "gain",
+                "offset": 0,
+                "wgslOffset": 0,
+                "layout": {
+                  "kind": "scalar",
+                  "scalar": "f32",
+                  "alignment": 4,
+                  "size": 4
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

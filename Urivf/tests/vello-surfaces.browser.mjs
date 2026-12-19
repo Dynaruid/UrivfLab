@@ -83,6 +83,30 @@ try {
   for (const api of ['webgpu', 'webgl2']) {
     const result = results[api];
     assert.deepEqual(result.pixels.mismatches, [], api + ' pixels');
+    const effects = result.effects;
+    assert.equal(effects.fault, undefined, api + ' effect passes raise no GPU error');
+    for (const name of ['backdrops', 'layers', 'shaders']) {
+      assert.equal(effects[name].error, undefined, api + ' ' + name);
+      assert.deepEqual(effects[name].mismatches, [], api + ' ' + name + ' pixels');
+    }
+    assert.deepEqual(effects.backdrops.effects, {
+      backdrops: 3,
+      filteredLayers: 0,
+      isolatedLayers: 0,
+      appPrograms: 1,
+      counterparts: 0,
+      builtins: 2,
+      velloBlurs: 0,
+      shaderPaints: 0,
+    });
+    const [red, green] = effects.backdrops.blurred;
+    assert.ok(red > 30 && red < 225 && green > 30 && green < 225, api + ' blurred edge');
+    assert.equal(effects.layers.effects.filteredLayers, 1);
+    assert.equal(effects.layers.effects.isolatedLayers, 1);
+    // Two generator passes and the canvas scene that fills with them.
+    assert.equal(effects.shaders.effects.shaderPaints, 2);
+    assert.equal(effects.shaders.effects.counterparts, 2);
+    assert.equal(effects.shaders.passes, 3);
     assert.deepEqual(result.partial.mismatches, [], api + ' partial target');
     assert.equal(result.unsupported.stage, 'frame-unsupported');
     assert.deepEqual(result.unsupported.opcodes, [11]);
@@ -91,7 +115,10 @@ try {
     assert.deepEqual(result.sizes, ['frame-size', 'frame-size']);
     const textures = result.textures;
     assert.equal(textures.first, 'frame-rasters', api + ' asks for the paragraph raster');
-    assert.deepEqual(textures.needs, [{ id: 2, scale: 2, phase: 0 }]);
+    assert.deepEqual(
+      textures.needs.map(({ id, scale, phase, cells }) => ({ id, scale, phase, cells })),
+      [{ id: 2, scale: 2, phase: 0, cells: [] }],
+    );
     assert.deepEqual(textures.mismatches, [], api + ' image and paragraph pixels');
     assert.equal(textures.drawn.paragraphs, 1);
     assert.equal(textures.stats.images, 1);

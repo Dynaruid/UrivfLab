@@ -11,7 +11,7 @@
       "./internal/framework/widgets/text-input": "framework/widgets/text-input.ts"
     },
     "framework/rendering/layout-result.ts",
-    {"./internal/framework/rendering/taffy-tree":"framework/rendering/taffy-tree.ts"},
+    { "./internal/framework/rendering/taffy-tree": "framework/rendering/taffy-tree.ts" },
     "hosting/taffy.ts",
     "hosting/taffy.generated.ts",
     "hosting/taffy-web.ts",
@@ -191,6 +191,9 @@
     "services/binding.ts",
     "ui/paint-effects-data.ts",
     "ui/shader.ts",
+    {
+      "./internal/ui/builtin-effects": "ui/builtin-effects.ts"
+    },
     "ui/color-filter.ts",
     "ui/image-filter.ts",
     "ui/mask-filter.ts",
