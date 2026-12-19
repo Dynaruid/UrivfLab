@@ -46,6 +46,11 @@
     ],
     "name": "UrivfCupertinoApp2",
     "displayName": "Urivf Cupertino App 2",
+    "renderProfiles": [
+      "ganesh-webgl2",
+      "vello-webgpu",
+      "vello-webgl2"
+    ],
     "appEntry": "./src/index.tsx",
     "appEntryExport": "App",
     "assets": [
