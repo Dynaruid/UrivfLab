@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildPackage } from './build-packages.mjs';
+import { buildPackage, preparePackageTools } from './build-packages.mjs';
 import { buildBindingParser, sdkBindings } from './build-bindings.mjs';
 import {
   workspaceBindings,
@@ -30,13 +30,20 @@ export async function buildSdk(signal) {
     ([, pkg]) =>
       fs.existsSync(path.join(pkg.directory, 'tsconfig.build.json')) &&
       (pkg.manifest.urivf?.schema === 'urivf.package/v1' ||
-        ['@urivf/core', '@urivf/sdk', '@urivf/tooling-contracts', '@urivf/skia-web'].includes(
-          pkg.manifest.name,
-        )),
+        [
+          '@urivf/core',
+          '@urivf/sdk',
+          '@urivf/tooling-contracts',
+          '@urivf/skia-web',
+          '@urivf/vello-web',
+        ].includes(pkg.manifest.name)),
   );
   const typescript = new Set(inputs.map(([name]) => name));
   for (const name of workspaceDependencies(typescript))
-    if (typescript.has(name)) buildPackage(name.replace(/^@urivf\//, ''), signal);
+    if (typescript.has(name)) {
+      await preparePackageTools(name, signal);
+      buildPackage(name.replace(/^@urivf\//, ''), signal);
+    }
   const start = performance.now();
   const generator = path.join(import.meta.dirname, 'generate-providers.mjs');
   const sdk = path.join(root, 'Urivf', 'sdk');

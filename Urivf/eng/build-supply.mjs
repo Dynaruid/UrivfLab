@@ -22,6 +22,7 @@ import { cargoBuildEnvironment, runCargoBuild } from '../sdk/tooling/cli/src/bac
 import { buildStage } from '../sdk/tooling/cli/src/build-cache.mjs';
 import { withSdkLock } from './sdk-lock.mjs';
 import { workspacePackages } from './workspace-packages.mjs';
+import { expectedBindgen, wasmBindgenCommand } from './wasm-bindgen.mjs';
 import {
   ensureDirectory,
   publishDirectoryWithRetry,
@@ -34,46 +35,11 @@ const manifest = path.join(root, 'Cargo.toml');
 const lock = path.join(root, 'Cargo.lock');
 const options = ['build', '--locked', '--release', '--lib', '--target', wasmTarget];
 const binding = ['--target', 'web', '--out-name', 'backend'];
-const expectedBindgen = 'wasm-bindgen ' + bindgenVersion;
 const wasmDeclaration = path.resolve(root, '../sdk/src/backends/generated/wasm/backend.d.ts');
 const license = path.resolve(root, '../sdk/LICENSE.md');
 
 function version(command) {
   return capture(command, ['--version'], { cwd: root }).trim();
-}
-
-async function wasmBindgenCommand(signal) {
-  function matches(command) {
-    try {
-      return version(command) === expectedBindgen;
-    } catch {
-      return false;
-    }
-  }
-  const directory = path.resolve(root, '../.cache/wasm-bindgen-cli');
-  const local = path.join(
-    directory,
-    'bin',
-    process.platform === 'win32' ? 'wasm-bindgen.exe' : 'wasm-bindgen',
-  );
-  if (matches(local)) return local;
-  if (matches('wasm-bindgen')) return 'wasm-bindgen';
-  await execute(
-    'cargo',
-    [
-      'install',
-      'wasm-bindgen-cli',
-      '--locked',
-      '--version',
-      bindgenVersion,
-      '--root',
-      ensureDirectory(directory),
-      '--force',
-    ],
-    { cwd: root, signal },
-  );
-  if (!matches(local)) throw Error('SDK tool cache does not contain ' + expectedBindgen);
-  return local;
 }
 
 function rustInputs(files) {

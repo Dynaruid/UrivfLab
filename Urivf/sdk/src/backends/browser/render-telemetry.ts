@@ -12,8 +12,27 @@ type Timing =
   | 'fence'
   | 'registrationAck'
   | 'inputToSubmit';
+/** What the view was asked to use and what it resolved to before opening a GPU surface. */
+export interface WebRenderSelection {
+  /** Profile named by an SDK option or the URL. Absent when the app default applied. */
+  readonly requestedProfile?: string;
+  readonly profile: string;
+  readonly renderer: string;
+  readonly gpuBackend: string;
+  /** Profiles this build supplies, the app default first. */
+  readonly suppliedProfiles: readonly string[];
+  /** Render mode as requested, before a profile resolved `auto`. */
+  readonly requestedMode: WebRenderMode;
+}
 export class WebRenderTelemetry {
   readonly started = performance.now();
+  /** Adapter or context the display reported after it opened. */
+  gpu: string | undefined;
+  /** Commands the last frame drew, where the renderer counts them. */
+  drawnCommands = 0;
+  /** Commands the last frame skipped because the renderer cannot draw them yet. */
+  unsupportedCommands = 0;
+  private readonly unsupportedOpcodes = new Set<number>();
   path: WebRenderPath | undefined;
   workerIsolated: boolean | undefined;
   reservedBytes = 0;
@@ -44,7 +63,14 @@ export class WebRenderTelemetry {
     readonly secureContext: boolean,
     readonly crossOriginIsolated: boolean,
     readonly wasmMemory: 'shared' | 'compatible',
+    readonly selection: WebRenderSelection,
   ) {}
+
+  commands(drawn: number, unsupported: number, opcodes: readonly number[]): void {
+    this.drawnCommands = drawn;
+    this.unsupportedCommands = unsupported;
+    for (const opcode of opcodes) this.unsupportedOpcodes.add(opcode);
+  }
 
   sample(name: Timing, value: number): void {
     if (!Number.isFinite(value) || value < 0) return;
@@ -92,6 +118,13 @@ export class WebRenderTelemetry {
     }
     return Object.freeze({
       requested: this.requested,
+      requestedMode: this.selection.requestedMode,
+      requestedProfile: this.selection.requestedProfile,
+      profile: this.selection.profile,
+      renderer: this.selection.renderer,
+      gpuBackend: this.selection.gpuBackend,
+      suppliedProfiles: this.selection.suppliedProfiles,
+      gpu: this.gpu,
       path: this.path,
       secureContext: this.secureContext,
       crossOriginIsolated: this.crossOriginIsolated,
@@ -117,6 +150,9 @@ export class WebRenderTelemetry {
       reservedBytes: this.reservedBytes,
       resourceBytes: this.resourceBytes,
       peakResourceBytes: this.peakResourceBytes,
+      drawnCommands: this.drawnCommands,
+      unsupportedCommands: this.unsupportedCommands,
+      unsupportedOpcodes: Object.freeze([...this.unsupportedOpcodes].sort((a, b) => a - b)),
       p95Ms: Object.freeze(p95Ms),
     });
   }

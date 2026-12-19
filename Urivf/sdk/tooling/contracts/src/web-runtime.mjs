@@ -51,3 +51,62 @@ export function readWebRuntime(runnerRoot) {
   if (!fs.readFileSync(license).length) throw new Error('Missing CanvasKit license');
   return { manifest, runtime, license };
 }
+
+/** What `@urivf/vello-web` ships under `dist/runtime` and an app serves from `runtime/vello`. */
+export const velloRuntime = Object.freeze({
+  schema: 'urivf.vello/v1',
+  abi: 1,
+  manifest: 'manifest.json',
+  files: Object.freeze(['vello-web.mjs', 'vello-web.wasm']),
+  notices: 'THIRD_PARTY_LICENSES.txt',
+});
+
+export function checkVelloRuntimeManifest(manifest) {
+  if (
+    manifest?.schema !== velloRuntime.schema ||
+    manifest.abi !== velloRuntime.abi ||
+    !/^\d+\.\d+\.\d+$/.test(manifest.version ?? '') ||
+    !['velloGpu', 'wgpu', 'wasmBindgen'].every((name) =>
+      /^\d+\.\d+\.\d+$/.test(manifest.engine?.[name] ?? ''),
+    ) ||
+    !Array.isArray(manifest.files) ||
+    manifest.files.length !== velloRuntime.files.length ||
+    velloRuntime.files.some((id, index) => {
+      const file = manifest.files[index];
+      return file?.id !== id || file.path !== id || !/^[a-f0-9]{64}$/.test(file.sha256);
+    })
+  )
+    throw new Error('Invalid Vello runtime manifest');
+}
+
+/** Read the Vello binaries of the installed renderer package and check them against its manifest. */
+export function readVelloRuntime(runnerRoot) {
+  const load = createRequire(path.resolve(runnerRoot, 'package.json'));
+  let manifestPath;
+  try {
+    manifestPath = load.resolve('@urivf/vello-web/runtime/manifest.json');
+  } catch (error) {
+    throw new Error(
+      '@urivf/vello-web is not installed with its runtime; run npm run build:sdk and supply the app again',
+      { cause: error },
+    );
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  checkVelloRuntimeManifest(manifest);
+  const runtimeRoot = path.dirname(manifestPath);
+  const runtime = manifest.files.map((file) => ({
+    file,
+    bytes: fs.readFileSync(localFile(runtimeRoot, file.path)),
+  }));
+  for (const { file, bytes } of runtime)
+    if (createHash('sha256').update(bytes).digest('hex') !== file.sha256)
+      throw new Error('Vello build artifact hash mismatch: ' + file.id);
+  const notices = localFile(runtimeRoot, velloRuntime.notices);
+  if (!fs.readFileSync(notices).length) throw new Error('Missing Vello third-party licenses');
+  const packageRoot = path.dirname(
+    createRequire(manifestPath).resolve('@urivf/vello-web/package.json'),
+  );
+  const license = localFile(packageRoot, 'LICENSE.md');
+  if (!fs.readFileSync(license).length) throw new Error('Missing Vello renderer license');
+  return { manifest, runtime, licenses: { package: license, notices } };
+}

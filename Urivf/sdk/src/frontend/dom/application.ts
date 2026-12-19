@@ -10,7 +10,6 @@ import type { WebSkiaSurfaceOptions } from '@urivf/skia-web/library';
 import type { ComposedApplication } from '../../runtime/bootstrap.ts';
 import type { ResolvedAppAsset as AppAsset } from '../../runtime/config.ts';
 import type { CanvasKitManifest } from '../../backends/browser/canvaskit-manifest.ts';
-import { createProviderRegistry } from '../../runtime/providers.ts';
 import { bootstrapApplication } from '../../runtime/bootstrap.ts';
 import { createWebServices, readBrowserAssets } from '../../backends/browser/services.ts';
 import { initialAppAssets } from '../../runtime/assets.ts';
@@ -25,6 +24,9 @@ import { DeviceScope } from '../../runtime/device-scope.ts';
 import { abortWhenAny } from '../../runtime/abort.ts';
 import { browserRestorationStore } from '../../runtime/restoration-store.ts';
 import { BrowserRenderer } from '../../backends/browser/renderer.ts';
+import { selectWebRender } from '../../backends/browser/render-selection.ts';
+import type { WebRenderSupply } from '../../backends/browser/render-selection.ts';
+import { loadVelloRuntime } from '../../backends/browser/vello-display.ts';
 import type { WebRenderMode } from '../../backends/browser/render-protocol.ts';
 import { workerBackingPixelLimit } from '../../backends/browser/render-protocol.ts';
 import type { DomPlatformViewFactories } from '../../backends/browser/platform-views.ts';
@@ -37,6 +39,8 @@ import type { WebRenderDiagnostics } from '../../backends/browser/render-telemet
 import { getFrontendHost } from './environment.ts';
 
 export type { WebRenderMode, WebRenderPath } from '../../backends/browser/render-protocol.ts';
+export { WebRenderProfileError } from '../../backends/browser/render-selection.ts';
+export type { WebRenderSupply } from '../../backends/browser/render-selection.ts';
 export type { WebRenderDiagnostics } from '../../backends/browser/render-telemetry.ts';
 export { canShareArrayBuffer } from '../../backends/browser/render-shared-memory.ts';
 
@@ -258,6 +262,14 @@ export interface WebApplicationOptions extends Omit<
   readonly assetsRoot: URL;
   readonly canvasKitRoot: URL;
   readonly canvasKitManifest: CanvasKitManifest;
+  /**
+   * Render profiles the build supplies, the app default first. Omit for `ganesh-webgl2` alone.
+   */
+  readonly renderProfiles?: NonNullable<WebRenderSupply['renderProfiles']>;
+  /** Directory of the Vello runtime, when the build supplies a Vello profile. */
+  readonly velloRoot?: NonNullable<WebRenderSupply['velloRoot']>;
+  readonly velloManifest?: NonNullable<WebRenderSupply['velloManifest']>;
+  /** Use this supplied profile instead of the app default. An unsupplied profile is an error. */
   readonly profile?: string;
   /** Opt into capability-based worker selection or select a route for comparison. */
   readonly renderMode?: WebRenderMode;
@@ -280,9 +292,26 @@ export interface WebStartupDiagnostics {
   readonly initialAssetCount: number;
   readonly initialAssetBytes: number;
 }
-/** Start the shared verified runtime while the application module is loading. */
-export async function prepareWebGraphics(root: URL, manifest: CanvasKitManifest): Promise<void> {
-  await loadCanvasKit(root, manifest);
+/**
+ * Start the shared verified runtime while the application module is loading. Pass the render
+ * options of the view to also start the Vello module when its profile selects Vello.
+ */
+export async function prepareWebGraphics(
+  root: URL,
+  manifest: CanvasKitManifest,
+  render?: Pick<
+    WebApplicationOptions,
+    'renderProfiles' | 'profile' | 'renderMode' | 'velloRoot' | 'velloManifest'
+  >,
+): Promise<void> {
+  await Promise.all([
+    loadCanvasKit(root, manifest),
+    // The view makes the same selection, shares this runtime and reports any failure.
+    render &&
+      selectWebRender({ ...render, canvasKitManifest: manifest }, render.profile, render.renderMode)
+        .then((choice) => choice.vello && loadVelloRuntime(choice.vello.supply))
+        .catch(() => undefined),
+  ]);
 }
 export function openApplication(
   definition: ApplicationDefinition,
@@ -345,11 +374,9 @@ async function openWebApplication(
     throw new Error('Web requires an open runtime and attached DOM canvas');
   if (options.canvasViewport && options.canvas.parentElement !== options.canvasViewport)
     throw new Error('The canvas viewport must be the display canvas parent');
-  const selected = createProviderRegistry().select('web', options.profile, {
-    os: 'browser',
-    architecture: 'wasm32',
-    artifacts: ['canvaskit.js', 'canvaskit.wasm'],
-  });
+  const render = await selectWebRender(options, options.profile, options.renderMode);
+  options.signal?.throwIfAborted();
+  const selected = render.profile;
   const reads = new AbortController();
   const cancelReads = () => reads.abort(options.signal?.reason);
   options.signal?.addEventListener('abort', cancelReads, { once: true });
@@ -399,7 +426,7 @@ async function openWebApplication(
       library,
       options.canvas,
       owner,
-      renderOptions,
+      { ...renderOptions, render },
       () => !runtimeClosing,
     );
     job.retained = { library, renderer };

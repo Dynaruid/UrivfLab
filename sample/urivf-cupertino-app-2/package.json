@@ -25,7 +25,8 @@
     "react-dom": "19.3.1",
     "@urivf/platform-core": "file:.urivf/supply/urivf-platform-core-0.1.0.tgz",
     "@urivf/platform-web": "file:.urivf/supply/urivf-platform-web-0.1.0.tgz",
-    "@urivf/platform-tauri": "file:.urivf/supply/urivf-platform-tauri-0.1.0.tgz"
+    "@urivf/platform-tauri": "file:.urivf/supply/urivf-platform-tauri-0.1.0.tgz",
+    "@urivf/vello-web": "file:.urivf/supply/urivf-vello-web-0.1.0.tgz"
   },
   "devDependencies": {
     "@urivf/cli": "file:.urivf/supply/urivf-cli-0.11.0.tgz",

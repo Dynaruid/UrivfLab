@@ -17,10 +17,13 @@ const names = {
   core: 'urivf-core-',
   sdk: 'urivf-sdk-',
   web: 'urivf-skia-web-',
+  vello: 'urivf-vello-web-',
   vite: 'urivf-vite-',
   cli: 'urivf-cli-',
   'tooling-contracts': 'urivf-tooling-contracts-',
 };
+// Supply names whose package name differs.
+const renderers = { web: 'skia-web', vello: 'vello-web' };
 const rustNames = Object.keys(backendCrates);
 const rustArchives = Object.fromEntries(rustNames.map((name) => [name, 'urivf-' + name + '-']));
 const retired =
@@ -132,7 +135,7 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
   const lock = originalLock ? JSON.parse(originalLock) : undefined;
   if (reuseCurrent) {
     for (const name of [...Object.keys(names), ...selectedRust]) {
-      const packageName = '@urivf/' + (name === 'web' ? 'skia-web' : name),
+      const packageName = '@urivf/' + (renderers[name] ?? name),
         reference = manifest.dependencies?.[packageName] ?? manifest.devDependencies?.[packageName];
       if (currentArchiveIntegrity(app, packageName, reference, lock))
         fallback[name] = 'file:' + path.resolve(app, reference.slice(5));
@@ -143,6 +146,7 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
     '@urivf/core': refs.core,
     '@urivf/sdk': refs.sdk,
     '@urivf/skia-web': refs.web,
+    '@urivf/vello-web': refs.vello,
     '@urivf/vite': refs.vite,
     '@urivf/cli': refs.cli,
     '@urivf/tooling-contracts': refs['tooling-contracts'],

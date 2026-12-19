@@ -6,7 +6,14 @@ import { isBuiltin } from 'node:module';
 import { createHash } from 'node:crypto';
 import react from '@vitejs/plugin-react';
 import { mergeConfig } from 'vite';
-import { frontendHtml, appFiles, inspectRunner, prepareRunnerFiles, readApp } from './runner.mjs';
+import {
+  frontendHtml,
+  appFiles,
+  inspectRunner,
+  prepareRunnerFiles,
+  readApp,
+  velloDirectory,
+} from './runner.mjs';
 import { mediaType } from './content.mjs';
 import { createDevUpdates } from './dev-updates.mjs';
 import { appLocalizationsPlugin } from './localizations.mjs';
@@ -214,6 +221,8 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
       displayName: config.displayName ?? config.name,
       appVersion: version,
       pwa: pwa(),
+      renderProfiles: deployment.metadata.renderProfiles,
+      ...(value.vello ? { velloRuntime: velloDirectory } : {}),
       assets: deployment.metadata.assets,
     });
     const adapters = readFeatures(value, target).filter((feature) => feature.adapter);

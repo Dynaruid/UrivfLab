@@ -1,0 +1,30 @@
+[package]
+name = "urivf-vello-web"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "BSD-3-Clause"
+
+[lib]
+path = "rust/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+vello_gpu = { version = "=0.5.0", default-features = false, features = [
+  "std", "wgpu", "webgl", "full_image_support", "gradient_sweep", "blurred_rounded_rect",
+] }
+wgpu = { version = "30", default-features = false, features = ["std", "webgpu", "wgsl"] }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "=0.3.107"
+web-sys = { version = "=0.3.107", features = [
+  "HtmlCanvasElement",
+  "WebGl2RenderingContext",
+  "WebGlSync",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+# wasm-bindgen reads the target feature section, which a full strip removes.
+strip = "debuginfo"

@@ -1,6 +1,11 @@
 import type { AssetRef } from '@urivf/core/foundation/assets';
 import { deviceFeatures } from '../devices.ts';
 import type { DeviceFeature } from '../devices.ts';
+import { defineRenderProfiles } from './render-profiles.ts';
+import type { WebRenderProfileId } from './render-profiles.ts';
+
+export { defaultWebRenderProfile } from './render-profiles.ts';
+export type { WebRenderProfileId } from './render-profiles.ts';
 
 export const appAssetCountLimit = 4096;
 
@@ -128,6 +133,11 @@ export interface UrivfConfig {
   readonly packages?: readonly string[];
   readonly assets: readonly AppAsset[];
   readonly crossOriginIsolated?: boolean;
+  /**
+   * Render profiles the frontend build supplies. The first is the app default; omit to supply
+   * only `ganesh-webgl2`.
+   */
+  readonly renderProfiles?: readonly WebRenderProfileId[];
   readonly localizations?: {
     readonly directory: string;
     readonly template: string;
@@ -301,6 +311,8 @@ export function defineConfig(configuration: unknown): UrivfConfig {
   const assets = defineAssets(value.assets === undefined ? [] : value.assets);
   if (value.crossOriginIsolated !== undefined && typeof value.crossOriginIsolated !== 'boolean')
     throw new Error('crossOriginIsolated must be a boolean');
+  const renderProfiles =
+    value.renderProfiles === undefined ? undefined : defineRenderProfiles(value.renderProfiles);
   if (value.localizations !== undefined) {
     const input = value.localizations;
     if (
@@ -370,6 +382,7 @@ export function defineConfig(configuration: unknown): UrivfConfig {
     ...(value.packages ? { packages: Object.freeze([...value.packages]) } : {}),
     assets,
     crossOriginIsolated: value.crossOriginIsolated ?? true,
+    ...(renderProfiles ? { renderProfiles } : {}),
     ...(value.localizations ? { localizations: Object.freeze({ ...value.localizations }) } : {}),
     ...(value.backend ? { backend: Object.freeze({ manifest: value.backend.manifest }) } : {}),
     targets: Object.freeze({

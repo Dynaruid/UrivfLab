@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createProviderRegistry, validateProvider } from '@urivf/sdk/runtime/providers';
+import {
+  createProviderRegistry,
+  validateProvider,
+  webRenderProfiles,
+} from '@urivf/sdk/runtime/providers';
 import { sdkVersion } from '@urivf/sdk/version';
 
 const root = path.resolve(import.meta.dirname, '../..'),
@@ -11,6 +15,8 @@ const registry = createProviderRegistry(),
   systems = ['windows', 'darwin', 'linux', 'android', 'ios', 'browser'],
   buildSystems = ['windows', 'darwin', 'linux'],
   architectures = ['x86_64', 'arm64', 'wasm32'];
+const combinations = Object.values(webRenderProfiles),
+  unique = (name) => ({ enum: [...new Set(combinations.map((value) => value[name]))] });
 const list = (items) => ({ type: 'array', minItems: 1, uniqueItems: true, items }),
   strings = list({ type: 'string', minLength: 1 }),
   enumList = (values) => list({ enum: values });
@@ -40,10 +46,10 @@ const definitions = {
     target: { enum: targets },
     runtime: { const: 'browser' },
     host: { const: 'react-dom' },
-    renderer: { const: 'skia-ganesh' },
-    gpuBackend: { const: 'webgl2' },
-    gpuImplementation: { const: 'browser-webgl2' },
-    profile: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]*$' },
+    renderer: unique('renderer'),
+    gpuBackend: unique('gpuBackend'),
+    gpuImplementation: unique('gpuImplementation'),
+    profile: { enum: Object.keys(webRenderProfiles) },
   }),
   abi: object({
     host: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] },
@@ -52,7 +58,7 @@ const definitions = {
   artifact: object({
     entry: {
       anyOf: [
-        { type: 'string', pattern: '^@urivf/(sdk|skia-web)/[A-Za-z0-9_./-]+\\.json$' },
+        { type: 'string', pattern: '^@urivf/(sdk|skia-web|vello-web)/[A-Za-z0-9_./-]+\\.json$' },
         { type: 'null' },
       ],
     },

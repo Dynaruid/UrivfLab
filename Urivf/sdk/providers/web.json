@@ -199,6 +199,136 @@
           "Browser context loss, physical input/accessibility and complete memory accounting require further qualification"
         ]
       }
+    },
+    {
+      "id": "vello-webgpu",
+      "cohorts": [
+        "web-react-dom-19.3.1"
+      ],
+      "identity": {
+        "target": "web",
+        "runtime": "browser",
+        "host": "react-dom",
+        "renderer": "vello-gpu",
+        "gpuBackend": "webgpu",
+        "gpuImplementation": "browser-webgpu",
+        "profile": "vello-webgpu"
+      },
+      "status": "implemented",
+      "reason": "React DOM and Vello GPU WebGPU implementation",
+      "executionOperatingSystems": [
+        "browser"
+      ],
+      "architectures": [
+        "wasm32"
+      ],
+      "artifactManifest": {
+        "entry": "@urivf/vello-web/runtime/manifest.json",
+        "kind": "binary",
+        "required": [
+          "canvaskit.js",
+          "canvaskit.wasm",
+          "vello-web.mjs",
+          "vello-web.wasm"
+        ]
+      },
+      "nativeAbi": {
+        "host": null,
+        "skia": 1
+      },
+      "wireAbi": 10,
+      "capabilities": {
+        "rendering": {
+          "admission": "bounded",
+          "completion": "gpu-retired",
+          "present": "unobserved",
+          "notifications": "submitted-and-retired",
+          "nativeIdentity": true,
+          "textRanges": true
+        },
+        "editing": {
+          "indexUnit": "utf16",
+          "composing": "observed",
+          "selectionDirection": "observed",
+          "nativeRevision": "observed"
+        },
+        "semantics": "dom"
+      },
+      "qualification": {
+        "status": "notVerified",
+        "scope": "Browser Vello GPU/WebGPU implementation",
+        "architectures": [],
+        "evidence": [],
+        "limitations": [
+          "Draws clear, affine transforms, rectangle clips, solid rectangles and nested pictures; other commands are skipped and reported",
+          "Direct presentation only; worker rendering, platform-view layers and device-loss recovery are not implemented"
+        ]
+      }
+    },
+    {
+      "id": "vello-webgl2",
+      "cohorts": [
+        "web-react-dom-19.3.1"
+      ],
+      "identity": {
+        "target": "web",
+        "runtime": "browser",
+        "host": "react-dom",
+        "renderer": "vello-gpu",
+        "gpuBackend": "webgl2",
+        "gpuImplementation": "browser-webgl2",
+        "profile": "vello-webgl2"
+      },
+      "status": "implemented",
+      "reason": "React DOM and Vello GPU WebGL2 implementation",
+      "executionOperatingSystems": [
+        "browser"
+      ],
+      "architectures": [
+        "wasm32"
+      ],
+      "artifactManifest": {
+        "entry": "@urivf/vello-web/runtime/manifest.json",
+        "kind": "binary",
+        "required": [
+          "canvaskit.js",
+          "canvaskit.wasm",
+          "vello-web.mjs",
+          "vello-web.wasm"
+        ]
+      },
+      "nativeAbi": {
+        "host": null,
+        "skia": 1
+      },
+      "wireAbi": 10,
+      "capabilities": {
+        "rendering": {
+          "admission": "bounded",
+          "completion": "gpu-retired",
+          "present": "unobserved",
+          "notifications": "submitted-and-retired",
+          "nativeIdentity": true,
+          "textRanges": true
+        },
+        "editing": {
+          "indexUnit": "utf16",
+          "composing": "observed",
+          "selectionDirection": "observed",
+          "nativeRevision": "observed"
+        },
+        "semantics": "dom"
+      },
+      "qualification": {
+        "status": "notVerified",
+        "scope": "Browser Vello GPU/WebGL2 implementation",
+        "architectures": [],
+        "evidence": [],
+        "limitations": [
+          "Draws clear, affine transforms, rectangle clips, solid rectangles and nested pictures; other commands are skipped and reported",
+          "Direct presentation only; worker rendering, platform-view layers and device-loss recovery are not implemented"
+        ]
+      }
     }
   ]
 }

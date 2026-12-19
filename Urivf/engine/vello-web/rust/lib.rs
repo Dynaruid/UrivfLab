@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//! Draws Urivf Web frames with Vello on a browser canvas, through WebGPU or WebGL2.
+//!
+//! `@urivf/vello-web` loads this crate as WebAssembly. Frames arrive in the wire format of
+//! `encodeFrame(format: 'web')`, so the SDK sends the same bytes it sends its render worker.
+
+// Only the browser build calls into the frame reader; the host build runs its tests.
+#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+
+mod scene;
+mod wire;
+
+#[cfg(target_arch = "wasm32")]
+mod web;

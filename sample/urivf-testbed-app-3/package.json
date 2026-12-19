@@ -28,7 +28,8 @@
     "@urivf/skia-foreground": "file:.urivf/supply/urivf-skia-foreground-0.1.0.tgz",
     "@urivf/platform-core": "file:.urivf/supply/urivf-platform-core-0.1.0.tgz",
     "@urivf/platform-web": "file:.urivf/supply/urivf-platform-web-0.1.0.tgz",
-    "@urivf/platform-tauri": "file:.urivf/supply/urivf-platform-tauri-0.1.0.tgz"
+    "@urivf/platform-tauri": "file:.urivf/supply/urivf-platform-tauri-0.1.0.tgz",
+    "@urivf/vello-web": "file:.urivf/supply/urivf-vello-web-0.1.0.tgz"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.0",
@@ -50,6 +51,11 @@
     ],
     "name": "UrivfTestbed3",
     "crossOriginIsolated": true,
+    "renderProfiles": [
+      "ganesh-webgl2",
+      "vello-webgpu",
+      "vello-webgl2"
+    ],
     "appEntry": "./src/index.tsx",
     "appEntryExport": "App",
     "assets": [

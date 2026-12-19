@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { shaderAssetImports } from './shader-assets.mjs';
 import { buildWebTaffy, taffyBuildInputs, taffyOutput } from './build-taffy.mjs';
+import { buildWebVello, velloBuildInputs } from './build-vello.mjs';
 import { buildBindingParser, sdkBindings } from './build-bindings.mjs';
 import { buildModeReads } from './build-mode-reads.mjs';
 import { runTypeScriptCompiler } from '../sdk/tooling/contracts/src/typescript-compiler.cjs';
@@ -17,6 +18,35 @@ import { packageBuildInputs } from './package-build-inputs.mjs';
 import { verifyPublicOutput, writePackageExports } from './public-entries.mjs';
 import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
 import { workspacePackages } from './workspace-packages.mjs';
+import { wasmBindgenCommand } from './wasm-bindgen.mjs';
+// Rust engines that ship inside a TypeScript package. `install` writes the built files
+// into a package output directory.
+const engines = new Map([
+  [
+    '@urivf/core',
+    {
+      name: 'Taffy',
+      stage: 'taffy-wasm',
+      inputs: taffyBuildInputs,
+      install: (directory) => fs.copyFileSync(buildWebTaffy(), path.join(directory, taffyOutput)),
+    },
+  ],
+  [
+    '@urivf/vello-web',
+    {
+      name: 'Vello',
+      stage: 'vello-wasm',
+      inputs: velloBuildInputs,
+      install: buildWebVello,
+      tools: wasmBindgenCommand,
+    },
+  ],
+]);
+/** Install the tools a package's engine build looks up without waiting. */
+export async function preparePackageTools(name, signal) {
+  const workspace = workspacePackages.get(name) ?? workspacePackages.get('@urivf/' + name);
+  await engines.get(workspace?.manifest.name)?.tools?.(signal);
+}
 // Package ownership comes from workspace manifests, not a fixed core/SDK list.
 export function buildPackage(name, signal) {
   const workspace = workspacePackages.get(name) ?? workspacePackages.get('@urivf/' + name);
@@ -37,8 +67,8 @@ export function buildPackage(name, signal) {
     ]);
   // The engine has its own key. A Rust-only change replaces the module in dist
   // and leaves the emitted TypeScript alone.
-  const engineInputs = () =>
-    workspace.manifest.name === '@urivf/core' ? fingerprint(taffyBuildInputs()) : undefined;
+  const rust = engines.get(workspace.manifest.name);
+  const engineInputs = () => (rust ? fingerprint(rust.inputs()) : undefined);
   const project = inputs();
   const engine = engineInputs();
   const previous = readBuildState(state);
@@ -58,14 +88,13 @@ export function buildPackage(name, signal) {
       if (previous.engine !== engine) {
         const engineStart = performance.now();
         signal?.throwIfAborted();
-        const built = buildWebTaffy();
-        if (engine !== engineInputs())
-          throw Error('Taffy inputs changed while building @urivf/' + name);
-        // An interrupted copy leaves dist different from the recorded output,
+        // An interrupted install leaves dist different from the recorded output,
         // so the next build emits the package again.
-        fs.copyFileSync(built, path.join(output, taffyOutput));
+        rust.install(output);
+        if (engine !== engineInputs())
+          throw Error(rust.name + ' inputs changed while building @urivf/' + name);
         writeBuildState(state, { key: project.key, engine, output: hashTree(output) });
-        buildStage('taffy-wasm', engineStart, { package: name, reason: 'engine inputs changed' });
+        buildStage(rust.stage, engineStart, { package: name, reason: 'engine inputs changed' });
       }
       return;
     }
@@ -243,7 +272,7 @@ export function buildPackage(name, signal) {
 
   try {
     compile('tsconfig.build.json', { outDir: staged });
-    if (engine) fs.copyFileSync(buildWebTaffy(), path.join(staged, taffyOutput));
+    if (rust) rust.install(staged);
     finalizeOutput(staged);
     verifyPublicOutput(project.publicExports, staged);
     // Restore source-map paths after the generated tree moves from staging to dist.
@@ -267,7 +296,7 @@ export function buildPackage(name, signal) {
     if (project.key !== inputs().key)
       throw Error('TypeScript inputs changed while building @urivf/' + name);
     if (engine !== engineInputs())
-      throw Error('Taffy inputs changed while building @urivf/' + name);
+      throw Error(rust.name + ' inputs changed while building @urivf/' + name);
     const inventory = hashTree(staged);
     signal?.throwIfAborted();
     insideSdk(backup);
@@ -352,5 +381,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename)
       await buildBindingParser();
       sdkBindings();
     }
+    await preparePackageTools(name);
     buildPackage(name);
   });

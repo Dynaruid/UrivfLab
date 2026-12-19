@@ -7,8 +7,12 @@ import {
   backendHash,
   backendProtocol,
 } from '@urivf/tooling-contracts/backend-supply';
-import { createProviderRegistry } from '@urivf/sdk/runtime/providers';
-import { checkWebRuntimeManifest } from '@urivf/tooling-contracts/web-runtime';
+import { createProviderRegistry, webRenderProfiles } from '@urivf/sdk/runtime/providers';
+import {
+  checkVelloRuntimeManifest,
+  checkWebRuntimeManifest,
+  velloRuntime,
+} from '@urivf/tooling-contracts/web-runtime';
 import {
   fileTree,
   localFile,
@@ -16,20 +20,26 @@ import {
   sha256,
   verifyInventory,
 } from '@urivf/tooling-contracts/node-files';
-import { frontendHtml, inspectRunner, profile, readJson, renderer, writeJson } from './runner.mjs';
+import {
+  frontendHtml,
+  inspectRunner,
+  readJson,
+  renderSupply,
+  velloDirectory,
+  writeJson,
+} from './runner.mjs';
 import { serviceWorker } from './service-worker.mjs';
 import { frontendSession } from './config.mjs';
 
 const schema = 'urivf.frontend-build/v1';
 const buildFile = 'build.json';
 const rendererWorkerPath = /^chunks\/urivf-render-worker-[\w-]+\.js$/;
-const profileValues = {
-  schema,
-  provider: 'web',
-  renderer,
-  profile,
-  gpuBackend: 'webgl2',
-};
+/** The app default profile of a build and every profile whose runtime it supplies. */
+function profileValues(config) {
+  const { profile, profiles } = renderSupply(config);
+  const { renderer, gpuBackend } = webRenderProfiles[profile];
+  return { schema, provider: 'web', renderer, profile, gpuBackend, renderProfiles: profiles };
+}
 const required = [
   'index.html',
   'runtime/native-manifest.json',
@@ -37,9 +47,19 @@ const required = [
   'runtime/canvaskit.wasm',
   'licenses/canvaskit-BSD-3-Clause.txt',
 ];
+const velloFiles = [
+  velloDirectory + velloRuntime.manifest,
+  ...velloRuntime.files.map((name) => velloDirectory + name),
+  'licenses/vello-web-' + velloRuntime.notices,
+];
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 function identity(data) {
   const {
+    renderer,
+    profile,
+    gpuBackend,
+    renderProfiles,
+    vello,
     target,
     format,
     mode,
@@ -57,7 +77,12 @@ function identity(data) {
     files,
   } = data;
   return {
-    ...profileValues,
+    schema,
+    provider: 'web',
+    renderer,
+    profile,
+    gpuBackend,
+    renderProfiles,
     target,
     format,
     ...(mode ? { mode } : {}),
@@ -70,6 +95,7 @@ function identity(data) {
     sdkVersion,
     ...(rendererWorker ? { rendererWorker } : {}),
     canvasKit,
+    ...(vello ? { vello } : {}),
     backend,
     ...(toolchain ? { toolchain } : {}),
     files,
@@ -78,9 +104,19 @@ function identity(data) {
 
 function rendererIdentity(runtime) {
   return {
-    wireAbi: createProviderRegistry().profile('web', profile).wireAbi,
+    // CanvasKit also measures text and decodes resources for the Vello profiles.
+    wireAbi: createProviderRegistry().profile('web', 'ganesh-webgl2').wireAbi,
     version: runtime.version,
     files: Object.fromEntries(runtime.files.map(({ id, sha256 }) => [id, sha256])),
+  };
+}
+
+function velloIdentity(manifest) {
+  return {
+    abi: manifest.abi,
+    version: manifest.version,
+    engine: manifest.engine,
+    files: Object.fromEntries(manifest.files.map(({ id, sha256 }) => [id, sha256])),
   };
 }
 
@@ -279,6 +315,8 @@ export async function buildFrontend(
     writeAsset(output, 'sw.js', serviceWorker(pwa.id, inventory(output)));
   }
   const data = identity({
+    ...profileValues(config),
+    ...(value.vello ? { vello: velloIdentity(value.vello.manifest) } : {}),
     target,
     mode,
     format: pwa ? 'pwa' : target,
@@ -327,7 +365,7 @@ function checkInstallManifest(directory, data, pwa) {
 
 export function verifyFrontend(
   directory,
-  { config, name, version, roots, runtime: expectedRuntime },
+  { config, name, version, roots, runtime: expectedRuntime, vello: expectedVello },
   target,
   backend,
 ) {
@@ -348,8 +386,12 @@ export function verifyFrontend(
   const data = readJson(localFile(directory, buildFile));
   const pwa = target === 'web' ? config.targets.web?.pwa : undefined;
   const sdk = roots && readJson(path.join(roots['@urivf/sdk'], 'package.json'));
+  const expectedProfile = profileValues(config);
+  const supplied = renderSupply(config);
   if (
-    Object.entries(profileValues).some(([key, expected]) => data[key] !== expected) ||
+    Object.entries(expectedProfile).some(
+      ([key, expected]) => JSON.stringify(data[key]) !== JSON.stringify(expected),
+    ) ||
     data.target !== target ||
     data.format !== (pwa ? 'pwa' : target) ||
     data.appId !== name ||
@@ -379,6 +421,10 @@ export function verifyFrontend(
     !/^(?:chunks\/[\w.-]+\.m?js)$/.test(data.entry) ||
     !names.includes(data.entry) ||
     required.some((name) => !names.includes(name)) ||
+    // A build ships the Vello runtime exactly when its app lists a Vello profile.
+    (supplied.vello
+      ? velloFiles.some((name) => !names.includes(name))
+      : data.vello !== undefined || names.some((name) => name.startsWith(velloDirectory))) ||
     (data.rendererWorker !== undefined &&
       (!rendererWorkerPath.test(data.rendererWorker) || !names.includes(data.rendererWorker))) ||
     names.some((name) => rendererWorkerPath.test(name) && name !== data.rendererWorker) ||
@@ -412,5 +458,21 @@ export function verifyFrontend(
       backendHash(data.canvasKit) !== backendHash(rendererIdentity(expectedRuntime.manifest)))
   )
     throw new Error('Frontend CanvasKit runtime identity mismatch');
+  if (supplied.vello) {
+    const vello = readJson(localFile(directory, velloDirectory + velloRuntime.manifest));
+    checkVelloRuntimeManifest(vello);
+    if (
+      vello.files.some(
+        (file) =>
+          !data.files.some(
+            (record) => record.path === velloDirectory + file.path && record.sha256 === file.sha256,
+          ),
+      ) ||
+      backendHash(data.vello) !== backendHash(velloIdentity(vello)) ||
+      (expectedVello &&
+        backendHash(data.vello) !== backendHash(velloIdentity(expectedVello.manifest)))
+    )
+      throw new Error('Frontend Vello runtime identity mismatch');
+  }
   return { ...data, directory, fileCount: files, bytes };
 }

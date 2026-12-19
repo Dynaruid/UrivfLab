@@ -1,6 +1,6 @@
 # work5. Urivf에 Vello WebGPU·WebGL2 렌더링 백엔드 추가
 
-2026-12-19 KST · UrivfLab `abbb907` · **검토와 작업 기획 완료, 구현 전**
+2026-12-19 KST · UrivfLab `abbb907` · **w5.1 구현·확인 완료(미커밋), w5.2부터 구현 전**
 
 ## 결론
 
@@ -45,12 +45,32 @@
 
 ### w5.1 두 GPU 경로를 SDK와 샘플 빌드에 연결
 
-- [ ] `Urivf/engine/vello-web/`에 Rust crate와 얇은 TS 로더를 둔다. 제품 호출은 `openApplication → BrowserRenderer.open → Vello 표시 구현 → WASM`이다. [SDK 빌드](Urivf/eng/build-sdk.mjs)부터 npm workspace, 패키지 입력 해시, pack·샘플 supply, 설치된 패키지에서 Vite가 읽는 경로까지 한 단계로 잇는다. 독립 예제용 crate는 엔진에 넣지 않는다.
-- [ ] [배포 인덱스](https://index.crates.io/ve/ll/vello_gpu) 기준 `vello_gpu` 0.5.0, Rust 1.89 이상, [wgpu 30](https://index.crates.io/wg/pu/wgpu)을 출발점으로 lockfile을 고정한다. 두 의존성의 기본 기능을 끄고 Vello에는 `std`, `wgpu`, `webgl`, `full_image_support`, 필요한 gradient·blur 기능을 켠다. wgpu에는 `std`, `webgpu`, `wgsl`을 켠다. [0.5.0 소스](https://docs.rs/crate/vello_gpu/0.5.0/source/src/render/common/mod.rs)의 중복 경고에 맞춰 wgpu 쪽 `webgl`이 전이 의존성으로 켜지지 않는지 확인한다. 저장소 wasm-bindgen CLI와 crate 버전을 맞추고 `wasm32-unknown-unknown`에서 동시 빌드를 확인한다. 한 바이너리가 불가능하면 동일 변환 모듈로 기능별 WASM을 빌드하고 원인을 기록한다.
-- [ ] `@urivf/vello-web` 배포물에 JS glue, WASM, 버전·ABI·해시가 든 manifest, 라이선스를 포함한다. `runtime/vello/` 아래로 필요한 빌드에만 공급한다. dev·release·PWA 캐시·Tauri 번들 및 하위 base URL의 경로와 무결성을 맞춘다. 기존 CanvasKit 검사는 유지한다. Vello를 공급하지 않은 앱에 추가 바이너리나 초기화 요청이 없어야 한다.
-- [ ] 위 프로필 표를 provider·생성기·runner·release 검사에 적용한다. 실제 공급된 파일로 `select`를 호출하고 `prepareWebGraphics`와 본 로더가 중복 초기화하지 않게 한다. 기존 `BrowserRenderer`에 뷰 수명·공통 제출 검사를 남기고 direct 표시 구현을 분리한다. Ganesh worker 경로는 유지한다.
+- [x] `Urivf/engine/vello-web/`에 Rust crate와 얇은 TS 로더를 둔다. 제품 호출은 `openApplication → BrowserRenderer.open → Vello 표시 구현 → WASM`이다. [SDK 빌드](Urivf/eng/build-sdk.mjs)부터 npm workspace, 패키지 입력 해시, pack·샘플 supply, 설치된 패키지에서 Vite가 읽는 경로까지 한 단계로 잇는다. 독립 예제용 crate는 엔진에 넣지 않는다.
+- [x] [배포 인덱스](https://index.crates.io/ve/ll/vello_gpu) 기준 `vello_gpu` 0.5.0, Rust 1.89 이상, [wgpu 30](https://index.crates.io/wg/pu/wgpu)을 출발점으로 lockfile을 고정한다. 두 의존성의 기본 기능을 끄고 Vello에는 `std`, `wgpu`, `webgl`, `full_image_support`, 필요한 gradient·blur 기능을 켠다. wgpu에는 `std`, `webgpu`, `wgsl`을 켠다. [0.5.0 소스](https://docs.rs/crate/vello_gpu/0.5.0/source/src/render/common/mod.rs)의 중복 경고에 맞춰 wgpu 쪽 `webgl`이 전이 의존성으로 켜지지 않는지 확인한다. 저장소 wasm-bindgen CLI와 crate 버전을 맞추고 `wasm32-unknown-unknown`에서 동시 빌드를 확인한다. 한 바이너리가 불가능하면 동일 변환 모듈로 기능별 WASM을 빌드하고 원인을 기록한다.
+- [x] `@urivf/vello-web` 배포물에 JS glue, WASM, 버전·ABI·해시가 든 manifest, 라이선스를 포함한다. `runtime/vello/` 아래로 필요한 빌드에만 공급한다. dev·release·PWA 캐시·Tauri 번들 및 하위 base URL의 경로와 무결성을 맞춘다. 기존 CanvasKit 검사는 유지한다. Vello를 공급하지 않은 앱에 추가 바이너리나 초기화 요청이 없어야 한다.
+- [x] 위 프로필 표를 provider·생성기·runner·release 검사에 적용한다. 실제 공급된 파일로 `select`를 호출하고 `prepareWebGraphics`와 본 로더가 중복 초기화하지 않게 한다. 기존 `BrowserRenderer`에 뷰 수명·공통 제출 검사를 남기고 direct 표시 구현을 분리한다. Ganesh worker 경로는 유지한다.
 
 **완료 조건**은 설치된 SDK로 만든 Testbed 3의 최소 장면에서 두 프로필이 각자의 GPU 표면에 첫 `PaintFrame`의 clear와 사각형을 내고, 잘못된 해시·누락 파일·지원하지 않는 GPU가 구별되는 것이다. 이 단계에서 해당 명령만 처리하는 작은 변환 경로를 먼저 연결하고 w5.2에서 확장한다. 일반 UI 지원은 w5.3에서 판정한다.
+
+**w5.1 결과** (2026-12-19, Windows 11, Chromium 156 headless, AMD Radeon 780M의 WebGPU와 ANGLE D3D11 WebGL2)
+
+| 항목 | 결과 |
+| --- | --- |
+| 바이너리 | 한 모듈에 두 경로가 들어간다. `vello-web.wasm` 640 KB, glue `vello-web.mjs` 88 KB. `vello_gpu` 0.5.0, wgpu 30.0.2, wasm-bindgen 0.2.130을 lockfile에 고정했다. wasm32 의존 트리에서 wgpu 기능은 `std, web, web-sys, webgpu, wgsl`뿐이고 `wgpu-core`·`wgpu-hal`은 없다. |
+| 빌드 체인 | `npm run build:sdk`가 crate 컴파일, wasm-bindgen, manifest와 서드파티 라이선스(170 KB) 생성을 [패키지 빌드](Urivf/eng/build-vello.mjs)에서 처리한다. supply가 `@urivf/vello-web`을 SDK peer 의존성으로 설치하고, Vello 프로필을 나열한 앱만 `runtime/vello/`와 라이선스를 배포물에 넣는다. `build.json`에 앱 기본값, 공급 목록, Vello ABI·버전·해시를 기록하고 release 검사가 대조한다. |
+| 두 프로필 | Testbed 3 release 빌드에서 `vello-webgpu`, `vello-webgl2` 모두 첫 프레임의 clear와 사각형 4개를 Ganesh와 같은 색과 위치에 그렸다. 제출과 GPU 완료 수가 일치했다. 문단(9), 경로(21), 둥근 사각형(24), 그림자(36) 명령 114개는 건너뛰고 opcode와 함께 진단에 남는다. 모서리 반지름이 0인 `drawRRect`는 사각형으로 처리한다. Testbed 3의 배경과 바가 이 형태다. |
+| 실패 구분 | 해시 불일치 `integrity`, 파일 누락 `missing-file`, `navigator.gpu` 없음 `webgpu-unavailable`, adapter 없음 `webgpu-adapter`, WebGL2 생성 실패 `webgl2-context`, 미공급·미지 프로필과 Vello의 worker 모드 `selection`. 오류에 요청 프로필과 빌드에 있는 다른 프로필이 들어가고 다른 렌더러로 넘어가지 않는다. |
+| 경로 | 하위 base URL `/demo/`, PWA 오프라인(서버 정지 후 캐시만으로 `vello-webgpu` 표시), dev 서버에서 동작했다. Windows Tauri 빌드의 frontend에 `runtime/vello/`가 들어가고 native release 검사를 통과했다. Tauri 앱을 Vello 프로필로 실행하는 확인은 하지 않았다. |
+| 기본 경로 | `renderProfiles`가 없는 Cupertino 2 빌드에는 `runtime/vello/`가 없고 시작 요청에도 Vello가 없다. Testbed 3도 기본 프로필에서는 Vello 파일을 요청하지 않는다. Ganesh direct, `auto`(worker-shared), `worker-transfer`는 그대로 동작했다. 모든 앱에 로더 JS가 지연 청크로 들어간다(바이너리 아님, 선택 전에는 요청하지 않음). |
+| 수명 | 창 크기 변경, DPR 2, WebGL2 context 유실 후 복원에서 프레임이 이어졌다. WebGPU device 유실은 복구하지 않고 `surface-lost`로 알린다. |
+| 테스트 | crate 단위 테스트 11개, [프로필 선택·manifest 테스트](Urivf/tests/render-profiles.test.mjs) 6개를 포함한 노드 테스트 90개 통과. |
+
+다음 단계로 넘긴 것:
+
+- 대화창은 프로필과 공급 정보를 물려받는다. 팝업 창의 canvas는 모듈을 불러온 창과 realm이 달라 WebGL2에서 `canvas-realm`으로 거절한다. WebGPU 팝업은 확인하지 않았다. 창별 모듈 로드는 w5.3의 dialog 범위에서 정한다.
+- 플랫폼 뷰로 나뉜 프레임은 Vello에서 합성하지 않고 프레임마다 사유를 알린다(w5.4).
+- 지원하지 않는 명령을 지금은 건너뛰고 센다. 제출 전 오류로 바꾸는 것은 w5.2 항목이다.
+- `--disable-gpu` headless의 소프트웨어 WebGL2에서도 `vello-webgl2`가 열렸다. 소프트웨어 결과는 w5.5에서 따로 표시한다.
 
 ### w5.2 공통 장면 변환과 제출 수명 구현
 

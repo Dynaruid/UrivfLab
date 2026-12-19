@@ -4,12 +4,20 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { defineAssetManifest, defineConfig } from '@urivf/sdk/runtime/config';
-import { createProviderRegistry } from '@urivf/sdk/runtime/providers';
+import {
+  defaultWebRenderProfile,
+  defineAssetManifest,
+  defineConfig,
+} from '@urivf/sdk/runtime/config';
+import { createProviderRegistry, webRenderProfiles } from '@urivf/sdk/runtime/providers';
 import { resolveAppAssetManifest, verifyAppAssets } from '@urivf/tooling-contracts/app-assets';
 import { assertInstalledSupply } from '@urivf/tooling-contracts/installed-supply';
 import { featureNames } from '@urivf/tooling-contracts/feature-packages';
-import { readWebRuntime } from '@urivf/tooling-contracts/web-runtime';
+import {
+  readVelloRuntime,
+  readWebRuntime,
+  velloRuntime,
+} from '@urivf/tooling-contracts/web-runtime';
 import { supplyVersions } from '@urivf/tooling-contracts/supply-versions';
 import { fileTree, localFile } from '@urivf/tooling-contracts/node-files';
 import { generateAppLocalizations } from './localizations.mjs';
@@ -17,8 +25,18 @@ import { generateAppLocalizations } from './localizations.mjs';
 export { generateAppLocalizations };
 
 export const viteVersion = supplyVersions.vite;
-export const profile = 'ganesh-webgl2';
-export const renderer = 'skia-ganesh';
+/** Where a build that supplies a Vello profile serves the Vello runtime, under the app root. */
+export const velloDirectory = 'runtime/vello/';
+
+/** The render profiles a build supplies, the app default first, and whether one draws with Vello. */
+export function renderSupply(config) {
+  const profiles = config.renderProfiles ?? [defaultWebRenderProfile];
+  return {
+    profile: profiles[0],
+    profiles,
+    vello: profiles.some((id) => webRenderProfiles[id].renderer === 'vello-gpu'),
+  };
+}
 const defaults = path.resolve(import.meta.dirname, '../assets');
 export const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 export const writeJson = (file, value) => {
@@ -66,6 +84,9 @@ export function inspectRunner(app) {
     '@urivf/core',
     '@urivf/sdk',
     '@urivf/skia-web',
+    // The SDK resolves this package's loader in every build. Its binaries are published only
+    // to an app that lists a Vello profile.
+    '@urivf/vello-web',
     '@urivf/tooling-contracts',
     ...(value.config.targets.native ? ['@tauri-apps/api'] : []),
     ...featureNames(value.config),
@@ -96,13 +117,14 @@ export function inspectRunner(app) {
     ]),
   );
   const registry = createProviderRegistry();
+  const render = renderSupply(value.config);
   const cohort = registry.cohort(
     'web',
     {
       reactVersion: installed.react,
       reactDomVersion: installed['react-dom'],
     },
-    profile,
+    render.profile,
   );
   for (const forbidden of [
     'react-native',
@@ -128,6 +150,7 @@ export function inspectRunner(app) {
     roots,
     cohort,
     runtime: readWebRuntime(runner),
+    ...(render.vello ? { vello: readVelloRuntime(runner) } : {}),
     vite: () => import(pathToFileURL(load.resolve('vite')).href),
   };
 }
@@ -170,7 +193,10 @@ export function readIcons(app, pwa) {
 }
 
 export function appFiles(value, prepare, target) {
-  const { app, config, runtime } = value;
+  const { app, config, runtime, vello } = value;
+  const render = renderSupply(config);
+  if (render.vello !== !!vello)
+    throw new Error('Vello runtime does not match urivf.renderProfiles');
   const verified = prepare
     ? resolveAppAssetManifest(app, config.assets).verified
     : verifyAppAssets(app, config.assets);
@@ -231,10 +257,19 @@ export function appFiles(value, prepare, target) {
   for (const { file, bytes } of runtime.runtime) publish('runtime/' + file.id, bytes);
   publish('runtime/native-manifest.json', Buffer.from(JSON.stringify(runtime.manifest) + '\n'));
   publish('licenses/canvaskit-BSD-3-Clause.txt', fs.readFileSync(runtime.license));
+  if (vello) {
+    for (const { file, bytes } of vello.runtime) publish(velloDirectory + file.path, bytes);
+    publish(
+      velloDirectory + velloRuntime.manifest,
+      Buffer.from(JSON.stringify(vello.manifest) + '\n'),
+    );
+    publish('licenses/vello-web-' + velloRuntime.notices, fs.readFileSync(vello.licenses.notices));
+  }
   const metadata = {
     name: config.name,
     target,
-    profile,
+    profile: render.profile,
+    renderProfiles: render.profiles,
     cohort: value.cohort,
     assets: defineAssetManifest(assets),
   };
@@ -259,6 +294,10 @@ export function prepareRunnerFiles(value, target) {
     appVersion: string;
     target: 'web' | 'native';
     pwa: boolean;
+    /** Render profiles this build supplies. The first is the app default. */
+    renderProfiles: readonly import('@urivf/sdk/runtime/config').WebRenderProfileId[];
+    /** Directory of the Vello runtime under the app root, when a Vello profile is supplied. */
+    velloRuntime?: string;
     assets: readonly import('@urivf/sdk/runtime/config').ResolvedAppAsset[];
   };
   export const featurePlugins: readonly import('@urivf/sdk/platform-plugin').AppPlugin[];

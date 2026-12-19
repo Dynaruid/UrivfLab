@@ -66,12 +66,24 @@ function start(loadComponent, prepareGraphics) {
       if (!response.ok) throw new Error('CanvasKit manifest HTTP ' + response.status);
       return response.json();
     });
+    // The URL may name one of the profiles this build supplies. The SDK rejects any other.
+    const query = new URL(location.href).searchParams;
+    const profile = query.get('profile');
+    const renderMode = query.get('renderMode');
+    if (renderMode && !['direct', 'auto', 'worker-transfer', 'worker-shared'].includes(renderMode))
+      throw new Error('Unknown Web render mode');
+    const render = {
+      renderProfiles: frontend.renderProfiles,
+      ...(frontend.velloRuntime ? { velloRoot: new URL(frontend.velloRuntime, root) } : {}),
+      ...(profile ? { profile } : {}),
+      ...(renderMode ? { renderMode } : {}),
+    };
     const [{ backend, elapsed }, canvasKitManifest, component] = await Promise.all([
       backendReady,
       manifestReady,
       loadComponent(),
       prepareGraphics
-        ? manifestReady.then((manifest) => prepareWebGraphics(runtime, manifest))
+        ? manifestReady.then((manifest) => prepareWebGraphics(runtime, manifest, render))
         : undefined,
     ]);
     signal.throwIfAborted();
@@ -114,11 +126,6 @@ function start(loadComponent, prepareGraphics) {
         : {}),
     });
     unbind = bindFrontendBackend(window, backend);
-    const query = new URL(location.href).searchParams;
-    const profile = query.get('profile');
-    const renderMode = query.get('renderMode');
-    if (renderMode && !['direct', 'auto', 'worker-transfer', 'worker-shared'].includes(renderMode))
-      throw new Error('Unknown Web render mode');
     const options = {
       backend,
       ownsDocument: true,
@@ -127,8 +134,7 @@ function start(loadComponent, prepareGraphics) {
       assetsRoot: root,
       canvasKitRoot: runtime,
       canvasKitManifest,
-      ...(profile ? { profile } : {}),
-      ...(renderMode ? { renderMode } : {}),
+      ...render,
     };
     registerApplication(
       frontend.name,

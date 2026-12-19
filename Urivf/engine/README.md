@@ -8,6 +8,10 @@ For native platform views, the Tauri host builds and composites the foreground a
 
 To run the standalone Windows foreground tests from the repository root, use `node packages/skia-foreground/eng/build-native-foreground.mjs test`. The script checks the pinned Skia archive and runs Cargo with the crate's lockfile. [Foreground supply](../../packages/skia-foreground/urivf/supply.json)
 
+## Vello
+
+`vello-web/` draws the same frames with Vello GPU on a WebGPU or WebGL2 canvas. An app opts in by listing `vello-webgpu` or `vello-webgl2` in `urivf.renderProfiles`; other apps ship no Vello binary. `npm run build:sdk` compiles the crate to one WASM module, runs the pinned wasm-bindgen and writes the runtime with its manifest and license notices into the package. The SDK opens it from `BrowserRenderer` through the package's loader, and CanvasKit keeps measuring text and decoding resources. The renderer is not qualified yet and draws only some commands. [Package](vello-web/README.md) · [Engine build](../eng/build-vello.mjs) · [SDK display](../sdk/src/backends/browser/vello-display.ts)
+
 ## Taffy layout
 
 Every target runs the engine as `runtime/taffy.wasm` inside the browser or the native WebView. Web and native builds install it relative to the application base URL, and the SDK opens a separate layout session for each view. Each call returns its answer in the caller's stack. If the module cannot be loaded, the app stops with an error that names its URL and the cause. [Engine](taffy/src/lib.rs) · [WebView session](../src/hosting/taffy-web.ts)

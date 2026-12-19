@@ -6,6 +6,11 @@ import { sdkVersion } from '../version.ts';
 import { matchesVersion, matchesToolVersion } from './compatibility.ts';
 import { validateCohort } from './cohorts.ts';
 import type { ProviderCohort, ProviderCohortEnvironment } from './cohorts.ts';
+import { webRenderProfileIds, webRenderProfiles } from './render-profiles.ts';
+import type { WebRenderProfileId } from './render-profiles.ts';
+
+export { webRenderProfileIds, webRenderProfiles } from './render-profiles.ts';
+export type { WebRenderProfileId } from './render-profiles.ts';
 
 export type ProviderOperation = 'doctor' | 'build' | 'run' | 'dev' | 'pack';
 export type ProviderArchitecture = 'x86_64' | 'arm64' | 'wasm32';
@@ -186,7 +191,7 @@ function artifact(value: unknown): ProviderArtifactReference {
     !['binary', 'recipe'].includes(input.kind as string) ||
     (input.entry !== null &&
       (typeof input.entry !== 'string' ||
-        !/^@urivf\/(sdk|skia-web)\/[A-Za-z0-9_./-]+\.json$/.test(input.entry) ||
+        !/^@urivf\/(sdk|skia-web|vello-web)\/[A-Za-z0-9_./-]+\.json$/.test(input.entry) ||
         input.entry.includes('..')))
   )
     throw new Error('Invalid artifact manifest entry/kind');
@@ -385,17 +390,23 @@ export function validateProvider(
     ids.add(profile.id);
     if (identity.target !== target || identity.profile !== profile.id)
       throw new Error('Profile target mismatch');
+    const combination = Object.hasOwn(webRenderProfiles, profile.id)
+      ? webRenderProfiles[profile.id as WebRenderProfileId]
+      : undefined;
+    if (!combination)
+      throw new Error('Unsupported Web profile; use ' + webRenderProfileIds.join(', '));
     if (
       identity.runtime !== 'browser' ||
       identity.host !== 'react-dom' ||
-      identity.renderer !== 'skia-ganesh'
+      identity.renderer !== combination.renderer
     )
       throw new Error('Invalid Web runtime/host/renderer');
-    if (identity.gpuBackend !== 'webgl2' || identity.gpuImplementation !== 'browser-webgl2')
+    if (
+      identity.gpuBackend !== combination.gpuBackend ||
+      identity.gpuImplementation !== combination.gpuImplementation
+    )
       throw new Error('Invalid target GPU backend/implementation');
     const profileCohorts = strings(profile.cohorts, 'profile cohorts', cohortIds);
-    if (profile.id !== 'ganesh-webgl2')
-      throw new Error('Unsupported Web profile; use ganesh-webgl2');
     if (!['implemented', 'unsupported'].includes(profile.status as string))
       throw new Error('Invalid profile implementation status');
     const arch = strings(
@@ -559,7 +570,9 @@ export class ProviderRegistry {
     const descriptor = this.descriptor(target),
       profile = descriptor.profiles.find((value) => value.id === (id ?? descriptor.defaultProfile));
     if (!profile)
-      throw new Error(`Unknown profile: ${target}/${id}; use the ganesh-webgl2 PWA profile`);
+      throw new Error(
+        `Unknown profile: ${target}/${id}; use ${descriptor.profiles.map((value) => value.id).join(', ')}`,
+      );
     return profile;
   }
   cohort(
@@ -673,15 +686,14 @@ export class ProviderRegistry {
 /** Provider metadata declares capabilities separately from runtime qualification. */
 export function createProviderRegistry(): ProviderRegistry {
   const hosts = ['windows', 'darwin', 'linux'];
-  const identity = {
+  const identify = (profile: WebRenderProfileId) => ({
     target: 'web',
     runtime: 'browser',
     host: 'react-dom',
-    renderer: 'skia-ganesh',
-    gpuBackend: 'webgl2',
-    gpuImplementation: 'browser-webgl2',
-    profile: 'ganesh-webgl2',
-  };
+    ...webRenderProfiles[profile],
+    profile,
+  });
+  const identity = identify('ganesh-webgl2');
   const cohort = {
     id: 'web-react-dom-19.3.1',
     react: '19.3.1',
@@ -732,6 +744,29 @@ export function createProviderRegistry(): ProviderRegistry {
     },
     qualification,
   };
+  // Vello draws the frame; CanvasKit still lays out text and decodes resources.
+  const vello = (profile: 'vello-webgpu' | 'vello-webgl2', api: string) => ({
+    id: profile,
+    cohorts: [cohort.id],
+    identity: identify(profile),
+    status: 'implemented',
+    reason: 'React DOM and Vello GPU ' + api + ' implementation',
+    executionOperatingSystems: ['browser'],
+    ...resources,
+    artifactManifest: {
+      entry: '@urivf/vello-web/runtime/manifest.json',
+      kind: 'binary',
+      required: [...resources.artifactManifest.required, 'vello-web.mjs', 'vello-web.wasm'],
+    },
+    qualification: {
+      ...qualification,
+      scope: 'Browser Vello GPU/' + api + ' implementation',
+      limitations: [
+        'Draws clear, affine transforms, rectangle clips, solid rectangles and nested pictures; other commands are skipped and reported',
+        'Direct presentation only; worker rendering, platform-view layers and device-loss recovery are not implemented',
+      ],
+    },
+  });
   return new ProviderRegistry([
     {
       schema: 'urivf.provider/v4',
@@ -776,6 +811,8 @@ export function createProviderRegistry(): ProviderRegistry {
           executionOperatingSystems: ['browser'],
           ...resources,
         },
+        vello('vello-webgpu', 'WebGPU'),
+        vello('vello-webgl2', 'WebGL2'),
       ],
     },
   ]);

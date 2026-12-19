@@ -22,7 +22,12 @@ export type RenderFailureStage =
   | 'worker-resources'
   | 'worker-frame'
   | 'worker-context-loss'
-  | 'main-webgl2';
+  | 'main-webgl2'
+  // Vello: its runtime files and module, each GPU API, and a submitted frame.
+  | 'vello-runtime'
+  | 'vello-webgpu'
+  | 'vello-webgl2'
+  | 'vello-frame';
 
 import type { PlatformViewDrawRange } from '@urivf/core/hosting/platform-views';
 

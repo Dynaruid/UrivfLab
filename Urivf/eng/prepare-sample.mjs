@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { capture } from '../sdk/tooling/cli/src/commands.mjs';
 import { withPublicationLock, removeDirectory } from '../sdk/tooling/cli/src/publication.mjs';
-import { readWebRuntime } from '../sdk/tooling/contracts/src/web-runtime.mjs';
+import { readVelloRuntime, readWebRuntime } from '../sdk/tooling/contracts/src/web-runtime.mjs';
 import { verifyPackageSourceInputs } from './package-source-inputs.mjs';
 import { checkRustPackages } from './build-supply.mjs';
 import { backendCrates } from '../sdk/tooling/contracts/src/backend-supply.mjs';
@@ -35,6 +35,7 @@ const supply = [
   'core',
   'sdk',
   'skia-web',
+  'vello-web',
   'widget-test',
   ...featureWorkspaces,
   'vite',
@@ -86,6 +87,7 @@ function verifySource(names) {
     throw new Error('Run npm run build:sdk to build the Rust binding parser');
   sdkBindings(true);
   readWebRuntime(root);
+  readVelloRuntime(root);
   checkRustPackages();
   for (const name of names.filter((name) => !Object.hasOwn(backendCrates, name))) {
     const workspace = workspacePackages.get(fullName(name));

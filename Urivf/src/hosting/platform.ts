@@ -15,15 +15,20 @@ export type PlatformId = 'web' | 'ios' | 'android' | 'windows' | 'macos' | 'linu
 export type RuntimeId = 'browser' | 'hermes' | 'v8' | 'jsc';
 export type HostKind = 'react-dom' | 'fabric' | 'native-hermes' | 'native-jsc';
 export type ReactNativePlatform = Exclude<PlatformId, 'web'>;
-export type RendererKind = 'skia-graphite' | 'skia-ganesh';
-export type GpuBackend = 'webgl2' | 'vulkan' | 'metal' | 'd3d12' | 'opengl';
+export type RendererKind = 'skia-graphite' | 'skia-ganesh' | 'vello-gpu';
+export type GpuBackend = 'webgl2' | 'webgpu' | 'vulkan' | 'metal' | 'd3d12' | 'opengl';
 export interface BackendIdentity {
   readonly target: PlatformId;
   readonly runtime: RuntimeId;
   readonly host: HostKind;
   readonly renderer: RendererKind;
   readonly gpuBackend: GpuBackend;
-  readonly gpuImplementation: 'dawn' | 'browser-webgl2' | 'native-opengl' | 'native-vulkan';
+  readonly gpuImplementation:
+    | 'dawn'
+    | 'browser-webgl2'
+    | 'browser-webgpu'
+    | 'native-opengl'
+    | 'native-vulkan';
   readonly profile: string;
 }
 export interface PlatformContext<TText extends TextLayoutService = TextLayoutService> {

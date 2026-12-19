@@ -58,7 +58,10 @@
       "const": "react-dom"
     },
     "renderer": {
-      "const": "skia-ganesh"
+      "enum": [
+        "skia-ganesh",
+        "vello-gpu"
+      ]
     },
     "entry": {
       "const": "@urivf/sdk/frontend/dom/application"
@@ -458,17 +461,29 @@
           "const": "react-dom"
         },
         "renderer": {
-          "const": "skia-ganesh"
+          "enum": [
+            "skia-ganesh",
+            "vello-gpu"
+          ]
         },
         "gpuBackend": {
-          "const": "webgl2"
+          "enum": [
+            "webgl2",
+            "webgpu"
+          ]
         },
         "gpuImplementation": {
-          "const": "browser-webgl2"
+          "enum": [
+            "browser-webgl2",
+            "browser-webgpu"
+          ]
         },
         "profile": {
-          "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9-]*$"
+          "enum": [
+            "ganesh-webgl2",
+            "vello-webgpu",
+            "vello-webgl2"
+          ]
         }
       }
     },
@@ -509,7 +524,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^@urivf/(sdk|skia-web)/[A-Za-z0-9_./-]+\\.json$"
+              "pattern": "^@urivf/(sdk|skia-web|vello-web)/[A-Za-z0-9_./-]+\\.json$"
             },
             {
               "type": "null"

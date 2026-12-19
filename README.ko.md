@@ -65,6 +65,7 @@ npx.cmd --no-install urivf create-package packages/greetings --name @demo/greeti
 | [플랫폼](Urivf/platform/) | [공통 Rust API](Urivf/platform/core/), [Web 어댑터](Urivf/platform/web/), [SDK 기본 Wasm](Urivf/platform/web/default/), [공통 Tauri 호스트](Urivf/platform/tauri/). Windows·Android·Linux·macOS·iOS 구현은 `Urivf/platform/<os>/`에, Apple 공용 코드는 `Urivf/platform/apple/`에 있습니다. |
 | [렌더링 엔진](Urivf/engine/) · [빌드 도구](Urivf/eng/) | Web·Tauri WebView 공용 CanvasKit 렌더러와 SDK·샘플 빌드 스크립트 |
 | [Skia](Urivf/engine/skia-web/README.ko.md) | CanvasKit 공급과 렌더링 |
+| [Vello](Urivf/engine/vello-web/README.ko.md) | 선택형 Vello WebGPU·WebGL2 렌더링 |
 | [CLI](Urivf/sdk/tooling/cli/README.ko.md) | 앱 생성, SDK 공급과 타깃별 명령 |
 | [Testbed 3](sample/urivf-testbed-app-3/README.ko.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.ko.md), [Shallow water](sample/urivf-shallow-water-app/README.ko.md) | 샘플 앱 |
 | [Web·Tauri 빌드 개편](history/26/11/23/work-summary.md) | 빌드 개편과 플랫폼 결과 |

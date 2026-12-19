@@ -30,16 +30,22 @@ import {
   workerBackingPixelLimit,
   workerResourceBytes,
 } from './render-protocol.ts';
-import type { RenderFailureStage, WebRenderMode, WebRenderPath } from './render-protocol.ts';
+import type { RenderFailureStage, WebRenderPath } from './render-protocol.ts';
 import { sharedArrayBufferConstructor } from './render-shared-memory.ts';
 import { RenderWorkerPort, RenderWorkerError } from './render-worker-port.ts';
 import { RenderWorkerFrames } from './render-worker-frames.ts';
 import { WebRenderTelemetry } from './render-telemetry.ts';
+import { GaneshDisplay } from './direct-display.ts';
+import type { DirectDisplay } from './direct-display.ts';
+import { WebRenderProfileError } from './render-selection.ts';
+import type { WebRenderChoice } from './render-selection.ts';
+import { VelloDisplay, velloFailureStage } from './vello-display.ts';
 import { readRetainedViewportLeft } from './environment.ts';
 import type { DomPlatformViews } from './platform-views.ts';
 
 interface BrowserRenderOptions extends WebSkiaSurfaceOptions {
-  readonly renderMode?: WebRenderMode;
+  /** Profile and render mode resolved for this view. */
+  readonly render: WebRenderChoice;
   readonly canvasViewport?: HTMLElement;
   readonly replaceCanvas?: (previous: HTMLCanvasElement) => HTMLCanvasElement;
   readonly assetsRoot: URL;
@@ -70,6 +76,10 @@ export class BrowserRenderer implements Renderer {
   private readonly window: Window & typeof globalThis;
   private readonly directTimers = new Map<number, number>();
   private readonly directObservation: ReturnType<WebSkiaLibrary['observe']>;
+  /** Draws on the display canvas from the main thread. */
+  private readonly display: DirectDisplay;
+  /** A Vello profile has no worker route and no CanvasKit display surface. */
+  private readonly vello: boolean;
   private worker: RenderWorkerFrames | undefined;
   private workerReserved = false;
   private recovery: Promise<void> | undefined;
@@ -98,7 +108,8 @@ export class BrowserRenderer implements Renderer {
     this.events.subscribe((event) => {
       if (event.kind === 'retired' && event.result === 'gpu-retired') this.markFrameReady();
     });
-    const requested = options.renderMode ?? 'direct';
+    const { render } = options;
+    const requested = render.renderMode;
     if (!['direct', 'auto', 'worker-transfer', 'worker-shared'].includes(requested))
       throw new Error('Unknown Web render mode');
     this.telemetry = new WebRenderTelemetry(
@@ -106,7 +117,40 @@ export class BrowserRenderer implements Renderer {
       this.window.isSecureContext === true,
       this.window.crossOriginIsolated === true,
       library.wasmMemory,
+      {
+        ...(render.requestedProfile === undefined
+          ? {}
+          : { requestedProfile: render.requestedProfile }),
+        profile: render.profile.id,
+        renderer: render.profile.identity.renderer,
+        gpuBackend: render.profile.identity.gpuBackend,
+        suppliedProfiles: render.suppliedProfiles,
+        requestedMode: render.requestedMode,
+      },
     );
+    this.vello = !!render.vello;
+    if (render.vello && requested !== 'direct')
+      throw new Error('A Vello profile draws on the main thread');
+    this.display = render.vello
+      ? new VelloDisplay(
+          library,
+          owner,
+          render.vello.api,
+          render.vello.supply,
+          options.maxRasterScale,
+          {
+            failure: (stage, error) => this.telemetry.failure(stage, error),
+            frame: (result, encodedBytes) => {
+              this.telemetry.encodedBytes += encodedBytes;
+              this.telemetry.commands(result.drawn, result.unsupported, result.unsupportedOpcodes);
+            },
+            recovered: () => {
+              if (!this.closed) this.displaySurface?.publishGeneration();
+            },
+            lost: (reason) => this.displayLost(reason),
+          },
+        )
+      : new GaneshDisplay(library);
     this.surfaceOptions = {
       ...(options.maxRasterScale === undefined ? {} : { maxRasterScale: options.maxRasterScale }),
       ...(options.preserveDrawingBuffer === undefined
@@ -116,7 +160,7 @@ export class BrowserRenderer implements Renderer {
         ? {}
         : { retainedBackingPixelLimit: options.retainedBackingPixelLimit }),
     };
-    this.directObservation = library.observe((event) => {
+    this.directObservation = this.display.observe((event) => {
       if (event.kind === 'retired') {
         this.telemetry.retired(event.result);
         if (event.result === 'gpu-retired') this.markFrameReady();
@@ -125,7 +169,7 @@ export class BrowserRenderer implements Renderer {
           this.telemetry.sample('fence', performance.now() - started);
         this.directTimers.delete(event.submission);
       } else if (event.kind === 'failed') {
-        this.telemetry.failure('main-webgl2', event.reason);
+        this.telemetry.failure(this.display.failureStage, event.reason);
       }
     });
     options.signal?.addEventListener('abort', this.abort, { once: true });
@@ -149,7 +193,7 @@ export class BrowserRenderer implements Renderer {
       }
     }
     if (this.transferred) this.replaceCanvas();
-    this.openDirect();
+    await this.openDirect();
     return this.canvas;
   }
 
@@ -162,11 +206,11 @@ export class BrowserRenderer implements Renderer {
   }
 
   parkPlatformViewCanvas(canvas: HTMLCanvasElement): boolean {
-    return this.direct && this.library.parkDisplayCanvas(canvas);
+    return this.direct && this.display.parkCanvas(canvas);
   }
 
   releasePlatformViewCanvas(canvas: HTMLCanvasElement): void {
-    if (this.direct) this.library.releaseDisplayCanvas(canvas);
+    if (this.direct) this.display.releaseCanvas(canvas);
     else this.worker?.releaseLayer(canvas);
   }
 
@@ -336,30 +380,59 @@ export class BrowserRenderer implements Renderer {
   }
 
   private select(path: WebRenderPath): void {
-    this.library.setDeferredFramePictures(path === 'worker-shared');
+    // Only CanvasKit drawing on this thread needs a picture compiled here.
+    this.library.setDeferredFramePictures(path === 'worker-shared' || this.vello);
     this.telemetry.path = path;
     this.canvas.dataset.urivfRenderPath = path;
+    this.canvas.dataset.urivfRenderProfile = this.options.render.profile.id;
   }
 
   private markFrameReady(): void {
     if (!this.canvas.dataset.urivfFrameReady) this.canvas.dataset.urivfFrameReady = 'true';
   }
 
-  private openDirect(): void {
+  private async openDirect(): Promise<void> {
     this.checkOpening();
     this.releaseWorkerReservation();
     this.library.setResourceRetirementListener(undefined);
     try {
-      this.library.useDisplayCanvas(this.canvas);
+      // Ganesh opens in this turn. Only a display that loads a runtime or a device waits.
+      const opening = this.display.open(this.canvas);
+      if (opening) {
+        await opening;
+        this.checkOpening();
+      }
+      this.telemetry.gpu = this.display.description;
       this.direct = true;
       this.select('direct');
     } catch (error) {
-      this.telemetry.failure('main-webgl2', error);
+      if (this.closed || this.lifetime.signal.aborted) throw error;
+      this.telemetry.failure(this.display.stageOf?.(error) ?? this.display.failureStage, error);
+      const { render } = this.options;
+      if (render.vello)
+        throw new WebRenderProfileError(
+          render.profile.id,
+          velloFailureStage(error) ?? this.display.failureStage,
+          error instanceof Error ? error.message : String(error),
+          render.alternatives,
+          { cause: error },
+        );
       const stages = this.telemetry
         .snapshot()
         .failures.map(({ stage, reason }) => stage + ' (' + reason + ')');
       throw new Error('Urivf WebGL2 initialization failed. ' + stages.join('. '), { cause: error });
     }
+  }
+
+  /** The display lost its device for good. Report it once; the view stops drawing. */
+  private displayLost(reason: string): void {
+    if (this.closed) return;
+    this.platformViews?.invalidate(false);
+    delete this.canvas.dataset.urivfFrameReady;
+    const { render } = this.options;
+    (this.options.onError ?? console.error)(
+      new WebRenderProfileError(render.profile.id, 'surface-lost', reason, render.alternatives),
+    );
   }
 
   private replaceCanvas(): void {
@@ -399,7 +472,7 @@ export class BrowserRenderer implements Renderer {
           }
           if (this.transferred) this.replaceCanvas();
         }
-        this.openDirect();
+        await this.openDirect();
         this.displaySurface?.publishGeneration();
       })
       .catch((failure) => {
@@ -410,7 +483,7 @@ export class BrowserRenderer implements Renderer {
   }
 
   observe(listener: (event: RendererNotification) => void) {
-    const direct = this.library.observe(listener),
+    const direct = this.display.observe(listener),
       worker = this.events.subscribe(listener);
     return {
       dispose() {
@@ -423,6 +496,7 @@ export class BrowserRenderer implements Renderer {
   updateMetrics(metrics: WebSurfaceMetrics): void {
     this.metrics = metrics;
     this.library.updateMetrics(metrics);
+    this.display.updateMetrics(metrics);
     const worker = this.worker;
     if (!worker) return;
     const { width, height } = webBackingSize(metrics, this.options.maxRasterScale);
@@ -443,6 +517,7 @@ export class BrowserRenderer implements Renderer {
     this.visible = visible;
     if (!visible) this.platformViews?.invalidate(false);
     this.library.setVisible(visible);
+    this.display.setVisible(visible);
     this.worker?.setVisible(visible);
   }
 
@@ -450,19 +525,19 @@ export class BrowserRenderer implements Renderer {
     if (this.direct) {
       this.platformViews?.invalidate(false);
       delete this.canvas.dataset.urivfFrameReady;
-      this.library.lose();
+      this.display.lose();
     }
   }
   restore(): void {
-    if (this.direct) this.library.restore();
+    if (this.direct) this.display.restore();
   }
   pollCompletedFrames(): void {
-    if (this.direct) this.library.pollCompletedFrames();
+    if (this.direct) this.display.pollCompletedFrames();
   }
 
   canBuildFrame(): boolean {
     if (this.closed || !this.visible) return false;
-    return this.direct ? this.library.canBuildFrame() : (this.worker?.canBuildFrame() ?? false);
+    return this.direct ? this.display.canBuildFrame() : (this.worker?.canBuildFrame() ?? false);
   }
 
   keepPendingFrame(frame: PaintFrame): boolean {
@@ -493,15 +568,20 @@ export class BrowserRenderer implements Renderer {
       });
     let result: SubmitResult;
     if (this.direct) {
+      const { display } = this;
+      if (prepared?.split && display.compositionUnsupported) {
+        platformViews!.fail(frame, display.compositionUnsupported);
+        prepared = undefined;
+      }
       if (prepared?.split) {
         try {
-          result = this.library.submit(frame, lease, diagnostics, prepared);
+          result = display.submit(frame, lease, diagnostics, prepared);
         } catch {
           platformViews!.fail(frame, 'The foreground drawing surface could not submit the frame');
           prepared = undefined;
-          result = this.library.submit(frame, lease, diagnostics);
+          result = display.submit(frame, lease, diagnostics);
         }
-      } else result = this.library.submit(frame, lease, diagnostics);
+      } else result = display.submit(frame, lease, diagnostics);
       if (result.status === 'accepted') commit?.();
     } else
       result = this.worker?.submit(frame, lease, diagnostics, prepared, commit) ?? {
@@ -538,8 +618,12 @@ export class BrowserRenderer implements Renderer {
       } finally {
         this.library.setResourceRetirementListener(undefined);
         this.releaseWorkerReservation();
-        await this.library.dispose();
-        this.events.drain();
+        try {
+          await this.display.dispose();
+        } finally {
+          await this.library.dispose();
+          this.events.drain();
+        }
       }
     })());
   }

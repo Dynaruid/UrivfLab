@@ -139,6 +139,10 @@ export function webDialogWindows(
             enableDialogWindows: true,
             deviceNamespace: options.deviceNamespace ?? definition.id,
             ...(options.backend ? { backend: options.backend } : {}),
+            // A dialog draws with the profile of its owner and the same supplied runtimes.
+            ...(options.renderProfiles ? { renderProfiles: options.renderProfiles } : {}),
+            ...(options.velloRoot ? { velloRoot: options.velloRoot } : {}),
+            ...(options.velloManifest ? { velloManifest: options.velloManifest } : {}),
             ...(options.profile ? { profile: options.profile } : {}),
             ...(options.renderMode ? { renderMode: options.renderMode } : {}),
             ...(options.preserveDrawingBuffer === undefined
