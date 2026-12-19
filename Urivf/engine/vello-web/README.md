@@ -38,6 +38,8 @@ A raster is a grid of square tiles, at most 2048 pixels or `maxDimension` on a s
 
 ## Effects
 
+A translucent unbounded blur, color matrix or composition of the two groups the filtered result with its children. A nested backdrop read requires an isolated target. Bounded blur, variableBlur and WGSL scene effects mix only the filter, then draw the children. Translucent groups reject destructive restore blends such as src. [Panel comparison](../../../sample/urivf-backdrop-opacity-app/README.md)
+
 A program is registered once per surface with `registerProgram`: its WGSL, entry point, WebGL2 GLSL and both binding layouts, as `urivf-wgsl` writes them. Frames carry only the program's ID and parameters. The scene builder plans a pass for each effect over intermediate textures: backdrop filters read what is already drawn, layer filters read the layer, and runtime shader paints render their colors in a pass of their own, which the draw then fills with. WebGPU runs the WGSL, and WebGL2 runs the GLSL. `submit` reports how many backdrops, layers, shader paints, built-in and app programs, and passes each frame needed.
 
 ## Several surfaces for one frame

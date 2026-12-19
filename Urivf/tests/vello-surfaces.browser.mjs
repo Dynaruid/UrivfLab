@@ -85,7 +85,7 @@ try {
     assert.deepEqual(result.pixels.mismatches, [], api + ' pixels');
     const effects = result.effects;
     assert.equal(effects.fault, undefined, api + ' effect passes raise no GPU error');
-    for (const name of ['backdrops', 'layers', 'shaders']) {
+    for (const name of ['backdrops', 'opacity', 'layers', 'shaders']) {
       assert.equal(effects[name].error, undefined, api + ' ' + name);
       assert.deepEqual(effects[name].mismatches, [], api + ' ' + name + ' pixels');
     }
@@ -101,6 +101,7 @@ try {
     });
     const [red, green] = effects.backdrops.blurred;
     assert.ok(red > 30 && red < 225 && green > 30 && green < 225, api + ' blurred edge');
+    assert.equal(effects.opacity.effects.isolatedLayers, 1);
     assert.equal(effects.layers.effects.filteredLayers, 1);
     assert.equal(effects.layers.effects.isolatedLayers, 1);
     // Two generator passes and the canvas scene that fills with them.

@@ -84,6 +84,16 @@ function frame(draw, extra = []) {
   });
 }
 
+test('native shape foreground accepts the Web encoder version', () => {
+  const source = fs.readFileSync(
+    new URL('../../packages/skia-foreground/urivf/src/lib.rs', import.meta.url),
+    'utf8',
+  );
+  const bytes = frame((c) => c.drawRect(Rect.fromLTWH(1, 2, 3, 4), new Paint()));
+  const version = new DataView(bytes.buffer, bytes.byteOffset).getUint32(4, true);
+  assert.equal(Number(/FOREGROUND_WIRE_VERSION: u32 = (\d+)/.exec(source)?.[1]), version);
+});
+
 /** What each decoder makes of `bytes`: the commands it reads, or `null` if it refuses. */
 function readers(bytes) {
   let script = null,

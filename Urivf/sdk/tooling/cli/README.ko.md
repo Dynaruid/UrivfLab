@@ -87,7 +87,18 @@ npx.cmd --no-install urivf run --app . --target web --base /demo/
 
 웹의 기본 렌더링 모드는 `direct`입니다. 검증할 앱에서 URL에 `?renderMode=auto`를 붙이거나 SDK의 `ApplicationSurface` 옵션에 `renderMode: 'auto'`를 지정하면, 해당 화면의 전용 워커와 WebGL2를 먼저 검사합니다. 격리된 문서와 워커에서 공유 메모리 왕복 검사가 통과하면 공유 슬롯을 사용합니다. 그 외에 워커 WebGL2 검사가 통과하면 전송 버퍼를 사용합니다. 워커를 열 수 없으면 메인 스레드에서 렌더링합니다. `worker-transfer`와 `worker-shared`는 경로 비교에 사용할 수 있으며 실패 시 사용 가능한 경로로 복구합니다.
 
-렌더 프로필은 렌더러와 GPU API를 고릅니다. 앱의 `package.json`에서 `urivf.renderProfiles`에 `ganesh-webgl2`, `vello-webgpu`, `vello-webgl2` 중 빌드에 넣을 프로필을 나열합니다. 첫 항목이 앱의 기본값이고, 생략하면 `ganesh-webgl2`만 들어갑니다. Vello 프로필을 넣은 빌드만 [Vello 런타임](../../../engine/vello-web/README.ko.md)을 `runtime/vello/`에 담습니다. URL의 `?profile=vello-webgpu`나 SDK 옵션 `profile`은 빌드에 있는 프로필 중 하나를 고르며, 빌드에 없는 프로필은 오류입니다. Vello 프로필은 메인 스레드에서 그리므로 `renderMode`는 `direct`나 `auto`만 받습니다. GPU 표면을 열지 못하면 요청한 프로필, 실패 단계, 원인, 빌드에 있는 다른 프로필을 알리고 다른 렌더러로 자동 전환하지 않습니다. Vello 프로필은 아직 검증 전이며 일부 그리기 명령만 처리합니다. 다른 명령이 필요한 프레임은 그 명령을 알리는 오류와 함께 뷰를 멈춥니다.
+렌더 프로필은 렌더러와 GPU API를 고릅니다. 앱의 `package.json`에서 `urivf.renderProfiles`에 `ganesh-webgl2`, `vello-webgpu`, `vello-webgl2` 중 빌드에 넣을 프로필을 나열합니다. 첫 항목이 앱의 기본값이고, 생략하면 `ganesh-webgl2`만 들어갑니다. Vello 프로필을 넣은 빌드만 [Vello 런타임](../../../engine/vello-web/README.ko.md)을 `runtime/vello/`에 담습니다. URL의 `?profile=vello-webgpu`나 SDK 옵션 `profile`은 빌드에 있는 프로필 중 하나를 고르며, 빌드에 없는 프로필은 오류입니다. Vello 프로필은 메인 스레드에서 그리므로 `renderMode`는 `direct`나 `auto`만 받습니다. GPU 표면을 열지 못하면 요청한 프로필, 실패 단계, 원인, 빌드에 있는 다른 프로필을 알리고 다른 렌더러로 자동 전환하지 않습니다. URL의 profile과 SDK의 명시적 선택을 제거하고 새로 열면 앱 기본값으로 돌아갑니다. Ganesh만 배포하려면 공급 목록을 삭제하고 다시 빌드합니다.
+
+| 프로필 | Windows Chromium 및 WebView2에서 확인한 경로 | 제약 |
+| --- | --- | --- |
+| ganesh-webgl2 | direct, 브라우저 worker | worker는 환경 검사 후 결정 |
+| vello-webgpu | direct | HTTPS 또는 localhost, WebGPU 어댑터 필요 |
+| vello-webgl2 | direct | HTML canvas 필요, 앱 안에서 대화상자 표시 |
+
+Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh와 Vello WebGL2가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다.
+
+Vello도 문단과 이미지에 CanvasKit을 사용합니다. WGSL이 없는 SkSL, 회전한 셰이더 paint, 일부 블렌드와 이미지 필터는 제출 전에 거절합니다. [명령별 지원](../../src/backends/browser/vello-support.ts) · [측정 및 플랫폼별 결과](../../../../work5.md#w55-비교와-인수)
+
 
 앱의 `package.json`에서 `urivf.crossOriginIsolated`를 설정합니다. 기본값인 `true`는 웹 개발·미리보기 서버와 Tauri 앱에 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp` 응답 헤더를 추가합니다. 격리를 끄려면 `false`를 지정한 뒤 서버를 다시 시작하거나 Tauri 앱을 다시 빌드합니다. 웹에서 잠시 켜려면 `urivf dev` 또는 `urivf run`에 `--cross-origin-isolated`를 추가합니다. 실행 환경에 따라 격리된 문서에서도 공유 버퍼를 사용할 수 있는지 별도로 검사합니다.
 

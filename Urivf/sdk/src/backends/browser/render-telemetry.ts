@@ -5,6 +5,8 @@ import type { RenderFailureStage, WebRenderMode, WebRenderPath } from './render-
 type Timing =
   | 'mainSubmit'
   | 'encode'
+  | 'velloStage'
+  | 'velloPresent'
   | 'workerDecode'
   | 'workerRegistration'
   | 'workerReplay'
@@ -41,6 +43,8 @@ export class WebRenderTelemetry {
   textureBytes = 0;
   /** Paragraphs rasterized for a Vello surface, and the bytes those rasters uploaded. */
   paragraphRasterizations = 0;
+  /** Distinct visible paragraphs summed over accepted frames and surfaces. */
+  paragraphRequests = 0;
   rasterUploadBytes = 0;
   /**
    * Effects a Vello surface ran, summed over frames. `appPrograms` are an app's own WGSL
@@ -190,6 +194,7 @@ export class WebRenderTelemetry {
       unsupportedOpcodes: Object.freeze([...this.unsupportedOpcodes].sort((a, b) => a - b)),
       unsupportedReasons: Object.freeze([...this.unsupportedReasons].sort()),
       textureBytes: this.textureBytes,
+      paragraphRequests: this.paragraphRequests,
       paragraphRasterizations: this.paragraphRasterizations,
       rasterUploadBytes: this.rasterUploadBytes,
       effects: Object.freeze({ ...this.effects }),

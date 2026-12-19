@@ -148,7 +148,11 @@ export class BrowserRenderer implements Renderer {
           },
           {
             failure: (stage, error) => this.telemetry.failure(stage, error),
-            frame: (result, encodedBytes) => {
+            frame: (result, encodedBytes, timing) => {
+              this.telemetry.sample('encode', timing.encode);
+              this.telemetry.sample('velloStage', timing.stage);
+              this.telemetry.sample('velloPresent', timing.present);
+              this.telemetry.paragraphRequests += result.paragraphs;
               this.telemetry.encodedBytes += encodedBytes;
               this.telemetry.commands(result.drawn, 0, []);
               this.telemetry.framePasses = result.passes;

@@ -172,7 +172,11 @@ export interface VelloDisplayOptions {
 
 export interface VelloDisplayReport {
   failure(stage: RenderFailureStage, error: unknown): void;
-  frame(result: VelloFrameResult, encodedBytes: number): void;
+  frame(
+    result: VelloFrameResult,
+    encodedBytes: number,
+    timing: { encode: number; stage: number; present: number },
+  ): void;
   /** A frame was refused for commands the renderer cannot draw yet. */
   refused(unsupported: VelloUnsupported): void;
   /** Picture bytes the surface holds, and bytes uploaded for the last frame. */
@@ -603,13 +607,14 @@ export class VelloDisplay implements DirectDisplay {
     const discard = () => {
       for (const each of staged) each.discard();
     };
+    const timing = { encode: 0, stage: 0, present: 0 };
     let result: VelloFrameResult, encodedBytes: number, uploadBytes: number;
     let rasterized = 0;
     try {
       uploadBytes = this.register(frame, surface);
-      const bytes = this.encodePart(frame, composition?.background, this.programs);
+      const bytes = this.encodePart(frame, composition?.background, this.programs, timing);
       encodedBytes = bytes.byteLength;
-      [result, rasterized] = this.stage(surface, bytes, target);
+      [result, rasterized] = this.stage(surface, bytes, target, timing);
       staged.push(surface);
     } catch (error) {
       discard();
@@ -620,9 +625,9 @@ export class VelloDisplay implements DirectDisplay {
       const layer = foreground.surface!;
       try {
         uploadBytes += this.registerOn(foreground, frame.resources);
-        const bytes = this.encodePart(frame, range, this.programsOn(foreground));
+        const bytes = this.encodePart(frame, range, this.programsOn(foreground), timing);
         encodedBytes += bytes.byteLength;
-        const [part, count] = this.stage(layer, bytes, target);
+        const [part, count] = this.stage(layer, bytes, target, timing);
         staged.push(layer);
         results.push(part);
         rasterized += count;
@@ -639,6 +644,7 @@ export class VelloDisplay implements DirectDisplay {
         );
       }
     }
+    const presenting = performance.now();
     // The display's own surface draws first: when it fails, no surface has the frame.
     try {
       surface.present();
@@ -661,11 +667,12 @@ export class VelloDisplay implements DirectDisplay {
         this.dropForeground(foreground);
       }
     }
+    timing.present = performance.now() - presenting;
     this.backing = { width: target.width, height: target.height, scale: target.scale };
     lease.transfer();
     this.pending.set(sequence, { lease, started: performance.now(), waiting });
     this.events.accepted(sequence, frame.token);
-    this.report.frame(combined(results), encodedBytes);
+    this.report.frame(combined(results), encodedBytes, timing);
     this.report.resources(this.bytes, uploadBytes);
     try {
       this.report.textures(surface.takeTextureStats(), rasterized);
@@ -693,11 +700,15 @@ export class VelloDisplay implements DirectDisplay {
     frame: PaintFrame,
     range: PlatformViewDrawRange | undefined,
     programs: EffectProgramResolver,
+    timing: { encode: number },
   ): Uint8Array {
+    const start = performance.now();
     const part = range
       ? { ...frame, commands: platformViewDrawCommands(frame.commands, range) }
       : frame;
-    return encodeFrame(part, this.resolve, { format: 'web', programs });
+    const bytes = encodeFrame(part, this.resolve, { format: 'web', programs });
+    timing.encode += performance.now() - start;
+    return bytes;
   }
 
   /** Stages a frame, rasterizing the paragraphs it asks for. Returns how many it rasterized. */
@@ -705,11 +716,18 @@ export class VelloDisplay implements DirectDisplay {
     surface: VelloSurface,
     bytes: Uint8Array,
     target: VelloTarget,
+    timing: { stage: number },
   ): [VelloFrameResult, number] {
     let rasterized = 0;
     for (let attempt = 1; ; attempt++)
       try {
-        return [surface.stage(bytes, target), rasterized];
+        // Sum all Rust scene attempts, excluding time spent rasterizing missing text.
+        const start = performance.now();
+        try {
+          return [surface.stage(bytes, target), rasterized];
+        } finally {
+          timing.stage += performance.now() - start;
+        }
       } catch (error) {
         const needs = rasterNeeds(error);
         if (!needs || attempt === rasterAttempts) throw error;

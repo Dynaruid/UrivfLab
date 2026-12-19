@@ -23,7 +23,7 @@ const MAX_SAVES: usize = 32;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const MAX_PIXELS: u64 = 16_777_216;
 const SKIA_COORDINATE_LIMIT: f64 = 16_777_216.0;
-pub const FOREGROUND_WIRE_VERSION: u32 = 1;
+pub const FOREGROUND_WIRE_VERSION: u32 = 2;
 pub const SUPPLY_MANIFEST: &str = include_str!("../supply.json");
 
 /// Apply a backdrop to a clipped part of a composed Cairo ARGB32 surface.
@@ -218,7 +218,7 @@ fn paint(color: u32, flags: u32, values: [f32; 6]) -> Result<Paint, FrameError> 
 }
 
 impl ForegroundFrame {
-    /// Consume Web frame wire v1. Window identity and the expected background
+    /// Consume the shape subset of Web frame wire v2. Window identity and the expected background
     /// token come from the embedding, independently of these bytes.
     pub fn decode(bytes: &[u8], expected: FrameKey) -> Result<Self, FrameError> {
         if bytes.len() < HEADER || bytes.len() > HEADER + MAX_RECORDS * RECORD {
@@ -443,7 +443,7 @@ mod tests {
     fn packet_with_key(key: FrameKey, records: &[(u32, u32, u32, &[f64])]) -> Vec<u8> {
         let length = HEADER + records.len() * RECORD;
         let mut packet = vec![0; length];
-        for (index, value) in [0x574c5a4e, 1, length as u32, records.len() as u32]
+        for (index, value) in [0x574c5a4e, FOREGROUND_WIRE_VERSION, length as u32, records.len() as u32]
             .into_iter()
             .enumerate()
         {
@@ -539,6 +539,9 @@ mod tests {
     #[test]
     fn rejects_malformed_stale_and_unsupported_frames() {
         let mut bytes = packet(&[(1, 0, 0, &[]), (6, 0xffffffff, 0, &[0.0, 0.0, 2.0, 2.0])]);
+        let mut obsolete = bytes.clone();
+        obsolete[4..8].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(ForegroundFrame::decode(&obsolete, KEY).err(), Some(FrameError::Packet));
         let stale = FrameKey {
             sequence: KEY.sequence + 1,
             ..KEY

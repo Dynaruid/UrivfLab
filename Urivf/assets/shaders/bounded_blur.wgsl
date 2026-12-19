@@ -22,7 +22,10 @@ struct Parameters {
 @group(1) @binding(0) var<uniform> parameters: Parameters;
 
 fn local_point(uv: vec2f) -> vec2f {
-    return frame.origin + vec2f(uv.x, 1.0 - uv.y) * vec2f(frame.input_size) / frame.scale;
+    // Interpolated UV error must not move a tap across the half-open region boundary.
+    let size = vec2f(frame.output_size);
+    let pixel = floor(vec2f(uv.x, 1.0 - uv.y) * size) + vec2f(0.5);
+    return frame.origin + pixel * (vec2f(frame.input_size) / size) / frame.scale;
 }
 
 // Skia's decal tiling: nothing outside the input.

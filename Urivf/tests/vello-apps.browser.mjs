@@ -1,0 +1,559 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// node Urivf/tests/vello-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino
+// Build the corresponding release Web samples first (see work5.md). Cupertino must be
+// built with all three profiles for its comparison. Images and counters stay in memory.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import { chromium } from 'playwright';
+import { createRequire } from 'node:module';
+const { PNG, mime } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
+const profiles = ['ganesh-webgl2', 'vello-webgpu', 'vello-webgl2'];
+const apps = {
+  test: 'testbed-app-3',
+  cupertino: 'cupertino-app-2',
+  alpha: 'backdrop-opacity-app',
+  sea: 'shallow-water-app',
+};
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const browser = await chromium.launch({
+  channel: 'chromium',
+  args: ['--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu'],
+});
+const viewport = { width: 960, height: 800 };
+const servers = new Map();
+async function open(key, profile = '', dpr = 1, extra = '', init) {
+  if (!servers.has(key)) {
+    const root = path.resolve('sample/urivf-' + apps[key] + '/.urivf/web');
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://localhost');
+      if (url.pathname === '/favicon.ico') return res.writeHead(204).end();
+      const file = path.resolve(
+        root,
+        '.' + decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname),
+      );
+      if (
+        !file.startsWith(root + path.sep) ||
+        !fs.statSync(file, { throwIfNoEntry: false })?.isFile()
+      )
+        return res.writeHead(404).end();
+      res.writeHead(200, {
+        'Content-Type': mime.getType(file) || 'application/octet-stream',
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+      });
+      fs.createReadStream(file).pipe(res);
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    servers.set(key, server);
+  }
+  const p = await browser.newPage({ viewport, deviceScaleFactor: dpr, serviceWorkers: 'block' });
+  p.on('pageerror', (e) => console.error(key, profile, e.message.slice(0, 240)));
+  p.on('console', (m) => {
+    if (m.type() === 'error') console.error(key, profile, m.text().slice(0, 240));
+  });
+  await p.addInitScript(() => {
+    window.urivfTestbedMetricsProbe = (metrics, read) => {
+      window.metrics = metrics;
+      window.stats = read;
+    };
+  });
+  if (init) await p.addInitScript(init);
+  await p.goto(
+    'http://127.0.0.1:' +
+      servers.get(key).address().port +
+      '/?' +
+      (profile ? 'profile=' + profile + '&' : '') +
+      extra,
+  );
+  await p.waitForFunction(
+    (test) => (test ? window.stats?.().gpuRetired > 0 : !!document.querySelector('canvas')),
+    key === 'test',
+    { timeout: 12000 },
+  );
+  if (key !== 'test')
+    await p
+      .locator(
+        '[aria-label="' +
+          { cupertino: 'Tap me', alpha: 'Backdrop alpha: 50%', sea: 'Water' }[key] +
+          '"]',
+      )
+      .first()
+      .waitFor({ state: 'attached', timeout: 12000 });
+  await delay(500);
+  return p;
+}
+const labels = (p) =>
+  p.evaluate(() =>
+    Array.from(document.querySelectorAll('[aria-label]'))
+      .map((x) => {
+        let r = x.getBoundingClientRect();
+        return [
+          x.getAttribute('aria-label')?.slice(0, 55),
+          Math.round(r.x + r.width / 2),
+          Math.round(r.y + r.height / 2),
+        ];
+      })
+      .filter((x) => x[2] > 0 && x[2] < innerHeight),
+  );
+const shot = async (p) => PNG.sync.read(await p.screenshot());
+function diff(a, b, region = { x: 0, y: 0, width: a.width, height: a.height }) {
+  assert.equal(a.width, b.width);
+  assert.equal(a.height, b.height);
+  let max = 0,
+    changed = 0;
+  for (let y = Math.round(region.y); y < Math.round(region.y + region.height); y++)
+    for (let x = Math.round(region.x); x < Math.round(region.x + region.width); x++) {
+      const i = (y * a.width + x) * 4;
+      let delta = 0;
+      for (let k = 0; k < 3; k++) delta = Math.max(delta, Math.abs(a.data[i + k] - b.data[i + k]));
+      max = Math.max(max, delta);
+      if (delta > 32) changed++;
+    }
+  return { max, changed, percent: +((changed * 100) / region.width / region.height).toFixed(4) };
+}
+const state = (p) => p.evaluate(() => window.stats?.());
+async function click(p, x, y, ms = 410) {
+  await p.mouse.click(x, y);
+  await delay(ms);
+}
+async function wheel(p, dy) {
+  await p.mouse.move(460, 480);
+  await p.mouse.wheel(0, dy);
+  await delay(440);
+}
+
+async function tap(p, label, ms = 450) {
+  const button = (await labels(p)).find((x) => x[0] === label);
+  assert.ok(button, label);
+  await click(p, button[1], button[2], ms);
+}
+
+async function panels() {
+  const references = new Map();
+  for (const profile of profiles) {
+    const p = await open('alpha', profile);
+    for (const percent of [50, 25, 100, 75]) {
+      assert.ok((await labels(p)).some((x) => x[0] === 'Backdrop alpha: ' + percent + '%'));
+      const panels = await p
+        .locator('[aria-label$=preview]')
+        .evaluateAll((list) => list.map((el) => el.getBoundingClientRect().toJSON()));
+      assert.equal(panels.length, 4);
+      const image = await shot(p);
+      const i = ((panels[2].y + 44) * image.width + panels[2].x + 110) * 4;
+      const rgb = [...image.data.subarray(i, i + 3)];
+      const card = {
+        25: [97, 188, 167],
+        50: [150, 210, 196],
+        75: [202, 232, 225],
+        100: [255, 255, 255],
+      };
+      assert.ok(
+        rgb.every((channel, i) => Math.abs(channel - card[percent][i]) <= 2),
+        'card ' + percent + '%',
+      );
+      if (!references.has(percent)) references.set(percent, image);
+      const errors = panels.map((r) => diff(references.get(percent), image, r));
+      console.log(
+        profile,
+        percent,
+        rgb,
+        errors.map((e) => e.max),
+        errors.map((e) => e.changed),
+      );
+      assert.ok(errors.every((e) => e.changed === 0));
+      if (percent !== 75) await tap(p, 'Backdrop alpha: ' + percent + '%', 480);
+    }
+    await p.close();
+  }
+}
+// EditableText reveals the caret and the selection after layout. Testbed publishes
+// motion-only semantics at 100 ms intervals, so wait across two complete intervals.
+async function settleGeometry(p) {
+  let last = await labels(p);
+  let stable = 0;
+  for (let i = 0; i < 12; i++) {
+    await delay(130);
+    const next = await labels(p);
+    stable = JSON.stringify(next) === JSON.stringify(last) ? stable + 1 : 0;
+    if (stable === 2) return;
+    last = next;
+  }
+  assert.fail('Accessibility bounds still moving');
+}
+
+async function testbed() {
+  for (const dpr of [1, 1.25, 2]) {
+    const ref = new Map();
+    for (const profile of profiles) {
+      const p = await open('test', profile, dpr, dpr === 1 ? 'dialogWindows' : '');
+      const differences = {};
+      async function compare(name) {
+        const a = await shot(p);
+        const hit = await labels(p);
+        if (!ref.has(name)) ref.set(name, { a, hit });
+        const first = ref.get(name);
+        assert.deepEqual(hit, first.hit, name);
+        differences[name] = diff(first.a, a).percent;
+      }
+      await compare('home');
+      await wheel(p, 1990 * dpr);
+      await compare('scroll');
+      await tap(p, 'Show dialog', 650);
+      const dialog = p.context().pages().at(-1);
+      await dialog.locator('[aria-label=Dismiss]').waitFor({ state: 'attached', timeout: 5000 });
+      assert.equal(dialog !== p, dpr === 1 && profile !== 'vello-webgl2');
+      if (dpr !== 1) await compare('dialog');
+      await tap(dialog, 'Dismiss');
+      await delay(230);
+      for (let i = 0; i < 3; i++) await wheel(p, 3800 * dpr);
+      await settleGeometry(p);
+      assert.ok((await labels(p)).some((x) => x[0].includes('Unsplash')));
+      await compare('image');
+      const text = (await labels(p)).find((x) => x[0] === 'Outlined');
+      assert.ok(text);
+      await click(p, text[1], text[2], 320);
+      await p.keyboard.insertText('Urivf 한글🙂');
+      await settleGeometry(p);
+      assert.equal(await p.evaluate(() => document.activeElement.value), 'Urivf 한글🙂');
+      await p.keyboard.press('Control+a');
+      await settleGeometry(p);
+      await compare('text');
+      await tap(p, 'Typography');
+      await compare('type');
+      await p.setViewportSize({ width: 740, height: 660 });
+      await delay(450);
+      await compare('resize');
+      const info = await state(p);
+      console.log(
+        dpr,
+        profile,
+        info.accepted,
+        info.gpuRetired,
+        JSON.stringify(differences),
+        info.failures,
+      );
+      assert.deepEqual(info.failures, []);
+      assert.equal(info.unsupportedCommands, 0);
+      await p.close();
+    }
+  }
+}
+async function cupertino() {
+  for (const dpr of [1, 1.25, 2]) {
+    const ref = new Map();
+    for (const profile of profiles) {
+      const p = await open('cupertino', profile, dpr);
+      const differences = {};
+      async function compare(name) {
+        const a = await shot(p);
+        if (!ref.has(name)) ref.set(name, a);
+        differences[name] = diff(ref.get(name), a).percent;
+      }
+      await compare('home');
+      await tap(p, 'Tap me');
+      assert.ok((await labels(p)).some((x) => x[0].includes('Button taps: 1')));
+      await tap(p, 'Show dialog');
+      await compare('dialog');
+      await tap(p, 'Close');
+      await tap(p, 'Profile');
+      await tap(p, 'Your name');
+      await p.keyboard.insertText('Urivf 한글');
+      await delay(220);
+      assert.equal(await p.evaluate(() => document.activeElement.value), 'Urivf 한글');
+      await tap(p, 'Done');
+      await compare('input');
+      await tap(p, 'Fonts');
+      await wheel(p, 320);
+      await compare('scroll');
+      await p.setViewportSize({ width: 730, height: 660 });
+      await delay(450);
+      await compare('resize');
+      console.log(profile, dpr, differences);
+      await p.close();
+    }
+  }
+}
+async function effects() {
+  const refs = new Map();
+  for (const profile of profiles) {
+    const p = await open('test', profile);
+    async function check(name) {
+      const a = await shot(p);
+      if (!refs.has(name)) refs.set(name, a);
+      const delta = diff(refs.get(name), a);
+      console.log(profile, name, delta);
+      if (name === 'scene') assert.equal(delta.changed, 0);
+    }
+    await tap(p, 'Platform views', 900);
+    await check('dom');
+    const button = p.getByRole('button', { name: 'Host button' });
+    await button.click({ position: { x: 75, y: 30 } });
+    await button.click({ position: { x: 90, y: 40 } });
+    await tap(p, 'Platform effect overlay');
+    await p
+      .locator('[aria-label*="Foreground taps: 1 · Host clicks: 2"]')
+      .waitFor({ state: 'attached', timeout: 3000 });
+    await tap(p, 'Open Host services');
+    await tap(p, 'Open scene effects', 850);
+    await check('scene');
+    console.log((await state(p)).effects, (await state(p)).failures);
+    await p.close();
+    const s = await open('sea', profile, 1, '', () => {
+      const raf = requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (fn) => raf(() => fn(1000));
+    });
+    await delay(420);
+    const image = await shot(s);
+    if (!refs.has('water')) refs.set('water', image);
+    console.log(profile, 'water', diff(refs.get('water'), image));
+    assert.ok(diff(refs.get('water'), image).percent < 0.1);
+    await s.close();
+  }
+  for (const profile of profiles) {
+    const p = await open('sea', profile);
+    const ring = async () => (await labels(p)).find((x) => x[0].includes('life ring'));
+    const [, x, y] = await ring();
+    await p.mouse.move(x, y);
+    await p.mouse.down();
+    await delay(120);
+    for (let step = 1; step <= 9; step++) {
+      await p.mouse.move(x - 10 * step, y - 10 * step);
+      await delay(32);
+    }
+    console.log(profile, 'ring', x, y, await ring());
+    await p.waitForFunction(
+      ([x, y]) => {
+        const r = document.querySelector('[aria-label*="life ring"]')?.getBoundingClientRect();
+        return r && r.x + r.width / 2 < x - 30 && r.y + r.height / 2 < y - 30;
+      },
+      [x, y],
+      { timeout: 5000 },
+    );
+    console.log(profile, 'drag', [x, y], await ring());
+    await p.mouse.up();
+    await tap(p, 'Collect shell');
+    await p.locator('[aria-label="Shells 1"]').waitFor({ state: 'attached', timeout: 5000 });
+    await p.close();
+  }
+}
+async function paths() {
+  for (const [profile, mode, init] of [
+    ['', 'direct'],
+    ['', 'auto'],
+    ['', 'worker-transfer'],
+    [
+      '',
+      'worker-shared',
+      () => {
+        window.Worker = class {
+          constructor() {
+            throw Error('blocked worker');
+          }
+        };
+      },
+    ],
+    [
+      profiles[1],
+      'direct',
+      () => {
+        for (const c of [HTMLCanvasElement, OffscreenCanvas]) {
+          const original = c.prototype.getContext;
+          c.prototype.getContext = function (type, ...args) {
+            if (type.includes('webgl')) {
+              window.glRequests = (window.glRequests ?? 0) + 1;
+              return null;
+            }
+            return original.call(this, type, ...args);
+          };
+        }
+      },
+    ],
+    [profiles[2], 'auto', () => Object.defineProperty(navigator, 'gpu', { value: undefined })],
+  ]) {
+    const p = await open('test', profile, 1, 'renderMode=' + mode, init);
+    let s = await state(p);
+    const requests = await p.evaluate(() => [
+      window.glRequests ?? 0,
+      performance.getEntriesByType('resource').filter((e) => e.name.includes('vello')).length,
+    ]);
+    assert.equal(s.profile, profile || profiles[0]);
+    assert.equal(requests[0], 0);
+    if (!profile) assert.equal(requests[1], 0);
+    assert.equal(
+      s.path,
+      profile || mode === 'worker-shared' ? 'direct' : mode === 'auto' ? 'worker-shared' : mode,
+    );
+    if (mode === 'worker-shared') assert.equal(s.failures[0].stage, 'worker-script');
+    console.log(profile, mode, s.path, s.profile, s.failures, requests);
+    if (profile) {
+      const cdp = await p.context().newCDPSession(p);
+      await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+      await delay(240);
+      await cdp.send('Page.setWebLifecycleState', { state: 'active' });
+      await p.bringToFront();
+      await p.waitForFunction(() => document.visibilityState === 'visible');
+      await delay(550);
+      await tap(p, 'Typography');
+      await p.waitForFunction((n) => window.stats().gpuRetired > n, s.gpuRetired, {
+        timeout: 5000,
+      });
+      const after = await state(p);
+      assert.deepEqual(after.failures, []);
+      console.log('resumed', after.accepted, after.gpuRetired, after.failures);
+    }
+    await p.close();
+  }
+}
+async function benchmark() {
+  function measure() {
+    window.memories = [];
+    for (const key of ['instantiate', 'instantiateStreaming']) {
+      const original = WebAssembly[key];
+      WebAssembly[key] = async function (...args) {
+        const v = await original.apply(this, args);
+        const e = (v.instance ?? v).exports;
+        const memory =
+          Object.values(e).find((x) => x instanceof WebAssembly.Memory) ??
+          Object.values(args[1] ?? {})
+            .flatMap((x) => Object.values(x))
+            .find((x) => x instanceof WebAssembly.Memory);
+        if (memory) window.memories.push([Object.keys(e).slice(0, 5), memory]);
+        return v;
+      };
+    }
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (...args) {
+      const gl = get.apply(this, args);
+      if (gl && args[0] === 'webgl2') {
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        window.glName = gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+      }
+      return gl;
+    };
+    if (navigator.gpu) {
+      const request = navigator.gpu.requestAdapter.bind(navigator.gpu);
+      navigator.gpu.requestAdapter = async (...args) => {
+        const a = await request(...args);
+        if (a)
+          window.adapter = [
+            a.info.vendor,
+            a.info.architecture,
+            a.info.description,
+            a.info.isFallbackAdapter,
+          ];
+        return a;
+      };
+    }
+  }
+  async function bench(profile) {
+    const p = await open('test', profile, 1, 'renderMode=direct', measure);
+    try {
+      const start = await p.evaluate(() => ({
+        gpu: window.glName ?? window.adapter,
+        bytes: performance
+          .getEntriesByType('resource')
+          .concat(performance.getEntriesByType('navigation'))
+          .reduce((n, e) => n + e.transferSize, 0),
+        ms: window.stats().firstGpuFrameMs,
+      }));
+      // Observe distinct accepted frames once per animation callback, not GPU fence times.
+      async function intervals(run) {
+        await p.evaluate(() => {
+          window.times = [];
+          let seq = window.stats().accepted;
+          const sample = (t) => {
+            const next = window.stats().accepted;
+            if (seq !== next) {
+              window.times.push(t);
+              seq = next;
+            }
+            window.tick = requestAnimationFrame(sample);
+          };
+          window.tick = requestAnimationFrame(sample);
+        });
+        await run();
+        await delay(340);
+        return p.evaluate(() => {
+          cancelAnimationFrame(window.tick);
+          const times = window.times;
+          const gaps = times
+            .slice(1)
+            .map((x, i) => x - times[i])
+            .sort((a, b) => a - b);
+          if (gaps.length < 5) throw new Error('Too few frames');
+          return [
+            gaps.length,
+            ...[0.5, 0.95].map((q) => +gaps[Math.ceil(q * gaps.length) - 1].toFixed(2)),
+          ];
+        });
+      }
+      const scroll = await intervals(async () => {
+        await p.mouse.move(440, 460);
+        for (let i = 0; i < 12; i++) {
+          await p.mouse.wheel(0, 80);
+          await delay(40);
+        }
+      });
+      const resize = await intervals(async () => {
+        for (let i = 1; i <= 16; i++) {
+          await p.setViewportSize({ width: 960 - 8 * Math.min(i, 16 - i), height: 800 });
+          await delay(45);
+        }
+      });
+      await p.waitForFunction(
+        () => {
+          const s = window.stats();
+          return s.accepted === s.gpuRetired;
+        },
+        null,
+        { timeout: 5000 },
+      );
+      const info = await state(p);
+      assert.equal(info.profile, profile);
+      assert.deepEqual(info.failures, []);
+      const memory = await p.evaluate(() =>
+        Object.fromEntries(
+          window.memories.map(([keys, m]) => [
+            keys.includes('open_webgl2')
+              ? 'vello'
+              : keys.includes('bind_browser_devices')
+                ? 'host'
+                : 'ck',
+            m.buffer.byteLength,
+          ]),
+        ),
+      );
+      const result = {
+        profile,
+        ...start,
+        scroll,
+        resize,
+        memory,
+        p95: info.p95Ms,
+        frames: [info.accepted, info.gpuRetired],
+        requests: info.paragraphRequests,
+        misses: info.paragraphRasterizations,
+        resource: info.resourceUploadBytes,
+        raster: info.rasterUploadBytes,
+        textures: info.textureBytes,
+      };
+      console.log(JSON.stringify(result));
+    } finally {
+      await p.close();
+    }
+  }
+  for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) await bench(profiles[(i + k) % 3]);
+}
+const timer = setTimeout(() => void browser.close(), 1_200_000);
+try {
+  const suites = { panels, testbed, cupertino, effects, paths, benchmark };
+  const name = process.argv[2] ?? 'panels';
+  assert.ok(Object.hasOwn(suites, name), 'Choose ' + Object.keys(suites).join(', '));
+  await suites[name]();
+} finally {
+  clearTimeout(timer);
+  await browser.close();
+  for (const s of servers.values()) s.close();
+}

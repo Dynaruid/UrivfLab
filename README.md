@@ -4,7 +4,7 @@
 
 **English** | [한국어](README.ko.md)
 
-Urivf brings Flutter's widget and rendering model to TypeScript. React DOM hosts the shared widget tree and CanvasKit/Ganesh renders it. An app uses `src/index.tsx` for its UI and `backend/src/lib.rs` for shared Rust commands. The Web target calls Rust through Wasm. The Tauri target links it into the generated native host.
+Urivf brings Flutter's widget and rendering model to TypeScript. React DOM hosts the shared widget tree and CanvasKit/Ganesh renders it by default. An app uses `src/index.tsx` for its UI and `backend/src/lib.rs` for shared Rust commands. The Web target calls Rust through Wasm. The Tauri target links it into the generated native host.
 
 Select app platforms with `--platforms web,android,windows` at creation. See the [CLI guide](Urivf/sdk/tooling/cli/README.md) for v4 migration and IDE builds.
 
@@ -33,6 +33,24 @@ npm run run "--" --target windows
 ```
 
 Compatible `build()` edits in app-owned TypeScript widgets reload in the current Web or Tauri view. The CLI reports the reason for a document or host restart and records which build stages ran or reused verified output. [Urivf CLI development guide](Urivf/sdk/tooling/cli/README.md#develop-the-app)
+
+### Compare render profiles
+
+Append `?profile=vello-webgpu&renderMode=direct` or `?profile=vello-webgl2&renderMode=direct` to the Testbed 3 Web URL. Clear the query and reload to return to Ganesh. In another app, set `urivf.renderProfiles` in package.json and rebuild. The first entry is the default. Omitting the list ships Ganesh alone.
+
+```json
+{ "renderProfiles": ["ganesh-webgl2", "vello-webgpu", "vello-webgl2"] }
+```
+
+| Profile | Execution | Tested scope |
+| --- | --- | --- |
+| ganesh-webgl2 | direct, auto, worker | Existing default |
+| vello-webgpu | direct, auto resolves to direct | Windows Chromium and WebView2. Requires a secure context and adapter |
+| vello-webgl2 | direct, auto resolves to direct | Windows Chromium and WebView2. Dialogs stay in the app |
+
+Android 13 x64 emulator testing with WebView 109 covered Ganesh and Vello WebGL2. WebGPU was unavailable. Physical Android devices remain unverified.
+
+Vello still uses CanvasKit for paragraphs and images. Unsupported effects such as SkSL without a WGSL counterpart stop the view. There is no automatic profile switch. [Configuration](Urivf/sdk/tooling/cli/README.md) · [Device results](work5.md#w55-비교와-인수)
 
 ### Sample deployment helper
 
@@ -72,4 +90,4 @@ For SDK workspaces with a `public-entries.json`, add each public TypeScript file
 | [Web and Tauri build migration](history/26/11/23/work-summary.md)                                                                                                                                        | Build changes and platform results             |
 | [Development history](history/README.md)                                                                                                                                                                 | Previous changes                               |
 
-Urivf code uses BSD 3-Clause. Imported code retains its notices. [License](Urivf/LICENSE.md) · [Skia notices](Urivf/engine/skia-web/licenses/THIRD_PARTY_NOTICES.md)
+Urivf code uses BSD 3-Clause. Imported code retains its notices. [License](Urivf/LICENSE) · [Skia notices](Urivf/engine/skia-web/licenses/THIRD_PARTY_NOTICES.md)

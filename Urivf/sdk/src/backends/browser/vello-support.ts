@@ -47,8 +47,9 @@ export const velloCommandSupport: { readonly [Op in PaintCommand['op']]: VelloSu
     // Layers with a color filter, shader or mask are refused, and those with an image filter
     // `velloImageFilterSupport` refuses.
     saveLayer: 'partial',
-    // The filter runs in effect passes between parts of the scene. Refused inside a layer Vello
-    // draws in place, and for filters `velloImageFilterSupport` refuses.
+    // Translucent unbounded blur, color matrix and their compositions include children in
+    // the layer. Nested reads use an isolated target. Destructive restore blends are refused.
+    // Bounded effects mix only the filter. See velloImageFilterSupport for filter limits.
     saveBackdropFilter: 'partial',
     // Difference clips of a path are refused.
     clipRect: 'partial',

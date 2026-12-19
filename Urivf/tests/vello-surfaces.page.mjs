@@ -479,6 +479,34 @@ async function effects(runtime, api, probe, quadrants) {
     [],
     0xffffffff,
   );
+  const opacity = record(
+    viewMetrics(60, 40),
+    (c) => {
+      for (const left of [0, 30]) {
+        c.save();
+        c.clipRect(Rect.fromLTWH(left, 0, 30, 40));
+        c.saveBackdropFilter(
+          new Paint({
+            color: 0x80000000,
+            imageFilter:
+              left === 0
+                ? ImageFilter.blur({ sigmaX: 1, sigmaY: 1 })
+                : ColorFilter.matrix(swapRedGreen),
+          }),
+        );
+        if (left) {
+          // The inner filter must read the green result of the outer matrix.
+          c.saveBackdropFilter(swap(Rect.fromLTWH(left, 0, 30, 40)));
+          c.restore();
+        }
+        c.drawRect(Rect.fromLTWH(left + 5, 5, 20, 10), fill(0xffffffff));
+        c.restore();
+        c.restore();
+      }
+    },
+    [],
+    0xffff0000,
+  );
   const layers = record(
     viewMetrics(60, 40),
     (c) => {
@@ -529,6 +557,16 @@ async function effects(runtime, api, probe, quadrants) {
         // Outside the blur's bounds the edge stays sharp.
         [58, 50, [255, 0, 0, 255]],
         [62, 50, [0, 255, 0, 255]],
+      ],
+    ],
+    [
+      'opacity',
+      opacity,
+      [
+        [30, 20, [255, 128, 128, 255]],
+        [30, 60, [255, 0, 0, 255]],
+        [90, 20, [255, 128, 128, 255]],
+        [90, 60, [127, 128, 0, 255]],
       ],
     ],
     [

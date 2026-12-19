@@ -32,4 +32,4 @@ windows = { version = "=0.62.2", features = [
 [package.metadata.urivf-skia]
 source = "https://github.com/rust-skia/skia/tree/90af6f5c5a3ed8788b805fe6ca3fcdf28c2c2bc9"
 raster_backend = "skia-cpu-bgra8888-premul-srgb"
-frame_wire = "web-frame-v1"
+frame_wire = "web-frame-v2"

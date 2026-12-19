@@ -20,7 +20,9 @@ use vello_gpu::Scene;
 
 use crate::effect::{Effect, Payload, Programs};
 use crate::geometry::FillRule;
-use crate::scene::{Backdrop, Composer, Composite, Generator, Shape, Sink, SinkBrush, Style};
+use crate::scene::{
+    Backdrop, BackdropMode, Composer, Composite, Generator, Shape, Sink, SinkBrush, Style,
+};
 use crate::shadow::BlurredShape;
 
 /// Plan textures take scene texture identities above every image and raster.
@@ -387,6 +389,50 @@ impl<'a> Planner<'a> {
         }
         Some(current)
     }
+
+    fn capture_backdrop(
+        &mut self,
+        effect: &Effect,
+        transform: Affine,
+    ) -> Option<(Area, Area, u32, u32, u32)> {
+        let target = self.top();
+        let clip = target.clip_area();
+        let (write, read) = match effect.bounds {
+            Some(bounds) => (
+                clip.intersect(Area::around(transform.transform_rect_bbox(bounds))),
+                Area::around(
+                    transform.transform_rect_bbox(bounds.inflate(effect.padding, effect.padding)),
+                ),
+            ),
+            None => {
+                let pixels = effect.padding * transform.as_coeffs()[0];
+                (clip, Area::around(clip.rect().inflate(pixels, pixels)))
+            }
+        };
+        let read = read.intersect(target.area);
+        if write.is_empty() || read.is_empty() || target.scene.is_none() {
+            return None;
+        }
+        // Backdrops with nothing drawn between them read the same content, unless one reads
+        // what an earlier one wrote.
+        let joins = target.base.is_some()
+            && !target.drew
+            && !target.pending.is_empty()
+            && target
+                .pending
+                .iter()
+                .all(|pending| !pending.write.overlaps(read));
+        let source = if joins { target.base } else { self.cut() };
+        let source = source?;
+        let covers = self.top().area;
+        let Some((output, width, height)) =
+            self.run_effect(effect, source, covers, read, transform)
+        else {
+            self.overflow = true;
+            return None;
+        };
+        Some((write, read, output, width, height))
+    }
 }
 
 /// The frame block: input and output sizes, then origin, scale and time.
@@ -556,56 +602,33 @@ impl Composer for Planner<'_> {
     }
 
     fn backdrop(&mut self, backdrop: Backdrop) {
-        let Backdrop {
-            effect,
-            transform,
-            opacity,
-        } = backdrop;
-        let target = self.top();
-        let clip = target.clip_area();
-        let (write, read) = match effect.bounds {
-            Some(bounds) => (
-                clip.intersect(Area::around(transform.transform_rect_bbox(bounds))),
-                Area::around(
-                    transform.transform_rect_bbox(bounds.inflate(effect.padding, effect.padding)),
-                ),
-            ),
-            None => {
-                let pixels = effect.padding * transform.as_coeffs()[0];
-                (clip, Area::around(clip.rect().inflate(pixels, pixels)))
-            }
-        };
-        let read = read.intersect(target.area);
-        if write.is_empty() || read.is_empty() || target.scene.is_none() {
-            return;
-        }
-        // Backdrops with nothing drawn between them read the same content, unless one reads
-        // what an earlier one wrote.
-        let joins = target.base.is_some()
-            && !target.drew
-            && !target.pending.is_empty()
-            && target.pending.iter().all(|pending| !pending.write.overlaps(read));
-        let source = if joins {
-            target.base
-        } else {
-            self.cut()
-        };
-        let Some(source) = source else {
-            return;
-        };
-        let covers = self.top().area;
-        let Some((output, width, height)) =
-            self.run_effect(&effect, source, covers, read, transform)
-        else {
-            self.overflow = true;
+        let capture = self.capture_backdrop(&backdrop.effect, backdrop.transform);
+        // Even a fully clipped backdrop needs a matching group for restore.
+        backdrop.open_group(self);
+        let Some((write, read, output, width, height)) = capture else {
             return;
         };
         let target = self.top();
         let offset = target.offset();
         let scene = target.scene.as_mut().unwrap();
+        let shape = Shape::Rect(write.rect());
+        let BackdropMode::Mix(opacity) = backdrop.mode else {
+            draw_texture(
+                scene,
+                offset,
+                &shape,
+                output,
+                flipped(read, (width, height)),
+                BlendMode::default(),
+                1.0,
+                quality(read, (width, height)),
+            );
+            target.reads.push(output);
+            target.drew = true;
+            return;
+        };
         // The result replaces the content within the clip and the effect's bounds, mixed with
         // it by the paint's alpha: take that share of the content out, then add the result's.
-        let shape = Shape::Rect(write.rect());
         Sink::draw(
             scene,
             offset,
@@ -898,7 +921,7 @@ mod tests {
         planner.backdrop(Backdrop {
             effect: effect(Rect::new(10.0, 10.0, 20.0, 20.0), 2.0),
             transform: Affine::scale(2.0),
-            opacity: 1.0,
+            mode: BackdropMode::Mix(1.0),
         });
         solid(&mut planner, Rect::new(0.0, 0.0, 5.0, 5.0));
         let plan = planner.finish().unwrap();
@@ -940,7 +963,7 @@ mod tests {
         planner.backdrop(Backdrop {
             effect,
             transform: Affine::translate((4.0, 0.0)) * Affine::scale(2.0),
-            opacity: 1.0,
+            mode: BackdropMode::Mix(1.0),
         });
         let plan = planner.finish().unwrap();
         let Pass::Effect { frame, .. } = &plan.passes[2] else {
@@ -959,14 +982,14 @@ mod tests {
             planner.backdrop(Backdrop {
                 effect: effect(Rect::new(x, 0.0, x + 20.0, 20.0), 4.0),
                 transform: Affine::IDENTITY,
-                opacity: 1.0,
+                mode: BackdropMode::Mix(1.0),
             });
         }
         // Next to the second: reads what it wrote.
         planner.backdrop(Backdrop {
             effect: effect(Rect::new(72.0, 0.0, 90.0, 20.0), 4.0),
             transform: Affine::IDENTITY,
-            opacity: 0.5,
+            mode: BackdropMode::Mix(0.5),
         });
         let plan = planner.finish().unwrap();
         assert_eq!(
@@ -1000,13 +1023,13 @@ mod tests {
         planner.backdrop(Backdrop {
             effect: effect(Rect::new(10.0, 10.0, 20.0, 20.0), 1.0),
             transform: Affine::IDENTITY,
-            opacity: 1.0,
+            mode: BackdropMode::Mix(1.0),
         });
         // Outside the clip: nothing to write, so nothing runs.
         planner.backdrop(Backdrop {
             effect: effect(Rect::new(30.0, 30.0, 40.0, 40.0), 1.0),
             transform: Affine::IDENTITY,
-            opacity: 1.0,
+            mode: BackdropMode::Mix(1.0),
         });
         Sink::pop_clip(&mut planner);
         let plan = planner.finish().unwrap();
@@ -1039,7 +1062,7 @@ mod tests {
         planner.backdrop(Backdrop {
             effect: effect(Rect::new(10.0, 10.0, 20.0, 20.0), 0.0),
             transform: Affine::IDENTITY,
-            opacity: 1.0,
+            mode: BackdropMode::Mix(1.0),
         });
         planner.pop_isolated(Composite {
             effect: None,

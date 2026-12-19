@@ -541,8 +541,8 @@ pub fn layer(records: &[Record], command: &Command) -> Result<(f32, BlendMode), 
     Ok((f32::from(paint.alpha) / 255.0, paint.blend))
 }
 
-/// The alpha of the paint before a `saveBackdropFilter`. Its result replaces the content within
-/// the clip whatever the blend mode, as the Ganesh display draws it, so `src` is accepted too.
+/// Scene effects and opaque backdrop replacement ignore blend. Translucent Skia groups
+/// additionally validate their restore blend through layer().
 pub fn backdrop(records: &[Record], command: &Command) -> Result<f32, Refusal> {
     let paint = read_with(records, command, true, true)?;
     if let Some(effects) = command.effects {

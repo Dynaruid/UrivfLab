@@ -8,7 +8,7 @@
 
 저장소 루트에서 `npm run build:sdk`를 실행하면 TypeScript 렌더러도 함께 컴파일됩니다. 샘플 앱 빌드는 이 단계를 자동으로 실행합니다.
 
-네이티브 전경을 켠 Tauri 창은 Web frame wire v1의 투명 clear, 평행이동, 사각 클립, 사각형, 둥근 사각형과 선을 Skia로 그립니다. SDK가 고정된 아카이브 길이와 SHA-256을 확인한 뒤 Cargo 잠금 파일로 빌드합니다. Windows는 premultiplied BGRA 픽셀을 D3D11로 DirectComposition에 업로드하고, Android는 premultiplied RGBA 픽셀을 투명 `TextureView`에 게시합니다. Linux는 premultiplied BGRA 픽셀을 Cairo로 `GtkOverlay`에 그립니다. iOS와 macOS는 클립 범위의 premultiplied BGRA 픽셀을 Metal로 투명 `CAMetalLayer`의 drawable에 복사합니다. [공급 매니페스트](../../../packages/skia-foreground/urivf/supply.json) · [Windows 독립 검사](../../../packages/skia-foreground/eng/build-native-foreground.mjs)
+네이티브 전경을 켠 Tauri 창은 Web frame wire v2의 투명 clear, 평행이동, 사각 클립, 사각형, 둥근 사각형과 선을 Skia로 그립니다. SDK가 고정된 아카이브 길이와 SHA-256을 확인한 뒤 Cargo 잠금 파일로 빌드합니다. Windows는 premultiplied BGRA 픽셀을 D3D11로 DirectComposition에 업로드하고, Android는 premultiplied RGBA 픽셀을 투명 `TextureView`에 게시합니다. Linux는 premultiplied BGRA 픽셀을 Cairo로 `GtkOverlay`에 그립니다. iOS와 macOS는 클립 범위의 premultiplied BGRA 픽셀을 Metal로 투명 `CAMetalLayer`의 drawable에 복사합니다. [공급 매니페스트](../../../packages/skia-foreground/urivf/supply.json) · [Windows 독립 검사](../../../packages/skia-foreground/eng/build-native-foreground.mjs)
 
 저장소 루트에서 실행합니다.
 

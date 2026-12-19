@@ -13,8 +13,11 @@ half4 main(float2 point) {
     for (int x = -2; x <= 2; ++x) {
       float2 tap = float2(float(x), float(y));
       float2 samplePoint = point + tap * sigma * 1.25;
-      if (all(greaterThanEqual(samplePoint, region.xy)) &&
-          all(lessThan(samplePoint, region.xy + region.zw))) {
+      // Allow for interpolation error at the inclusive left/top and exclusive right/bottom.
+      // Keep the sampling position unchanged.
+      float2 boundaryPoint = samplePoint + float2(0.0001);
+      if (all(greaterThanEqual(boundaryPoint, region.xy)) &&
+          all(lessThan(boundaryPoint, region.xy + region.zw))) {
         float weight = exp(-0.78125 * dot(tap, tap));
         total += inputImage.eval(samplePoint) * half(weight);
         weightSum += weight;

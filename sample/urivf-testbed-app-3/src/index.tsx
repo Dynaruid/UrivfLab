@@ -68,6 +68,7 @@ export function App({ options }: FrontendProps) {
       ...options,
       ...(window.urivfTestbedFrameProbe ? { frameDiagnostics: true } : {}),
       ...(webTarget ? { fallbackFont: koreanWebFallbackFont } : {}),
+      enableDialogWindows: webTarget && new URL(location.href).searchParams.has('dialogWindows'),
       preserveDrawingBuffer: false,
       platformViews: { ...platformViewFactories, [webViewType]: webViewFactory },
       ...(nativeEditor === 'windows'

@@ -10,7 +10,19 @@ To run the standalone Windows foreground tests from the repository root, use `no
 
 ## Vello
 
-`vello-web/` draws the same frames with Vello GPU on a WebGPU or WebGL2 canvas. An app opts in by listing `vello-webgpu` or `vello-webgl2` in `urivf.renderProfiles`; other apps ship no Vello binary. `npm run build:sdk` compiles the crate to one WASM module, runs the pinned wasm-bindgen and writes the runtime with its manifest and license notices into the package. The SDK opens it from `BrowserRenderer` through the package's loader, and CanvasKit keeps measuring text and decoding resources. The renderer is not qualified yet; it refuses a frame with commands it cannot draw before the GPU sees it. [Package](vello-web/README.md) · [Engine build](../eng/build-vello.mjs) · [SDK display](../sdk/src/backends/browser/vello-display.ts)
+`vello-web/` draws the same frames with Vello GPU on a WebGPU or WebGL2 canvas. An app opts in by listing `vello-webgpu` or `vello-webgl2` in `urivf.renderProfiles`; other apps ship no Vello binary. `npm run build:sdk` compiles the crate to one WASM module, runs the pinned wasm-bindgen and writes the runtime with its manifest and license notices into the package. The SDK opens it from `BrowserRenderer` through the package's loader, and CanvasKit keeps measuring text and decoding resources. The SDK rejects unsupported frames before submission. [Package](vello-web/README.md) · [Engine build](../eng/build-vello.mjs) · [SDK display](../sdk/src/backends/browser/vello-display.ts)
+
+Set `urivf.renderProfiles` to `["ganesh-webgl2", "vello-webgpu", "vello-webgl2"]` and rebuild for a three-way comparison. Open with `?profile=vello-webgpu` or `?profile=vello-webgl2`. Remove the query and any SDK override to return to the first profile. Omitting the setting restores a Ganesh-only build.
+
+| Windows Chromium and WebView2 | Execution | Constraints |
+| --- | --- | --- |
+| Ganesh WebGL2 | direct and browser workers | Default |
+| Vello WebGPU | direct | Secure context and adapter |
+| Vello WebGL2 | direct | HTML canvas, in-app dialogs |
+
+Android 13 x64 emulator testing with WebView 109 covered Ganesh and Vello WebGL2. WebGPU was unavailable. Physical Android devices remain unverified.
+
+Vello resolves auto to direct. It rejects explicit worker requests, missing WGSL counterparts and unsupported effects. No automatic renderer switching occurs. Native control overlays still use the Skia foreground package, which consumes the shape subset of Web wire v2. See [platform results](../../work5.md#w55-비교와-인수) and the [support table](../sdk/src/backends/browser/vello-support.ts).
 
 ## Taffy layout
 

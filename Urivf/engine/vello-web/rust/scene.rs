@@ -198,8 +198,27 @@ pub struct Backdrop {
     pub effect: Effect,
     /// Maps the effect's local space to target pixels.
     pub transform: Affine,
-    /// The paint's alpha: the result is mixed with the content it replaces.
-    pub opacity: f32,
+    pub mode: BackdropMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BackdropMode {
+    Mix(f32),
+    Layer(f32, BlendMode),
+    Isolated,
+}
+
+impl Backdrop {
+    /// Called after capture but before drawing the filtered pixels and children.
+    pub fn open_group(&self, sink: &mut impl Composer) {
+        match self.mode {
+            BackdropMode::Mix(_) => {}
+            BackdropMode::Layer(alpha, blend) => {
+                sink.push_layer(self.transform, None, blend, alpha)
+            }
+            BackdropMode::Isolated => sink.push_isolated(None, true),
+        }
+    }
 }
 
 /// How an isolated layer returns to the content under it.
@@ -1241,9 +1260,14 @@ impl<S: Composer> Builder<'_, S> {
         false
     }
 
-    /// `saveBackdropFilter`: the filter replaces the content under it, then the children draw
-    /// as they would in a save. A filterless backdrop layer is a plain layer.
-    fn save_backdrop(&mut self, records: &[Record], command: &Command) -> Result<(), SceneError> {
+    /// Bounded scene effects mix only the filter. Skia backdrop layers group the children too.
+    fn save_backdrop(
+        &mut self,
+        frame: &Frame,
+        index: usize,
+        command: &Command,
+    ) -> Result<(), SceneError> {
+        let records = &frame.records;
         let opacity = match paint::backdrop(records, command) {
             Ok(value) => value,
             Err(reason) => {
@@ -1263,24 +1287,7 @@ impl<S: Composer> Builder<'_, S> {
         }
         let effect = match filter {
             // Without a filter it is a plain layer of its children.
-            None => {
-                match paint::layer(records, command) {
-                    Ok((opacity, blend)) if opacity < 1.0 || blend != BlendMode::default() => {
-                        if self.drawing() {
-                            self.sink.push_layer(self.transform, None, blend, opacity);
-                            self.save(Layer::Vello);
-                        } else {
-                            self.save(Layer::None);
-                        }
-                    }
-                    Ok(_) => self.save(Layer::None),
-                    Err(reason) => {
-                        self.refuse(op::SAVE_BACKDROP, reason);
-                        self.save(Layer::None);
-                    }
-                }
-                return Ok(());
-            }
+            None => return self.save_layer(frame, index, records, command),
             Some(Filter::Blur(x, y)) => Effect {
                 steps: effect::gaussian(x, y),
                 bounds: None,
@@ -1289,23 +1296,51 @@ impl<S: Composer> Builder<'_, S> {
             },
             Some(Filter::Effect(effect)) => effect,
         };
-        if !effect.steps.is_empty() && self.check_effect(op::SAVE_BACKDROP, &effect)? {
+        let mut layer = Layer::None;
+        let group = opacity < 1.0 && effect.bounds.is_none();
+        if (group || !effect.steps.is_empty()) && self.check_effect(op::SAVE_BACKDROP, &effect)? {
             if self.in_vello_layer() {
                 self.refuse(op::SAVE_BACKDROP, "backdrop inside a layer drawn in place");
             } else {
                 self.count_programs(&effect);
                 self.outcome.effects.backdrops += 1;
                 if self.drawing() {
+                    let mode = if group {
+                        let blend = match paint::layer(records, command) {
+                            Ok((_, blend)) => blend,
+                            Err(reason) => {
+                                self.refuse(op::SAVE_BACKDROP, reason);
+                                self.save(Layer::None);
+                                return Ok(());
+                            }
+                        };
+                        if self.span_reads_backdrop(frame, index) {
+                            self.outcome.effects.isolated_layers += 1;
+                            layer = Layer::Isolated(Box::new(Composite {
+                                effect: None,
+                                transform: self.transform,
+                                opacity,
+                                blend,
+                                bounds: None,
+                            }));
+                            BackdropMode::Isolated
+                        } else {
+                            layer = Layer::Vello;
+                            BackdropMode::Layer(opacity, blend)
+                        }
+                    } else {
+                        BackdropMode::Mix(opacity)
+                    };
                     self.sink.backdrop(Backdrop {
                         effect,
                         transform: self.transform,
-                        opacity,
+                        mode,
                     });
                 }
                 self.drew();
             }
         }
-        self.save(Layer::None);
+        self.save(layer);
         Ok(())
     }
 
@@ -1763,7 +1798,7 @@ impl<S: Composer> Builder<'_, S> {
                 },
                 op::DRAW_SHADOW => self.shadow(record, rows),
                 op::SAVE_LAYER => self.save_layer(frame, index, records, command)?,
-                op::SAVE_BACKDROP => self.save_backdrop(records, command)?,
+                op::SAVE_BACKDROP => self.save_backdrop(frame, index, command)?,
                 op::IMAGE => {
                     if self.blocked {
                         self.refuse(op::IMAGE, "perspective transform");
@@ -2125,6 +2160,7 @@ mod tests {
     impl Composer for Log {
         fn clear_target(&mut self, _color: u32) {}
         fn backdrop(&mut self, backdrop: Backdrop) {
+            backdrop.open_group(self);
             self.0.push(Call::Backdrop(backdrop));
         }
         fn push_isolated(&mut self, region: Option<Rect>, clip_limited: bool) {
@@ -2948,6 +2984,48 @@ mod tests {
         ]
     }
 
+    fn translucent_blur() -> Vec<Record> {
+        vec![
+            fill_paint(0x80ff_ffff),
+            record(op::EFFECTS, 0, &[0.0, 0.0, 1.0, 0.0]),
+            record(op::EFFECT_ROW, 20, &[3.0, 4.0]),
+            record(op::SAVE_BACKDROP, 0, &[]),
+        ]
+    }
+
+    #[test]
+    fn translucent_backdrop_groups_the_filtered_pixels_and_children() {
+        let mut records = translucent_blur();
+        records.push(record(op::RECT, WHITE, &[12.0, 12.0, 4.0, 4.0]));
+        records.push(record(op::RESTORE, 0, &[]));
+        let library = with_program(effect::GAUSSIAN_BLUR);
+        let (outcome, calls) = run(&records, &library);
+        assert_eq!(outcome.unwrap().effects.isolated_layers, 0);
+        assert_eq!(calls[0], Call::Layer(128.0 / 255.0));
+        assert!(matches!(calls[1], Call::Backdrop(_)));
+        assert!(matches!(calls[2], Call::Fill(_, _, WHITE)));
+        assert_eq!(calls[3], Call::PopLayer);
+        records[0].flags = 1 << 6;
+        assert_eq!(
+            refused(run(&records, &library).0).reasons,
+            ["blend mode src"]
+        );
+    }
+
+    #[test]
+    fn nested_backdrop_reads_the_isolated_filtered_group() {
+        let mut records = translucent_blur();
+        records.extend(translucent_blur());
+        records.extend([record(op::RESTORE, 0, &[]), record(op::RESTORE, 0, &[])]);
+        let (outcome, calls) = run(&records, &with_program(effect::GAUSSIAN_BLUR));
+        assert_eq!(outcome.unwrap().effects.isolated_layers, 1);
+        assert!(
+            matches!(&calls[..], [Call::Isolated(None, true), Call::Backdrop(_), Call::Layer(_),
+            Call::Backdrop(_), Call::PopLayer, Call::PopIsolated(composite)]
+            if composite.opacity == 128.0 / 255.0)
+        );
+    }
+
     #[test]
     fn backdrop_filters_run_their_program_over_what_was_drawn() {
         let mut records = vec![record(op::RECT, RED, &[0.0, 0.0, 50.0, 50.0])];
@@ -2962,8 +3040,11 @@ mod tests {
             panic!("expected a backdrop, not {:?}", calls[1]);
         };
         assert_eq!(backdrop.transform.as_coeffs(), SCALE);
-        assert!((backdrop.opacity - 128.0 / 255.0).abs() < 1e-6);
-        assert_eq!(backdrop.effect.bounds, Some(Rect::new(10.0, 10.0, 30.0, 30.0)));
+        assert_eq!(backdrop.mode, BackdropMode::Mix(128.0 / 255.0));
+        assert_eq!(
+            backdrop.effect.bounds,
+            Some(Rect::new(10.0, 10.0, 30.0, 30.0))
+        );
         assert_eq!(backdrop.effect.padding, 2.0);
         assert_eq!(
             backdrop.effect.steps[0].payload,
@@ -2991,6 +3072,7 @@ mod tests {
         };
         let (outcome, calls) = run(&shader_paint(22), &library);
         let outcome = outcome.unwrap();
+
         assert_eq!(outcome.effects.shader_paints, 1);
         assert_eq!(outcome.effects.counterparts, 1);
         let Call::Generate(generator) = &calls[0] else {
@@ -3072,5 +3154,4 @@ mod tests {
         assert!(outcome.is_ok());
         assert_eq!(calls[0], Call::Isolated(None, true));
     }
-
 }

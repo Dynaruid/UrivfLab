@@ -4,7 +4,7 @@
 
 [English](README.md) | **한국어**
 
-Urivf는 Flutter의 위젯과 렌더링 모델을 TypeScript로 구현한 SDK입니다. React DOM이 공용 위젯 트리의 화면을 관리하고 CanvasKit/Ganesh가 그립니다. `src/index.tsx`는 화면 진입점이고 `backend/src/lib.rs`는 공용 Rust 명령을 등록합니다. 웹은 Wasm으로 Rust를 호출하고 Tauri는 생성한 네이티브 호스트에 같은 Rust 라이브러리를 링크합니다.
+Urivf는 Flutter의 위젯과 렌더링 모델을 TypeScript로 구현한 SDK입니다. React DOM이 공용 위젯 트리의 화면을 관리하고 기본 렌더러는 CanvasKit/Ganesh입니다. `src/index.tsx`는 화면 진입점이고 `backend/src/lib.rs`는 공용 Rust 명령을 등록합니다. 웹은 Wasm으로 Rust를 호출하고 Tauri는 생성한 네이티브 호스트에 같은 Rust 라이브러리를 링크합니다.
 
 앱 생성 시 `--platforms web,android,windows`로 플랫폼을 고릅니다. 기존 앱의 이관과 IDE 빌드 방법은 [CLI 사용법](Urivf/sdk/tooling/cli/README.ko.md)을 참고하세요.
 
@@ -33,6 +33,24 @@ npm run run "--" --target windows
 ```
 
 앱 TypeScript 위젯의 호환되는 `build()` 수정은 웹과 Tauri에서 현재 화면에 적용됩니다. CLI에서 문서나 호스트의 재시작 사유와 빌드 단계별 산출물 재사용 여부를 확인할 수 있습니다. [Urivf CLI 개발 안내](Urivf/sdk/tooling/cli/README.ko.md#앱-개발)
+
+### 렌더 프로필 비교
+
+Testbed 3의 웹 주소에 `?profile=vello-webgpu&renderMode=direct` 또는 `?profile=vello-webgl2&renderMode=direct`를 붙입니다. 쿼리를 지우고 다시 열면 기본 Ganesh로 돌아갑니다. 다른 앱은 package.json의 `urivf.renderProfiles`를 아래처럼 지정하고 다시 빌드합니다. 첫 항목이 기본값이며 설정을 생략하면 Ganesh만 공급합니다.
+
+```json
+{ "renderProfiles": ["ganesh-webgl2", "vello-webgpu", "vello-webgl2"] }
+```
+
+| 프로필 | 실행 방식 | 확인 범위 |
+| --- | --- | --- |
+| ganesh-webgl2 | direct, auto, worker | 기존 기본값 |
+| vello-webgpu | direct, auto는 direct | Windows Chromium·WebView2, 보안 컨텍스트와 WebGPU 어댑터 필요 |
+| vello-webgl2 | direct, auto는 direct | Windows Chromium·WebView2, 대화상자는 앱 안에서 표시 |
+
+Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh와 Vello WebGL2가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다.
+
+Vello는 선택형입니다. 문단과 이미지 처리는 CanvasKit에 의존하며 WGSL 대응이 없는 SkSL 등은 거절합니다. 실패 시 자동 전환하지 않습니다. [설정과 제약](Urivf/sdk/tooling/cli/README.ko.md) · [기기별 확인 결과](work5.md#w55-비교와-인수)
 
 ### 샘플 배포 헬퍼
 
@@ -71,4 +89,4 @@ npx.cmd --no-install urivf create-package packages/greetings --name @demo/greeti
 | [Web·Tauri 빌드 개편](history/26/11/23/work-summary.md) | 빌드 개편과 플랫폼 결과 |
 | [작업 이력](history/README.md) | 이전 작업 |
 
-Urivf 코드는 BSD 3-Clause를 사용합니다. 이식한 코드에는 각 원본의 라이선스가 적용됩니다. [라이선스](Urivf/LICENSE.md) · [Skia 고지](Urivf/engine/skia-web/licenses/THIRD_PARTY_NOTICES.md)
+Urivf 코드는 BSD 3-Clause를 사용합니다. 이식한 코드에는 각 원본의 라이선스가 적용됩니다. [라이선스](Urivf/LICENSE) · [Skia 고지](Urivf/engine/skia-web/licenses/THIRD_PARTY_NOTICES.md)
