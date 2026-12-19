@@ -30,8 +30,10 @@ export class WebRenderTelemetry {
   gpu: string | undefined;
   /** Commands the last frame drew, where the renderer counts them. */
   drawnCommands = 0;
-  /** Commands the last frame skipped because the renderer cannot draw them yet. */
+  /** Commands the last refused frame needed that the renderer cannot draw yet. */
   unsupportedCommands = 0;
+  /** Direct GPU surfaces opened for the view, counting those opened again after a loss. */
+  surfaceGeneration = 0;
   private readonly unsupportedOpcodes = new Set<number>();
   path: WebRenderPath | undefined;
   workerIsolated: boolean | undefined;
@@ -125,6 +127,7 @@ export class WebRenderTelemetry {
       gpuBackend: this.selection.gpuBackend,
       suppliedProfiles: this.selection.suppliedProfiles,
       gpu: this.gpu,
+      surfaceGeneration: this.surfaceGeneration,
       path: this.path,
       secureContext: this.secureContext,
       crossOriginIsolated: this.crossOriginIsolated,

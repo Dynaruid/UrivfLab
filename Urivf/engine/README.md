@@ -10,7 +10,7 @@ To run the standalone Windows foreground tests from the repository root, use `no
 
 ## Vello
 
-`vello-web/` draws the same frames with Vello GPU on a WebGPU or WebGL2 canvas. An app opts in by listing `vello-webgpu` or `vello-webgl2` in `urivf.renderProfiles`; other apps ship no Vello binary. `npm run build:sdk` compiles the crate to one WASM module, runs the pinned wasm-bindgen and writes the runtime with its manifest and license notices into the package. The SDK opens it from `BrowserRenderer` through the package's loader, and CanvasKit keeps measuring text and decoding resources. The renderer is not qualified yet and draws only some commands. [Package](vello-web/README.md) · [Engine build](../eng/build-vello.mjs) · [SDK display](../sdk/src/backends/browser/vello-display.ts)
+`vello-web/` draws the same frames with Vello GPU on a WebGPU or WebGL2 canvas. An app opts in by listing `vello-webgpu` or `vello-webgl2` in `urivf.renderProfiles`; other apps ship no Vello binary. `npm run build:sdk` compiles the crate to one WASM module, runs the pinned wasm-bindgen and writes the runtime with its manifest and license notices into the package. The SDK opens it from `BrowserRenderer` through the package's loader, and CanvasKit keeps measuring text and decoding resources. The renderer is not qualified yet; it refuses a frame with commands it cannot draw before the GPU sees it. [Package](vello-web/README.md) · [Engine build](../eng/build-vello.mjs) · [SDK display](../sdk/src/backends/browser/vello-display.ts)
 
 ## Taffy layout
 

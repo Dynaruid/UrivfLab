@@ -57,6 +57,48 @@ export function webBackingSize(
   };
 }
 
+export interface WebBackingSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * The backing store for a view that needs `wanted` pixels, when a display keeps its backing
+ * across resizes. `current` is the backing it has, drawn at the same raster scale; `limit` is
+ * the largest width and height the GPU accepts and `pixelLimit` the pixel budget.
+ */
+export function retainedBackingSize(
+  wanted: WebBackingSize,
+  current: WebBackingSize | undefined,
+  limit: WebBackingSize,
+  pixelLimit: number,
+): WebBackingSize {
+  const { width, height } = wanted;
+  if (!current) return wanted;
+  // Give back an oversized buffer once the view needs less than half of it.
+  const budget = Math.min(pixelLimit, width * height * 2);
+  if (width <= current.width && height <= current.height) {
+    return current.width * current.height <= budget
+      ? { width: current.width, height: current.height }
+      : wanted;
+  }
+  // Reserve a little room on the growing axes to avoid an allocation per drag step.
+  const growsWidth = width > current.width,
+    growsHeight = height > current.height;
+  const retainedWidth = growsWidth
+    ? Math.max(width, Math.ceil(current.width * 1.25))
+    : current.width;
+  const retainedHeight = growsHeight
+    ? Math.max(height, Math.ceil(current.height * 1.25))
+    : current.height;
+  const fits = (w: number, h: number) => w <= limit.width && h <= limit.height && w * h <= budget;
+  // A diagonal drag can shrink one axis just before growing it again.
+  if (fits(retainedWidth, retainedHeight)) return { width: retainedWidth, height: retainedHeight };
+  const nextWidth = growsWidth ? retainedWidth : width;
+  const nextHeight = growsHeight ? retainedHeight : height;
+  return fits(nextWidth, nextHeight) ? { width: nextWidth, height: nextHeight } : wanted;
+}
+
 /** Owns one Ganesh context, its drawing buffer and the fences issued against it. */
 export class WebSkiaSurface {
   private context: GrDirectContext | undefined;
@@ -123,33 +165,13 @@ export class WebSkiaSurface {
 
   private chooseBacking(width: number, height: number, scale: number) {
     const limit = this.backingLimit;
-    if (!limit || !this.surface || this.backingScale !== scale) return { width, height };
-    const current = this.canvas;
-    // Give back an oversized buffer once the view needs less than half of it.
-    const budget = Math.min(this.options.retainedBackingPixelLimit!, width * height * 2);
-    if (width <= current.width && height <= current.height) {
-      return current.width * current.height <= budget
-        ? { width: current.width, height: current.height }
-        : { width, height };
-    }
-    // Reserve a little room on the growing axes to avoid an allocation per drag step.
-    const growsWidth = width > current.width,
-      growsHeight = height > current.height;
-    const retainedWidth = growsWidth
-      ? Math.max(width, Math.ceil(current.width * 1.25))
-      : current.width;
-    const retainedHeight = growsHeight
-      ? Math.max(height, Math.ceil(current.height * 1.25))
-      : current.height;
-    const fits = (w: number, h: number) => w <= limit.width && h <= limit.height && w * h <= budget;
-    // A diagonal drag can shrink one axis just before growing it again.
-    if (fits(retainedWidth, retainedHeight))
-      return { width: retainedWidth, height: retainedHeight };
-    const nextWidth = growsWidth ? retainedWidth : width;
-    const nextHeight = growsHeight ? retainedHeight : height;
-    return fits(nextWidth, nextHeight)
-      ? { width: nextWidth, height: nextHeight }
-      : { width, height };
+    if (!limit) return { width, height };
+    return retainedBackingSize(
+      { width, height },
+      this.surface && this.backingScale === scale ? this.canvas : undefined,
+      limit,
+      this.options.retainedBackingPixelLimit!,
+    );
   }
 
   submit(

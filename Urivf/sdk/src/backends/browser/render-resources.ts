@@ -3,7 +3,7 @@ import { encodeFrame } from '@urivf/core/ui/frame-wire';
 import type { NativeFrameResource } from '@urivf/core/ui/frame-wire';
 import { resourceKey } from '@urivf/core/ui/frame';
 import type { ResourceId } from '@urivf/core/ui/types';
-import type { WebSkiaLibrary } from '@urivf/skia-web/library';
+import type { WebSkiaLibrary, WebSkiaResourceSource } from '@urivf/skia-web/library';
 import {
   mapParagraphResources,
   renderResourceReservation,
@@ -26,6 +26,60 @@ export interface RenderRegistration {
   readonly bytes: number;
   readonly uploadBytes: number;
   readonly resolve: (resource: ResourceId) => NativeFrameResource;
+}
+
+/** Resources a renderer already holds, and the identities they use. */
+export interface RegisteredResources<E extends NativeFrameResource> {
+  readonly entries: ReadonlyMap<string, E>;
+  /** Identities held, including those waiting for their release. */
+  readonly count: number;
+  /** The last identity assigned. Identities only grow, so a stale one never names a new resource. */
+  readonly sequence: number;
+}
+
+/** Builds the entry of one resource. Stage dependencies before taking the identity. */
+export type StageResource<E extends NativeFrameResource> = (
+  resource: ResourceId,
+  source: WebSkiaResourceSource,
+  stage: (dependency: ResourceId) => E,
+  identity: () => NativeFrameResource,
+) => E;
+
+/**
+ * Gives each resource a frame needs, and each resource those depend on, a numeric wire
+ * identity. Dependencies come first, so a receiver can check that identities only grow.
+ * Returns the new entries in that order; the caller commits them. `stage` returns the entry
+ * of a resource staged or registered before, so a picture can encode its dependencies.
+ */
+export function stageResources<E extends NativeFrameResource>(
+  resources: readonly ResourceId[],
+  source: (resource: ResourceId) => WebSkiaResourceSource,
+  registered: RegisteredResources<E>,
+  build: StageResource<E>,
+): Map<string, E> {
+  const entries = new Map<string, E>(),
+    visiting = new Set<string>();
+  const stage = (resource: ResourceId): E => {
+    const key = resourceKey(resource),
+      previous = entries.get(key) ?? registered.entries.get(key);
+    if (previous) return previous;
+    if (visiting.has(key) || visiting.size >= 64)
+      throw new Error('Web rendering resource dependency cycle or depth budget');
+    visiting.add(key);
+    // Assign the ID after dependencies, so reception can validate monotonic IDs.
+    const identity = () => {
+      const id = registered.sequence + entries.size + 1;
+      if (registered.count + entries.size >= workerResourceCount || id > 0xffffffff)
+        throw new Error('Web rendering resource count or identity budget');
+      return { id, generation: resource.generation };
+    };
+    const entry = build(resource, source(resource), stage, identity);
+    visiting.delete(key);
+    entries.set(key, entry);
+    return entry;
+  };
+  resources.forEach(stage);
+  return entries;
 }
 
 /** Mirrors resources in dependency order. Only a posted batch consumes IDs in an epoch. */
@@ -56,29 +110,15 @@ export class RenderResourceSender {
   prepare(resources: readonly ResourceId[]): RenderRegistration | undefined {
     if (resources.every((resource) => this.entries.has(resourceKey(resource)))) return;
     const batch: RenderResource[] = [],
-      transfer: ArrayBuffer[] = [],
-      entries = new Map<string, ResourceEntry>(),
-      visiting = new Set<string>();
+      transfer: ArrayBuffer[] = [];
     let bytes = 0,
-      uploadBytes = 0;
+      uploadBytes = 0,
+      entries: Map<string, ResourceEntry> | undefined;
     const checkBudget = (cost: number) => this.checkBudget(this.bytes + bytes + cost);
     const resolve = (resource: ResourceId) =>
-      entries.get(resourceKey(resource)) ?? this.resolve(resource);
-    const stage = (resource: ResourceId): ResourceEntry => {
-      const key = resourceKey(resource),
-        previous = entries.get(key) ?? this.entries.get(key);
-      if (previous) return previous;
-      if (visiting.has(key) || visiting.size >= 64)
-        throw new Error('Web rendering resource dependency cycle or depth budget');
-      visiting.add(key);
-      const source = this.library.resourceSource(resource);
-      // Assign the ID after dependencies, so reception can validate monotonic IDs.
-      const identity = () => {
-        const id = this.sequence + entries.size + 1;
-        if (this.byId.size + entries.size >= workerResourceCount || id > 0xffffffff)
-          throw new Error('Web rendering resource count or identity budget');
-        return { id, generation: resource.generation };
-      };
+      entries?.get(resourceKey(resource)) ?? this.resolve(resource);
+    const registered = { entries: this.entries, count: this.byId.size, sequence: this.sequence };
+    const build: StageResource<ResourceEntry> = (resource, source, stage, identity) => {
       let data: RenderResource;
       switch (source.kind) {
         case 'image':
@@ -114,7 +154,7 @@ export class RenderResourceSender {
         }
         case 'picture': {
           source.frame.resources.forEach(stage);
-          const bytes = encodeFrame(source.frame, resolve, {
+          const bytes = encodeFrame(source.frame, stage, {
             format: 'web',
             allocate: (size) => {
               checkBudget(size * 2 + source.frame.estimatedBytes);
@@ -130,7 +170,6 @@ export class RenderResourceSender {
           break;
         }
       }
-      visiting.delete(key);
       const cost = renderResourceReservation(data);
       checkBudget(cost);
       const entry = {
@@ -140,7 +179,6 @@ export class RenderResourceSender {
         retiring: false,
         cost,
       };
-      entries.set(key, entry);
       bytes += cost;
       batch.push(data);
       if ('bytes' in data) {
@@ -149,7 +187,12 @@ export class RenderResourceSender {
       }
       return entry;
     };
-    resources.forEach(stage);
+    entries = stageResources(
+      resources,
+      (resource) => this.library.resourceSource(resource),
+      registered,
+      build,
+    );
     return { resources: batch, transfer, entries, bytes, uploadBytes, resolve };
   }
   commit(batch: RenderRegistration, sequence?: number): void {

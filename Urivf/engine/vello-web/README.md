@@ -4,7 +4,7 @@
 
 `@urivf/vello-web` draws Urivf Web frames with [Vello GPU](https://github.com/linebender/vello) on a browser canvas, through WebGPU or WebGL2. The [SDK](../../sdk/README.md) selects it with the `vello-webgpu` and `vello-webgl2` render profiles and keeps using [`@urivf/skia-web`](../skia-web/README.md) for text and resources.
 
-The renderer is not qualified yet. It draws clear, save and restore, affine transforms, intersecting rectangle clips, solid rectangles and nested pictures. A rounded rectangle whose corners are all square counts as a rectangle. Every other command is skipped and reported per frame with its Web frame wire opcode.
+The renderer is not qualified yet. It draws clear, save and restore, affine transforms, intersecting rectangle clips, solid rectangles, opaque plain layers and nested pictures. A rounded rectangle whose corners are all square counts as a rectangle. A frame that needs any other command is refused before the GPU receives it: the error names the first such command, the pictures around it, and the opcodes of all of them, so no frame is drawn with parts missing.
 
 ## Contents
 
@@ -26,13 +26,25 @@ The package build writes these files to `dist/runtime`. An app that lists a Vell
 
 The WebGL2 path needs a canvas created by the window that loaded the runtime. A canvas from another window is rejected with `canvas-realm`.
 
+## Frames
+
+A surface reads the bytes of `encodeFrame(frame, resolve, { format: 'web' })` and checks the structure that `decodeWebFrame` checks: the header and length, at most 4096 records, finite values, the paint before each painted command, the rows each command declares, resource identities, flag masks, and balanced saves with at most 32 nested layers. Registered pictures share a budget of 96 MiB of records. The values inside a paint effect are read once effects are drawn.
+
+A frame lands in part of the backing when the SDK keeps a larger backing across resizes: `submit` takes the backing size, the covered `left..right` and `0..bottom`, and the scale, and leaves the rest transparent. `maxDimension` is the largest width or height the GPU accepts; WebGPU asks the adapter for its full texture size.
+
+`submit` fails before the GPU receives anything with `frame-decode`, `frame-scene`, `frame-unsupported`, `frame-size`, `frame-render` or `surface-lost`. Only `frame-fence` (WebGL2 took the commands but could not fence them) and `panic` leave the frame's state unknown. `poll` returns each finished frame once; a lost context reports none. A WebGPU device whose buffers are unmapped by `GPUDevice.destroy()` traps inside wgpu's staging belt; the SDK never destroys its device, and a GPU process crash does not unmap them.
+
 ## Build and test
 
 `npm run build:sdk` at the repository root compiles the crate with the locked dependencies, runs the pinned wasm-bindgen CLI and compiles the loader. Run the crate's unit tests from the repository root:
 
 ```powershell
 cargo test --locked --manifest-path Urivf/engine/vello-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo
+node --test Urivf/tests/vello-wire.test.mjs Urivf/tests/vello-display.test.mjs
+node Urivf/tests/vello-surfaces.browser.mjs
 ```
+
+[`vello-wire.test.mjs`](../../tests/vello-wire.test.mjs) runs the built module in Node and checks that it accepts and refuses the same frames as the TypeScript decoder. [`vello-surfaces.browser.mjs`](../../tests/vello-surfaces.browser.mjs) needs a GPU that headless Chromium can use: it draws the same frames on WebGPU and WebGL2 and compares their pixels, then runs the SDK display through resizes, a GPU process crash or a lost WebGL2 context, and closing with frames in flight.
 
 ## License
 

@@ -55,7 +55,7 @@ export function readWebRuntime(runnerRoot) {
 /** What `@urivf/vello-web` ships under `dist/runtime` and an app serves from `runtime/vello`. */
 export const velloRuntime = Object.freeze({
   schema: 'urivf.vello/v1',
-  abi: 1,
+  abi: 2,
   manifest: 'manifest.json',
   files: Object.freeze(['vello-web.mjs', 'vello-web.wasm']),
   notices: 'THIRD_PARTY_LICENSES.txt',

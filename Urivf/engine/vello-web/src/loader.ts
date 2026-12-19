@@ -7,7 +7,7 @@ export type VelloApi = 'webgpu' | 'webgl2';
 /** Written by the package build next to the files it describes. */
 export interface VelloRuntimeManifest {
   readonly schema: 'urivf.vello/v1';
-  readonly abi: 1;
+  readonly abi: 2;
   readonly version: string;
   readonly engine: {
     readonly velloGpu: string;
@@ -23,7 +23,7 @@ export interface VelloRuntimeManifest {
 
 /**
  * The step that failed. The first group is the runtime files, the second the GPU, the third
- * a frame.
+ * a frame. Every frame stage but `frame-fence` fails before the GPU receives the frame.
  */
 export type VelloFailureStage =
   | 'manifest'
@@ -41,14 +41,28 @@ export type VelloFailureStage =
   | 'frame-size'
   | 'frame-decode'
   | 'frame-scene'
+  | 'frame-unsupported'
   | 'frame-render'
+  | 'frame-fence'
+  | 'picture-budget'
   | 'panic';
+
+/** Commands a frame needs that the renderer cannot draw yet. */
+export interface VelloUnsupported {
+  /** Commands refused in the frame and the pictures it draws. */
+  readonly count: number;
+  /** Their Web frame wire opcodes, ascending. */
+  readonly opcodes: readonly number[];
+  /** Picture identities around the first refused command, outermost first. */
+  readonly pictures: readonly number[];
+}
 
 export class VelloError extends Error {
   constructor(
     readonly stage: VelloFailureStage,
     message: string,
     options?: ErrorOptions,
+    readonly unsupported?: VelloUnsupported,
   ) {
     super(message, options);
     this.name = 'VelloError';
@@ -61,27 +75,30 @@ export interface VelloTarget {
   readonly height: number;
   /** Pixels per frame unit. */
   readonly scale: number;
-  /** Pixels the frame is shifted right inside the backing store. */
+  /** The frame covers `left..right` and `0..bottom`; other pixels stay transparent. */
   readonly left: number;
+  readonly right: number;
+  readonly bottom: number;
 }
 
 export interface VelloFrameResult {
   readonly sequence: number;
   /** Draw commands that reached the scene. */
   readonly drawn: number;
-  /** Commands this renderer skipped, and their Web frame wire opcodes. */
-  readonly unsupported: number;
-  readonly unsupportedOpcodes: readonly number[];
 }
 
 export interface VelloSurface {
   readonly api: VelloApi;
   readonly description: string;
+  /** The largest backing width or height the GPU accepts. */
+  readonly maxDimension: number;
   /** Keep a picture's Web frame bytes so later frames can draw it by identity. */
   registerPicture(id: number, generation: number, frame: Uint8Array): void;
   releasePicture(id: number): void;
   /** Draw one Web frame. The GPU work is still pending when this returns. */
   submit(frame: Uint8Array, target: VelloTarget): VelloFrameResult;
+  /** Wait for the GPU to finish; WebGPU cannot wait and returns at once. */
+  finish(): void;
   /** Sequences of the frames the GPU finished since the last call. */
   poll(): readonly number[];
   /** Why the surface cannot draw any more, once its device or context is gone. */
@@ -99,16 +116,20 @@ export interface VelloRuntime {
 
 interface WasmSurface {
   describe(): string;
+  max_dimension(): number;
   register_picture(id: number, generation: number, bytes: Uint8Array): void;
   release_picture(id: number): boolean;
   submit(
     bytes: Uint8Array,
     width: number,
     height: number,
-    scale: number,
     left: number,
+    right: number,
+    bottom: number,
+    scale: number,
   ): Float64Array;
   poll(): Float64Array;
+  finish(): void;
   lost(): string | undefined;
   take_fault(): string | undefined;
   free(): void;
@@ -121,7 +142,7 @@ interface WasmModule {
   open_webgl2(canvas: HTMLCanvasElement): WasmSurface;
 }
 
-const abi = 1;
+const abi = 2;
 const files = ['vello-web.mjs', 'vello-web.wasm'] as const;
 const maxFileBytes = 16 * 1024 * 1024;
 const hex = /^[a-f0-9]{64}$/;
@@ -185,12 +206,8 @@ async function read(root: URL, file: VelloRuntimeManifest['files'][number]) {
   return bytes;
 }
 
-function unsupportedOpcodes(low: number, high: number): number[] {
-  const opcodes: number[] = [];
-  for (let bit = 0; bit < 64; bit++)
-    if (((bit < 32 ? low : high) >>> (bit % 32)) & 1) opcodes.push(bit);
-  return opcodes;
-}
+const numbers = (value: unknown): number[] =>
+  Array.isArray(value) ? value.filter((item): item is number => typeof item === 'number') : [];
 
 async function instantiate(
   root: URL,
@@ -216,8 +233,21 @@ async function instantiate(
   function failure(error: unknown): VelloError {
     if (error instanceof VelloError) return error;
     const stage = (error as { stage?: unknown } | null)?.stage;
-    if (error instanceof Error && typeof stage === 'string')
-      return new VelloError(stage as VelloFailureStage, error.message, { cause: error });
+    if (error instanceof Error && typeof stage === 'string') {
+      const details = error as Error & { opcodes?: unknown; pictures?: unknown; count?: unknown };
+      return new VelloError(
+        stage as VelloFailureStage,
+        error.message,
+        { cause: error },
+        stage === 'frame-unsupported'
+          ? {
+              count: typeof details.count === 'number' ? details.count : 0,
+              opcodes: numbers(details.opcodes),
+              pictures: numbers(details.pictures),
+            }
+          : undefined,
+      );
+    }
     let panic: string | undefined;
     try {
       panic = module.take_panic();
@@ -259,9 +289,11 @@ async function instantiate(
       }
       let open = true;
       const description = call(() => surface.describe());
+      const maxDimension = call(() => surface.max_dimension());
       return {
         api,
         description,
+        maxDimension,
         registerPicture: (id, generation, frame) =>
           call(() => surface.register_picture(id, generation, frame)),
         releasePicture(id) {
@@ -269,14 +301,20 @@ async function instantiate(
         },
         submit(frame, target) {
           const result = call(() =>
-            surface.submit(frame, target.width, target.height, target.scale, target.left),
+            surface.submit(
+              frame,
+              target.width,
+              target.height,
+              target.left,
+              target.right,
+              target.bottom,
+              target.scale,
+            ),
           );
-          return {
-            sequence: result[0]!,
-            drawn: result[1]!,
-            unsupported: result[2]!,
-            unsupportedOpcodes: unsupportedOpcodes(result[3]!, result[4]!),
-          };
+          return { sequence: result[0]!, drawn: result[1]! };
+        },
+        finish() {
+          if (open) call(() => surface.finish());
         },
         poll: () => (open ? Array.from(call(() => surface.poll())) : []),
         lost: () => (open ? call(() => surface.lost()) : 'the surface is closed'),

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Turns frame records into draws.
+//! Turns frame commands into draws.
 //!
-//! This step draws the first commands a frame needs: clear, save and restore, affine
-//! transforms, intersecting rectangle clips, solid rectangles and nested pictures. Every other
-//! command is counted with its opcode so the caller can report what the picture lacks.
+//! This step draws clear, save and restore, affine transforms, intersecting rectangle clips,
+//! solid rectangles, opaque plain layers and nested pictures. A frame with any other command
+//! is refused before anything reaches the GPU: the error names each command it lacks and the
+//! pictures it sits in, so a frame is never drawn with parts missing.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -11,12 +12,14 @@ use std::fmt;
 use vello_gpu::color::{AlphaColor, Srgb};
 use vello_gpu::kurbo::{Affine, Rect};
 
-use crate::wire::{op, Record};
+use crate::wire::{op, Command, Frame, Record, MAX_RECORDS};
 
 /// Flutter's `saveLayer` depth limit, also `paintFrameLimits.layers`.
 const MAX_PICTURE_DEPTH: usize = 32;
 /// Stops a picture that draws itself many times from stalling the page.
 const MAX_EXPANDED_RECORDS: usize = 1 << 20;
+/// Records all registered pictures may hold: `workerResourceBytes` of wire records.
+pub const MAX_PICTURE_RECORDS: usize = 96 * 1024 * 1024 / crate::wire::RECORD_BYTES;
 const SRC_OVER: u32 = 3;
 
 pub trait Sink {
@@ -43,12 +46,30 @@ impl Sink for vello_gpu::Scene {
     }
 }
 
+/// Commands a frame needs that this renderer cannot draw.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Unsupported {
+    pub count: u32,
+    /// One bit for each opcode that was refused.
+    pub ops: u64,
+    /// The first refused command, and the pictures it sits in from the outermost.
+    pub first: u32,
+    pub first_reason: &'static str,
+    pub pictures: Vec<u32>,
+}
+
+impl Unsupported {
+    pub fn opcodes(&self) -> impl Iterator<Item = u32> + '_ {
+        (0..64).filter(|bit| self.ops >> bit & 1 == 1)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum SceneError {
     MissingPicture { id: u32, generation: f64 },
     PictureDepth,
     Expansion,
-    Malformed(&'static str),
+    Unsupported(Unsupported),
 }
 
 impl fmt::Display for SceneError {
@@ -64,45 +85,117 @@ impl fmt::Display for SceneError {
                     "frame expands to more than {MAX_EXPANDED_RECORDS} records"
                 )
             }
-            Self::Malformed(detail) => write!(f, "malformed frame: {detail}"),
+            Self::Unsupported(unsupported) => {
+                write!(
+                    f,
+                    "{} ({}, opcode {}) is not drawn yet",
+                    op::name(unsupported.first),
+                    unsupported.first_reason,
+                    unsupported.first
+                )?;
+                if !unsupported.pictures.is_empty() {
+                    let path: Vec<String> =
+                        unsupported.pictures.iter().map(u32::to_string).collect();
+                    write!(f, " in picture {}", path.join(" > "))?;
+                }
+                let names: Vec<String> = unsupported
+                    .opcodes()
+                    .map(|code| format!("{} ({code})", op::name(code)))
+                    .collect();
+                write!(
+                    f,
+                    "; the frame has {} such commands: {}",
+                    unsupported.count,
+                    names.join(", ")
+                )
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PictureError {
+    Count,
+    Budget { records: usize },
+}
+
+impl fmt::Display for PictureError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Count => write!(f, "picture identity is already registered"),
+            Self::Budget { records } => write!(
+                f,
+                "registered pictures would hold {records} records, more than {MAX_PICTURE_RECORDS}"
+            ),
         }
     }
 }
 
 #[derive(Debug, Default)]
 pub struct Pictures {
-    entries: HashMap<u32, (f64, Vec<Record>)>,
+    entries: HashMap<u32, (f64, Frame)>,
+    records: usize,
 }
 
 impl Pictures {
-    pub fn insert(&mut self, id: u32, generation: f64, records: Vec<Record>) {
-        self.entries.insert(id, (generation, records));
+    /// Keeps a decoded picture. An identity is registered once; a new generation of a resource
+    /// gets a new identity.
+    pub fn insert(&mut self, id: u32, generation: f64, frame: Frame) -> Result<(), PictureError> {
+        if self.entries.contains_key(&id) {
+            return Err(PictureError::Count);
+        }
+        let records = self.records + frame.records.len();
+        if records > MAX_PICTURE_RECORDS {
+            return Err(PictureError::Budget { records });
+        }
+        self.records = records;
+        self.entries.insert(id, (generation, frame));
+        Ok(())
     }
 
     pub fn remove(&mut self, id: u32) -> bool {
-        self.entries.remove(&id).is_some()
+        match self.entries.remove(&id) {
+            Some((_, frame)) => {
+                self.records -= frame.records.len();
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    fn get(&self, id: u32, generation: f64) -> Option<&[Record]> {
+    #[cfg(test)]
+    pub fn records(&self) -> usize {
+        self.records
+    }
+
+    fn get(&self, id: u32, generation: f64) -> Option<&Frame> {
         self.entries
             .get(&id)
             .filter(|(current, _)| *current == generation)
-            .map(|(_, records)| records.as_slice())
+            .map(|(_, frame)| frame)
     }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Outcome {
-    /// ARGB color the target starts from, when the frame clears before it draws.
+    /// ARGB color the whole target starts from, when the frame clears before it draws.
     pub clear: Option<u32>,
     pub drawn: u32,
-    pub unsupported: u32,
-    /// One bit for each opcode that was not drawn.
-    pub unsupported_ops: u64,
+}
+
+/// Where the frame lands in the target, in target pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    /// Maps frame coordinates to target pixels.
+    pub transform: Affine,
+    /// The part of the target the frame covers. Pixels outside stay transparent.
+    pub content: Rect,
+    /// The content covers the whole target, so a first clear can clear the target.
+    pub whole: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -112,55 +205,65 @@ struct Saved {
     blocked: bool,
 }
 
-#[derive(Clone, Copy)]
-struct Paint {
-    color: u32,
-    solid_fill: bool,
-}
-
 struct Builder<'a, S: Sink> {
     sink: &'a mut S,
     pictures: &'a Pictures,
-    viewport: Rect,
+    content: Rect,
+    whole: bool,
     transform: Affine,
     clips: usize,
+    /// Clips the builder opened itself, below which a clear is the frame's first draw.
+    root_clips: usize,
     /// Set while the current transform has perspective, which these draws cannot follow.
     blocked: bool,
     saves: Vec<Saved>,
     expanded: usize,
+    path: Vec<u32>,
     outcome: Outcome,
+    unsupported: Unsupported,
 }
 
-/// Draws `records` into `sink`. `root` maps frame coordinates to target pixels.
+/// Draws `frame` into `sink`, or explains why it cannot.
 pub fn build<S: Sink>(
-    records: &[Record],
+    frame: &Frame,
     pictures: &Pictures,
-    root: Affine,
-    viewport: Rect,
+    placement: Placement,
     sink: &mut S,
 ) -> Result<Outcome, SceneError> {
     let mut builder = Builder {
         sink,
         pictures,
-        viewport,
-        transform: root,
+        content: placement.content,
+        whole: placement.whole,
+        transform: placement.transform,
         clips: 0,
+        root_clips: 0,
         blocked: false,
         saves: Vec::new(),
         expanded: 0,
+        path: Vec::new(),
         outcome: Outcome::default(),
+        unsupported: Unsupported::default(),
     };
-    let result = builder.run(records, 0);
-    // Leave the sink balanced even when a frame ends inside a save or fails part way.
+    if !placement.whole {
+        builder.sink.push_clip(Affine::IDENTITY, placement.content);
+        builder.clips = 1;
+        builder.root_clips = 1;
+    }
+    let result = builder.run(frame, 0);
+    // Leave the sink balanced even when a frame fails part way.
     builder.unwind(0, 0);
-    result.map(|()| builder.outcome)
+    result?;
+    if builder.unsupported.count > 0 {
+        return Err(SceneError::Unsupported(builder.unsupported));
+    }
+    Ok(builder.outcome)
 }
 
 /// The rectangle of a rounded rectangle whose corners are all square. Skia treats a corner
 /// with either radius at zero as square. `head` holds the edges and the first corner; `row`
 /// holds the other three.
-fn square_rounded(head: &Record, row: Option<&Record>) -> Option<Rect> {
-    let row = row.filter(|row| row.op == op::RRECT_ROW)?;
+fn square_rounded(head: &Record, row: &Record) -> Option<Rect> {
     let v = &head.values;
     let r = &row.values;
     let corners = [(v[4], v[5]), (r[0], r[1]), (r[2], r[3]), (r[4], r[5])];
@@ -179,10 +282,38 @@ fn rect(values: &[f64; 6]) -> Rect {
     )
 }
 
+/// Whether a paint fills with one color over the target, the only paint drawn so far.
+fn solid_fill(records: &[Record], command: &Command) -> Result<u32, &'static str> {
+    let Some(paint) = command.paint.map(|index| &records[index]) else {
+        return Err("no paint");
+    };
+    if paint.flags & 1 != 0 {
+        return Err("stroke");
+    }
+    if paint.flags >> 6 != SRC_OVER {
+        return Err("blend mode");
+    }
+    if let Some(effects) = command.effects.map(|index| &records[index]) {
+        // Sections hold a shader and filters; flag 4 inverts colors.
+        if effects.values[..4].iter().any(|&length| length != 0.0) {
+            return Err("paint effect");
+        }
+        if effects.flags & 4 != 0 {
+            return Err("inverted colors");
+        }
+    }
+    Ok(paint.color)
+}
+
 impl<S: Sink> Builder<'_, S> {
-    fn skip(&mut self, op: u32) {
-        self.outcome.unsupported += 1;
-        self.outcome.unsupported_ops |= 1 << op;
+    fn refuse(&mut self, op: u32, reason: &'static str) {
+        if self.unsupported.count == 0 {
+            self.unsupported.first = op;
+            self.unsupported.first_reason = reason;
+            self.unsupported.pictures = self.path.clone();
+        }
+        self.unsupported.count += 1;
+        self.unsupported.ops |= 1 << op;
     }
 
     fn save(&mut self) {
@@ -217,7 +348,7 @@ impl<S: Sink> Builder<'_, S> {
 
     fn fill(&mut self, op: u32, rect: Rect, color: u32) {
         if self.blocked {
-            return self.skip(op);
+            return self.refuse(op, "perspective transform");
         }
         // Skia sorts the edges of a rectangle before it fills it.
         let rect = rect.abs();
@@ -228,40 +359,55 @@ impl<S: Sink> Builder<'_, S> {
     }
 
     fn clear(&mut self, color: u32) {
-        if self.outcome.drawn == 0 && self.clips == 0 {
+        let first = self.outcome.drawn == 0 && self.clips == self.root_clips;
+        if first && self.whole {
             self.outcome.clear = Some(color);
-        } else if color >> 24 == 0xff {
-            // An opaque clear replaces the clipped pixels, as a fill in target space does.
-            self.sink.fill_rect(Affine::IDENTITY, self.viewport, color);
+        } else if first || color >> 24 == 0xff {
+            // The target starts transparent, and an opaque clear replaces the clipped pixels,
+            // so either is a fill of the content in target space.
+            if color >> 24 != 0 {
+                self.sink.fill_rect(Affine::IDENTITY, self.content, color);
+            }
             self.outcome.drawn += 1;
         } else {
-            self.skip(op::CLEAR);
+            self.refuse(op::CLEAR, "translucent clear after a draw");
         }
     }
 
-    fn concat_matrix(&mut self, first: &Record, rest: Option<(&Record, &Record)>) {
-        let Some((second, third)) = rest else {
-            return self.skip(op::MATRIX_A);
-        };
+    fn concat_matrix(&mut self, records: &[Record]) {
         let mut m = [0.0; 16];
-        m[..6].copy_from_slice(&first.values);
-        m[6..12].copy_from_slice(&second.values);
-        m[12..].copy_from_slice(&third.values[..4]);
+        m[..6].copy_from_slice(&records[0].values);
+        m[6..12].copy_from_slice(&records[1].values);
+        m[12..].copy_from_slice(&records[2].values[..4]);
         // Column-major 4x4. Without perspective the z row and column do not reach the plane.
         if m[3] != 0.0 || m[7] != 0.0 || m[15] != 1.0 {
             self.blocked = true;
-            return self.skip(op::MATRIX_A);
+            return self.refuse(op::MATRIX_A, "perspective transform");
         }
         self.transform *= Affine::new([m[0], m[1], m[4], m[5], m[12], m[13]]);
     }
 
-    fn run(&mut self, records: &[Record], depth: usize) -> Result<(), SceneError> {
-        let mut paint: Option<Paint> = None;
-        let mut index = 0;
-        while index < records.len() {
-            let record = &records[index];
-            index += 1;
-            self.expanded += 1;
+    fn clip(&mut self, record: &Record, bounds: Option<Rect>) {
+        // Flag 2 asks for the difference, which a rectangle clip cannot express.
+        if record.op != op::CLIP && record.flags & 2 != 0 {
+            return self.refuse(record.op, "difference clip");
+        }
+        let Some(bounds) = bounds else {
+            return self.refuse(record.op, "rounded corners");
+        };
+        if self.blocked {
+            return self.refuse(record.op, "perspective transform");
+        }
+        self.sink.push_clip(self.transform, bounds.abs());
+        self.clips += 1;
+    }
+
+    fn run(&mut self, frame: &Frame, depth: usize) -> Result<(), SceneError> {
+        let records = &frame.records;
+        for command in &frame.commands {
+            let record = &records[command.head];
+            let rows = &records[command.rows()];
+            self.expanded += command.end - command.paint.unwrap_or(command.head);
             if self.expanded > MAX_EXPANDED_RECORDS {
                 return Err(SceneError::Expansion);
             }
@@ -270,86 +416,33 @@ impl<S: Sink> Builder<'_, S> {
                 op::SAVE => self.save(),
                 op::RESTORE => self.restore(),
                 op::TRANSFORM => self.transform *= Affine::new(record.values),
-                op::MATRIX_A => {
-                    let rest = match (records.get(index), records.get(index + 1)) {
-                        (Some(second), Some(third))
-                            if second.op == op::MATRIX_B && third.op == op::MATRIX_C =>
-                        {
-                            Some((second, third))
-                        }
-                        _ => None,
-                    };
-                    if rest.is_none() {
-                        return Err(SceneError::Malformed("4x4 transform lacks its rows"));
-                    }
-                    index += 2;
-                    self.concat_matrix(record, rest);
-                }
-                op::CLIP | op::CLIP_RECT | op::CLIP_RRECT => {
-                    let bounds = if record.op == op::CLIP_RRECT {
-                        square_rounded(record, records.get(index))
-                    } else {
-                        Some(rect(&record.values))
-                    };
-                    // Flag 2 asks for the difference, which a rectangle clip cannot express.
-                    let difference = record.op != op::CLIP && record.flags & 2 != 0;
-                    match bounds {
-                        Some(bounds) if !difference && !self.blocked => {
-                            self.sink.push_clip(self.transform, bounds.abs());
-                            self.clips += 1;
-                        }
-                        _ => self.skip(record.op),
-                    }
-                }
+                op::MATRIX_A => self.concat_matrix(&records[command.head..command.end]),
+                op::CLIP | op::CLIP_RECT => self.clip(record, Some(rect(&record.values))),
+                op::CLIP_RRECT => self.clip(record, square_rounded(record, &rows[0])),
                 op::RECT => self.fill(op::RECT, rect(&record.values), record.color),
-                op::PAINT => {
-                    let stroke = record.flags & 1 != 0;
-                    let mut solid_fill = !stroke && record.flags >> 6 == SRC_OVER;
-                    if let Some(effects) = records
-                        .get(index)
-                        .filter(|next| next.op == op::EFFECT_FIRST)
-                    {
-                        // Sections hold a shader and filters; flag 4 inverts colors.
-                        let sections: f64 = effects.values[..4].iter().sum();
-                        solid_fill &= sections == 0.0 && effects.flags & 4 == 0;
-                    }
-                    paint = Some(Paint {
-                        color: record.color,
-                        solid_fill,
-                    });
-                }
-                op::DRAW_RECT => {
-                    let style = paint
-                        .take()
-                        .ok_or(SceneError::Malformed("draw has no paint"))?;
-                    if style.solid_fill {
-                        self.fill(op::DRAW_RECT, rect(&record.values), style.color);
-                    } else {
-                        self.skip(op::DRAW_RECT);
-                    }
-                }
-                op::DRAW_RRECT => {
-                    let style = paint
-                        .take()
-                        .ok_or(SceneError::Malformed("draw has no paint"))?;
-                    match square_rounded(record, records.get(index)) {
-                        Some(bounds) if style.solid_fill => {
-                            self.fill(op::DRAW_RRECT, bounds, style.color)
-                        }
-                        _ => self.skip(op::DRAW_RRECT),
-                    }
-                }
-                op::SAVE_LAYER | op::SAVE_BACKDROP => {
-                    let style = paint
-                        .take()
-                        .ok_or(SceneError::Malformed("layer has no paint"))?;
+                op::DRAW_RECT => match solid_fill(records, command) {
+                    Ok(color) => self.fill(op::DRAW_RECT, rect(&record.values), color),
+                    Err(reason) => self.refuse(op::DRAW_RECT, reason),
+                },
+                op::DRAW_RRECT => match (
+                    solid_fill(records, command),
+                    square_rounded(record, &rows[0]),
+                ) {
+                    (Ok(color), Some(bounds)) => self.fill(op::DRAW_RRECT, bounds, color),
+                    (Err(reason), _) => self.refuse(op::DRAW_RRECT, reason),
+                    (_, None) => self.refuse(op::DRAW_RRECT, "rounded corners"),
+                },
+                op::SAVE_LAYER => {
                     // An opaque plain layer composites exactly like the draws inside it.
-                    let plain = record.op == op::SAVE_LAYER
-                        && style.solid_fill
-                        && style.color >> 24 == 0xff;
-                    if !plain {
-                        self.skip(record.op);
+                    match solid_fill(records, command) {
+                        Ok(color) if color >> 24 == 0xff => {}
+                        Ok(_) => self.refuse(op::SAVE_LAYER, "group opacity"),
+                        Err(reason) => self.refuse(op::SAVE_LAYER, reason),
                     }
+                    self.save();
+                }
+                op::SAVE_BACKDROP => {
+                    self.refuse(op::SAVE_BACKDROP, "backdrop filter");
                     self.save();
                 }
                 op::DRAW_PICTURE => {
@@ -364,30 +457,26 @@ impl<S: Sink> Builder<'_, S> {
                     )?;
                     let (saves, clips) = (self.saves.len(), self.clips);
                     self.save();
+                    self.path.push(record.id);
                     self.run(nested, depth + 1)?;
+                    self.path.pop();
                     self.unwind(saves, clips);
                 }
-                op::MATRIX_B
-                | op::MATRIX_C
-                | op::PATH_ROW
-                | op::RRECT_ROW
-                | op::EFFECT_FIRST..=op::EFFECT_LAST
-                | op::IMAGE_RECT_DST
-                | op::IMAGE_NINE_DST => {}
-                other => {
-                    paint = None;
-                    self.skip(other);
-                }
+                other => self.refuse(other, "not converted"),
             }
         }
         Ok(())
     }
 }
 
+/// A frame that cannot hold more records than one wire packet.
+const _: () = assert!(MAX_RECORDS <= MAX_EXPANDED_RECORDS);
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wire::tests::record;
+    use crate::wire::tests::{encode, fill as fill_paint, record};
+    use crate::wire::{decode, op};
 
     #[derive(Debug, PartialEq)]
     enum Call {
@@ -419,22 +508,47 @@ mod tests {
     const VIEW: Rect = Rect::new(0.0, 0.0, 200.0, 100.0);
     const WHITE: u32 = 0xffff_ffff;
     const RED: u32 = 0xffff_0000;
+    const SCALE: [f64; 6] = [2.0, 0.0, 0.0, 2.0, 0.0, 0.0];
 
-    fn paint(color: u32, flags: u32) -> Record {
-        Record {
-            flags,
-            ..record(op::PAINT, color, &[0.0, 4.0])
+    fn frame(records: &[Record]) -> Frame {
+        decode(&encode(records)).unwrap()
+    }
+
+    fn whole() -> Placement {
+        Placement {
+            transform: Affine::scale(2.0),
+            content: VIEW,
+            whole: true,
         }
     }
 
-    fn fill_paint(color: u32) -> Record {
-        paint(color, SRC_OVER << 6)
+    fn run_at(
+        records: &[Record],
+        pictures: &Pictures,
+        placement: Placement,
+    ) -> (Result<Outcome, SceneError>, Vec<Call>) {
+        let mut log = Log::default();
+        let outcome = build(&frame(records), pictures, placement, &mut log);
+        (outcome, log.0)
     }
 
     fn run(records: &[Record], pictures: &Pictures) -> (Result<Outcome, SceneError>, Vec<Call>) {
-        let mut log = Log::default();
-        let outcome = build(records, pictures, Affine::scale(2.0), VIEW, &mut log);
-        (outcome, log.0)
+        run_at(records, pictures, whole())
+    }
+
+    fn refused(result: Result<Outcome, SceneError>) -> Unsupported {
+        match result {
+            Err(SceneError::Unsupported(unsupported)) => unsupported,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    fn picture(id: u32, generation: f64) -> Record {
+        Record {
+            id,
+            generation,
+            ..record(op::DRAW_PICTURE, 0, &[])
+        }
     }
 
     #[test]
@@ -448,22 +562,16 @@ mod tests {
                 record(op::DRAW_RRECT, 0, &edges),
                 // One zero radius still makes the corner square.
                 record(op::RRECT_ROW, 0, &[8.0, 0.0, 0.0, 8.0, 0.0, 0.0]),
-                fill_paint(RED),
-                record(op::DRAW_RRECT, 0, &edges),
-                record(op::RRECT_ROW, 0, &[0.0, 0.0, 4.0, 4.0, 0.0, 0.0]),
             ],
             &Pictures::default(),
         );
-        let outcome = outcome.unwrap();
-        assert_eq!((outcome.drawn, outcome.unsupported), (1, 1));
-        assert_eq!(outcome.unsupported_ops, 1 << op::DRAW_RRECT);
-        let scale = [2.0, 0.0, 0.0, 2.0, 0.0, 0.0];
+        assert_eq!(outcome.unwrap().drawn, 1);
         let bounds = [10.0, 20.0, 110.0, 70.0];
         assert_eq!(
             calls,
             vec![
-                Call::Push(scale, bounds),
-                Call::Fill(scale, bounds, RED),
+                Call::Push(SCALE, bounds),
+                Call::Fill(SCALE, bounds, RED),
                 Call::Pop
             ]
         );
@@ -486,18 +594,46 @@ mod tests {
         );
         let outcome = outcome.unwrap();
         assert_eq!(outcome.clear, Some(WHITE));
-        assert_eq!((outcome.drawn, outcome.unsupported), (3, 0));
-        let scale = [2.0, 0.0, 0.0, 2.0, 0.0, 0.0];
+        assert_eq!(outcome.drawn, 3);
         assert_eq!(
             calls,
             vec![
-                Call::Fill(scale, [10.0, 20.0, 40.0, 60.0], RED),
+                Call::Fill(SCALE, [10.0, 20.0, 40.0, 60.0], RED),
                 Call::Fill(
                     [2.0, 0.0, 0.0, 2.0, 10.0, 12.0],
                     [0.0, 0.0, 4.0, 4.0],
                     0x8000_ff00
                 ),
-                Call::Fill(scale, [0.0, 0.0, 1.0, 1.0], RED),
+                Call::Fill(SCALE, [0.0, 0.0, 1.0, 1.0], RED),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_partial_target_clips_the_frame_and_fills_its_first_clear() {
+        let content = Rect::new(10.0, 0.0, 110.0, 50.0);
+        let placement = Placement {
+            transform: Affine::translate((10.0, 0.0)) * Affine::scale(2.0),
+            content,
+            whole: false,
+        };
+        let (outcome, calls) = run_at(
+            &[
+                record(op::CLEAR, 0x8011_2233, &[]),
+                record(op::RECT, RED, &[0.0, 0.0, 1.0, 1.0]),
+            ],
+            &Pictures::default(),
+            placement,
+        );
+        let outcome = outcome.unwrap();
+        assert_eq!((outcome.clear, outcome.drawn), (None, 2));
+        assert_eq!(
+            calls,
+            vec![
+                Call::Push(Affine::IDENTITY.as_coeffs(), edges(content)),
+                Call::Fill(Affine::IDENTITY.as_coeffs(), edges(content), 0x8011_2233),
+                Call::Fill([2.0, 0.0, 0.0, 2.0, 10.0, 0.0], [0.0, 0.0, 1.0, 1.0], RED),
+                Call::Pop,
             ]
         );
     }
@@ -529,19 +665,16 @@ mod tests {
     }
 
     #[test]
-    fn later_clear_fills_the_viewport_inside_the_clip() {
+    fn later_opaque_clear_fills_the_content_inside_the_clip() {
         let (outcome, calls) = run(
             &[
                 record(op::CLIP, 0, &[0.0, 0.0, 10.0, 10.0]),
                 record(op::CLEAR, RED, &[]),
-                record(op::CLEAR, 0x80ff_0000, &[]),
             ],
             &Pictures::default(),
         );
         let outcome = outcome.unwrap();
-        assert_eq!(outcome.clear, None);
-        assert_eq!((outcome.drawn, outcome.unsupported), (1, 1));
-        assert_eq!(outcome.unsupported_ops, 1 << op::CLEAR);
+        assert_eq!((outcome.clear, outcome.drawn), (None, 1));
         assert_eq!(
             calls[1],
             Call::Fill(Affine::IDENTITY.as_coeffs(), edges(VIEW), RED)
@@ -551,38 +684,30 @@ mod tests {
     #[test]
     fn expands_pictures_and_keeps_their_state_inside() {
         let mut pictures = Pictures::default();
-        pictures.insert(
-            7,
-            2.0,
-            vec![
-                record(op::TRANSFORM, 0, &[1.0, 0.0, 0.0, 1.0, 100.0, 0.0]),
-                record(op::CLIP, 0, &[0.0, 0.0, 9.0, 9.0]),
-                record(op::SAVE, 0, &[]),
-                record(op::RECT, RED, &[0.0, 0.0, 1.0, 1.0]),
-            ],
-        );
-        let draw = Record {
-            id: 7,
-            generation: 2.0,
-            ..record(op::DRAW_PICTURE, 0, &[])
-        };
+        pictures
+            .insert(
+                7,
+                2.0,
+                frame(&[
+                    record(op::TRANSFORM, 0, &[1.0, 0.0, 0.0, 1.0, 100.0, 0.0]),
+                    record(op::CLIP, 0, &[0.0, 0.0, 9.0, 9.0]),
+                    record(op::RECT, RED, &[0.0, 0.0, 1.0, 1.0]),
+                ]),
+            )
+            .unwrap();
         let (outcome, calls) = run(
-            &[draw, record(op::RECT, WHITE, &[0.0, 0.0, 1.0, 1.0])],
+            &[
+                picture(7, 2.0),
+                record(op::RECT, WHITE, &[0.0, 0.0, 1.0, 1.0]),
+            ],
             &pictures,
         );
         assert_eq!(outcome.unwrap().drawn, 2);
         assert_eq!(calls[2], Call::Pop);
-        assert_eq!(
-            calls[3],
-            Call::Fill([2.0, 0.0, 0.0, 2.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0], WHITE)
-        );
+        assert_eq!(calls[3], Call::Fill(SCALE, [0.0, 0.0, 1.0, 1.0], WHITE));
 
-        let stale = Record {
-            generation: 3.0,
-            ..draw
-        };
         assert_eq!(
-            run(&[stale], &pictures).0,
+            run(&[picture(7, 3.0)], &pictures).0,
             Err(SceneError::MissingPicture {
                 id: 7,
                 generation: 3.0
@@ -593,36 +718,58 @@ mod tests {
     #[test]
     fn stops_pictures_that_draw_themselves() {
         let mut pictures = Pictures::default();
-        let draw = Record {
-            id: 1,
-            generation: 1.0,
-            ..record(op::DRAW_PICTURE, 0, &[])
-        };
-        pictures.insert(1, 1.0, vec![draw]);
-        assert_eq!(run(&[draw], &pictures).0, Err(SceneError::PictureDepth));
+        pictures.insert(1, 1.0, frame(&[picture(1, 1.0)])).unwrap();
+        assert_eq!(
+            run(&[picture(1, 1.0)], &pictures).0,
+            Err(SceneError::PictureDepth)
+        );
     }
 
     #[test]
-    fn counts_commands_it_does_not_draw() {
-        let effects = record(op::EFFECT_FIRST, 0, &[2.0, 0.0, 0.0, 0.0]);
-        let (outcome, calls) = run(
+    fn keeps_a_picture_budget() {
+        let mut pictures = Pictures::default();
+        let one = || frame(&[record(op::RECT, RED, &[0.0, 0.0, 1.0, 1.0])]);
+        pictures.insert(1, 1.0, one()).unwrap();
+        assert_eq!(pictures.insert(1, 2.0, one()), Err(PictureError::Count));
+        assert_eq!(pictures.records(), 1);
+        assert!(pictures.remove(1));
+        assert_eq!((pictures.len(), pictures.records()), (0, 0));
+    }
+
+    #[test]
+    fn refuses_commands_it_does_not_draw_and_names_the_first() {
+        let mut pictures = Pictures::default();
+        pictures
+            .insert(
+                5,
+                1.0,
+                frame(&[Record {
+                    id: 2,
+                    generation: 1.0,
+                    ..record(op::PARAGRAPH, 0, &[])
+                }]),
+            )
+            .unwrap();
+        let (outcome, _) = run(
             &[
                 // Stroke.
-                paint(RED, SRC_OVER << 6 | 1),
+                Record {
+                    flags: SRC_OVER << 6 | 1,
+                    ..fill_paint(RED)
+                },
                 record(op::DRAW_RECT, 0, &[0.0, 0.0, 4.0, 4.0]),
                 // Shader.
                 fill_paint(RED),
-                effects,
-                record(28, 1, &[]),
-                record(29, RED, &[0.0]),
+                record(op::EFFECTS, 0, &[1.0, 0.0, 0.0, 0.0]),
+                record(op::EFFECT_ROW, 1, &[]),
                 record(op::DRAW_RECT, 0, &[0.0, 0.0, 4.0, 4.0]),
                 // Rounded rectangle and a difference clip.
-                record(7, RED, &[0.0, 0.0, 4.0, 4.0, 1.0]),
+                record(op::RRECT, RED, &[0.0, 0.0, 4.0, 4.0, 1.0]),
                 Record {
                     flags: 2,
                     ..record(op::CLIP_RECT, 0, &[0.0, 0.0, 4.0, 4.0])
                 },
-                // Perspective blocks draws until the restore.
+                // Perspective refuses draws until the restore.
                 record(op::SAVE, 0, &[]),
                 record(op::MATRIX_A, 0, &[1.0, 0.0, 0.0, 0.001, 0.0, 1.0]),
                 record(op::MATRIX_B, 0, &[0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
@@ -630,16 +777,40 @@ mod tests {
                 record(op::RECT, RED, &[0.0, 0.0, 4.0, 4.0]),
                 record(op::RESTORE, 0, &[]),
                 record(op::RECT, RED, &[0.0, 0.0, 4.0, 4.0]),
+                picture(5, 1.0),
             ],
-            &Pictures::default(),
+            &pictures,
         );
-        let outcome = outcome.unwrap();
-        assert_eq!((outcome.drawn, outcome.unsupported), (1, 6));
+        let unsupported = refused(outcome);
+        assert_eq!(unsupported.count, 7);
         assert_eq!(
-            outcome.unsupported_ops,
-            1 << op::DRAW_RECT | 1 << 7 | 1 << op::CLIP_RECT | 1 << op::MATRIX_A | 1 << op::RECT
+            unsupported.opcodes().collect::<Vec<_>>(),
+            [
+                op::RECT,
+                op::RRECT,
+                op::PARAGRAPH,
+                op::DRAW_RECT,
+                op::CLIP_RECT,
+                op::MATRIX_A
+            ]
         );
-        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            (unsupported.first, unsupported.first_reason),
+            (op::DRAW_RECT, "stroke")
+        );
+        assert!(unsupported.pictures.is_empty());
+        let message = SceneError::Unsupported(unsupported).to_string();
+        assert!(message.starts_with("drawRect (stroke, opcode 11) is not drawn yet"));
+        assert!(message.contains("paragraph (9)"));
+
+        let unsupported = refused(run(&[picture(5, 1.0)], &pictures).0);
+        assert_eq!(
+            (unsupported.first, &unsupported.pictures),
+            (op::PARAGRAPH, &vec![5])
+        );
+        assert!(SceneError::Unsupported(unsupported)
+            .to_string()
+            .contains("in picture 5"));
     }
 
     #[test]
@@ -653,7 +824,7 @@ mod tests {
             ],
             &Pictures::default(),
         );
-        assert_eq!(outcome.unwrap().unsupported, 0);
+        assert_eq!(outcome.unwrap().drawn, 1);
         assert_eq!(
             calls,
             vec![Call::Fill(
@@ -665,11 +836,27 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_draw_without_paint() {
-        let (outcome, _) = run(
-            &[record(op::DRAW_RECT, 0, &[0.0, 0.0, 1.0, 1.0])],
+    fn opaque_plain_layers_draw_their_contents() {
+        let (outcome, calls) = run(
+            &[
+                fill_paint(WHITE),
+                record(op::SAVE_LAYER, 0, &[]),
+                record(op::RECT, RED, &[0.0, 0.0, 1.0, 1.0]),
+                record(op::RESTORE, 0, &[]),
+            ],
             &Pictures::default(),
         );
-        assert_eq!(outcome, Err(SceneError::Malformed("draw has no paint")));
+        assert_eq!(outcome.unwrap().drawn, 1);
+        assert_eq!(calls.len(), 1);
+        let translucent = run(
+            &[
+                fill_paint(0x80ff_ffff),
+                record(op::SAVE_LAYER, 0, &[]),
+                record(op::RESTORE, 0, &[]),
+            ],
+            &Pictures::default(),
+        )
+        .0;
+        assert_eq!(refused(translucent).first_reason, "group opacity");
     }
 }

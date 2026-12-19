@@ -47,8 +47,8 @@ import { needsSceneSurface } from './scene-effects.ts';
 import type { WebParagraphDrawing } from './replay.ts';
 import { readGpuCacheLimit, WebSkiaSurface } from './surface.ts';
 import type { WebSkiaCanvas, WebSkiaSurfaceOptions, WebSurfaceMetrics } from './surface.ts';
-export { webBackingSize, webGpuResourceCacheBytes } from './surface.ts';
-export type { WebSkiaSurfaceOptions, WebSurfaceMetrics } from './surface.ts';
+export { retainedBackingSize, webBackingSize, webGpuResourceCacheBytes } from './surface.ts';
+export type { WebBackingSize, WebSkiaSurfaceOptions, WebSurfaceMetrics } from './surface.ts';
 import { imageTargetSize } from '@urivf/core/hosting/images';
 import type {
   ImageDecodeOptions,

@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Draws the same Web frames with Vello on the browser's WebGPU and WebGL2 and compares them.
+//
+//   node Urivf/tests/vello-surfaces.browser.mjs
+//
+// Needs `npm run build:sdk` first and a GPU that Chromium can use headless. It checks pixels,
+// partial targets, refusals before the GPU, and the display's submission lifetime through
+// continuous frames, resizes, a device or context loss and closing with frames in flight.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
+const root = path.resolve(import.meta.dirname, '../..');
+const urivf = path.join(root, 'Urivf');
+const { chromium } = createRequire(path.join(root, 'package.json'))('playwright');
+
+function importMap() {
+  const imports = {
+    '@urivf/skia-web/library': '/Urivf/engine/skia-web/dist/library.js',
+    '@urivf/vello-web/loader': '/Urivf/engine/vello-web/dist/loader.js',
+    '@noble/hashes/': '/node_modules/@noble/hashes/',
+  };
+  const { exports } = JSON.parse(fs.readFileSync(path.join(urivf, 'package.json'), 'utf8'));
+  for (const [key, value] of Object.entries(exports))
+    if (typeof value === 'string' && value.endsWith('.js'))
+      imports['@urivf/core' + key.slice(1)] = '/Urivf/' + value.slice(2);
+  return { imports };
+}
+
+const types = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
+const page = `<!doctype html><meta charset="utf-8">
+<script type="importmap">${JSON.stringify(importMap())}</script>
+<script type="module" src="/Urivf/tests/vello-surfaces.page.mjs"></script>`;
+
+const server = http.createServer((request, response) => {
+  const url = new URL(request.url, 'http://localhost');
+  if (url.pathname === '/') {
+    response.writeHead(200, { 'content-type': 'text/html' });
+    return response.end(page);
+  }
+  const file = path.join(root, decodeURIComponent(url.pathname));
+  if (
+    !file.startsWith(root + path.sep) ||
+    !fs.existsSync(file) ||
+    fs.statSync(file).isDirectory()
+  ) {
+    response.writeHead(404);
+    return response.end();
+  }
+  response.writeHead(200, {
+    'content-type': types[path.extname(file)] ?? 'application/octet-stream',
+  });
+  fs.createReadStream(file).pipe(response);
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://localhost:${server.address().port}/`;
+
+const browser = await chromium.launch({
+  channel: 'chromium',
+  headless: true,
+  args: ['--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu'],
+});
+try {
+  const context = await browser.newContext();
+  const tab = await context.newPage();
+  // A real device loss: the GPU process crashes, as a driver reset would take it down.
+  const cdp = await browser.newBrowserCDPSession();
+  await tab.exposeFunction('crashGpu', () => cdp.send('Browser.crashGpuProcess'));
+  const errors = [];
+  tab.on('pageerror', (error) => errors.push(error.message));
+  await tab.goto(origin);
+  let results;
+  for (let attempt = 0; attempt < 600 && !results; attempt++) {
+    results = await tab.evaluate(() => window.velloResults);
+    if (!results) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.deepEqual(errors, []);
+  assert.ok(results, 'the page finished');
+  console.log(JSON.stringify(results, (key, value) => (key === 'data' ? undefined : value), 2));
+  assert.equal(results.error, undefined, results.error);
+  for (const api of ['webgpu', 'webgl2']) {
+    const result = results[api];
+    assert.deepEqual(result.pixels.mismatches, [], api + ' pixels');
+    assert.deepEqual(result.partial.mismatches, [], api + ' partial target');
+    assert.equal(result.unsupported.stage, 'frame-unsupported');
+    assert.deepEqual(result.unsupported.opcodes, [21]);
+    assert.equal(result.unsupported.afterwards, 'drawn');
+    assert.deepEqual(result.sizes, ['frame-size', 'frame-size']);
+    const life = result.lifetime;
+    assert.equal(life.outstanding, 0, api + ' leases outstanding after closing');
+    assert.equal(life.returnedTwice, 0);
+    // Closing stops the observers before it drains, so only frames in flight then go unseen.
+    assert.ok(life.pendingAtClose >= 1, api + ' closes with a frame in flight');
+    assert.equal(life.submitted, life.retired + life.pendingAtClose, api + ' retirements');
+    assert.equal(life.recovered, 1, api + ' surface recovered');
+    assert.equal(life.generation, 2, api + ' second surface');
+    assert.ok(life.gpuRetired > 100, api + ' frames completed');
+    assert.equal(life.lastColor, 'ok', api + ' draws after recovery');
+  }
+  assert.ok(results.maxDifference <= 2, 'WebGPU and WebGL2 differ by ' + results.maxDifference);
+  console.log('Vello surfaces: both GPU paths agree');
+} finally {
+  await browser.close();
+  server.close();
+}

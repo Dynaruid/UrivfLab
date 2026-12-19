@@ -1,6 +1,6 @@
 # work5. Urivf에 Vello WebGPU·WebGL2 렌더링 백엔드 추가
 
-2026-12-19 KST · UrivfLab `abbb907` · **w5.1 구현·확인 완료(미커밋), w5.2부터 구현 전**
+2026-12-19 KST · UrivfLab `e33d717` · **w5.1·w5.2 구현·확인 완료(w5.2 미커밋), w5.3부터 구현 전**
 
 ## 결론
 
@@ -74,14 +74,33 @@
 
 ### w5.2 공통 장면 변환과 제출 수명 구현
 
-- [ ] [encodeFrame](Urivf/src/ui/frame-wire.ts)의 `format: 'web'`과 [Web wire](Urivf/src/ui/web-frame-wire-format.ts)를 재사용한다. [TS decoder](Urivf/src/ui/web-frame-wire.ts)와 Rust가 동일 바이트를 해석하도록 헤더, 길이, opcode, 유한수, 자원 종류·세대, 중첩과 복원 균형을 대조한다. 기본 한도는 [4096개 명령·512 KiB·32단계](Urivf/src/ui/frame.ts)이며 직렬화한 레코드와 자원 업로드에도 각각 상한을 둔다. 프레임당 일괄 전달하고 명령별 JS 호출과 JSON 변환을 피한다.
-- [ ] [자원 전송 코드](Urivf/sdk/src/backends/browser/render-resources.ts)에서 숫자 ID 대응과 의존 순서를 공유한다. 뷰·렌더러 세대별로 최초 등록, 변경, 해제만 반영한다. `drawPicture`는 보관한 명령을 재귀 변환하고 순환·과다 확장을 거른다. Vello에서는 SkPicture 선컴파일을 지연한다. 플랫폼 뷰 구간은 프레임의 별도 정보이므로 wire만으로 복원하지 않는다.
-- [ ] 두 구현이 같은 `Scene` 변환을 쓴다. [WebGPU Renderer](https://docs.rs/vello_gpu/latest/vello_gpu/struct.Renderer.html)는 secure context, adapter·device, surface 형식과 한도를 확인한 뒤 encoder와 queue로 제출한다. WebGPU 선택 시 wgpu의 GL 대체 경로를 허용하지 않는다. [WebGlRenderer](https://docs.rs/vello_gpu/latest/vello_gpu/struct.WebGlRenderer.html)는 HTML canvas에서 초기화하고 자체 WebGL2 context와 texture bindings를 사용한다. Ganesh와 GL 상태를 공유하지 않는다.
-- [ ] [기존 표면 계산](Urivf/engine/skia-web/src/surface.ts)에서 backing 크기, DPR, `maxRasterScale`, Windows retained backing과 좌표 오프셋을 공통화한다. 크기는 Vello의 `u16` 변환 전에 장치 한도와 함께 검사한다. 0 크기, 한도 초과, 리사이즈, sRGB·premultiplied alpha, y축 및 투명 배경을 두 표면에서 대조한다.
-- [ ] 동기 `submit`에서 오래된 세대·숨김·크기·용량을 먼저 검사한다. `accepted`에서만 lease 소유권을 한 번 넘기고 `rejected`는 호출자가 보유한다. 일부 제출 후 상태가 불분명하면 `unknown`으로 보존해 drain에서 정리한다. 지원하지 않는 명령은 제출 전에 명시적 렌더 오류로 처리하고 `busy`로 무한 재시도하지 않는다.
-- [ ] WebGPU는 [queue 완료 통지](https://developer.mozilla.org/en-US/docs/Web/API/GPUQueue/onSubmittedWorkDone)에 대응하는 wgpu 콜백, WebGL2는 fence와 비차단 poll로 제출 슬롯을 회수한다. GPU 완료가 관측될 때만 `gpu-retired`를 보내고 실제 표시 여부는 `unobserved`로 둔다. [device loss](https://developer.mozilla.org/en-US/docs/Web/API/GPUDevice/lost)·context loss 때는 수락 중지, 이전 제출 정리, 세대 갱신, 자원 복원, 전체 재그리기를 수행한다. 이전 세대의 늦은 콜백과 dispose 경합을 차단한다.
+- [x] [encodeFrame](Urivf/src/ui/frame-wire.ts)의 `format: 'web'`과 [Web wire](Urivf/src/ui/web-frame-wire-format.ts)를 재사용한다. [TS decoder](Urivf/src/ui/web-frame-wire.ts)와 Rust가 동일 바이트를 해석하도록 헤더, 길이, opcode, 유한수, 자원 종류·세대, 중첩과 복원 균형을 대조한다. 기본 한도는 [4096개 명령·512 KiB·32단계](Urivf/src/ui/frame.ts)이며 직렬화한 레코드와 자원 업로드에도 각각 상한을 둔다. 프레임당 일괄 전달하고 명령별 JS 호출과 JSON 변환을 피한다.
+- [x] [자원 전송 코드](Urivf/sdk/src/backends/browser/render-resources.ts)에서 숫자 ID 대응과 의존 순서를 공유한다. 뷰·렌더러 세대별로 최초 등록, 변경, 해제만 반영한다. `drawPicture`는 보관한 명령을 재귀 변환하고 순환·과다 확장을 거른다. Vello에서는 SkPicture 선컴파일을 지연한다. 플랫폼 뷰 구간은 프레임의 별도 정보이므로 wire만으로 복원하지 않는다.
+- [x] 두 구현이 같은 `Scene` 변환을 쓴다. [WebGPU Renderer](https://docs.rs/vello_gpu/latest/vello_gpu/struct.Renderer.html)는 secure context, adapter·device, surface 형식과 한도를 확인한 뒤 encoder와 queue로 제출한다. WebGPU 선택 시 wgpu의 GL 대체 경로를 허용하지 않는다. [WebGlRenderer](https://docs.rs/vello_gpu/latest/vello_gpu/struct.WebGlRenderer.html)는 HTML canvas에서 초기화하고 자체 WebGL2 context와 texture bindings를 사용한다. Ganesh와 GL 상태를 공유하지 않는다.
+- [x] [기존 표면 계산](Urivf/engine/skia-web/src/surface.ts)에서 backing 크기, DPR, `maxRasterScale`, Windows retained backing과 좌표 오프셋을 공통화한다. 크기는 Vello의 `u16` 변환 전에 장치 한도와 함께 검사한다. 0 크기, 한도 초과, 리사이즈, sRGB·premultiplied alpha, y축 및 투명 배경을 두 표면에서 대조한다.
+- [x] 동기 `submit`에서 오래된 세대·숨김·크기·용량을 먼저 검사한다. `accepted`에서만 lease 소유권을 한 번 넘기고 `rejected`는 호출자가 보유한다. 일부 제출 후 상태가 불분명하면 `unknown`으로 보존해 drain에서 정리한다. 지원하지 않는 명령은 제출 전에 명시적 렌더 오류로 처리하고 `busy`로 무한 재시도하지 않는다.
+- [x] WebGPU는 [queue 완료 통지](https://developer.mozilla.org/en-US/docs/Web/API/GPUQueue/onSubmittedWorkDone)에 대응하는 wgpu 콜백, WebGL2는 fence와 비차단 poll로 제출 슬롯을 회수한다. GPU 완료가 관측될 때만 `gpu-retired`를 보내고 실제 표시 여부는 `unobserved`로 둔다. [device loss](https://developer.mozilla.org/en-US/docs/Web/API/GPUDevice/lost)·context loss 때는 수락 중지, 이전 제출 정리, 세대 갱신, 자원 복원, 전체 재그리기를 수행한다. 이전 세대의 늦은 콜백과 dispose 경합을 차단한다.
 
 **완료 조건**은 같은 명령으로 두 표면에 같은 위치와 색이 나오고, 연속 갱신·유실·종료 후 미회수 lease와 중복 완료 통지가 0건인 것이다.
+
+**w5.2 결과** (2026-12-19, w5.1과 같은 기기·브라우저)
+
+| 항목 | 결과 |
+| --- | --- |
+| wire 대조 | Rust 해석기가 레코드를 명령 단위로 묶고 `decodeWebFrame`과 같은 구조를 검사한다. 헤더·길이, 4096 레코드, 유한수, 세대(0 이상 안전 정수), paint 선행, 연속 행과 경로 행 수, 자원 ID·세대, 플래그 마스크, save 균형과 32단계 레이어다. [대조 테스트](Urivf/tests/vello-wire.test.mjs)는 빌드한 WASM을 Node에서 불러 TS encoder로 만든 프레임 5종과 레코드 변형 1,200여 개를 두 decoder에 넣는다. 받음 346·거절 871 모두 판정과 명령 목록이 같다. 효과 내부 값(셰이더 종류, stop 수 등)은 효과를 그리는 w5.3·w5.4에서 대조한다. |
+| 자원 | [자원 전송 코드](Urivf/sdk/src/backends/browser/render-resources.ts)의 의존 순서·ID 배정을 `stageResources`로 분리해 worker 전송과 Vello가 함께 쓴다. Vello는 picture만 wire로 등록하고 등록 직후 항목을 확정하므로 중간 실패가 표면에 모르는 ID를 남기지 않는다. 새 세대는 새 ID로 등록되고 해제 통지 때 표면에서도 지운다. 등록 picture는 합계 96 MiB(worker 자원 예산과 같은 값)로 제한한다. SkPicture 선컴파일은 w5.1부터 지연 상태다. |
+| 표면 | `retainedBackingSize`를 Ganesh 표면에서 분리해 Vello도 Windows retained backing을 쓴다. 프레임은 backing 안의 `left..right × 0..bottom`에 그리고 바깥은 투명하다. 장치 한도는 WebGPU `max_texture_dimension_2d`(adapter 값 요청, 이 기기 16384), WebGL2는 텍스처·renderbuffer·viewport 한도의 최솟값이다. 한도를 넘는 뷰는 `oversize`로 거절하고 lease는 호출자가 가진다. WebGPU는 8-bit unorm 형식과 premultiplied 합성이 없으면 열지 않는다. |
+| 같은 명령, 같은 픽셀 | [GPU 스크립트](Urivf/tests/vello-surfaces.browser.mjs)에서 clear, 사각형, 클립, 반투명 채움, picture가 든 프레임이 두 표면에서 기대색과 맞고 WebGPU·WebGL2 픽셀 차이 최댓값이 0이다. 부분 backing에서 바깥 투명, 첫 clear의 반투명(α 128), y축 방향이 두 표면 모두 맞다. |
+| 제출 수명 | 숨김·세대·크기·용량을 먼저 보고, 수락 때만 lease를 넘긴다. 미지원 명령·decode·크기 오류는 GPU 제출 전 오류로 던지고 표시를 멈춘다(`busy` 재시도 없음). `frame-fence`·panic만 `unknown`이다. [lease 테스트](Urivf/tests/vello-display.test.mjs) 9개가 이 분기와 중복 완료·종료 경합을 확인한다. |
+| 유실·복구 | WebGPU는 device 유실을 스스로 감지해 진행 중 프레임을 `discarded`로 돌려주고 같은 canvas에 새 device를 연다. 60초에 3번을 넘으면 다시 열지 않고 원인을 알린다. CDP `Browser.crashGpuProcess`로 GPU 프로세스를 죽인 실행에서 2프레임 폐기, 2세대 표면, 복구 후 색 확인까지 통과했다. WebGL2는 `WEBGL_lose_context` 유실·복원 뒤 2세대 표면으로 이어졌다. 두 경로 모두 240프레임(크기 변경 포함) 동안 미회수 lease 0, 중복 반환 0, 종료 때 진행 중이던 2프레임도 반환됐다. 두 번 실행해 같은 결과다. |
+| 실제 앱 | Testbed 3 Vello 두 프로필은 첫 2프레임을 그린 뒤 문단·경로가 든 프레임에서 `drawRRect (rounded corners, opcode 24) ... in picture 16 > 5; ... 162 such commands: paragraph (9), drawPath (21), clipPath (22), drawRRect (24), drawShadow (36)` 오류로 멈춘다. Ganesh direct·auto(worker-shared)·worker-transfer·worker-shared는 자원 업로드와 GPU 완료가 정상이다. |
+| 테스트 | crate 단위 테스트 15개, 노드 테스트 102개 통과. |
+
+다음 단계로 넘긴 것:
+
+- `GPUDevice.destroy()`는 Vello가 매핑해 둔 staging 버퍼를 해제해 wgpu `StagingBelt` 안에서 panic(trap)을 낸다. 새로 만든 매핑 버퍼로는 미리 알 수 없었다. SDK는 device를 destroy하지 않고 GPU 프로세스 충돌에서는 나지 않았다. panic은 페이지의 Vello 모듈 전체를 멈추므로 w5.5 오류 항목에서 다시 본다.
+- Testbed 3 일반 화면은 w5.3에서 문단·둥근 사각형·경로·그림자를 그려야 Vello로 열린다. `drawPaint`도 아직 변환하지 않는다.
+- DPR 1.25와 1 배율, retained backing을 쓰는 실제 Windows WebView 실행은 확인하지 않았다(w5.5).
 
 ### w5.3 실제 위젯과 자원 연결
 

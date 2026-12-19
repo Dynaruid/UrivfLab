@@ -39,7 +39,7 @@ import { GaneshDisplay } from './direct-display.ts';
 import type { DirectDisplay } from './direct-display.ts';
 import { WebRenderProfileError } from './render-selection.ts';
 import type { WebRenderChoice } from './render-selection.ts';
-import { VelloDisplay, velloFailureStage } from './vello-display.ts';
+import { loadVelloRuntime, VelloDisplay, velloFailureStage } from './vello-display.ts';
 import { readRetainedViewportLeft } from './environment.ts';
 import type { DomPlatformViews } from './platform-views.ts';
 
@@ -131,21 +131,38 @@ export class BrowserRenderer implements Renderer {
     this.vello = !!render.vello;
     if (render.vello && requested !== 'direct')
       throw new Error('A Vello profile draws on the main thread');
-    this.display = render.vello
+    const vello = render.vello;
+    this.display = vello
       ? new VelloDisplay(
           library,
           owner,
-          render.vello.api,
-          render.vello.supply,
-          options.maxRasterScale,
+          vello.api,
+          () => loadVelloRuntime(vello.supply),
+          {
+            ...(options.maxRasterScale === undefined
+              ? {}
+              : { maxRasterScale: options.maxRasterScale }),
+            ...(options.retainedBackingPixelLimit === undefined
+              ? {}
+              : { retainedBackingPixelLimit: options.retainedBackingPixelLimit }),
+          },
           {
             failure: (stage, error) => this.telemetry.failure(stage, error),
             frame: (result, encodedBytes) => {
               this.telemetry.encodedBytes += encodedBytes;
-              this.telemetry.commands(result.drawn, result.unsupported, result.unsupportedOpcodes);
+              this.telemetry.commands(result.drawn, 0, []);
+            },
+            refused: ({ count, opcodes }) => this.telemetry.commands(0, count, opcodes),
+            resources: (bytes, uploadBytes) => {
+              this.telemetry.resourceBytes = bytes;
+              this.telemetry.peakResourceBytes = Math.max(bytes, this.telemetry.peakResourceBytes);
+              this.telemetry.resourceUploadBytes += uploadBytes;
             },
             recovered: () => {
-              if (!this.closed) this.displaySurface?.publishGeneration();
+              if (this.closed) return;
+              this.telemetry.gpu = this.display.description;
+              this.telemetry.surfaceGeneration++;
+              this.displaySurface?.publishGeneration();
             },
             lost: (reason) => this.displayLost(reason),
           },
@@ -403,6 +420,7 @@ export class BrowserRenderer implements Renderer {
         this.checkOpening();
       }
       this.telemetry.gpu = this.display.description;
+      this.telemetry.surfaceGeneration = 1;
       this.direct = true;
       this.select('direct');
     } catch (error) {
