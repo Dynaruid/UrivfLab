@@ -42,11 +42,13 @@ Append `?profile=vello-webgpu&renderMode=direct` or `?profile=vello-webgl2&rende
 { "renderProfiles": ["ganesh-webgl2", "vello-webgpu", "vello-webgl2"] }
 ```
 
-| Profile | Execution | Tested scope |
-| --- | --- | --- |
-| ganesh-webgl2 | direct, auto, worker | Existing default |
-| vello-webgpu | direct, auto resolves to direct | Windows Chromium and WebView2. Requires a secure context and adapter |
-| vello-webgl2 | direct, auto resolves to direct | Windows Chromium and WebView2. Dialogs stay in the app |
+| Profile | Execution | Browser requirement | Tested scope |
+| --- | --- | --- | --- |
+| ganesh-webgl2 | direct, auto, worker | WebGL2 | Existing default |
+| vello-webgpu | direct, auto resolves to direct | WebGPU and WebAssembly SIMD. Every browser with WebGPU has SIMD | Windows Chromium and WebView2. Requires a secure context and adapter |
+| vello-webgl2 | direct, auto resolves to direct | WebGL2 and WebAssembly SIMD: Chrome 91, Firefox 89, Safari 16.4 or later | Windows Chromium and WebView2. Dialogs stay in the app |
+
+The Vello runtime is compiled with WebAssembly SIMD. In a browser without it a Vello profile fetches no runtime and stops with a `wasm-simd` error.
 
 Android 13 x64 emulator testing with WebView 109 covered Ganesh and Vello WebGL2. WebGPU was unavailable. Physical Android devices remain unverified.
 

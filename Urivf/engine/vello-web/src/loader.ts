@@ -22,10 +22,12 @@ export interface VelloRuntimeManifest {
 }
 
 /**
- * The step that failed. The first group is the runtime files, the second the GPU, the third
- * a frame. Every frame stage but `frame-fence` fails before the GPU receives the frame.
+ * The step that failed. The first group is the runtime: what it needs of the browser, then
+ * its files. The second is the GPU, the third a frame. Every frame stage but `frame-fence`
+ * fails before the GPU receives the frame.
  */
 export type VelloFailureStage =
+  | 'wasm-simd'
   | 'manifest'
   | 'missing-file'
   | 'integrity'
@@ -372,6 +374,14 @@ interface WasmModule {
 
 const abi = 4;
 const files = ['vello-web.mjs', 'vello-web.wasm'] as const;
+/**
+ * A module of one function, `i32.const 0; i8x16.splat; i8x16.popcnt`, which validates only
+ * where WebAssembly has its fixed-width SIMD. The runtime is compiled with it.
+ */
+const simdProbe = new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15,
+  253, 98, 11,
+]);
 const maxFileBytes = 16 * 1024 * 1024;
 const hex = /^[a-f0-9]{64}$/;
 const version = /^\d+\.\d+\.\d+$/;
@@ -669,6 +679,16 @@ export function loadVello(root: URL, manifest: VelloRuntimeManifest): Promise<Ve
   } catch (error) {
     return Promise.reject(error);
   }
+  // Without SIMD the module would fail to compile with an error that names no cause. Nothing
+  // is fetched, and asking again gives the same answer.
+  if (!WebAssembly.validate(simdProbe))
+    return Promise.reject(
+      new VelloError(
+        'wasm-simd',
+        'The Vello runtime needs WebAssembly SIMD, which this browser does not have ' +
+          '(Chrome 91, Firefox 89 and Safari 16.4 are the first with it)',
+      ),
+    );
   const key = root.href + '#' + identity;
   if (cache) {
     if (cache.key !== key)

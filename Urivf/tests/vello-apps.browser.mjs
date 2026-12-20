@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// node Urivf/tests/vello-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier
+// node Urivf/tests/vello-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier|frames|simd
 // Build the corresponding release Web samples first (see work5.md). Cupertino must be
 // built with all three profiles for its comparison. Images and counters stay in memory.
+// `frames [home|blur|testbed]` prints the cost of a drawn frame (see work6.md).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,7 +24,8 @@ const browser = await chromium.launch({
 });
 const viewport = { width: 960, height: 800 };
 const servers = new Map();
-async function open(key, profile = '', dpr = 1, extra = '', init, device = {}) {
+/** Serves a built sample and returns where. */
+async function origin(key) {
   if (!servers.has(key)) {
     const root = path.resolve('sample/urivf-' + apps[key] + '/.urivf/web');
     const server = http.createServer((req, res) => {
@@ -48,6 +50,9 @@ async function open(key, profile = '', dpr = 1, extra = '', init, device = {}) {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     servers.set(key, server);
   }
+  return 'http://127.0.0.1:' + servers.get(key).address().port + '/';
+}
+async function open(key, profile = '', dpr = 1, extra = '', init, device = {}) {
   const p = await browser.newPage({
     viewport,
     deviceScaleFactor: dpr,
@@ -65,13 +70,7 @@ async function open(key, profile = '', dpr = 1, extra = '', init, device = {}) {
     };
   });
   if (init) await p.addInitScript(init);
-  await p.goto(
-    'http://127.0.0.1:' +
-      servers.get(key).address().port +
-      '/?' +
-      (profile ? 'profile=' + profile + '&' : '') +
-      extra,
-  );
+  await p.goto((await origin(key)) + '?' + (profile ? 'profile=' + profile + '&' : '') + extra);
   await p.waitForFunction(
     (test) => (test ? window.stats?.().gpuRetired > 0 : !!document.querySelector('canvas')),
     key === 'test',
@@ -613,9 +612,238 @@ async function benchmark() {
   }
   for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) await bench(profiles[(i + k) % 3]);
 }
+// Main-thread time of one drawn frame while the page scrolls: `frames [scene]`.
+//
+// A drawn frame is an animation callback since whose predecessor a WebGL2 draw call or a
+// `GPUQueue.submit` ran. The time is the main thread's profile without its idle samples, over
+// the drawn frames; the GPU process is not in it. `late` is the share of animation callbacks
+// that came more than 1.5 intervals after the one before.
+const frameScenes = {
+  home: ['cupertino', async () => {}],
+  blur: ['cupertino', (p) => tap(p, 'Variable Blur', 700)],
+  testbed: ['test', async () => {}],
+};
+function countFrames() {
+  const counts = (window.frameCost = { on: false, raf: [], drawn: 0, queries: 0 });
+  let drew = false;
+  const wrap = (type, names, hit) => {
+    for (const name of type ? names : []) {
+      const original = type.prototype[name];
+      type.prototype[name] = function () {
+        hit();
+        return original.apply(this, arguments);
+      };
+    }
+  };
+  const draw = () => (drew = true);
+  wrap(
+    globalThis.WebGL2RenderingContext,
+    [
+      'drawArrays',
+      'drawElements',
+      'drawArraysInstanced',
+      'drawElementsInstanced',
+      'drawRangeElements',
+    ],
+    draw,
+  );
+  wrap(globalThis.GPUQueue, ['submit'], draw);
+  // State read back from the GPU process, which waits for it.
+  const queries = ['getParameter', 'getIndexedParameter', 'isEnabled'];
+  wrap(globalThis.WebGL2RenderingContext, queries, () => {
+    if (counts.on) counts.queries++;
+  });
+  const tick = (time) => {
+    if (counts.on) {
+      counts.raf.push(time);
+      if (drew) counts.drawn++;
+    }
+    drew = false;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+/** Wheel steps about every 8 ms, turning round so the page never rests at an end. */
+async function scrollFor(p, cdp, ms) {
+  const [x, y] = [640, 560];
+  await p.mouse.move(x, y);
+  const end = Date.now() + ms;
+  for (let step = 0; Date.now() < end; step++) {
+    const deltaY = Math.floor(step / 40) % 2 ? -14 : 14;
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY });
+    await delay(8);
+  }
+}
+/** Milliseconds of a CPU profile by kind, and under the Vello module's `stage` and `present`. */
+function profileCost(profile) {
+  const self = new Map();
+  profile.samples.forEach((id, index) =>
+    self.set(id, (self.get(id) ?? 0) + profile.timeDeltas[index] / 1000),
+  );
+  const nodes = new Map(profile.nodes.map((node) => [node.id, node]));
+  const named = (node, pattern) => pattern.test(node.callFrame.functionName);
+  // CanvasKit's module comes from a blob and has that URL; Vello's is compiled from bytes.
+  const wasm = (node) =>
+    /^wasm:|\.wasm$/.test(node.callFrame.url) ||
+    named(node, /^wasm-function\[|^wasm-to-js|^js-to-wasm/);
+  // V8 shares the wrappers between modules, so their URL may be another module's.
+  const wrapper = (node) => named(node, /^wasm-to-js|^js-to-wasm/);
+  // The loader imports the Vello glue from a blob too; `stage` in it calls into Vello's module.
+  const glueUrl = profile.nodes.find(
+    (node) =>
+      !wasm(node) &&
+      node.callFrame.url.startsWith('blob:') &&
+      named(node, /^stage$/) &&
+      (node.children ?? []).some((id) => wasm(nodes.get(id))),
+  )?.callFrame.url;
+  const cost = { total: 0, js: 0, wasm: 0, velloWasm: 0, browser: 0, stage: 0, present: 0 };
+  const modules = new Map();
+  const called = new Map();
+  const add = (map, key, ms) => map.set(key, (map.get(key) ?? 0) + ms);
+  const visit = (node, call) => {
+    if (!wasm(node) && node.callFrame.url === glueUrl && named(node, /^(stage|present)$/))
+      call ??= node.callFrame.functionName;
+    const ms = self.get(node.id) ?? 0;
+    if (!named(node, /^\(idle\)$/)) {
+      cost.total += ms;
+      if (call) cost[call] += ms;
+      if (wasm(node)) {
+        cost.wasm += ms;
+        if (!wrapper(node)) {
+          add(modules, node.callFrame.url, ms);
+          if (call) add(called, node.callFrame.url, ms);
+        }
+      } else if (named(node, /^\((program|root)\)$/)) cost.browser += ms;
+      else cost.js += ms;
+    }
+    for (const id of node.children ?? []) visit(nodes.get(id), call);
+  };
+  visit(profile.nodes[0]);
+  // Vello's module is the one `stage` and `present` spend their time in.
+  const [vello] = [...called].sort((a, b) => b[1] - a[1])[0] ?? [];
+  cost.velloWasm = modules.get(vello) ?? 0;
+  return cost;
+}
+async function frames() {
+  const chosen = process.argv[3];
+  assert.ok(!chosen || Object.hasOwn(frameScenes, chosen), 'Choose ' + Object.keys(frameScenes));
+  const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
+  async function measure(scene, profile) {
+    const [key, go] = frameScenes[scene];
+    const p = await open(key, profile, 2, 'renderMode=direct', countFrames, {
+      viewport: { width: 1280, height: 800 },
+    });
+    try {
+      await go(p);
+      const cdp = await p.context().newCDPSession(p);
+      await cdp.send('Profiler.enable');
+      await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+      await scrollFor(p, cdp, 4000);
+      await cdp.send('Profiler.start');
+      await p.evaluate(() => (window.frameCost.on = true));
+      await scrollFor(p, cdp, 4000);
+      const counts = await p.evaluate(() => ((window.frameCost.on = false), window.frameCost));
+      const cost = profileCost((await cdp.send('Profiler.stop')).profile);
+      assert.ok(counts.drawn > 20, scene + ' ' + profile + ' drew ' + counts.drawn + ' frames');
+      const gaps = counts.raf.slice(1).map((time, index) => time - counts.raf[index]);
+      const interval = median(gaps);
+      const result = {
+        drawn: counts.drawn,
+        raf: counts.raf.length,
+        interval: +interval.toFixed(2),
+        late: +((gaps.filter((gap) => gap > interval * 1.5).length * 100) / gaps.length).toFixed(1),
+        queries: +(counts.queries / counts.drawn).toFixed(1),
+      };
+      for (const [name, ms] of Object.entries(cost)) result[name] = +(ms / counts.drawn).toFixed(2);
+      if (key === 'test') {
+        const info = await state(p);
+        assert.equal(info.profile, profile);
+        assert.equal(info.path, 'direct');
+        assert.deepEqual(info.failures, []);
+        // What the display measured itself, where the app shows it.
+        result.stageP95 = info.p95Ms.velloStage && +info.p95Ms.velloStage.toFixed(2);
+        result.presentP95 = info.p95Ms.velloPresent && +info.p95Ms.velloPresent.toFixed(2);
+      }
+      return result;
+    } finally {
+      await p.close();
+    }
+  }
+  for (const scene of chosen ? [chosen] : Object.keys(frameScenes)) {
+    const runs = new Map(profiles.map((profile) => [profile, []]));
+    for (let i = 0; i < 3; i++)
+      for (let k = 0; k < 3; k++) {
+        const profile = profiles[(i + k) % 3];
+        const result = await measure(scene, profile);
+        runs.get(profile).push(result);
+        console.log(scene, profile, JSON.stringify(result));
+      }
+    for (const [profile, results] of runs)
+      console.log(
+        scene,
+        profile,
+        'median',
+        JSON.stringify(
+          Object.fromEntries(
+            Object.keys(results[0]).map((name) => [
+              name,
+              median(results.map((result) => result[name] ?? 0)),
+            ]),
+          ),
+        ),
+      );
+  }
+}
+// A browser without WebAssembly SIMD cannot start the Vello runtime. The view says why and
+// stops: it fetches no runtime file, tries nothing again and does not draw with Ganesh.
+async function simd() {
+  for (const profile of profiles.slice(1)) {
+    const p = await browser.newPage({ viewport, serviceWorkers: 'block' });
+    try {
+      await p.addInitScript(() => {
+        window.probes = 0;
+        const validate = WebAssembly.validate;
+        // The loader's probe is the one module this small.
+        WebAssembly.validate = (bytes) =>
+          bytes.byteLength < 64 ? (window.probes++, false) : validate(bytes);
+      });
+      await p.goto((await origin('test')) + '?profile=' + profile);
+      const alert = p.locator('[role=alert]');
+      await alert.waitFor({ timeout: 12000 });
+      const text = await alert.textContent();
+      const seen = () =>
+        p.evaluate(() => ({
+          probes: window.probes,
+          runtimeFiles: performance
+            .getEntriesByType('resource')
+            .filter((entry) => /\/vello-web\.(mjs|wasm)$/.test(entry.name)).length,
+          canvases: document.querySelectorAll('canvas').length,
+        }));
+      const first = await seen();
+      await delay(1500);
+      console.log(profile, JSON.stringify(text), first);
+      assert.match(text, /WebAssembly SIMD/);
+      assert.deepEqual(await seen(), first);
+      assert.ok(first.probes >= 1 && first.probes <= 4, 'probes ' + first.probes);
+      assert.equal(first.runtimeFiles, 0);
+    } finally {
+      await p.close();
+    }
+  }
+}
 const timer = setTimeout(() => void browser.close(), 1_200_000);
 try {
-  const suites = { panels, testbed, cupertino, magnifier, effects, paths, benchmark };
+  const suites = {
+    panels,
+    testbed,
+    cupertino,
+    magnifier,
+    effects,
+    paths,
+    benchmark,
+    frames,
+    simd,
+  };
   const name = process.argv[2] ?? 'panels';
   assert.ok(Object.hasOwn(suites, name), 'Choose ' + Object.keys(suites).join(', '));
   await suites[name]();

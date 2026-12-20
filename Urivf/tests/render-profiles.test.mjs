@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkVelloManifest } from '../engine/vello-web/dist/loader.js';
+import { checkVelloManifest, loadVello } from '../engine/vello-web/dist/loader.js';
 import {
   selectWebRender,
   WebRenderProfileError,
@@ -166,4 +166,51 @@ test('the built Vello runtime matches its manifest', () => {
     assert.throws(() => checkVelloRuntimeManifest(broken), /Invalid Vello runtime manifest/);
     assert.throws(() => checkVelloManifest(velloRoot, broken), { stage: 'manifest' });
   }
+});
+
+test('the Vello module is compiled with the SIMD its loader asks the browser for', () => {
+  const bytes = fs.readFileSync(
+    new URL('../engine/vello-web/dist/runtime/vello-web.wasm', import.meta.url),
+  );
+  let at = 8;
+  const number = () => {
+    let value = 0;
+    for (let shift = 0; ; shift += 7) {
+      const byte = bytes[at++];
+      value |= (byte & 127) << shift;
+      if (byte < 128) return value;
+    }
+  };
+  const text = () => {
+    const length = number();
+    return bytes.toString('latin1', at, (at += length));
+  };
+  const features = [];
+  while (at < bytes.length) {
+    const custom = bytes[at++] === 0;
+    const end = number() + at;
+    if (custom && text() === 'target_features')
+      for (let count = number(); count > 0; count--)
+        features.push(String.fromCharCode(bytes[at++]) + text());
+    at = end;
+  }
+  assert.ok(features.includes('+simd128'), 'target features: ' + features.join(' '));
+});
+
+test('a browser without WebAssembly SIMD learns so before the Vello runtime is fetched', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    throw Error('offline');
+  });
+  const validate = t.mock.method(WebAssembly, 'validate', () => false);
+  for (let attempt = 0; attempt < 2; attempt++)
+    await assert.rejects(loadVello(velloRoot, velloManifest), {
+      name: 'VelloError',
+      stage: 'wasm-simd',
+      message: /WebAssembly SIMD/,
+    });
+  assert.equal(fetch.mock.callCount(), 0);
+  // The probe is a module this runtime accepts, so the load goes on to the files.
+  validate.mock.restore();
+  await assert.rejects(loadVello(velloRoot, velloManifest), { stage: 'missing-file' });
+  assert.equal(fetch.mock.callCount(), 2);
 });

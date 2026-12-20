@@ -1104,6 +1104,7 @@ impl WebGpu {
             passes: &mut self.passes,
             format: self.config.format,
             canvas: &view,
+            held: Vec::new(),
         };
         passes::execute(&mut frame, plan, programs)?;
         let done = self.done.clone();
@@ -1120,11 +1121,9 @@ impl WebGl {
         let texture = gl
             .create_texture()
             .ok_or_else(|| fail("surface-lost", "WebGL2 could not create a texture"))?;
-        // Leave the unit's binding as Vello set it.
-        let previous = gl
-            .get_parameter(Gl::TEXTURE_BINDING_2D)
-            .ok()
-            .and_then(|value| value.dyn_into::<WebGlTexture>().ok());
+        // Vello binds the texture of each unit it samples before it draws, so the unit's
+        // binding need not be asked for and put back (see `passes`).
+        gl.active_texture(Gl::TEXTURE0);
         gl.bind_texture(Gl::TEXTURE_2D, Some(&texture));
         gl.tex_storage_2d(Gl::TEXTURE_2D, 1, Gl::RGBA8, width as i32, height as i32);
         let result = gl.tex_sub_image_2d_with_i32_and_i32_and_u32_and_type_and_opt_u8_array(
@@ -1146,7 +1145,7 @@ impl WebGl {
         ] {
             gl.tex_parameteri(Gl::TEXTURE_2D, name, value as i32);
         }
-        gl.bind_texture(Gl::TEXTURE_2D, previous.as_ref());
+        gl.bind_texture(Gl::TEXTURE_2D, None);
         if let Err(error) = result {
             gl.delete_texture(Some(&texture));
             return Err(fail(

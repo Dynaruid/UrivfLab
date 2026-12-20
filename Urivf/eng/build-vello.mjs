@@ -13,6 +13,8 @@ import { expectedBindgen, findWasmBindgen } from './wasm-bindgen.mjs';
 
 const engine = path.resolve(import.meta.dirname, '../engine/vello-web');
 const target = path.resolve(engine, '../../platform/.cache/cargo');
+/** WebAssembly features the module is compiled with, which the loader requires of the browser. */
+const targetFeatures = '+simd128';
 const cargo = [
   'build',
   '--locked',
@@ -22,6 +24,9 @@ const cargo = [
   wasmTarget,
   '--target-dir',
   target,
+  // Vello's strip builder picks its SIMD code by the features the crates are compiled with.
+  '--config',
+  `target.${wasmTarget}.rustflags=["-C","target-feature=${targetFeatures}"]`,
 ];
 const bindgen = [
   '--target',
@@ -136,6 +141,11 @@ export function buildWebVello(directory) {
   )?.[1];
   if (Number(abi) !== velloRuntime.abi)
     throw Error('Vello crate ABI differs from the runtime contract');
+  // Cargo takes compiler flags from these variables instead of the configuration, which
+  // would build the module without the features above.
+  for (const name of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS'])
+    if (process.env[name])
+      throw Error(name + ' replaces the compiler flags of the Vello build; unset it');
   capture('cargo', cargo, { cwd: engine, timeout: 1_200_000 });
   const output = path.join(directory, velloOutput);
   fs.rmSync(output, { recursive: true, force: true });

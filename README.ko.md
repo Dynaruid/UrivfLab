@@ -42,11 +42,13 @@ Testbed 3의 웹 주소에 `?profile=vello-webgpu&renderMode=direct` 또는 `?pr
 { "renderProfiles": ["ganesh-webgl2", "vello-webgpu", "vello-webgl2"] }
 ```
 
-| 프로필 | 실행 방식 | 확인 범위 |
-| --- | --- | --- |
-| ganesh-webgl2 | direct, auto, worker | 기존 기본값 |
-| vello-webgpu | direct, auto는 direct | Windows Chromium·WebView2, 보안 컨텍스트와 WebGPU 어댑터 필요 |
-| vello-webgl2 | direct, auto는 direct | Windows Chromium·WebView2, 대화상자는 앱 안에서 표시 |
+| 프로필 | 실행 방식 | 브라우저 요건 | 확인 범위 |
+| --- | --- | --- | --- |
+| ganesh-webgl2 | direct, auto, worker | WebGL2 | 기존 기본값 |
+| vello-webgpu | direct, auto는 direct | WebGPU와 WebAssembly SIMD. WebGPU가 있는 브라우저에는 SIMD도 있음 | Windows Chromium·WebView2, 보안 컨텍스트와 WebGPU 어댑터 필요 |
+| vello-webgl2 | direct, auto는 direct | WebGL2와 WebAssembly SIMD: Chrome 91, Firefox 89, Safari 16.4 이상 | Windows Chromium·WebView2, 대화상자는 앱 안에서 표시 |
+
+Vello 런타임은 WebAssembly SIMD로 컴파일합니다. SIMD가 없는 브라우저에서 Vello 프로필은 런타임을 받지 않고 `wasm-simd` 오류로 멈춥니다.
 
 Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh와 Vello WebGL2가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다.
 

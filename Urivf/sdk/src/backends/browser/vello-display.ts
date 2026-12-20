@@ -114,7 +114,7 @@ function combined(results: readonly VelloFrameResult[]): VelloFrameResult {
   }
   return { sequence: first!.sequence, drawn, paragraphs, passes, effects };
 }
-const runtimeStages = ['manifest', 'missing-file', 'integrity', 'module'];
+const runtimeStages = ['wasm-simd', 'manifest', 'missing-file', 'integrity', 'module'];
 /** Stages after which the GPU may hold the frame, so its lease cannot return yet. */
 const uncertainStages = ['frame-fence', 'panic'];
 const fenceTimeoutMs = 5000;

@@ -8,8 +8,8 @@
 
 ## 구성
 
-- [`rust/`](rust/lib.rs)는 crate입니다. `wasm32-unknown-unknown` 모듈 하나에 두 GPU 경로가 들어 있습니다. `vello_gpu` 0.5.0은 `wgpu`, `webgl` 기능을 켜고, wgpu 30은 브라우저 WebGPU 백엔드만 켭니다.
-- [`src/loader.ts`](src/loader.ts)는 `@urivf/vello-web/loader`로 내보내는 로더입니다. 런타임을 내려받아 파일마다 매니페스트와 대조하고, 페이지당 모듈을 한 번 시작한 뒤 표면을 엽니다.
+- [`rust/`](rust/lib.rs)는 crate입니다. `wasm32-unknown-unknown` 모듈 하나에 두 GPU 경로가 들어 있습니다. `vello_gpu` 0.5.0은 `wgpu`, `webgl` 기능을 켜고, wgpu 30은 브라우저 WebGPU 백엔드만 켭니다. 모듈은 `opt-level = 3`과 WebAssembly SIMD(`simd128`)로 컴파일합니다. Vello가 프레임마다 CPU에서 만드는 안티앨리어싱 스트립이 SIMD 구현을 쓰기 때문입니다.
+- [`src/loader.ts`](src/loader.ts)는 `@urivf/vello-web/loader`로 내보내는 로더입니다. 브라우저에 WebAssembly SIMD가 있는지 확인하고, 런타임을 내려받아 파일마다 매니페스트와 대조하고, 페이지당 모듈을 한 번 시작한 뒤 표면을 엽니다.
 
 ## 런타임
 
@@ -22,7 +22,9 @@
 | `vello-web.wasm` | 모듈 |
 | `THIRD_PARTY_LICENSES.txt` | 모듈에 링크된 모든 Rust crate의 라이선스 표기와 라이선스 본문 |
 
-`loadVello`는 `stage`가 든 `VelloError`로 실패합니다. 잘못된 매니페스트(`manifest`), 받을 수 없는 파일(`missing-file`), 크기나 해시 불일치(`integrity`), 시작하지 못한 모듈(`module`), 브라우저가 제공하지 않는 GPU(`webgpu-unavailable`, `webgpu-adapter`, `webgpu-device`, `webgl2-context`)를 구별합니다.
+모듈은 WebAssembly SIMD가 있는 브라우저에서만 컴파일됩니다. Chrome 91, Firefox 89, Safari 16.4가 SIMD를 처음 제공한 버전입니다. WebGPU를 제공하는 브라우저에는 모두 SIMD가 있으므로, 대상이 줄어드는 것은 `vello-webgl2`입니다. `loadVello`는 파일을 받기 전에 SIMD를 확인하고, 없으면 `wasm-simd`로 실패합니다. 다시 불러도 같은 오류를 내며 아무 파일도 받지 않습니다.
+
+`loadVello`는 `stage`가 든 `VelloError`로 실패합니다. SIMD가 없는 브라우저(`wasm-simd`), 잘못된 매니페스트(`manifest`), 받을 수 없는 파일(`missing-file`), 크기나 해시 불일치(`integrity`), 시작하지 못한 모듈(`module`), 브라우저가 제공하지 않는 GPU(`webgpu-unavailable`, `webgpu-adapter`, `webgpu-device`, `webgl2-context`)를 구별합니다.
 
 WebGL2 경로는 런타임을 불러온 창이 만든 canvas가 필요합니다. 다른 창의 canvas는 `canvas-realm`으로 거절합니다.
 
@@ -54,7 +56,7 @@ SDK가 크기 변경 동안 더 큰 backing을 유지하면 프레임은 backing
 
 ## 빌드와 테스트
 
-저장소 루트에서 `npm run build:sdk`를 실행하면 잠긴 의존성으로 crate를 컴파일하고, 고정한 wasm-bindgen CLI를 실행하고, 로더를 컴파일합니다. crate 단위 테스트는 저장소 루트에서 실행합니다.
+저장소 루트에서 `npm run build:sdk`를 실행하면 잠긴 의존성으로 crate를 컴파일하고, 고정한 wasm-bindgen CLI를 실행하고, 로더를 컴파일합니다. 빌드는 cargo의 `--config`로 `simd128`을 켭니다. 환경 변수 `RUSTFLAGS`나 `CARGO_ENCODED_RUSTFLAGS`가 설정돼 있으면 cargo가 그 값만 쓰므로 빌드를 멈춥니다. crate 단위 테스트는 저장소 루트에서 실행합니다.
 
 ```powershell
 cargo test --locked --manifest-path Urivf/engine/vello-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo
@@ -63,6 +65,8 @@ node Urivf/tests/vello-surfaces.browser.mjs
 ```
 
 [`vello-wire.test.mjs`](../../tests/vello-wire.test.mjs)는 빌드한 모듈을 Node에서 실행해 TypeScript decoder와 같은 프레임을 받고 거절하는지 확인합니다. [`vello-surfaces.browser.mjs`](../../tests/vello-surfaces.browser.mjs)는 headless Chromium이 쓸 수 있는 GPU가 필요합니다. 같은 프레임을 WebGPU와 WebGL2에 그려 픽셀을 비교하고, SDK display를 크기 변경, GPU 프로세스 충돌이나 WebGL2 context 유실, 진행 중인 프레임이 있는 종료까지 실행합니다.
+
+빌드한 샘플에서 프레임 하나의 메인 스레드 비용을 Ganesh와 비교하려면 `node Urivf/tests/vello-apps.browser.mjs frames`를 실행합니다. 측정 방법과 값은 [work6](../../../work6.md)에 있습니다.
 
 ## 라이선스
 

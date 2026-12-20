@@ -33,7 +33,9 @@ web-sys = { version = "=0.3.107", features = [
 ] }
 
 [profile.release]
-opt-level = "s"
+# Speed over size: a frame's strips are built on the CPU (see work6.md). The module grows by
+# under a tenth.
+opt-level = 3
 lto = true
 # wasm-bindgen reads the target feature section, which a full strip removes.
 strip = "debuginfo"

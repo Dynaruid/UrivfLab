@@ -2,8 +2,8 @@
 //! Runs a frame's plan on the GPU: Vello scene passes, region copies and effect programs.
 //!
 //! Plan textures come from a pool kept by size across frames. A texture goes back to the pool
-//! after the last pass that uses it, so a later pass of the same frame may draw into it: each
-//! pass is submitted before the next, and no pass reads the texture it writes.
+//! after the last pass that uses it, so a later pass of the same frame may draw into it: the
+//! passes reach the GPU in their order, and no pass reads the texture it writes.
 //!
 //! Effects follow the contract `urivf-wgsl` compiles for: input texture at 0/0, its sampler at
 //! 0/1, the 32-byte frame block at 0/2 and the parameter block at 1/0; `uv` runs bottom-up over
@@ -19,10 +19,10 @@ use vello_gpu::{
     TextureBindings, TextureId, WebGlRenderOptions, WebGlRenderTarget, WebGlRenderer,
     WebGlTextureBindings, WebGlTextureTarget,
 };
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::JsValue;
 use web_sys::{
-    WebGl2RenderingContext as Gl, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlSampler,
-    WebGlTexture, WebGlVertexArrayObject,
+    WebGl2RenderingContext as Gl, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlTexture,
+    WebGlVertexArrayObject,
 };
 
 use crate::effect::{Glsl, Program, Programs, Wgsl};
@@ -133,6 +133,8 @@ pub trait Executor {
     fn destroy(&mut self, texture: Self::Texture);
     fn bind(&mut self, id: u64, texture: &Self::Texture, width: u32, height: u32);
     fn unbind(&mut self, id: u64);
+    /// Hands the GPU whatever the passes so far still hold back.
+    fn flush(&mut self) {}
     /// Draws a scene into `target`, or the canvas.
     fn scene(
         &mut self,
@@ -255,6 +257,8 @@ pub fn execute<E: Executor>(
         Ok(())
     };
     let result = run(executor);
+    // Before a texture the held passes use can be destroyed.
+    executor.flush();
     for (id, slot) in slots.iter().enumerate() {
         if slot.is_some() {
             executor.unbind(texture_id(id as u32));
@@ -351,6 +355,10 @@ pub struct GpuFrame<'a> {
     pub passes: &'a mut GpuPasses,
     pub format: wgpu::TextureFormat,
     pub canvas: &'a wgpu::TextureView,
+    /// Capture and effect passes not yet submitted. They go to the queue with the scene pass
+    /// that follows them, in order: a submit of its own for each pass costs the GPU process
+    /// more than the pass, and a frame with one backdrop blur has five of them.
+    pub held: Vec<wgpu::CommandBuffer>,
 }
 
 fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -509,13 +517,14 @@ impl GpuFrame<'_> {
         );
     }
 
+    /// Encodes one fullscreen draw into `output`.
     fn draw(
         &self,
         label: &str,
         output: &wgpu::TextureView,
         pipeline: &wgpu::RenderPipeline,
         groups: &[&wgpu::BindGroup],
-    ) {
+    ) -> wgpu::CommandBuffer {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
@@ -542,7 +551,7 @@ impl GpuFrame<'_> {
             }
             pass.draw(0..3, 0..1);
         }
-        self.queue.submit([encoder.finish()]);
+        encoder.finish()
     }
 }
 
@@ -585,6 +594,12 @@ impl Executor for GpuFrame<'_> {
         self.bindings.remove(TextureId(id));
     }
 
+    fn flush(&mut self) {
+        if !self.held.is_empty() {
+            self.queue.submit(self.held.drain(..));
+        }
+    }
+
     fn scene(
         &mut self,
         scene: &Scene,
@@ -612,8 +627,11 @@ impl Executor for GpuFrame<'_> {
                 options,
             )
             .map_err(|error| fail("frame-render", error))?;
-        // Vello's buffers are reused by the next render, so each goes to the queue at once.
-        self.queue.submit([encoder.finish()]);
+        // Vello's buffers are reused by the next render, so each scene goes to the queue at
+        // once, after the passes held before it. What Vello wrote through the queue meanwhile
+        // is its own and no held pass reads it.
+        self.held.push(encoder.finish());
+        self.flush();
         Ok(())
     }
 
@@ -666,7 +684,8 @@ impl Executor for GpuFrame<'_> {
                 },
             ],
         });
-        self.draw("Urivf effect capture", &input.view, pipeline, &[&group]);
+        let commands = self.draw("Urivf effect capture", &input.view, pipeline, &[&group]);
+        self.held.push(commands);
         Ok(())
     }
 
@@ -740,7 +759,8 @@ impl Executor for GpuFrame<'_> {
         };
         let mut groups = vec![&group0];
         groups.extend(group1.as_ref());
-        self.draw("Urivf effect", &output.view, &compiled.pipeline, &groups);
+        let commands = self.draw("Urivf effect", &output.view, &compiled.pipeline, &groups);
+        self.held.push(commands);
         Ok(())
     }
 }
@@ -842,134 +862,50 @@ fn link(gl: &Gl, glsl: &Glsl) -> Result<WebGlProgram, String> {
         }
     }
     if let Some(name) = &glsl.sampler {
-        let previous = gl
-            .get_parameter(Gl::CURRENT_PROGRAM)
-            .ok()
-            .and_then(|value| value.dyn_into::<WebGlProgram>().ok());
         gl.use_program(Some(&program));
         let location = gl.get_uniform_location(&program, name);
         gl.uniform1i(location.as_ref(), 0);
-        gl.use_program(previous.as_ref());
+        // Vello selects its program before each of its passes.
+        gl.use_program(None);
     }
     Ok(program)
 }
 
-/// GL state an effect pass changes, put back when it ends so Vello finds what it left.
-struct GlState {
-    read: Option<WebGlFramebuffer>,
-    draw: Option<WebGlFramebuffer>,
-    program: Option<WebGlProgram>,
-    vertices: Option<WebGlVertexArrayObject>,
-    viewport: Vec<i32>,
-    active: u32,
-    texture: Option<WebGlTexture>,
-    sampler: Option<WebGlSampler>,
-    uniform: Option<WebGlBuffer>,
-    blocks: Vec<(u32, Option<WebGlBuffer>, i32, i32)>,
-    caps: Vec<u32>,
-    mask: Vec<bool>,
+// GL state around the passes of this module.
+//
+// Only `vello_gpu` and this crate use the context. Reading state back from it waits for the
+// GPU process, so nothing here asks: what Vello needs is known from its code. Each pass of
+// `vello_gpu` 0.5.0 (clear, strip, blend, filter and copy) binds its framebuffer and, before it
+// draws, sets the viewport, the program, the vertex array, the uniform buffer bindings, the
+// active unit with the texture of every unit it samples, and the blend, depth and scissor
+// switches. Its uploads select unit 0 and bind their own texture or buffer. From the context
+// it takes over only what it never changes itself: the blend function it set when it was
+// created, the color mask, dithering, the samplers of units 0 to 3, pixel storage and the
+// other defaults.
+//
+// So a pass here saves nothing. It sets what it draws with, leaves the first group as it
+// is, and of the second touches dithering alone, which `end_pass` turns on again.
+
+/// Switches that would change what a pass here writes. Vello leaves blending on.
+fn begin_pass(gl: &Gl) {
+    gl.disable(Gl::BLEND);
+    gl.disable(Gl::DEPTH_TEST);
+    gl.disable(Gl::SCISSOR_TEST);
+    gl.disable(Gl::DITHER);
 }
 
-const CAPS: [u32; 9] = [
-    Gl::BLEND,
-    Gl::CULL_FACE,
-    Gl::DEPTH_TEST,
-    Gl::DITHER,
-    Gl::RASTERIZER_DISCARD,
-    Gl::SAMPLE_ALPHA_TO_COVERAGE,
-    Gl::SAMPLE_COVERAGE,
-    Gl::SCISSOR_TEST,
-    Gl::STENCIL_TEST,
-];
-
-fn object<T: JsCast>(value: Result<JsValue, JsValue>) -> Option<T> {
-    value.ok().and_then(|value| value.dyn_into::<T>().ok())
+fn end_pass(gl: &Gl) {
+    gl.enable(Gl::DITHER);
 }
 
-impl GlState {
-    fn save(gl: &Gl) -> Self {
-        let number = |value: Result<JsValue, JsValue>| {
-            value.ok().and_then(|value| value.as_f64()).unwrap_or(0.0)
-        };
-        let active = number(gl.get_parameter(Gl::ACTIVE_TEXTURE)) as u32;
-        gl.active_texture(Gl::TEXTURE0);
-        let state = Self {
-            read: object(gl.get_parameter(Gl::READ_FRAMEBUFFER_BINDING)),
-            draw: object(gl.get_parameter(Gl::DRAW_FRAMEBUFFER_BINDING)),
-            program: object(gl.get_parameter(Gl::CURRENT_PROGRAM)),
-            vertices: object(gl.get_parameter(Gl::VERTEX_ARRAY_BINDING)),
-            viewport: gl
-                .get_parameter(Gl::VIEWPORT)
-                .ok()
-                .map(|value| js_sys::Int32Array::from(value).to_vec())
-                .unwrap_or_default(),
-            active,
-            texture: object(gl.get_parameter(Gl::TEXTURE_BINDING_2D)),
-            sampler: object(gl.get_parameter(Gl::SAMPLER_BINDING)),
-            uniform: object(gl.get_parameter(Gl::UNIFORM_BUFFER_BINDING)),
-            blocks: (0..2)
-                .map(|slot| {
-                    (
-                        slot,
-                        object(gl.get_indexed_parameter(Gl::UNIFORM_BUFFER_BINDING, slot)),
-                        number(gl.get_indexed_parameter(Gl::UNIFORM_BUFFER_START, slot)) as i32,
-                        number(gl.get_indexed_parameter(Gl::UNIFORM_BUFFER_SIZE, slot)) as i32,
-                    )
-                })
-                .collect(),
-            caps: CAPS
-                .into_iter()
-                .filter(|&cap| gl.is_enabled(cap))
-                .collect(),
-            mask: gl
-                .get_parameter(Gl::COLOR_WRITEMASK)
-                .ok()
-                .map(|value| {
-                    js_sys::Array::from(&value)
-                        .iter()
-                        .map(|flag| flag.as_bool() == Some(true))
-                        .collect()
-                })
-                .unwrap_or_else(|| vec![true; 4]),
-        };
-        for cap in &state.caps {
-            gl.disable(*cap);
-        }
-        gl.color_mask(true, true, true, true);
-        state
-    }
+/// Binds `texture` to unit 0 to define it. `unbind_texture` follows.
+fn define_texture(gl: &Gl, texture: &WebGlTexture) {
+    gl.active_texture(Gl::TEXTURE0);
+    gl.bind_texture(Gl::TEXTURE_2D, Some(texture));
+}
 
-    fn restore(self, gl: &Gl) {
-        gl.bind_framebuffer(Gl::READ_FRAMEBUFFER, self.read.as_ref());
-        gl.bind_framebuffer(Gl::DRAW_FRAMEBUFFER, self.draw.as_ref());
-        gl.use_program(self.program.as_ref());
-        gl.bind_vertex_array(self.vertices.as_ref());
-        if let [x, y, width, height] = self.viewport[..] {
-            gl.viewport(x, y, width, height);
-        }
-        for (slot, buffer, start, size) in &self.blocks {
-            match buffer {
-                Some(buffer) if *size > 0 => gl.bind_buffer_range_with_i32_and_i32(
-                    Gl::UNIFORM_BUFFER,
-                    *slot,
-                    Some(buffer),
-                    *start,
-                    *size,
-                ),
-                _ => gl.bind_buffer_base(Gl::UNIFORM_BUFFER, *slot, buffer.as_ref()),
-            }
-        }
-        gl.bind_buffer(Gl::UNIFORM_BUFFER, self.uniform.as_ref());
-        gl.bind_sampler(0, self.sampler.as_ref());
-        gl.bind_texture(Gl::TEXTURE_2D, self.texture.as_ref());
-        gl.active_texture(self.active);
-        for cap in &self.caps {
-            gl.enable(*cap);
-        }
-        if let [r, g, b, a] = self.mask[..] {
-            gl.color_mask(r, g, b, a);
-        }
-    }
+fn unbind_texture(gl: &Gl) {
+    gl.bind_texture(Gl::TEXTURE_2D, None);
 }
 
 /// A WebGL2 frame. Scenes drawn into textures keep their rows top-down; the canvas pass flips
@@ -1011,8 +947,7 @@ impl Executor for GlFrame<'_> {
         let texture = gl
             .create_texture()
             .ok_or_else(|| fail("surface-lost", "WebGL2 could not create a texture"))?;
-        let previous: Option<WebGlTexture> = object(gl.get_parameter(Gl::TEXTURE_BINDING_2D));
-        gl.bind_texture(Gl::TEXTURE_2D, Some(&texture));
+        define_texture(&gl, &texture);
         // Vello draws into RGBA8 targets only.
         gl.tex_storage_2d(Gl::TEXTURE_2D, 1, Gl::RGBA8, width as i32, height as i32);
         for (name, value) in [
@@ -1023,7 +958,7 @@ impl Executor for GlFrame<'_> {
         ] {
             gl.tex_parameteri(Gl::TEXTURE_2D, name, value as i32);
         }
-        gl.bind_texture(Gl::TEXTURE_2D, previous.as_ref());
+        unbind_texture(&gl);
         let target = self
             .renderer
             .create_texture_target(&texture, None, width as u16, height as u16)
@@ -1079,7 +1014,7 @@ impl Executor for GlFrame<'_> {
     ) -> Result<(), JsValue> {
         let (read, draw) = self.framebuffers()?;
         let gl = self.gl();
-        let state = GlState::save(&gl);
+        begin_pass(&gl);
         gl.bind_framebuffer(Gl::READ_FRAMEBUFFER, Some(&read));
         gl.framebuffer_texture_2d(
             Gl::READ_FRAMEBUFFER,
@@ -1112,7 +1047,7 @@ impl Executor for GlFrame<'_> {
         );
         gl.framebuffer_texture_2d(Gl::READ_FRAMEBUFFER, Gl::COLOR_ATTACHMENT0, Gl::TEXTURE_2D, None, 0);
         gl.framebuffer_texture_2d(Gl::DRAW_FRAMEBUFFER, Gl::COLOR_ATTACHMENT0, Gl::TEXTURE_2D, None, 0);
-        state.restore(&gl);
+        end_pass(&gl);
         Ok(())
     }
 
@@ -1145,7 +1080,7 @@ impl Executor for GlFrame<'_> {
             return Err(fail("surface-lost", "WebGL2 could not create a uniform buffer"));
         };
         let compiled = &self.passes.programs[&id];
-        let state = GlState::save(&gl);
+        begin_pass(&gl);
         gl.bind_framebuffer(Gl::DRAW_FRAMEBUFFER, Some(&draw));
         gl.framebuffer_texture_2d(
             Gl::DRAW_FRAMEBUFFER,
@@ -1155,8 +1090,9 @@ impl Executor for GlFrame<'_> {
             0,
         );
         gl.viewport(0, 0, size.0 as i32, size.1 as i32);
+        gl.active_texture(Gl::TEXTURE0);
         gl.bind_texture(Gl::TEXTURE_2D, input.map(|input| &input.texture));
-        gl.bind_sampler(0, None);
+        // No sampler is ever bound to this unit, so the texture's own filtering applies.
         gl.use_program(Some(&compiled.program));
         for (slot, bytes, used) in [
             (0, frame, program.glsl.frame.is_some()),
@@ -1172,7 +1108,11 @@ impl Executor for GlFrame<'_> {
         gl.bind_vertex_array(self.passes.vertices.as_ref());
         gl.draw_arrays(Gl::TRIANGLES, 0, 3);
         gl.framebuffer_texture_2d(Gl::DRAW_FRAMEBUFFER, Gl::COLOR_ATTACHMENT0, Gl::TEXTURE_2D, None, 0);
-        state.restore(&gl);
+        // Vello keeps no vertex array bound between its passes. A pooled texture must not stay
+        // bound either: a later pass may draw into it.
+        gl.bind_vertex_array(None);
+        unbind_texture(&gl);
+        end_pass(&gl);
         Ok(())
     }
 }

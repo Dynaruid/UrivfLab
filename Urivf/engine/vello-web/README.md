@@ -8,8 +8,8 @@ The renderer is not qualified yet. It draws clear, save and restore, affine tran
 
 ## Contents
 
-- [`rust/`](rust/lib.rs) is the crate. One `wasm32-unknown-unknown` module holds both GPU paths: `vello_gpu` 0.5.0 with its `wgpu` and `webgl` features, and wgpu 30 with only its browser WebGPU backend.
-- [`src/loader.ts`](src/loader.ts) is the loader, exported as `@urivf/vello-web/loader`. It fetches the runtime, checks each file against the manifest, starts the module once per page and opens surfaces.
+- [`rust/`](rust/lib.rs) is the crate. One `wasm32-unknown-unknown` module holds both GPU paths: `vello_gpu` 0.5.0 with its `wgpu` and `webgl` features, and wgpu 30 with only its browser WebGPU backend. The module is compiled with `opt-level = 3` and WebAssembly SIMD (`simd128`), because the anti-aliased strips Vello builds on the CPU for each frame use its SIMD code.
+- [`src/loader.ts`](src/loader.ts) is the loader, exported as `@urivf/vello-web/loader`. It checks that the browser has WebAssembly SIMD, fetches the runtime, checks each file against the manifest, starts the module once per page and opens surfaces.
 
 ## Runtime
 
@@ -22,7 +22,9 @@ The package build writes these files to `dist/runtime`. An app that lists a Vell
 | `vello-web.wasm` | The module |
 | `THIRD_PARTY_LICENSES.txt` | Every Rust crate linked into the module, with its license expression and license texts |
 
-`loadVello` rejects with a `VelloError` whose `stage` separates a bad manifest (`manifest`), a file that cannot be fetched (`missing-file`), a size or hash mismatch (`integrity`), a module that does not start (`module`) and a GPU the browser does not offer (`webgpu-unavailable`, `webgpu-adapter`, `webgpu-device`, `webgl2-context`).
+The module compiles only in a browser with WebAssembly SIMD. Chrome 91, Firefox 89 and Safari 16.4 are the first versions with it. Every browser that offers WebGPU has SIMD, so the profile that reaches fewer browsers is `vello-webgl2`. `loadVello` checks for SIMD before it fetches a file and rejects with `wasm-simd` without it. Calling it again gives the same error and fetches nothing.
+
+`loadVello` rejects with a `VelloError` whose `stage` separates a browser without SIMD (`wasm-simd`), a bad manifest (`manifest`), a file that cannot be fetched (`missing-file`), a size or hash mismatch (`integrity`), a module that does not start (`module`) and a GPU the browser does not offer (`webgpu-unavailable`, `webgpu-adapter`, `webgpu-device`, `webgl2-context`).
 
 The WebGL2 path needs a canvas created by the window that loaded the runtime. A canvas from another window is rejected with `canvas-realm`.
 
@@ -54,7 +56,7 @@ A frame lands in part of the backing when the SDK keeps a larger backing across 
 
 ## Build and test
 
-`npm run build:sdk` at the repository root compiles the crate with the locked dependencies, runs the pinned wasm-bindgen CLI and compiles the loader. Run the crate's unit tests from the repository root:
+`npm run build:sdk` at the repository root compiles the crate with the locked dependencies, runs the pinned wasm-bindgen CLI and compiles the loader. The build turns `simd128` on with cargo's `--config`. It stops when the environment sets `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS`, because cargo would use only those. Run the crate's unit tests from the repository root:
 
 ```powershell
 cargo test --locked --manifest-path Urivf/engine/vello-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo
@@ -63,6 +65,8 @@ node Urivf/tests/vello-surfaces.browser.mjs
 ```
 
 [`vello-wire.test.mjs`](../../tests/vello-wire.test.mjs) runs the built module in Node and checks that it accepts and refuses the same frames as the TypeScript decoder. [`vello-surfaces.browser.mjs`](../../tests/vello-surfaces.browser.mjs) needs a GPU that headless Chromium can use: it draws the same frames on WebGPU and WebGL2 and compares their pixels, then runs the SDK display through resizes, a GPU process crash or a lost WebGL2 context, and closing with frames in flight.
+
+To compare the main-thread cost of a frame with Ganesh on the built samples, run `node Urivf/tests/vello-apps.browser.mjs frames`. [work6](../../../work6.md) has the method and the values.
 
 ## License
 
