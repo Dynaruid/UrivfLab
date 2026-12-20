@@ -4,10 +4,10 @@
 
 ## 목표
 
-**기존 CanvasKit/Ganesh 렌더러(`ganesh-webgl2`)를 유지하고, Vello를 선택한 뷰에서만 CanvasKit 의존성을 없앤다.** [기존 프로필 선택 규칙](Urivf/sdk/src/runtime/render-profiles.ts)을 유지한다. `urivf.renderProfiles`를 생략하면 Ganesh로 실행하고, 목록을 지정하면 첫 항목을 기본값으로 쓴다.
+**Vello만 사용하는 앱은 CanvasKit/Ganesh 없이 설치·빌드·실행할 수 있게 한다.** 기존 [프로필 설정](Urivf/sdk/src/runtime/render-profiles.ts)을 유지한다. `urivf.renderProfiles`를 생략하면 `ganesh-webgl2`를 쓰고, 목록을 지정하면 첫 항목을 기본값으로 쓴다.
 
-- **CanvasKit/Ganesh**는 기존 WebGL2 렌더링과 문단·이미지·캡처 서비스를 계속 사용한다. 기존 앱은 설정을 바꾸지 않아도 된다.
-- **Vello**는 두 프로필 모두 wgpu를 통해 그린다. Parley가 문단을 배치하고 `vello_gpu::Renderer`가 글리프와 도형을 그린다. Urivf는 Vello가 직접 처리하지 못하는 효과를 공통 WGSL 패스로 보완한다. Vello 전용 앱은 Skia와 CanvasKit 없이 설치·빌드·실행할 수 있어야 한다.
+- **CanvasKit/Ganesh**는 기존 WebGL2 렌더링과 문단·이미지·캡처 서비스를 계속 사용한다.
+- **Vello**는 두 프로필 모두 wgpu를 통해 그린다. Parley가 문단을 배치하고 `vello_gpu::Renderer`가 글리프와 도형을 그린다. Urivf는 Vello가 직접 처리하지 못하는 효과를 공통 WGSL 패스로 보완한다.
 
 | Vello 프로필 | wgpu 인스턴스 생성 시 선택 | 기대하는 어댑터 | 브라우저 API |
 | --- | --- | --- | --- |
@@ -57,17 +57,16 @@
 
 ## 프로필별 배포와 실행
 
-빌드할 때는 앱이 선언한 프로필에 맞춰 런타임을 포함한다. 뷰를 열 때는 [선택한 프로필](Urivf/sdk/src/backends/browser/render-selection.ts)의 렌더러와 자원 서비스만 초기화한다.
+빌드에는 앱이 선언한 프로필에 필요한 런타임을 포함한다. 앱 개발자는 Ganesh와 Vello를 함께 선언할 수 있다. 이 경우에도 뷰마다 기존 프로필 선택 규칙을 적용하므로 별도의 혼합 모드는 두지 않는다. 아래 표는 렌더러별 단독 배포 예시다.
 
 | 앱의 `urivf.renderProfiles` | 배포물 | 해당 뷰가 시작할 때 |
 | --- | --- | --- |
 | `["vello-webgpu"]` | 공통 Vello Wasm | wgpu에서 WebGPU만 연다. 보조 WebGL2 표면도 만들지 않는다. |
 | `["vello-webgl2"]` | 공통 Vello Wasm | wgpu에서 WebGL2만 연다. WebGPU 지원 여부와 무관하게 같은 경로를 쓴다. |
-| Vello 두 프로필 | 공통 런타임 한 벌 | 선택한 GPU API만 연다. |
-| Ganesh와 Vello 혼합 | 양쪽 런타임 | Vello 뷰는 CanvasKit을 요청·초기화·호출하지 않는다. Ganesh 뷰는 Vello를 요청하거나 시작하지 않는다. |
+| `["vello-webgpu", "vello-webgl2"]` 또는 역순 | 공통 Vello Wasm 한 벌 | 기본 프로필 또는 명시한 프로필의 GPU API만 연다. |
 | 생략 또는 `["ganesh-webgl2"]` | 기존 CanvasKit/Ganesh 배포물 | 기존 `direct`, `auto`, `worker-transfer`, `worker-shared` 동작을 유지한다. |
 
-예를 들어 `["ganesh-webgl2", "vello-webgl2"]`로 배포하면 기본 실행은 CanvasKit이다. 같은 빌드를 `?profile=vello-webgl2`로 열면 wgpu의 GL 백엔드를 쓴다. 다른 뷰에서 이미 CanvasKit을 불러왔더라도 Vello는 그 인스턴스를 사용하지 않는다.
+URL의 `?profile`과 SDK의 `profile` 옵션은 [빌드에 포함된 프로필](Urivf/sdk/src/backends/browser/render-selection.ts)만 선택할 수 있다. 예를 들어 `["vello-webgpu", "vello-webgl2"]`로 빌드하면 기본값은 WebGPU이고 `?profile=vello-webgl2`로 열면 WebGL2를 쓴다.
 
 Vello의 `renderMode=auto`는 계속 direct로 결정한다. GPU API는 선택한 프로필로 고정한다. 장치 부재, 런타임 손상, 지원하지 않는 명령은 해당 프로필과 실패 원인을 보고한다. 다른 GPU API나 Ganesh로 자동 전환하지 않고 잘못된 프레임은 표시하지 않는다. 독립성 검사의 대상은 앱과 SDK가 설치·링크·호출하는 의존성이다. 브라우저 내부 구현은 검사 대상에서 제외한다.
 
@@ -105,9 +104,9 @@ Vello의 `renderMode=auto`는 계속 direct로 결정한다. GPU API는 선택�
 
 - [ ] Ganesh 진입점에서 기존 [CanvasKit 로더](Urivf/sdk/src/backends/browser/canvaskit.ts), [WebSkiaLibrary](Urivf/engine/skia-web/src/library.ts), [GaneshDisplay](Urivf/sdk/src/backends/browser/direct-display.ts)와 [렌더 워커](Urivf/sdk/src/backends/browser/renderer-worker.ts)를 유지한다. 공통 서비스 인터페이스를 분리할 때도 Ganesh의 문단 측정·그리기, 이미지 디코딩, picture 캡처와 SkSL 효과는 기존 구현에 연결한다.
 - [ ] [providers.ts](Urivf/sdk/src/runtime/providers.ts)에서 Vello의 필수 파일을 Vello manifest 기준으로 만든다. Vello에는 Skia ABI를 요구하지 않고 Vello의 loader ABI와 공통 wire ABI를 각각 검사한다. [생성기](Urivf/eng/generate-providers.mjs)의 스키마와 검증기를 함께 바꾸고 [web.json](Urivf/sdk/providers/web.json)과 [schema.json](Urivf/sdk/providers/schema.json)을 재생성한다. Ganesh의 ABI 검사는 유지한다.
-- [ ] 빌드에서 허용한 프로필과 URL·SDK 옵션을 대조한 뒤 선택한 쪽의 manifest만 읽는다. `prepareWebGraphics`, `openApplication`, [대화창](Urivf/sdk/src/frontend/dom/dialog-windows.ts)이 같은 선택 결과를 쓴다. [기존 테스트](Urivf/tests/render-profiles.test.mjs)의 “Vello에 두 런타임이 모두 필요하다”는 조건을 뒤집는다.
+- [ ] [`defineRenderProfiles`](Urivf/sdk/src/runtime/render-profiles.ts)의 기존 목록 검증을 유지한다. URL·SDK 옵션이 빌드에 없는 프로필을 요청하면 manifest를 읽기 전에 거절한다. `prepareWebGraphics`, `openApplication`, [대화창](Urivf/sdk/src/frontend/dom/dialog-windows.ts)이 같은 선택 결과를 쓴다. [기존 테스트](Urivf/tests/render-profiles.test.mjs)에서 Vello가 CanvasKit 없이 시작하는지 확인한다.
 - [ ] [BrowserRenderer](Urivf/sdk/src/backends/browser/renderer.ts), `createWebServices`, `VelloDisplay`가 쓰는 자원·수명·표면 계약을 SDK로 옮긴다. 크기 계산, 폰트 로더, 해시, 메모리 통계에서 Skia import를 걷어 낸다. CanvasKit 초기화와 Ganesh worker는 Ganesh 전용 진입점에 둔다. Vello 쪽에서 `useCpuRasterization()` 호출과 `WebSkiaLibrary` 타입 참조를 없앤다.
-- [ ] 기존 혼합 빌드에서 도형 하나를 그리는 테스트 뷰를 Vello로 연다. CanvasKit 파일을 차단한 채 리사이즈와 두 번째 뷰 열기를 확인한다. 이 단계에서 비어 있는 서비스는 호출 즉시 실패하게 해 빠진 경로를 찾는다.
+- [ ] Vello 전용 빌드에서 각 프로필로 도형 하나를 그리는 테스트 뷰를 연다. CanvasKit 파일을 차단한 채 리사이즈와 두 번째 뷰 열기를 확인한다. 이 단계에서 비어 있는 서비스는 호출 즉시 실패하게 해 빠진 경로를 찾는다.
 
 ### w7.2 Parley 레이아웃과 vello_gpu 글리프 그리기
 
@@ -169,7 +168,7 @@ Vello의 `renderMode=auto`는 계속 direct로 결정한다. GPU API는 선택�
 
 - [ ] `canvaskit-wasm`은 Ganesh 패키지인 `@urivf/skia-web`만 직접 참조한다. `@urivf/sdk`의 렌더러 peer 의존성을 선택 사항으로 바꾸고 공개 타입, CLI 템플릿, 앱 의존성과 lockfile을 프로필에 맞춘다. [SDK 빌드](Urivf/eng/build-sdk.mjs)와 [샘플 공급](Urivf/eng/prepare-sample.mjs)에 Vello만 준비하는 경로를 둔다. 전체 개발용 워크스페이스에 설치된 Skia가 누락된 의존성을 가리지 않도록 격리된 앱에서 검사한다.
 - [ ] [runner](Urivf/sdk/tooling/vite/src/runner.mjs), [런타임 계약](Urivf/sdk/tooling/contracts/src/web-runtime.mjs), [release](Urivf/sdk/tooling/vite/src/release.mjs)가 프로필별로 필요한 패키지만 resolve하고 파일·라이선스·빌드 ID·해시를 생성하고 검증하게 한다. Vello manifest에 Parley 버전을 기록하고 wgpu의 GL 백엔드까지 포함한 의존성으로 라이선스와 빌드 입력 해시를 갱신한다.
-- [ ] Ganesh를 포함하는 빌드에는 기존 `@urivf/skia-web`, CanvasKit 런타임, worker, manifest, 라이선스와 무결성 검사를 유지한다. Vello 전용 빌드에서만 Ganesh worker·청크, `runtime/native-manifest.json`, `canvaskit.js`, `canvaskit.wasm`을 제외한다. [서비스 워커](Urivf/sdk/tooling/vite/src/service-worker.mjs)는 공통 파일과 선택된 런타임을 구분한다. 혼합 빌드에서는 각 런타임을 처음 선택할 때 무결성을 확인하고 캐시한다. 하위 base URL, 앱 업데이트와 오프라인 재실행을 확인한다.
+- [ ] Ganesh 프로필을 선언하거나 기본값으로 사용하면 기존 `@urivf/skia-web`, CanvasKit 런타임, worker, manifest, 라이선스와 무결성 검사를 유지한다. Vello 전용 빌드에서는 Ganesh worker·청크, `runtime/native-manifest.json`, `canvaskit.js`, `canvaskit.wasm`을 제외한다. [서비스 워커](Urivf/sdk/tooling/vite/src/service-worker.mjs)는 공통 파일과 배포물에 포함된 런타임 파일을 검증하고 캐시한다. 하위 base URL, 앱 업데이트와 오프라인 재실행을 확인한다.
 - [ ] **Tauri** — 먼저 네이티브 뷰를 쓰지 않는 Vello 전용 앱의 번들과 Cargo 의존 트리를 검사한다. OS 컨트롤을 쓰는 앱은 [호스트 생성](Urivf/sdk/tooling/cli/src/tauri-host.mjs)과 전경 공급을 렌더러별로 분리한다. Vello 쪽은 동일한 전경 명령을 독립적으로 렌더링하고 OS 합성·입력까지 검증한 플랫폼만 독립 지원으로 표시한다. 대체 전경이 없는 조합은 빌드 단계에서 이유를 알린다.
 
 ## 인수 기준
@@ -182,7 +181,7 @@ Vello의 `renderMode=auto`는 계속 direct로 결정한다. GPU API는 선택�
 | 백엔드 선택 | 두 API가 있는 브라우저에서 각 프로필의 요청값과 실제 wgpu 어댑터를 대조한다. WebGPU를 끄면 `vello-webgl2`는 동작하고 `vello-webgpu`는 원인을 보고한다. WebGL2를 차단하면 반대로 동작한다. |
 | Vello 공통 실행기 | Wasm 대상 기능 트리와 실행 기록에서 두 프로필 모두 `vello_gpu::Renderer`와 wgpu를 사용한다. Vello 전용 GL 실행기와 직접 GL 셰이더 컴파일 경로가 없다. |
 | 표면과 복구 | 알파 0·0.5·1, 부분 화면, 플랫폼 뷰 전경, DPR 변경과 리사이즈를 최종 합성까지 비교한다. WebGPU 장치 손실과 WebGL2 컨텍스트 손실을 각각 유발한다. 복구 후에도 선택한 백엔드가 같고 종료 시 미반납·중복 반납이 각각 0건이다. |
-| Vello 실행 | 새 브라우저 컨텍스트에서 CanvasKit manifest·JS·WASM 요청을 가로채 실패시키고 **시도 횟수도 0건**임을 확인한다. 첫 화면, 편집, 캡처, 대화창, 장치 복구와 서비스 워커 설치까지 관찰한다. 혼합 빌드의 Vello 선택도 같은 조건이다. |
+| Vello 전용 앱 실행 | 새 브라우저 컨텍스트에서 CanvasKit manifest·JS·WASM 요청을 가로채 실패시키고 **시도 횟수도 0건**임을 확인한다. 첫 화면, 편집, 캡처, 대화창, 장치 복구와 서비스 워커 설치까지 관찰한다. |
 | 글리프 직접 그리기 | 두 Vello 프로필에서 한글과 영문을 실제로 그린 프레임에 글리프 묶음이 기록된다. 문단 RGBA 업로드는 0 B, 타일 부족에 따른 재제출은 0회다. 글리프 아틀라스 업로드는 따로 센다. |
 | 문단 재사용 | 같은 문단을 이동·스크롤하면 레이아웃을 재사용한다. 폭 변경과 대체 폰트 등록 후에는 줄바꿈, 선택 영역과 커서가 새 레이아웃에 일치한다. 오래된 세대의 문단 참조는 거절한다. |
 | 효과 | DPR 1에서 7×7 투명 이미지의 중앙 한 픽셀을 불투명하게 둔다. 반경 (2, 1)로 팽창하면 중앙 5×3만 채워지고, 같은 반경으로 침식하면 원본이 돌아온다. 1차 색 필터는 투명·반투명 픽셀 및 합성 순서를 검증한다. 두 프로필에서 동일한 WGSL 프로그램이 wgpu에 제출되고 일반 프레임에서 GPU 픽셀을 CPU로 읽는 횟수가 0회인지 확인한다. |
@@ -190,16 +189,18 @@ Vello의 `renderMode=auto`는 계속 direct로 결정한다. GPU API는 선택�
 | 캡처 | 글리프와 새 필터가 함께 있는 카드를 `toImage`와 `toImageSync`로 캡처한다. 원본을 폐기하고 다시 그린 결과와 비동기로 읽은 픽셀을 비교한다. |
 | 실패 | 잘못된 해시, 누락된 런타임, 어댑터 부재, SkSL 전용 효과를 각각 주입한다. 원인이 구분되고 다른 프로필을 시작하지 않는다. 잘못된 프레임은 이전 화면을 훼손하지 않는다. |
 | CanvasKit 호환성 | 설정을 생략한 기존 앱과 Ganesh 단독 앱에서 `direct`, `auto`, `worker-transfer`, `worker-shared`를 검사한다. Vello 런타임 요청은 0건이어야 한다. 문단·이미지·캡처와 기존 SkSL 효과를 포함해 [work6](work6.md)의 화면·입력 검사 한도를 유지한다. |
-| 혼합 빌드 | 같은 배포물에서 CanvasKit 요청을 차단하고 각 Vello 프로필을 실행한다. 반대로 Vello 요청을 차단하고 Ganesh를 실행한다. `ganesh-webgl2`는 `skia-ganesh`, `vello-webgl2`는 `vello-gpu`로 보고되는지 확인한다. CanvasKit이 이미 로드된 경우에도 Vello 뷰에서 CanvasKit 서비스 호출이 0건이어야 한다. |
+| 렌더러 선택 | 명시한 프로필이 있으면 해당 프로필을, 없으면 앱 기본값을 사용한다. 빌드에 없는 프로필을 URL·SDK 옵션으로 요청하면 런타임 요청 전에 실패한다. `ganesh-webgl2`는 `skia-ganesh`, `vello-webgl2`는 `vello-gpu`로 보고된다. |
 | 성능 | [통계](Urivf/sdk/src/backends/browser/render-telemetry.ts)에 조판 횟수·시간, 글리프 수와 아틀라스 비용을 기록한다. 같은 화면의 첫 렌더링과 반복 스크롤에서 초기 전송량, Wasm·GPU 메모리, 프레임 시간과 패스 수를 전후 비교한다. |
 
 ### 테스트 변경과 재현
 
-[프로필 선택](Urivf/tests/render-profiles.test.mjs), [프레임 호환성](Urivf/tests/vello-wire.test.mjs), [표시·해제](Urivf/tests/vello-display.test.mjs), [GPU 표면](Urivf/tests/vello-surfaces.browser.mjs)을 확장한다. [기존 CanvasKit 자원 테스트](Urivf/tests/web-resource-service.test.mjs)는 유지한다. 공통 사례는 Vello 전용 테스트에서도 CanvasKit 없이 실행한다. [샘플 비교](Urivf/tests/vello-apps.browser.mjs)에 독립 빌드와 요청 차단 검사를 추가한다. [표면 테스트 페이지](Urivf/tests/vello-surfaces.page.mjs)는 실제 어댑터 정보를 반환하고 기존 문단 타일 요청 검사는 글리프 직접 그리기 검사로 교체한다. 기존 픽셀 비교의 채널별 최대 차이 2와 효과별 판정은 유지한다. 레이아웃 테스트는 고정 폰트를 사용하고, GPU 테스트는 글리프 아틀라스를 켠 빌드와 끈 빌드에서 각각 첫 프레임과 반복 그리기를 비교한다.
+[프로필 선택](Urivf/tests/render-profiles.test.mjs), [프레임 호환성](Urivf/tests/vello-wire.test.mjs), [표시·해제](Urivf/tests/vello-display.test.mjs), [GPU 표면](Urivf/tests/vello-surfaces.browser.mjs)을 확장한다. [기존 CanvasKit 자원 테스트](Urivf/tests/web-resource-service.test.mjs)는 유지한다. 공통 사례는 Vello 전용 테스트에서도 CanvasKit 없이 실행한다.
+
+[샘플 비교](Urivf/tests/vello-apps.browser.mjs)는 기존 샘플의 프로필 구성을 유지한다. 렌더러별 독립성 검사는 단독 빌드에서 다른 렌더러의 요청을 차단하고 시도 횟수를 확인한다. [표면 테스트 페이지](Urivf/tests/vello-surfaces.page.mjs)는 실제 어댑터 정보를 반환하고 기존 문단 타일 요청 검사는 글리프 직접 그리기 검사로 교체한다. 기존 픽셀 비교의 채널별 최대 차이 2와 효과별 판정은 유지한다. 레이아웃 테스트는 고정 폰트를 사용하고, GPU 테스트는 글리프 아틀라스를 켠 빌드와 끈 빌드에서 각각 첫 프레임과 반복 그리기를 비교한다.
 
 이관 비용은 같은 장면·폰트·빌드 옵션에서 기존 전용 WebGL2 빌드와 wgpu WebGL2 빌드를 비교한다. 공통 Wasm을 쓰는 WebGPU 단독 앱에서도 압축 전후 크기, 초기 전송량과 첫 프레임 시간을 잰다. Parley 전환 전후 수치는 별도로 남겨 GPU 백엔드 변경 비용과 구분한다.
 
-[work6의 절차](work6.md#재현)로 SDK와 샘플을 빌드한 뒤 저장소 루트에서 실행할 기존 회귀 검사 예시다. 독립 빌드와 요청 차단 검사는 위 계획에 따라 추가해야 한다.
+[work6의 절차](work6.md#재현)로 SDK와 샘플을 빌드한 뒤 저장소 루트에서 실행할 기존 회귀 검사 예시다. 단독 빌드와 요청 차단 검사는 위 계획에 따라 추가한다.
 
 ```powershell
 cargo tree --locked --manifest-path Urivf/engine/vello-web/Cargo.toml --target wasm32-unknown-unknown -e features
