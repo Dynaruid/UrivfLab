@@ -36,7 +36,7 @@ import type {
   RenderResponse,
   RenderSession,
 } from './render-protocol.ts';
-import { sharedArrayBufferConstructor } from './render-shared-memory.ts';
+import { sharedArrayBufferConstructor } from '../render-shared-memory.ts';
 import { RenderResourceReceiver } from './render-worker-resources.ts';
 import { maxPlatformViewForegrounds } from '@urivf/core/hosting/platform-views';
 

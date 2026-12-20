@@ -18,63 +18,33 @@ import type {
   SubmitResult,
   ViewOwner,
 } from '@urivf/core/ui/types';
-import { retainedBackingSize, webBackingSize } from '@urivf/skia-web/library';
-import type {
-  WebBackingSize,
-  WebDisplayComposition,
-  WebResourceService,
-  WebSkiaResourceSource,
-  WebSurfaceMetrics,
-} from '@urivf/skia-web/library';
+import { retainedBackingSize, webBackingSize } from '@urivf/core/hosting/web-surface';
+import type { WebBackingSize, WebSurfaceMetrics } from '@urivf/core/hosting/web-surface';
 import type {
   VelloApi,
   VelloEffectProgram,
   VelloFrameResult,
   VelloRasterNeed,
   VelloRuntime,
-  VelloRuntimeManifest,
   VelloSurface,
   VelloTarget,
   VelloTextureStats,
   VelloUnsupported,
 } from '@urivf/vello-web/loader';
-import type { DirectDisplay } from './direct-display.ts';
-import { workerResourceBytes } from './render-protocol.ts';
-import type { RenderFailureStage } from './render-protocol.ts';
-import { stageResources } from './render-resources.ts';
-
-/** Where a build serves the Vello runtime and the manifest that pins its files. */
-export interface VelloSupply {
-  readonly root: URL;
-  readonly manifest: VelloRuntimeManifest;
-}
+import type { DirectDisplay, DisplayComposition } from '../direct-display.ts';
+import type { WebImagePixels } from '../render-backend.ts';
+import type { RenderFailureStage } from '../render-common.ts';
+import { stageResources } from '../render-resources.ts';
+import type { VelloSupply } from '../render-selection.ts';
 
 /**
  * Starts the Vello module, or returns the one already started. The loader keeps one module per
  * page, so preparing graphics at startup and opening a view later share it.
  */
 export async function loadVelloRuntime(supply: VelloSupply): Promise<VelloRuntime> {
-  // Apps that supply no Vello profile never fetch the loader.
+  // Only a view on a Vello profile reaches this module, so no other view fetches the loader.
   const { loadVello } = await import('@urivf/vello-web/loader');
   return loadVello(supply.root, supply.manifest);
-}
-
-const manifests = new Map<string, Promise<VelloRuntimeManifest>>();
-
-/** Fetch the manifest a build serves next to its Vello runtime. Callers share one request. */
-export function readVelloManifest(root: URL): Promise<VelloRuntimeManifest> {
-  const url = new URL('manifest.json', root).href;
-  let manifest = manifests.get(url);
-  if (!manifest) {
-    manifest = fetch(url, { redirect: 'error' }).then((response) => {
-      if (!response.ok) throw new Error('Vello runtime manifest: HTTP ' + response.status);
-      return response.json() as Promise<VelloRuntimeManifest>;
-    });
-    manifests.set(url, manifest);
-    // A later view may try again, for example after the network returns.
-    void manifest.catch(() => manifests.delete(url));
-  }
-  return manifest;
 }
 
 /** The loader's failure stage, when `error` came from the Vello loader or its module. */
@@ -128,6 +98,8 @@ const recoveryWindowMs = 60_000;
 const rasterAttempts = 3;
 /** The largest paragraph raster tile; larger rasters are cut, as GPUs bound texture sizes. */
 const maxRasterTile = 2048;
+/** Wire bytes of the pictures one display keeps on its surface. */
+const pictureBytes = 96 * 1024 * 1024;
 
 /** Names the effect program a frame uses by its encoded form. */
 type EffectProgramResolver = (gpu: string) => number;
@@ -148,21 +120,84 @@ interface Foreground {
 class CompositionError extends Error {}
 
 interface Entry extends NativeFrameResource {
-  readonly kind: WebSkiaResourceSource['kind'];
+  readonly kind: VelloResourceKind;
   readonly resource: ResourceId;
   /** Wire bytes the surface holds for a picture; zero for other kinds. */
   readonly bytes: number;
 }
 
-/** What a Vello display reads from the CanvasKit library that holds the view's resources. */
-export type VelloResourceSource = Pick<
-  WebResourceService,
-  | 'resourceSource'
-  | 'setResourceRetirementListener'
-  | 'imagePixels'
-  | 'paragraphRaster'
-  | 'useCpuRasterization'
->;
+/** What a frame can name. Only images, paragraphs and pictures reach the surface. */
+export type VelloResourceKind = 'image' | 'font' | 'paragraph' | 'picture';
+
+/** A paragraph drawn into CPU pixels, cut into tiles a GPU texture can hold. */
+export interface VelloParagraphRaster {
+  /** The paragraph-local point raster pixel (0, 0) shows. */
+  readonly left: number;
+  readonly top: number;
+  /** The whole raster's pixels, and the square tiles of the grid it is cut into. */
+  readonly width: number;
+  readonly height: number;
+  readonly tile: number;
+  readonly tiles: readonly {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  }[];
+  /** Premultiplied sRGB RGBA rows of each tile in turn. */
+  readonly pixels: Uint8Array;
+}
+
+/**
+ * The part of a long paragraph to rasterize: grid cells as `[column, row]`, or else the cells
+ * a paragraph-local rectangle touches.
+ */
+export interface VelloParagraphRasterRegion {
+  readonly visible?: {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+  };
+  readonly cells?: readonly (readonly [number, number])[];
+}
+
+/**
+ * Where a Vello display reads what its frames name, one supplier per kind. Each belongs to
+ * the service that holds that kind, so a service can change hands without the others.
+ */
+export interface VelloResourceSuppliers {
+  /** The kind of a resource the view holds. Throws for one it does not hold. */
+  kindOf(resource: ResourceId): VelloResourceKind;
+  readonly pictures: {
+    /** The frame recorded for a picture. */
+    frame(resource: ResourceId): PaintFrame;
+  };
+  readonly images: {
+    /** An image decoded at the size it draws at. */
+    pixels(resource: ResourceId): WebImagePixels;
+  };
+  readonly paragraphs: {
+    /**
+     * A paragraph at `scale` pixels per unit and `phase` pixels right of the raster's grid,
+     * in tiles of at most `maxTile` pixels on a side.
+     */
+    raster(
+      resource: ResourceId,
+      scale: number,
+      maxTile: number,
+      phase: number,
+      region: VelloParagraphRasterRegion,
+    ): VelloParagraphRaster;
+  };
+  /** Called with the key of each resource the view lets go of. */
+  setRetirementListener(listener: ((key: string) => void) | undefined): void;
+}
+
+/** What staging reads about one resource: its kind, and the frame of a picture. */
+type Staged =
+  | { readonly kind: 'picture'; readonly frame: PaintFrame }
+  | { readonly kind: Exclude<VelloResourceKind, 'picture'> };
 
 export interface VelloDisplayOptions {
   readonly maxRasterScale?: number;
@@ -190,8 +225,8 @@ export interface VelloDisplayReport {
 }
 
 /**
- * Vello on WebGPU or WebGL2. Frames go to the module in the Web frame wire; CanvasKit keeps
- * laying out text and holding resources.
+ * Vello on WebGPU or WebGL2. Frames go to the module in the Web frame wire; the suppliers
+ * give the pictures, images and paragraph rasters the frames name.
  *
  * `submit` checks a frame before anything reaches the GPU and keeps its lease only once the
  * GPU has the frame. A loss discards the frames in flight, opens a new surface on the same
@@ -238,7 +273,7 @@ export class VelloDisplay implements DirectDisplay {
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
-    private readonly library: VelloResourceSource,
+    private readonly suppliers: VelloResourceSuppliers,
     private readonly owner: ViewOwner,
     private readonly api: VelloApi,
     private readonly loadRuntime: () => Promise<Pick<VelloRuntime, 'open'>>,
@@ -247,9 +282,17 @@ export class VelloDisplay implements DirectDisplay {
   ) {
     this.failureStage = api === 'webgpu' ? 'vello-webgpu' : 'vello-webgl2';
     this.events = new RendererEvents(owner);
-    // Captures must not open a WebGL2 context: under WebGPU the page may have none.
-    library.useCpuRasterization();
   }
+
+  /** The stage a profile error names when this display could not open. */
+  profileFailureStage(error: unknown): string {
+    return velloFailureStage(error) ?? this.failureStage;
+  }
+
+  private readonly staged = (resource: ResourceId): Staged => {
+    const kind = this.suppliers.kindOf(resource);
+    return kind === 'picture' ? { kind, frame: this.suppliers.pictures.frame(resource) } : { kind };
+  };
 
   stageOf(error: unknown): RenderFailureStage {
     return runtimeStages.includes(velloFailureStage(error) ?? '')
@@ -272,7 +315,7 @@ export class VelloDisplay implements DirectDisplay {
     }
     this.canvas = canvas;
     this.install(surface);
-    this.library.setResourceRetirementListener((key) => this.retire(key));
+    this.suppliers.setRetirementListener((key) => this.retire(key));
   }
 
   private install(surface: VelloSurface): void {
@@ -383,17 +426,16 @@ export class VelloDisplay implements DirectDisplay {
       const entry = this.resolve(resource);
       if (foreground.held.has(entry.id)) return;
       if (entry.kind === 'picture') {
-        const source = this.library.resourceSource(resource);
-        if (source.kind !== 'picture') throw new Error('Vello picture without its frame');
-        source.frame.resources.forEach(visit);
-        const bytes = encodeFrame(source.frame, this.resolve, {
+        const frame = this.suppliers.pictures.frame(resource);
+        frame.resources.forEach(visit);
+        const bytes = encodeFrame(frame, this.resolve, {
           format: 'web',
           programs: this.programsOn(foreground),
         });
         surface.registerPicture(entry.id, entry.generation, bytes);
         uploaded += bytes.byteLength;
       } else if (entry.kind === 'image') {
-        const image = this.library.imagePixels(entry.resource);
+        const image = this.suppliers.images.pixels(entry.resource);
         surface.registerImage(entry.id, entry.generation, image.width, image.height, image.pixels);
         uploaded += image.pixels.byteLength;
       }
@@ -441,9 +483,9 @@ export class VelloDisplay implements DirectDisplay {
     if (frame.resources.every((resource) => this.entries.has(resourceKey(resource)))) return 0;
     const encoded = new Map<Entry, Uint8Array>();
     let staged = 0;
-    const entries = stageResources<Entry>(
+    const entries = stageResources<Entry, Staged>(
       frame.resources,
-      (resource) => this.library.resourceSource(resource),
+      this.staged,
       { entries: this.entries, count: this.entries.size, sequence: this.sequence },
       (resource, source, stage, identity) => {
         if (source.kind !== 'picture')
@@ -453,7 +495,7 @@ export class VelloDisplay implements DirectDisplay {
           format: 'web',
           programs: this.programs,
           allocate: (size) => {
-            if (this.bytes + staged + size > workerResourceBytes)
+            if (this.bytes + staged + size > pictureBytes)
               throw new Error('Vello picture byte budget');
             return new Uint8Array(size);
           },
@@ -475,7 +517,7 @@ export class VelloDisplay implements DirectDisplay {
       if (bytes) surface.registerPicture(entry.id, entry.generation, bytes);
       else if (entry.kind === 'image') {
         // Encoded assets and codec frames alike arrive decoded at their target size.
-        const image = this.library.imagePixels(entry.resource);
+        const image = this.suppliers.images.pixels(entry.resource);
         surface.registerImage(entry.id, entry.generation, image.width, image.height, image.pixels);
         uploaded += image.pixels.byteLength;
       }
@@ -495,10 +537,16 @@ export class VelloDisplay implements DirectDisplay {
       if (entry?.kind !== 'paragraph')
         throw new Error('Vello asked for a raster of an unknown paragraph ' + need.id);
       // A long paragraph draws only the tiles the frame shows; later frames add others.
-      const raster = this.library.paragraphRaster(entry.resource, need.scale, tile, need.phase, {
-        visible: need.visible,
-        cells: need.cells,
-      });
+      const raster = this.suppliers.paragraphs.raster(
+        entry.resource,
+        need.scale,
+        tile,
+        need.phase,
+        {
+          visible: need.visible,
+          cells: need.cells,
+        },
+      );
       surface.registerParagraph(entry.id, {
         generation: entry.generation,
         scale: need.scale,
@@ -565,7 +613,7 @@ export class VelloDisplay implements DirectDisplay {
     frame: PaintFrame,
     lease: ResourceLease,
     _diagnostics?: unknown,
-    composition?: WebDisplayComposition,
+    composition?: DisplayComposition,
   ): SubmitResult {
     if (this.closed) return { status: 'rejected', reason: 'closed' };
     const metrics = this.metrics;
@@ -935,6 +983,7 @@ export class VelloDisplay implements DirectDisplay {
   dispose(): void {
     if (this.closed) return;
     this.closed = true;
+    this.suppliers.setRetirementListener(undefined);
     this.clearTimer();
     this.events.stop();
     const surface = this.surface;

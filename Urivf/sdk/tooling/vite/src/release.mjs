@@ -271,7 +271,7 @@ export async function buildFrontend(
         ...optimization,
         output: {
           entryFileNames({ facadeModuleId }) {
-            return sdkModule(facadeModuleId, 'renderer-worker.js')
+            return sdkModule(facadeModuleId, 'ganesh/renderer-worker.js')
               ? 'chunks/urivf-render-worker-[hash].js'
               : 'chunks/[name]-[hash].js';
           },
@@ -293,7 +293,7 @@ export async function buildFrontend(
   fs.unlinkSync(viteManifest);
   fs.rmdirSync(path.dirname(viteManifest));
   const workers = fileTree(output).filter((name) => rendererWorkerPath.test(name));
-  const usesWebRenderer = [...modules].some((id) => sdkModule(id, 'render-worker-port.js'));
+  const usesWebRenderer = [...modules].some((id) => sdkModule(id, 'ganesh/render-worker-port.js'));
   if (workers.length !== (usesWebRenderer ? 1 : 0))
     throw new Error('Urivf render worker does not match the application module graph');
   for (const source of [files, project.files ?? []])

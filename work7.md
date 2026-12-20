@@ -38,7 +38,7 @@
 | --- | --- | --- | --- |
 | [프로필 정의](Urivf/sdk/src/runtime/providers.ts) · [선택](Urivf/sdk/src/backends/browser/render-selection.ts) | 두 Vello 프로필이 CanvasKit 파일과 `nativeAbi.skia`를 물려받고, 선택 시 양쪽 파일 목록을 합친다. | 선택한 프로필의 파일과 ABI만 검사한다. | w7.1 |
 | [Vite 진입점](Urivf/sdk/tooling/vite/src/client.mjs) · [앱 시작](Urivf/sdk/src/frontend/dom/application.ts) | URL의 프로필을 읽기 전에 CanvasKit manifest를 요청한다. 사전 로드에서 CanvasKit을 열고 앱 시작 시 `WebSkiaLibrary`를 만든다. | 프로필을 먼저 결정하고 해당 렌더러 백엔드만 연다. | w7.1 |
-| [브라우저 서비스](Urivf/sdk/src/backends/browser/services.ts) · [표시](Urivf/sdk/src/backends/browser/vello-display.ts) | [WebResourceService](Urivf/engine/skia-web/src/library.ts)는 `Pick<WebSkiaLibrary, …>`다. `useCpuRasterization()`은 CanvasKit CPU 표면을 쓴다. 화면 크기 계산도 Skia 패키지에서 가져온다. | SDK에 공통 계약을 두고 Ganesh와 Vello가 각각 구현한다. | 계약 w7.1, 구현 w7.3·w7.4 |
+| [브라우저 서비스](Urivf/sdk/src/backends/browser/services.ts) · [표시](Urivf/sdk/src/backends/browser/vello/display.ts) | [WebResourceService](Urivf/engine/skia-web/src/library.ts)는 `Pick<WebSkiaLibrary, …>`다. `useCpuRasterization()`은 CanvasKit CPU 표면을 쓴다. 화면 크기 계산도 Skia 패키지에서 가져온다. | SDK에 공통 계약을 두고 Ganesh와 Vello가 각각 구현한다. | 계약 w7.1, 구현 w7.3·w7.4 |
 | [문단 등록](Urivf/engine/vello-web/src/loader.ts) · [장면 생성](Urivf/engine/vello-web/rust/scene.rs) | 문단 타일이 없으면 SDK가 CanvasKit으로 문단을 그려 등록하고 다시 제출한다. | Parley 레이아웃을 자원으로 등록하고 Vello가 글리프를 직접 그린다. | w7.4 |
 | [SDK 의존성](Urivf/sdk/package.json) · [공급](Urivf/eng/prepare-sample.mjs) · [배포](Urivf/sdk/tooling/vite/src/release.mjs) | SDK가 `canvaskit-wasm`을 직접 요구한다. 공급 도구와 배포 검사도 CanvasKit을 전제한다. | 설치부터 배포 검사까지 앱이 선언한 프로필 집합으로 결정한다. | w7.6 |
 | [네이티브 뷰](Urivf/platform/views/Cargo.toml) · [전경 패키지 선택](Urivf/sdk/tooling/contracts/src/feature-packages.mjs) | Tauri의 OS 컨트롤 위 전경은 별도로 `urivf-skia-foreground`를 쓴다. | WebView 안의 렌더러와 네이티브 전경을 나눠 검증한다. | w7.3, w7.6 |
@@ -52,7 +52,7 @@
 | [앱 시작](Urivf/sdk/src/frontend/dom/application.ts) | 프로필을 선택한 뒤에도 항상 CanvasKit을 열고 `WebSkiaLibrary`를 만든다. `prepareWebGraphics`와 `WebApplicationOptions`는 CanvasKit manifest를 필수로 받는다. 텍스트 진단과 대체 폰트 요청도 `library`의 멤버를 직접 읽는다. |
 | [BrowserRenderer](Urivf/sdk/src/backends/browser/renderer.ts) | 생성자가 `WebSkiaLibrary`를 받아 `VelloDisplay`나 `GaneshDisplay`에 넘긴다. Ganesh 워커의 예약, probe, 공유 메모리 검사와 재시작이 같은 클래스에 있다. Vello 뷰도 워커 모듈과 CanvasKit 로더를 정적으로 가져온다. |
 | [createWebServices](Urivf/sdk/src/backends/browser/services.ts) | 텍스트, 경로 질의, 이미지, picture, 캡처, asset 디코딩과 [스타일시트 폰트](Urivf/sdk/src/backends/browser/stylesheet-fonts.ts)를 모두 `library`의 메서드에 연결한다. |
-| 렌더러와 무관한 값 | `webBackingSize`, `retainedBackingSize`, `WebSurfaceMetrics`는 [Skia 패키지](Urivf/engine/skia-web/src/surface.ts)에 있다. `sha256`은 [CanvasKit 로더](Urivf/sdk/src/backends/browser/canvaskit-loader.ts)에, 실패 단계와 예산 상수는 [워커 프로토콜](Urivf/sdk/src/backends/browser/render-protocol.ts)에 있다. `VelloDisplay`는 화면 크기를 계산하려고 `@urivf/skia-web/library`를 가져온다. |
+| 렌더러와 무관한 값 | `webBackingSize`, `retainedBackingSize`, `WebSurfaceMetrics`는 [Skia 패키지](Urivf/engine/skia-web/src/surface.ts)에 있다. `sha256`은 [CanvasKit 로더](Urivf/sdk/src/backends/browser/ganesh/canvaskit-loader.ts)에, 실패 단계와 예산 상수는 [워커 프로토콜](Urivf/sdk/src/backends/browser/ganesh/render-protocol.ts)에 있다. `VelloDisplay`는 화면 크기를 계산하려고 `@urivf/skia-web/library`를 가져온다. |
 | [Rust 표면](Urivf/engine/vello-web/rust/web.rs) | 표면마다 picture, 이미지와 문단 타일을 소유한다. Parley 레이아웃과 경로 질의는 표면이 없거나 교체돼도 유지돼야 하고, 본 표면과 전경 표면이 같은 레이아웃을 참조한다. |
 
 ### 목표 구조
@@ -121,28 +121,51 @@ w7.1은 TypeScript의 경계만 바꾸고 화면과 Wasm을 그대로 둔다. w7
 
 #### 공통 계약과 값
 
-- [ ] SDK의 `backends/browser/`에 렌더러 백엔드 계약을 추가한다. [목표 구조](#목표-구조)의 여섯 부분으로 구성한다. core에 없는 폰트 등록, asset 디코딩, 전경 raster와 진단만 SDK에서 새로 정의한다. `WebResourceService`와 `VelloResourceSource`의 `Pick` 타입을 삭제한다.
-- [ ] `WebSurfaceMetrics`, `webBackingSize`, `retainedBackingSize`, `WebDisplayComposition`과 공통 표면 옵션(`maxRasterScale`, `retainedBackingPixelLimit`)을 `@urivf/core`로 옮긴다. 엔진 패키지는 SDK를 가져올 수 없으므로 SDK와 두 엔진이 함께 의존하는 core에 둔다. `@urivf/skia-web`은 기존 이름으로 재수출한다.
-- [ ] `sha256`, `RenderFailureStage`, `WebRenderMode`, `WebRenderPath`와 뷰 백킹 예산을 CanvasKit 로더와 워커 프로토콜에서 SDK 공통 모듈로 옮긴다. [`stageResources`](Urivf/sdk/src/backends/browser/render-resources.ts)는 두 렌더러가 함께 쓰므로 공통에 두고 `WebSkiaResourceSource` 대신 SDK의 자원 원본 타입을 받는다. Vello의 picture 예산은 워커 상수 `workerResourceBytes`와 분리한다.
+- [x] SDK의 `backends/browser/`에 [렌더러 백엔드 계약](Urivf/sdk/src/backends/browser/render-backend.ts)을 추가한다. [목표 구조](#목표-구조)의 여섯 부분으로 구성한다. core에 없는 폰트 등록, asset 디코딩, 전경 raster와 진단만 SDK에서 새로 정의한다. `WebResourceService`와 `VelloResourceSource`의 `Pick` 타입을 삭제한다. **`fontFamily`는 SDK 공통 코드가 쓰지 않아 계약에 넣지 않았다.**
+- [x] `WebSurfaceMetrics`, `webBackingSize`, `retainedBackingSize`, `WebDisplayComposition`과 공통 표면 옵션(`maxRasterScale`, `retainedBackingPixelLimit`)을 `@urivf/core`로 옮긴다. 엔진 패키지는 SDK를 가져올 수 없으므로 SDK와 두 엔진이 함께 의존하는 core에 둔다. `@urivf/skia-web`은 기존 이름으로 재수출한다. core의 새 공개 모듈은 [`hosting/web-surface`](Urivf/src/hosting/web-surface.ts)다.
+- [x] `sha256`, `RenderFailureStage`, `WebRenderMode`, `WebRenderPath`와 뷰 백킹 예산을 CanvasKit 로더와 워커 프로토콜에서 SDK 공통 모듈로 옮긴다. [`stageResources`](Urivf/sdk/src/backends/browser/render-resources.ts)는 두 렌더러가 함께 쓰므로 공통에 두고 `WebSkiaResourceSource` 대신 SDK의 자원 원본 타입을 받는다. Vello의 picture 예산은 워커 상수 `workerResourceBytes`와 분리한다. 공통 모듈은 [render-common.ts](Urivf/sdk/src/backends/browser/render-common.ts)와 [digest.ts](Urivf/sdk/src/backends/browser/digest.ts)이고, Vello의 예산은 값(96 MiB)을 그대로 둔 채 `VelloDisplay`의 상수가 됐다.
 
 #### 백엔드 모듈
 
-- [ ] **Ganesh** — `backends/browser/ganesh/`에 [CanvasKit 로더](Urivf/sdk/src/backends/browser/canvaskit.ts), `GaneshDisplay`, [렌더 워커](Urivf/sdk/src/backends/browser/renderer-worker.ts)와 워커용 자원 전송을 모은다. [BrowserRenderer](Urivf/sdk/src/backends/browser/renderer.ts)의 워커 예약, probe, 공유 메모리 검사와 실패 후 재시작을 Ganesh 백엔드가 제공하는 선택적 경로로 옮긴다. `BrowserRenderer`에는 뷰 수명, 제출 전 검사, 플랫폼 뷰 합성과 통계를 남긴다. 워커 경로가 없는 백엔드는 direct로만 연다. `direct`, `auto`, `worker-transfer`, `worker-shared`의 선택과 실패 보고는 그대로여야 한다.
-- [ ] **Vello** — `backends/browser/vello/`에 [VelloDisplay](Urivf/sdk/src/backends/browser/vello-display.ts), [지원 표](Urivf/sdk/src/backends/browser/vello-support.ts)와 차용 모듈을 둔다. `VelloDisplay`는 picture 프레임, 이미지 픽셀과 문단 타일을 종류별 공급자로 받는다. 이후 단계는 공급자만 교체한다. `useCpuRasterization()` 호출은 차용 모듈 안으로 옮긴다.
-- [ ] [createWebServices](Urivf/sdk/src/backends/browser/services.ts), [스타일시트 폰트](Urivf/sdk/src/backends/browser/stylesheet-fonts.ts), [앱 시작](Urivf/sdk/src/frontend/dom/application.ts)의 대체 폰트 요청과 `readWebApplicationDiagnostics`가 `library` 대신 계약을 받는다. 공통 코드에서 `render.vello`로 갈리는 분기는 백엔드의 속성으로 옮긴다. picture 지연 컴파일 여부와 대화창 지원 여부가 여기에 해당한다.
+- [x] **Ganesh** — `backends/browser/ganesh/`에 [CanvasKit 로더](Urivf/sdk/src/backends/browser/ganesh/canvaskit.ts), `GaneshDisplay`, [렌더 워커](Urivf/sdk/src/backends/browser/ganesh/renderer-worker.ts)와 워커용 자원 전송을 모은다. [BrowserRenderer](Urivf/sdk/src/backends/browser/renderer.ts)의 워커 예약, probe, 공유 메모리 검사와 실패 후 재시작을 Ganesh 백엔드가 제공하는 선택적 경로로 옮긴다. `BrowserRenderer`에는 뷰 수명, 제출 전 검사, 플랫폼 뷰 합성과 통계를 남긴다. 워커 경로가 없는 백엔드는 direct로만 연다. `direct`, `auto`, `worker-transfer`, `worker-shared`의 선택과 실패 보고는 그대로여야 한다. 선택적 경로는 [worker-route.ts](Urivf/sdk/src/backends/browser/ganesh/worker-route.ts)의 `GaneshWorkerRoute`다.
+- [x] **Vello** — `backends/browser/vello/`에 [VelloDisplay](Urivf/sdk/src/backends/browser/vello/display.ts), [지원 표](Urivf/sdk/src/backends/browser/vello/support.ts)와 차용 모듈을 둔다. `VelloDisplay`는 picture 프레임, 이미지 픽셀과 문단 타일을 종류별 공급자로 받는다. 이후 단계는 공급자만 교체한다. `useCpuRasterization()` 호출은 차용 모듈 안으로 옮긴다. 차용 모듈은 [borrowed.ts](Urivf/sdk/src/backends/browser/vello/borrowed.ts)이고, CanvasKit이 없는 빌드의 picture 프레임은 [pictures.ts](Urivf/sdk/src/backends/browser/vello/pictures.ts)가 보관한다.
+- [x] [createWebServices](Urivf/sdk/src/backends/browser/services.ts), [스타일시트 폰트](Urivf/sdk/src/backends/browser/stylesheet-fonts.ts), [앱 시작](Urivf/sdk/src/frontend/dom/application.ts)의 대체 폰트 요청과 `readWebApplicationDiagnostics`가 `library` 대신 계약을 받는다. 공통 코드에서 `render.vello`로 갈리는 분기는 백엔드의 속성으로 옮긴다. picture 지연 컴파일 여부와 대화창 지원 여부가 여기에 해당한다.
 
 #### 선택과 시작 순서
 
-- [ ] [selectWebRender](Urivf/sdk/src/backends/browser/render-selection.ts)가 선택한 프로필의 파일과 ABI만 검사한다. `WebRenderSupply.canvasKitManifest`는 선택 사항으로 바꾼다. [providers.ts](Urivf/sdk/src/runtime/providers.ts)에서 Vello의 필수 파일을 Vello manifest 기준으로 만든다. Vello에는 Skia ABI를 요구하지 않고 Vello의 loader ABI와 공통 wire ABI를 각각 검사한다. [생성기](Urivf/eng/generate-providers.mjs)의 스키마와 검증기를 함께 바꾸고 [web.json](Urivf/sdk/providers/web.json)과 [schema.json](Urivf/sdk/providers/schema.json)을 재생성한다. Ganesh의 ABI 검사는 유지한다.
-- [ ] [`defineRenderProfiles`](Urivf/sdk/src/runtime/render-profiles.ts)의 기존 목록 검증을 유지한다. URL·SDK 옵션이 빌드에 없는 프로필을 요청하면 어떤 manifest도 읽기 전에 거절한다. `prepareWebGraphics`, `openApplication`, [대화창](Urivf/sdk/src/frontend/dom/dialog-windows.ts)이 같은 선택 결과를 쓴다.
-- [ ] [앱 시작](Urivf/sdk/src/frontend/dom/application.ts)은 선택 결과에 따라 해당 백엔드 모듈만 `import()`하고, 백엔드를 연 뒤 `BrowserRenderer`와 서비스를 만든다. `prepareWebGraphics`도 선택한 백엔드의 런타임만 미리 연다. `WebApplicationOptions`의 `canvasKitRoot`와 `canvasKitManifest`는 CanvasKit을 공급하는 빌드에서만 받는다. CanvasKit manifest는 Vello manifest처럼 필요한 백엔드가 읽는다. [Vite 진입점](Urivf/sdk/tooling/vite/src/client.mjs)은 프로필을 정하기 전에 `native-manifest.json`을 요청하지 않는다.
+- [x] [selectWebRender](Urivf/sdk/src/backends/browser/render-selection.ts)가 선택한 프로필의 파일과 ABI만 검사한다. `WebRenderSupply.canvasKitManifest`는 선택 사항으로 바꾼다. [providers.ts](Urivf/sdk/src/runtime/providers.ts)에서 Vello의 필수 파일을 Vello manifest 기준으로 만든다. Vello에는 Skia ABI를 요구하지 않고 Vello의 loader ABI와 공통 wire ABI를 각각 검사한다. [생성기](Urivf/eng/generate-providers.mjs)의 스키마와 검증기를 함께 바꾸고 [web.json](Urivf/sdk/providers/web.json)과 [schema.json](Urivf/sdk/providers/schema.json)을 재생성한다. Ganesh의 ABI 검사는 유지한다. **선택 단계에 manifest ABI 검사를 새로 넣지는 않았다.** 이전에도 없었고, 각 로더가 manifest ABI를 계속 검사한다. 넣으면 같은 고장의 실패 보고가 바뀐다.
+- [x] [`defineRenderProfiles`](Urivf/sdk/src/runtime/render-profiles.ts)의 기존 목록 검증을 유지한다. URL·SDK 옵션이 빌드에 없는 프로필을 요청하면 어떤 manifest도 읽기 전에 거절한다. `prepareWebGraphics`, `openApplication`, [대화창](Urivf/sdk/src/frontend/dom/dialog-windows.ts)이 같은 선택 결과를 쓴다.
+- [x] [앱 시작](Urivf/sdk/src/frontend/dom/application.ts)은 선택 결과에 따라 해당 백엔드 모듈만 `import()`하고, 백엔드를 연 뒤 `BrowserRenderer`와 서비스를 만든다. `prepareWebGraphics`도 선택한 백엔드의 런타임만 미리 연다. `WebApplicationOptions`의 `canvasKitRoot`와 `canvasKitManifest`는 CanvasKit을 공급하는 빌드에서만 받는다. CanvasKit manifest는 Vello manifest처럼 필요한 백엔드가 읽는다. [Vite 진입점](Urivf/sdk/tooling/vite/src/client.mjs)은 프로필을 정하기 전에 `native-manifest.json`을 요청하지 않는다. 두 백엔드를 이름으로 아는 곳은 [render-backends.ts](Urivf/sdk/src/backends/browser/render-backends.ts)의 동적 import 하나뿐이다.
 
 #### 검증
 
-- [ ] **import 경계** — 빌드한 SDK에서 앱 시작 모듈부터 정적 import를 따라가는 테스트를 추가한다. `@urivf/skia-web`, `canvaskit-wasm`, `@urivf/vello-web`과 두 백엔드 폴더에 닿으면 실패한다. Vello 폴더에서는 차용 모듈의 동적 import를 거쳐야만 Skia 패키지에 닿는다.
-- [ ] **계약** — 같은 사례를 Ganesh 백엔드와 차용 중인 Vello 백엔드에 실행한다. [기존 CanvasKit 자원 테스트](Urivf/tests/web-resource-service.test.mjs)와 [표시·해제 테스트](Urivf/tests/vello-display.test.mjs)는 옮긴 경로에서 그대로 통과해야 한다. [프로필 테스트](Urivf/tests/render-profiles.test.mjs)에서 Vello가 두 런타임의 파일을 모두 요구하던 사례는 Vello 파일만으로 선택되는 것으로 바꾼다.
-- [ ] **CanvasKit 없는 시작** — CanvasKit을 공급하지 않는 구성에서 각 Vello 프로필로 폰트와 문단이 없는 도형 뷰를 연다. CanvasKit 요청을 차단한 채 리사이즈와 두 번째 뷰 열기를 확인하고 시도 횟수가 0건인지 센다. 텍스트나 이미지를 요청하면 서비스 이름과 함께 실패해야 한다.
-- [ ] **회귀** — Ganesh 단독 구성에서 네 `renderMode`가 동작하고 Vello 런타임 요청이 0건이어야 한다. 기존 샘플의 Vello 프로필은 차용 서비스 네 개를 보고하고 [샘플 비교](Urivf/tests/vello-apps.browser.mjs) 결과가 w7.1 전과 같아야 한다.
+- [x] **import 경계** — 빌드한 SDK에서 앱 시작 모듈부터 정적 import를 따라가는 테스트를 추가한다. `@urivf/skia-web`, `canvaskit-wasm`, `@urivf/vello-web`과 두 백엔드 폴더에 닿으면 실패한다. Vello 폴더에서는 차용 모듈의 동적 import를 거쳐야만 Skia 패키지에 닿는다. [render-import-boundary.test.mjs](Urivf/tests/render-import-boundary.test.mjs)가 이 검사를 한다.
+- [x] **계약** — 같은 사례를 Ganesh 백엔드와 차용 중인 Vello 백엔드에 실행한다. [기존 CanvasKit 자원 테스트](Urivf/tests/web-resource-service.test.mjs)와 [표시·해제 테스트](Urivf/tests/vello-display.test.mjs)는 옮긴 경로에서 그대로 통과해야 한다. [프로필 테스트](Urivf/tests/render-profiles.test.mjs)에서 Vello가 두 런타임의 파일을 모두 요구하던 사례는 Vello 파일만으로 선택되는 것으로 바꾼다. 공통 사례는 [render-backend-contract.test.mjs](Urivf/tests/render-backend-contract.test.mjs)에 있다.
+- [x] **CanvasKit 없는 시작** — CanvasKit을 공급하지 않는 구성에서 각 Vello 프로필로 폰트와 문단이 없는 도형 뷰를 연다. CanvasKit 요청을 차단한 채 리사이즈와 두 번째 뷰 열기를 확인하고 시도 횟수가 0건인지 센다. 텍스트나 이미지를 요청하면 서비스 이름과 함께 실패해야 한다. [render-backends.browser.mjs](Urivf/tests/render-backends.browser.mjs)가 빌드한 SDK를 `openApplication`으로 직접 연다.
+- [x] **회귀** — Ganesh 단독 구성에서 네 `renderMode`가 동작하고 Vello 런타임 요청이 0건이어야 한다. 기존 샘플의 Vello 프로필은 차용 서비스 네 개를 보고하고 [샘플 비교](Urivf/tests/vello-apps.browser.mjs) 결과가 w7.1 전과 같아야 한다. 워커 모듈은 Vite 빌드에서만 열리므로 네 `renderMode`는 Testbed 3을 `["ganesh-webgl2"]`만으로 빌드해 `paths ganesh`로 확인했다.
+
+#### w7.1 결과
+
+Rust와 Wasm은 그대로다. [scene.rs](Urivf/engine/vello-web/rust/scene.rs)에서는 지원 표를 읽는 테스트 코드의 경로 세 줄만 바꿨다. 다시 빌드한 런타임은 ABI 4이고 `vello-web.wasm`(`f982c1fb…67a0cd`)과 `vello-web.mjs`(`b87277d1…44144b`)의 해시가 변경 전과 같다.
+
+| 검사 | 변경 전 | 변경 후 |
+| --- | --- | --- |
+| `node --test "Urivf/tests/*.test.mjs"` | 115개 통과 | 137개 통과. 기존 115개에 프로필 선택 3개, import 경계 6개, 계약 13개를 더했다. |
+| `node --test "Urivf/sdk/tests/*.test.mjs"` | 11개 통과 | 11개 통과 |
+| Vello crate `cargo test` | 63개 통과 | 63개 통과 |
+| [GPU 표면](Urivf/tests/vello-surfaces.browser.mjs) | `maxDifference` 0 | `maxDifference` 0 |
+| 샘플 비교 `panels`, `testbed`, `magnifier` | 통과 | 통과. 출력한 픽셀 차이가 모두 같다. |
+| 샘플 비교 `cupertino`, `effects` | 통과 | 통과. 아래 값만 다르다. |
+| 샘플 비교 `paths` | Ganesh `direct`, `auto` → `worker-shared`, `worker-transfer`, 워커를 막은 `worker-shared` → `direct`와 `worker-script` 실패 보고. Vello는 두 프로필 모두 `direct`. | 같다. Vello 뷰는 차용 서비스 네 개를 보고하고, 각 렌더러의 뷰는 상대 렌더러의 백엔드 청크를 받지 않는다. |
+| 샘플 비교 `frames home` | 메인 스레드 중앙값 3.42 / 5.65 / 4.14 ms | 3.07 / 5.51 / 3.50 ms. 순서는 Ganesh, WebGPU, WebGL2다. |
+
+`cupertino`의 홈·대화창 차이와 `effects`의 누적 카운터, DOM 비교 픽셀 수, 물결 샘플의 링 위치는 실행마다 달라진다. 변경 후 빌드로 두 번 더 돌렸을 때 두 실행 사이의 폭이 변경 전후의 폭과 같았다. 예를 들어 DPR 1의 Cupertino 홈은 같은 빌드에서 0.0484와 0.0427이 모두 나왔다. 블러 품질별 차이, 스크롤, 리사이즈, 장면과 물 비교처럼 고정된 값은 변경 전과 일치했다.
+
+새로 추가한 검사의 결과다.
+
+- **CanvasKit 없는 시작** — `vello-webgpu`와 `vello-webgl2` 모두 도형 뷰를 열고 리사이즈한 뒤 두 번째 뷰를 열었다. CanvasKit 요청은 0건이다. 통계는 서비스 네 개를 모두 사용 불가로 보고하고, 문단 배치, 이미지 생성과 경로 질의는 `WebBackendServiceError`로 서비스 이름을 알리며 실패한다.
+- **Ganesh 단독** — Ganesh만 선언한 Testbed 3 빌드에는 Vello 런타임 파일이 없다. 네 `renderMode`의 경로와 실패 보고가 세 프로필 빌드와 같고 Vello 요청은 0건이다. 빌드한 SDK에 CanvasKit만 공급해 직접 연 구성에서도 `direct`로 그리며 Vello 요청이 0건이고, `vello-webgpu`를 요청하면 어떤 요청도 보내기 전에 거절한다.
+- Ganesh 단독 빌드에도 Vello 백엔드와 로더의 JS 청크는 요청되지 않는 파일로 들어간다. 프로필별로 번들을 나누는 일은 w7.6에 남긴다.
 
 ### w7.2 두 Vello 프로필을 하나의 wgpu 실행기로 통합
 
@@ -172,7 +195,7 @@ w7.1은 TypeScript의 경계만 바꾸고 화면과 Wasm을 그대로 둔다. w7
 
 - [ ] 기존 `GpuFrame`과 `GpuPasses`를 공통화한다. 두 경로 모두 `vello_gpu::Renderer`, `Resources`, `TextureBindings`와 wgpu 명령 인코더를 사용한다. 장면, 이미지 업로드, 효과, 캡처, 화면 제출을 이 실행기로 옮긴다.
 - [ ] 마지막 제출 뒤 `Queue::on_submitted_work_done`으로 프레임 완료를 추적한다. GL에서는 새 프레임이 없을 때도 [비차단 폴링](https://github.com/gfx-rs/wgpu/blob/v30.0.2/wgpu/src/api/queue.rs#L305-L324)으로 콜백을 진행시킨다. 분할 표면이 모두 끝난 뒤에만 프레임 참조를 반납한다. 장치·컨텍스트 손실 시 이전 세대의 완료 통지를 무시하고 같은 프로필로 복구한다.
-- [ ] [VelloDisplay](Urivf/sdk/src/backends/browser/vello-display.ts)에서 GL fence와 `finish()`에 의존하는 종료 처리를 wgpu 완료 통지로 교체한다. `WebGlRenderer`, `GlFrame`, `GlPasses`, 전용 GLSL 컴파일·바인딩과 불필요해진 `web-sys` 기능을 Vello 코드에서 제거한다. 이전 구현과의 비교는 별도 기준 빌드로 한다.
+- [ ] [VelloDisplay](Urivf/sdk/src/backends/browser/vello/display.ts)에서 GL fence와 `finish()`에 의존하는 종료 처리를 wgpu 완료 통지로 교체한다. `WebGlRenderer`, `GlFrame`, `GlPasses`, 전용 GLSL 컴파일·바인딩과 불필요해진 `web-sys` 기능을 Vello 코드에서 제거한다. 이전 구현과의 비교는 별도 기준 빌드로 한다.
 - [ ] 로더와 Wasm의 인터페이스가 바뀌는 이 단계부터 Vello ABI를 현재의 4와 구분한다. [빌드 스크립트](Urivf/eng/build-vello.mjs), [런타임 계약](Urivf/sdk/tooling/contracts/src/web-runtime.mjs), Rust와 manifest를 함께 갱신한다. 이전 로더와 새 Wasm을 섞으면 초기화 단계에서 거절한다. w7.3과 w7.4에서 자원 등록 API가 바뀔 때도 같은 절차를 따른다.
 - [ ] w7.1의 CanvasKit 없는 도형 뷰를 두 프로필의 wgpu 경로에서 다시 연다. 기존 샘플은 차용 서비스로 계속 실행하며 [샘플 비교](Urivf/tests/vello-apps.browser.mjs)로 이관 전후 화면을 비교한다.
 
@@ -213,7 +236,7 @@ w7.1은 TypeScript의 경계만 바꾸고 화면과 Wasm을 그대로 둔다. w7
 
 #### Vello의 문단 타일 경로 제거
 
-- [ ] [VelloDisplay](Urivf/sdk/src/backends/browser/vello-display.ts)가 중첩 picture와 전경 표면까지 문단 ID·세대를 레이아웃에 연결한다. JS와 Wasm 사이에는 레이아웃 핸들을 전달하고 매 프레임 글리프 배열을 복사하지 않는다. `paragraphRaster`, 픽셀을 받는 `registerParagraph`, `frame-rasters` 재시도와 타일 캐시를 제거한다. [지원 표](Urivf/sdk/src/backends/browser/vello-support.ts)와 Rust 테스트도 실제 글리프 그리기 경로에 맞춘다.
+- [ ] [VelloDisplay](Urivf/sdk/src/backends/browser/vello/display.ts)가 중첩 picture와 전경 표면까지 문단 ID·세대를 레이아웃에 연결한다. JS와 Wasm 사이에는 레이아웃 핸들을 전달하고 매 프레임 글리프 배열을 복사하지 않는다. `paragraphRaster`, 픽셀을 받는 `registerParagraph`, `frame-rasters` 재시도와 타일 캐시를 제거한다. [지원 표](Urivf/sdk/src/backends/browser/vello/support.ts)와 Rust 테스트도 실제 글리프 그리기 경로에 맞춘다.
 - [ ] [로더](Urivf/engine/vello-web/src/loader.ts)의 문단 등록 API 변경을 w7.2의 절차대로 Vello ABI에 반영한다. 기존 프레임의 문단 명령 형식은 유지한다.
 - [ ] 차용 모듈에서 텍스트·폰트를 제거한다. 통계의 차용 목록이 비어야 하고, CanvasKit을 함께 공급하는 빌드에서도 Vello 뷰는 CanvasKit 요청을 0건으로 유지해야 한다.
 
@@ -221,7 +244,7 @@ w7.1은 TypeScript의 경계만 바꾸고 화면과 Wasm을 그대로 둔다. w7
 
 두 Vello 프로필에서 Urivf는 같은 WGSL 소스와 바인딩 정보를 wgpu에 넘긴다. WebGL2에 필요한 GLSL 변환은 wgpu에 맡긴다. Urivf의 셰이더 코드에서 브라우저 API를 직접 호출하지 않는다. 공통 효과는 프래그먼트 셰이더, uniform 버퍼, 입력 텍스처와 별도 렌더 타깃으로 구성한다. WebGL2에서 쓸 수 없는 컴퓨트 셰이더와 스토리지 버퍼·텍스처는 공통 경로에서 제외한다.
 
-[지원 표](Urivf/sdk/src/backends/browser/vello-support.ts)의 `partial`과 `refused`를 출발점으로 삼는다. **지원 범위**와 **실행 경로**를 분리해 기록한다. 매개변수와 프로필에 따라 Vello 직접 처리, 추가 GPU 패스, 명시적 거절 중 하나를 택한다. 아래의 **1차 필수** 항목까지 이번 인수에 포함한다.
+[지원 표](Urivf/sdk/src/backends/browser/vello/support.ts)의 `partial`과 `refused`를 출발점으로 삼는다. **지원 범위**와 **실행 경로**를 분리해 기록한다. 매개변수와 프로필에 따라 Vello 직접 처리, 추가 GPU 패스, 명시적 거절 중 하나를 택한다. 아래의 **1차 필수** 항목까지 이번 인수에 포함한다.
 
 | 순서 | 현재 제약 | 구현과 판정 |
 | --- | --- | --- |
@@ -251,7 +274,7 @@ w7.1은 TypeScript의 경계만 바꾸고 화면과 Wasm을 그대로 둔다. w7
 
 | 검사 | 통과 조건 |
 | --- | --- |
-| 렌더러 경계 | SDK 앱 시작 모듈의 정적 import가 `@urivf/skia-web`, `canvaskit-wasm`, `@urivf/vello-web`과 두 백엔드 폴더에 닿지 않는다. Vello 백엔드 폴더에는 Skia 패키지로 가는 import가 없고 통계의 차용 목록이 비어 있다. w7.1을 마친 시점에 세 프로필의 기존 테스트와 샘플 비교 결과가 변경 전과 같았다는 기록을 남긴다. |
+| 렌더러 경계 | SDK 앱 시작 모듈의 정적 import가 `@urivf/skia-web`, `canvaskit-wasm`, `@urivf/vello-web`과 두 백엔드 폴더에 닿지 않는다. Vello 백엔드 폴더에는 Skia 패키지로 가는 import가 없고 통계의 차용 목록이 비어 있다. w7.1을 마친 시점에 세 프로필의 기존 테스트와 샘플 비교 결과가 변경 전과 같았다는 [기록](#w71-결과)을 남긴다. |
 | Vello 전용 빌드 | 깨끗한 환경에서 WebGPU 단독, WebGL2 단독, Vello 두 프로필 구성을 각각 설치·빌드한다. 앱의 npm·대상별 Cargo 의존 트리, 번들 입력과 배포물에 Skia·CanvasKit이 없고 Vello 런타임에 `vello_cpu`가 링크되지 않는다. dev와 release 모두 통과한다. |
 | 백엔드 선택 | 두 API가 있는 브라우저에서 각 프로필의 요청값과 실제 wgpu 어댑터를 대조한다. WebGPU를 끄면 `vello-webgl2`는 동작하고 `vello-webgpu`는 원인을 보고한다. WebGL2를 차단하면 반대로 동작한다. |
 | Vello 공통 실행기 | Wasm 대상 기능 트리와 실행 기록에서 두 프로필 모두 `vello_gpu::Renderer`와 wgpu를 사용한다. Vello 전용 GL 실행기와 직접 GL 셰이더 컴파일 경로가 없다. |
@@ -283,8 +306,11 @@ w7.1에서 SDK의 import 경계 테스트와 두 백엔드에 함께 실행하�
 cargo tree --locked --manifest-path Urivf/engine/vello-web/Cargo.toml --target wasm32-unknown-unknown -e features
 cargo test --locked --manifest-path Urivf/engine/vello-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo
 node --test Urivf/tests/render-profiles.test.mjs Urivf/tests/vello-wire.test.mjs Urivf/tests/vello-display.test.mjs
+node --test Urivf/tests/render-import-boundary.test.mjs Urivf/tests/render-backend-contract.test.mjs
+node Urivf/tests/render-backends.browser.mjs
 node Urivf/tests/vello-surfaces.browser.mjs
 node Urivf/tests/vello-apps.browser.mjs paths
+node Urivf/tests/vello-apps.browser.mjs paths ganesh  # Testbed 3을 Ganesh 단독으로 빌드했을 때
 node Urivf/tests/vello-apps.browser.mjs effects
 node Urivf/tests/vello-apps.browser.mjs frames home
 ```

@@ -97,7 +97,7 @@ A render profile selects the renderer and the GPU API. List the profiles a build
 
 Android 13 x64 emulator testing with WebView 109 covered Ganesh and Vello WebGL2. WebGPU was unavailable. Physical Android devices remain unverified.
 
-Vello uses CanvasKit for paragraphs and images. SkSL without WGSL, rotated shader paints, some blends and image filters are refused before submission. [Command support](../../src/backends/browser/vello-support.ts) · [Measurements and platform results](../../../../work5.md#w55-비교와-인수)
+Vello uses CanvasKit for paragraphs and images. SkSL without WGSL, rotated shader paints, some blends and image filters are refused before submission. [Command support](../../src/backends/browser/vello/support.ts) · [Measurements and platform results](../../../../work5.md#w55-비교와-인수)
 
 
 Set `urivf.crossOriginIsolated` in the app's `package.json`. The default, `true`, adds `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` to web development and preview responses and to the Tauri app. Set it to `false` and restart the server or rebuild Tauri to disable the policy. With the setting disabled, pass `--cross-origin-isolated` to `urivf dev` or `urivf run` for a web session to enable it. The renderer checks shared-memory support separately at runtime.

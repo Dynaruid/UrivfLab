@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { freezeFrame, resourceKey } from '@urivf/core/ui/frame';
-import { VelloDisplay } from '../sdk/dist/backends/browser/vello-display.js';
+import { VelloDisplay } from '../sdk/dist/backends/browser/vello/display.js';
 
 const owner = Object.freeze({ id: 'vello-display', generation: 1 });
 
@@ -168,14 +168,16 @@ class Surface {
 
 async function open(api = 'webgl2', options = {}, library = {}) {
   const surfaces = [];
-  const report = { failures: [], refused: [], recovered: 0, lost: [], textures: [], cpu: 0 };
+  const report = { failures: [], refused: [], recovered: 0, lost: [], textures: [] };
+  const source = library.resourceSource ?? (() => assert.fail('no resources'));
+  // One supplier per kind, as the backend gives the display.
   const display = new VelloDisplay(
     {
-      resourceSource: library.resourceSource ?? (() => assert.fail('no resources')),
-      setResourceRetirementListener: (listener) => (report.retire = listener),
-      imagePixels: library.imagePixels ?? (() => assert.fail('no images')),
-      paragraphRaster: library.paragraphRaster ?? (() => assert.fail('no paragraphs')),
-      useCpuRasterization: () => report.cpu++,
+      kindOf: (resource) => source(resource).kind,
+      pictures: { frame: (resource) => source(resource).frame },
+      images: { pixels: library.imagePixels ?? (() => assert.fail('no images')) },
+      paragraphs: { raster: library.paragraphRaster ?? (() => assert.fail('no paragraphs')) },
+      setRetirementListener: (listener) => (report.retire = listener),
     },
     owner,
     api,
@@ -412,10 +414,11 @@ test('a retained backing grows ahead of the view and keeps the frame in its corn
   display.dispose();
 });
 
-test('captures of a Vello view draw on the CPU, not on a hidden WebGL2 context', async () => {
+test('a display stops listening for retired resources when it closes', async () => {
   const { display, report } = await open('webgpu');
-  assert.equal(report.cpu, 1);
+  assert.equal(typeof report.retire, 'function');
   display.dispose();
+  assert.equal(report.retire, undefined);
 });
 
 test('an image uploads once, as pixels, and its texture goes when the image retires', async () => {

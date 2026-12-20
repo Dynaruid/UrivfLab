@@ -4,16 +4,24 @@ import type { RendererEvents } from '@urivf/core/hosting/renderer-events';
 import type { FrameDiagnostics } from '@urivf/core/ui/frame';
 import { encodeFrame } from '@urivf/core/ui/frame-wire';
 import { maxWebFrameBytes } from '@urivf/core/ui/web-frame-wire';
-import type { FrameBuildToken, PaintFrame, SubmitResult } from '@urivf/core/ui/types';
-import type { WebSkiaLibrary, WebSurfaceMetrics } from '@urivf/skia-web/library';
-import { renderCapacity, sharedHeaderWords, sharedSlotBytes } from './render-protocol.ts';
+import type { FrameBuildToken, PaintFrame, ResourceId, SubmitResult } from '@urivf/core/ui/types';
+import { webBackingSize } from '@urivf/core/hosting/web-surface';
+import type { WebSurfaceMetrics } from '@urivf/core/hosting/web-surface';
+import type { WebWorkerFrames } from '../render-backend.ts';
+import type { RenderResourceSource } from '../render-resources.ts';
+import {
+  renderCapacity,
+  sharedHeaderWords,
+  sharedSlotBytes,
+  workerBackingPixelLimit,
+} from './render-protocol.ts';
 import type { RenderPacket, RenderReply, WorkerDisplayComposition } from './render-protocol.ts';
-import type { DomViewFrame } from './platform-views.ts';
-import { RenderResourceSender } from './render-resources.ts';
-import type { RenderRegistration } from './render-resources.ts';
+import type { DomViewFrame } from '../platform-views.ts';
+import { RenderResourceSender } from './render-resource-sender.ts';
+import type { RenderRegistration } from './render-resource-sender.ts';
 import { RenderWorkerError } from './render-worker-port.ts';
 import type { RenderWorkerPort } from './render-worker-port.ts';
-import type { WebRenderTelemetry } from './render-telemetry.ts';
+import type { WebRenderTelemetry } from '../render-telemetry.ts';
 
 interface PendingFrame {
   readonly token: FrameBuildToken;
@@ -27,7 +35,7 @@ interface PendingFrame {
   submitted: boolean;
 }
 
-export class RenderWorkerFrames {
+export class RenderWorkerFrames implements WebWorkerFrames {
   private readonly pending = new Map<number, PendingFrame>();
   private readonly buffers: ArrayBuffer[] = [];
   private readonly slots = Array.from({ length: renderCapacity }, () => false);
@@ -45,15 +53,16 @@ export class RenderWorkerFrames {
   constructor(
     private readonly port: RenderWorkerPort,
     private readonly shared: SharedArrayBuffer | undefined,
-    library: WebSkiaLibrary,
+    source: (resource: ResourceId) => RenderResourceSource,
     private readonly events: RendererEvents,
     private readonly telemetry: WebRenderTelemetry,
     private readonly inputTimeOrigin: number,
     private readonly onFailure: (error: RenderWorkerError) => void,
     private readonly submitPrepared: () => void,
+    private readonly maxRasterScale: number | undefined,
   ) {
     this.header = shared ? new Int32Array(shared, 0, sharedHeaderWords) : undefined;
-    this.resources = new RenderResourceSender(library, (resource) =>
+    this.resources = new RenderResourceSender(source, (resource) =>
       port.post({ kind: 'release', resource }),
     );
     port.watch(
@@ -123,6 +132,16 @@ export class RenderWorkerFrames {
   }
 
   updateMetrics(metrics: WebSurfaceMetrics): void {
+    const { width, height } = webBackingSize(metrics, this.maxRasterScale);
+    if (width * height > workerBackingPixelLimit) {
+      this.fail(
+        new RenderWorkerError(
+          'worker-budget',
+          'Resized Web backing exceeds the worker memory reservation',
+        ),
+      );
+      return;
+    }
     try {
       this.port.post({ kind: 'metrics', metrics });
     } catch (error) {

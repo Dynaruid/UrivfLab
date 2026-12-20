@@ -32,6 +32,7 @@
     "./hosting/semantics-geometry": "./dist/hosting/semantics-geometry.js",
     "./hosting/scene-composition": "./dist/hosting/scene-composition.js",
     "./hosting/platform-views": "./dist/hosting/platform-views.js",
+    "./hosting/web-surface": "./dist/hosting/web-surface.js",
     "./ui/platform-view-scene": "./dist/ui/platform-view-scene.js",
     "./services/text-editing": "./dist/services/text-editing.js",
     "./services/spell-check": "./dist/services/spell-check.js",

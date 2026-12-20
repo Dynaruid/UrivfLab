@@ -36,6 +36,7 @@ import { isCurrent, resourceKey } from '@urivf/core/ui/frame';
 import type { FrameDiagnostics } from '@urivf/core/ui/frame';
 import { RendererEvents } from '@urivf/core/hosting/renderer-events';
 import type { PlatformViewDrawRange } from '@urivf/core/hosting/platform-views';
+import type { WebDisplayComposition as DisplayComposition } from '@urivf/core/hosting/web-surface';
 import { platformViewDrawCommands } from '@urivf/core/ui/platform-view-scene';
 import { freezeTextInput, freezeTextLayout, freezeTextRect, textRange } from '@urivf/core/ui/text';
 import { Paint as UiPaint } from '@urivf/core/ui/paint';
@@ -235,10 +236,7 @@ function refuseWebGL2Backdrop(): never {
   throw new Error('A WebGL2 backdrop effect cannot be drawn by CPU replay');
 }
 
-export interface WebDisplayComposition {
-  readonly background: PlatformViewDrawRange;
-  readonly layers: readonly { canvas: WebSkiaCanvas; range: PlatformViewDrawRange }[];
-}
+export type WebDisplayComposition = DisplayComposition<WebSkiaCanvas>;
 type ImageSource = {
   readonly kind: 'image';
   readonly width: number;
@@ -2106,27 +2104,3 @@ export class WebSkiaLibrary implements Renderer, TextLayoutService, PathQuerySer
     return closing;
   }
 }
-
-/**
- * What a renderer that draws by itself takes from CanvasKit. None of it needs a display
- * surface: fonts, layout, hit testing, decoding, pictures and captures keep working when the
- * page has no WebGL2.
- */
-export type WebResourceService = Pick<
-  WebSkiaLibrary,
-  | 'registerFont'
-  | 'layout'
-  | 'hit'
-  | 'range'
-  | 'instantiateImageCodec'
-  | 'decode'
-  | 'contains'
-  | 'framePictureBackend'
-  | 'rasterize'
-  | 'retirePictures'
-  | 'resourceSource'
-  | 'setResourceRetirementListener'
-  | 'imagePixels'
-  | 'paragraphRaster'
-  | 'useCpuRasterization'
->;

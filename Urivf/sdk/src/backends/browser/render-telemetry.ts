@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import type { FrameBuildToken } from '@urivf/core/ui/types';
-import type { RenderFailureStage, WebRenderMode, WebRenderPath } from './render-protocol.ts';
+import type { RenderFailureStage, WebRenderMode, WebRenderPath } from './render-common.ts';
 
 type Timing =
   | 'mainSubmit'
@@ -25,6 +25,10 @@ export interface WebRenderSelection {
   readonly suppliedProfiles: readonly string[];
   /** Render mode as requested, before a profile resolved `auto`. */
   readonly requestedMode: WebRenderMode;
+  /** Services the renderer takes from CanvasKit, by the names of the backend contract. */
+  readonly borrowedServices: readonly string[];
+  /** Services that fail when called, because the build supplies no CanvasKit to borrow. */
+  readonly unavailableServices: readonly string[];
 }
 export class WebRenderTelemetry {
   readonly started = performance.now();
@@ -162,6 +166,8 @@ export class WebRenderTelemetry {
       renderer: this.selection.renderer,
       gpuBackend: this.selection.gpuBackend,
       suppliedProfiles: this.selection.suppliedProfiles,
+      borrowedServices: Object.freeze([...this.selection.borrowedServices]),
+      unavailableServices: Object.freeze([...this.selection.unavailableServices]),
       gpu: this.gpu,
       surfaceGeneration: this.surfaceGeneration,
       path: this.path,

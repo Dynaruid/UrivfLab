@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import { isAppUrl } from './local-url.ts';
+import { isAppUrl } from '../local-url.ts';
 import { sameRenderSession } from './render-protocol.ts';
 import type {
   RenderCommand,

@@ -97,7 +97,7 @@ npx.cmd --no-install urivf run --app . --target web --base /demo/
 
 Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh와 Vello WebGL2가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다.
 
-Vello도 문단과 이미지에 CanvasKit을 사용합니다. WGSL이 없는 SkSL, 회전한 셰이더 paint, 일부 블렌드와 이미지 필터는 제출 전에 거절합니다. [명령별 지원](../../src/backends/browser/vello-support.ts) · [측정 및 플랫폼별 결과](../../../../work5.md#w55-비교와-인수)
+Vello도 문단과 이미지에 CanvasKit을 사용합니다. WGSL이 없는 SkSL, 회전한 셰이더 paint, 일부 블렌드와 이미지 필터는 제출 전에 거절합니다. [명령별 지원](../../src/backends/browser/vello/support.ts) · [측정 및 플랫폼별 결과](../../../../work5.md#w55-비교와-인수)
 
 
 앱의 `package.json`에서 `urivf.crossOriginIsolated`를 설정합니다. 기본값인 `true`는 웹 개발·미리보기 서버와 Tauri 앱에 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp` 응답 헤더를 추가합니다. 격리를 끄려면 `false`를 지정한 뒤 서버를 다시 시작하거나 Tauri 앱을 다시 빌드합니다. 웹에서 잠시 켜려면 `urivf dev` 또는 `urivf run`에 `--cross-origin-isolated`를 추가합니다. 실행 환경에 따라 격리된 문서에서도 공유 버퍼를 사용할 수 있는지 별도로 검사합니다.

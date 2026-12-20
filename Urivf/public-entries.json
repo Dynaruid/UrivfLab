@@ -20,6 +20,7 @@
     "hosting/semantics-geometry.ts",
     "hosting/scene-composition.ts",
     "hosting/platform-views.ts",
+    "hosting/web-surface.ts",
     "ui/platform-view-scene.ts",
     "services/text-editing.ts",
     "services/spell-check.ts",

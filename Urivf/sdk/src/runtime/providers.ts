@@ -21,9 +21,13 @@ export type ProviderOperatingSystem =
   | 'android'
   | 'ios'
   | 'browser';
+/** The native ABI a profile runs on: that of the one renderer runtime it draws with. */
 export interface ProviderAbi {
   readonly host: number | null;
-  readonly skia: number;
+  /** CanvasKit adapter ABI of a profile that draws with Skia. */
+  readonly skia?: number;
+  /** Loader ABI of a profile that draws with Vello. */
+  readonly vello?: number;
 }
 export interface ProviderCapabilities {
   readonly rendering: Readonly<{
@@ -107,6 +111,7 @@ export interface ProviderCompatibility {
   readonly sdkVersion: string;
   readonly protocolVersion: number;
   readonly skiaAbi: number;
+  readonly velloAbi: number;
   readonly wireAbi: number;
 }
 const targets: readonly PlatformId[] = ['web'];
@@ -119,6 +124,7 @@ const compatibility: ProviderCompatibility = {
   sdkVersion,
   protocolVersion: 1,
   skiaAbi: 1,
+  velloAbi: 4,
   wireAbi: 10,
 };
 function record(value: unknown, label: string): Record<string, unknown> {
@@ -176,12 +182,22 @@ function equal(left: unknown, right: unknown): boolean {
     names.every((name) => Object.hasOwn(r, name) && equal(l[name], r[name]))
   );
 }
-function abi(value: unknown): ProviderAbi {
+/** The ABI of the one runtime `renderer` draws with. A profile declares no other. */
+function abi(
+  value: unknown,
+  renderer: unknown,
+  expected: Pick<ProviderCompatibility, 'skiaAbi' | 'velloAbi'>,
+): ProviderAbi {
   const input = record(value, 'nativeAbi');
-  keys(input, ['host', 'skia'], 'nativeAbi');
+  const vello = renderer === 'vello-gpu';
+  const name = vello ? 'vello' : 'skia';
+  keys(input, ['host', name], 'nativeAbi');
+  const declared = integer(input[name], vello ? 'Vello loader ABI' : 'Skia ABI');
+  if (declared !== (vello ? expected.velloAbi : expected.skiaAbi))
+    throw new Error(`Incompatible provider ${vello ? 'Vello loader' : 'Skia'} ABI`);
   return Object.freeze({
     host: input.host === null ? null : integer(input.host, 'host ABI'),
-    skia: integer(input.skia, 'Skia ABI'),
+    [name]: declared,
   });
 }
 function artifact(value: unknown): ProviderArtifactReference {
@@ -320,9 +336,8 @@ export function validateProvider(
     throw new Error('Incompatible provider version/coreRange/protocolVersion');
   if (input.entry !== '@urivf/sdk/frontend/dom/application')
     throw new Error('Invalid provider implementation entry');
-  const declaredAbi = abi(input.nativeAbi);
-  if (declaredAbi.skia !== expected.skiaAbi || input.wireAbi !== expected.wireAbi)
-    throw new Error('Incompatible provider native ABI/wire ABI');
+  abi(input.nativeAbi, input.renderer, expected);
+  if (input.wireAbi !== expected.wireAbi) throw new Error('Incompatible provider wire ABI');
   const declaredOperations = strings(
       input.operations,
       'operations',
@@ -423,7 +438,7 @@ export function validateProvider(
       throw new Error('Invalid target execution OS/architecture');
     if (arch.some((value) => !declaredArchitectures.includes(value)))
       throw new Error('Undeclared profile architecture');
-    const nativeAbi = abi(profile.nativeAbi),
+    const nativeAbi = abi(profile.nativeAbi, identity.renderer, expected),
       artifactManifest = artifact(profile.artifactManifest),
       caps = capabilities(profile.capabilities),
       verified = qualification(
@@ -432,11 +447,10 @@ export function validateProvider(
         arch,
       );
     if (
-      nativeAbi.skia !== expected.skiaAbi ||
       profile.wireAbi !== expected.wireAbi ||
       (profile.status === 'implemented' && !artifactManifest.entry)
     )
-      throw new Error('Incompatible provider native ABI/wire ABI or missing artifact manifest');
+      throw new Error('Incompatible provider wire ABI or missing artifact manifest');
     if (
       profile.status === 'unsupported' &&
       (caps.rendering.admission !== 'unavailable' ||
@@ -744,7 +758,8 @@ export function createProviderRegistry(): ProviderRegistry {
     },
     qualification,
   };
-  // Vello draws the frame; CanvasKit still lays out text and decodes resources.
+  // Vello draws the frame with its own runtime. Services it still takes from CanvasKit are
+  // borrowed where a build supplies CanvasKit, so the profile requires no CanvasKit file.
   const vello = (profile: 'vello-webgpu' | 'vello-webgl2', api: string) => ({
     id: profile,
     cohorts: [cohort.id],
@@ -756,8 +771,9 @@ export function createProviderRegistry(): ProviderRegistry {
     artifactManifest: {
       entry: '@urivf/vello-web/runtime/manifest.json',
       kind: 'binary',
-      required: [...resources.artifactManifest.required, 'vello-web.mjs', 'vello-web.wasm'],
+      required: ['vello-web.mjs', 'vello-web.wasm'],
     },
+    nativeAbi: { host: null, vello: compatibility.velloAbi },
     qualification: {
       ...qualification,
       scope: 'Browser Vello GPU/' + api + ' implementation',

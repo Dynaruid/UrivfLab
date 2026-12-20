@@ -10,7 +10,6 @@ import {
 } from './canvaskit-loader.ts';
 
 export type { CanvasKitManifest } from './canvaskit-manifest.ts';
-export { sha256 } from './canvaskit-loader.ts';
 interface RuntimeCache {
   readonly key: string;
   readonly assets: Promise<PreparedCanvasKit>;

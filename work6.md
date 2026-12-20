@@ -97,7 +97,7 @@ Windows 11, AMD Radeon 780M, Chromium 156 headless(`--enable-gpu --ignore-gpu-bl
 
 - [x] [브라우저 비교 스크립트](Urivf/tests/vello-apps.browser.mjs)에 프레임 비용 스위트를 넣는다. 위 방법대로 프로필마다 그린 프레임 수, rAF 지연 비율, 프레임당 메인 스레드 시간을 JS·WASM·브라우저 내부로 나눠 출력한다. 장면은 Cupertino 2의 홈 스크롤과 Variable Blur, Testbed 3의 홈 스크롤이다.
 - [x] 프로필당 새 컨텍스트로 3회 돌려 중앙값을 낸다. 순서는 [work5의 benchmark](work5.md#성능)처럼 순환한다. 실행 제한 시간과 `finally` 정리도 같은 규칙을 따른다.
-- [x] `stage`와 `present`는 [Vello 표시 구현](Urivf/sdk/src/backends/browser/vello-display.ts)이 이미 재는 `timing`을 읽는다. 배포 런타임에는 함수 이름이 없으므로 이름별 분해는 이 스위트에 넣지 않는다.
+- [x] `stage`와 `present`는 [Vello 표시 구현](Urivf/sdk/src/backends/browser/vello/display.ts)이 이미 재는 `timing`을 읽는다. 배포 런타임에는 함수 이름이 없으므로 이름별 분해는 이 스위트에 넣지 않는다.
 - [x] 수정 전 값을 이 문서의 표와 같은 조건으로 한 번 더 기록해 기준으로 삼는다.
 
 **완료 조건**은 한 명령으로 세 프로필의 값이 나오고, 지금 빌드에서 위 표와 0.5 ms 이내로 맞는 것이다.

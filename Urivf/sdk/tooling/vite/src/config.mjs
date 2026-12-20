@@ -12,6 +12,7 @@ import {
   inspectRunner,
   prepareRunnerFiles,
   readApp,
+  canvasKitDirectory,
   velloDirectory,
 } from './runner.mjs';
 import { mediaType } from './content.mjs';
@@ -222,6 +223,7 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
       appVersion: version,
       pwa: pwa(),
       renderProfiles: deployment.metadata.renderProfiles,
+      canvasKitRuntime: canvasKitDirectory,
       ...(value.vello ? { velloRuntime: velloDirectory } : {}),
       assets: deployment.metadata.assets,
     });

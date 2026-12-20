@@ -226,15 +226,13 @@
         "entry": "@urivf/vello-web/runtime/manifest.json",
         "kind": "binary",
         "required": [
-          "canvaskit.js",
-          "canvaskit.wasm",
           "vello-web.mjs",
           "vello-web.wasm"
         ]
       },
       "nativeAbi": {
         "host": null,
-        "skia": 1
+        "vello": 4
       },
       "wireAbi": 10,
       "capabilities": {
@@ -291,15 +289,13 @@
         "entry": "@urivf/vello-web/runtime/manifest.json",
         "kind": "binary",
         "required": [
-          "canvaskit.js",
-          "canvaskit.wasm",
           "vello-web.mjs",
           "vello-web.wasm"
         ]
       },
       "nativeAbi": {
         "host": null,
-        "skia": 1
+        "vello": 4
       },
       "wireAbi": 10,
       "capabilities": {

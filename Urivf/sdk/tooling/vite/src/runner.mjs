@@ -25,6 +25,8 @@ import { generateAppLocalizations } from './localizations.mjs';
 export { generateAppLocalizations };
 
 export const viteVersion = supplyVersions.vite;
+/** Where a build serves the CanvasKit runtime and its manifest, under the app root. */
+export const canvasKitDirectory = 'runtime/';
 /** Where a build that supplies a Vello profile serves the Vello runtime, under the app root. */
 export const velloDirectory = 'runtime/vello/';
 
@@ -296,6 +298,8 @@ export function prepareRunnerFiles(value, target) {
     pwa: boolean;
     /** Render profiles this build supplies. The first is the app default. */
     renderProfiles: readonly import('@urivf/sdk/runtime/config').WebRenderProfileId[];
+    /** Directory of the CanvasKit runtime under the app root, when the build supplies it. */
+    canvasKitRuntime?: string;
     /** Directory of the Vello runtime under the app root, when a Vello profile is supplied. */
     velloRuntime?: string;
     assets: readonly import('@urivf/sdk/runtime/config').ResolvedAppAsset[];

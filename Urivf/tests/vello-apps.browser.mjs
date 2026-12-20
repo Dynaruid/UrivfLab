@@ -3,6 +3,8 @@
 // Build the corresponding release Web samples first (see work5.md). Cupertino must be
 // built with all three profiles for its comparison. Images and counters stay in memory.
 // `frames [home|blur|testbed]` prints the cost of a drawn frame (see work6.md).
+// `paths ganesh` is for a Testbed built with `renderProfiles: ["ganesh-webgl2"]` alone: it
+// runs the four render modes and sees that no view asks for anything of Vello.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -405,6 +407,9 @@ async function effects() {
   }
 }
 async function paths() {
+  // Script chunks each renderer's runs fetched, to see that neither fetches the other's code.
+  const chunks = { ganesh: new Set(), vello: new Set() };
+  const alone = process.argv[3] === 'ganesh';
   for (const [profile, mode, init] of [
     ['', 'direct'],
     ['', 'auto'],
@@ -437,7 +442,7 @@ async function paths() {
       },
     ],
     [profiles[2], 'auto', () => Object.defineProperty(navigator, 'gpu', { value: undefined })],
-  ]) {
+  ].filter(([profile]) => !alone || !profile)) {
     const p = await open('test', profile, 1, 'renderMode=' + mode, init);
     let s = await state(p);
     const requests = await p.evaluate(() => [
@@ -453,6 +458,19 @@ async function paths() {
     );
     if (mode === 'worker-shared') assert.equal(s.failures[0].stage, 'worker-script');
     console.log(profile, mode, s.path, s.profile, s.failures, requests);
+    // Vello takes four services from the CanvasKit this build supplies; Ganesh borrows none.
+    assert.deepEqual(
+      s.borrowedServices,
+      profile ? ['text-fonts', 'images', 'pictures-captures', 'path-queries'] : [],
+    );
+    assert.deepEqual(s.unavailableServices, []);
+    for (const name of await p.evaluate(() =>
+      performance
+        .getEntriesByType('resource')
+        .map((entry) => new URL(entry.name).pathname)
+        .filter((name) => name.endsWith('.js')),
+    ))
+      chunks[profile ? 'vello' : 'ganesh'].add(name);
     if (profile) {
       const cdp = await p.context().newCDPSession(p);
       await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
@@ -471,6 +489,13 @@ async function paths() {
     }
     await p.close();
   }
+  if (alone) return;
+  const only = (from, other) => [...chunks[from]].filter((name) => !chunks[other].has(name));
+  // Each renderer's backend is a chunk of its own, fetched only by the views that draw with it.
+  assert.ok(only('vello', 'ganesh').length > 0, 'the Vello backend is its own chunk');
+  assert.ok(only('ganesh', 'vello').length > 0, 'the Ganesh display is its own chunk');
+  console.log('chunks only Vello views fetched', only('vello', 'ganesh').length);
+  console.log('chunks only Ganesh views fetched', only('ganesh', 'vello').length);
 }
 async function benchmark() {
   function measure() {

@@ -27,6 +27,9 @@ const object = (properties) => ({
   properties,
 });
 const wireAbi = registry.descriptor('web').wireAbi;
+// Each profile declares the ABI of the one runtime it draws with.
+const nativeAbis = registry.descriptor('web').profiles.map((profile) => profile.nativeAbi),
+  abiOf = (name) => nativeAbis.find((abi) => abi[name] !== undefined)[name];
 const stable = '(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)';
 const definitions = {
   cohort: object({
@@ -51,10 +54,17 @@ const definitions = {
     gpuImplementation: unique('gpuImplementation'),
     profile: { enum: Object.keys(webRenderProfiles) },
   }),
-  abi: object({
-    host: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] },
-    skia: { const: 1 },
-  }),
+  abi: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['host'],
+    properties: {
+      host: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] },
+      skia: { const: abiOf('skia') },
+      vello: { const: abiOf('vello') },
+    },
+    oneOf: [{ required: ['skia'] }, { required: ['vello'] }],
+  },
   artifact: object({
     entry: {
       anyOf: [
@@ -121,6 +131,13 @@ const profile = object({
 });
 /* oxlint-disable unicorn/no-thenable -- The then property is schema/IR data, not a callable Promise hook. */
 profile.allOf = [
+  {
+    if: {
+      properties: { identity: { properties: { renderer: { const: 'vello-gpu' } } } },
+    },
+    then: { properties: { nativeAbi: { required: ['vello'] } } },
+    else: { properties: { nativeAbi: { required: ['skia'] } } },
+  },
   {
     if: { properties: { status: { const: 'unsupported' } } },
     then: {
@@ -204,7 +221,7 @@ const schema = {
   }),
   $defs: definitions,
   $comment:
-    'The SDK validator additionally checks range compatibility, runtime/host/GPU combinations, duplicate profiles/tools, declared host operations, default profile mirroring, native ABI/manifest identities and qualification consistency. CLI host planning and target execution validation are distinct. Binary bytes remain subject to the target artifact loader.',
+    'The SDK validator additionally checks range compatibility, runtime/host/GPU combinations, duplicate profiles/tools, declared host operations, default profile mirroring, the native ABI of the renderer of each profile, manifest identities and qualification consistency. CLI host planning and target execution validation are distinct. Binary bytes remain subject to the target artifact loader.',
 };
 const files = new Map([
   ...targets.map((target) => [`${target}.json`, registry.descriptor(target)]),

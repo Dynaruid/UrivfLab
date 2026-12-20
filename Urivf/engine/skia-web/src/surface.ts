@@ -8,22 +8,20 @@ import type {
   WebGLContextHandle,
 } from 'canvaskit-wasm';
 import type { FrameDiagnostics } from '@urivf/core/ui/frame';
-import type { PaintFrame, ViewMetrics } from '@urivf/core/ui/types';
+import type { PaintFrame } from '@urivf/core/ui/types';
+import { retainedBackingSize, webBackingSize } from '@urivf/core/hosting/web-surface';
+import type { WebSurfaceMetrics, WebSurfaceOptions } from '@urivf/core/hosting/web-surface';
 import { WebGL2Backdrop } from './webgl2-backdrop.ts';
 import type { BackdropPixels } from './webgl2-backdrop.ts';
 
+// Renderer-neutral surface values live in core; these names stay for this package's users.
+export { retainedBackingSize, webBackingSize } from '@urivf/core/hosting/web-surface';
+export type { WebBackingSize, WebSurfaceMetrics } from '@urivf/core/hosting/web-surface';
+
 export type WebSkiaCanvas = HTMLCanvasElement | OffscreenCanvas;
-export interface WebSurfaceMetrics extends ViewMetrics {
-  /** Physical pixels between the retained canvas origin and the view's left edge. */
-  readonly physicalRasterOffsetX?: number;
-}
-export interface WebSkiaSurfaceOptions {
+export interface WebSkiaSurfaceOptions extends WebSurfaceOptions {
   /** Set false for full-frame rendering without drawing-buffer reads after presentation. */
   readonly preserveDrawingBuffer?: boolean;
-  /** Optional backing scale limit. Layout and input continue to use the View's metrics. */
-  readonly maxRasterScale?: number;
-  /** Enables capacity reuse for a display that clips pixels to its independent viewport. */
-  readonly retainedBackingPixelLimit?: number;
 }
 
 /** Reservation estimate for the pinned CanvasKit build when no context limit can be queried. */
@@ -34,69 +32,6 @@ export function readGpuCacheLimit(context: GrDirectContext): number | undefined 
   const native = context as GrDirectContext & { _getResourceCacheLimitBytes?(): number };
   const limit = context.getResourceCacheLimitBytes() ?? native._getResourceCacheLimitBytes?.();
   return Number.isSafeInteger(limit) && limit >= 0 ? limit : undefined;
-}
-
-export function webBackingSize(
-  metrics: Pick<
-    WebSurfaceMetrics,
-    'scale' | 'physicalWidth' | 'physicalHeight' | 'physicalRasterOffsetX'
-  >,
-  maxRasterScale = Infinity,
-) {
-  const offset = metrics.physicalRasterOffsetX ?? 0;
-  if (!Number.isSafeInteger(offset) || offset < 0)
-    throw new RangeError('Web raster offset must be a nonnegative physical pixel count');
-  const scale = Math.min(metrics.scale, maxRasterScale),
-    ratio = scale / metrics.scale,
-    left = Math.round(offset * ratio);
-  return {
-    scale,
-    left,
-    width: left + Math.max(1, Math.round(metrics.physicalWidth * ratio)),
-    height: Math.max(1, Math.round(metrics.physicalHeight * ratio)),
-  };
-}
-
-export interface WebBackingSize {
-  readonly width: number;
-  readonly height: number;
-}
-
-/**
- * The backing store for a view that needs `wanted` pixels, when a display keeps its backing
- * across resizes. `current` is the backing it has, drawn at the same raster scale; `limit` is
- * the largest width and height the GPU accepts and `pixelLimit` the pixel budget.
- */
-export function retainedBackingSize(
-  wanted: WebBackingSize,
-  current: WebBackingSize | undefined,
-  limit: WebBackingSize,
-  pixelLimit: number,
-): WebBackingSize {
-  const { width, height } = wanted;
-  if (!current) return wanted;
-  // Give back an oversized buffer once the view needs less than half of it.
-  const budget = Math.min(pixelLimit, width * height * 2);
-  if (width <= current.width && height <= current.height) {
-    return current.width * current.height <= budget
-      ? { width: current.width, height: current.height }
-      : wanted;
-  }
-  // Reserve a little room on the growing axes to avoid an allocation per drag step.
-  const growsWidth = width > current.width,
-    growsHeight = height > current.height;
-  const retainedWidth = growsWidth
-    ? Math.max(width, Math.ceil(current.width * 1.25))
-    : current.width;
-  const retainedHeight = growsHeight
-    ? Math.max(height, Math.ceil(current.height * 1.25))
-    : current.height;
-  const fits = (w: number, h: number) => w <= limit.width && h <= limit.height && w * h <= budget;
-  // A diagonal drag can shrink one axis just before growing it again.
-  if (fits(retainedWidth, retainedHeight)) return { width: retainedWidth, height: retainedHeight };
-  const nextWidth = growsWidth ? retainedWidth : width;
-  const nextHeight = growsHeight ? retainedHeight : height;
-  return fits(nextWidth, nextHeight) ? { width: nextWidth, height: nextHeight } : wanted;
 }
 
 /** Owns one Ganesh context, its drawing buffer and the fences issued against it. */

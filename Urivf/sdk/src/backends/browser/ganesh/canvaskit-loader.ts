@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import type { CanvasKit } from 'canvaskit-wasm';
-import { sha256 as portableSha256 } from '@noble/hashes/sha2.js';
 import type { CanvasKitManifest } from './canvaskit-manifest.ts';
-import { isAppUrl } from './local-url.ts';
-import { canShareArrayBuffer } from './render-shared-memory.ts';
+import { sha256 } from '../digest.ts';
+import { isAppUrl } from '../local-url.ts';
+import { canShareArrayBuffer } from '../render-shared-memory.ts';
 
 export class CanvasKitIntegrityError extends Error {}
 export type CanvasKitFactory = (options: {
@@ -21,20 +21,6 @@ export interface PreparedCanvasKit {
 const maxArtifactBytes = 32 * 1024 * 1024;
 const scriptType = 'text/javascript';
 const wasmType = 'application/wasm';
-
-export async function sha256(bytes: Uint8Array): Promise<string> {
-  const hash = crypto.subtle
-    ? new Uint8Array(
-        await crypto.subtle.digest(
-          'SHA-256',
-          bytes.buffer instanceof ArrayBuffer
-            ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-            : new Uint8Array(bytes),
-        ),
-      )
-    : portableSha256(bytes);
-  return Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
 
 export function checkCanvasKitManifest(root: URL, manifest: CanvasKitManifest): string {
   if (

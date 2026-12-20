@@ -4,7 +4,7 @@
 
 `@urivf/vello-web`은 Urivf Web 프레임을 [Vello GPU](https://github.com/linebender/vello)로 브라우저 canvas에 그립니다. WebGPU와 WebGL2 두 경로가 있습니다. [SDK](../../sdk/README.ko.md)는 렌더 프로필 `vello-webgpu`, `vello-webgl2`로 이 렌더러를 선택하고, 텍스트와 자원은 계속 [`@urivf/skia-web`](../skia-web/README.ko.md)에서 가져옵니다.
 
-아직 검증을 마치지 않은 렌더러입니다. clear, save·restore, affine 변환, 사각형·둥근 사각형·경로 클립, 사각형, 둥근 사각형, 타원, 선, 경로, `drawPaint`, 단색과 그라디언트, 일반·반투명 레이어, 그림자, 모든 스타일의 blur 마스크 필터, 이미지, nine-patch, 중첩 picture를 그립니다. 이미지 필터와 배경 필터로 쓰인 blur, 가변 blur, 색 행렬, WGSL 효과와, 돋보기에 필요한 행렬 배경 필터, WGSL 대응이 있는 런타임 셰이더 paint도 그립니다. 문단은 이미지로 받습니다. [`@urivf/skia-web`](../skia-web/README.ko.md)이 CanvasKit CPU 표면에 그리고 SDK가 등록합니다. WGSL 없는 SkSL 프로그램, 형태학 필터, 파괴적 블렌드 모드처럼 다른 것이 필요한 프레임은 GPU에 보내기 전에 거절합니다. 오류에 첫 미지원 명령, 그 명령을 감싼 picture, 효과, 미지원 명령 전체의 opcode가 들어가므로 일부가 빠진 프레임을 그리지 않습니다. SDK는 모든 명령과 효과의 분류를 [`vello-support.ts`](../../sdk/src/backends/browser/vello-support.ts)에 두고, crate 테스트가 모듈을 이 표와 대조합니다.
+아직 검증을 마치지 않은 렌더러입니다. clear, save·restore, affine 변환, 사각형·둥근 사각형·경로 클립, 사각형, 둥근 사각형, 타원, 선, 경로, `drawPaint`, 단색과 그라디언트, 일반·반투명 레이어, 그림자, 모든 스타일의 blur 마스크 필터, 이미지, nine-patch, 중첩 picture를 그립니다. 이미지 필터와 배경 필터로 쓰인 blur, 가변 blur, 색 행렬, WGSL 효과와, 돋보기에 필요한 행렬 배경 필터, WGSL 대응이 있는 런타임 셰이더 paint도 그립니다. 문단은 이미지로 받습니다. [`@urivf/skia-web`](../skia-web/README.ko.md)이 CanvasKit CPU 표면에 그리고 SDK가 등록합니다. WGSL 없는 SkSL 프로그램, 형태학 필터, 파괴적 블렌드 모드처럼 다른 것이 필요한 프레임은 GPU에 보내기 전에 거절합니다. 오류에 첫 미지원 명령, 그 명령을 감싼 picture, 효과, 미지원 명령 전체의 opcode가 들어가므로 일부가 빠진 프레임을 그리지 않습니다. SDK는 모든 명령과 효과의 분류를 [`vello/support.ts`](../../sdk/src/backends/browser/vello/support.ts)에 두고, crate 테스트가 모듈을 이 표와 대조합니다.
 
 ## 구성
 

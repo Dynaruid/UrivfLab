@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import type { ResourceId } from '@urivf/core/ui/types';
-import type { WebSkiaLibrary } from '@urivf/skia-web/library';
+import type { WebFontService } from './render-backend.ts';
 import { abortWhenAny } from '../../runtime/abort.ts';
 
 const fontSizeLimit = 16 * 1024 * 1024;
@@ -56,7 +56,7 @@ async function fetchBytes(url: URL, limit: number, signal: AbortSignal) {
 /** Import active linked font faces before the first widget layout. */
 export async function loadStylesheetFonts(
   document: Document,
-  library: WebSkiaLibrary,
+  fonts: Pick<WebFontService, 'registerFont'>,
   openingSignal?: AbortSignal,
 ): Promise<ResourceId | undefined> {
   const owner = document.defaultView;
@@ -90,7 +90,7 @@ export async function loadStylesheetFonts(
       try {
         const { bytes } = await fetchBytes(url, Math.min(fontSizeLimit, bytesRemaining), signal);
         signal.throwIfAborted();
-        const resource = library.registerFont(family, bytes);
+        const resource = fonts.registerFont(family, bytes);
         firstFont ??= resource;
         bytesRemaining -= bytes.byteLength;
         loaded.add(key);

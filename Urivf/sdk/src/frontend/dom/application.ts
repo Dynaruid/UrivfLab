@@ -6,16 +6,14 @@ import type { ApplicationDefinition } from '@urivf/core/hosting/runtime';
 import type { ViewOwner } from '@urivf/core/ui/types';
 import { FrameDiagnostics } from '@urivf/core/ui/frame';
 import type { PlatformMessagePort } from '@urivf/core/hosting/platform-messages';
-import type { WebSkiaSurfaceOptions } from '@urivf/skia-web/library';
+import type { WebSurfaceOptions } from '@urivf/core/hosting/web-surface';
 import type { ComposedApplication } from '../../runtime/bootstrap.ts';
 import type { ResolvedAppAsset as AppAsset } from '../../runtime/config.ts';
-import type { CanvasKitManifest } from '../../backends/browser/canvaskit-manifest.ts';
 import { bootstrapApplication } from '../../runtime/bootstrap.ts';
 import { createWebServices, readBrowserAssets } from '../../backends/browser/services.ts';
 import { initialAppAssets } from '../../runtime/assets.ts';
 import type { BackendConnection } from '../../backends/backend-contract.ts';
 import type { WebSafeAreaSource } from '../../backends/browser/environment.ts';
-import { loadCanvasKit } from '../../backends/browser/canvaskit.ts';
 import { createBrowserPlatformMessages } from '../../backends/browser/platform-messages.ts';
 import { installAppPlugins, type AppPlugin } from '../../platform-plugin.ts';
 import { webDialogWindows } from './dialog-windows.ts';
@@ -26,9 +24,10 @@ import { browserRestorationStore } from '../../runtime/restoration-store.ts';
 import { BrowserRenderer } from '../../backends/browser/renderer.ts';
 import { selectWebRender } from '../../backends/browser/render-selection.ts';
 import type { WebRenderSupply } from '../../backends/browser/render-selection.ts';
-import { loadVelloRuntime } from '../../backends/browser/vello-display.ts';
-import type { WebRenderMode } from '../../backends/browser/render-protocol.ts';
-import { workerBackingPixelLimit } from '../../backends/browser/render-protocol.ts';
+import { importWebBackend } from '../../backends/browser/render-backends.ts';
+import type { WebRenderBackend } from '../../backends/browser/render-backend.ts';
+import type { WebRenderMode } from '../../backends/browser/render-common.ts';
+import { viewBackingPixelLimit } from '../../backends/browser/render-common.ts';
 import type { DomPlatformViewFactories } from '../../backends/browser/platform-views.ts';
 export type {
   DomPlatformView,
@@ -38,7 +37,9 @@ export type {
 import type { WebRenderDiagnostics } from '../../backends/browser/render-telemetry.ts';
 import { getFrontendHost } from './environment.ts';
 
-export type { WebRenderMode, WebRenderPath } from '../../backends/browser/render-protocol.ts';
+export type { WebRenderMode, WebRenderPath } from '../../backends/browser/render-common.ts';
+export { WebBackendServiceError } from '../../backends/browser/render-backend.ts';
+export type { WebBackendService } from '../../backends/browser/render-backend.ts';
 export { WebRenderProfileError } from '../../backends/browser/render-selection.ts';
 export type { WebRenderSupply } from '../../backends/browser/render-selection.ts';
 export type { WebRenderDiagnostics } from '../../backends/browser/render-telemetry.ts';
@@ -90,19 +91,12 @@ export function readWebApplicationDiagnostics(): readonly WebApplicationDiagnost
   const snapshots: WebApplicationDiagnostics[] = [];
   for (const job of applications) {
     const retained = job.retained as
-      | {
-          readonly library?: {
-            readonly debugOwner: ViewOwner;
-            readonly debugTextStats: WebApplicationDiagnostics['text'];
-          };
-          readonly renderer?: BrowserRenderer;
-        }
+      | { readonly backend?: WebRenderBackend; readonly renderer?: BrowserRenderer }
       | undefined;
-    const library = retained?.library,
+    const diagnostics = retained?.backend?.diagnostics,
       rendering = retained?.renderer?.diagnostics;
-    if (!library || !rendering) continue;
-    const text = library.debugTextStats,
-      owner = library.debugOwner;
+    if (!diagnostics || !rendering) continue;
+    const { text, owner } = diagnostics;
     if (!owner || !Number.isInteger(text.producers) || !Number.isInteger(text.retainedOnly))
       throw new Error('Matching Web text diagnostics cohort is required');
     snapshots.push(
@@ -226,9 +220,11 @@ export function ownWebSurface(element: HTMLElement): {
   };
 }
 export interface WebApplicationOptions extends Omit<
-  WebSkiaSurfaceOptions,
+  WebSurfaceOptions,
   'retainedBackingPixelLimit'
 > {
+  /** Ganesh: keep the drawing buffer readable after presentation. */
+  readonly preserveDrawingBuffer?: boolean;
   /** The SDK entry point owns the document when it hosts a single view. */
   readonly ownsDocument?: boolean;
   readonly featurePlugins?: readonly AppPlugin[];
@@ -240,7 +236,7 @@ export interface WebApplicationOptions extends Omit<
   readonly useDefaultBinaryMessenger?: boolean;
   readonly platformMessages?: PlatformMessagePort;
   readonly backend?: BackendConnection;
-  /** Optional face to load when CanvasKit encounters a missing glyph in these Unicode ranges. */
+  /** Optional face to load when text layout finds no glyph in these Unicode ranges. */
   readonly fallbackFont?: {
     readonly unicodeRanges: readonly (readonly [number, number])[];
     load(signal: AbortSignal): Promise<{ readonly family: string; readonly bytes: Uint8Array }>;
@@ -260,8 +256,13 @@ export interface WebApplicationOptions extends Omit<
   readonly button: HTMLButtonElement;
   readonly manifest: readonly AppAsset[];
   readonly assetsRoot: URL;
-  readonly canvasKitRoot: URL;
-  readonly canvasKitManifest: CanvasKitManifest;
+  /**
+   * Directory of the CanvasKit runtime, when the build supplies it: a Ganesh profile draws
+   * with it, and a Vello profile takes text, images, captures and path queries from it.
+   */
+  readonly canvasKitRoot?: NonNullable<WebRenderSupply['canvasKitRoot']>;
+  /** The manifest in that directory. The view that needs CanvasKit fetches it when omitted. */
+  readonly canvasKitManifest?: NonNullable<WebRenderSupply['canvasKitManifest']>;
   /**
    * Render profiles the build supplies, the app default first. Omit for `ganesh-webgl2` alone.
    */
@@ -293,25 +294,29 @@ export interface WebStartupDiagnostics {
   readonly initialAssetBytes: number;
 }
 /**
- * Start the shared verified runtime while the application module is loading. Pass the render
- * options of the view to also start the Vello module when its profile selects Vello.
+ * Start the runtime of the profile a view will select while the application module is
+ * loading. Pass what the view will be opened with; only the runtime of that profile starts.
+ * A view makes the same selection, shares the runtime and reports a selection that fails.
  */
 export async function prepareWebGraphics(
-  root: URL,
-  manifest: CanvasKitManifest,
-  render?: Pick<
+  render: Pick<
     WebApplicationOptions,
-    'renderProfiles' | 'profile' | 'renderMode' | 'velloRoot' | 'velloManifest'
+    | 'renderProfiles'
+    | 'profile'
+    | 'renderMode'
+    | 'canvasKitRoot'
+    | 'canvasKitManifest'
+    | 'velloRoot'
+    | 'velloManifest'
   >,
 ): Promise<void> {
-  await Promise.all([
-    loadCanvasKit(root, manifest),
-    // The view makes the same selection, shares this runtime and reports any failure.
-    render &&
-      selectWebRender({ ...render, canvasKitManifest: manifest }, render.profile, render.renderMode)
-        .then((choice) => choice.vello && loadVelloRuntime(choice.vello.supply))
-        .catch(() => undefined),
-  ]);
+  let choice;
+  try {
+    choice = await selectWebRender(render, render.profile, render.renderMode);
+  } catch {
+    return;
+  }
+  await (await importWebBackend(choice)).prepare(choice);
 }
 export function openApplication(
   definition: ApplicationDefinition,
@@ -386,9 +391,9 @@ async function openWebApplication(
     : undefined;
   const applicationOpenedAt = frameDiagnostics?.now();
   let initialAssetReadMs = 0;
-  const [ck, { WebSkiaLibrary }, files] = await Promise.all([
-    loadCanvasKit(options.canvasKitRoot, options.canvasKitManifest),
-    import('@urivf/skia-web/library'),
+  // Only the module of the selected backend is imported, and only its runtime starts.
+  const [openBackend, files] = await Promise.all([
+    importWebBackend(render).then((module) => module.load(render)),
     readBrowserAssets(options.manifest, options.assetsRoot, assets, reads.signal).then((files) => {
       if (frameDiagnostics) initialAssetReadMs = frameDiagnostics.now() - applicationOpenedAt!;
       return files;
@@ -405,34 +410,41 @@ async function openWebApplication(
     throw new Error('Web surface opening cancelled');
   const renderOptions =
     options.canvasViewport && getFrontendHost(view).os === 'windows'
-      ? { ...options, retainedBackingPixelLimit: workerBackingPixelLimit }
+      ? { ...options, retainedBackingPixelLimit: viewBackingPixelLimit }
       : options;
   const nonce = Array.from(crypto.getRandomValues(new Uint32Array(4)), (word) =>
       word.toString(16).padStart(8, '0'),
     ).join(''),
     owner = Object.freeze({ id: 'web-view-' + nonce, generation: ++generation }),
-    library = new WebSkiaLibrary(
-      ck,
-      () => options.canvas.ownerDocument.createElement('canvas'),
+    backend = openBackend({
       owner,
-      renderOptions,
-    );
+      createCanvas: () => options.canvas.ownerDocument.createElement('canvas'),
+      ...(renderOptions.maxRasterScale === undefined
+        ? {}
+        : { maxRasterScale: renderOptions.maxRasterScale }),
+      ...('retainedBackingPixelLimit' in renderOptions
+        ? { retainedBackingPixelLimit: renderOptions.retainedBackingPixelLimit }
+        : {}),
+      ...(renderOptions.preserveDrawingBuffer === undefined
+        ? {}
+        : { preserveDrawingBuffer: renderOptions.preserveDrawingBuffer }),
+    });
   let renderer: BrowserRenderer | undefined;
   let canvas: HTMLCanvasElement;
   let binding: ReturnType<typeof createWebServices>;
-  job.retained = { library };
+  job.retained = { backend };
   try {
     renderer = new BrowserRenderer(
-      library,
+      backend,
       options.canvas,
       owner,
       { ...renderOptions, render },
       () => !runtimeClosing,
     );
-    job.retained = { library, renderer };
+    job.retained = { backend, renderer };
     canvas = await renderer.open();
     binding = createWebServices(
-      library,
+      backend,
       renderer,
       canvas,
       options.input,
@@ -448,13 +460,13 @@ async function openWebApplication(
     );
   } catch (error) {
     try {
-      await (renderer?.dispose() ?? library.dispose());
+      await (renderer?.dispose() ?? backend.dispose());
     } catch (failure) {
       throw new AggregateError([error, failure], 'Web initialization native cleanup failed');
     }
     throw error;
   }
-  job.retained = { library, renderer, binding };
+  job.retained = { backend, renderer, binding };
   let platformMessages: PlatformMessagePort;
   let clipboard: ReturnType<BackendConnection['clipboard']> | undefined;
   const deviceScope = new DeviceScope();
@@ -572,9 +584,8 @@ async function openWebApplication(
     ...binding.services,
     ...(frameDiagnostics ? { frameDiagnostics } : {}),
     ...(taffy ? { taffy } : {}),
-    // Vello's WebGL2 surface only takes canvases of the window that loaded its module, so a
-    // view drawn with it shows dialogs inside the view. WebGPU draws into popup canvases.
-    ...(options.enableDialogWindows && render.vello?.api !== 'webgl2'
+    // A backend that cannot draw in another window shows dialogs inside the view.
+    ...(options.enableDialogWindows && backend.dialogWindows
       ? {
           dialogWindows: webDialogWindows(
             binding.definition,
@@ -595,7 +606,7 @@ async function openWebApplication(
       ? abortWhenAny(options.signal, job.fontLoad.signal)
       : job.fontLoad.signal;
     let retryAfter = 0;
-    library.onMissingGlyphs = (codePoints) => {
+    backend.fonts.onMissingGlyphs = (codePoints) => {
       if (signal.aborted || performance.now() < retryAfter) return;
       if (
         !codePoints.some((point) =>
@@ -610,7 +621,7 @@ async function openWebApplication(
           const font = await fallback.load(signal);
           if (signal.aborted || application.view.status !== 'open') return;
           const registered = await binding.registerFallbackFont(font.family, font.bytes);
-          library.onMissingGlyphs = undefined;
+          backend.fonts.onMissingGlyphs = undefined;
           if (registered)
             await application.platformServices?.handleSystemMessage(
               new Map([['type', 'fontsChange']]),

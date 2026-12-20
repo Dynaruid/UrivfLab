@@ -6,28 +6,10 @@ import type { TextRunStyle } from '@urivf/core/ui/text-styles';
 import type { WebSkiaSurfaceOptions, WebSurfaceMetrics } from '@urivf/skia-web/library';
 import type { CanvasKitManifest } from './canvaskit-manifest.ts';
 import type { PreparedCanvasKit } from './canvaskit-loader.ts';
+import { renderResourceCount, viewBackingBytes, viewBackingPixelLimit } from '../render-common.ts';
+import type { RenderFailureStage } from '../render-common.ts';
 
-export type WebRenderMode = 'auto' | 'direct' | 'worker-transfer' | 'worker-shared';
-export type WebRenderPath = Exclude<WebRenderMode, 'auto'>;
-export type RenderFailureStage =
-  | 'canvas-ownership'
-  | 'worker-budget'
-  | 'worker-script'
-  | 'worker-protocol'
-  | 'worker-runtime'
-  | 'worker-webgl2'
-  | 'shared-memory'
-  | 'canvas-transfer'
-  | 'worker-attach'
-  | 'worker-resources'
-  | 'worker-frame'
-  | 'worker-context-loss'
-  | 'main-webgl2'
-  // Vello: its runtime files and module, each GPU API, and a submitted frame.
-  | 'vello-runtime'
-  | 'vello-webgpu'
-  | 'vello-webgl2'
-  | 'vello-frame';
+export type { RenderFailureStage } from '../render-common.ts';
 
 import type { PlatformViewDrawRange } from '@urivf/core/hosting/platform-views';
 
@@ -40,9 +22,10 @@ export const sharedBufferBytes =
 export const sharedProbeRequest = 0x55524901;
 export const sharedProbeReply = 0x55524902;
 export const workerResourceBytes = 96 * 1024 * 1024;
-export const workerResourceCount = 8192;
-export const workerBackingBytes = 112 * 1024 * 1024;
-export const workerBackingPixelLimit = Math.floor(workerBackingBytes / 12);
+export const workerResourceCount = renderResourceCount;
+// The worker draws the same view backing the main thread would.
+export const workerBackingBytes = viewBackingBytes;
+export const workerBackingPixelLimit = viewBackingPixelLimit;
 
 export interface RenderSession {
   readonly owner: ViewOwner;

@@ -5,7 +5,8 @@ import type { ApplicationDefinition, ViewRuntime } from '@urivf/core/hosting/run
 import type { BackendServices, SurfaceEvent } from '@urivf/core/hosting/services';
 import type { BackendIdentity } from '@urivf/core/hosting/platform';
 import type { ResourceId, ViewOwner } from '@urivf/core/ui/types';
-import type { WebSkiaLibrary, WebSurfaceMetrics } from '@urivf/skia-web/library';
+import type { WebSurfaceMetrics } from '@urivf/core/hosting/web-surface';
+import type { WebRenderBackend } from './render-backend.ts';
 import type { BrowserRenderer } from './renderer.ts';
 import { DomPlatformViews } from './platform-views.ts';
 import type { DomPlatformViewFactories } from './platform-views.ts';
@@ -19,7 +20,7 @@ import { createDomInteraction } from './interaction.ts';
 import { BrowserFrameClock } from './frame-clock.ts';
 import { BrowserMouseCursor } from './mouse-cursor.ts';
 import { BrowserSelectionContextMenu } from './selection-context-menu.ts';
-import { sha256 } from './canvaskit.ts';
+import { sha256 } from './digest.ts';
 import { isAppUrl } from './local-url.ts';
 import { bindCanvasInput } from './input.ts';
 import {
@@ -86,7 +87,7 @@ export async function readBrowserAssets(
   return files;
 }
 export function createWebServices(
-  library: WebSkiaLibrary,
+  backend: WebRenderBackend,
   display: BrowserRenderer,
   canvas: HTMLCanvasElement,
   input: HTMLInputElement,
@@ -194,7 +195,7 @@ export function createWebServices(
     family: string | undefined,
     bytes: Uint8Array,
   ): Promise<boolean> {
-    if (!library.registerFallbackFont(family, bytes)) return false;
+    if (!backend.fonts.registerFallbackFont(family, bytes)) return false;
     try {
       const cssFamily = family ?? 'UrivfSystemFallback';
       const face = await new window.FontFace(cssFamily, new Uint8Array(bytes)).load();
@@ -522,7 +523,7 @@ export function createWebServices(
       },
       {
         async decode(asset, bytes) {
-          const decoded = library.decode(asset, bytes);
+          const decoded = backend.images.decode(asset, bytes);
           let face: FontFace | undefined;
           try {
             if (asset.kind === 'font') {
@@ -605,9 +606,8 @@ export function createWebServices(
             {
               assetManifestBytes: encodeImageAssetManifest(manifest),
               createRgbaFrame: (bytes, width, height) =>
-                library.createRgbaFrame(bytes, width, height),
-              instantiateCodec: (bytes, options) =>
-                library.instantiateBrowserImageCodec(bytes, options),
+                backend.images.createRgbaFrame(bytes, width, height),
+              instantiateCodec: (bytes, options) => backend.images.instantiateCodec(bytes, options),
               async loadAsset(key, signal, progress) {
                 const asset = imageAssets.get(key);
                 if (!asset) throw new Error('Unknown image asset: ' + key);
@@ -628,7 +628,11 @@ export function createWebServices(
       },
       pictures: {
         create(resources) {
-          const pictures = new FramePictureService(resources, library.framePictureBackend, owner);
+          const pictures = new FramePictureService(
+            resources,
+            backend.pictures.framePictures,
+            owner,
+          );
           platformViews?.native?.bindPictures((resource) => pictures.commands(resource));
           return pictures;
         },
@@ -636,14 +640,15 @@ export function createWebServices(
       rasterization: {
         create: (resources) =>
           new RasterizationService(resources, {
-            rasterize: (capture, width, height) => library.rasterize(capture, width, height),
-            dispose: () => library.retirePictures(),
+            rasterize: (capture, width, height) =>
+              backend.pictures.rasterize(capture, width, height),
+            dispose: () => backend.pictures.retirePictures(),
           }),
       },
       renderer: {
         async create(_surface, resources) {
-          library.bind(resources);
-          stylesheetFont = await loadStylesheetFonts(document, library, options?.signal);
+          backend.bind(resources);
+          stylesheetFont = await loadStylesheetFonts(document, backend.fonts, options?.signal);
           if (options?.backend?.readFallbackFont) {
             try {
               const font = await options.backend.readFallbackFont(window);
@@ -655,8 +660,8 @@ export function createWebServices(
           return display;
         },
       },
-      paths: library,
-      text: { create: () => library },
+      paths: backend.paths,
+      text: { create: () => backend.text },
       editing: interaction.editing,
       semantics: interaction.semantics,
       nativeSelectionContextMenu: selectionContextMenu,

@@ -11,7 +11,7 @@ import { Paint } from '@urivf/core/ui/paint';
 import { Rect } from '@urivf/core/ui/rect';
 import { RuntimeShader } from '@urivf/core/ui/shader';
 import { loadVello } from '@urivf/vello-web/loader';
-import { VelloDisplay } from '/Urivf/sdk/dist/backends/browser/vello-display.js';
+import { VelloDisplay } from '/Urivf/sdk/dist/backends/browser/vello/display.js';
 
 const owner = Object.freeze({ id: 'vello-surfaces', generation: 1 });
 let sequence = 0;
@@ -331,15 +331,19 @@ async function lifetime(runtime, api) {
   }
   const display = new VelloDisplay(
     {
-      resourceSource: () => ({ kind: 'picture', frame: picture }),
-      setResourceRetirementListener() {},
-      imagePixels() {
-        throw new Error('no images');
+      kindOf: () => 'picture',
+      pictures: { frame: () => picture },
+      images: {
+        pixels() {
+          throw new Error('no images');
+        },
       },
-      paragraphRaster() {
-        throw new Error('no paragraphs');
+      paragraphs: {
+        raster() {
+          throw new Error('no paragraphs');
+        },
       },
-      useCpuRasterization() {},
+      setRetirementListener() {},
     },
     owner,
     api,

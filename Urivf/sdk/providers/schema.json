@@ -291,6 +291,37 @@
           {
             "if": {
               "properties": {
+                "identity": {
+                  "properties": {
+                    "renderer": {
+                      "const": "vello-gpu"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "nativeAbi": {
+                  "required": [
+                    "vello"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "nativeAbi": {
+                  "required": [
+                    "skia"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
                 "status": {
                   "const": "unsupported"
                 }
@@ -491,8 +522,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "host",
-        "skia"
+        "host"
       ],
       "properties": {
         "host": {
@@ -508,8 +538,23 @@
         },
         "skia": {
           "const": 1
+        },
+        "vello": {
+          "const": 4
         }
-      }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "skia"
+          ]
+        },
+        {
+          "required": [
+            "vello"
+          ]
+        }
+      ]
     },
     "artifact": {
       "type": "object",
@@ -764,5 +809,5 @@
       }
     }
   },
-  "$comment": "The SDK validator additionally checks range compatibility, runtime/host/GPU combinations, duplicate profiles/tools, declared host operations, default profile mirroring, native ABI/manifest identities and qualification consistency. CLI host planning and target execution validation are distinct. Binary bytes remain subject to the target artifact loader."
+  "$comment": "The SDK validator additionally checks range compatibility, runtime/host/GPU combinations, duplicate profiles/tools, declared host operations, default profile mirroring, the native ABI of the renderer of each profile, manifest identities and qualification consistency. CLI host planning and target execution validation are distinct. Binary bytes remain subject to the target artifact loader."
 }

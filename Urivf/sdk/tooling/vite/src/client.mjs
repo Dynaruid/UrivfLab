@@ -33,7 +33,6 @@ export function startLazyFrontend(loadComponent) {
 
 function start(loadComponent, prepareGraphics) {
   const root = import.meta.hot ? new URL('/', location.href) : new URL('./', document.baseURI);
-  const runtime = new URL('runtime/', root);
   const key = Symbol.for('urivf.frontend.reload');
   const lifetime = new AbortController();
   let unbind;
@@ -59,32 +58,27 @@ function start(loadComponent, prepareGraphics) {
       backend,
       elapsed: performance.now() - started,
     }));
-    const manifestReady = fetch(new URL('native-manifest.json', runtime), {
-      signal,
-      redirect: 'error',
-    }).then((response) => {
-      if (!response.ok) throw new Error('CanvasKit manifest HTTP ' + response.status);
-      return response.json();
-    });
     // The URL may name one of the profiles this build supplies. The SDK rejects any other.
     const query = new URL(location.href).searchParams;
     const profile = query.get('profile');
     const renderMode = query.get('renderMode');
     if (renderMode && !['direct', 'auto', 'worker-transfer', 'worker-shared'].includes(renderMode))
       throw new Error('Unknown Web render mode');
+    // The SDK reads the manifest of a runtime once the profile is selected, and only the
+    // manifest of a runtime that profile uses.
     const render = {
       renderProfiles: frontend.renderProfiles,
+      ...(frontend.canvasKitRuntime
+        ? { canvasKitRoot: new URL(frontend.canvasKitRuntime, root) }
+        : {}),
       ...(frontend.velloRuntime ? { velloRoot: new URL(frontend.velloRuntime, root) } : {}),
       ...(profile ? { profile } : {}),
       ...(renderMode ? { renderMode } : {}),
     };
-    const [{ backend, elapsed }, canvasKitManifest, component] = await Promise.all([
+    const [{ backend, elapsed }, component] = await Promise.all([
       backendReady,
-      manifestReady,
       loadComponent(),
-      prepareGraphics
-        ? manifestReady.then((manifest) => prepareWebGraphics(runtime, manifest, render))
-        : undefined,
+      prepareGraphics ? prepareWebGraphics(render) : undefined,
     ]);
     signal.throwIfAborted();
     if (import.meta.hot && window[key]?.reloading) return;
@@ -132,8 +126,6 @@ function start(loadComponent, prepareGraphics) {
       featurePlugins,
       manifest: defineAssetManifest(frontend.assets),
       assetsRoot: root,
-      canvasKitRoot: runtime,
-      canvasKitManifest,
       ...render,
     };
     registerApplication(

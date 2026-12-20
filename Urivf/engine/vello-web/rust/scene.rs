@@ -37,7 +37,7 @@ pub const MIN_RASTER_SCALE: f64 = 1.0 / 16.0;
 pub const MAX_RASTER_SCALE: f64 = 16.0;
 
 /// How the renderer handles each command. The coverage test holds it to the SDK's table
-/// (`vello-support.ts`) and to the opcodes the decoder knows.
+/// (`vello/support.ts`) and to the opcodes the decoder knows.
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Support {
@@ -2391,11 +2391,11 @@ mod tests {
         }
     }
 
-    /// The SDK documents the same classes (`vello-support.ts`); a command named by several
+    /// The SDK documents the same classes (`vello/support.ts`); a command named by several
     /// opcodes takes the weakest of theirs.
     #[test]
     fn command_support_matches_the_sdk_table() {
-        const SDK: &str = include_str!("../../../sdk/src/backends/browser/vello-support.ts");
+        const SDK: &str = include_str!("../../../sdk/src/backends/browser/vello/support.ts");
         let start = SDK.find("velloCommandSupport").expect("SDK table");
         let table = &SDK[start..start + SDK[start..].find("});").expect("table end")];
         let mut sdk = std::collections::BTreeMap::new();
