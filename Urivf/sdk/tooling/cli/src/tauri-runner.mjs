@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { stripVTControlCharacters } from 'node:util';
 import { localFile, sha256 } from '@urivf/tooling-contracts/node-files';
-import { inspectRunner, readApp, readJson, writeJson } from '@urivf/vite/runner';
+import { inspectRunner, readApp, readJson, renderSupply, writeJson } from '@urivf/vite/runner';
 import { verifyFrontend } from '@urivf/vite/release';
 import { backendHash } from '@urivf/tooling-contracts/backend-supply';
 import { doctorFrontend, openVite, prepareFrontend, publishFrontend } from './web-runner.mjs';
@@ -332,6 +332,23 @@ async function withIpaApplication(file, parent, signal, use) {
   }
 }
 
+/**
+ * Open every window of the package with a render profile the build supplies. The frontend reads
+ * the profile from the page URL, as a Web preview does.
+ */
+function profileWindows(value, host, profile) {
+  const { profiles } = renderSupply(value.config);
+  if (!profiles.includes(profile))
+    throw new Error(
+      `Render profile ${profile} is not in urivf.renderProfiles; choose ${profiles.join(', ')}`,
+    );
+  return host.windows.map((window) => {
+    const url = new URL(window.url ?? 'index.html', 'http://urivf.invalid/');
+    url.searchParams.set('profile', profile);
+    return { ...window, url: url.pathname.slice(1) + url.search };
+  });
+}
+
 async function pack(value, target, options, signal) {
   const started = performance.now();
   const { app, name, version } = value;
@@ -354,6 +371,7 @@ async function pack(value, target, options, signal) {
   const destination = buildOutput(app, platform, architecture, mode, apkOnly);
   const configOverride = {
     version,
+    ...(options.profile ? { app: { windows: profileWindows(value, host, options.profile) } } : {}),
     ...(!mobile(platform) ? { bundle: { active: true } } : {}),
     ...(path.relative(tauriFrontend(app), frontend)
       ? { build: { frontendDist: path.toNamespacedPath(frontend) } }
@@ -575,6 +593,7 @@ async function pack(value, target, options, signal) {
       version,
       identifier: host.identifier,
       frontendBuildId: release.buildId,
+      ...(options.profile ? { renderProfile: options.profile } : {}),
       backend: contract,
       tools: { tauriCli: cli.version, ...compiler },
       compilation: {
@@ -634,6 +653,11 @@ async function run(value, target, options, signal) {
     result.identifier !== config.targets.native.identifier
   )
     throw new Error('The published Tauri package differs from the requested app or platform');
+  if (result.renderProfile !== options.profile)
+    throw new Error(
+      `The published Tauri package opens ${result.renderProfile ? 'render profile ' + result.renderProfile : 'the app default render profile'}. ` +
+        `Run urivf build ${options.profile ? '--profile ' + options.profile : 'without --profile'} first`,
+    );
   function artifact(format) {
     const item = result.artifacts.find((item) => item.format === format);
     if (!item) throw new Error('Missing packaged ' + format);

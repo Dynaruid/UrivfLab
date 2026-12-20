@@ -64,8 +64,8 @@ const usage = `Usage: npm run deploy -- [--target ${platforms.join('|')}] [--app
   --development-team <id>                Apple Team ID for physical iOS deployment
   --architecture <arch>                  Tauri architecture (Android matches the device ABI)
   --wsl-distro <name>                    WSL distribution for Linux on Windows (uses WSL default)
-  --profile <id>                         Web render profile from the app's urivf.renderProfiles
-                                         (opens the preview with ?profile=<id>)
+  --profile <id>                         Render profile from the app's urivf.renderProfiles
+                                         (Web opens ?profile=<id>; Tauri builds open it)
   --port <0..65535>                       Web preview port (0 selects a free port)
   --base </path/>                         Web preview path (default /)
   --tunnel                               Serve the Web Release build through Cloudflare Quick Tunnel
@@ -149,8 +149,8 @@ function validateOptions(platform, options) {
     (!platform || platform === 'web' || !options.architecture)
   )
     throw new Error('--architecture requires a Tauri platform and an architecture');
-  if (options.profile !== undefined && (platform !== 'web' || options['build-only']))
-    throw new Error('--profile requires a Web preview (--target web without --build-only)');
+  if (options.profile !== undefined && (!platform || options['build-only']))
+    throw new Error('--profile requires a platform and cannot be used with --build-only');
   if (platform !== 'web' && (options.port !== undefined || options.base !== undefined))
     throw new Error('--port and --base require --target web');
   if (options.port !== undefined && (!/^\d+$/.test(options.port) || Number(options.port) > 65535))
@@ -270,6 +270,8 @@ async function deploy(platform, app, device, options, signal) {
         ...(platform === 'android' ? ['--apk-only'] : []),
       ]
     : [];
+  // Web reads the profile from the preview URL. A Tauri build opens its windows with it.
+  const nativeProfile = !web && options.profile ? ['--profile', options.profile] : [];
   const buildArgs = [
     'Urivf/eng/build-sample.mjs',
     '--target',
@@ -279,6 +281,7 @@ async function deploy(platform, app, device, options, signal) {
     '--mode',
     options.mode,
     ...nativeArgs,
+    ...nativeProfile,
   ];
   const output = buildOutput(
     app,
@@ -298,6 +301,7 @@ async function deploy(platform, app, device, options, signal) {
     '--mode',
     options.mode,
     ...nativeArgs,
+    ...nativeProfile,
   ];
   if (web)
     runArgs.push(
@@ -471,12 +475,10 @@ async function main(signal) {
     );
     console.log(`Apps       ${app ?? names.join(', ')}`);
     console.log('Build modes  ' + buildModes.join(', '));
-    if (platform === 'web') {
-      console.log('Web actions  ' + Object.values(webActions).join(', '));
-      console.log('Render profiles (app default first)');
-      for (const name of app ? [app] : names)
-        console.log(`  ${name}  ${renderProfiles(name).join(', ')}`);
-    }
+    if (platform === 'web') console.log('Web actions  ' + Object.values(webActions).join(', '));
+    console.log('Render profiles (app default first)');
+    for (const name of app ? [app] : names)
+      console.log(`  ${name}  ${renderProfiles(name).join(', ')}`);
     if (platform === 'linux' && distros.length)
       console.log('WSL distributions  ' + distros.join(', '));
     if (mobile(platform)) {
@@ -486,7 +488,7 @@ async function main(signal) {
     }
     return 0;
   }
-  if (platform === 'web' && !options['build-only']) {
+  if (!options['build-only']) {
     const profiles = renderProfiles(app);
     options.profile =
       optionName(options.profile, profiles, '--profile') ??

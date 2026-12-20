@@ -51,6 +51,20 @@ npm run deploy "--" --target android --app Testbed3 --mode release
 - **Android.** 패키징에 `JAVA_HOME`, `ANDROID_HOME`, `NDK_HOME`을 설정합니다. 목록 조회에는 `ANDROID_HOME` 또는 `ANDROID_SDK_ROOT`를 사용하고, 둘 다 비어 있으면 `PATH`에서 `adb`를 찾습니다. 기기 ABI를 읽어 `arm64` 또는 `x64`를 고릅니다. `--destination device`나 `--destination emulator`로 목록을 좁힐 수 있습니다. [Android 준비](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행)
 - **iOS.** Xcode와 해당 Rust 타깃을 준비합니다. 시뮬레이터에는 iOS 런타임이 필요합니다. 실기기에는 `rustup target add aarch64-apple-ios`로 Rust 타깃을 추가하고 아이폰의 개발자 모드를 켭니다. `--destination simulator`나 `--destination device`로 목록을 좁힐 수 있습니다. 실기기에는 `arm64`를 사용하고 시뮬레이터는 Mac CPU에 따라 `arm64-sim` 또는 `x64-sim`을 선택합니다. [Tauri 준비](../../Urivf/sdk/tooling/cli/README.ko.md#tauri-빌드와-실행) · [Apple 개발자 모드](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
 
+## 렌더 프로필
+
+샘플의 `urivf.renderProfiles`에 프로필이 둘 이상 있으면 모든 플랫폼에서 샘플 앱을 고른 뒤 **Render profiles** 메뉴가 나타납니다. `--profile ganesh-webgl2`, `--profile vello-webgpu`, `--profile vello-webgl2`로 지정하면 메뉴를 건너뜁니다. 목록의 첫 항목이 앱 기본값입니다. 프로필이 하나뿐인 샘플과 `--profile` 없이 비대화형 터미널에서 실행할 때는 앱 기본값을 씁니다. `--list`는 샘플별 프로필을 보여 줍니다.
+
+- **Web.** 헬퍼는 미리보기를 `?profile=<id>` URL로 열고 그 URL을 출력합니다. URL에 `profile`이 없으면 페이지는 앱 기본값을 씁니다. Build only는 게시본이 프로필과 무관하므로 프로필을 받지 않습니다.
+- **Tauri.** 빌드는 앱의 모든 창을 `index.html?profile=<id>`로 열고 패키지의 `package.json`에 프로필을 기록합니다. `urivf run`은 다른 프로필로 빌드한 패키지를 거부하므로 프로필을 바꾸면 네이티브 패키지를 다시 빌드합니다. Windows에서 Linux를 배포할 때는 WSL 안의 빌드에 프로필을 넘깁니다.
+
+```powershell
+npm run deploy "--" --target windows --app Cupertino2 --profile vello-webgpu
+npm run deploy "--" --target android --app Testbed3 --mode debug --profile vello-webgl2
+```
+
+[렌더 프로필](../../Urivf/sdk/tooling/cli/README.ko.md#웹-렌더링과-출처-간-격리)
+
 ## Web 미리보기
 
 `web`을 넘기면 Web 메뉴에서 **Run on localhost**, **Cloudflare Quick Tunnel**, **Build only**를 고를 수 있습니다. 로컬호스트에서 실행하거나 빌드만 할 때는 샘플 앱과 빌드 모드를 메뉴에서 고르거나 `--app`과 `--mode`로 지정합니다. 로컬호스트 실행은 게시한 빌드를 `127.0.0.1`에서 제공하고 기본 브라우저를 엽니다. `--no-launch`를 지정하면 URL을 출력하고 서버를 계속 실행하므로 브라우저에서 직접 열 수 있습니다. Ctrl+C를 누르면 로컬 서버와 헬퍼가 함께 종료됩니다.
@@ -62,10 +76,6 @@ npm run deploy "--" web --app Testbed3 --mode debug --port 4173 --base /demo/ --
 npm run deploy "--" web --app Testbed3 --mode release --build-only
 npm run deploy "--" web --app Testbed3 --mode release --profile vello-webgpu
 ```
-
-### 렌더 프로필
-
-샘플의 `urivf.renderProfiles`에 프로필이 둘 이상 있으면 로컬호스트 실행과 Quick Tunnel에서 샘플 앱을 고른 뒤 **Render profiles** 메뉴가 나타납니다. `--profile ganesh-webgl2`, `--profile vello-webgpu`, `--profile vello-webgl2`로 지정하면 메뉴를 건너뜁니다. 헬퍼는 미리보기를 `?profile=<id>` URL로 열고 그 URL을 출력합니다. 목록의 첫 항목이 앱 기본값이며, URL에 `profile`이 없으면 페이지는 이 기본값을 씁니다. 프로필이 하나뿐인 샘플, `--profile` 없이 비대화형 터미널에서 실행할 때, Build only는 앱 기본값을 씁니다. `web --list`는 샘플별 프로필을 보여 줍니다. 네이티브 앱은 URL 쿼리 없이 번들 페이지를 열므로 `--profile`은 Web 미리보기에서만 쓸 수 있습니다. [렌더 프로필](../../Urivf/sdk/tooling/cli/README.ko.md#웹-렌더링과-출처-간-격리)
 
 **Build only** (`--build-only`)는 앱의 `.urivf/web/`(Release) 또는 `.urivf/web-debug/`(Debug)에 게시본을 생성하고 종료합니다. 로컬 미리보기의 기본 포트 `0`은 사용 가능한 포트를 자동으로 배정합니다. 기본 경로는 `/`입니다. `web --list`로 샘플 앱과 실행 방식을 보고, 앱을 선택해 `web --dry-run`으로 실행 계획을 확인합니다. `node helpers/deploy-helper/deploy.mjs`에도 `web`을 넘길 수 있습니다.
 

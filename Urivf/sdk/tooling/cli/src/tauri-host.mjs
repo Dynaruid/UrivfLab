@@ -907,6 +907,7 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
     androidLinks: deviceLinks?.mobile,
     identifier: native.identifier,
     productName: native.productName,
+    windows: native.app.windows,
     build: native.build,
     security: { ...native.app.security, ...custom?.app?.security },
   };

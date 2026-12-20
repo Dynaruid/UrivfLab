@@ -43,6 +43,7 @@ export async function deployWsl(root, app, options, signal) {
     app,
     architecture,
     options.mode,
+    ...(options.profile ? [options.profile] : []),
   ];
   const runWsl = (operation) =>
     new Promise((resolve, reject) => {
@@ -115,7 +116,7 @@ async function installBindings(app, cache, libc, signal) {
 }
 
 async function main(signal) {
-  const [operation, directory, architecture, mode = 'release'] = process.argv.slice(2);
+  const [operation, directory, architecture, mode = 'release', profile] = process.argv.slice(2);
   if (process.platform !== 'linux' || !['pack', 'run'].includes(operation))
     throw Error('Use the deployment helper with --target linux.');
   const app = path.resolve(directory);
@@ -137,6 +138,7 @@ async function main(signal) {
       architecture,
       '--mode',
       mode,
+      ...(profile ? ['--profile', profile] : []),
     ],
     {
       cwd: app,

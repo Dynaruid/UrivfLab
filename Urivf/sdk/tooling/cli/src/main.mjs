@@ -30,6 +30,7 @@ const usage = [
   '       urivf run --app <app> --target android|ios [--no-launch]',
   '       urivf build|run --app <app> --target android [--apk-only]',
   '       urivf build|pack|run --app <app> --target <target> [--mode debug|release] (Android mode selects an installable APK)',
+  '       urivf build|pack|run --app <app> --target <os> --profile <render-profile>',
 ].join('\n');
 const web = {
   doctor: doctorWeb,
@@ -179,6 +180,8 @@ async function main() {
   const allowed = ['app', 'target'];
   if (['build', 'pack', 'run'].includes(command)) allowed.push('mode');
   if (native && !frontendOnly) allowed.push('architecture');
+  if (native && !frontendOnly && ['build', 'pack', 'run'].includes(command))
+    allowed.push('profile');
   if (command === 'build' && native) allowed.push('frontend-only');
   if (command === 'prepare') allowed.push('update-lock');
   if (command === 'dev' || (command === 'run' && platform === 'web')) allowed.push('port', 'host');
@@ -216,6 +219,7 @@ async function main() {
     platform,
     frontendOnly,
     mode: values.mode,
+    profile: values.profile,
     apkOnly: values['apk-only'] === true || (platform === 'android' && !!values.mode),
     updateLock: values['update-lock'] === true,
     architecture: values.architecture,

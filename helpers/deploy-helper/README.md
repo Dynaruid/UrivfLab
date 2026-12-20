@@ -51,6 +51,20 @@ After choosing an app, select **Debug** or **Release**. Pass `--mode debug` or `
 - **Android.** Set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` for packaging. `--list` uses `ANDROID_HOME` or `ANDROID_SDK_ROOT`, with `adb` on `PATH` as a fallback. The helper reads the device ABI to choose `arm64` or `x64`. Use `--destination device` or `--destination emulator` to filter the list. Use `build -- --target android` to publish an APK and AAB for distribution. [Android setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
 - **iOS.** Install Xcode and the matching Rust target. Set up an iOS runtime for the simulator. For a physical iPhone, run `rustup target add aarch64-apple-ios` and enable Developer Mode on the device. Use `--destination simulator` or `--destination device` to filter the list. The helper picks `arm64` for a device and `arm64-sim` or `x64-sim` for a simulator according to the Mac CPU. [Tauri platform setup](../../Urivf/sdk/tooling/cli/README.md#build-and-run-tauri) · [Apple Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
 
+## Render profile
+
+When the sample lists more than one profile in `urivf.renderProfiles`, the helper shows a **Render profiles** menu after the sample on every platform. Pass `--profile ganesh-webgl2`, `--profile vello-webgpu`, or `--profile vello-webgl2` to skip it. The first entry is the app default. A sample with one profile and a non-interactive terminal without `--profile` use the app default. `--list` shows each sample's profiles.
+
+- **Web.** The helper opens and prints the preview URL with `?profile=<id>`. The page uses the app default when the URL has no `profile`. Build only does not take a profile, because the published build is the same for every profile.
+- **Tauri.** The build opens every app window at `index.html?profile=<id>` and records the profile in the package's `package.json`. `urivf run` refuses a package built with a different profile, so changing the profile rebuilds the native package. On Linux from Windows, the profile is passed to the build in WSL.
+
+```powershell
+npm run deploy "--" --target windows --app Cupertino2 --profile vello-webgpu
+npm run deploy "--" --target android --app Testbed3 --mode debug --profile vello-webgl2
+```
+
+[Render profiles](../../Urivf/sdk/tooling/cli/README.md#web-rendering-and-cross-origin-isolation)
+
 ## Web preview
 
 Pass `web` to go directly to the Web action menu and choose **Run on localhost**, **Cloudflare Quick Tunnel**, or **Build only**. For localhost or build only, choose a sample and build mode or pass `--app` and `--mode`. The localhost server serves the published build on `127.0.0.1` and opens the default browser. Use `--no-launch` to print the URL and keep serving for manual access. Ctrl+C stops the local server and the helper.
@@ -62,10 +76,6 @@ npm run deploy "--" web --app Testbed3 --mode debug --port 4173 --base /demo/ --
 npm run deploy "--" web --app Testbed3 --mode release --build-only
 npm run deploy "--" web --app Testbed3 --mode release --profile vello-webgpu
 ```
-
-### Render profile
-
-When the sample lists more than one profile in `urivf.renderProfiles`, the localhost and Quick Tunnel actions show a **Render profiles** menu after the sample. Pass `--profile ganesh-webgl2`, `--profile vello-webgpu`, or `--profile vello-webgl2` to skip it. The helper opens the preview at `?profile=<id>` and prints that URL. The first entry is the app default, which the page uses when the URL has no `profile`. A sample with one profile, a non-interactive terminal without `--profile`, and Build only use the app default. `web --list` shows each sample's profiles. Native apps open their bundled page without a URL query, so `--profile` applies only to Web previews. [Render profiles](../../Urivf/sdk/tooling/cli/README.md#web-rendering-and-cross-origin-isolation)
 
 **Build only** (`--build-only`) writes the app's `.urivf/web/` for Release or `.urivf/web-debug/` for Debug, then exits. The default local preview port is `0`, which chooses a free port. The default path is `/`. Use `web --list` to see the samples and actions, and `web --dry-run` to print the plan for a selected sample. You can also pass `web` to `node helpers/deploy-helper/deploy.mjs`.
 
