@@ -6,6 +6,7 @@ import { ColorFilter } from '@urivf/core/ui/color-filter';
 import { freezeFrame } from '@urivf/core/ui/frame';
 import { encodeFrame } from '@urivf/core/ui/frame-wire';
 import { ImageFilter } from '@urivf/core/ui/image-filter';
+import { MaskFilter } from '@urivf/core/ui/mask-filter';
 import { Paint } from '@urivf/core/ui/paint';
 import { Rect } from '@urivf/core/ui/rect';
 import { RuntimeShader } from '@urivf/core/ui/shader';
@@ -435,7 +436,8 @@ const swapRedGreen = [0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0
 /**
  * Backdrop effects one after another, a blurred strip, a filtered layer and a translucent
  * layer holding a backdrop. Every region is asymmetric top to bottom, so a flipped input or
- * output shows. Then runtime shader paints, which run their WGSL counterpart as a generator.
+ * output shows. Then runtime shader paints, which run their WGSL counterpart as a generator,
+ * and what a text magnifier and a variable blur need.
  */
 async function effects(runtime, api, probe, quadrants) {
   const canvas = canvasOf(120, 80);
@@ -542,6 +544,49 @@ async function effects(runtime, api, probe, quadrants) {
     [],
     0xffffffff,
   );
+  const masked = (style, sigma, color = 0xff000000) =>
+    new Paint({ color, maskFilter: MaskFilter.blur(style, sigma) });
+  const lens = record(
+    viewMetrics(60, 40),
+    (c) => {
+      c.drawRect(Rect.fromLTWH(0, 0, 30, 20), fill(0xffff0000));
+      c.drawRect(Rect.fromLTWH(0, 20, 30, 20), fill(0xff0000ff));
+      c.drawRect(Rect.fromLTWH(30, 0, 30, 40), fill(0xff00ff00));
+      // A magnifier over the green: twice the size, its middle at the red and blue edge.
+      c.save();
+      c.clipRect(Rect.fromLTWH(40, 10, 10, 10));
+      c.saveBackdropFilter(
+        new Paint({
+          imageFilter: ImageFilter.matrix([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 15, -25, 0, 1], {
+            filterQuality: 'high',
+          }),
+        }),
+      );
+      c.drawRect(Rect.fromLTWH(41, 11, 2, 2), fill(0xffffff00));
+      c.restore();
+      c.restore();
+      // Blur styles: outside the shape only, inside it only, and the shape with its blur.
+      c.drawRect(Rect.fromLTWH(34, 28, 8, 8), masked('outer', 2));
+      c.drawRect(Rect.fromLTWH(50, 28, 8, 8), masked('inner', 2));
+      c.drawRect(Rect.fromLTWH(52, 1, 6, 6), masked('solid', 1, 0x80000000));
+      // A ramp from sigma 3 to none whose two levels meet over flat red. It reads 80 by 73
+      // pixels, so the quarter-size level is 20 by 19, stretched by a twenty-fifth along y
+      // only: the shares of the two levels still add up to one at every pixel.
+      c.saveBackdropFilter(
+        new Paint({
+          imageFilter: ImageFilter.variableBlur({
+            bounds: Rect.fromLTWH(0, 4, 31, 23.5),
+            startSigma: 3,
+            endSigma: 0,
+            quality: 'adaptive',
+          }),
+        }),
+      );
+      c.restore();
+    },
+    [],
+    0xffffffff,
+  );
   const target = { width: 120, height: 80, scale: 2, left: 0, right: 120, bottom: 80 };
   const out = {};
   for (const [name, frame, samples] of [
@@ -598,6 +643,25 @@ async function effects(runtime, api, probe, quadrants) {
         [110, 60, [128, 255, 255, 255]],
       ],
     ],
+    [
+      'lens',
+      lens,
+      [
+        // The lens shows red above blue, its child, and green around it.
+        [90, 24, [255, 0, 0, 255]],
+        [90, 36, [0, 0, 255, 255]],
+        [83, 23, [255, 255, 0, 255]],
+        [104, 30, [0, 255, 0, 255]],
+        // Nothing of an outer blur inside its shape, nothing of an inner one outside.
+        [76, 64, [0, 255, 0, 255]],
+        [98, 64, [0, 255, 0, 255]],
+        // Half of black over green, not darker where shape and blur overlap.
+        [110, 8, [0, 128, 0, 255]],
+        // Both levels of the ramp together leave flat red as it was, and its clear end sharp.
+        [30, 16, [255, 0, 0, 255]],
+        [30, 54, [0, 0, 255, 255]],
+      ],
+    ],
   ])
     try {
       const result = surface.submit(
@@ -611,6 +675,12 @@ async function effects(runtime, api, probe, quadrants) {
         mismatches: compare(data, 120, samples),
         // Across the blurred edge: neither pure red nor pure green.
         blurred: Array.from(data.subarray((70 * 120 + 60) * 4, (70 * 120 + 60) * 4 + 4)),
+        // Beside the outer blur's shape, in the middle of the inner one, on the ramp's edge.
+        shaded: [
+          [66, 64],
+          [108, 64],
+          [30, 39],
+        ].map(([x, y]) => Array.from(data.subarray((y * 120 + x) * 4, (y * 120 + x) * 4 + 4))),
       };
     } catch (error) {
       out[name] = { error: `${error.stage}: ${error.message}` };

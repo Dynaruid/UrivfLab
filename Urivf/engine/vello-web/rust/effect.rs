@@ -10,15 +10,20 @@
 
 use std::collections::HashMap;
 
-use vello_gpu::kurbo::Rect;
+use vello_gpu::kurbo::{Affine, Rect};
+use vello_gpu::peniko::ImageQuality;
 
-use crate::paint::Refusal;
+use crate::paint::{self, Refusal};
 use crate::wire::{Command, Record};
 
 /// The SDK's own effects, which every surface holds from the start.
 pub const BOUNDED_BLUR: u32 = 1;
 pub const GAUSSIAN_BLUR: u32 = 2;
 pub const COLOR_MATRIX: u32 = 3;
+/// One axis of a Gaussian blur whose sigma ramps across its bounds.
+pub const VARIABLE_BLUR: u32 = 4;
+/// Draws its input at another size, weighted as a level of a variable blur.
+pub const RESAMPLE: u32 = 5;
 
 /// Effect codes in a paint's image filter section.
 mod code {
@@ -135,18 +140,51 @@ pub struct Step {
     pub program: u32,
     pub payload: Payload,
     pub time: f32,
+    /// Pixels of the step's output per pixel of the effect's input along each axis, in
+    /// `(0, 1]`.
+    pub resolution: f64,
 }
 
 /// An effect over a part of the content.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Effect {
     pub steps: Vec<Step>,
+    /// More chains over the same input, whose results are added to that of `steps`: the
+    /// levels of a variable blur, each weighted by its share. The last step of every chain
+    /// then writes at the size of the input, so the shares meet pixel for pixel.
+    pub added: Vec<Vec<Step>>,
     /// The local rectangle the result covers; `None` for the whole clip.
     pub bounds: Option<Rect>,
     /// Local units around the result the effect may read.
     pub padding: f64,
-    /// Output pixels per input pixel along each axis, in `(0, 1]`.
-    pub resolution: f64,
+}
+
+impl Effect {
+    /// Every chain: `steps`, then the added ones.
+    pub fn chains(&self) -> impl Iterator<Item = &[Step]> {
+        std::iter::once(self.steps.as_slice()).chain(self.added.iter().map(Vec::as_slice))
+    }
+}
+
+/// How a variable blur trades detail for texture reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlurQuality {
+    Full,
+    Adaptive,
+    FastAdaptive,
+    Quarter,
+    DualKawase,
+}
+
+/// A Gaussian blur over `bounds` whose sigma ramps from `start` to `end` along an axis.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VariableBlur {
+    pub bounds: Rect,
+    /// Sigmas in local units.
+    pub start: f64,
+    pub end: f64,
+    pub vertical: bool,
+    pub quality: BlurQuality,
 }
 
 /// What a layer or backdrop image filter asks for.
@@ -155,6 +193,10 @@ pub enum Filter {
     /// A Gaussian blur of the whole layer, sigmas in local units. Vello draws it itself.
     Blur(f64, f64),
     Effect(Effect),
+    /// The content drawn again through a matrix of the local space, sampled at this quality.
+    Matrix(Affine, ImageQuality),
+    /// Its passes depend on the scale it is drawn at: see `variable_blur`.
+    VariableBlur(VariableBlur),
 }
 
 /// The rows of the image filter section of the paint before `command`, if it has one.
@@ -198,9 +240,32 @@ pub fn image_filter(rows: &[Record]) -> Result<Option<Filter>, Refusal> {
                 .sum();
             Filter::Effect(Effect {
                 steps,
+                added: Vec::new(),
                 bounds: None,
                 padding,
-                resolution: 1.0,
+            })
+        }
+        code::MATRIX => {
+            let rows = [*reader.next()?, *reader.next()?, *reader.next()?];
+            let matrix = paint::plane_matrix(&rows).map_err(|_| "image filter matrix with perspective")?;
+            Filter::Matrix(matrix, paint::image_quality(head.flags))
+        }
+        code::VARIABLE_BLUR => {
+            let v = head.values;
+            let quality = match head.flags >> 1 {
+                0 => BlurQuality::Full,
+                1 => BlurQuality::Adaptive,
+                2 => BlurQuality::FastAdaptive,
+                3 => BlurQuality::Quarter,
+                4 => BlurQuality::DualKawase,
+                _ => return Err("variable blur quality"),
+            };
+            Filter::VariableBlur(VariableBlur {
+                bounds: Rect::new(v[0], v[1], v[0] + v[2].max(0.0), v[1] + v[3].max(0.0)),
+                start: v[4].max(0.0),
+                end: v[5].max(0.0),
+                vertical: head.flags & 1 != 0,
+                quality,
             })
         }
         other => return Err(refusal(other)),
@@ -230,11 +295,106 @@ pub fn bounded_blur(bounds: Rect, sigma_x: f64, sigma_y: f64) -> Effect {
                 -1.0,
             ]),
             time: 0.0,
+            resolution: 1.0,
         }],
+        added: Vec::new(),
         bounds: Some(bounds),
         padding: sigma_x.max(sigma_y) * 2.5,
-        resolution: 1.0,
     }
+}
+
+/// Device sigmas over which a variable blur passes from its full-size level to its
+/// quarter-size one. A quarter-size pixel then holds a sigma of at least one.
+const LEVEL_FADE: (f64, f64) = (4.0, 8.0);
+/// A share that is whole at every sigma.
+const WHOLE: [f64; 4] = [-1.0, 0.0, 1e30, 2e30];
+
+/// The passes of a variable blur drawn at `scale` device pixels per local unit, as the Ganesh
+/// display chooses them (`createVariableBlurShader`): each level blurs along the ramp, then
+/// across it.
+///
+/// `full` blurs the captured pixels and `quarter` a quarter-size copy. The other qualities
+/// blur both where the device sigma passes `LEVEL_FADE`, each weighted by its share there, and
+/// the two results are added: detail stays near the clear end, and the far end costs a
+/// sixteenth of the reads. Both levels end at the size of the captured pixels, where their
+/// shaders find the same sigma for a pixel, so the shares of an opaque pixel add up to one.
+/// The fast qualities read two taps in one fetch. The Kawase pyramid
+/// of `dualKawase` is drawn as these Gaussian levels. With `single`, for an effect whose
+/// result is composited as one texture, every quality but `quarter` blurs the captured pixels.
+pub fn variable_blur(blur: &VariableBlur, scale: f64, single: bool) -> Effect {
+    let (low, high) = (blur.start.min(blur.end), blur.start.max(blur.end));
+    let mut effect = Effect {
+        steps: Vec::new(),
+        added: Vec::new(),
+        bounds: Some(blur.bounds),
+        padding: 3.0 * high,
+    };
+    let scale = scale.abs();
+    // Below a fifth of a pixel the blur shows nothing.
+    if !(high * scale >= 0.2) {
+        return effect;
+    }
+    let b = blur.bounds;
+    let ramp = [
+        b.x0,
+        b.y0,
+        b.width(),
+        b.height(),
+        blur.start,
+        blur.end,
+        f64::from(u8::from(blur.vertical)),
+    ];
+    let floats = |values: &[f64]| Payload::Floats(values.iter().map(|&v| v as f32).collect());
+    let paired = matches!(blur.quality, BlurQuality::FastAdaptive | BlurQuality::DualKawase);
+    let pass = |along: bool, band: (f64, f64), fade: [f64; 4], resolution: f64| {
+        let mut values = ramp.to_vec();
+        values.push(f64::from(u8::from(along == blur.vertical)));
+        values.extend([band.0, band.1, f64::from(u8::from(paired))]);
+        values.extend(fade);
+        Step {
+            program: VARIABLE_BLUR,
+            payload: floats(&values),
+            time: 0.0,
+            resolution,
+        }
+    };
+    let resample = |fade: [f64; 4], resolution: f64| {
+        let mut values = ramp.to_vec();
+        values.extend(fade);
+        Step {
+            program: RESAMPLE,
+            payload: floats(&values),
+            time: 0.0,
+            resolution,
+        }
+    };
+    // Sigmas stay far below this, which a 32-bit float still holds.
+    let everywhere = (0.0, 1e30);
+    let level = |band: (f64, f64), fade: [f64; 4], resolution: f64| {
+        vec![pass(true, band, WHOLE, resolution), pass(false, band, fade, resolution)]
+    };
+    let quarter = |band: (f64, f64)| {
+        let mut steps = vec![resample(WHOLE, 0.25)];
+        steps.extend(level(band, WHOLE, 0.25));
+        steps
+    };
+    let (from, to) = (LEVEL_FADE.0 / scale, LEVEL_FADE.1 / scale);
+    match blur.quality {
+        BlurQuality::Quarter => effect.steps = quarter(everywhere),
+        BlurQuality::Full => effect.steps = level(everywhere, WHOLE, 1.0),
+        _ if single || high <= from => effect.steps = level(everywhere, WHOLE, 1.0),
+        _ if low >= to => effect.steps = quarter(everywhere),
+        _ => {
+            effect.steps = level((0.0, to), [-1.0, 0.0, from, to], 1.0);
+            // Its share hides the coarse level under `from`, so it blurs everywhere: a
+            // quarter-size pixel places the ramp up to three pixels off along y.
+            let mut coarse = quarter(everywhere);
+            // Drawn at full size again, so both levels weigh each pixel alike.
+            coarse.push(resample([from, to, 1e30, 2e30], 1.0));
+            effect.added.push(coarse);
+        }
+    }
+    effect
 }
 
 /// Blur steps along x, then y, for sigmas in local units.
@@ -246,6 +406,7 @@ pub fn gaussian(sigma_x: f64, sigma_y: f64) -> Vec<Step> {
             program: GAUSSIAN_BLUR,
             payload: Payload::Floats(vec![sigma as f32, axis]),
             time: 0.0,
+            resolution: 1.0,
         })
         .collect()
 }
@@ -253,7 +414,7 @@ pub fn gaussian(sigma_x: f64, sigma_y: f64) -> Vec<Step> {
 fn refusal(code: u32) -> Refusal {
     match code {
         code::RUNTIME | code::WEBGL2 => "runtime filter without a GPU program",
-        code::VARIABLE_BLUR => "variable blur quality",
+        code::VARIABLE_BLUR => "variable blur inside a composed filter",
         code::DILATE => "image filter dilate",
         code::ERODE => "image filter erode",
         code::MATRIX => "image filter matrix",
@@ -313,10 +474,11 @@ impl<'a> Reader<'a> {
                 program: head.id,
                 payload,
                 time: head.values[1] as f32,
+                resolution,
             }],
+            added: Vec::new(),
             bounds: Some(bounds),
             padding: head.values[0].max(0.0),
-            resolution,
         })
     }
 
@@ -342,6 +504,7 @@ impl<'a> Reader<'a> {
                     program: COLOR_MATRIX,
                     payload: Payload::Floats(values.into_iter().map(|v| v as f32).collect()),
                     time: 0.0,
+                    resolution: 1.0,
                 }])
             }
             other => Err(refusal(other)),
@@ -423,7 +586,7 @@ mod tests {
         };
         assert_eq!(effect.bounds, Some(Rect::new(1.0, 2.0, 4.0, 6.0)));
         assert_eq!(effect.padding, 4.0);
-        assert_eq!(effect.resolution, 0.5);
+        assert_eq!(effect.steps[0].resolution, 0.5);
         assert_eq!(effect.steps[0].program, 7);
         assert_eq!(effect.steps[0].time, 1.5);
         assert_eq!(
@@ -481,13 +644,118 @@ mod tests {
             Err("runtime filter without a GPU program")
         );
         assert_eq!(
-            image_filter(&[row(26, &[0.0; 6], 0, 0, 0.0)]),
+            image_filter(&[row(26, &[0.0; 6], 10, 0, 0.0)]),
             Err("variable blur quality")
+        );
+        assert_eq!(
+            image_filter(&[row(24, &[], 0, 0, 0.0), row(26, &[0.0; 6], 0, 0, 0.0)]),
+            Err("variable blur inside a composed filter")
+        );
+        // A matrix with perspective: m[3] is the x share of w.
+        assert_eq!(
+            image_filter(&[
+                row(23, &[], 3, 0, 0.0),
+                data(&[1.0, 0.0, 0.0, 0.001, 0.0, 1.0]),
+                data(&[0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+                data(&[0.0, 0.0, 0.0, 1.0]),
+            ]),
+            Err("image filter matrix with perspective")
         );
         assert_eq!(
             image_filter(&[row(21, &[1.0, 1.0], 0, 0, 0.0)]),
             Err("image filter dilate")
         );
+    }
+
+    #[test]
+    fn matrix_filters_carry_the_plane_matrix_and_quality() {
+        let rows = [
+            row(23, &[], 3, 0, 0.0),
+            data(&[2.0, 0.0, 0.0, 0.0, 0.0, 2.0]),
+            data(&[0.0, 0.0, 0.0, 0.0, 2.0, 0.0]),
+            data(&[-10.0, -20.0, 0.0, 1.0]),
+        ];
+        assert_eq!(
+            image_filter(&rows).unwrap(),
+            Some(Filter::Matrix(
+                Affine::new([2.0, 0.0, 0.0, 2.0, -10.0, -20.0]),
+                ImageQuality::High
+            ))
+        );
+    }
+
+    fn ramp(quality: u32, start: f64, end: f64) -> VariableBlur {
+        // Flags hold the quality above the axis bit.
+        let rows = [row(26, &[0.0, 10.0, 100.0, 50.0, start, end], quality * 2 + 1, 0, 0.0)];
+        let Some(Filter::VariableBlur(blur)) = image_filter(&rows).unwrap() else {
+            panic!("expected a variable blur");
+        };
+        blur
+    }
+
+    fn floats(step: &Step) -> &[f32] {
+        let Payload::Floats(values) = &step.payload else {
+            panic!("expected floats");
+        };
+        values
+    }
+
+    #[test]
+    fn variable_blurs_choose_their_levels_by_quality_and_device_sigma() {
+        let blur = ramp(0, 20.0, 0.0);
+        assert_eq!(blur.bounds, Rect::new(0.0, 10.0, 100.0, 60.0));
+        assert!(blur.vertical);
+        // Full quality: along the ramp, then across it, over the captured pixels.
+        let full = variable_blur(&blur, 2.0, false);
+        assert_eq!((full.padding, full.bounds), (60.0, Some(blur.bounds)));
+        assert!(full.added.is_empty());
+        let programs = |steps: &[Step]| -> Vec<(u32, f64)> {
+            steps.iter().map(|step| (step.program, step.resolution)).collect()
+        };
+        assert_eq!(programs(&full.steps), [(VARIABLE_BLUR, 1.0), (VARIABLE_BLUR, 1.0)]);
+        let along = floats(&full.steps[0]);
+        assert_eq!(along.len(), 15);
+        assert_eq!(along[..7], [0.0, 10.0, 100.0, 50.0, 20.0, 0.0, 1.0]);
+        // A vertical ramp blurs along y first.
+        assert_eq!((along[7], floats(&full.steps[1])[7]), (1.0, 0.0));
+        // Quarter quality blurs a quarter-size copy and leaves the enlarging to the draw.
+        let quarter = variable_blur(&ramp(3, 20.0, 0.0), 2.0, false);
+        assert_eq!(
+            programs(&quarter.steps),
+            [(RESAMPLE, 0.25), (VARIABLE_BLUR, 0.25), (VARIABLE_BLUR, 0.25)]
+        );
+        assert_eq!(floats(&quarter.steps[0]).len(), 11);
+        // The adaptive qualities add a quarter-size level for device sigmas from 4, faded in
+        // by 8: at scale 2 those are local sigmas 2 and 4.
+        for (quality, paired) in [(1, 0.0), (2, 1.0), (4, 1.0)] {
+            let levels = variable_blur(&ramp(quality, 20.0, 0.0), 2.0, false);
+            assert_eq!(programs(&levels.steps), [(VARIABLE_BLUR, 1.0), (VARIABLE_BLUR, 1.0)]);
+            let fine = floats(&levels.steps[1]);
+            assert_eq!(fine[8..15], [0.0, 4.0, paired, -1.0, 0.0, 2.0, 4.0]);
+            // Only the last pass of a level weighs it.
+            assert_eq!(floats(&levels.steps[0])[11..13], [-1.0, 0.0]);
+            assert_eq!(levels.added.len(), 1);
+            let coarse = &levels.added[0];
+            // The coarse level returns to the size of the fine one to be weighed.
+            assert_eq!(
+                programs(coarse),
+                [(RESAMPLE, 0.25), (VARIABLE_BLUR, 0.25), (VARIABLE_BLUR, 0.25), (RESAMPLE, 1.0)]
+            );
+            assert_eq!(floats(&coarse[1])[8..10], [0.0, 1e30]);
+            assert_eq!(floats(&coarse[2])[11..15], [-1.0, 0.0, 1e30, 2e30]);
+            assert_eq!(floats(&coarse[3])[7..11], [2.0, 4.0, 1e30, 2e30]);
+            // A layer's filter is composited as one texture.
+            assert!(variable_blur(&ramp(quality, 20.0, 0.0), 2.0, true).added.is_empty());
+        }
+        // A blur that stays under the fade needs no second level, one past it no first.
+        let small = variable_blur(&ramp(1, 2.0, 0.0), 2.0, false);
+        assert!(small.added.is_empty());
+        assert_eq!(programs(&small.steps).len(), 2);
+        let large = variable_blur(&ramp(1, 20.0, 6.0), 2.0, false);
+        assert!(large.added.is_empty());
+        assert_eq!(programs(&large.steps)[0], (RESAMPLE, 0.25));
+        // Nothing runs for a blur no pixel shows.
+        assert!(variable_blur(&ramp(1, 0.05, 0.0), 2.0, false).steps.is_empty());
     }
 
     #[test]

@@ -17,11 +17,11 @@ use std::collections::HashMap;
 use std::fmt;
 
 use vello_gpu::kurbo::{Affine, BezPath, Rect, Shape as _, Stroke};
-use vello_gpu::peniko::{BlendMode, Extend, ImageQuality};
+use vello_gpu::peniko::{BlendMode, Compose, Extend, ImageQuality, Mix};
 
 use crate::effect::{self, Effect, Filter, Payload, Programs};
 use crate::geometry::{self, FillRule, PathShape, RoundedRect, Simple};
-use crate::paint::{self, Brush, MaskBlur, Paint};
+use crate::paint::{self, BlurStyle, Brush, MaskBlur, Paint};
 use crate::shadow::{self, BlurredShape};
 use crate::wire::{op, Command, Frame, Record, MAX_RECORDS};
 
@@ -170,6 +170,9 @@ pub trait Composer: Sink {
     /// Runs an effect over the content drawn so far and puts its result in place of that
     /// content, within the current clip.
     fn backdrop(&mut self, backdrop: Backdrop);
+    /// Draws the content drawn so far again through a matrix, over itself, within the current
+    /// clip.
+    fn resample(&mut self, resample: Resample);
     /// Draws what follows into a layer of its own, transparent to begin with, until
     /// `pop_isolated`. The layer covers `region` (target pixels) when given; `clip_limited`
     /// further limits it to the current clip.
@@ -211,14 +214,28 @@ pub enum BackdropMode {
 impl Backdrop {
     /// Called after capture but before drawing the filtered pixels and children.
     pub fn open_group(&self, sink: &mut impl Composer) {
-        match self.mode {
-            BackdropMode::Mix(_) => {}
-            BackdropMode::Layer(alpha, blend) => {
-                sink.push_layer(self.transform, None, blend, alpha)
-            }
-            BackdropMode::Isolated => sink.push_isolated(None, true),
+        self.mode.open_group(self.transform, sink);
+    }
+}
+
+impl BackdropMode {
+    /// Opens the group that holds the backdrop's result and the children, if the mode has one.
+    pub fn open_group(self, transform: Affine, sink: &mut impl Composer) {
+        match self {
+            Self::Mix(_) => {}
+            Self::Layer(alpha, blend) => sink.push_layer(transform, None, blend, alpha),
+            Self::Isolated => sink.push_isolated(None, true),
         }
     }
+}
+
+/// A backdrop drawn again through a matrix, as a magnifier does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Resample {
+    /// Maps the target pixels of the content to the target pixels it is drawn at.
+    pub matrix: Affine,
+    pub quality: ImageQuality,
+    pub mode: BackdropMode,
 }
 
 /// How an isolated layer returns to the content under it.
@@ -812,10 +829,11 @@ impl<S: Composer> Builder<'_, S> {
                 program: shader.program,
                 payload: Payload::Floats(shader.uniforms.clone()),
                 time: 0.0,
+                resolution: 1.0,
             }],
+            added: Vec::new(),
             bounds: Some(bounds),
             padding: 0.0,
-            resolution: 1.0,
         };
         if !self.check_effect(code, &effect)? {
             return Ok(None);
@@ -880,53 +898,32 @@ impl<S: Composer> Builder<'_, S> {
             self.refuse(code, "perspective transform");
             return Ok(());
         }
-        if let Some(MaskBlur::Normal(sigma)) = paint.mask {
-            let Brush::Solid(color) = &paint.brush else {
+        if let Some(MaskBlur { style: kind, sigma }) = paint.mask {
+            let Brush::Solid(color) = paint.brush else {
                 self.refuse(code, "mask filter on a shader paint");
                 return Ok(());
             };
             let caster = simple
                 .filter(|_| paint.stroke.is_none())
                 .and_then(shadow::caster);
-            let Some(caster) = caster else {
-                // Skia blurs the coverage and shades it with the color; a blurred layer of the
-                // solid draw is the same picture.
-                if paint.blend != BlendMode::default() {
-                    self.refuse(code, "mask filter with a blend mode");
-                    return Ok(());
-                }
-                let Some(mut style) = self.style(code, &paint, shape.bounds())? else {
-                    return Ok(());
-                };
-                style.rule = rule;
-                if self.drawing() {
-                    if sigma > 0.0 {
-                        self.sink.push_blur(self.transform, sigma);
-                        self.sink.draw(self.transform, &shape, &style);
-                        self.sink.pop_layer();
-                    } else {
-                        self.sink.draw(self.transform, &shape, &style);
-                    }
-                }
-                self.drew();
+            // Skia blurs the coverage and shades it with the color. A rectangle, circle or
+            // rounded rectangle is blurred analytically; a blurred layer of another solid
+            // draw is the same picture, composited source-over.
+            if paint.blend != BlendMode::default() && (caster.is_none() || kind != BlurStyle::Normal)
+            {
+                self.refuse(code, "mask filter with a blend mode");
+                return Ok(());
+            }
+            let Some(mut style) = self.style(code, &paint, shape.bounds())? else {
                 return Ok(());
             };
+            style.rule = rule;
             if self.drawing() {
-                if sigma > 0.0 {
-                    self.sink.blurred(
-                        self.transform,
-                        &BlurredShape {
-                            rect: caster.rect,
-                            radius: caster.radii[0].0,
-                            deviation: sigma,
-                            color: *color,
-                        },
-                        paint.blend,
-                    );
-                } else {
-                    let mut style = Style::solid(*color);
-                    style.blend = paint.blend;
+                // Skia makes no blur of a sigma that is not positive.
+                if !(sigma > 0.0) {
                     self.sink.draw(self.transform, &shape, &style);
+                } else {
+                    self.masked(&shape, &style, caster, kind, sigma, color);
                 }
             }
             self.drew();
@@ -941,6 +938,86 @@ impl<S: Composer> Builder<'_, S> {
         }
         self.drew();
         Ok(())
+    }
+
+    /// Draws a solid `shape` through a blur mask filter. `style` draws the shape itself.
+    fn masked(
+        &mut self,
+        shape: &Shape,
+        style: &Style,
+        caster: Option<RoundedRect>,
+        kind: BlurStyle,
+        sigma: f64,
+        color: u32,
+    ) {
+        let transform = self.transform;
+        let blur = |sink: &mut S, color: u32, blend: BlendMode| match caster {
+            Some(caster) => sink.blurred(
+                transform,
+                &BlurredShape {
+                    rect: caster.rect,
+                    radius: caster.radii[0].0,
+                    deviation: sigma,
+                    color,
+                },
+                blend,
+            ),
+            None => {
+                let mut solid = style.clone();
+                solid.brush = SinkBrush::Solid(color);
+                sink.push_blur(transform, sigma);
+                sink.draw(transform, shape, &solid);
+                sink.pop_layer();
+            }
+        };
+        // The shape's own coverage, opaque: what the styles keep or cut by.
+        let mut cover = style.clone();
+        cover.brush = SinkBrush::Solid(0xff00_0000 | color);
+        cover.blend = BlendMode::default();
+        match kind {
+            BlurStyle::Normal => blur(self.sink, color, style.blend),
+            // blur x (1 - shape): the shape is cut out of the blur within a group.
+            BlurStyle::Outer => {
+                self.sink.push_layer(transform, None, BlendMode::default(), 1.0);
+                blur(self.sink, color, BlendMode::default());
+                cover.blend = BlendMode::new(Mix::Normal, Compose::DestOut);
+                self.sink.draw(transform, shape, &cover);
+                self.sink.pop_layer();
+            }
+            // shape + blur x (1 - shape), drawn opaque and given the color's alpha as a group.
+            BlurStyle::Solid => {
+                let alpha = (color >> 24) as f32 / 255.0;
+                self.sink.push_layer(transform, None, BlendMode::default(), alpha);
+                blur(self.sink, 0xff00_0000 | color, BlendMode::default());
+                self.sink.draw(transform, shape, &cover);
+                self.sink.pop_layer();
+            }
+            // blur x shape: the blur clipped to the shape, or to the outline of its stroke.
+            BlurStyle::Inner => {
+                let (outline, rule) = match (&style.stroke, shape) {
+                    (None, _) => (shape.clone(), style.rule),
+                    (Some(stroke), _) => {
+                        let path = match shape {
+                            Shape::Rect(rect) => rect.to_path(0.1),
+                            Shape::Path(path) => path.clone(),
+                        };
+                        let norm = transform.spectral_norm();
+                        let tolerance = if norm > 0.0 { 0.25 / norm } else { 0.25 };
+                        let outline = vello_gpu::kurbo::stroke(
+                            path,
+                            stroke,
+                            &vello_gpu::kurbo::StrokeOpts::default(),
+                            tolerance,
+                        );
+                        (Shape::Path(outline), FillRule::NonZero)
+                    }
+                };
+                self.sink
+                    .push_clip(transform, &outline, rule, style.anti_alias);
+                blur(self.sink, color, BlendMode::default());
+                self.sink.pop_clip();
+            }
+        }
     }
 
     fn clear(&mut self, color: u32) {
@@ -1090,7 +1167,7 @@ impl<S: Composer> Builder<'_, S> {
 
     /// Checks that every step of an effect can run here, refusing `code` otherwise.
     fn check_effect(&mut self, code: u32, effect: &Effect) -> Result<bool, SceneError> {
-        for step in &effect.steps {
+        for step in effect.chains().flatten() {
             let program = self
                 .library
                 .programs
@@ -1115,12 +1192,17 @@ impl<S: Composer> Builder<'_, S> {
     }
 
     fn count_programs(&mut self, effect: &Effect) {
-        for step in &effect.steps {
+        for step in effect.chains().flatten() {
             let counts = &mut self.outcome.effects;
             match (step.program, &step.payload) {
-                (effect::BOUNDED_BLUR | effect::GAUSSIAN_BLUR | effect::COLOR_MATRIX, _) => {
-                    counts.builtins += 1
-                }
+                (
+                    effect::BOUNDED_BLUR
+                    | effect::GAUSSIAN_BLUR
+                    | effect::COLOR_MATRIX
+                    | effect::VARIABLE_BLUR
+                    | effect::RESAMPLE,
+                    _,
+                ) => counts.builtins += 1,
                 (_, Payload::Floats(_)) => counts.counterparts += 1,
                 (_, Payload::Bytes(_)) => counts.app_programs += 1,
             }
@@ -1171,12 +1253,21 @@ impl<S: Composer> Builder<'_, S> {
         let reads = self.span_reads_backdrop(frame, index);
         let effect = match filter {
             Some(Filter::Effect(effect)) => Some(effect),
+            Some(Filter::Matrix(..)) => {
+                self.refuse(op::SAVE_LAYER, "image filter matrix on a layer");
+                self.save(Layer::None);
+                return Ok(());
+            }
+            // The layer returns as one texture, so the blur has one level.
+            Some(Filter::VariableBlur(blur)) => {
+                Some(effect::variable_blur(&blur, self.transform.as_coeffs()[0], true))
+            }
             // A backdrop inside needs the layer drawn apart, so its blur is an effect pass.
             Some(Filter::Blur(x, y)) if reads => Some(Effect {
                 steps: effect::gaussian(x, y),
+                added: Vec::new(),
                 bounds: None,
                 padding: 3.0 * x.max(y),
-                resolution: 1.0,
             }),
             Some(Filter::Blur(x, y)) if x > 0.0 || y > 0.0 => {
                 self.sink.push_filter(
@@ -1285,24 +1376,53 @@ impl<S: Composer> Builder<'_, S> {
             self.save(Layer::None);
             return Ok(());
         }
-        let effect = match filter {
+        // What stands in for the content: an effect's result, or the content through a matrix.
+        enum Source {
+            Effect(Effect),
+            Matrix(Affine, ImageQuality),
+        }
+        let source = match filter {
             // Without a filter it is a plain layer of its children.
             None => return self.save_layer(frame, index, records, command),
-            Some(Filter::Blur(x, y)) => Effect {
+            Some(Filter::Blur(x, y)) => Source::Effect(Effect {
                 steps: effect::gaussian(x, y),
+                added: Vec::new(),
                 bounds: None,
                 padding: 3.0 * x.max(y),
-                resolution: 1.0,
-            },
-            Some(Filter::Effect(effect)) => effect,
+            }),
+            Some(Filter::Effect(effect)) => Source::Effect(effect),
+            Some(Filter::VariableBlur(blur)) => Source::Effect(effect::variable_blur(
+                &blur,
+                self.transform.as_coeffs()[0],
+                false,
+            )),
+            // Skia applies the matrix in the layer's local space.
+            Some(Filter::Matrix(matrix, quality)) => Source::Matrix(
+                if self.transform.determinant() != 0.0 {
+                    self.transform * matrix * self.transform.inverse()
+                } else {
+                    Affine::scale(0.0)
+                },
+                quality,
+            ),
         };
         let mut layer = Layer::None;
-        let group = opacity < 1.0 && effect.bounds.is_none();
-        if (group || !effect.steps.is_empty()) && self.check_effect(op::SAVE_BACKDROP, &effect)? {
+        let (group, runs) = match &source {
+            Source::Effect(effect) => {
+                let group = opacity < 1.0 && effect.bounds.is_none();
+                let runs = (group || !effect.steps.is_empty())
+                    && self.check_effect(op::SAVE_BACKDROP, effect)?;
+                (group, runs)
+            }
+            Source::Matrix(..) => (opacity < 1.0, true),
+        };
+        if runs {
             if self.in_vello_layer() {
                 self.refuse(op::SAVE_BACKDROP, "backdrop inside a layer drawn in place");
             } else {
-                self.count_programs(&effect);
+                if let Source::Effect(effect) = &source {
+                    self.count_programs(effect);
+                }
                 self.outcome.effects.backdrops += 1;
                 if self.drawing() {
                     let mode = if group {
@@ -1331,11 +1451,18 @@ impl<S: Composer> Builder<'_, S> {
                     } else {
                         BackdropMode::Mix(opacity)
                     };
-                    self.sink.backdrop(Backdrop {
-                        effect,
-                        transform: self.transform,
-                        mode,
-                    });
+                    match source {
+                        Source::Effect(effect) => self.sink.backdrop(Backdrop {
+                            effect,
+                            transform: self.transform,
+                            mode,
+                        }),
+                        Source::Matrix(matrix, quality) => self.sink.resample(Resample {
+                            matrix,
+                            quality,
+                            mode,
+                        }),
+                    }
                 }
                 self.drew();
             }
@@ -2097,6 +2224,7 @@ mod tests {
         FilterLayer(f64, f64, f32),
         PopLayer,
         Backdrop(Backdrop),
+        Resample(Resample),
         Isolated(Option<[f64; 4]>, bool),
         PopIsolated(Composite),
         Generate(Generator),
@@ -2162,6 +2290,10 @@ mod tests {
         fn backdrop(&mut self, backdrop: Backdrop) {
             backdrop.open_group(self);
             self.0.push(Call::Backdrop(backdrop));
+        }
+        fn resample(&mut self, resample: Resample) {
+            resample.mode.open_group(Affine::IDENTITY, self);
+            self.0.push(Call::Resample(resample));
         }
         fn push_isolated(&mut self, region: Option<Rect>, clip_limited: bool) {
             self.0.push(Call::Isolated(region.map(edges), clip_limited));
@@ -3053,6 +3185,192 @@ mod tests {
         // The children draw after it as in a plain save.
         assert!(matches!(calls[2], Call::Fill(_, [12.0, 12.0, 16.0, 16.0], WHITE)));
         assert_eq!(calls.len(), 3);
+    }
+
+    /// A backdrop filter that draws the content through a matrix scaling by two about (5, 5).
+    fn magnifier(alpha: u32) -> Vec<Record> {
+        vec![
+            fill_paint(alpha << 24 | 0xff_ffff),
+            record(op::EFFECTS, 0, &[0.0, 0.0, 4.0, 0.0]),
+            Record {
+                flags: 3,
+                ..record(op::EFFECT_ROW, 23, &[])
+            },
+            record(op::EFFECT_DATA, 0, &[2.0, 0.0, 0.0, 0.0, 0.0, 2.0]),
+            record(op::EFFECT_DATA, 0, &[0.0, 0.0, 0.0, 0.0, 2.0, 0.0]),
+            record(op::EFFECT_DATA, 0, &[-5.0, -5.0, 0.0, 1.0]),
+            record(op::SAVE_BACKDROP, 0, &[]),
+        ]
+    }
+
+    #[test]
+    fn matrix_backdrops_draw_the_content_again_through_the_matrix() {
+        let mut records = vec![record(op::RECT, RED, &[0.0, 0.0, 50.0, 50.0])];
+        records.extend(magnifier(0xff));
+        records.push(record(op::RECT, WHITE, &[12.0, 12.0, 4.0, 4.0]));
+        records.push(record(op::RESTORE, 0, &[]));
+        let (outcome, calls) = run(&records, &Library::default());
+        let outcome = outcome.unwrap();
+        // No program runs: the texture of the content is drawn through the matrix.
+        assert_eq!((outcome.effects.backdrops, outcome.effects.builtins), (1, 0));
+        let Call::Resample(resample) = &calls[1] else {
+            panic!("expected a resample, not {:?}", calls[1]);
+        };
+        // The local matrix under the frame's scale of two: local (5, 5) is pixel (10, 10).
+        assert_eq!(resample.matrix.as_coeffs(), [2.0, 0.0, 0.0, 2.0, -10.0, -10.0]);
+        assert_eq!(resample.quality, ImageQuality::High);
+        assert_eq!(resample.mode, BackdropMode::Mix(1.0));
+        assert!(matches!(calls[2], Call::Fill(_, [12.0, 12.0, 16.0, 16.0], WHITE)));
+        assert_eq!(calls.len(), 3);
+
+        // A translucent one groups the magnified pixels with the children.
+        let mut records = magnifier(0x80);
+        records.push(record(op::RECT, WHITE, &[12.0, 12.0, 4.0, 4.0]));
+        records.push(record(op::RESTORE, 0, &[]));
+        let (outcome, calls) = run(&records, &Library::default());
+        assert!(outcome.is_ok());
+        assert_eq!(calls[0], Call::Layer(128.0 / 255.0));
+        assert!(matches!(calls[1], Call::Resample(_)));
+        assert_eq!(calls[3], Call::PopLayer);
+
+        // As a layer's own filter it is not drawn yet.
+        let mut records = magnifier(0xff);
+        records.last_mut().unwrap().op = op::SAVE_LAYER;
+        records.push(record(op::RESTORE, 0, &[]));
+        assert_eq!(
+            refused(run(&records, &Library::default()).0).reasons,
+            ["image filter matrix on a layer"]
+        );
+    }
+
+    fn with_variable_blur() -> Library {
+        let mut library = Library::default();
+        for (id, floats) in [(effect::VARIABLE_BLUR, 15u32), (effect::RESAMPLE, 11)] {
+            library.programs.insert(
+                id,
+                effect::Program {
+                    wgsl: None,
+                    glsl: effect::Glsl {
+                        vertex: String::new(),
+                        fragment: String::new(),
+                        sampler: Some("input".into()),
+                        frame: Some("Frame".into()),
+                        parameters: Some(("Parameters".into(), 64)),
+                    },
+                    spans: Vec::new(),
+                    floats: Some((0..floats).map(|slot| slot * 4).collect()),
+                },
+            );
+        }
+        library
+    }
+
+    #[test]
+    fn variable_blurs_run_their_levels_at_the_scale_they_are_drawn() {
+        // A vertical ramp of fast adaptive quality from sigma 20 to none.
+        let blur = |code: u32| {
+            vec![
+                fill_paint(WHITE),
+                record(op::EFFECTS, 0, &[0.0, 0.0, 1.0, 0.0]),
+                Record {
+                    flags: 2 * 2 + 1,
+                    ..record(op::EFFECT_ROW, 26, &[0.0, 10.0, 100.0, 40.0, 20.0, 0.0])
+                },
+                record(code, 0, &[]),
+                record(op::RESTORE, 0, &[]),
+            ]
+        };
+        let library = with_variable_blur();
+        let (outcome, calls) = run(&blur(op::SAVE_BACKDROP), &library);
+        let outcome = outcome.unwrap();
+        // Two passes of the full-size level, and four of the quarter-size one.
+        assert_eq!((outcome.effects.backdrops, outcome.effects.builtins), (1, 6));
+        let Call::Backdrop(backdrop) = &calls[0] else {
+            panic!("expected a backdrop, not {:?}", calls[0]);
+        };
+        assert_eq!(backdrop.mode, BackdropMode::Mix(1.0));
+        assert_eq!(backdrop.effect.bounds, Some(Rect::new(0.0, 10.0, 100.0, 50.0)));
+        assert_eq!(backdrop.effect.padding, 60.0);
+        assert_eq!(backdrop.effect.added.len(), 1);
+        let Payload::Floats(values) = &backdrop.effect.steps[1].payload else {
+            panic!("expected floats");
+        };
+        // At the frame's scale of two, device sigmas 4 to 8 are local sigmas 2 to 4.
+        assert_eq!(values[11..15], [-1.0, 0.0, 2.0, 4.0]);
+
+        // A layer's own filter returns as one texture.
+        let (outcome, calls) = run(&blur(op::SAVE_LAYER), &library);
+        assert_eq!(outcome.unwrap().effects.builtins, 2);
+        let Call::PopIsolated(composite) = &calls[1] else {
+            panic!("expected the layer to close, not {:?}", calls[1]);
+        };
+        assert!(composite.effect.as_ref().unwrap().added.is_empty());
+
+        // Without the SDK's programs the frame fails instead of drawing it unblurred.
+        assert_eq!(
+            run(&blur(op::SAVE_BACKDROP), &Library::default()).0,
+            Err(SceneError::MissingProgram(effect::VARIABLE_BLUR))
+        );
+    }
+
+    #[test]
+    fn blur_mask_styles_keep_the_part_of_the_blur_they_name() {
+        let masked = |style: u32, color: u32| {
+            vec![
+                fill_paint(color),
+                record(op::EFFECTS, 0, &[0.0, 0.0, 0.0, 1.0]),
+                Record {
+                    flags: style,
+                    ..record(op::EFFECT_ROW, 30, &[3.0])
+                },
+                record(op::DRAW_RECT, 0, &[10.0, 10.0, 20.0, 20.0]),
+            ]
+        };
+        let library = Library::default();
+        let shape = [10.0, 10.0, 30.0, 30.0];
+        // Normal: the blurred rectangle alone.
+        let (outcome, calls) = run(&masked(0, 0x80ff_0000), &library);
+        assert_eq!(outcome.unwrap().drawn, 1);
+        assert_eq!(calls, vec![Call::Blur(SCALE, shape, 0x80ff_0000)]);
+        // Solid: the shape over its blur, both opaque, in a group of the color's alpha.
+        let (_, calls) = run(&masked(1, 0x80ff_0000), &library);
+        assert_eq!(
+            calls,
+            vec![
+                Call::Layer(128.0 / 255.0),
+                Call::Blur(SCALE, shape, RED),
+                Call::Fill(SCALE, shape, RED),
+                Call::PopLayer,
+            ]
+        );
+        // Outer: the shape cut out of its blur.
+        let (_, calls) = run(&masked(2, 0x80ff_0000), &library);
+        assert_eq!(
+            calls,
+            vec![
+                Call::Layer(1.0),
+                Call::Blur(SCALE, shape, 0x80ff_0000),
+                Call::Fill(SCALE, shape, RED),
+                Call::PopLayer,
+            ]
+        );
+        // Inner: the blur clipped to the shape.
+        let (_, calls) = run(&masked(3, 0x80ff_0000), &library);
+        assert_eq!(
+            calls,
+            vec![
+                Call::Push(SCALE, shape),
+                Call::Blur(SCALE, shape, 0x80ff_0000),
+                Call::Pop,
+            ]
+        );
+        // A style composites source-over.
+        let mut records = masked(2, RED);
+        records[0].flags |= 12 << 6;
+        assert_eq!(
+            refused(run(&records, &library).0).reasons,
+            ["mask filter with a blend mode"]
+        );
     }
 
     #[test]

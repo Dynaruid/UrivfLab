@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// node Urivf/tests/vello-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino
+// node Urivf/tests/vello-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier
 // Build the corresponding release Web samples first (see work5.md). Cupertino must be
 // built with all three profiles for its comparison. Images and counters stay in memory.
 import assert from 'node:assert/strict';
@@ -23,7 +23,7 @@ const browser = await chromium.launch({
 });
 const viewport = { width: 960, height: 800 };
 const servers = new Map();
-async function open(key, profile = '', dpr = 1, extra = '', init) {
+async function open(key, profile = '', dpr = 1, extra = '', init, device = {}) {
   if (!servers.has(key)) {
     const root = path.resolve('sample/urivf-' + apps[key] + '/.urivf/web');
     const server = http.createServer((req, res) => {
@@ -48,7 +48,12 @@ async function open(key, profile = '', dpr = 1, extra = '', init) {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     servers.set(key, server);
   }
-  const p = await browser.newPage({ viewport, deviceScaleFactor: dpr, serviceWorkers: 'block' });
+  const p = await browser.newPage({
+    viewport,
+    deviceScaleFactor: dpr,
+    serviceWorkers: 'block',
+    ...device,
+  });
   p.on('pageerror', (e) => console.error(key, profile, e.message.slice(0, 240)));
   p.on('console', (m) => {
     if (m.type() === 'error') console.error(key, profile, m.text().slice(0, 240));
@@ -264,6 +269,20 @@ async function cupertino() {
       assert.equal(await p.evaluate(() => document.activeElement.value), 'Urivf 한글');
       await tap(p, 'Done');
       await compare('input');
+      // Every quality of the variable blur draws the same ramp.
+      await tap(p, 'Variable Blur', 700);
+      await wheel(p, 330);
+      for (const mode of [
+        'Full quality',
+        'Adaptive',
+        'Fixed 1/4',
+        'Dual Kawase',
+        'Fast adaptive',
+      ]) {
+        await tap(p, mode, 600);
+        await compare(mode);
+        assert.ok(differences[mode] < 1, profile + ' ' + mode + ' ' + differences[mode]);
+      }
       await tap(p, 'Fonts');
       await wheel(p, 320);
       await compare('scroll');
@@ -273,6 +292,54 @@ async function cupertino() {
       console.log(profile, dpr, differences);
       await p.close();
     }
+  }
+}
+// A long press on an Android text field shows the Cupertino magnifier: the backdrop through a
+// matrix, inside an outer blur.
+async function magnifier() {
+  const device = {
+    viewport: { width: 412, height: 800 },
+    hasTouch: true,
+    isMobile: true,
+    userAgent:
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36',
+  };
+  let reference;
+  for (const profile of profiles) {
+    const p = await open('cupertino', profile, 2, '', undefined, device);
+    const cdp = await p.context().newCDPSession(p);
+    const touch = (type, touchPoints) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    const fonts = (await labels(p)).find((x) => x[0] === 'Fonts');
+    await touch('touchStart', [{ x: fonts[1], y: fonts[2] }]);
+    await delay(60);
+    await touch('touchEnd', []);
+    await delay(900);
+    const field = await p.locator('textarea').boundingBox();
+    const x = field.x + 80;
+    const y = field.y + 30;
+    await touch('touchStart', [{ x, y }]);
+    await delay(900);
+    for (let step = 1; step <= 6; step++) {
+      await touch('touchMove', [{ x: x + step * 12, y }]);
+      await delay(60);
+    }
+    await delay(300);
+    const image = await shot(p);
+    reference ??= image;
+    // The lens sits above the finger.
+    const lens = { x: (x + 7) * 2, y: (y - 55) * 2, width: 260, height: 150 };
+    const delta = diff(reference, image, lens);
+    console.log(profile, 'magnifier', delta);
+    assert.ok(delta.percent < 3, profile + ' magnifier');
+    await touch('touchEnd', []);
+    await delay(900);
+    // A frame the renderer refused would have stopped the display and its semantics.
+    assert.ok(
+      (await labels(p)).some((label) => label[0] === 'Select All'),
+      profile + ' toolbar',
+    );
+    await p.close();
   }
 }
 async function effects() {
@@ -548,7 +615,7 @@ async function benchmark() {
 }
 const timer = setTimeout(() => void browser.close(), 1_200_000);
 try {
-  const suites = { panels, testbed, cupertino, effects, paths, benchmark };
+  const suites = { panels, testbed, cupertino, magnifier, effects, paths, benchmark };
   const name = process.argv[2] ?? 'panels';
   assert.ok(Object.hasOwn(suites, name), 'Choose ' + Object.keys(suites).join(', '));
   await suites[name]();

@@ -53,10 +53,24 @@ pub struct ImageShader {
     pub alpha: f32,
 }
 
+/// Which part of a blurred shape a blur mask filter keeps (`SkBlurStyle`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlurStyle {
+    /// The blurred shape.
+    Normal,
+    /// The shape itself, and its blur outside it.
+    Solid,
+    /// The blur outside the shape only.
+    Outer,
+    /// The blur inside the shape only.
+    Inner,
+}
+
+/// A Gaussian blur mask filter, sigma in local units.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum MaskBlur {
-    /// A normal-style Gaussian mask filter, sigma in local units.
-    Normal(f64),
+pub struct MaskBlur {
+    pub style: BlurStyle,
+    pub sigma: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -143,7 +157,7 @@ pub fn image_quality(quality: u32) -> ImageQuality {
 }
 
 /// A 4x4 column-major effect matrix in three rows, as an affine transform.
-fn plane_matrix(rows: &[Record]) -> Result<Affine, Refusal> {
+pub(crate) fn plane_matrix(rows: &[Record]) -> Result<Affine, Refusal> {
     let mut m = [0.0; 16];
     let mut at = 0;
     for row in rows.iter().take(3) {
@@ -396,10 +410,18 @@ fn read_with(
         return Err("image filter");
     }
     if let Some(head) = sections.mask.first() {
-        if head.color != 30 || head.flags != 0 {
-            return Err("mask filter style");
-        }
-        result.mask = Some(MaskBlur::Normal(head.values[0]));
+        // `blurStyles` in order.
+        let style = match (head.color, head.flags) {
+            (30, 0) => BlurStyle::Normal,
+            (30, 1) => BlurStyle::Solid,
+            (30, 2) => BlurStyle::Outer,
+            (30, 3) => BlurStyle::Inner,
+            _ => return Err("mask filter style"),
+        };
+        result.mask = Some(MaskBlur {
+            style,
+            sigma: head.values[0],
+        });
     }
     let mut filters = Vec::new();
     if !sections.color.is_empty() {

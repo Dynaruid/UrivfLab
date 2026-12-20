@@ -92,7 +92,9 @@ export const velloImageFilterSupport: {
   blur: 'partial',
   dilate: 'refused',
   erode: 'refused',
-  matrix: 'refused',
+  // A backdrop is drawn again through an affine matrix, as a magnifier does. A matrix with
+  // perspective, one on a layer's own content and one inside `compose` are refused.
+  matrix: 'partial',
   // Chains of blurs and color matrices.
   compose: 'partial',
   colorMode: 'refused',
@@ -101,20 +103,25 @@ export const velloImageFilterSupport: {
   srgbToLinear: 'refused',
   // Effects with a WGSL program (or a WebGL2 one on WebGL2); SkSL alone is refused.
   runtimeFilter: 'partial',
-  // Without a quality setting, which only the SkSL program reads.
+  // Gaussian passes along and across the ramp. `full` blurs the captured pixels and `quarter`
+  // a quarter-size copy; the other qualities add both where the device sigma passes from 4 to
+  // 8, so `dualKawase` draws Gaussian levels in place of its pyramid. A layer's own filter
+  // has one level. Inside `compose` it is refused.
   variableBlur: 'partial',
 });
 
 /**
- * Normal blurs draw for solid paints: analytically for rectangles, rounded rectangles and
- * circles, in a blur layer for other shapes and strokes. Shader paints are refused.
+ * Blurs draw for solid paints: analytically for rectangles, rounded rectangles and circles,
+ * in a blur layer for other shapes and strokes. `solid`, `outer` and `inner` keep the shape
+ * with its blur, the blur outside it or the blur inside it. Shader paints are refused, and so
+ * is a blend mode other than srcOver on every blur but an analytic normal one.
  */
 export const velloMaskFilterSupport: { readonly [Style in BlurStyle]: VelloSupport } =
   Object.freeze({
     normal: 'partial',
-    solid: 'refused',
-    outer: 'refused',
-    inner: 'refused',
+    solid: 'partial',
+    outer: 'partial',
+    inner: 'partial',
   });
 
 /** Vello cannot draw the modes that clear what lies outside the drawn shape. */

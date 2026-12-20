@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "assetId": "VariableBlur",
+  "entryPoint": "blur",
+  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+}

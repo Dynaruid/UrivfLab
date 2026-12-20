@@ -85,7 +85,7 @@ try {
     assert.deepEqual(result.pixels.mismatches, [], api + ' pixels');
     const effects = result.effects;
     assert.equal(effects.fault, undefined, api + ' effect passes raise no GPU error');
-    for (const name of ['backdrops', 'opacity', 'layers', 'shaders']) {
+    for (const name of ['backdrops', 'opacity', 'layers', 'shaders', 'lens']) {
       assert.equal(effects[name].error, undefined, api + ' ' + name);
       assert.deepEqual(effects[name].mismatches, [], api + ' ' + name + ' pixels');
     }
@@ -108,6 +108,22 @@ try {
     assert.equal(effects.shaders.effects.shaderPaints, 2);
     assert.equal(effects.shaders.effects.counterparts, 2);
     assert.equal(effects.shaders.passes, 3);
+    // The magnifier runs no program; the ramp runs two passes of its full-size level and four
+    // of its quarter-size one.
+    assert.deepEqual(effects.lens.effects, {
+      backdrops: 2,
+      filteredLayers: 0,
+      isolatedLayers: 0,
+      appPrograms: 0,
+      counterparts: 0,
+      builtins: 6,
+      velloBlurs: 0,
+      shaderPaints: 0,
+    });
+    const [outer, inner, ramp] = effects.lens.shaded;
+    assert.ok(outer[1] > 100 && outer[1] < 235 && outer[0] === 0, api + ' outer blur');
+    assert.ok(inner[1] < 80 && inner[0] === 0, api + ' inner blur');
+    assert.ok(ramp[0] > 60 && ramp[0] < 200 && ramp[2] > 60 && ramp[2] < 200, api + ' ramp');
     assert.deepEqual(result.partial.mismatches, [], api + ' partial target');
     assert.equal(result.unsupported.stage, 'frame-unsupported');
     assert.deepEqual(result.unsupported.opcodes, [11]);

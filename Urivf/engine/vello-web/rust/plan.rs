@@ -5,8 +5,9 @@
 //! was drawn before it, so the frame is cut there: the scene so far is drawn into a texture,
 //! the region the effect reads is copied out of it, the effect's programs run, and the next
 //! part of the frame starts by drawing that texture, then the effect's result in place of the
-//! content it replaced. A layer whose content an effect filters, or a backdrop inside reads, is
-//! drawn into a texture of its own and drawn back where it closes.
+//! content it replaced. A backdrop drawn again through a matrix needs no program: the next
+//! part draws the texture of the first through it. A layer whose content an effect filters, or
+//! a backdrop inside reads, is drawn into a texture of its own and drawn back where it closes.
 //!
 //! No pass reads the texture it writes. Textures are named by plan identities; the surface
 //! gives each a GPU texture for the frame. Coordinates are target pixels, with y down.
@@ -21,7 +22,8 @@ use vello_gpu::Scene;
 use crate::effect::{Effect, Payload, Programs};
 use crate::geometry::FillRule;
 use crate::scene::{
-    Backdrop, BackdropMode, Composer, Composite, Generator, Shape, Sink, SinkBrush, Style,
+    Backdrop, BackdropMode, Composer, Composite, Generator, Resample, Shape, Sink, SinkBrush,
+    Style,
 };
 use crate::shadow::BlurredShape;
 
@@ -329,8 +331,8 @@ impl<'a> Planner<'a> {
         Some(texture)
     }
 
-    /// Copies `area` of `source` (a texture covering `covers`) out and runs `effect` over it.
-    /// Returns the result texture and its size.
+    /// Copies `area` of `source` (a texture covering `covers`) out and runs each chain of
+    /// `effect` over it. Returns the result texture of each chain and its size.
     fn run_effect(
         &mut self,
         effect: &Effect,
@@ -338,7 +340,7 @@ impl<'a> Planner<'a> {
         covers: Area,
         area: Area,
         transform: Affine,
-    ) -> Option<(u32, u32, u32)> {
+    ) -> Option<Vec<(u32, u32, u32)>> {
         let (width, height) = (area.width(), area.height());
         let input = self.texture(width, height);
         self.push_pass(Pass::Capture {
@@ -351,50 +353,54 @@ impl<'a> Planner<'a> {
             ),
             input,
         });
-        let mut current = (input, width, height);
         let scale = transform.as_coeffs()[0];
         let inverse = transform.inverse();
         let local = inverse * Point::new(area.x0.into(), area.y0.into());
-        for (index, step) in effect.steps.iter().enumerate() {
-            let program = self.programs.get(step.program)?;
-            let parameters = program.std140(&step.payload).ok()?;
-            let (output_width, output_height) = if index == 0 && effect.resolution < 1.0 {
-                (
-                    ((f64::from(width) * effect.resolution).ceil() as u32).max(1),
-                    ((f64::from(height) * effect.resolution).ceil() as u32).max(1),
-                )
-            } else {
-                (current.1, current.2)
-            };
-            // Pixels of this step's input per local unit.
-            let step_scale = scale * f64::from(current.1) / f64::from(width);
-            let origin = match step.payload {
-                // As `webGL2Backdrop` gives it: the input's top-left pixel over the scale.
-                Payload::Bytes(_) => (f64::from(area.x0) / scale, f64::from(area.y0) / scale),
-                Payload::Floats(_) => (local.x, local.y),
-            };
-            let frame = frame_block(
-                [current.1, current.2, output_width, output_height],
-                [origin.0 as f32, origin.1 as f32, step_scale as f32, step.time],
-            );
-            let output = self.texture(output_width, output_height);
-            self.push_pass(Pass::Effect {
-                program: step.program,
-                input: Some(current.0),
-                output,
-                frame,
-                parameters,
-            });
-            current = (output, output_width, output_height);
+        let mut results = Vec::with_capacity(1 + effect.added.len());
+        for chain in effect.chains() {
+            let mut current = (input, width, height);
+            for step in chain {
+                let program = self.programs.get(step.program)?;
+                let parameters = program.std140(&step.payload).ok()?;
+                let (output_width, output_height) = if step.resolution < 1.0 {
+                    (
+                        ((f64::from(width) * step.resolution).ceil() as u32).max(1),
+                        ((f64::from(height) * step.resolution).ceil() as u32).max(1),
+                    )
+                } else {
+                    (width, height)
+                };
+                // Pixels of this step's input per local unit.
+                let step_scale = scale * f64::from(current.1) / f64::from(width);
+                let origin = match step.payload {
+                    // As `webGL2Backdrop` gives it: the input's top-left pixel over the scale.
+                    Payload::Bytes(_) => (f64::from(area.x0) / scale, f64::from(area.y0) / scale),
+                    Payload::Floats(_) => (local.x, local.y),
+                };
+                let frame = frame_block(
+                    [current.1, current.2, output_width, output_height],
+                    [origin.0 as f32, origin.1 as f32, step_scale as f32, step.time],
+                );
+                let output = self.texture(output_width, output_height);
+                self.push_pass(Pass::Effect {
+                    program: step.program,
+                    input: Some(current.0),
+                    output,
+                    frame,
+                    parameters,
+                });
+                current = (output, output_width, output_height);
+            }
+            results.push(current);
         }
-        Some(current)
+        Some(results)
     }
 
     fn capture_backdrop(
         &mut self,
         effect: &Effect,
         transform: Affine,
-    ) -> Option<(Area, Area, u32, u32, u32)> {
+    ) -> Option<(Area, Area, Vec<(u32, u32, u32)>)> {
         let target = self.top();
         let clip = target.clip_area();
         let (write, read) = match effect.bounds {
@@ -425,13 +431,11 @@ impl<'a> Planner<'a> {
         let source = if joins { target.base } else { self.cut() };
         let source = source?;
         let covers = self.top().area;
-        let Some((output, width, height)) =
-            self.run_effect(effect, source, covers, read, transform)
-        else {
+        let Some(results) = self.run_effect(effect, source, covers, read, transform) else {
             self.overflow = true;
             return None;
         };
-        Some((write, read, output, width, height))
+        Some((write, read, results))
     }
 }
 
@@ -605,7 +609,7 @@ impl Composer for Planner<'_> {
         let capture = self.capture_backdrop(&backdrop.effect, backdrop.transform);
         // Even a fully clipped backdrop needs a matching group for restore.
         backdrop.open_group(self);
-        let Some((write, read, output, width, height)) = capture else {
+        let Some((write, read, results)) = capture else {
             return;
         };
         let target = self.top();
@@ -613,17 +617,25 @@ impl Composer for Planner<'_> {
         let scene = target.scene.as_mut().unwrap();
         let shape = Shape::Rect(write.rect());
         let BackdropMode::Mix(opacity) = backdrop.mode else {
-            draw_texture(
-                scene,
-                offset,
-                &shape,
-                output,
-                flipped(read, (width, height)),
-                BlendMode::default(),
-                1.0,
-                quality(read, (width, height)),
-            );
-            target.reads.push(output);
+            // The group starts from the result. Added chains hold the rest of its sum.
+            for (index, &(output, width, height)) in results.iter().enumerate() {
+                let blend = if index == 0 {
+                    BlendMode::default()
+                } else {
+                    BlendMode::new(Mix::Normal, Compose::Plus)
+                };
+                draw_texture(
+                    scene,
+                    offset,
+                    &shape,
+                    output,
+                    flipped(read, (width, height)),
+                    blend,
+                    1.0,
+                    quality(read, (width, height)),
+                );
+                target.reads.push(output);
+            }
             target.drew = true;
             return;
         };
@@ -642,18 +654,81 @@ impl Composer for Planner<'_> {
                 anti_alias: true,
             },
         );
+        for (output, width, height) in results {
+            draw_texture(
+                scene,
+                offset,
+                &shape,
+                output,
+                flipped(read, (width, height)),
+                BlendMode::new(Mix::Normal, Compose::Plus),
+                opacity,
+                quality(read, (width, height)),
+            );
+            target.reads.push(output);
+        }
+        target.pending.push(Pending { write });
+    }
+
+    fn resample(&mut self, resample: Resample) {
+        let Resample {
+            matrix,
+            quality,
+            mode,
+        } = resample;
+        let target = self.top();
+        let covers = target.area;
+        // The content pixels the clip shows through the matrix.
+        let read = Area::around(
+            matrix
+                .inverse()
+                .transform_rect_bbox(target.clip_area().rect())
+                .inflate(1.0, 1.0),
+        )
+        .intersect(covers);
+        let shows = matrix.determinant() != 0.0
+            && !target.clip_area().is_empty()
+            && !read.is_empty()
+            && target.scene.is_some();
+        // Right after a cut the open part holds its base and nothing else.
+        let source = if !shows {
+            None
+        } else if target.base.is_some() && !target.drew && target.pending.is_empty() {
+            target.base
+        } else {
+            self.cut()
+        };
+        // Even a backdrop that shows nothing needs a matching group for restore.
+        mode.open_group(Affine::IDENTITY, self);
+        let Some(source) = source else {
+            return;
+        };
+        // A group takes the opacity when it closes.
+        let alpha = match mode {
+            BackdropMode::Mix(opacity) => opacity,
+            _ => 1.0,
+        };
+        let target = self.top();
+        let offset = target.offset();
+        let Some(scene) = target.scene.as_mut() else {
+            return;
+        };
+        // Skia composites the transformed content over what is there: outside it, and where
+        // it is clear, the content stays. Inside a group it is the first thing drawn.
         draw_texture(
             scene,
-            offset,
-            &shape,
-            output,
-            flipped(read, (width, height)),
-            BlendMode::new(Mix::Normal, Compose::Plus),
-            opacity,
-            quality(read, (width, height)),
+            offset * matrix * Affine::translate((f64::from(covers.x0), f64::from(covers.y0))),
+            &Shape::Rect(Rect::new(0.0, 0.0, covers.width().into(), covers.height().into())),
+            source,
+            Affine::IDENTITY,
+            BlendMode::default(),
+            alpha,
+            quality,
         );
-        target.reads.push(output);
-        target.pending.push(Pending { write });
+        if !target.reads.contains(&source) {
+            target.reads.push(source);
+        }
+        target.drew = true;
     }
 
     fn push_isolated(&mut self, region: Option<Rect>, clip_limited: bool) {
@@ -680,9 +755,11 @@ impl Composer for Planner<'_> {
         };
         let (texture, brush_area, size) = match &composite.effect {
             Some(effect) => {
-                let Some((output, width, height)) =
-                    self.run_effect(effect, layer, area, area, composite.transform)
-                else {
+                // A layer is composited as one texture: its effect has one chain.
+                let result = self
+                    .run_effect(effect, layer, area, area, composite.transform)
+                    .and_then(|results| results.first().copied());
+                let Some((output, width, height)) = result else {
                     self.overflow = true;
                     return;
                 };
@@ -873,10 +950,11 @@ mod tests {
                 program: BOUNDED_BLUR,
                 payload: Payload::Floats(vec![1.0, 2.0, 3.0, 4.0]),
                 time: 0.5,
+                resolution: 1.0,
             }],
+            added: Vec::new(),
             bounds: Some(bounds),
             padding,
-            resolution: 1.0,
         }
     }
 
@@ -959,6 +1037,7 @@ mod tests {
             program: 40,
             payload: Payload::Bytes(vec![0; 4]),
             time: 0.0,
+            resolution: 1.0,
         };
         planner.backdrop(Backdrop {
             effect,
@@ -1006,6 +1085,103 @@ mod tests {
                 "scene None [5, 7]",
             ]
         );
+    }
+
+    #[test]
+    fn chains_run_at_their_own_sizes_and_their_results_are_added() {
+        let programs = programs();
+        let mut planner = Planner::new(100, 80, &programs);
+        solid(&mut planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+        let step = |resolution: f64| Step {
+            program: BOUNDED_BLUR,
+            payload: Payload::Floats(vec![1.0, 2.0, 3.0, 4.0]),
+            time: 0.0,
+            resolution,
+        };
+        planner.backdrop(Backdrop {
+            effect: Effect {
+                steps: vec![step(1.0)],
+                added: vec![vec![step(0.25), step(0.25), step(1.0)]],
+                bounds: Some(Rect::new(10.0, 10.0, 50.0, 31.0)),
+                padding: 0.0,
+            },
+            transform: Affine::IDENTITY,
+            mode: BackdropMode::Mix(1.0),
+        });
+        let plan = planner.finish().unwrap();
+        // One capture feeds both chains, and the next part draws both results.
+        assert_eq!(
+            kinds(&plan),
+            [
+                "scene Some(0) []",
+                "capture 0 10,10,50,31 -> 1",
+                "effect 1 1 -> 2",
+                "effect 1 1 -> 3",
+                "effect 1 3 -> 4",
+                "effect 1 4 -> 5",
+                "scene None [0, 2, 5]",
+            ]
+        );
+        // A quarter of 40 by 21 pixels, rounded up, and back to the captured size.
+        assert_eq!(plan.textures[3..], [(10, 6), (10, 6), (40, 21)]);
+        let scale = |pass: usize| {
+            let Pass::Effect { frame, .. } = &plan.passes[pass] else {
+                unreachable!()
+            };
+            f32::from_le_bytes(frame[24..28].try_into().unwrap())
+        };
+        // Each step learns how many of its input's pixels a local unit holds.
+        assert_eq!([scale(3), scale(4), scale(5)], [1.0, 0.25, 0.25]);
+    }
+
+    fn resample(planner: &mut Planner<'_>, mode: BackdropMode) {
+        planner.resample(Resample {
+            matrix: Affine::translate((-20.0, -20.0)) * Affine::scale(2.0),
+            quality: ImageQuality::Medium,
+            mode,
+        });
+    }
+
+    #[test]
+    fn a_matrix_backdrop_draws_the_first_part_again_without_a_program() {
+        let programs = programs();
+        let mut planner = Planner::new(100, 80, &programs);
+        solid(&mut planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+        let clip = Shape::Rect(Rect::new(10.0, 10.0, 60.0, 40.0));
+        Sink::push_clip(&mut planner, Affine::IDENTITY, &clip, FillRule::NonZero, true);
+        resample(&mut planner, BackdropMode::Mix(1.0));
+        // Nothing was drawn since: a second one reads the same part.
+        resample(&mut planner, BackdropMode::Mix(1.0));
+        Sink::pop_clip(&mut planner);
+        let plan = planner.finish().unwrap();
+        assert_eq!(kinds(&plan), ["scene Some(0) []", "scene Some(1) [0]", "scene None [1]"]);
+
+        // A group a backdrop inside reads is drawn apart, from the part under it.
+        let mut planner = Planner::new(100, 80, &programs);
+        solid(&mut planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+        Sink::push_clip(&mut planner, Affine::IDENTITY, &clip, FillRule::NonZero, true);
+        resample(&mut planner, BackdropMode::Isolated);
+        planner.pop_isolated(Composite {
+            effect: None,
+            transform: Affine::IDENTITY,
+            opacity: 0.5,
+            blend: BlendMode::default(),
+            bounds: None,
+        });
+        Sink::pop_clip(&mut planner);
+        let plan = planner.finish().unwrap();
+        assert_eq!(kinds(&plan), ["scene Some(0) []", "scene Some(1) [0]", "scene None [0, 1]"]);
+        assert_eq!(plan.textures, [(100, 80), (50, 30)]);
+
+        // A matrix that shows none of the content draws nothing.
+        let mut planner = Planner::new(100, 80, &programs);
+        solid(&mut planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+        planner.resample(Resample {
+            matrix: Affine::scale(0.0),
+            quality: ImageQuality::Medium,
+            mode: BackdropMode::Mix(1.0),
+        });
+        assert_eq!(kinds(&planner.finish().unwrap()), ["scene None []"]);
     }
 
     #[test]
