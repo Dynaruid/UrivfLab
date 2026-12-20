@@ -1,14 +1,22 @@
-# work7. Vello의 미지원 기능을 wgpu로 보완하고 Skia 의존성 없애기
+# work7. Parley + vello_gpu + wgpu로 Skia 없이 렌더링하기
 
-2026-12-20 KST · UrivfLab · **기획 수정 · 구현 전** · 검토 기준 [6ae96fc](https://github.com/Dynaruid/UrivfLab/tree/6ae96fcdbd80817363056d6fd8dfe23be86ff712)
+2026-12-20 KST · UrivfLab · **기획 수정 · 구현 전** · 검토 기준 [b6984bd](https://github.com/Dynaruid/UrivfLab/tree/b6984bd44de0393e4bfa6084e0cec3309f173a88)
 
 ## 목표
 
-**앱이 `vello-webgpu`만 선택하면 Skia와 CanvasKit을 설치하지 않고도 빌드할 수 있어야 한다.** 실행 중에는 Vello가 장면을 그리고, Vello가 직접 표현하지 못하는 효과는 Urivf가 같은 GPU에서 wgpu와 WGSL로 처리한다. 문단 편집, 이미지 디코딩, 경로 판정, picture 캡처까지 이 구성으로 동작해야 한다. `vello-webgl2`도 같은 자원 서비스를 써서 Skia 의존성을 없앤다.
+**Parley가 문단을 배치하고 `vello_gpu`가 글리프와 도형을 한 장면에 그린다. Vello가 직접 처리하지 못하는 효과는 Urivf가 wgpu와 WGSL로 구현한다.** 앱이 `vello-webgpu`만 선택하면 Skia와 CanvasKit을 설치하지 않고도 빌드하고 실행할 수 있어야 한다.
 
-첫 통합 검증은 한글 입력란, 반투명 이미지, 아이콘이 있는 카드로 한다. 한글을 입력하고 선택한 다음, `dilate`로 아이콘 외곽을 넓힌다. 카드를 이미지로 캡처해 다시 그린다. 이 한 화면으로 **독립 자원 서비스와 새 GPU 효과가 함께 작동하는지** 확인한다.
+| 구성 요소 | 책임 | 다음 단계로 넘기는 데이터 |
+| --- | --- | --- |
+| [Parley](https://docs.rs/parley/latest/parley/) | 등록한 폰트에서 글꼴을 선택하고 텍스트 셰이핑, 양방향 배치, 줄바꿈과 정렬을 수행한다. | 실제 폰트, 글리프 ID와 위치, 줄·클러스터 정보가 담긴 레이아웃 |
+| [vello_gpu](Urivf/engine/vello-web/) | `Scene::glyph_run`으로 글리프를 그리고 도형, 경로, 이미지, 클립과 레이어를 합성한다. | 화면에 그릴 장면 또는 효과 패스가 읽을 텍스처 |
+| [wgpu](Urivf/engine/vello-web/rust/passes.rs) | WebGPU에서 Vello와 같은 장치와 큐로 추가 필터, 마스크, 합성 패스를 실행한다. | 다음 장면에서 바로 참조할 결과 텍스처 |
 
-[work5](work5.md)에서 임시로 남긴 CanvasKit 자원 서비스를 이번에 교체한다. [work6](work6.md)의 성능 개선은 유지한다. 기존 work7의 배경 blur 측정은 [부록](#부록)에 보존했다. 패스 수를 줄여도 CanvasKit으로 문단을 그린다면 이 작업은 미완료다.
+텍스트 레이아웃과 장면 준비는 CPU에서 수행한다. **`vello_cpu`는 의존성에 추가하지 않는다.** 문단 전체를 CPU에서 이미지로 그려 업로드하는 경로도 제거한다. `vello-webgl2`는 같은 Parley 레이아웃과 Vello 장면을 사용하고 GPU 실행만 기존 WebGL2와 GLSL에 맡긴다.
+
+첫 통합 검증은 한글 입력란, 반투명 이미지, 아이콘이 있는 카드로 한다. 한글을 입력하고 선택했을 때 커서와 선택 영역이 화면의 글자 위치에 맞아야 한다. 아이콘에만 `dilate`를 적용한 후 카드를 캡처해 다시 그린다. 이 과정에서 CanvasKit 요청과 문단 픽셀 업로드는 모두 0건이어야 한다.
+
+[work5](work5.md)에서 남겨 둔 CanvasKit 자원 서비스를 교체하고 [work6](work6.md)의 성능 개선을 유지한다. 기존 배경 blur 측정은 [부록](#부록)에 보존했다.
 
 ## 현재 Skia에 의존하는 지점
 
@@ -19,18 +27,15 @@
 | [프로필 정의](Urivf/sdk/src/runtime/providers.ts) · [선택](Urivf/sdk/src/backends/browser/render-selection.ts) | 두 Vello 프로필이 CanvasKit 파일과 `nativeAbi.skia`를 물려받고, 선택 시 양쪽 파일 목록을 합친다. | 선택한 프로필의 파일과 ABI만 검사한다. |
 | [Vite 진입점](Urivf/sdk/tooling/vite/src/client.mjs) · [앱 시작](Urivf/sdk/src/frontend/dom/application.ts) | URL의 프로필을 읽기 전에 CanvasKit manifest를 요청한다. 사전 로드에서 CanvasKit을 열고 앱 시작 시 `WebSkiaLibrary`를 만든다. | 프로필을 먼저 결정하고 해당 렌더러와 자원 서비스만 연다. |
 | [브라우저 서비스](Urivf/sdk/src/backends/browser/services.ts) · [표시](Urivf/sdk/src/backends/browser/vello-display.ts) | [WebResourceService](Urivf/engine/skia-web/src/library.ts)는 `Pick<WebSkiaLibrary, …>`다. `useCpuRasterization()`은 CanvasKit CPU 표면을 쓴다. 화면 크기 계산도 Skia 패키지에서 가져온다. | SDK에 공통 계약을 두고 Ganesh와 Vello가 각각 구현한다. |
+| [문단 등록](Urivf/engine/vello-web/src/loader.ts) · [장면 생성](Urivf/engine/vello-web/rust/scene.rs) | 문단 타일이 없으면 SDK가 CanvasKit으로 문단을 그려 등록하고 다시 제출한다. | Parley 레이아웃을 자원으로 등록하고 Vello가 글리프를 직접 그린다. |
 | [SDK 의존성](Urivf/sdk/package.json) · [공급](Urivf/eng/prepare-sample.mjs) · [배포](Urivf/sdk/tooling/vite/src/release.mjs) | SDK가 `canvaskit-wasm`을 직접 요구한다. 공급 도구와 배포 검사도 CanvasKit을 전제한다. | 설치부터 배포 검사까지 앱이 선언한 프로필 집합으로 결정한다. |
 | [네이티브 뷰](Urivf/platform/views/Cargo.toml) · [전경 패키지 선택](Urivf/sdk/tooling/contracts/src/feature-packages.mjs) | Tauri의 OS 컨트롤 위 전경은 별도로 `urivf-skia-foreground`를 쓴다. | WebView 안의 렌더러와 네이티브 전경을 나눠 검증한다. |
 
-## Vello와 wgpu의 역할
+## 글리프와 효과가 한 프레임에 들어가는 과정
 
-| 담당 | 처리할 일 |
-| --- | --- |
-| Vello | 도형, 경로, 그라디언트, 기본 클립과 합성, 이미지와 문단 타일 등 이미 지원하는 그리기 명령을 한 장면에 모은다. |
-| Urivf의 wgpu 패스 | 효과가 필요한 레이어나 배경 영역만 텍스처로 받아 WGSL로 필터링·마스킹·합성한다. 결과를 다음 장면에서 바로 참조한다. |
-| 독립 자원 서비스 | 폰트 선택, 글자 배치, 줄바꿈, 이미지 디코딩, 경로 질의, picture 보관과 수명 관리를 담당한다. 표시 계층에는 자원 ID와 세대, 크기, 픽셀 또는 명령을 넘긴다. |
-
-[현재 planner](Urivf/engine/vello-web/rust/plan.rs)의 `Scene`, `Capture`, `Effect`와 [실행기](Urivf/engine/vello-web/rust/passes.rs)의 `GpuFrame`을 확장한다. blur, variable blur, 색 행렬과 WGSL 프로그램은 이미 이 경로를 쓴다. Vello 포크나 wgpu 버전 변경 없이 시작한다.
+1. 문단이 바뀌면 Parley가 레이아웃을 만든다. SDK는 크기와 줄 정보, 문단 자원 ID와 세대를 받는다. 실제 글리프 목록은 Rust 쪽에 둔다.
+2. 기존 [`PARAGRAPH` 명령](Urivf/engine/vello-web/rust/wire.rs)이 문단과 그릴 위치를 가리킨다. `stage`에서 해당 레이아웃의 보이는 줄을 찾아 활성 Vello 장면에 그린다. 텍스트만 있는 프레임에는 Urivf의 추가 효과 패스가 필요 없다.
+3. 효과가 있는 명령을 만나면 [planner](Urivf/engine/vello-web/rust/plan.rs)가 입력 영역과 그리기 순서를 정한다. 기존 `Scene`, `Capture`, `Effect`와 [실행기](Urivf/engine/vello-web/rust/passes.rs)의 `GpuFrame`을 확장한다. blur, variable blur, 색 행렬과 WGSL 프로그램은 이미 이 경로를 쓴다.
 
 예를 들어 아이콘에만 `dilate(radiusX: 2, radiusY: 1)`를 적용하면 다음 순서로 그린다.
 
@@ -44,8 +49,8 @@ WebGPU에서는 Vello와 추가 패스가 같은 표면의 `Device`, `Queue`, �
 
 | 앱의 `urivf.renderProfiles` | 배포물 | 해당 뷰가 시작할 때 |
 | --- | --- | --- |
-| `["vello-webgpu"]` | Vello와 독립 자원 서비스 | Vello + wgpu/WebGPU. 보조 WebGL2 표면도 만들지 않는다. |
-| `["vello-webgl2"]` | Vello와 같은 자원 서비스 | 기존 `WebGlRenderer`와 GLSL 패스를 쓴다. WebGPU가 없어도 동작한다. |
+| `["vello-webgpu"]` | Parley와 `vello_gpu`를 포함한 Wasm | Vello + wgpu/WebGPU. 보조 WebGL2 표면도 만들지 않는다. |
+| `["vello-webgl2"]` | 같은 Wasm | 기존 `WebGlRenderer`와 GLSL 패스를 쓴다. WebGPU가 없어도 동작한다. |
 | Vello 두 프로필 | 공통 런타임 한 벌 | 선택한 GPU API만 연다. |
 | Ganesh와 Vello 혼합 | 양쪽 런타임 | Vello로 열면 CanvasKit manifest·JS·WASM을 요청하거나 초기화하지 않는다. Ganesh로 열면 Vello를 시작하지 않는다. |
 | 생략 또는 `["ganesh-webgl2"]` | 기존 Ganesh 배포물 | 기존 기본값과 direct·worker 동작을 유지한다. |
@@ -61,9 +66,35 @@ Vello의 `auto`는 계속 direct다. 지원하지 않는 명령, 장치 부재, 
 - [ ] [BrowserRenderer](Urivf/sdk/src/backends/browser/renderer.ts), `createWebServices`, `VelloDisplay`가 쓰는 자원·수명·표면 계약을 SDK로 옮긴다. 크기 계산, 폰트 로더, 해시, 메모리 통계에서 Skia import를 걷어 낸다. CanvasKit 초기화와 Ganesh worker는 Ganesh 전용 진입점에 둔다. Vello 쪽에서 `useCpuRasterization()` 호출과 `WebSkiaLibrary` 타입 참조를 없앤다.
 - [ ] 기존 혼합 빌드에서 도형 하나를 그리는 테스트 뷰를 Vello로 연다. CanvasKit 파일을 차단한 채 리사이즈와 두 번째 뷰 열기를 확인한다. 이 단계에서 비어 있는 서비스는 호출 즉시 실패하게 해 빠진 경로를 찾는다.
 
-### w7.2 wgpu로 미지원 효과 추가
+### w7.2 Parley 레이아웃과 vello_gpu 글리프 그리기
 
-[지원 표](Urivf/sdk/src/backends/browser/vello-support.ts)의 `partial`과 `refused`를 출발점으로 삼는다. **지원 범위**와 **실행 경로**를 분리해 기록한다. 매개변수와 프로필에 따라 Vello 직접 처리, GPU 패스, 독립 래스터, 명시적 거절 중 하나를 택한다. `paragraph`의 `raster` 표기에서 CanvasKit 전제를 제거한다. 아래의 **1차 필수** 항목까지 이번 인수에 포함한다.
+**첫 구현은 고정 폰트 한 개로 한글과 영문을 그리는 것부터 시작한다.** 같은 문단을 두 위치에 그린 뒤 폭을 바꿔 줄바꿈과 커서 위치를 확인한다. 이 경로가 동작하면 다국어와 편집, 캐시, 장치 복구로 확장한다.
+
+#### 빌드와 폰트 등록
+
+- [ ] [Cargo.toml](Urivf/engine/vello-web/Cargo.toml)의 `default-features = false`를 유지하고 `vello_gpu`의 [`text` 기능](https://github.com/linebender/vello/blob/628e75b681b5b5710432fe6b474c252807ec7c19/vello_gpu/Cargo.toml#L51-L73)을 명시적으로 켠다. 기존 `full_image_support`, `wgpu`, `webgl`은 유지한다. Parley를 같은 Wasm 모듈에 넣고 Rust 버전, `wasm32-unknown-unknown` 빌드, 폰트 타입 호환성을 검증한 버전으로 잠근다.
+- [ ] 앱·스타일시트·대체 폰트의 바이트와 폰트 파일 내 인덱스를 [폰트 카탈로그](Urivf/src/hosting/text-fonts.ts)에 연결한다. Parley가 선택한 실제 폰트를 Vello에서도 사용한다. 이름으로 다시 찾지 않는다. 대체 폰트가 뒤늦게 등록되면 해당 문단을 재배치하되 이미 제출한 프레임의 폰트는 완료까지 보유한다.
+
+#### 레이아웃과 편집
+
+- [ ] 뷰별로 Parley의 `FontContext`와 `LayoutContext`를 재사용한다. [TextLayoutService](Urivf/src/ui/types.ts)에서 텍스트, 스타일 구간, 폭, 방향, 언어, 배율을 받아 레이아웃을 만든다. 기준선, 고유 너비, 줄 정보, 최대 줄 수, 말줄임표, 하이픈과 인라인 요소의 위치를 SDK 계약에 맞춘다.
+- [ ] 그리기와 `hit`, `range`, `boxes`, 글리프·단어·줄 경계 질의가 같은 레이아웃을 참조한다. UTF-8 바이트 오프셋과 SDK의 UTF-16 인덱스를 양방향으로 변환한다. 한글 조합, 결합 문자, 이모지, 합자와 RTL에서 글리프 번호를 문자 위치로 쓰지 않는다.
+- [ ] [레이아웃 캐시](Urivf/src/hosting/text-layout-cache.ts)와 [메모리 예산](Urivf/src/hosting/text-layout-budget.ts)을 유지한다. 폭·스타일·폰트 세대가 달라지면 필요한 레이아웃만 갱신한다. 스크롤이나 문단 원점 이동만으로는 다시 조판하지 않는다.
+
+#### 장면과 자원 수명
+
+- [ ] [scene.rs](Urivf/engine/vello-web/rust/scene.rs)의 `paragraph`가 ID와 세대로 레이아웃을 조회하고, `Sink`와 [Planner](Urivf/engine/vello-web/rust/plan.rs)에 글리프 묶음을 전달한다. 실제 폰트, 크기, 가변 폰트 좌표, 글리프 ID와 위치를 [`Scene::glyph_run`](https://github.com/linebender/vello/blob/628e75b681b5b5710432fe6b474c252807ec7c19/vello_gpu/src/scene.rs#L736-L751)에 연결한다. 문단 원점, 기준선, 변환과 DPR은 한 번씩만 적용한다.
+- [ ] [web.rs](Urivf/engine/vello-web/rust/web.rs)에서 `stage`가 해당 표면의 `Resources`를 사용하도록 연결한다. `present`도 같은 자원을 쓴다. 클립, 레이어와 효과 순서를 유지하고 장식·그림자가 보이는 줄도 포함한다. 글리프 생성 오류나 잘못된 세대는 제출 전에 보고한다.
+- [ ] 글리프 아틀라스 사용 여부는 [`atlas_cache(true)`](https://github.com/linebender/vello/blob/628e75b681b5b5710432fe6b474c252807ec7c19/vello_gpu/src/scene.rs#L1228-L1241)를 적용한 경우와 생략한 경우의 시간과 메모리를 비교해 결정한다. 아틀라스와 문단 레이아웃의 예산을 따로 관리한다. 장치 복구 시 새 표면의 GPU 자원을 다시 만들고 살아 있는 레이아웃을 재사용한다.
+
+#### 문단 타일 경로 제거
+
+- [ ] [VelloDisplay](Urivf/sdk/src/backends/browser/vello-display.ts)가 중첩 picture와 전경 표면까지 문단 ID·세대를 레이아웃에 연결한다. JS와 Wasm 사이에는 레이아웃 핸들을 전달하고 매 프레임 글리프 배열을 복사하지 않는다. `paragraphRaster`, 픽셀을 받는 `registerParagraph`, `frame-rasters` 재시도와 타일 캐시를 제거한다. [지원 표](Urivf/sdk/src/backends/browser/vello-support.ts)와 Rust 테스트도 실제 글리프 그리기 경로에 맞춘다.
+- [ ] [로더](Urivf/engine/vello-web/src/loader.ts)의 자원 등록 API가 바뀌므로 Vello ABI를 현재 4에서 올린다. [빌드 스크립트](Urivf/eng/build-vello.mjs), [런타임 계약](Urivf/sdk/tooling/contracts/src/web-runtime.mjs), Rust와 manifest를 함께 갱신한다. 기존 프레임의 문단 명령 형식은 유지한다. 이전 로더와 새 Wasm을 섞으면 초기화 단계에서 거절한다.
+
+### w7.3 wgpu로 미지원 효과 추가
+
+[지원 표](Urivf/sdk/src/backends/browser/vello-support.ts)의 `partial`과 `refused`를 출발점으로 삼는다. **지원 범위**와 **실행 경로**를 분리해 기록한다. 매개변수와 프로필에 따라 Vello 직접 처리, 추가 GPU 패스, 명시적 거절 중 하나를 택한다. 아래의 **1차 필수** 항목까지 이번 인수에 포함한다.
 
 | 순서 | 현재 제약 | 구현과 판정 |
 | --- | --- | --- |
@@ -78,24 +109,20 @@ Vello의 `auto`는 계속 direct다. 지원하지 않는 명령, 장치 부재, 
 - [ ] 새 효과는 SkSL 소스 없이 등록할 수 있게 한다. 앱 효과의 [snapshot](Urivf/src/ui/paint-effects-data.ts)과 직렬화도 GPU 프로그램 참조만으로 동작하는지 검사한다. 기존 SkSL과 WGSL이 쌍을 이룬 자산은 계속 읽는다.
 - [ ] 전체 장면을 `stage`하는 동안 지원 여부와 텍스처 한도를 검증한다. 분할 표면 중 하나라도 실패하면 전체를 `discard`하고 이전 화면을 유지한다. 성공한 경우에만 `present`한다.
 
-### w7.3 문단과 이미지 공급 교체
+### w7.4 이미지, 경로 질의와 캡처
 
-- [ ] **텍스트** — [Parley](https://docs.rs/parley/latest/parley/)로 폰트 선택·shaping·줄바꿈을 하고 [vello_cpu](https://docs.rs/vello_cpu/latest/vello_cpu/)로 보이는 글리프를 타일에 그리는 방안을 먼저 검증한다. 두 라이브러리는 후보이며 Wasm 빌드, 폰트 형식, 표시 정확도와 전송량을 확인한 뒤 확정한다. 레이아웃 하나에서 그리기, hit test, 선택 상자, 단어·줄 경계와 커서 위치를 모두 구한다. UTF-8 바이트 오프셋과 SDK의 UTF-16 인덱스를 명시적으로 변환한다.
-- [ ] **문단 등록** — 기존 `frame-rasters` 요청과 `registerParagraph`를 유지하고 독립 서비스가 픽셀을 공급한다. 폰트 세대, 폭, 배율, ¼픽셀 위상과 타일 위치를 구분한다. 폰트가 늦게 도착하면 재배치하고 장식·그림자·하이픈의 여백도 보존한다. [기존 타일 예산](Urivf/engine/vello-web/README.md#images-and-paragraphs)을 넘으면 현재 프레임이 쓰지 않는 타일부터 회수한다. 글리프 atlas 최적화는 별도 측정한다.
 - [ ] **이미지** — [이미지 서비스](Urivf/src/hosting/images.ts)의 크기·프레임·메모리 한도를 유지한다. 브라우저 디코더가 지원하는 입력은 그 경로를 쓰고 나머지는 Skia를 링크하지 않는 Rust/Wasm 코덱으로 처리한다. 정적 PNG·JPEG·WebP, 애니메이션 GIF·WebP, 목표 크기, 반복·지속 시간, 취소, 손상 입력을 검사한다. 동기 자산 디코딩과 비동기 코덱 호출을 구분한다.
 - [ ] **업로드와 복구** — 색 공간과 알파 형식을 sRGB, premultiplied RGBA8로 맞춘 뒤 `registerImage`를 사용한다. 같은 표면의 같은 ID·세대는 재사용한다. 장치 손실 후에는 보관한 원본 또는 재생성에 필요한 데이터로 복원한다. 프레임이 참조 중인 자원은 완료 통지까지 유지한다.
-
-### w7.4 경로 질의, picture와 캡처
-
 - [ ] `Path.contains`는 [Vello 쪽 도형 변환](Urivf/engine/vello-web/rust/geometry.rs)을 공유한다. even-odd와 non-zero, 구멍, 닫히지 않은 윤곽, 곡선의 경계 안팎을 검사한다. 중첩 picture는 명령과 자원 참조를 보관하고 같은 planner에서 재생한다.
 - [ ] [Picture.toImage](Urivf/src/ui/picture.ts)는 오프스크린 대상에 그린다. [현재 RasterizationBackend](Urivf/src/hosting/rasterization.ts)는 비동기 API에서도 동기 `rasterize`를 호출하므로 비동기 훅을 분리한다. 같은 표면에서 다시 그릴 때는 자원 ID로 결과 텍스처를 참조한다. 다른 표면에서는 보관한 기록으로 다시 그린다. WebGPU에서 바이트가 필요할 때만 버퍼로 복사해 [비동기로 읽는다](https://developer.mozilla.org/en-US/docs/Web/API/GPUBuffer/mapAsync). WebGL2는 별도 framebuffer에서 읽는다. 행 패딩·상하 방향·알파·PNG 출력을 확인한다.
-- [ ] `toImageSync`와 [네이티브 전경의 동기 픽셀 요청](Urivf/sdk/src/backends/browser/native-platform-views.ts)은 별도 계약이다. 같은 기록을 독립 CPU 래스터로 재생할 수 있는 범위를 검사한다. GPU 전용 효과는 비동기 캡처로 제공한다. 동기 호출에서 재생할 수 없는 효과는 명시적으로 거절하고 메인 스레드에서 GPU 완료를 기다리지 않는다. 기존에 되던 사례가 빠지면 회귀로 남기고 완료 처리하지 않는다.
+- [ ] `toImageSync`에서는 크기와 지원 범위를 확인하고 [Image](Urivf/src/ui/image.ts) 핸들을 즉시 반환하는 방식을 검증한다. `PictureCapture.retain()`으로 기록을 보유하고 첫 그리기나 `toByteData()` 요청 시점까지 GPU 작업을 미룰 수 있게 한다. 캡처 이미지는 `imagePixels()`로 읽어 다시 올리지 않는다. 원본 picture를 즉시 폐기해도 이미지가 유효해야 하며, 이미지 해제·취소·실패 때 보유한 참조를 정리한다.
+- [ ] [네이티브 전경](Urivf/sdk/src/backends/browser/native-platform-views.ts)은 즉시 픽셀 바이트를 요구하는 별도 경로다. 호스트에 그리기 명령을 보내거나 프레임 번호를 검증한 뒤 비동기 결과를 반영할 수 있는지 확인한다. 메인 스레드를 차단하거나 CPU 렌더러를 자동으로 붙이지 않는다. 기존 동작을 충족하지 못한 조합은 미지원으로 기록한다.
 - [ ] DOM 플랫폼 뷰의 앞뒤 표면, 리사이즈, 장치 손실과 종료 중 캡처를 테스트한다. 실패와 취소 시에도 picture·이미지·버퍼 참조가 한 번씩만 해제돼야 한다.
 
 ### w7.5 설치·빌드·배포에서 Skia 분리
 
 - [ ] `canvaskit-wasm`은 Ganesh 패키지인 `@urivf/skia-web`만 직접 참조한다. `@urivf/sdk`의 렌더러 peer 의존성을 선택 사항으로 바꾸고 공개 타입, CLI 템플릿, 앱 의존성과 lockfile을 프로필에 맞춘다. [SDK 빌드](Urivf/eng/build-sdk.mjs)와 [샘플 공급](Urivf/eng/prepare-sample.mjs)에 Vello만 준비하는 경로를 둔다. 전체 개발용 워크스페이스에 설치된 Skia가 누락된 의존성을 가리지 않도록 격리된 앱에서 검사한다.
-- [ ] [runner](Urivf/sdk/tooling/vite/src/runner.mjs), [런타임 계약](Urivf/sdk/tooling/contracts/src/web-runtime.mjs), [release](Urivf/sdk/tooling/vite/src/release.mjs)가 프로필별로 필요한 패키지만 resolve하고 파일·라이선스·빌드 ID·해시를 생성하고 검증하게 한다. 독립 서비스용 WASM을 별도 파일로 두면 manifest, 무결성 검사와 라이선스에도 포함한다.
+- [ ] [runner](Urivf/sdk/tooling/vite/src/runner.mjs), [런타임 계약](Urivf/sdk/tooling/contracts/src/web-runtime.mjs), [release](Urivf/sdk/tooling/vite/src/release.mjs)가 프로필별로 필요한 패키지만 resolve하고 파일·라이선스·빌드 ID·해시를 생성하고 검증하게 한다. Vello manifest에 Parley 버전을 기록하고 새 의존성의 라이선스를 포함한다.
 - [ ] Vello 전용 빌드에서 Ganesh worker·청크, `runtime/native-manifest.json`, `canvaskit.js`, `canvaskit.wasm`을 제외한다. [서비스 워커](Urivf/sdk/tooling/vite/src/service-worker.mjs)는 공통 파일과 선택된 런타임을 구분한다. 혼합 빌드에서는 각 런타임을 처음 선택할 때 무결성을 확인하고 캐시한다. 하위 base URL, 앱 업데이트와 오프라인 재실행을 확인한다.
 - [ ] **Tauri** — 먼저 네이티브 뷰를 쓰지 않는 Vello 전용 앱의 번들과 Cargo 의존 트리를 검사한다. OS 컨트롤을 쓰는 앱은 [호스트 생성](Urivf/sdk/tooling/cli/src/tauri-host.mjs)과 전경 공급을 렌더러별로 분리한다. Vello 쪽은 동일한 전경 명령을 독립적으로 렌더링하고 OS 합성·입력까지 검증한 플랫폼만 독립 지원으로 표시한다. 대체 전경이 없는 조합은 빌드 단계에서 이유를 알린다.
 
@@ -105,21 +132,25 @@ Vello의 `auto`는 계속 direct다. 지원하지 않는 명령, 장치 부재, 
 
 | 검사 | 통과 조건 |
 | --- | --- |
-| 독립 빌드 | 깨끗한 환경에서 WebGPU 단독, WebGL2 단독, Vello 두 프로필 구성을 각각 설치·빌드한다. 앱의 npm·대상별 Cargo 의존 트리, 번들 입력과 배포물에 Skia·CanvasKit이 없다. dev와 release 모두 통과한다. |
+| 독립 빌드 | 깨끗한 환경에서 WebGPU 단독, WebGL2 단독, Vello 두 프로필 구성을 각각 설치·빌드한다. 앱의 npm·대상별 Cargo 의존 트리, 번들 입력과 배포물에 Skia·CanvasKit이 없고 Vello 런타임에 `vello_cpu`가 링크되지 않는다. dev와 release 모두 통과한다. |
 | 독립 실행 | 새 브라우저 컨텍스트에서 CanvasKit manifest·JS·WASM 요청을 가로채 실패시키고 **시도 횟수도 0건**임을 확인한다. 첫 화면, 편집, 캡처, 대화창, 장치 복구와 서비스 워커 설치까지 관찰한다. 혼합 빌드의 Vello 선택도 같은 조건이다. |
+| 글리프 직접 그리기 | 두 Vello 프로필에서 한글과 영문을 실제로 그린 프레임에 글리프 묶음이 기록된다. 문단 RGBA 업로드는 0 B, 타일 부족에 따른 재제출은 0회다. 글리프 아틀라스 업로드는 따로 센다. |
+| 문단 재사용 | 같은 문단을 이동·스크롤하면 레이아웃을 재사용한다. 폭 변경과 대체 폰트 등록 후에는 줄바꿈, 선택 영역과 커서가 새 레이아웃에 일치한다. 오래된 세대의 문단 참조는 거절한다. |
 | 효과 | DPR 1에서 7×7 투명 이미지의 중앙 한 픽셀을 불투명하게 둔다. 반경 (2, 1)로 팽창하면 중앙 5×3만 채워지고, 같은 반경으로 침식하면 원본이 돌아온다. 1차 색 필터는 투명·반투명 픽셀 및 합성 순서를 검증한다. 패스 기록으로 WebGPU의 WGSL 실행, WebGL2의 GLSL 실행과 일반 프레임의 픽셀 읽기 0회를 확인한다. |
 | 자원과 입력 | 고정 폰트로 한글 조합·영문·RTL·이모지·대체 폰트, 선택과 커서 왕복을 확인한다. 정적·애니메이션 이미지, 중첩 picture와 캡처 후 다시 그린 픽셀을 비교한다. 반복 열기·닫기 후 살아 있는 자원 수가 원래 수준으로 돌아온다. |
+| 캡처 | 글리프와 새 필터가 함께 있는 카드를 `toImage`와 `toImageSync`로 캡처한다. 원본을 폐기하고 다시 그린 결과와 비동기로 읽은 픽셀을 비교한다. |
 | 실패 | 잘못된 해시, 누락된 런타임, 어댑터 부재, SkSL 전용 효과를 각각 주입한다. 원인이 구분되고 다른 프로필을 시작하지 않는다. 잘못된 프레임은 이전 화면을 훼손하지 않는다. |
 | 호환성 | Ganesh 단독 앱의 direct·worker와 혼합 앱의 명시적 선택을 검증한다. [work6](work6.md)의 화면·입력 검사 한도를 완화하지 않는다. Ganesh 비교 실행은 독립 실행과 다른 프로세스나 빌드에서 한다. |
-| 성능 | 기능을 모두 켠 동일 화면에서 초기 전송량, WASM·GPU 메모리, 문단 업로드, 프레임 시간과 패스 수를 전후로 기록한다. 분리된 자원 모듈을 포함한 앱 전체 비용을 보고한다. |
+| 성능 | [통계](Urivf/sdk/src/backends/browser/render-telemetry.ts)에 조판 횟수·시간, 글리프 수와 아틀라스 비용을 기록한다. 같은 화면의 첫 렌더링과 반복 스크롤에서 초기 전송량, Wasm·GPU 메모리, 프레임 시간과 패스 수를 전후 비교한다. |
 
 ### 테스트 변경과 재현
 
-[프로필 선택](Urivf/tests/render-profiles.test.mjs), [프레임 호환성](Urivf/tests/vello-wire.test.mjs), [표시·해제](Urivf/tests/vello-display.test.mjs), [GPU 표면](Urivf/tests/vello-surfaces.browser.mjs)을 확장한다. [기존 자원 테스트](Urivf/tests/web-resource-service.test.mjs)는 실제 CanvasKit을 초기화하므로 공통 사례를 분리해 Vello 단독으로도 실행한다. [샘플 비교](Urivf/tests/vello-apps.browser.mjs)에 독립 빌드와 요청 차단 검사를 추가한다.
+[프로필 선택](Urivf/tests/render-profiles.test.mjs), [프레임 호환성](Urivf/tests/vello-wire.test.mjs), [표시·해제](Urivf/tests/vello-display.test.mjs), [GPU 표면](Urivf/tests/vello-surfaces.browser.mjs)을 확장한다. [기존 자원 테스트](Urivf/tests/web-resource-service.test.mjs)는 실제 CanvasKit을 초기화하므로 공통 사례를 분리해 Vello 단독으로도 실행한다. [샘플 비교](Urivf/tests/vello-apps.browser.mjs)에 독립 빌드와 요청 차단 검사를 추가한다. 레이아웃 테스트는 고정 폰트를 사용하고, GPU 테스트는 글리프 아틀라스를 켠 빌드와 끈 빌드에서 각각 첫 프레임과 반복 그리기를 비교한다.
 
 [work6의 절차](work6.md#재현)로 SDK와 샘플을 빌드한 뒤 저장소 루트에서 실행할 기존 회귀 검사 예시다. 독립 빌드와 요청 차단 검사는 위 계획에 따라 추가해야 한다.
 
 ```powershell
+cargo tree --locked --manifest-path Urivf/engine/vello-web/Cargo.toml --target wasm32-unknown-unknown -e features
 cargo test --locked --manifest-path Urivf/engine/vello-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo
 node --test Urivf/tests/render-profiles.test.mjs Urivf/tests/vello-wire.test.mjs Urivf/tests/vello-display.test.mjs
 node Urivf/tests/vello-surfaces.browser.mjs
@@ -201,7 +232,7 @@ Testbed 3에서 WebGPU는 WebGL2(20%)에 가까워진다. Ganesh는 11%다. Cupe
 ### 후속 최적화 후보
 
 1. `frames`에 패스 종류, draw, bind group, buffer 생성, 제출부터 완료까지의 시간을 기록한다. Windows GPU 카운터는 별도로 수집하고 같은 기기에서 수정 전후를 연달아 잰다.
-2. 불투명한 단일 결과의 사각 영역에서만 한 번의 그리기로 대체할 수 있는지 검증한다. 클립 경계, 투명 픽셀과 여러 텍스처를 섞는 경우는 픽셀 동등성을 우선한다. 영역 복사와 대상 유지, uniform 재사용, depth, 문단 atlas의 효과를 각각 측정한다.
+2. 불투명한 단일 결과의 사각 영역에서만 한 번의 그리기로 대체할 수 있는지 검증한다. 클립 경계, 투명 픽셀과 여러 텍스처를 섞는 경우는 픽셀 동등성을 우선한다. 영역 복사와 대상 유지, uniform 재사용, depth, 글리프 아틀라스의 효과를 각각 측정한다.
 3. `vello_gpu`의 외부 텍스처 bind group 캐시와 업로드 변경은 다시 프로파일한 뒤 판단한다. [기존 검토안](https://github.com/Dynaruid/UrivfLab/blob/6ae96fcdbd80817363056d6fd8dfe23be86ff712/work7.md#구현-순서)의 패치 후보와 성능 목표는 후속 비교 자료로 남긴다.
 
 | 기존 성능 지표 | 당시 값 | 후속 목표 |
@@ -213,4 +244,4 @@ Testbed 3에서 WebGPU는 WebGL2(20%)에 가까워진다. Ganesh는 11%다. Cupe
 | Variable Blur | 10.33 / 9.18 ms | 회귀 없음 |
 | Testbed 3 홈 WebGPU 사용률 | 27.5% | 23% 이하 |
 
-기존 `vello-web.wasm`은 984,910 B였다. 자원 서비스가 별도 모듈로 옮겨질 수 있으므로 이전의 단일 파일 증가율 3%는 독립성 인수 기준에서 제외한다.
+기존 `vello-web.wasm`은 984,910 B였다. Parley와 글리프 지원이 추가되므로 과거의 단일 파일 증가율 목표 3%는 참고값으로만 남긴다. CanvasKit을 제외한 뒤 앱 전체의 초기 전송량과 메모리를 비교한다.
