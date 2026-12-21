@@ -2,6 +2,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -44,7 +45,8 @@ const usage = `Usage: node cleanup-plan-all.mjs [options]
   --help, -h                   Show usage
 
 Project includes build caches and outputs, temporary directories, and node_modules.
-It also includes Tauri and Wasm Cargo caches and native Skia binaries for apps in this workspace.
+It also includes Tauri and Wasm Cargo caches and native Skia binaries for apps in this workspace,
+and unedited copies of package-provided app assets that the next build restores.
 DeveloperCaches includes package manager and VS Code caches.`;
 
 function contains(directory, file) {
@@ -142,7 +144,40 @@ function isUrivfApp(directory) {
   }
 }
 
-function collectProjectTargets(workspaces, includeDependencies, add, covered) {
+function sha256File(file) {
+  return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+function collectPackageAssets(directory, absolute, add, isTracked) {
+  // The CLI copies packageSource assets into the app and recreates missing copies on the next
+  // build, but refuses to replace an edited copy: only unedited, untracked copies are removed.
+  const manifest = JSON.parse(fs.readFileSync(path.join(absolute, 'package.json'), 'utf8'));
+  const load = createRequire(path.join(absolute, 'package.json'));
+  for (const asset of manifest.urivf.assets ?? []) {
+    const source = asset?.packageSource;
+    if (!source) continue;
+    for (const [destination, sourcePath] of [
+      [asset.path, source.path],
+      [asset.notice?.path, source.noticePath],
+    ]) {
+      if (typeof destination !== 'string' || typeof sourcePath !== 'string') continue;
+      if (!/^\.\/[\w./-]+$/.test(destination) || destination.split('/').includes('..')) continue;
+      const relative = path.join(directory, ...destination.slice(2).split('/'));
+      if (isTracked(relative)) continue;
+      const file = path.join(workspaceRoot, relative);
+      if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) continue;
+      let original;
+      try {
+        original = load.resolve(source.package + sourcePath.slice(1));
+      } catch {
+        continue; // Without the installed package the copy cannot be shown to be unedited.
+      }
+      if (sha256File(file) === sha256File(original)) add(relative, 'file');
+    }
+  }
+}
+
+function collectProjectTargets(workspaces, includeDependencies, add, covered, isTracked) {
   for (const relative of [
     'Urivf/artifacts',
     'temp/testing',
@@ -183,7 +218,10 @@ function collectProjectTargets(workspaces, includeDependencies, add, covered) {
       continue;
     }
     const app = files.has('package.json') && isUrivfApp(absolute);
-    if (app) apps.push(fs.realpathSync(absolute));
+    if (app) {
+      apps.push(fs.realpathSync(absolute));
+      collectPackageAssets(directory, absolute, add, isTracked);
+    }
     const sample = path.dirname(directory) === 'sample';
     for (const entry of entries) {
       const name = entry.name.toLowerCase();
@@ -198,14 +236,25 @@ function collectProjectTargets(workspaces, includeDependencies, add, covered) {
       if (name === '.urivf') {
         for (const output of ['cache', 'tmp']) add(path.join(relative, output));
         if (app || sample) {
-          for (const output of ['web', 'tauri', 'wasm', 'vite', 'sdk', 'supply'])
+          // .urivf/platform-change is a recovery journal for interrupted platform edits; keep it.
+          for (const output of [
+            'web',
+            'web-debug',
+            'tauri',
+            'wasm',
+            'vite',
+            'sdk',
+            'supply',
+            'mobile',
+            'wsl',
+          ])
             add(path.join(relative, output));
           for (const output of [
             'frontend.d.ts',
             'tsconfig.json',
-            'frontend-web-inputs.json',
-            'frontend-native-inputs.json',
-            'frontend-tauri-inputs.json',
+            ...['web', 'native', 'tauri'].flatMap((target) =>
+              ['', '-debug'].map((mode) => `frontend-${target}${mode}-inputs.json`),
+            ),
             'sdk-archive-inputs.json',
             'sdk-installation.json',
           ])
@@ -455,6 +504,7 @@ function main() {
       (relative, kind) => addTarget('Project', workspaceRoot, relative, kind),
       (relative) =>
         targets.some((target) => contains(target.file, path.join(workspaceRoot, relative))),
+      (relative) => tracked.has(pathKey(relative.split(path.sep).join('/'))),
     );
     if (cacheRoot)
       collectAppBuildCaches(apps, (relative) => addTarget('Project', cacheRoot, relative));
