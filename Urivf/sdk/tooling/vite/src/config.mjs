@@ -13,6 +13,7 @@ import {
   prepareRunnerFiles,
   readApp,
   canvasKitDirectory,
+  renderSupply,
   velloDirectory,
 } from './runner.mjs';
 import { mediaType } from './content.mjs';
@@ -91,6 +92,66 @@ export function defineAppConfig(directory, overrides = {}) {
     },
     overrides,
   );
+}
+
+/** The SDK backend module of each renderer, as `render-backends.js` imports it. */
+const backendModules = {
+  '@urivf/skia-web': { folder: 'ganesh', profiles: 'a Ganesh profile' },
+  '@urivf/vello-web': { folder: 'vello', profiles: 'a Vello profile' },
+};
+
+/**
+ * Leaves the SDK backend of every renderer the app does not declare out of the module graph.
+ * `render-backends.js` is the one SDK module that names the backends; its import of such a
+ * backend becomes a rejection, which the profile selection never reaches. A renderer package
+ * the build does not supply cannot be imported at all.
+ */
+function renderBackends(value) {
+  const { excluded } = renderSupply(value.config);
+  const sdkBrowser = path
+    .join(value.roots['@urivf/sdk'], 'dist', 'backends', 'browser')
+    .replaceAll('\\', '/');
+  // Vite and Node may spell the drive of one Windows path in different cases.
+  const key = (file) => (process.platform === 'win32' ? file.toLowerCase() : file);
+  const selector = key(sdkBrowser + '/render-backends.js');
+  return {
+    name: 'urivf:render-backends',
+    enforce: 'pre',
+    resolveId(specifier, importer) {
+      const name = excluded.find(
+        (candidate) => specifier === candidate || specifier.startsWith(candidate + '/'),
+      );
+      if (name)
+        this.error(
+          '"' +
+            specifier +
+            '" from ' +
+            (importer ?? 'entry') +
+            ' belongs to a renderer this build does not supply; list ' +
+            backendModules[name].profiles +
+            ' in urivf.renderProfiles to use it',
+        );
+    },
+    transform(code, id) {
+      if (!excluded.length || key(id.split('?')[0].replaceAll('\\', '/')) !== selector) return;
+      let result = code;
+      for (const name of excluded) {
+        const { folder, profiles } = backendModules[name];
+        const pattern = new RegExp('import\\((["\'])\\./' + folder + '/backend\\.js\\1\\)');
+        if (!pattern.test(result))
+          this.error('The SDK render backend selector no longer imports ./' + folder);
+        result = result.replace(
+          pattern,
+          'Promise.reject(new Error(' +
+            JSON.stringify(
+              'This build supplies no ' + folder + ' backend; it lists no ' + profiles,
+            ) +
+            '))',
+        );
+      }
+      return { code: result, map: null };
+    },
+  };
 }
 
 function verifyModules(value, target) {
@@ -223,7 +284,7 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
       appVersion: version,
       pwa: pwa(),
       renderProfiles: deployment.metadata.renderProfiles,
-      canvasKitRuntime: canvasKitDirectory,
+      ...(value.runtime ? { canvasKitRuntime: canvasKitDirectory } : {}),
       ...(value.vello ? { velloRuntime: velloDirectory } : {}),
       assets: deployment.metadata.assets,
     });
@@ -418,8 +479,9 @@ startLazyFrontend(async () => {
     clearError: updates?.clearError,
     developmentStatus: updates?.status,
     backendStatus: updates?.backend,
-    workerPlugins: () => [verifyModules(value, target)],
+    workerPlugins: () => [renderBackends(value), verifyModules(value, target)],
     plugins: [
+      renderBackends(value),
       verifyModules(value, target),
       ...appLocalizationsPlugin(value.app, value.config.localizations),
       ...(updates ? [updates.plugin] : []),

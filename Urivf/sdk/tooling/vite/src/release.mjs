@@ -21,6 +21,7 @@ import {
   verifyInventory,
 } from '@urivf/tooling-contracts/node-files';
 import {
+  canvasKitDirectory,
   frontendHtml,
   inspectRunner,
   readJson,
@@ -40,13 +41,19 @@ function profileValues(config) {
   const { renderer, gpuBackend } = webRenderProfiles[profile];
   return { schema, provider: 'web', renderer, profile, gpuBackend, renderProfiles: profiles };
 }
-const required = [
-  'index.html',
-  'runtime/native-manifest.json',
-  'runtime/canvaskit.js',
-  'runtime/canvaskit.wasm',
+const canvasKitManifest = canvasKitDirectory + 'native-manifest.json';
+/** What a build ships for its Ganesh profile, and only a build that lists one. */
+const canvasKitFiles = [
+  canvasKitManifest,
+  canvasKitDirectory + 'canvaskit.js',
+  canvasKitDirectory + 'canvaskit.wasm',
   'licenses/canvaskit-BSD-3-Clause.txt',
 ];
+/** The license folders `writeLicenses` gives each renderer package it bundles. */
+const rendererLicenses = {
+  ganesh: /^licenses\/(?:urivf-skia-web|canvaskit-wasm)-/,
+  vello: /^licenses\/urivf-vello-web-/,
+};
 const velloFiles = [
   velloDirectory + velloRuntime.manifest,
   ...velloRuntime.files.map((name) => velloDirectory + name),
@@ -94,7 +101,7 @@ function identity(data) {
     entry,
     sdkVersion,
     ...(rendererWorker ? { rendererWorker } : {}),
-    canvasKit,
+    ...(canvasKit ? { canvasKit } : {}),
     ...(vello ? { vello } : {}),
     backend,
     ...(toolchain ? { toolchain } : {}),
@@ -104,7 +111,6 @@ function identity(data) {
 
 function rendererIdentity(runtime) {
   return {
-    // CanvasKit also measures text and decodes resources for the Vello profiles.
     wireAbi: createProviderRegistry().profile('web', 'ganesh-webgl2').wireAbi,
     version: runtime.version,
     files: Object.fromEntries(runtime.files.map(({ id, sha256 }) => [id, sha256])),
@@ -152,11 +158,8 @@ function writeAsset(directory, file, bytes) {
 }
 
 function writeLicenses(directory, value, modules) {
-  const roots = new Set([
-    value.roots['@urivf/core'],
-    value.roots['@urivf/sdk'],
-    value.roots['@urivf/skia-web'],
-  ]);
+  // The renderer packages are bundled only for the profiles they draw, found among the modules.
+  const roots = new Set([value.roots['@urivf/core'], value.roots['@urivf/sdk']]);
   const inputs = [];
   for (const id of modules) {
     const file = id.split('?')[0].replaceAll('\\', '/');
@@ -292,6 +295,22 @@ export async function buildFrontend(
   }
   fs.unlinkSync(viteManifest);
   fs.rmdirSync(path.dirname(viteManifest));
+  // The bundle inputs hold no renderer the app does not declare: neither its package nor the
+  // SDK backend that drives it.
+  const supplied = renderSupply(config);
+  const foreign = [...modules].filter((id) => {
+    const file = id.split('?')[0].replaceAll('\\', '/');
+    return (
+      (!supplied.ganesh &&
+        (/\/node_modules\/(?:@urivf\/skia-web|canvaskit-wasm)\//.test(file) ||
+          file.startsWith(sdkBrowser + '/ganesh/'))) ||
+      (!supplied.vello &&
+        (/\/node_modules\/@urivf\/vello-web\//.test(file) ||
+          file.startsWith(sdkBrowser + '/vello/')))
+    );
+  });
+  if (foreign.length)
+    throw new Error('The bundle holds a renderer the app does not declare: ' + foreign.join(', '));
   const workers = fileTree(output).filter((name) => rendererWorkerPath.test(name));
   const usesWebRenderer = [...modules].some((id) => sdkModule(id, 'ganesh/render-worker-port.js'));
   if (workers.length !== (usesWebRenderer ? 1 : 0))
@@ -328,7 +347,7 @@ export async function buildFrontend(
     entry,
     sdkVersion: readJson(path.join(value.roots['@urivf/sdk'], 'package.json')).version,
     rendererWorker: workers[0],
-    canvasKit: rendererIdentity(value.runtime.manifest),
+    ...(value.runtime ? { canvasKit: rendererIdentity(value.runtime.manifest) } : {}),
     backend,
     toolchain: project.toolchain,
     files: inventory(output),
@@ -420,11 +439,25 @@ export function verifyFrontend(
   if (
     !/^(?:chunks\/[\w.-]+\.m?js)$/.test(data.entry) ||
     !names.includes(data.entry) ||
-    required.some((name) => !names.includes(name)) ||
-    // A build ships the Vello runtime exactly when its app lists a Vello profile.
+    !names.includes('index.html') ||
+    // A build ships CanvasKit exactly when its app lists a Ganesh profile, and the Vello
+    // runtime exactly when it lists a Vello profile. Neither leaves its license behind.
+    (supplied.ganesh
+      ? canvasKitFiles.some((name) => !names.includes(name))
+      : data.canvasKit !== undefined ||
+        data.rendererWorker !== undefined ||
+        names.some(
+          (name) =>
+            canvasKitFiles.includes(name) ||
+            /^runtime\/canvaskit\./.test(name) ||
+            rendererLicenses.ganesh.test(name),
+        )) ||
     (supplied.vello
       ? velloFiles.some((name) => !names.includes(name))
-      : data.vello !== undefined || names.some((name) => name.startsWith(velloDirectory))) ||
+      : data.vello !== undefined ||
+        names.some(
+          (name) => name.startsWith(velloDirectory) || rendererLicenses.vello.test(name),
+        )) ||
     (data.rendererWorker !== undefined &&
       (!rendererWorkerPath.test(data.rendererWorker) || !names.includes(data.rendererWorker))) ||
     names.some((name) => rendererWorkerPath.test(name) && name !== data.rendererWorker) ||
@@ -444,20 +477,23 @@ export function verifyFrontend(
   )
     throw new Error('Missing or mismatched frontend HTML entry');
   if (pwa) checkInstallManifest(directory, data, pwa);
-  const runtime = readJson(localFile(directory, 'runtime/native-manifest.json'));
-  checkWebRuntimeManifest(runtime);
-  if (
-    runtime.files.some(
-      (file) =>
-        !data.files.some(
-          (record) => record.path === 'runtime/' + file.path && record.sha256 === file.sha256,
-        ),
-    ) ||
-    backendHash(data.canvasKit) !== backendHash(rendererIdentity(runtime)) ||
-    (expectedRuntime &&
-      backendHash(data.canvasKit) !== backendHash(rendererIdentity(expectedRuntime.manifest)))
-  )
-    throw new Error('Frontend CanvasKit runtime identity mismatch');
+  if (supplied.ganesh) {
+    const runtime = readJson(localFile(directory, canvasKitManifest));
+    checkWebRuntimeManifest(runtime);
+    if (
+      runtime.files.some(
+        (file) =>
+          !data.files.some(
+            (record) =>
+              record.path === canvasKitDirectory + file.path && record.sha256 === file.sha256,
+          ),
+      ) ||
+      backendHash(data.canvasKit) !== backendHash(rendererIdentity(runtime)) ||
+      (expectedRuntime &&
+        backendHash(data.canvasKit) !== backendHash(rendererIdentity(expectedRuntime.manifest)))
+    )
+      throw new Error('Frontend CanvasKit runtime identity mismatch');
+  }
   if (supplied.vello) {
     const vello = readJson(localFile(directory, velloDirectory + velloRuntime.manifest));
     checkVelloRuntimeManifest(vello);

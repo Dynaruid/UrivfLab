@@ -16,6 +16,7 @@ import { featureNames } from '@urivf/tooling-contracts/feature-packages';
 import {
   readVelloRuntime,
   readWebRuntime,
+  rendererPackages,
   velloRuntime,
 } from '@urivf/tooling-contracts/web-runtime';
 import { supplyVersions } from '@urivf/tooling-contracts/supply-versions';
@@ -30,13 +31,25 @@ export const canvasKitDirectory = 'runtime/';
 /** Where a build that supplies a Vello profile serves the Vello runtime, under the app root. */
 export const velloDirectory = 'runtime/vello/';
 
-/** The render profiles a build supplies, the app default first, and whether one draws with Vello. */
+/**
+ * The render profiles a build supplies, the app default first; whether one draws with Ganesh
+ * (the build ships CanvasKit) and whether one draws with Vello (it ships the Vello runtime);
+ * and the renderer packages the app installs for them, which are the only ones it resolves.
+ */
 export function renderSupply(config) {
   const profiles = config.renderProfiles ?? [defaultWebRenderProfile];
+  const renderers = new Set(profiles.map((id) => webRenderProfiles[id].renderer));
   return {
     profile: profiles[0],
     profiles,
-    vello: profiles.some((id) => webRenderProfiles[id].renderer === 'vello-gpu'),
+    ganesh: renderers.has('skia-ganesh'),
+    vello: renderers.has('vello-gpu'),
+    packages: Object.entries(rendererPackages)
+      .filter(([renderer]) => renderers.has(renderer))
+      .map(([, name]) => name),
+    excluded: Object.entries(rendererPackages)
+      .filter(([renderer]) => !renderers.has(renderer))
+      .map(([, name]) => name),
   };
 }
 const defaults = path.resolve(import.meta.dirname, '../assets');
@@ -77,6 +90,7 @@ export function inspectRunner(app) {
   const declarations = readJson(file);
   const packages = { ...declarations.dependencies, ...declarations.devDependencies };
   const nodeModules = path.join(runner, 'node_modules');
+  const render = renderSupply(value.config);
   const roots = {};
   for (const name of new Set([
     'react',
@@ -85,10 +99,9 @@ export function inspectRunner(app) {
     '@urivf/vite',
     '@urivf/core',
     '@urivf/sdk',
-    '@urivf/skia-web',
-    // The SDK resolves this package's loader in every build. Its binaries are published only
-    // to an app that lists a Vello profile.
-    '@urivf/vello-web',
+    // Only the renderers of the declared profiles. The build leaves out the SDK backend of
+    // any other, so an app that lists only Vello profiles installs no Skia package.
+    ...render.packages,
     '@urivf/tooling-contracts',
     ...(value.config.targets.native ? ['@tauri-apps/api'] : []),
     ...featureNames(value.config),
@@ -119,7 +132,6 @@ export function inspectRunner(app) {
     ]),
   );
   const registry = createProviderRegistry();
-  const render = renderSupply(value.config);
   const cohort = registry.cohort(
     'web',
     {
@@ -151,7 +163,7 @@ export function inspectRunner(app) {
     load,
     roots,
     cohort,
-    runtime: readWebRuntime(runner),
+    ...(render.ganesh ? { runtime: readWebRuntime(runner) } : {}),
     ...(render.vello ? { vello: readVelloRuntime(runner) } : {}),
     vite: () => import(pathToFileURL(load.resolve('vite')).href),
   };
@@ -199,6 +211,8 @@ export function appFiles(value, prepare, target) {
   const render = renderSupply(config);
   if (render.vello !== !!vello)
     throw new Error('Vello runtime does not match urivf.renderProfiles');
+  if (render.ganesh !== !!runtime)
+    throw new Error('CanvasKit runtime does not match urivf.renderProfiles');
   const verified = prepare
     ? resolveAppAssetManifest(app, config.assets).verified
     : verifyAppAssets(app, config.assets);
@@ -256,9 +270,14 @@ export function appFiles(value, prepare, target) {
     publish(icon.src, bytes);
     return { ...icon, src: './' + icon.src };
   });
-  for (const { file, bytes } of runtime.runtime) publish('runtime/' + file.id, bytes);
-  publish('runtime/native-manifest.json', Buffer.from(JSON.stringify(runtime.manifest) + '\n'));
-  publish('licenses/canvaskit-BSD-3-Clause.txt', fs.readFileSync(runtime.license));
+  if (runtime) {
+    for (const { file, bytes } of runtime.runtime) publish(canvasKitDirectory + file.id, bytes);
+    publish(
+      canvasKitDirectory + 'native-manifest.json',
+      Buffer.from(JSON.stringify(runtime.manifest) + '\n'),
+    );
+    publish('licenses/canvaskit-BSD-3-Clause.txt', fs.readFileSync(runtime.license));
+  }
   if (vello) {
     for (const { file, bytes } of vello.runtime) publish(velloDirectory + file.path, bytes);
     publish(

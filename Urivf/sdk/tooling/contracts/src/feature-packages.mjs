@@ -2,22 +2,48 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { localFile } from './node-files.mjs';
+import { suppliedRenderers } from './web-runtime.mjs';
 
 export const foregroundName = '@urivf/skia-foreground';
 
+/** The operating systems on which a window of the app places OS controls under its canvas. */
+export function platformViewSystems(config) {
+  const supports = (os) => !config.platforms || config.platforms.includes(os);
+  const windows = config.targets.native?.windows ?? [];
+  const uses = (test) => windows.some(test);
+  return [
+    supports('windows') && uses((w) => w.windowsPlatformViews?.length) && 'windows',
+    supports('android') && uses((w) => w.androidPlatformViews) && 'android',
+    supports('linux') && uses((w) => w.linuxPlatformViews) && 'linux',
+    supports('macos') && uses((w) => w.applePlatformViews) && 'macos',
+    supports('ios') && uses((w) => w.applePlatformViews) && 'ios',
+  ].filter(Boolean);
+}
+
+/**
+ * Why a native build of the app has no foreground to draw over its OS controls, or undefined.
+ * That foreground is drawn natively by `@urivf/skia-foreground`, which links Skia. A build
+ * that lists Ganesh already ships Skia; one that lists only Vello profiles must not, and no
+ * platform draws the foreground with Vello yet, so such an app cannot place OS controls.
+ */
+export function nativeForegroundRefusal(config) {
+  const systems = platformViewSystems(config);
+  if (!systems.length || suppliedRenderers(config).ganesh) return;
+  return (
+    'urivf.renderProfiles lists only Vello profiles, and a window places OS controls on ' +
+    systems.join(', ') +
+    '. The foreground over OS controls is drawn by ' +
+    foregroundName +
+    ', which links Skia, and no platform draws it with Vello yet. Add ganesh-webgl2 to ' +
+    'urivf.renderProfiles, or remove windowsPlatformViews, androidPlatformViews, ' +
+    'linuxPlatformViews and applePlatformViews.'
+  );
+}
+
 export function featureNames(config, route) {
   const names = new Set(config.packages ?? []);
-  const supports = (os) => !config.platforms || config.platforms.includes(os);
-  if (
-    route !== 'web' &&
-    config.targets.native?.windows?.some(
-      (w) =>
-        (supports('windows') && w.windowsPlatformViews?.length) ||
-        (supports('android') && w.androidPlatformViews) ||
-        (supports('linux') && w.linuxPlatformViews) ||
-        ((supports('ios') || supports('macos')) && w.applePlatformViews),
-    )
-  )
+  // A Vello-only app gets no Skia foreground; its native build reports why instead.
+  if (route !== 'web' && platformViewSystems(config).length && suppliedRenderers(config).ganesh)
     names.add(foregroundName);
   return [...names];
 }

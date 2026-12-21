@@ -758,8 +758,8 @@ export function createProviderRegistry(): ProviderRegistry {
     },
     qualification,
   };
-  // Vello draws the frame with its own runtime. Services it still takes from CanvasKit are
-  // borrowed where a build supplies CanvasKit, so the profile requires no CanvasKit file.
+  // Vello draws the frame, lays out text, decodes images and captures pictures with its own
+  // runtime, so the profile requires no CanvasKit file.
   const vello = (profile: 'vello-webgpu' | 'vello-webgl2', api: string) => ({
     id: profile,
     cohorts: [cohort.id],

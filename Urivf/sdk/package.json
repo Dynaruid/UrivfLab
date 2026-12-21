@@ -7,8 +7,7 @@
   "dependencies": {
     "abort-controller": "3.0.0",
     "@urivf/core": "0.17.0",
-    "@noble/hashes": "2.0.1",
-    "canvaskit-wasm": "0.42.0"
+    "@noble/hashes": "2.0.1"
   },
   "peerDependencies": {
     "react": "19.3.1",
@@ -18,6 +17,12 @@
     "@tauri-apps/api": "2.13.0"
   },
   "peerDependenciesMeta": {
+    "@urivf/skia-web": {
+      "optional": true
+    },
+    "@urivf/vello-web": {
+      "optional": true
+    },
     "@tauri-apps/api": {
       "optional": true
     }
@@ -71,6 +76,7 @@
     "./backends/web-wasm": "./dist/backends/web-wasm.js",
     "./backends/tauri": "./dist/backends/tauri.js",
     "./backends/backend-contract": "./dist/backends/backend-contract.js",
+    "./testing/vello-backend": "./dist/backends/browser/vello/backend.js",
     "./bindings": {
       "types": "./bindings/client.d.ts",
       "default": "./bindings/client.js"

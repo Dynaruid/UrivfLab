@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { capture } from '../sdk/tooling/cli/src/commands.mjs';
 import { withPublicationLock, removeDirectory } from '../sdk/tooling/cli/src/publication.mjs';
-import { readVelloRuntime, readWebRuntime } from '../sdk/tooling/contracts/src/web-runtime.mjs';
+import {
+  readVelloRuntime,
+  readWebRuntime,
+  suppliedRenderers,
+} from '../sdk/tooling/contracts/src/web-runtime.mjs';
 import { verifyPackageSourceInputs } from './package-source-inputs.mjs';
 import { checkRustPackages } from './build-supply.mjs';
 import { backendCrates } from '../sdk/tooling/contracts/src/backend-supply.mjs';
@@ -82,12 +86,16 @@ function pack(directory, names = supply) {
   });
 }
 
+/** The renderer packages among the supply names, by the renderer each draws with. */
+const rendererNames = { 'skia-web': 'ganesh', 'vello-web': 'vello' };
+
 function verifySource(names) {
   if (!bindingParserCurrent())
     throw new Error('Run npm run build:sdk to build the Rust binding parser');
   sdkBindings(true);
-  readWebRuntime(root);
-  readVelloRuntime(root);
+  // Only the runtimes the packed renderers ship: a Vello-only app needs no CanvasKit.
+  if (names.includes('skia-web')) readWebRuntime(root);
+  if (names.includes('vello-web')) readVelloRuntime(root);
   checkRustPackages();
   for (const name of names.filter((name) => !Object.hasOwn(backendCrates, name))) {
     const workspace = workspacePackages.get(fullName(name));
@@ -187,10 +195,13 @@ export function prepareSample(app, install, buildSignal) {
         ),
       ]);
       const selected = new Set([...rustPackages(config.targets), ...features]);
+      const renderers = suppliedRenderers(config);
       const names = supply.filter((name) =>
         Object.hasOwn(backendCrates, name) || featureWorkspaces.includes(name)
           ? selected.has(name)
-          : true,
+          : Object.hasOwn(rendererNames, name)
+            ? renderers[rendererNames[name]]
+            : true,
       );
       if (!buildSignal) verifySource(names);
       const state = path.join(app, '.urivf', 'sdk-archive-inputs.json');

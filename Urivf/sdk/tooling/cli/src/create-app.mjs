@@ -5,6 +5,7 @@ import path from 'node:path';
 import { generateBindings } from '@urivf/sdk/bindings/generator';
 import { verifyAppAssets } from '@urivf/tooling-contracts/app-assets';
 import { applyAppSupplyVersions } from '@urivf/tooling-contracts/supply-versions';
+import { rendererPackages, suppliedRenderers } from '@urivf/tooling-contracts/web-runtime';
 import { defineConfig } from '@urivf/sdk/runtime/config';
 import { supplyRunner } from './supply-runner.mjs';
 import { createFromTemplate, isTemplateInput } from './template-inputs.mjs';
@@ -23,6 +24,7 @@ export function createApp(
     platforms,
     staticWeb = false,
     noBackend = false,
+    renderProfiles,
   } = {},
 ) {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(name))
@@ -40,11 +42,22 @@ export function createApp(
   )
     throw new Error('--no-backend requires Web alone and --static requires a Web target');
   return createFromTemplate(destination, (stage) =>
-    populateApp(stage, name, designs, packages, { selected, staticWeb, noBackend }),
+    populateApp(stage, name, designs, packages, {
+      selected,
+      staticWeb,
+      noBackend,
+      renderProfiles,
+    }),
   );
 }
 
-function populateApp(destination, name, designs, packages, { selected, staticWeb, noBackend }) {
+function populateApp(
+  destination,
+  name,
+  designs,
+  packages,
+  { selected, staticWeb, noBackend, renderProfiles },
+) {
   fs.cpSync(template, destination, {
     recursive: true,
     filter(source) {
@@ -92,6 +105,7 @@ function populateApp(destination, name, designs, packages, { selected, staticWeb
   if (noBackend) delete manifest.urivf.backend;
   manifest.urivf = defineConfig({
     ...manifest.urivf,
+    ...(renderProfiles ? { renderProfiles } : {}),
     name,
     displayName: name,
     schema: 'urivf.app/v5',
@@ -126,6 +140,10 @@ function populateApp(destination, name, designs, packages, { selected, staticWeb
       fs.writeFileSync(file, bytes, { mode: relative.endsWith('/gradlew') ? 0o755 : 0o644 });
     }
   }
+  // The app installs the renderer packages of its profiles and no other.
+  const { packages: renderers } = suppliedRenderers(manifest.urivf);
+  for (const renderer of Object.values(rendererPackages))
+    if (!renderers.includes(renderer)) delete manifest.dependencies[renderer];
   if (!web) delete manifest.dependencies['@urivf/platform-web'];
   if (!native) {
     delete manifest.dependencies['@urivf/platform-tauri'];

@@ -182,8 +182,8 @@ test('a view uses the app default unless it names a supplied profile', async () 
     supply: { root: velloRoot, manifest: velloManifest },
   });
   assert.deepEqual(explicit.alternatives, ['ganesh-webgl2', 'vello-webgl2']);
-  // The CanvasKit of the build goes along, for the services the Vello backend borrows.
-  assert.deepEqual(explicit.canvasKit, { root: canvasKitRoot, manifest: canvasKitManifest });
+  // The CanvasKit of the build stays with its Ganesh profile: Vello borrows nothing.
+  assert.equal(explicit.canvasKit, undefined);
 
   const worker = await selectWebRender(supply, 'ganesh-webgl2', 'worker-shared');
   assert.equal(worker.renderMode, 'worker-shared');
@@ -247,11 +247,11 @@ test('selection reads the manifest of the selected runtime, and no other', async
   assert.deepEqual(ganesh.canvasKit, { root: canvasKitRoot, manifest: canvasKitManifest });
   assert.deepEqual(requests, [canvasKitUrl]);
 
-  // A Vello profile leaves the CanvasKit manifest to the module that borrows from it.
+  // A Vello profile takes nothing from CanvasKit, even where the build ships it for Ganesh.
   requests.length = 0;
   const vello = await selectWebRender(roots, 'vello-webgl2');
   assert.deepEqual(vello.vello.supply.manifest, velloManifest);
-  assert.deepEqual(vello.canvasKit, { root: canvasKitRoot });
+  assert.equal(vello.canvasKit, undefined);
   assert.deepEqual(requests, [velloUrl]);
 
   // A build without CanvasKit still selects a Vello profile; nothing is borrowed.

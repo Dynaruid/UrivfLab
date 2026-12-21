@@ -50,6 +50,8 @@ import { readGpuCacheLimit, WebSkiaSurface } from './surface.ts';
 import type { WebSkiaCanvas, WebSkiaSurfaceOptions, WebSurfaceMetrics } from './surface.ts';
 export { retainedBackingSize, webBackingSize, webGpuResourceCacheBytes } from './surface.ts';
 export type { WebBackingSize, WebSkiaSurfaceOptions, WebSurfaceMetrics } from './surface.ts';
+/** The CanvasKit API, for the SDK's Ganesh backend: the SDK does not depend on canvaskit-wasm. */
+export type { CanvasKit } from 'canvaskit-wasm';
 import { imageTargetSize } from '@urivf/core/hosting/images';
 import type {
   ImageDecodeOptions,

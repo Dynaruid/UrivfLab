@@ -13,11 +13,11 @@ The renderer is not qualified yet. It draws clear, save and restore, affine tran
 
 ## Runtime
 
-The package build writes these files to `dist/runtime`. An app that lists a Vello profile in `urivf.renderProfiles` serves them from `runtime/vello/`; other apps receive none of them.
+The package build writes these files to `dist/runtime`. Only an app that lists a Vello profile in `urivf.renderProfiles` installs this package and serves them from `runtime/vello/`; other apps receive none of them. The build checks that `vello_gpu`, wgpu's GL backend (glow, naga) and Parley are linked into the module and that neither `vello_cpu` nor a Skia crate is.
 
 | File | Content |
 | --- | --- |
-| `manifest.json` | Schema `urivf.vello/v1`, loader ABI, package version, pinned engine versions and the SHA-256 of both files below |
+| `manifest.json` | Schema `urivf.vello/v1`, loader ABI, package version, pinned engine versions (`velloGpu`, `wgpu`, `parley`, `wasmBindgen`) and the SHA-256 of both files below |
 | `vello-web.mjs` | wasm-bindgen JavaScript bindings |
 | `vello-web.wasm` | The module |
 | `THIRD_PARTY_LICENSES.txt` | Every Rust crate linked into the module, with its license expression and license texts |

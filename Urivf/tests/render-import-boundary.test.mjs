@@ -143,13 +143,54 @@ test('the Vello backend reaches nothing of Skia, now or later', () => {
       name + ' reaches Skia',
     );
     for (const [specifier, target] of module.dynamic)
-      if (target.file)
-        assert.deepEqual(
-          reaches(closure(target.file), { folders: [ganesh], modules: skia }),
-          [],
-          name + ' imports Skia through ' + specifier,
-        );
+      assert.deepEqual(
+        target.file
+          ? reaches(closure(target.file), { folders: [ganesh], modules: skia })
+          : reaches({ files: [], externals: [target.external] }, { modules: skia }),
+        [],
+        name + ' imports Skia through ' + specifier,
+      );
   }
+});
+
+test('the Vello backend sources name no Skia package, not even for types', () => {
+  // The module that lent CanvasKit services to Vello views is gone, with its build output.
+  const sources = path.join(urivf, 'sdk/src/backends/browser/vello');
+  assert.equal(fs.existsSync(path.join(sources, 'borrowed.ts')), false);
+  assert.equal(fs.existsSync(path.join(vello, 'borrowed.js')), false);
+  const named =
+    /(?:from\s*|import\(\s*|import\s+)['"](?:@urivf\/skia-web|canvaskit-wasm)(?:\/|['"])/;
+  for (const name of fs.readdirSync(sources).filter((name) => name.endsWith('.ts')))
+    assert.doesNotMatch(fs.readFileSync(path.join(sources, name), 'utf8'), named, name);
+  for (const name of fs.readdirSync(vello).filter((name) => /\.(?:js|d\.ts)$/.test(name)))
+    assert.doesNotMatch(fs.readFileSync(path.join(vello, name), 'utf8'), named, name);
+});
+
+test('the SDK depends on no renderer, and declares both as optional peers', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(urivf, 'sdk/package.json'), 'utf8'));
+  assert.equal(manifest.dependencies['canvaskit-wasm'], undefined);
+  for (const name of ['@urivf/skia-web', '@urivf/vello-web']) {
+    assert.equal(manifest.dependencies[name], undefined);
+    assert.equal(typeof manifest.peerDependencies[name], 'string');
+    assert.equal(manifest.peerDependenciesMeta[name]?.optional, true);
+  }
+  // CanvasKit's types reach the SDK through the Ganesh package, whose dependency it is.
+  const skia = JSON.parse(fs.readFileSync(path.join(urivf, 'engine/skia-web/package.json')));
+  assert.equal(typeof skia.dependencies['canvaskit-wasm'], 'string');
+  const direct = [];
+  const visit = (directory) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) visit(file);
+      else if (
+        /\.ts$/.test(entry.name) &&
+        /['"]canvaskit-wasm['"]/.test(fs.readFileSync(file, 'utf8'))
+      )
+        direct.push(path.relative(urivf, file));
+    }
+  };
+  visit(path.join(urivf, 'sdk/src'));
+  assert.deepEqual(direct, []);
 });
 
 test('the Vite entry leaves the runtime manifests to the SDK', () => {

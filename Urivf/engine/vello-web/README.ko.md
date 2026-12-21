@@ -13,11 +13,11 @@
 
 ## 런타임
 
-패키지 빌드가 아래 파일을 `dist/runtime`에 씁니다. `urivf.renderProfiles`에 Vello 프로필을 넣은 앱만 이 파일을 `runtime/vello/`에서 제공합니다. 다른 앱에는 들어가지 않습니다.
+패키지 빌드가 아래 파일을 `dist/runtime`에 씁니다. `urivf.renderProfiles`에 Vello 프로필을 넣은 앱만 이 패키지를 설치하고 이 파일을 `runtime/vello/`에서 제공합니다. 다른 앱에는 들어가지 않습니다. 빌드는 모듈에 `vello_gpu`, wgpu의 GL 백엔드(glow, naga)와 Parley가 링크됐는지, `vello_cpu`나 Skia crate가 링크되지 않았는지 확인합니다.
 
 | 파일 | 내용 |
 | --- | --- |
-| `manifest.json` | 스키마 `urivf.vello/v1`, 로더 ABI, 패키지 버전, 고정한 엔진 버전, 아래 두 파일의 SHA-256 |
+| `manifest.json` | 스키마 `urivf.vello/v1`, 로더 ABI, 패키지 버전, 고정한 엔진 버전(`velloGpu`, `wgpu`, `parley`, `wasmBindgen`), 아래 두 파일의 SHA-256 |
 | `vello-web.mjs` | wasm-bindgen JavaScript 바인딩 |
 | `vello-web.wasm` | 모듈 |
 | `THIRD_PARTY_LICENSES.txt` | 모듈에 링크된 모든 Rust crate의 라이선스 표기와 라이선스 본문 |

@@ -173,7 +173,16 @@ export function buildWebVello(directory) {
   } finally {
     fs.rmSync(staged, { recursive: true, force: true });
   }
-  fs.writeFileSync(path.join(output, velloRuntime.notices), thirdPartyLicenses(linkedCrates()));
+  const crates = linkedCrates();
+  const linked = new Set(crates.map(({ name }) => name));
+  // Both profiles run through wgpu: its WebGPU and its GL backend are linked, and nothing that
+  // rasterizes on the CPU or draws with Skia is.
+  for (const name of ['vello_gpu', 'wgpu', 'wgpu-hal', 'glow', 'naga', 'parley'])
+    if (!linked.has(name)) throw Error('Vello module does not link ' + name);
+  for (const name of linked)
+    if (name === 'vello_cpu' || /skia/i.test(name))
+      throw Error('Vello module links ' + name + ', which it must not');
+  fs.writeFileSync(path.join(output, velloRuntime.notices), thirdPartyLicenses(crates));
   const manifest = {
     schema: velloRuntime.schema,
     abi: velloRuntime.abi,
@@ -181,6 +190,7 @@ export function buildWebVello(directory) {
     engine: {
       velloGpu: locked('vello_gpu'),
       wgpu: locked('wgpu'),
+      parley: locked('parley'),
       wasmBindgen: locked('wasm-bindgen'),
     },
     files: velloRuntime.files.map((id) => ({

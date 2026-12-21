@@ -5,6 +5,42 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { localFile } from './node-files.mjs';
 
+/** The renderer of each Web render profile, as the SDK's profile table names it. */
+export const webProfileRenderers = Object.freeze({
+  'ganesh-webgl2': 'skia-ganesh',
+  'vello-webgpu': 'vello-gpu',
+  'vello-webgl2': 'vello-gpu',
+});
+/** The profile of an app that does not list `urivf.renderProfiles`. */
+export const defaultWebProfile = 'ganesh-webgl2';
+/** The npm package each renderer draws with. An app installs only those of its profiles. */
+export const rendererPackages = Object.freeze({
+  'skia-ganesh': '@urivf/skia-web',
+  'vello-gpu': '@urivf/vello-web',
+});
+
+/**
+ * The renderers an app's build supplies, from the profiles it declares: whether it ships
+ * CanvasKit for Ganesh and the Vello runtime, and the renderer packages it installs.
+ */
+export function suppliedRenderers(config) {
+  const profiles = config?.renderProfiles ?? [defaultWebProfile];
+  const renderers = new Set(
+    profiles.map((id) => {
+      if (!Object.hasOwn(webProfileRenderers, id)) throw new Error('Unknown render profile ' + id);
+      return webProfileRenderers[id];
+    }),
+  );
+  return {
+    profiles,
+    ganesh: renderers.has('skia-ganesh'),
+    vello: renderers.has('vello-gpu'),
+    packages: Object.entries(rendererPackages)
+      .filter(([renderer]) => renderers.has(renderer))
+      .map(([, name]) => name),
+  };
+}
+
 export function checkWebRuntimeManifest(manifest) {
   if (
     manifest?.schema !== 'urivf.canvaskit/v2' ||
@@ -32,7 +68,16 @@ export function checkWebRuntimeManifest(manifest) {
 /** Publish the pinned default binaries from the renderer's npm dependency. */
 export function readWebRuntime(runnerRoot) {
   const load = createRequire(path.resolve(runnerRoot, 'package.json'));
-  const manifestPath = load.resolve('@urivf/skia-web/native-manifest.json');
+  let manifestPath;
+  try {
+    manifestPath = load.resolve('@urivf/skia-web/native-manifest.json');
+  } catch (error) {
+    throw new Error(
+      '@urivf/skia-web is not installed; an app that lists a Ganesh profile, or no profile, ' +
+        'needs it. Supply the app again',
+      { cause: error },
+    );
+  }
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   checkWebRuntimeManifest(manifest);
   const packagePath = createRequire(manifestPath).resolve('canvaskit-wasm/package.json');
@@ -66,7 +111,7 @@ export function checkVelloRuntimeManifest(manifest) {
     manifest?.schema !== velloRuntime.schema ||
     manifest.abi !== velloRuntime.abi ||
     !/^\d+\.\d+\.\d+$/.test(manifest.version ?? '') ||
-    !['velloGpu', 'wgpu', 'wasmBindgen'].every((name) =>
+    !['velloGpu', 'wgpu', 'parley', 'wasmBindgen'].every((name) =>
       /^\d+\.\d+\.\d+$/.test(manifest.engine?.[name] ?? ''),
     ) ||
     !Array.isArray(manifest.files) ||

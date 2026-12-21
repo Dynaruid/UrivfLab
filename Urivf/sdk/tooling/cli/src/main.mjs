@@ -14,7 +14,7 @@ import { platforms } from './tauri-platforms.mjs';
 const usage = [
   'Usage: urivf create <directory> [--name AppName] [--platforms web,android,ios,windows,macos,linux | --target both|web|<os>]',
   '              [--designs none|material|cupertino|material,cupertino] [--packages <directory>]',
-  '              [--static] [--no-backend]',
+  '              [--static] [--no-backend] [--render-profiles ganesh-webgl2,vello-webgpu,vello-webgl2]',
   '       urivf create-package <directory> [--name <npm-name>]',
   '       urivf bindings <crate-directory>',
   '       urivf platform add <os> --app <app> [--packages <directory>]',
@@ -142,6 +142,7 @@ async function main() {
       'packages',
       'static',
       'no-backend',
+      'render-profiles',
     ]);
     if (!destination || destination.startsWith('--') || passthrough.length) throw new Error(usage);
     const designs = values.designs === 'none' ? [] : values.designs?.split(',');
@@ -153,6 +154,7 @@ async function main() {
         platforms: values.platforms?.split(','),
         staticWeb: values.static,
         noBackend: values['no-backend'],
+        renderProfiles: values['render-profiles']?.split(','),
         packages: values.packages ? path.resolve(values.packages) : undefined,
       }),
     );

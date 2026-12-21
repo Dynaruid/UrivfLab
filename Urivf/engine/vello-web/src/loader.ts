@@ -15,6 +15,8 @@ export interface VelloRuntimeManifest {
   readonly engine: {
     readonly velloGpu: string;
     readonly wgpu: string;
+    /** The Parley that lays out text in the module. */
+    readonly parley: string;
     readonly wasmBindgen: string;
   };
   readonly files: readonly {
@@ -665,7 +667,7 @@ export function checkVelloManifest(root: URL, manifest: VelloRuntimeManifest): s
     manifest?.schema !== 'urivf.vello/v1' ||
     manifest.abi !== abi ||
     !version.test(manifest.version) ||
-    !['velloGpu', 'wgpu', 'wasmBindgen'].every((name) =>
+    !['velloGpu', 'wgpu', 'parley', 'wasmBindgen'].every((name) =>
       version.test(manifest.engine?.[name as keyof VelloRuntimeManifest['engine']] ?? ''),
     ) ||
     !Array.isArray(manifest.files) ||

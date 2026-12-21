@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import type { CanvasKit } from 'canvaskit-wasm';
+import type { CanvasKit } from '@urivf/skia-web/library';
 import type { CanvasKitManifest } from './canvaskit-manifest.ts';
 import type { CanvasKitScript, PreparedCanvasKit } from './canvaskit-loader.ts';
 import {

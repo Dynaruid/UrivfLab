@@ -10,7 +10,6 @@ import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { freezeFrame } from '@urivf/core/ui/frame';
 import { ganeshBackend } from '../sdk/dist/backends/browser/ganesh/backend.js';
 import { velloBackend } from '../sdk/dist/backends/browser/vello/backend.js';
-import { borrowed } from '../sdk/dist/backends/browser/vello/borrowed.js';
 import { testImage, velloRuntime } from './vello-node-runtime.mjs';
 
 const asset = (name) =>
@@ -168,7 +167,6 @@ test('Vello has every service of its own and asks for no canvas', async (t) => {
   const { backend, counts } = await open(t, backends['vello-webgpu']);
   assert.equal(backend.workerRoute, undefined);
   assert.equal(backend.dialogWindows, true);
-  assert.deepEqual(borrowed, []);
   assert.deepEqual(backend.borrowedServices, []);
   assert.deepEqual(backend.unavailableServices, []);
   assert.equal(backend.wasmMemory, 'compatible');

@@ -580,11 +580,74 @@ GPU 강제 종료 시 캡처 버퍼의 매핑 실패가 장치 손실 알림보�
 
 ### w7.6 프로필별 패키지와 런타임 공급
 
-- [ ] 차용 모듈을 삭제한다. Vello 백엔드 폴더에서 `@urivf/skia-web`으로 가는 import가 동적 import를 포함해 하나도 없는지 w7.1의 경계 테스트로 확인한다.
-- [ ] `canvaskit-wasm`은 Ganesh 패키지인 `@urivf/skia-web`만 직접 참조한다. `@urivf/sdk`의 렌더러 peer 의존성을 선택 사항으로 바꾸고 공개 타입, CLI 템플릿, 앱 의존성과 lockfile을 프로필에 맞춘다. [SDK 빌드](Urivf/eng/build-sdk.mjs)와 [샘플 공급](Urivf/eng/prepare-sample.mjs)에 Vello만 준비하는 경로를 둔다. 전체 개발용 워크스페이스에 설치된 Skia가 누락된 의존성을 가리지 않도록 격리된 앱에서 검사한다.
-- [ ] [runner](Urivf/sdk/tooling/vite/src/runner.mjs), [런타임 계약](Urivf/sdk/tooling/contracts/src/web-runtime.mjs), [release](Urivf/sdk/tooling/vite/src/release.mjs)가 프로필별로 필요한 패키지만 resolve하고 파일·라이선스·빌드 ID·해시를 생성하고 검증하게 한다. Vello manifest에 Parley 버전을 기록하고 wgpu의 GL 백엔드까지 포함한 의존성으로 라이선스와 빌드 입력 해시를 갱신한다.
-- [ ] Ganesh 프로필을 선언하거나 기본값으로 사용하면 기존 `@urivf/skia-web`, CanvasKit 런타임, worker, manifest, 라이선스와 무결성 검사를 유지한다. Vello 전용 빌드에서는 Ganesh worker·청크, `runtime/native-manifest.json`, `canvaskit.js`, `canvaskit.wasm`을 제외한다. [서비스 워커](Urivf/sdk/tooling/vite/src/service-worker.mjs)는 공통 파일과 배포물에 포함된 런타임 파일을 검증하고 캐시한다. 하위 base URL, 앱 업데이트와 오프라인 재실행을 확인한다.
-- [ ] **Tauri** — 먼저 네이티브 뷰를 쓰지 않는 Vello 전용 앱의 번들과 Cargo 의존 트리를 검사한다. OS 컨트롤을 쓰는 앱은 [호스트 생성](Urivf/sdk/tooling/cli/src/tauri-host.mjs)과 전경 공급을 렌더러별로 분리한다. Vello 쪽은 동일한 전경 명령을 독립적으로 렌더링하고 OS 합성·입력까지 검증한 플랫폼만 독립 지원으로 표시한다. 대체 전경이 없는 조합은 빌드 단계에서 이유를 알린다.
+- [x] 차용 모듈을 삭제한다. Vello 백엔드 폴더에서 `@urivf/skia-web`으로 가는 import가 동적 import를 포함해 하나도 없는지 w7.1의 경계 테스트로 확인한다. `borrowed.ts`와 그 빌드 출력을 지웠고, 선택 단계가 Vello 선택에 CanvasKit을 붙이던 코드도 지웠다. [경계 테스트](Urivf/tests/render-import-boundary.test.mjs)는 외부 패키지로 가는 동적 import와 소스의 타입 import까지 본다.
+- [x] `canvaskit-wasm`은 Ganesh 패키지인 `@urivf/skia-web`만 직접 참조한다. `@urivf/sdk`의 렌더러 peer 의존성을 선택 사항으로 바꾸고 공개 타입, CLI 템플릿, 앱 의존성과 lockfile을 프로필에 맞춘다. [SDK 빌드](Urivf/eng/build-sdk.mjs)와 [샘플 공급](Urivf/eng/prepare-sample.mjs)에 Vello만 준비하는 경로를 둔다. 전체 개발용 워크스페이스에 설치된 Skia가 누락된 의존성을 가리지 않도록 격리된 앱에서 검사한다. **SDK 빌드는 그대로 두 백엔드를 컴파일한다.** 나머지는 [결과](#w76-결과)에 적었다.
+- [x] [runner](Urivf/sdk/tooling/vite/src/runner.mjs), [런타임 계약](Urivf/sdk/tooling/contracts/src/web-runtime.mjs), [release](Urivf/sdk/tooling/vite/src/release.mjs)가 프로필별로 필요한 패키지만 resolve하고 파일·라이선스·빌드 ID·해시를 생성하고 검증하게 한다. Vello manifest에 Parley 버전을 기록하고 wgpu의 GL 백엔드까지 포함한 의존성으로 라이선스와 빌드 입력 해시를 갱신한다. 라이선스 목록과 빌드 입력 해시는 이미 wgpu의 GL 백엔드(glow, naga)를 포함하고 있었다. 빌드가 이 링크를 확인하도록 했다.
+- [x] Ganesh 프로필을 선언하거나 기본값으로 사용하면 기존 `@urivf/skia-web`, CanvasKit 런타임, worker, manifest, 라이선스와 무결성 검사를 유지한다. Vello 전용 빌드에서는 Ganesh worker·청크, `runtime/native-manifest.json`, `canvaskit.js`, `canvaskit.wasm`을 제외한다. [서비스 워커](Urivf/sdk/tooling/vite/src/service-worker.mjs)는 공통 파일과 배포물에 포함된 런타임 파일을 검증하고 캐시한다. 하위 base URL, 앱 업데이트와 오프라인 재실행을 확인한다. 서비스 워커는 고치지 않았다. 배포물의 목록을 그대로 캐시하므로 프로필에 따라 캐시 대상이 바뀐다.
+- [x] **Tauri** — 먼저 네이티브 뷰를 쓰지 않는 Vello 전용 앱의 번들과 Cargo 의존 트리를 검사한다. OS 컨트롤을 쓰는 앱은 [호스트 생성](Urivf/sdk/tooling/cli/src/tauri-host.mjs)과 전경 공급을 렌더러별로 분리한다. Vello 쪽은 동일한 전경 명령을 독립적으로 렌더링하고 OS 합성·입력까지 검증한 플랫폼만 독립 지원으로 표시한다. 대체 전경이 없는 조합은 빌드 단계에서 이유를 알린다. **Vello 전경을 그리는 플랫폼은 아직 없다.** Vello 프로필만 선언하고 OS 컨트롤을 쓰는 앱은 `doctor`, `prepare`, `build`가 이유를 알리며 멈춘다.
+
+#### w7.6 결과
+
+2026-12-21 KST · Vello 프로필만 선언한 앱은 CanvasKit과 Skia 패키지 없이 설치·빌드·실행된다. Ganesh만 선언한 앱에는 Vello가 들어가지 않는다. 앞 단계와 같은 기기(Windows 11, AMD Radeon 780M)의 Chromium headless와 WebView2에서 확인했다. Android WebView와 다른 브라우저에서는 확인하지 않았다.
+
+| 단계 | 앱이 선언한 프로필에 따라 하는 일 |
+| --- | --- |
+| [계약](Urivf/sdk/tooling/contracts/src/web-runtime.mjs) | 프로필별 렌더러와 렌더러별 npm 패키지를 표로 둔다. SDK의 프로필 표와 같은지 [테스트](Urivf/tests/render-supply.test.mjs)가 본다. |
+| [공급](Urivf/sdk/tooling/cli/src/supply-runner.mjs) · [샘플 공급](Urivf/eng/prepare-sample.mjs) · [템플릿](Urivf/sdk/tooling/cli/src/create-app.mjs) | 선언한 렌더러의 패키지만 넣고 다른 것은 의존성과 lockfile에서 뺀다. 샘플 공급은 그 패키지만 묶고 그 런타임만 검사한다. `urivf create --render-profiles`가 프로필과 렌더러 패키지를 함께 정한다. |
+| [runner](Urivf/sdk/tooling/vite/src/runner.mjs) | 선언한 렌더러 패키지만 resolve하고 그 런타임만 읽어 배포 파일에 넣는다. CanvasKit 파일과 라이선스는 Ganesh를 선언했을 때만이다. |
+| [Vite 설정](Urivf/sdk/tooling/vite/src/config.mjs) | SDK에서 두 백엔드를 이름으로 부르는 곳은 [render-backends.ts](Urivf/sdk/src/backends/browser/render-backends.ts)의 동적 import 둘뿐이다. 선언하지 않은 렌더러 쪽 import를 거절하는 Promise로 바꿔 그 백엔드가 모듈 그래프에 들어오지 않는다. 선언하지 않은 렌더러 패키지를 가져오면 빌드가 실패한다. |
+| [release](Urivf/sdk/tooling/vite/src/release.mjs) | 번들 입력에 선언하지 않은 렌더러의 패키지나 SDK 백엔드 모듈이 있으면 실패한다. `build.json`의 `canvasKit`은 Ganesh 빌드에만 있다. 검증은 CanvasKit 파일·라이선스·워커가 Ganesh 빌드에만, Vello 파일·라이선스가 Vello 빌드에만 있는지 본다. |
+| [Tauri 호스트](Urivf/sdk/tooling/cli/src/tauri-host.mjs) · [기능 패키지](Urivf/sdk/tooling/contracts/src/feature-packages.mjs) | 네이티브 전경 `@urivf/skia-foreground`는 Ganesh를 선언한 앱에만 공급한다. Vello만 선언하고 OS 컨트롤을 쓰면 호스트를 만들기 전에 이유를 알리고 멈춘다. |
+
+**계획과 달라진 점**
+
+- **SDK 빌드는 두 백엔드를 그대로 컴파일한다.** SDK 패키지 하나가 두 백엔드를 선택적 peer로 갖고, Ganesh 백엔드의 타입이 `@urivf/skia-web`에서 온다. 그래서 "Vello만 준비하는 경로"는 샘플 공급과 앱 공급에 두었다. 앱에 들어가는 것은 선언한 렌더러뿐이다.
+- **`@urivf/widget-test`를 고쳤다.** CLI 템플릿이 개발 의존성으로 넣는 이 패키지가 `canvaskit-wasm`과 `@urivf/skia-web`을 요구해서, 격리된 앱의 첫 설치가 실패했다. 이제 두 렌더러를 선택적 peer로 두고 설치된 쪽으로 텍스트를 조판한다. Skia가 없으면 Vello 모듈을 Node에서 시작해 Parley로 조판한다. 이를 위해 SDK에 공개 진입점 `@urivf/sdk/testing/vello-backend`를 더했다.
+- **`canvaskit-wasm`의 타입은 `@urivf/skia-web/library`가 다시 내보낸다.** SDK의 Ganesh 백엔드가 이 경로로 가져온다.
+- **Vello 런타임 manifest에 `engine.parley`를 더했다.** 로더와 계약이 이 값을 요구한다. 모듈의 바이트는 변하지 않았다(`vello-web.wasm` `70a7ecd8…c630e148`).
+- **Vello 모듈 빌드가 링크 결과를 검사한다.** `vello_gpu`, `wgpu`, `wgpu-hal`, `glow`, `naga`, `parley`가 없거나 `vello_cpu`·Skia crate가 있으면 실패한다.
+- 통계의 `borrowedServices`는 남겼다. 두 백엔드 모두 빈 목록이다.
+
+**미지원 조합**
+
+- **Vello 전용 앱 × Tauri OS 컨트롤.** 위에 적은 대로 빌드 단계에서 거절한다. Ganesh를 함께 선언한 앱은 전과 같다.
+- **CLI 템플릿의 전체 화면.** 디자인 두 개를 고른 기본 템플릿의 첫 화면에 원근 변환이 있어, Vello 프로필로 열면 `frame-unsupported`로 멈춘다. w7.5에서 남긴 제약이다. 디자인 하나를 고른 템플릿은 그려진다.
+
+**검사**
+
+| 검사 | 결과 |
+| --- | --- |
+| `node --test "Urivf/tests/*.test.mjs"` | 173개 통과. [경계](Urivf/tests/render-import-boundary.test.mjs) 2개, [공급](Urivf/tests/render-supply.test.mjs) 5개를 더했다. 프로필 선택 테스트 두 곳은 Vello 선택에 CanvasKit이 없다는 기대값으로 바꿨다. |
+| `node --test "Urivf/sdk/tests/*.test.mjs"` · Material·Cupertino 위젯 테스트 | 11개, 27개 통과. 위젯 테스트는 CanvasKit 경로를 쓴다. |
+| [렌더러별 시작](Urivf/tests/render-backends.browser.mjs) · [GPU 표면](Urivf/tests/vello-surfaces.browser.mjs) | 통과 |
+| 샘플 비교 `paths`, `testbed`, `panels`, `effects`, `cupertino` | 네 샘플을 다시 공급·빌드한 뒤 통과. 샘플은 세 프로필을 모두 선언하므로 배포물이 전과 같은 구성이다. |
+
+격리된 앱은 저장소 밖(임시 폴더)에서 `npm run pack:sdk`의 묶음으로 만들었다. Vello 앱의 묶음에서는 `urivf-skia-web`과 `urivf-skia-foreground`를 지웠다. 모두 `--no-backend` 웹 앱이고 Tauri 앱만 템플릿의 Rust 백엔드를 썼다.
+
+| 앱 | 설치 | 빌드 | 실행 |
+| --- | --- | --- | --- |
+| `vello-webgpu`, `vello-webgl2`, 두 Vello 프로필 | `node_modules`에 Skia·CanvasKit 없음. lockfile에는 SDK와 위젯 테스트의 선택적 peer 선언만 남는다. 웹 대상 Cargo lock 29개 crate에 Skia 없음. 템플릿의 위젯 테스트와 글자를 조판하는 테스트가 CanvasKit 없이 Vello로 통과했다. | release와 debug 통과. 배포물에 `runtime/vello/` 세 파일만 있고 CanvasKit 파일·라이선스·`native-manifest.json`·렌더 워커가 없다. `build.json`에 `canvasKit`이 없다. | CanvasKit·Skia·Ganesh 경로 요청을 가로채 시도 0건. 첫 화면에서 글자를 그렸다. WebGPU 프로필은 `webgpu`만, WebGL2 프로필은 `webgl2`만 요청했다. 서비스 워커가 144개 파일을 캐시하고 CanvasKit은 없었다. 서버를 끄고 오프라인으로 다시 열었고, 버전을 올려 다시 빌드한 뒤 탭을 닫고 열자 새 버전이 떴다. 두 프로필 앱은 `/demo/` 아래에서 기본값과 `?profile=vello-webgl2`로 같은 검사를 했다. dev 서버도 시도 0건으로 그렸다. |
+| Ganesh(설정 생략) | `@urivf/vello-web` 없음 | CanvasKit, worker, manifest, 라이선스가 있고 Vello 파일이 없다. | `direct`, `auto`, `worker-transfer`로 그렸고 Vello 요청 0건. `auto`와 `worker-transfer`는 렌더 워커를 받았다. |
+| Tauri Windows, 두 Vello 프로필, OS 컨트롤 없음 | 호스트 Cargo lock 428개 crate와 `cargo tree`에 Skia 없음 | 네이티브 프런트엔드에 Vello 런타임만 있다. 설치 파일까지 빌드했다. | WebView2에서 글자를 그렸다. 받은 렌더러 파일은 Vello 세 개뿐이다. |
+| 같은 앱에 `windowsPlatformViews` 추가 | `urivf supply`가 `@urivf/skia-foreground`를 넣지 않는다. | `prepare`, `build`가 이유를 알리고 멈추고, `doctor`는 `backend` 검사에 같은 이유를 적는다. | — |
+
+**전송량** — 같은 Material 템플릿 앱(디자인 하나)의 배포물이다. 폰트 자산 15.8 MB는 양쪽이 같다. 압축은 gzip 9다.
+
+| 항목 | Vello 전용 | Ganesh 전용 |
+| --- | ---: | ---: |
+| 렌더러 런타임 | 8,021,555 B (gzip 2,815,490 B) | 7,438,799 B (gzip 2,998,500 B) |
+| 렌더 워커 | 없음 | 195,053 B (gzip 59,576 B) |
+| JS 청크 | 5,597,170 B (gzip 1,163,670 B) | 5,614,371 B (gzip 1,172,931 B) |
+| 배포물 전체 | 145개 파일, 31,277,741 B (gzip 14,583,508 B) | 153개 파일, 30,664,712 B (gzip 14,817,375 B) |
+
+각 빌드에는 선언한 렌더러의 백엔드 청크만 있다. Vello 런타임은 압축 전에는 CanvasKit보다 0.58 MB 크고 gzip으로는 0.18 MB 작다.
+
+**남은 것**
+
+- Vello로 OS 컨트롤 위의 전경을 그리는 플랫폼이 없다.
+- Android WebView, macOS·Linux·iOS의 Tauri에서 Vello 전용 앱을 실행하지 않았다.
+- 디자인 두 개 템플릿의 원근 변환을 Vello가 그리지 못한다.
+- 첫 렌더링과 스크롤의 Wasm·GPU 메모리, 프레임 시간 전후 비교는 이번에 다시 재지 않았다.
 
 ## 인수 기준
 

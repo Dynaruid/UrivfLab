@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { readFile } from 'node:fs/promises';
-import CanvasKitInit from 'canvaskit-wasm';
+import { createRequire } from 'node:module';
 import { sameKey } from '@urivf/core/foundation/key';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
 import { widgetApplication } from '@urivf/core/framework/widgets/root';
@@ -10,26 +10,85 @@ import { JSONMethodCodec, StandardMethodCodec } from '@urivf/core/services/messa
 import { bootstrapApplication } from '@urivf/sdk/runtime/bootstrap';
 import { installOsServices } from '@urivf/sdk/runtime/os-services';
 import { PluginPlatformMessagePort } from '@urivf/sdk/runtime/plugin-port';
-import { WebSkiaLibrary } from '@urivf/skia-web/library';
 
 const empty = () => {};
+const noDisplay = () => {
+  throw new Error('Widget tests have no display canvas');
+};
 let wasm,
-  skia,
+  renderer,
   nextView = 0;
+
+const installed = (specifier) => {
+  try {
+    import.meta.resolve(specifier);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The text and path services of the renderer the app installs, without a display. An app that
+ * lists a Ganesh profile, or none, has CanvasKit; one that lists only Vello profiles has the
+ * Vello module, which lays out text with Parley and answers path queries the same way.
+ */
+function openRenderer() {
+  return (renderer ??= installed('@urivf/skia-web/library') ? openSkia() : openVello());
+}
+
+async function openSkia() {
+  const { WebSkiaLibrary } = await import('@urivf/skia-web/library');
+  // CanvasKit is a dependency of the Ganesh package, not of this one.
+  const load = createRequire(import.meta.resolve('@urivf/skia-web/library'));
+  const ck = await load('canvaskit-wasm')();
+  return (owner) => {
+    const library = new WebSkiaLibrary(ck, noDisplay, owner);
+    return {
+      bind: (resources) => library.bind(resources),
+      registerFont: (family, bytes) => library.registerFont(family, bytes),
+      text: library,
+      paths: library,
+      dispose: () => library.dispose(),
+    };
+  };
+}
+
+async function openVello() {
+  if (!installed('@urivf/vello-web/loader'))
+    throw new Error(
+      'Widget tests need the renderer of the app: @urivf/skia-web or @urivf/vello-web',
+    );
+  const [{ bindVelloModule }, { velloBackend }] = await Promise.all([
+    import('@urivf/vello-web/loader'),
+    import('@urivf/sdk/testing/vello-backend'),
+  ]);
+  const manifestUrl = new URL(import.meta.resolve('@urivf/vello-web/runtime/manifest.json'));
+  const manifest = JSON.parse(await readFile(manifestUrl, 'utf8'));
+  const glue = await import(new URL('vello-web.mjs', manifestUrl).href);
+  await glue.default({ module_or_path: await readFile(new URL('vello-web.wasm', manifestUrl)) });
+  const runtime = bindVelloModule(glue, manifest, 'widget-test');
+  return (owner) => {
+    const backend = velloBackend('vello-webgpu', 'webgpu', async () => noDisplay(), {
+      runtime,
+      browserDecoders: false,
+    })({ owner, createCanvas: noDisplay });
+    return {
+      bind: (resources) => backend.bind(resources),
+      registerFont: (family, bytes) => backend.fonts.registerFont(family, bytes),
+      text: backend.text,
+      paths: backend.paths,
+      dispose: () => backend.dispose(),
+    };
+  };
+}
 
 export async function mountWidget(widget, options = {}) {
   const module = await (wasm ??= readFile(
     new URL(import.meta.resolve('@urivf/core/hosting/taffy.wasm')),
   ).then(WebAssembly.compile));
-  const ck = await (skia ??= CanvasKitInit());
   const owner = { id: `widget-test-${++nextView}`, generation: 1 };
-  const library = new WebSkiaLibrary(
-    ck,
-    () => {
-      throw new Error('Widget tests have no display canvas');
-    },
-    owner,
-  );
+  const library = (await openRenderer())(owner);
   const taffy = options.openLayout?.() ?? webTaffySession(module);
   const originalPlatform = FoundationPlatform.hostEnvironment;
   const target = options.platform ?? { kind: 'web', operatingSystem: 'unknown' };
@@ -117,8 +176,8 @@ export async function mountWidget(widget, options = {}) {
       },
     },
     readDefaultFont: () => font,
-    text: { create: () => library },
-    paths: library,
+    text: { create: () => library.text },
+    paths: library.paths,
     editing: {
       capabilities: {
         indexUnit: 'utf16',

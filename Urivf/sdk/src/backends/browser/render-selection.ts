@@ -102,8 +102,8 @@ export interface WebRenderChoice {
   /** The requested mode, with `auto` resolved where the profile has one route. */
   readonly renderMode: WebRenderMode;
   /**
-   * The CanvasKit runtime of the build, when it ships one. A Ganesh profile draws with it,
-   * with its manifest already read; a Vello profile may borrow services from it.
+   * The CanvasKit runtime of a Ganesh profile, with its manifest already read. A Vello choice
+   * has none, even where the build also ships CanvasKit for another profile.
    */
   readonly canvasKit?: CanvasKitSupply;
   readonly vello?: { readonly api: VelloApi; readonly supply: VelloSupply };
@@ -181,12 +181,6 @@ export async function selectWebRender(
       throw fail('missing-file', detail(error), error);
     }
     artifacts = velloSupply.manifest?.files;
-    // Services Vello has not implemented yet come from CanvasKit where the build ships it.
-    if (canvasKitRoot)
-      canvasKit = {
-        root: canvasKitRoot,
-        ...(supply.canvasKitManifest ? { manifest: supply.canvasKitManifest } : {}),
-      };
   } else {
     if (!canvasKitRoot)
       throw fail('selection', 'this build does not say where its CanvasKit runtime is');

@@ -30,7 +30,8 @@
     "frontend/dom/environment.ts",
     "backends/web-wasm.ts",
     "backends/tauri.ts",
-    "backends/backend-contract.ts"
+    "backends/backend-contract.ts",
+    { "./testing/vello-backend": "backends/browser/vello/backend.ts" }
   ],
   "exports": {
     "./bindings": { "types": "./bindings/client.d.ts", "default": "./bindings/client.js" },

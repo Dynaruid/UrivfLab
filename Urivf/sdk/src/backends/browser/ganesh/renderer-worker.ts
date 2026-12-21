@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import type { CanvasKit } from 'canvaskit-wasm';
+import type { CanvasKit } from '@urivf/skia-web/library';
 import { ResourceLease, ResourceRegistry } from '@urivf/core/hosting/resources';
 import {
   captureMetrics,

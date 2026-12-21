@@ -21,7 +21,7 @@ import {
 import { ensureDirectory, ownedDirectory } from './publication.mjs';
 import { writeBuildState } from './build-cache.mjs';
 import { platforms } from './tauri-platforms.mjs';
-import { foregroundName } from '@urivf/tooling-contracts/feature-packages';
+import { foregroundName, nativeForegroundRefusal } from '@urivf/tooling-contracts/feature-packages';
 import { supplyVersions } from '@urivf/tooling-contracts/supply-versions';
 import {
   androidManifest,
@@ -78,6 +78,8 @@ const backPermissions = [
 const allowedPlatformKeys = new Set(['bundle', 'app']);
 
 export function inspectTauriBackend(value, options) {
+  const refusal = nativeForegroundRefusal(value.config);
+  if (refusal) throw new Error(refusal);
   const project = inspectBackend(value, 'native', options);
   const folder = path.join(value.app, 'platform');
   const inputs =

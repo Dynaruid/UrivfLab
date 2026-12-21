@@ -9,6 +9,7 @@ import { backendCrates } from '@urivf/tooling-contracts/backend-supply';
 import { applyAppSupplyVersions } from '@urivf/tooling-contracts/supply-versions';
 import { defineConfig } from '@urivf/sdk/runtime/config';
 import { featureNames, foregroundName } from '@urivf/tooling-contracts/feature-packages';
+import { suppliedRenderers } from '@urivf/tooling-contracts/web-runtime';
 import { rustPackages, supplyRust } from './rust-supply.mjs';
 import { ensureDirectory, removeDirectory } from './publication.mjs';
 import { buildStage } from './build-cache.mjs';
@@ -22,8 +23,20 @@ const names = {
   cli: 'urivf-cli-',
   'tooling-contracts': 'urivf-tooling-contracts-',
 };
-// Supply names whose package name differs.
+// Supply names whose package name differs: the renderer packages, which an app installs only
+// for the render profiles it declares.
 const renderers = { web: 'skia-web', vello: 'vello-web' };
+/** The supply names of the renderers an app's profiles draw with, and of those they do not. */
+function rendererSupply(config) {
+  const { ganesh, vello } = suppliedRenderers(config);
+  const used = { web: ganesh, vello };
+  return {
+    required: Object.keys(names).filter((name) => !Object.hasOwn(renderers, name) || used[name]),
+    excluded: Object.keys(renderers)
+      .filter((name) => !used[name])
+      .map((name) => '@urivf/' + renderers[name]),
+  };
+}
 const rustNames = Object.keys(backendCrates);
 const rustArchives = Object.fromEntries(rustNames.map((name) => [name, 'urivf-' + name + '-']));
 const retired =
@@ -77,7 +90,8 @@ function references(directory, required = Object.keys(names), fallback = {}) {
   const archives = fs.readdirSync(directory);
   return Object.fromEntries(
     Object.entries({ ...names, ...rustArchives }).flatMap(([name, prefix]) => {
-      if (rustNames.includes(name) && !required.includes(name)) return [];
+      if ((rustNames.includes(name) || Object.hasOwn(renderers, name)) && !required.includes(name))
+        return [];
       const files = matchingArchives(archives, prefix);
       if (files.length > 1 || (!files.length && required.includes(name) && !fallback[name]))
         throw new Error(`Supply directory requires one ${prefix} archive`);
@@ -128,25 +142,26 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
     fallback = {};
   const config = defineConfig(manifest.urivf);
   const selectedRust = rustPackages(config.targets);
+  const render = rendererSupply(config);
   const supply = ensureDirectory(path.join(app, '.urivf', 'supply'));
   const previousArchives = declaredArchives(supply, manifest);
   const lockFile = path.join(runner, 'package-lock.json'),
     originalLock = fs.existsSync(lockFile) ? fs.readFileSync(lockFile) : null;
   const lock = originalLock ? JSON.parse(originalLock) : undefined;
   if (reuseCurrent) {
-    for (const name of [...Object.keys(names), ...selectedRust]) {
+    for (const name of [...render.required, ...selectedRust]) {
       const packageName = '@urivf/' + (renderers[name] ?? name),
         reference = manifest.dependencies?.[packageName] ?? manifest.devDependencies?.[packageName];
       if (currentArchiveIntegrity(app, packageName, reference, lock))
         fallback[name] = 'file:' + path.resolve(app, reference.slice(5));
     }
   }
-  const refs = references(packages, [...Object.keys(names), ...selectedRust], fallback);
+  const refs = references(packages, [...render.required, ...selectedRust], fallback);
   const inputs = {
     '@urivf/core': refs.core,
     '@urivf/sdk': refs.sdk,
-    '@urivf/skia-web': refs.web,
-    '@urivf/vello-web': refs.vello,
+    ...(refs.web ? { '@urivf/skia-web': refs.web } : {}),
+    ...(refs.vello ? { '@urivf/vello-web': refs.vello } : {}),
     '@urivf/vite': refs.vite,
     '@urivf/cli': refs.cli,
     '@urivf/tooling-contracts': refs['tooling-contracts'],
@@ -160,6 +175,7 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
       (name) =>
         (name.startsWith('@urivf/') || declared[name]?.startsWith('file:.urivf/supply/')) &&
         name !== foregroundName &&
+        !render.excluded.includes(name) &&
         !rustNames.includes(name.slice('@urivf/'.length)),
     ),
   ]);
@@ -196,6 +212,7 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
     for (const name of Object.keys(manifest[section] ?? {})) {
       if (
         !retired.test(name) &&
+        !render.excluded.includes(name) &&
         !(name === foregroundName && !inputs[name] && !config.packages?.includes(name)) &&
         !(rustNames.some((rust) => name === '@urivf/' + rust) && !inputs[name]) &&
         !((name === '@tauri-apps/cli' || name === '@tauri-apps/api') && !config.targets.native)

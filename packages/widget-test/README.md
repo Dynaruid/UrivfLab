@@ -18,6 +18,6 @@ test('the content is accessible', { timeout: 1_200_000 }, async (t) => {
 });
 ```
 
-`pump(milliseconds)` advances the test clock, runs the next scheduled frame and waits for layout publication. `pumpAndSettle()` continues while the widgets request frames. Use `findByKey`, `findSemantics`, `tap`, `pointer` and `key` to interact with the mounted view. Pass a font with `mountWidget(widget, { font: { family, bytes } })` for tests that shape text. CanvasKit runs without a display and semantics come from the actual framework tree.
+`pump(milliseconds)` advances the test clock, runs the next scheduled frame and waits for layout publication. `pumpAndSettle()` continues while the widgets request frames. Use `findByKey`, `findSemantics`, `tap`, `pointer` and `key` to interact with the mounted view. Pass a font with `mountWidget(widget, { font: { family, bytes } })` for tests that shape text. Text is shaped without a display by the renderer the app installs: CanvasKit when it lists a Ganesh profile or none, the Vello module (Parley) when it lists only Vello profiles. Semantics come from the actual framework tree.
 
 Use `backGesture` to drive the SDK's back-gesture channel. Set `platform: { kind: 'native', operatingSystem: 'android' }` to exercise Android route handling. The test clock controls layout and transitions. A device run is needed to observe Android system gestures, IME behavior or screen-reader speech.
