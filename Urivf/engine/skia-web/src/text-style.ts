@@ -12,7 +12,11 @@ const names = (
 ) => [...new Set([...(values ?? []), primary, ...fallback])];
 // CanvasKit's FontStyle binding accepts arbitrary numeric SkFontStyle weights;
 // its declaration models only the named enum constants. Verified against0.41.
-const weight = (n: number): FontWeight => n as unknown as FontWeight;
+/**
+ * CanvasKit reads a font weight from the `value` of an enum object. A bare number reads as no
+ * weight at all, and every style would then take the lightest font of its family.
+ */
+const weight = (n: number): FontWeight => ({ value: n }) as unknown as FontWeight;
 export function webFontStyleKeys(
   input: TextLayoutInput,
   primary: string,

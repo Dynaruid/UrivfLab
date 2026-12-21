@@ -129,22 +129,26 @@ test('the Ganesh backend loads nothing of Vello', () => {
   assert.ok(backend.externals.has('@urivf/skia-web/library'));
 });
 
-test('the Vello backend reaches Skia only through its borrowing module', () => {
+test('the Vello backend reaches nothing of Skia, now or later', () => {
   const backend = closure(path.join(vello, 'backend.js'));
   assert.deepEqual(reaches(backend, { folders: [ganesh], modules: skia }), []);
-  assert.deepEqual([...backend.dynamic.keys()].sort(), [
-    './borrowed.js',
-    '@urivf/vello-web/loader',
-  ]);
-  // Every other module of the folder stays clear of Skia, statically and dynamically.
+  // Its one later import is the loader of its own runtime.
+  assert.deepEqual([...backend.dynamic.keys()], ['@urivf/vello-web/loader']);
+  // No module of the folder borrows from Skia, statically or dynamically.
   for (const name of fs.readdirSync(vello).filter((name) => name.endsWith('.js'))) {
     const module = closure(path.join(vello, name));
-    const found = reaches(module, { folders: [ganesh], modules: skia });
-    if (name === 'borrowed.js') assert.ok(found.length > 0, 'the borrowing module reaches Skia');
-    else assert.deepEqual(found, [], name + ' reaches Skia');
+    assert.deepEqual(
+      reaches(module, { folders: [ganesh], modules: skia }),
+      [],
+      name + ' reaches Skia',
+    );
     for (const [specifier, target] of module.dynamic)
-      if (target.file && reaches(closure(target.file), { folders: [ganesh], modules: skia }).length)
-        assert.equal(specifier, './borrowed.js', name + ' imports Skia through ' + specifier);
+      if (target.file)
+        assert.deepEqual(
+          reaches(closure(target.file), { folders: [ganesh], modules: skia }),
+          [],
+          name + ' imports Skia through ' + specifier,
+        );
   }
 });
 

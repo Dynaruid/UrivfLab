@@ -2,9 +2,9 @@
 
 [English](README.md) | **한국어**
 
-`@urivf/vello-web`은 Urivf Web 프레임을 [Vello GPU](https://github.com/linebender/vello)로 브라우저 canvas에 그립니다. WebGPU와 WebGL2 두 경로가 있고, 둘 다 wgpu의 같은 실행기로 그립니다. [SDK](../../sdk/README.ko.md)는 렌더 프로필 `vello-webgpu`, `vello-webgl2`로 이 렌더러를 선택합니다. 이미지 디코딩, 캡처와 경로 질의는 이 모듈이 하고, 텍스트와 폰트만 [`@urivf/skia-web`](../skia-web/README.ko.md)에서 가져옵니다. CanvasKit을 공급하지 않는 빌드의 Vello 뷰는 텍스트 없이 열립니다.
+`@urivf/vello-web`은 Urivf Web 프레임을 [Vello GPU](https://github.com/linebender/vello)로 브라우저 canvas에 그립니다. WebGPU와 WebGL2 두 경로가 있고, 둘 다 wgpu의 같은 실행기로 그립니다. [SDK](../../sdk/README.ko.md)는 렌더 프로필 `vello-webgpu`, `vello-webgl2`로 이 렌더러를 선택합니다. 이미지 디코딩, 캡처, 경로 질의, 문단 조판과 글리프 그리기를 모두 이 모듈이 합니다. Vello 뷰는 CanvasKit을 불러오지 않습니다.
 
-아직 검증을 마치지 않은 렌더러입니다. clear, save·restore, affine 변환, 사각형·둥근 사각형·경로 클립, 사각형, 둥근 사각형, 타원, 선, 경로, `drawPaint`, 단색과 그라디언트, 일반·반투명 레이어, 그림자, 모든 스타일의 blur 마스크 필터, 이미지, nine-patch, 중첩 picture를 그립니다. 이미지 필터와 배경 필터로 쓰인 blur, 가변 blur, 색 행렬, WGSL 효과와, 돋보기에 필요한 행렬 배경 필터, WGSL 대응이 있는 런타임 셰이더 paint도 그립니다. 문단은 이미지로 받습니다. [`@urivf/skia-web`](../skia-web/README.ko.md)이 CanvasKit CPU 표면에 그리고 SDK가 등록합니다. WGSL 없는 SkSL 프로그램, 파괴적 합성과 blur 마스크의 조합처럼 다른 것이 필요한 프레임은 GPU에 보내기 전에 거절합니다. 오류에 첫 미지원 명령, 그 명령을 감싼 picture, 효과, 미지원 명령 전체의 opcode가 들어가므로 일부가 빠진 프레임을 그리지 않습니다. SDK는 모든 명령과 효과의 분류를 [`vello/support.ts`](../../sdk/src/backends/browser/vello/support.ts)에 두고, crate 테스트가 모듈을 이 표와 대조합니다.
+아직 검증을 마치지 않은 렌더러입니다. clear, save·restore, affine 변환, 사각형·둥근 사각형·경로 클립, 사각형, 둥근 사각형, 타원, 선, 경로, `drawPaint`, 단색과 그라디언트, 일반·반투명 레이어, 그림자, 모든 스타일의 blur 마스크 필터, 이미지, nine-patch, 중첩 picture를 그립니다. 이미지 필터와 배경 필터로 쓰인 blur, 가변 blur, 색 행렬, WGSL 효과와, 돋보기에 필요한 행렬 배경 필터, WGSL 대응이 있는 런타임 셰이더 paint도 그립니다. 문단은 [Parley](https://github.com/linebender/parley)가 조판한 레이아웃의 글리프로 그립니다. WGSL 없는 SkSL 프로그램, 파괴적 합성과 blur 마스크의 조합처럼 다른 것이 필요한 프레임은 GPU에 보내기 전에 거절합니다. 오류에 첫 미지원 명령, 그 명령을 감싼 picture, 효과, 미지원 명령 전체의 opcode가 들어가므로 일부가 빠진 프레임을 그리지 않습니다. SDK는 모든 명령과 효과의 분류를 [`vello/support.ts`](../../sdk/src/backends/browser/vello/support.ts)에 두고, crate 테스트가 모듈을 이 표와 대조합니다.
 
 ## 구성
 
@@ -34,25 +34,30 @@ WebGL2 경로는 런타임을 불러온 창이 만든 canvas가 필요합니다.
 
 ## 뷰 자원
 
-`runtime.openResources()`는 뷰 하나의 자원 저장소를 엽니다. canvas와 GPU가 필요 없으므로 표면을 열기 전에도 쓰고, 장치를 잃어 표면을 다시 열어도 내용이 남습니다. 저장소는 이미지 픽셀을 premultiplied sRGB RGBA8로 보관하고, 이미지 코덱을 열고, 경로 질의에 답합니다. 뷰 하나가 이미지 1024개, 256 MiB까지 가집니다.
+`runtime.openResources()`는 뷰 하나의 자원 저장소를 엽니다. canvas와 GPU가 필요 없으므로 표면을 열기 전에도 쓰고, 장치를 잃어 표면을 다시 열어도 내용이 남습니다. 저장소는 이미지 픽셀을 premultiplied sRGB RGBA8로 보관하고, 이미지 코덱을 열고, 경로 질의에 답하고, 폰트와 문단 레이아웃을 가집니다. 뷰 하나가 이미지 1024개와 256 MiB, 폰트 64개까지 가집니다.
 
 - **이미지** — `decodeImage`는 정지 이미지나 애니메이션의 첫 프레임을 원래 크기로 바로 디코딩합니다. `openCodec`은 헤더만 읽어 크기, 미디어 형식, 프레임 수, 반복 횟수와 프레임별 지속 시간을 알리고 `nextFrame`을 부를 때마다 한 프레임을 디코딩합니다. 목표 크기를 주면 선형 필터로 줄이거나 늘립니다. 인코딩된 입력은 16 MiB, 한 변 8192픽셀, 16,777,216픽셀, 4096프레임까지 받습니다. EXIF 방향은 바로 세우고, ICC 프로필이 있는 RGB 이미지는 sRGB로 옮깁니다. 읽지 못한 입력은 `image-decode`, 한도를 넘은 입력은 `image-size`, 저장소 한도는 `image-budget`으로 실패합니다.
 - **픽셀** — `addImage`는 straight 또는 premultiplied RGBA 행을 받습니다. SDK는 브라우저의 `ImageDecoder`가 디코딩한 프레임을 이 경로로 넣습니다. `imagePixels`와 `imagePng`는 보관한 픽셀을 돌려줍니다.
 - **경로 질의** — `contains`는 프레임에 실리는 것과 같은 경로 행을 받아 [`geometry.rs`](rust/geometry.rs)의 도형 변환으로 kurbo 경로를 만들고 winding 수로 판정합니다. 닫히지 않은 윤곽은 채울 때처럼 닫고, 윤곽선 위의 점은 안쪽으로 봅니다.
+- **텍스트** — `addFont`는 TrueType, OpenType, 컬렉션, WOFF와 WOFF2 파일을 16 MiB까지 받습니다. 시스템 폰트는 쓰지 않습니다. `openFontSet`은 카탈로그 하나가 쓰는 폰트를 순서대로 묶습니다. `shapeText`는 SDK가 쓴 텍스트 설명을 한 번 shaping하고, 집합의 어느 폰트에도 없는 코드 포인트를 돌려줍니다. `layoutParagraph`는 그 결과를 폭에 맞춰 줄로 나누고 높이, 기준선, 고유 너비, 줄과 인라인 요소의 상자를 돌려줍니다. 폭만 다른 문단은 shaping을 함께 씁니다. `paragraphBoxes`, `paragraphPosition`, `paragraphGrapheme`, `paragraphWord`, `paragraphLine`은 그 레이아웃에 UTF-16 오프셋으로 답합니다. 줄 높이, 기준선, 말줄임표와 상자는 SkParagraph가 보고하는 값을 따릅니다. 폰트를 놓아도 그것으로 조판한 텍스트가 바이트를 보유합니다.
 
-표면은 텍스처만 가집니다. `registerStoredImage`는 저장소의 이미지를 식별자로 받아 그 표면의 텍스처로 올립니다. 손실 뒤에 연 표면도 같은 호출로 저장소에서 다시 올립니다.
+표면은 텍스처만 가집니다. `registerStoredImage`는 저장소의 이미지를 식별자로 받아 그 표면의 텍스처로 올립니다. 손실 뒤에 연 표면도 같은 호출로 저장소에서 다시 올립니다. `registerStoredParagraph`는 저장소의 문단을 참조로 받습니다. 복사도 업로드도 없습니다.
 
 ## 캡처
 
-`renderImage`는 기록한 프레임을 표면이 따로 가진 텍스처에 프레임 단위 하나를 한 픽셀로 그리고, 그 텍스처를 이미지로 등록합니다. 뒤의 프레임은 식별자로 그 텍스처를 그리므로 픽셀을 읽어 다시 올리지 않습니다. 기록은 표면이 가진 picture, 이미지, 문단 타일, 프로그램으로 그리고, `stage`와 같은 단계로 실패합니다. 문단 타일이 없으면 `frame-rasters`입니다. 실패하면 텍스처를 남기지 않습니다.
+`renderImage`는 기록한 프레임을 표면이 따로 가진 텍스처에 프레임 단위 하나를 한 픽셀로 그리고, 그 텍스처를 이미지로 등록합니다. 뒤의 프레임은 식별자로 그 텍스처를 그리므로 픽셀을 읽어 다시 올리지 않습니다. 기록은 표면이 가진 picture, 이미지, 문단, 프로그램으로 그리고, `stage`와 같은 단계로 실패합니다. 실패하면 텍스처를 남기지 않습니다.
 
 `readImage`는 그 텍스처를 `copy_texture_to_buffer`로 버퍼에 복사하고 `map_async`로 읽어 premultiplied RGBA 행을 위에서부터 돌려줍니다. 버퍼의 행은 256바이트 단위이므로 패딩을 걷어 내고, WebGPU의 BGRA 대상은 RGBA로 바꿉니다. 메인 스레드는 기다리지 않습니다. WebGL2에서는 뒤따르는 `poll`이 결과를 내보냅니다. 표면을 잃거나 닫으면 읽기는 실패합니다. 텍스처는 표면마다 따로 있으므로 다른 표면과 손실 뒤의 표면은 같은 기록으로 다시 그립니다. `encodePng`는 읽은 행을 PNG로 만듭니다.
 
 ## 이미지와 문단
 
-`registerImage`는 premultiplied RGBA8 픽셀을 표면마다 한 번 올립니다. 표면의 이미지 텍스처는 캡처를 포함해 합쳐서 256 MiB까지입니다. 문단은 `registerParagraph`로 등록한 래스터를 배율과 가로 ¼픽셀 위상에 맞춰 그립니다. 맞는 래스터가 없는 문단을 그리는 프레임은 GPU에 보내기 전에 `frame-rasters`로 실패하고, 오류에 없는 래스터마다 문단, 배율, 위상이 들어갑니다. SDK는 이것을 그려 등록한 뒤 다시 제출합니다. 래스터는 합쳐서 128 MiB까지이고, 넘으면 이번 프레임이 그리지 않는 래스터부터 오래된 순으로 회수합니다. 한 프레임이 그리는 래스터만으로 128 MiB를 넘으면 `raster-budget`으로 실패합니다.
+`registerImage`는 premultiplied RGBA8 픽셀을 표면마다 한 번 올립니다. 표면의 이미지 텍스처는 캡처를 포함해 합쳐서 256 MiB까지입니다.
 
-래스터는 한 변이 최대 2048픽셀(또는 `maxDimension`)인 정사각형 타일의 격자입니다. 래스터 요청에는 프레임이 보여 주는 문단 영역과 없는 칸이 들어갑니다. SDK는 그 칸만 그리므로 타일 하나보다 높은 문단은 스크롤하여 보이는 대로 그립니다. 같은 문단, 배율, 위상, 격자로 등록한 타일은 기존 래스터에 합쳐지고, 다른 등록은 래스터를 바꿉니다. 회수는 타일 단위이며 프레임에 보이는 타일은 남겨 둡니다. `takeTextureStats`는 보관 중인 바이트와 지난 호출 뒤 올린 바이트를 알려 줍니다.
+문단은 픽셀로 받지 않습니다. 프레임의 문단 명령은 표면이 `registerStoredParagraph`로 받은 레이아웃을 ID와 세대로 가리킵니다. 표면은 레이아웃이 고른 폰트, 크기, 가변 좌표와 글리프 위치로 `vello_gpu`의 글리프 묶음을 그립니다. 줄마다 배경, 그림자, 글리프, 장식 순서이고 클립과 대상 밖의 줄은 건너뜁니다. 없는 문단이나 다른 세대는 `frame-scene`, 글리프를 만들지 못하면 `frame-glyphs`로 GPU에 보내기 전에 실패합니다. 전경이나 배경 paint에 셰이더, 필터, 블렌드 모드가 있는 문단과 원근 변환 아래의 문단은 `frame-unsupported`입니다.
+
+글리프는 SkParagraph가 그리는 자리에 놓습니다. 기준선은 줄 위쪽에서 ascent를 반올림한 만큼 내려온 위치이고, 회전과 기울임이 없는 변환에서는 가장 가까운 장치 행으로 옮깁니다. 글리프 높이는 장치 행에 맞춰 힌팅하고 폭은 조판한 값 그대로입니다. CanvasKit이 쓰는 FreeType의 light 힌팅처럼 자동 힌터만 쓰도록, 저장소는 폰트 사본에서 힌트 프로그램을 비워 둡니다. Skia의 글자 감마 보정은 하지 않아서 밝은 배경의 어두운 글자가 Ganesh보다 조금 진합니다. 밑줄은 descender를 피하지 않습니다.
+
+비트맵 색 이모지는 표면이 글리프마다 텍스처로 올려 그리고 합쳐서 64 MiB까지 가집니다. `setGlyphAtlas(true)`는 글리프를 Vello의 글리프 아틀라스에서 그립니다. 기본은 매 프레임 경로로 그리는 쪽입니다. 아틀라스는 반복 프레임의 준비 시간을 줄이지만 한 장이 64 MiB이고 글리프를 처음 올리는 프레임이 깁니다. 패스가 32개를 넘는 프레임은 아틀라스를 켜도 경로로 그립니다. `takeTextureStats`는 이미지 수와 바이트, 표면이 받은 문단 수, 글리프 텍스처 수와 바이트를 알려 줍니다. 측정값과 SkParagraph와 다른 경우는 [work7](../../../work7.md#w74-결과)에 있습니다.
 
 ## 효과
 
@@ -77,7 +82,7 @@ WebGL2 경로는 런타임을 불러온 창이 만든 canvas가 필요합니다.
 
 SDK가 크기 변경 동안 더 큰 backing을 유지하면 프레임은 backing의 일부에 그려집니다. `submit`은 backing 크기, 프레임이 덮는 `left..right`와 `0..bottom`, 배율을 받고 나머지를 투명하게 둡니다. `maxDimension`은 GPU가 받는 최대 너비·높이입니다. WebGPU는 adapter가 지원하는 텍스처 크기 전체를 요청합니다. WebGL2는 `Limits::downlevel_webgl2_defaults()`에서 출발해 context의 텍스처·버퍼 한계를 받고, drawing buffer 한계도 함께 적용합니다.
 
-`submit`이 GPU에 아무것도 보내기 전에 실패하면 `frame-decode`, `frame-scene`, `frame-unsupported`, `frame-size`, `frame-render`, `surface-lost` 중 하나입니다. 프레임 상태를 알 수 없는 경우는 `panic`뿐입니다. 프레임의 완료는 두 경로 모두 `Queue::on_submitted_work_done`으로 받습니다. `poll`은 장치를 기다리지 않고 한 번 진행시킨 뒤 끝난 프레임을 한 번씩 돌려주므로, WebGL2에서는 새 프레임이 없어도 불러야 완료가 나옵니다. 유실된 장치나 context의 프레임은 돌려주지 않습니다. 표면에는 GPU를 기다리는 `finish`가 없습니다. `GPUDevice.destroy()`가 Vello의 매핑 버퍼를 해제하면 wgpu staging belt 안에서 trap이 납니다. SDK는 자기 device를 destroy하지 않고, GPU 프로세스 충돌은 이 버퍼를 해제하지 않습니다.
+`submit`이 GPU에 아무것도 보내기 전에 실패하면 `frame-decode`, `frame-scene`, `frame-unsupported`, `frame-glyphs`, `frame-size`, `frame-render`, `surface-lost` 중 하나입니다. 프레임 상태를 알 수 없는 경우는 `panic`뿐입니다. 프레임의 완료는 두 경로 모두 `Queue::on_submitted_work_done`으로 받습니다. `poll`은 장치를 기다리지 않고 한 번 진행시킨 뒤 끝난 프레임을 한 번씩 돌려주므로, WebGL2에서는 새 프레임이 없어도 불러야 완료가 나옵니다. 유실된 장치나 context의 프레임은 돌려주지 않습니다. 표면에는 GPU를 기다리는 `finish`가 없습니다. `GPUDevice.destroy()`가 Vello의 매핑 버퍼를 해제하면 wgpu staging belt 안에서 trap이 납니다. SDK는 자기 device를 destroy하지 않고, GPU 프로세스 충돌은 이 버퍼를 해제하지 않습니다.
 
 ## 빌드와 테스트
 
@@ -85,14 +90,14 @@ SDK가 크기 변경 동안 더 큰 backing을 유지하면 프레임은 backing
 
 ```powershell
 cargo test --locked --manifest-path Urivf/engine/vello-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo
-node --test Urivf/tests/vello-wire.test.mjs Urivf/tests/vello-display.test.mjs Urivf/tests/vello-resources.test.mjs
+node --test Urivf/tests/vello-wire.test.mjs Urivf/tests/vello-display.test.mjs Urivf/tests/vello-resources.test.mjs Urivf/tests/vello-text.test.mjs
 node Urivf/tests/vello-surfaces.browser.mjs
 ```
 
-[`vello-wire.test.mjs`](../../tests/vello-wire.test.mjs)는 빌드한 모듈을 Node에서 실행해 TypeScript decoder와 같은 프레임을 받고 거절하는지 확인합니다. [`vello-resources.test.mjs`](../../tests/vello-resources.test.mjs)는 같은 모듈로 [이미지 자료](../../tests/images)를 디코딩하고 경로 질의와 캡처의 참조 수명을 확인합니다. [`vello-surfaces.browser.mjs`](../../tests/vello-surfaces.browser.mjs)는 headless Chromium이 쓸 수 있는 GPU가 필요합니다. 같은 프레임을 WebGPU와 WebGL2에 그려 픽셀을 비교하고, 각 표면이 프로필의 wgpu 백엔드로 그리는지 확인하고, 체크무늬 DOM 위에서 투명·반투명·불투명 영역을 오프스크린 픽셀과 화면 캡처로 따로 비교한 뒤, SDK display를 크기 변경, GPU 프로세스 충돌이나 WebGL2 context 유실, 진행 중인 프레임이 있는 종료까지 실행합니다. 브라우저 디코더와 모듈 코덱의 픽셀을 비교하고, 캡처를 본 표면과 전경 표면에 그리고 읽는 검사도 여기서 합니다.
+[`vello-wire.test.mjs`](../../tests/vello-wire.test.mjs)는 빌드한 모듈을 Node에서 실행해 TypeScript decoder와 같은 프레임을 받고 거절하는지 확인합니다. [`vello-resources.test.mjs`](../../tests/vello-resources.test.mjs)는 같은 모듈로 [이미지 자료](../../tests/images)를 디코딩하고 경로 질의와 캡처의 참조 수명을 확인합니다. [`vello-text.test.mjs`](../../tests/vello-text.test.mjs)는 고정 폰트로 한글·영문 조판, 폭 변경, 커서 왕복, 오른쪽에서 왼쪽으로 쓰는 글, 이모지, 나중에 등록한 대체 폰트와 WOFF·WOFF2를 확인합니다. [`vello-surfaces.browser.mjs`](../../tests/vello-surfaces.browser.mjs)는 headless Chromium이 쓸 수 있는 GPU가 필요합니다. 같은 프레임을 WebGPU와 WebGL2에 그려 픽셀을 비교하고, 각 표면이 프로필의 wgpu 백엔드로 그리는지 확인하고, 체크무늬 DOM 위에서 투명·반투명·불투명 영역을 오프스크린 픽셀과 화면 캡처로 따로 비교한 뒤, SDK display를 크기 변경, GPU 프로세스 충돌이나 WebGL2 context 유실, 진행 중인 프레임이 있는 종료까지 실행합니다. 브라우저 디코더와 모듈 코덱의 픽셀을 비교하고, 캡처를 본 표면과 전경 표면에 그리고 읽는 검사도 여기서 합니다. 문단은 글리프 아틀라스를 켠 경우와 끈 경우로 그려 잉크의 위치, 장치 행, 첫 프레임과 반복 프레임의 시간을 봅니다.
 
 빌드한 샘플에서 프레임 하나의 메인 스레드 비용을 Ganesh와 비교하려면 `node Urivf/tests/vello-apps.browser.mjs frames`를 실행합니다. 측정 방법과 값은 [work6](../../../work6.md)에 있습니다.
 
 ## 라이선스
 
-Urivf가 작성한 코드는 BSD-3-Clause입니다. 모듈에 링크된 Vello, wgpu, 이미지 코덱과 그 의존성은 각자의 라이선스를 따르며, 생성된 `THIRD_PARTY_LICENSES.txt`에 나열됩니다. [Urivf 라이선스](LICENSE.md)
+Urivf가 작성한 코드는 BSD-3-Clause입니다. 모듈에 링크된 Vello, wgpu, Parley, 이미지 코덱과 그 의존성은 각자의 라이선스를 따르며, 생성된 `THIRD_PARTY_LICENSES.txt`에 나열됩니다. [Urivf 라이선스](LICENSE.md)

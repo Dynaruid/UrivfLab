@@ -7,11 +7,14 @@
 //
 // - A build that supplies the Vello runtime and no CanvasKit opens a view of shapes on both
 //   Vello profiles, resizes it and opens a second view, while every CanvasKit request is
-//   blocked and counted: there must be none. Without a font the view decodes an image, captures
-//   a picture, reads the capture back and asks a path query, and draws the image and the
-//   capture; asking it for text fails with the name of the service. Each profile draws with
-//   the wgpu backend of its own API, and with one API taken from the browser the other profile
-//   still opens while the profile that needs it fails at its own stage.
+//   blocked and counted: there must be none. The view decodes an image, captures a picture,
+//   reads the capture back and asks a path query, and draws the image and the capture; it
+//   lays out Korean and English with the fonts of the build, draws the lines as glyphs, and
+//   breaks them again at another width. Each profile draws with the wgpu backend of its own
+//   API, and with one API taken from the browser the other profile still opens while the
+//   profile that needs it fails at its own stage.
+// - A build that supplies both renderers opens a Vello view with text and asks nothing of
+//   CanvasKit for it, though nothing blocks the request.
 // - A build that supplies CanvasKit alone opens the Ganesh profile without one request for
 //   Vello, and refuses a Vello profile before it reads any manifest.
 import assert from 'node:assert/strict';
@@ -146,6 +149,52 @@ async function drawn({ tab }, name, label) {
 
 const state = ({ tab }, name) => tab.evaluate((view) => window.viewState(view), name);
 
+/**
+ * Lays out the page's text at `width` in a view, waits until every line shows white ink
+ * inside its box and none beyond the width, and checks the answers of the layout.
+ */
+async function words({ tab }, name, width, label) {
+  const laid = await tab.evaluate(([view, wide]) => window.useText(view, wide), [name, width]);
+  assert.equal(laid.unresolved, 0, label + ' finds every glyph in the fonts of the build');
+  assert.deepEqual(laid.returned, [], label + ' cursor positions lead back to their graphemes');
+  // The first three graphemes are Korean, of one font: one box from the start of the line.
+  assert.equal(laid.selection.length, 1, label + ' selection');
+  assert.ok(laid.selection[0].x === 0 && laid.selection[0].width > 30);
+  for (const { bounds } of laid.lines)
+    assert.ok(bounds.width <= width + 0.01, `${label} line of ${bounds.width} in ${width}`);
+  const white = (image, view, [left, top, right, bottom]) => {
+    let count = 0;
+    for (let y = Math.floor(view.y + top); y < view.y + bottom; y++)
+      for (let x = Math.floor(view.x + left); x < view.x + right; x++) {
+        const at = (y * image.width + x) * 4;
+        if (image.data[at] > 200 && image.data[at + 1] > 200 && image.data[at + 2] > 200) count++;
+      }
+    return count;
+  };
+  const [x, y] = laid.origin;
+  let inked, beyond;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    const { bounds: view } = await tab.evaluate((id) => window.viewState(id), name);
+    const image = PNG.sync.read(await tab.screenshot());
+    inked = laid.lines.map(({ bounds }) =>
+      white(image, view, [
+        x + bounds.x,
+        y + bounds.y,
+        x + bounds.x + bounds.width,
+        y + bounds.y + bounds.height,
+      ]),
+    );
+    const last = laid.lines.at(-1).bounds;
+    // Right of the width and under the last line, short of the square in the corner.
+    beyond =
+      white(image, view, [x + width + 8, y, view.width - 60, y + last.y + last.height]) +
+      white(image, view, [0, y + last.y + last.height + 8, view.width - 60, view.height]);
+    if (inked.every((count) => count > 20) && beyond === 0) return laid;
+    await delay(100);
+  }
+  assert.fail(`${label} draws its lines: ink ${inked}, beyond ${beyond}`);
+}
+
 /** The surface description of each profile names the wgpu backend that draws it. */
 const wgpuBackend = { 'vello-webgpu': /^wgpu BrowserWebGpu /, 'vello-webgl2': /^wgpu Gl / };
 /** A browser without one of the two APIs. */
@@ -182,9 +231,9 @@ try {
     assert.equal(first.rendering.path, 'direct');
     assert.equal(first.canvas.urivfRenderProfile, profile);
     assert.match(first.rendering.gpu, wgpuBackend[profile], profile + ' draws with its own API');
+    // Every service is Vello's own: a build without CanvasKit lacks none.
     assert.deepEqual(first.rendering.borrowedServices, []);
-    // Text and fonts are all a build without CanvasKit lacks.
-    assert.deepEqual(first.rendering.unavailableServices, ['text-fonts']);
+    assert.deepEqual(first.rendering.unavailableServices, []);
     assert.ok(first.rendering.gpuRetired > 0 && first.rendering.drawnCommands === 3);
 
     await tab.evaluate(() => window.resizeView('first', 420, 260));
@@ -199,21 +248,16 @@ try {
       assert.equal(view.rendering.unsupportedCommands, 0);
     }
 
-    // Text fails with the name of its service; images and path queries are Vello's own. None
-    // of it asks anything of CanvasKit.
+    // Text, images and path queries are Vello's own. None of it asks anything of CanvasKit.
     const services = await tab.evaluate(() => window.requestServices('second'));
-    assert.equal(services.text.name, 'WebBackendServiceError', profile + ' text');
-    assert.equal(services.text.service, 'text-fonts');
-    assert.equal(services.text.profile, profile);
-    assert.match(services.text.message, new RegExp(`${profile} has no text-fonts service`));
+    assert.deepEqual(services.text, { ok: true }, profile + ' text');
     assert.deepEqual(services.image, { ok: true }, profile + ' image');
     assert.deepEqual(services.path, { ok: true }, profile + ' path query');
-    // The view goes on drawing after the refusal.
     await tab.evaluate(() => window.resizeView('second', 240, 180));
-    await drawn(page, 'second', profile + ' after a refused service');
+    await drawn(page, 'second', profile + ' after its services were asked');
 
-    // Without a font: an image from a file, captures of a picture, their bytes and a path
-    // query, then a frame that draws the image and a capture.
+    // An image from a file, captures of a picture, their bytes and a path query, then a frame
+    // that draws the image and a capture.
     const used = await tab.evaluate(() => window.useResources('first'));
     const blue = [0, 0, 255, 255],
       halfWhite = [128, 128, 128, 128];
@@ -253,6 +297,16 @@ try {
     assert.deepEqual(after.rendering.failures, [], profile + ' after images and captures');
     assert.deepEqual(after.errors, []);
     assert.equal(after.rendering.unsupportedCommands, 0);
+
+    // Korean and English in one line, then the same text broken at a narrower width.
+    const wide = await words(page, 'first', 300, profile);
+    assert.equal(wide.lines.length, 1, profile + ' one line');
+    const narrow = await words(page, 'first', 90, profile + ' narrow');
+    assert.ok(narrow.lines.length > 1, profile + ' breaks at a narrower width');
+    const written = await state(page, 'first');
+    assert.ok(written.rendering.glyphs > 0 && written.rendering.paragraphRequests > 0);
+    assert.deepEqual(written.rendering.failures, [], profile + ' after text');
+    assert.equal(written.rendering.unsupportedCommands, 0);
 
     await tab.evaluate(() => window.closeViews());
     assert.deepEqual(page.blocked, [], profile + ' asks nothing of CanvasKit');
@@ -305,6 +359,36 @@ try {
     console.log(opens, 'without ' + missing + ':', {
       gpu: first.rendering.gpu,
       refused: fails + ' at ' + refused.error.stage,
+    });
+    await tab.close();
+  }
+
+  // A build that supplies both renderers: a Vello view takes nothing from CanvasKit, with
+  // nothing in its way.
+  for (const profile of ['vello-webgpu', 'vello-webgl2']) {
+    const page = await openPage(browser, 'both');
+    const { tab } = page;
+    assert.deepEqual(
+      await tab.evaluate((id) => window.openView('first', 300, 200, id), profile),
+      {},
+      profile + ' opens beside CanvasKit',
+    );
+    await drawn(page, 'first', profile + ' beside CanvasKit');
+    const laid = await words(page, 'first', 300, profile + ' beside CanvasKit');
+    const first = await state(page, 'first');
+    assert.equal(first.rendering.profile, profile);
+    assert.deepEqual(first.rendering.borrowedServices, []);
+    assert.deepEqual(first.rendering.unavailableServices, []);
+    assert.deepEqual(first.rendering.failures, []);
+    assert.ok(first.rendering.glyphs > 0);
+    await tab.evaluate(() => window.closeViews());
+    const asked = page.requests.filter((url) => canvasKitRequest.test(url));
+    assert.deepEqual(asked, [], profile + ' asks nothing of the CanvasKit its build supplies');
+    assert.deepEqual(page.errors, [], profile);
+    console.log(profile, 'beside CanvasKit:', {
+      lines: laid.lines.length,
+      glyphs: first.rendering.glyphs,
+      canvasKitRequests: asked.length,
     });
     await tab.close();
   }

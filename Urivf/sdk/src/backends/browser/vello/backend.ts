@@ -1,41 +1,26 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import type { RendererCapabilities } from '@urivf/core/ui/types';
-import { WebBackendServiceError } from '../render-backend.ts';
-import type {
-  WebBackendFactory,
-  WebBackendRequest,
-  WebDisplayHost,
-  WebRenderBackend,
-} from '../render-backend.ts';
-import type { CanvasKitSupply, WebRenderChoice } from '../render-selection.ts';
+import type { WebBackendFactory, WebDisplayHost, WebRenderBackend } from '../render-backend.ts';
+import type { WebRenderChoice } from '../render-selection.ts';
 import type { VelloApi, VelloRuntime } from '@urivf/vello-web/loader';
-import type { BorrowedFactory, VelloText } from './borrowed.ts';
 import { loadVelloRuntime, VelloDisplay } from './display.ts';
 import type { VelloResourceSuppliers } from './display.ts';
 import { VelloPictureFrames } from './pictures.ts';
 import { VelloViewResources } from './resources.ts';
+import { VelloTextService } from './text.ts';
 
 function velloOf(choice: WebRenderChoice) {
   if (!choice.vello) throw new Error('A Vello profile needs the Vello runtime of its build');
   return choice.vello;
 }
 
-/** The module that reaches CanvasKit. Fetched only by a build that supplies CanvasKit. */
-async function borrow(supply: CanvasKitSupply) {
-  const { loadBorrowedServices } = await import('./borrowed.ts');
-  return loadBorrowedServices(supply);
-}
-
 /**
- * Starts the runtimes a Vello view uses before it asks. A view shares them; a Vello runtime
- * that fails is reported by the display of the view, with the stage that failed.
+ * Starts the runtime a Vello view uses before it asks. A view shares it; a Vello runtime that
+ * fails is reported by the display of the view, with the stage that failed. CanvasKit is not
+ * started, whether the build supplies it or not.
  */
 export async function prepare(choice: WebRenderChoice): Promise<void> {
-  const { supply } = velloOf(choice);
-  await Promise.all([
-    loadVelloRuntime(supply).catch(() => undefined),
-    choice.canvasKit && borrow(choice.canvasKit),
-  ]);
+  await loadVelloRuntime(velloOf(choice).supply).catch(() => undefined);
 }
 
 const capabilities: RendererCapabilities = Object.freeze({
@@ -48,95 +33,49 @@ const capabilities: RendererCapabilities = Object.freeze({
 });
 
 /**
- * Text of a view whose build supplies no CanvasKit: every call fails with the name of the
- * service. Shapes, gradients, effects, pictures, images, captures and path queries need
- * nothing of it.
- */
-function standaloneText(profile: string, request: WebBackendRequest): VelloText {
-  const fail = (operation: string): never => {
-    throw new WebBackendServiceError('text-fonts', profile, operation);
-  };
-  return {
-    bind() {},
-    updateMetrics() {},
-    setVisible() {},
-    async dispose() {},
-    text: {
-      layout: () => fail('text layout'),
-      range: () => fail('a text range query'),
-      hit: () => fail('a text hit test'),
-    },
-    fonts: {
-      registerFont: (family) => fail(`registering the font ${family}`),
-      registerFallbackFont: () => fail('registering a fallback font'),
-      onMissingGlyphs: undefined,
-    },
-    wasmMemory: 'compatible',
-    diagnostics: {
-      owner: request.owner,
-      text: Object.freeze({
-        paragraphs: 0,
-        producers: 0,
-        retainedOnly: 0,
-        fontProviders: 0,
-        fontProviderSourceBytes: 0,
-        failed: false,
-      }),
-    },
-    decodeFont: (asset) => fail(`the font asset ${asset.id}`),
-    kindOf() {
-      throw new Error('Vello resource retired or unknown');
-    },
-    paragraphs: { raster: () => fail('a paragraph raster') },
-    setRetirementListener() {},
-  };
-}
-
-/**
  * Resolves with the way to open a Vello view's backend. The Vello module starts here, as a
- * view keeps its images and answers its path queries in the module before any surface opens.
- * A module that fails is reported by the display of the view, with the stage that failed.
+ * view keeps its fonts, paragraphs and images and answers its text and path queries in the
+ * module before any surface opens. A module that fails is reported by the display of the view,
+ * with the stage that failed.
  */
 export async function load(choice: WebRenderChoice): Promise<WebBackendFactory> {
   const { api, supply } = velloOf(choice);
-  const [runtime, borrowed] = await Promise.all([
-    loadVelloRuntime(supply).catch(() => undefined),
-    choice.canvasKit && borrow(choice.canvasKit),
-  ]);
-  return velloBackend(choice.profile.id, api, () => loadVelloRuntime(supply), {
-    ...(runtime ? { runtime } : {}),
-    ...(borrowed ? { borrowed } : {}),
-  });
+  const runtime = await loadVelloRuntime(supply).catch(() => undefined);
+  return velloBackend(
+    choice.profile.id,
+    api,
+    () => loadVelloRuntime(supply),
+    runtime ? { runtime } : {},
+  );
 }
 
 export interface VelloBackendOptions {
-  /** The started Vello module, whose store keeps the images of a view. */
+  /** The started Vello module, whose store keeps the fonts, paragraphs and images of a view. */
   readonly runtime?: Pick<VelloRuntime, 'openResources'>;
-  /** Text and fonts from CanvasKit, where the build supplies it. */
-  readonly borrowed?: BorrowedFactory;
   /** False decodes every image in the module, whatever decoders the browser has. */
   readonly browserDecoders?: boolean;
 }
 
 /**
- * The Vello backend of `profile`. The display, pictures, images, captures and path queries
- * are Vello's own. Text and fonts come from CanvasKit through `borrowed` where the build
- * supplies it, and fail by name where it does not.
+ * The Vello backend of `profile`. Every service is Vello's own: the display, pictures, images,
+ * captures, path queries, and text, which Parley lays out in the module and the surface draws
+ * as glyphs. Nothing of it reaches CanvasKit.
  */
 export function velloBackend(
   profile: string,
   api: VelloApi,
   loadRuntime: () => Promise<Pick<VelloRuntime, 'open'>>,
-  { runtime, borrowed, browserDecoders }: VelloBackendOptions = {},
+  { runtime, browserDecoders }: VelloBackendOptions = {},
 ): WebBackendFactory {
   return (request): WebRenderBackend => {
-    const text = borrowed ? borrowed(request) : standaloneText(profile, request);
     const frames = new VelloPictureFrames();
     const resources = new VelloViewResources(
       request.owner,
       runtime && (() => runtime.openResources()),
       browserDecoders === undefined ? {} : { browserDecoders },
     );
+    // Fonts and paragraphs live in the same store as the images.
+    const text = new VelloTextService(request.owner, resources.shared);
     const suppliers: VelloResourceSuppliers = {
       kindOf(resource) {
         if (frames.has(resource)) return 'picture';
@@ -148,7 +87,7 @@ export function velloBackend(
         source: (resource) => resources.source(resource),
         setCaptureTarget: (target) => resources.setCaptureTarget(target),
       },
-      paragraphs: text.paragraphs,
+      paragraphs: { source: (resource) => text.source(resource) },
       setRetirementListener(listener) {
         frames.setRetirementListener(listener);
         resources.setRetirementListener(listener);
@@ -167,18 +106,26 @@ export function velloBackend(
         resources.bind(registry);
         text.bind(registry);
       },
-      updateMetrics: (metrics) => text.updateMetrics(metrics),
-      setVisible: (visible) => text.setVisible(visible),
+      // Text is laid out in logical units and drawn at the scale of each frame.
+      updateMetrics() {},
+      setVisible() {},
       async dispose() {
         frames.clear();
-        try {
-          resources.dispose();
-        } finally {
-          await text.dispose();
-        }
+        // The store goes with the resources, and every font and paragraph with it.
+        text.dispose();
+        resources.dispose();
       },
-      text: text.text,
-      fonts: text.fonts,
+      text,
+      fonts: {
+        registerFont: (family, bytes) => text.registerFont(family, bytes),
+        registerFallbackFont: (family, bytes) => text.registerFallbackFont(family, bytes),
+        get onMissingGlyphs() {
+          return text.onMissingGlyphs;
+        },
+        set onMissingGlyphs(listener) {
+          text.onMissingGlyphs = listener;
+        },
+      },
       images: {
         decode: (asset, bytes) =>
           asset.kind === 'font' ? text.decodeFont(asset, bytes) : resources.decode(asset, bytes),
@@ -203,10 +150,16 @@ export function velloBackend(
         },
       },
       paths: resources.paths,
-      wasmMemory: text.wasmMemory,
-      borrowedServices: borrowed ? ['text-fonts'] : [],
-      unavailableServices: borrowed ? [] : ['text-fonts'],
-      diagnostics: text.diagnostics,
+      wasmMemory: 'compatible',
+      // Every service is Vello's own. The view loads no module that could borrow one.
+      borrowedServices: [],
+      unavailableServices: [],
+      diagnostics: {
+        owner: request.owner,
+        get text() {
+          return text.stats;
+        },
+      },
       // Vello's WebGL2 surface only takes canvases of the window that loaded its module, so a
       // view drawn with it shows dialogs inside the view. WebGPU draws into popup canvases.
       dialogWindows: api !== 'webgl2',
@@ -218,6 +171,7 @@ export function velloBackend(
             telemetry.sample('velloStage', timing.stage);
             telemetry.sample('velloPresent', timing.present);
             telemetry.paragraphRequests += result.paragraphs;
+            telemetry.glyphs += result.glyphs;
             telemetry.encodedBytes += encodedBytes;
             telemetry.commands(result.drawn, 0, []);
             telemetry.framePasses = result.passes;
@@ -231,10 +185,8 @@ export function velloBackend(
             telemetry.peakResourceBytes = Math.max(bytes, telemetry.peakResourceBytes);
             telemetry.resourceUploadBytes += uploadBytes;
           },
-          textures: (stats, rasterized) => {
-            telemetry.textureBytes = stats.imageBytes + stats.rasterBytes;
-            telemetry.paragraphRasterizations += rasterized;
-            telemetry.rasterUploadBytes += stats.uploadedRasterBytes;
+          textures: (stats) => {
+            telemetry.textureBytes = stats.imageBytes + stats.glyphPictureBytes;
           },
           recovered,
           lost,

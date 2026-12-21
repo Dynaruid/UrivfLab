@@ -10,25 +10,42 @@ import { Rect } from '@urivf/core/ui/rect';
 import { openApplication } from '/Urivf/sdk/dist/frontend/dom/application.js';
 
 const query = new URL(location.href).searchParams;
-/** What the build supplies: the Vello runtime alone, or CanvasKit alone. */
+const build = query.get('build');
+const vello = {
+  renderProfiles: ['vello-webgpu', 'vello-webgl2'],
+  velloRoot: new URL('/Urivf/engine/vello-web/dist/runtime/', location.href),
+};
+const ganesh = {
+  renderProfiles: ['ganesh-webgl2'],
+  canvasKitRoot: new URL('/canvaskit/', location.href),
+};
+/** What the build supplies: the Vello runtime alone, CanvasKit alone, or both. */
 const supply =
-  query.get('build') === 'vello'
-    ? {
-        renderProfiles: ['vello-webgpu', 'vello-webgl2'],
-        velloRoot: new URL('/Urivf/engine/vello-web/dist/runtime/', location.href),
-      }
-    : {
-        renderProfiles: ['ganesh-webgl2'],
-        canvasKitRoot: new URL('/canvaskit/', location.href),
-      };
+  build === 'vello'
+    ? vello
+    : build === 'both'
+      ? { ...ganesh, ...vello, renderProfiles: [...ganesh.renderProfiles, ...vello.renderProfiles] }
+      : ganesh;
+/**
+ * The fonts of a build that shows text: fixed files, Latin first and Korean after it, each
+ * with the digest a build writes into its manifest.
+ */
+const fonts = [];
+if (build !== 'ganesh')
+  for (const [id, fontFamily, path] of [
+    ['roboto', 'Roboto', 'sample/urivf-testbed-app-3/assets/fonts/Roboto-regular.ttf'],
+    ['korean', 'Noto Sans KR', 'Urivf/sdk/tooling/cli/templates/urivf-app/assets/NotoSansKR.ttf'],
+  ]) {
+    const bytes = await (await fetch('/' + path)).arrayBuffer();
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const sha256 = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    fonts.push({ id, kind: 'font', path, fontFamily, sha256 });
+  }
 
 const colors = { ground: 0xff102040, first: 0xffff0000, last: 0xff00ff00 };
 const views = new Map();
 
-/**
- * Shapes, and what `useResources` adds to them: no font and no paragraph, so nothing needs a
- * borrowed service.
- */
+/** Shapes, and what `useResources` and `useText` add to them. */
 function definition(view) {
   return {
     id: 'render-backends-' + view.name,
@@ -46,6 +63,7 @@ function definition(view) {
         new Paint({ color: colors.last }),
       );
       view.extras?.(canvas);
+      view.words?.(canvas);
       view.scenes++;
       return canvas.commands;
     },
@@ -58,6 +76,8 @@ const described = (error) => ({
   service: error?.service,
   profile: error?.profile,
   message: String(error?.message ?? error),
+  // What an AggregateError gathers, such as the assets that did not resolve.
+  ...(error?.errors ? { causes: error.errors.map(String) } : {}),
 });
 
 window.openView = async (name, width, height, profile, renderMode) => {
@@ -84,7 +104,7 @@ window.openView = async (name, width, height, profile, renderMode) => {
       localeBoundary: frame,
       input,
       button,
-      manifest: [],
+      manifest: fonts,
       assetsRoot: new URL('/', location.href),
       replaceCanvas(previous) {
         const next = previous.cloneNode(false);
@@ -136,7 +156,7 @@ window.requestServices = (name) => {
       services.text.layout({
         text: 'text',
         width: 100,
-        font: { id: 'font', generation: 1 },
+        font: services.assets.get('roboto') ?? { id: 'font', generation: 1 },
         fontSize: 14,
         locale: 'en',
         direction: 'ltr',
@@ -206,6 +226,42 @@ window.useResources = async (name) => {
     pixels: [at(raw, 40, 5, 5), at(raw, 40, 30, 5), at(raw, 40, 5, 25), at(raw, 40, 35, 45)],
     png: [bitmap.width, bitmap.height, Array.from(png.subarray(1, 4))],
     path: [paths.contains(snapshot, { x: 10, y: 10 }), paths.contains(snapshot, { x: 1, y: 1 })],
+  };
+};
+
+/**
+ * Lays out Korean and English with the fonts of the build and draws the paragraph in the
+ * view from then on. Reports the layout and what its queries answer.
+ */
+window.useText = (name, width) => {
+  const view = views.get(name);
+  const { text, assets } = view.services;
+  const content = '한글과 English text';
+  const layout = text.layout({
+    text: content,
+    width,
+    font: assets.get('roboto'),
+    fontSize: 20,
+    color: 0xffffffff,
+    locale: 'ko',
+    direction: 'ltr',
+    scale: 1,
+  });
+  view.words = (canvas) => canvas.paragraph(layout.resource, 10, 70);
+  view.application.view.requestFrame();
+  // A point in each grapheme leads back to the offset the grapheme starts at.
+  const returned = [];
+  for (let offset = 0; offset < content.length; offset++) {
+    const { bounds } = text.glyphAt(layout, offset);
+    const hit = text.hit(layout, bounds.x + bounds.width * 0.25, bounds.y + bounds.height / 2);
+    if (hit.position !== offset) returned.push([offset, hit.position]);
+  }
+  return {
+    origin: [10, 70],
+    lines: layout.lines.map(({ bounds, start, end }) => ({ bounds, start, end })),
+    unresolved: layout.unresolvedGlyphs,
+    selection: text.range(layout, 0, 3).map(({ x, y, width, height }) => ({ x, y, width, height })),
+    returned,
   };
 };
 

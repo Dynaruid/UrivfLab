@@ -10,7 +10,7 @@ export type VelloApi = 'webgpu' | 'webgl2';
 /** Written by the package build next to the files it describes. */
 export interface VelloRuntimeManifest {
   readonly schema: 'urivf.vello/v1';
-  readonly abi: 6;
+  readonly abi: 7;
   readonly version: string;
   readonly engine: {
     readonly velloGpu: string;
@@ -51,7 +51,7 @@ export type VelloFailureStage =
   | 'frame-size'
   | 'frame-decode'
   | 'frame-scene'
-  | 'frame-rasters'
+  | 'frame-glyphs'
   | 'frame-unsupported'
   | 'frame-render'
   | 'picture-budget'
@@ -60,7 +60,9 @@ export type VelloFailureStage =
   | 'image-decode'
   | 'image-read'
   | 'path-invalid'
-  | 'raster-budget'
+  | 'text-font'
+  | 'text-spec'
+  | 'text-stale'
   | 'program-invalid'
   | 'program-budget'
   | 'panic';
@@ -77,49 +79,24 @@ export interface VelloUnsupported {
   readonly reasons: readonly string[];
 }
 
-/** A paragraph raster the frame needs before it can draw. */
-export interface VelloRasterNeed {
-  readonly id: number;
-  /** Raster pixels per paragraph unit. */
-  readonly scale: number;
-  /**
-   * How far right of the raster's pixel grid to draw the glyphs, in quarters of a pixel: the
-   * quarter pixel the paragraph's origin falls on, where Ganesh places glyphs.
-   */
-  readonly phase: number;
-  /** The part of the paragraph the frame shows, in paragraph units. */
-  readonly visible: {
-    readonly left: number;
-    readonly top: number;
-    readonly right: number;
-    readonly bottom: number;
-  };
-  /**
-   * Grid cells, as `[column, row]`, of the raster the surface holds that the frame shows and
-   * the surface lacks. Empty when it holds no raster at this scale and phase: draw the cells
-   * `visible` touches then.
-   */
-  readonly cells: readonly (readonly [number, number])[];
+/** Reads `x, y, width, height, right-to-left` records. */
+function textBoxes(values: Float64Array): VelloTextBox[] {
+  const boxes: VelloTextBox[] = [];
+  for (let at = 0; at + 5 <= values.length; at += 5)
+    boxes.push({
+      x: values[at]!,
+      y: values[at + 1]!,
+      width: values[at + 2]!,
+      height: values[at + 3]!,
+      rtl: values[at + 4] === 1,
+    });
+  return boxes;
 }
 
-/** Reads `id, scale, phase, left, top, right, bottom, cell count, cells…` records. */
-function rasterNeeds(values: Float64Array): VelloRasterNeed[] {
-  const needs: VelloRasterNeed[] = [];
-  for (let at = 0; at + 8 <= values.length;) {
-    const [id, scale, phase, left, top, right, bottom, count] = values.subarray(at, at + 8);
-    at += 8;
-    const cells: [number, number][] = [];
-    for (let cell = 0; cell < count! && at + 2 <= values.length; cell++, at += 2)
-      cells.push([values[at]!, values[at + 1]!]);
-    needs.push({
-      id: id!,
-      scale: scale!,
-      phase: phase!,
-      visible: { left: left!, top: top!, right: right!, bottom: bottom! },
-      cells,
-    });
-  }
-  return needs;
+/** Reads `start, end` and the box that follows, or nothing. */
+function graphemeOf(values: Float64Array): VelloGrapheme | undefined {
+  const [bounds] = textBoxes(values.subarray(2));
+  return bounds ? { start: values[0]!, end: values[1]!, bounds } : undefined;
 }
 
 export class VelloError extends Error {
@@ -128,8 +105,6 @@ export class VelloError extends Error {
     message: string,
     options?: ErrorOptions,
     readonly unsupported?: VelloUnsupported,
-    /** For `frame-rasters`: the paragraphs to rasterize before submitting again. */
-    readonly rasters?: readonly VelloRasterNeed[],
   ) {
     super(message, options);
     this.name = 'VelloError';
@@ -152,8 +127,10 @@ export interface VelloFrameResult {
   readonly sequence: number;
   /** Draw commands that reached the scene. */
   readonly drawn: number;
-  /** Paragraph draws, each from a raster the surface holds. */
+  /** Paragraphs the frame drew. */
   readonly paragraphs: number;
+  /** Glyphs the frame handed to Vello, with the fonts the layouts chose. */
+  readonly glyphs: number;
   /** GPU passes the frame took: Vello scenes, region copies and effect programs. */
   readonly passes: number;
   readonly effects: VelloEffectCounts;
@@ -202,39 +179,73 @@ export interface VelloEffectProgram {
   readonly floats: readonly number[] | null;
 }
 
-/** One tile of a paragraph raster, in raster pixels. */
-export interface VelloRasterTile {
+export interface VelloTextureStats {
+  readonly images: number;
+  readonly imageBytes: number;
+  /** Paragraphs the surface shares with the view's resource store. */
+  readonly paragraphs: number;
+  /**
+   * Glyphs a font holds as pictures (bitmap color emoji), kept as textures while a paragraph
+   * of the surface draws them. One glyph at one size is one picture.
+   */
+  readonly glyphPictures: number;
+  readonly glyphPictureBytes: number;
+}
+
+/** A rectangle of a laid-out text and the direction of the text in it. */
+export interface VelloTextBox {
   readonly x: number;
   readonly y: number;
   readonly width: number;
   readonly height: number;
+  readonly rtl: boolean;
 }
 
-export interface VelloParagraphRaster {
-  readonly generation: number;
-  /** Raster pixels per paragraph unit and glyph offset in pixels, as the frame asked. */
-  readonly scale: number;
-  readonly phase: number;
-  /** The paragraph-local point raster pixel (0, 0) shows. */
-  readonly left: number;
-  readonly top: number;
-  /** The whole raster's pixels, and the square tiles of the grid it is cut into. */
-  readonly width: number;
+/** A grapheme of a paragraph: its UTF-16 range and the box it takes. */
+export interface VelloGrapheme {
+  readonly start: number;
+  readonly end: number;
+  readonly bounds: VelloTextBox;
+}
+
+export interface VelloParagraphLine {
+  /** UTF-16 range; `end` stops before a line break. */
+  readonly start: number;
+  readonly end: number;
+  readonly baseline: number;
+  readonly ascent: number;
+  readonly descent: number;
   readonly height: number;
-  readonly tile: number;
-  /** Some tiles of the grid; tiles of the same raster the surface holds already stay. */
-  readonly tiles: readonly VelloRasterTile[];
-  /** Premultiplied RGBA rows of each tile in turn. */
-  readonly pixels: Uint8Array;
+  /** Where the text without its trailing spaces starts, and how wide it is. */
+  readonly left: number;
+  readonly width: number;
+  readonly hardBreak: boolean;
 }
 
-export interface VelloTextureStats {
-  readonly images: number;
-  readonly imageBytes: number;
-  readonly rasters: number;
-  readonly rasterBytes: number;
-  /** Raster bytes uploaded since the last call. */
-  readonly uploadedRasterBytes: number;
+/** A paragraph laid out at one width. Offsets are UTF-16 indices of its text. */
+export interface VelloParagraphGeometry {
+  readonly height: number;
+  readonly alphabeticBaseline: number;
+  readonly ideographicBaseline: number;
+  readonly minIntrinsicWidth: number;
+  readonly maxIntrinsicWidth: number;
+  readonly longestLine: number;
+  /** The text is longer than its line limit shows. */
+  readonly overflow: boolean;
+  /** Distinct code points no font of the set draws. */
+  readonly unresolved: number;
+  readonly lines: readonly VelloParagraphLine[];
+  /** One box for each placeholder a line shows, in text order. */
+  readonly placeholders: readonly VelloTextBox[];
+}
+
+export interface VelloTextStats {
+  readonly fonts: number;
+  readonly fontBytes: number;
+  readonly fontSets: number;
+  readonly shaped: number;
+  readonly paragraphs: number;
+  readonly paragraphBytes: number;
 }
 
 /** An encoded image whose frames a view asks for one at a time. Decoded by the module. */
@@ -261,9 +272,10 @@ export interface VelloCodec {
 }
 
 /**
- * What a view holds apart from any surface: the pixels of its images, its image codecs and its
- * path queries. Nothing here touches the GPU, so it works before a surface opens and keeps
- * everything when a surface is lost; a surface takes an image from it by identity.
+ * What a view holds apart from any surface: the pixels of its images, its image codecs, its
+ * fonts and laid-out paragraphs, and its path and text queries. Nothing here touches the GPU,
+ * so it works before a surface opens and keeps everything when a surface is lost; a surface
+ * takes an image or a paragraph from it by identity.
  */
 export interface VelloResources {
   /**
@@ -307,6 +319,59 @@ export interface VelloResources {
   /** Premultiplied RGBA rows as a PNG, for pixels read back from a surface. */
   encodePng(width: number, height: number, pixels: Uint8Array): Uint8Array;
   stats(): { readonly images: number; readonly bytes: number };
+  /**
+   * Keep a font file as font `id`. Returns the family its faces are laid out as: `family`, or
+   * the name the file gives.
+   */
+  addFont(id: number, bytes: Uint8Array, family?: string): string;
+  /** Let go of a font. Texts shaped with it, and frames that draw them, keep its bytes. */
+  releaseFont(id: number): void;
+  /** Open font set `id`: the fonts one catalog of the view names, in its order. */
+  openFontSet(id: number, fonts: readonly number[]): void;
+  closeFontSet(id: number): void;
+  /**
+   * Shape a text with the fonts of set `fonts` and keep it as shaped text `id`. `numbers`
+   * describe the text as the SDK writes it; `strings` are what its styles name. Returns the
+   * code points no font of the set draws.
+   */
+  shapeText(
+    id: number,
+    fonts: number,
+    text: string,
+    strings: readonly string[],
+    numbers: Float64Array,
+  ): Uint32Array;
+  releaseShaped(id: number): void;
+  /**
+   * Break shaped text `shaped` into lines `width` wide and keep the result as paragraph `id`.
+   * One shaped text is broken at as many widths as its paragraphs need.
+   */
+  layoutParagraph(id: number, shaped: number, width: number): VelloParagraphGeometry;
+  /** Let go of a paragraph. Surfaces that hold it, and frames that draw it, keep it. */
+  releaseParagraph(id: number): void;
+  /**
+   * The boxes over UTF-16 range `start..end`. `height`: 0 the text's own box, 5 the strut,
+   * anything else the line. `widest` stretches the outer boxes of a line to the edges.
+   */
+  paragraphBoxes(
+    id: number,
+    start: number,
+    end: number,
+    height: number,
+    widest: boolean,
+  ): VelloTextBox[];
+  /** The text position nearest a point, and the grapheme there. */
+  paragraphPosition(
+    id: number,
+    x: number,
+    y: number,
+  ): { readonly offset: number; readonly upstream: boolean; readonly grapheme?: VelloGrapheme };
+  /** The grapheme at a UTF-16 offset, unless no line shows it. */
+  paragraphGrapheme(id: number, offset: number): VelloGrapheme | undefined;
+  paragraphWord(id: number, offset: number): { readonly start: number; readonly end: number };
+  /** The line that holds a UTF-16 offset, or -1. */
+  paragraphLine(id: number, offset: number): number;
+  textStats(): VelloTextStats;
   dispose(): void;
 }
 
@@ -343,8 +408,7 @@ export interface VelloSurface {
   /**
    * Draw a recorded frame into a `width` by `height` texture of its own, one pixel a frame
    * unit, and keep the texture as image `id`: later frames draw it by identity and nothing is
-   * read back. The recording draws with what the surface holds and fails as `stage` does,
-   * with `frame-rasters` for a paragraph whose raster is missing.
+   * read back. The recording draws with what the surface holds and fails as `stage` does.
    */
   renderImage(
     id: number,
@@ -361,11 +425,23 @@ export interface VelloSurface {
   readImage(id: number): Promise<Uint8Array>;
   releaseImage(id: number): void;
   /**
-   * Keep tiles of a paragraph raster. Tiles of the raster held at the same scale, phase and
-   * grid join it; any other raster of the paragraph is replaced.
+   * Hold paragraph `stored` of a view's resource store as paragraph `id`, which frames name
+   * with `generation`. Nothing is copied or uploaded: the surface shares the layout and draws
+   * its glyphs with the fonts the layout chose.
    */
-  registerParagraph(id: number, raster: VelloParagraphRaster): void;
+  registerStoredParagraph(
+    id: number,
+    generation: number,
+    resources: VelloResources,
+    stored: number,
+  ): void;
   releaseParagraph(id: number): void;
+  /**
+   * Draw glyphs from Vello's glyph atlas, or as paths each frame (the default). Frames staged
+   * from now on follow it. A frame of more than 32 passes is drawn from paths either way: Vello
+   * ages the atlas once a pass and would drop glyphs such a frame still draws.
+   */
+  setGlyphAtlas(enabled: boolean): void;
   takeTextureStats(): VelloTextureStats;
   /**
    * Check the WGSL entry point and bindings, then register the program as `id`.
@@ -373,9 +449,9 @@ export interface VelloSurface {
    */
   registerProgram(id: number, program: VelloEffectProgram): void;
   /**
-   * Draw one Web frame. The GPU work is still pending when this returns. Fails with
-   * `frame-rasters` and the paragraphs to rasterize when the surface lacks one; nothing
-   * reaches the GPU then.
+   * Draw one Web frame. The GPU work is still pending when this returns. A frame that names a
+   * paragraph the surface lacks, or whose glyphs Vello cannot draw (`frame-glyphs`), fails
+   * before anything reaches the GPU.
    */
   submit(frame: Uint8Array, target: VelloTarget): VelloFrameResult;
   /**
@@ -430,6 +506,32 @@ interface WasmResources {
   image_png(id: number): Uint8Array;
   release_image(id: number): boolean;
   stats(): Float64Array;
+  add_font(id: number, bytes: Uint8Array, family: string | undefined): string;
+  release_font(id: number): boolean;
+  open_font_set(id: number, fonts: Uint32Array): void;
+  close_font_set(id: number): boolean;
+  shape_text(
+    id: number,
+    fonts: number,
+    text: string,
+    strings: string,
+    numbers: Float64Array,
+  ): Uint32Array;
+  release_shaped(id: number): boolean;
+  layout_paragraph(id: number, shaped: number, width: number): Float64Array;
+  release_paragraph(id: number): boolean;
+  paragraph_boxes(
+    id: number,
+    start: number,
+    end: number,
+    height: number,
+    widest: boolean,
+  ): Float64Array;
+  paragraph_position(id: number, x: number, y: number): Float64Array;
+  paragraph_grapheme(id: number, offset: number): Float64Array;
+  paragraph_word(id: number, offset: number): Uint32Array;
+  paragraph_line(id: number, offset: number): number;
+  text_stats(): Float64Array;
   free(): void;
 }
 interface WasmCodec {
@@ -477,19 +579,13 @@ interface WasmSurface {
   ): Float64Array;
   read_image(id: number): Promise<Uint8Array>;
   release_image(id: number): boolean;
-  register_paragraph(
+  register_stored_paragraph(
     id: number,
     generation: number,
-    scale: number,
-    phase: number,
-    left: number,
-    top: number,
-    width: number,
-    height: number,
-    tile: number,
-    tiles: Float64Array,
-    pixels: Uint8Array,
+    resources: WasmResources,
+    stored: number,
   ): void;
+  set_glyph_atlas(enabled: boolean): void;
   release_paragraph(id: number): boolean;
   take_texture_stats(): Float64Array;
   register_program(
@@ -538,7 +634,7 @@ interface WasmModule {
   encode_png(width: number, height: number, pixels: Uint8Array): Uint8Array;
 }
 
-const abi = 6;
+const abi = 7;
 const files = ['vello-web.mjs', 'vello-web.wasm'] as const;
 /**
  * A module of one function, `i32.const 0; i8x16.splat; i8x16.popcnt`, which validates only
@@ -656,9 +752,7 @@ export function bindVelloModule(
         pictures?: unknown;
         count?: unknown;
         reasons?: unknown;
-        needs?: unknown;
       };
-      const needs = details.needs instanceof Float64Array ? details.needs : undefined;
       return new VelloError(
         stage as VelloFailureStage,
         error.message,
@@ -673,7 +767,6 @@ export function bindVelloModule(
                 : [],
             }
           : undefined,
-        needs ? rasterNeeds(needs) : undefined,
       );
     }
     let panic: string | undefined;
@@ -760,6 +853,78 @@ export function bindVelloModule(
         const [images = 0, bytes = 0] = open && !trapped ? call(() => store.stats()) : [];
         return { images, bytes };
       },
+      addFont: (id, bytes, family) => live(() => store.add_font(id, bytes, family)),
+      releaseFont(id) {
+        if (open && !trapped) call(() => store.release_font(id));
+      },
+      openFontSet: (id, fonts) => live(() => store.open_font_set(id, Uint32Array.from(fonts))),
+      closeFontSet(id) {
+        if (open && !trapped) call(() => store.close_font_set(id));
+      },
+      shapeText(id, fonts, text, strings, numbers) {
+        if (strings.some((value) => value.includes('\0')))
+          throw new VelloError('text-spec', 'A text names a string that holds NUL');
+        return live(() => store.shape_text(id, fonts, text, strings.join('\0'), numbers));
+      },
+      releaseShaped(id) {
+        if (open && !trapped) call(() => store.release_shaped(id));
+      },
+      layoutParagraph(id, shaped, width) {
+        const values = live(() => store.layout_paragraph(id, shaped, width));
+        const at = (index: number) => values[index] ?? 0;
+        const lines: VelloParagraphLine[] = [];
+        let next = 10;
+        for (let line = 0; line < at(8); line++, next += 9)
+          lines.push({
+            start: at(next),
+            end: at(next + 1),
+            baseline: at(next + 2),
+            ascent: at(next + 3),
+            descent: at(next + 4),
+            height: at(next + 5),
+            left: at(next + 6),
+            width: at(next + 7),
+            hardBreak: at(next + 8) !== 0,
+          });
+        return {
+          height: at(0),
+          alphabeticBaseline: at(1),
+          ideographicBaseline: at(2),
+          minIntrinsicWidth: at(3),
+          maxIntrinsicWidth: at(4),
+          longestLine: at(5),
+          overflow: at(6) !== 0,
+          unresolved: at(7),
+          lines,
+          placeholders: textBoxes(values.subarray(next, next + at(9) * 5)),
+        };
+      },
+      releaseParagraph(id) {
+        if (open && !trapped) call(() => store.release_paragraph(id));
+      },
+      paragraphBoxes: (id, start, end, height, widest) =>
+        textBoxes(live(() => store.paragraph_boxes(id, start, end, height, widest))),
+      paragraphPosition(id, x, y) {
+        const values = live(() => store.paragraph_position(id, x, y));
+        const grapheme = graphemeOf(values.subarray(2));
+        return {
+          offset: values[0] ?? 0,
+          upstream: values[1] === 1,
+          ...(grapheme ? { grapheme } : {}),
+        };
+      },
+      paragraphGrapheme: (id, offset) =>
+        graphemeOf(live(() => store.paragraph_grapheme(id, offset))),
+      paragraphWord(id, offset) {
+        const [start = 0, end = 0] = live(() => store.paragraph_word(id, offset));
+        return { start, end };
+      },
+      paragraphLine: (id, offset) => live(() => store.paragraph_line(id, offset)),
+      textStats() {
+        const [fonts = 0, fontBytes = 0, fontSets = 0, shaped = 0, paragraphs = 0, bytes = 0] =
+          open && !trapped ? call(() => store.text_stats()) : [];
+        return { fonts, fontBytes, fontSets, shaped, paragraphs, paragraphBytes: bytes };
+      },
       dispose() {
         if (!open) return;
         open = false;
@@ -815,6 +980,7 @@ export function bindVelloModule(
           sequence: at(0),
           drawn: at(1),
           paragraphs: at(2),
+          glyphs: at(12),
           passes: at(3),
           effects: {
             backdrops: at(4),
@@ -872,35 +1038,26 @@ export function bindVelloModule(
         releaseImage(id) {
           if (open) call(() => surface.release_image(id));
         },
-        registerParagraph(id, raster) {
-          const tiles = new Float64Array(raster.tiles.length * 4);
-          raster.tiles.forEach((tile, index) =>
-            tiles.set([tile.x, tile.y, tile.width, tile.height], index * 4),
-          );
-          call(() =>
-            surface.register_paragraph(
-              id,
-              raster.generation,
-              raster.scale,
-              raster.phase,
-              raster.left,
-              raster.top,
-              raster.width,
-              raster.height,
-              raster.tile,
-              tiles,
-              raster.pixels,
-            ),
-          );
+        registerStoredParagraph(id, generation, resources, stored) {
+          const store = stores.get(resources);
+          if (!store) throw new VelloError('text-stale', 'The resource store is closed');
+          call(() => surface.register_stored_paragraph(id, generation, store, stored));
         },
         releaseParagraph(id) {
           if (open) call(() => surface.release_paragraph(id));
         },
+        setGlyphAtlas(enabled) {
+          if (open) call(() => surface.set_glyph_atlas(enabled));
+        },
         takeTextureStats() {
-          const [images = 0, imageBytes = 0, rasters = 0, rasterBytes = 0, uploaded = 0] = open
-            ? call(() => surface.take_texture_stats())
-            : [];
-          return { images, imageBytes, rasters, rasterBytes, uploadedRasterBytes: uploaded };
+          const [
+            images = 0,
+            imageBytes = 0,
+            paragraphs = 0,
+            glyphPictures = 0,
+            glyphPictureBytes = 0,
+          ] = open ? call(() => surface.take_texture_stats()) : [];
+          return { images, imageBytes, paragraphs, glyphPictures, glyphPictureBytes };
         },
         registerProgram(id, program) {
           const { wgsl, std140 } = program;

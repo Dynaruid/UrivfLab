@@ -31,11 +31,10 @@ function frame(
 }
 
 class VelloError extends Error {
-  constructor(stage, message, rasters) {
+  constructor(stage, message) {
     super(message);
     this.name = 'VelloError';
     this.stage = stage;
-    if (rasters) this.rasters = rasters;
   }
 }
 
@@ -60,10 +59,10 @@ class Surface {
   submits = [];
   pictures = new Map();
   images = new Map();
-  rasters = new Map();
-  /** Wire identities of the paragraphs the frames draw, and the raster scale they need. */
-  paragraphs = [];
-  rasterScale = 2;
+  /** Paragraph layouts by wire identity, as the surface took them from the view's store. */
+  paragraphs = new Map();
+  /** How often a frame was staged, accepted or not. */
+  stages = 0;
   done = [];
   lostReason = undefined;
   next = undefined;
@@ -87,8 +86,6 @@ class Surface {
     assert.ok(!this.images.has(id), 'an image identity is registered once');
     this.images.set(id, { generation, resources, stored });
   }
-  /** Identities of the paragraphs a capture draws; each needs a raster at scale one. */
-  captureParagraphs = [];
   renders = [];
   renderImage(id, generation, bytes, width, height) {
     assert.ok(!this.images.has(id), 'an image identity is registered once');
@@ -98,14 +95,11 @@ class Surface {
       this.next = undefined;
       throw error;
     }
-    const missing = this.captureParagraphs.filter((each) => this.rasters.get(each)?.scale !== 1);
-    if (missing.length)
-      throw new VelloError(
-        'frame-rasters',
-        `${missing.length} paragraphs need a raster`,
-        missing.map((each) => ({ id: each, scale: 1, phase: 0 })),
-      );
-    this.renders.push({ id, held: [...this.pictures.keys(), ...this.images.keys()] });
+    this.renders.push({
+      id,
+      held: [...this.pictures.keys(), ...this.images.keys()],
+      paragraphs: [...this.paragraphs.keys()],
+    });
     this.images.set(id, { generation, width, height, bytes: bytes.byteLength });
     return { sequence: 0, drawn: 1 };
   }
@@ -118,11 +112,12 @@ class Surface {
   releaseImage(id) {
     this.images.delete(id);
   }
-  registerParagraph(id, raster) {
-    this.rasters.set(id, raster);
+  registerStoredParagraph(id, generation, resources, stored) {
+    assert.ok(!this.paragraphs.has(id), 'a paragraph identity is registered once');
+    this.paragraphs.set(id, { generation, resources, stored });
   }
   releaseParagraph(id) {
-    this.rasters.delete(id);
+    this.paragraphs.delete(id);
   }
   programs = new Map();
   registerProgram(id, program) {
@@ -132,9 +127,9 @@ class Surface {
     return {
       images: this.images.size,
       imageBytes: 0,
-      rasters: this.rasters.size,
-      rasterBytes: 0,
-      uploadedRasterBytes: 0,
+      paragraphs: this.paragraphs.size,
+      glyphPictures: 0,
+      glyphPictureBytes: 0,
     };
   }
   submit(bytes, target) {
@@ -147,6 +142,7 @@ class Surface {
   presentError = undefined;
   stage(bytes, target) {
     this.staged = undefined;
+    this.stages++;
     // As the module does, a surface whose device is gone takes no frame.
     if (this.lostReason) throw new VelloError('surface-lost', this.lostReason);
     if (this.next) {
@@ -154,16 +150,6 @@ class Surface {
       this.next = undefined;
       throw error;
     }
-    // As the module does, a frame drawing a paragraph without its raster names it and stops.
-    const missing = this.paragraphs.filter(
-      (id) => this.rasters.get(id)?.scale !== this.rasterScale,
-    );
-    if (missing.length)
-      throw new VelloError(
-        'frame-rasters',
-        `${missing.length} paragraphs need a raster`,
-        missing.map((id) => ({ id, scale: this.rasterScale, phase: 0.25 })),
-      );
     const sequence = new DataView(bytes.buffer, bytes.byteOffset).getFloat64(24, true);
     this.staged = { sequence, target };
     return { sequence, drawn: 1 };
@@ -212,7 +198,7 @@ async function open(api = 'webgl2', options = {}, library = {}) {
         source: library.imageSource ?? (() => assert.fail('no images')),
         setCaptureTarget: (target) => (report.captures = target),
       },
-      paragraphs: { raster: library.paragraphRaster ?? (() => assert.fail('no paragraphs')) },
+      paragraphs: { source: library.paragraphSource ?? (() => assert.fail('no paragraphs')) },
       setRetirementListener: (listener) => (report.retire = listener),
     },
     owner,
@@ -231,7 +217,7 @@ async function open(api = 'webgl2', options = {}, library = {}) {
       frame() {},
       refused: (unsupported) => report.refused.push(unsupported),
       resources() {},
-      textures: (stats, rasterized) => report.textures.push([stats.rasters, rasterized]),
+      textures: (stats) => report.textures.push(stats.paragraphs),
       recovered: () => report.recovered++,
       lost: (reason) => report.lost.push(reason),
     },
@@ -513,10 +499,12 @@ function captureLibrary() {
     { op: 'drawPicture', resource: picture },
     { op: 'paragraph', resource: text, x: 0, y: 0 },
   ]);
-  const rasters = [];
+  const store = { name: 'the store of the view' },
+    sources = [];
   return {
     capture,
-    rasters,
+    store,
+    sources,
     draw: [{ op: 'image', resource: capture, rect: { x: 0, y: 0, width: 30, height: 20 } }],
     library: {
       resourceSource: (resource) =>
@@ -524,20 +512,18 @@ function captureLibrary() {
           ? { kind: 'picture', frame: inner }
           : { kind: resource.id === 'text' ? 'paragraph' : 'image' },
       imageSource: () => ({ kind: 'capture', frame: recording, width: 30, height: 20 }),
-      paragraphRaster: (paragraph, scale) => {
-        rasters.push([paragraph.id, scale]);
-        return { left: 0, top: 0, tiles: [], pixels: new Uint8Array(0) };
+      paragraphSource: (paragraph) => {
+        sources.push(paragraph.id);
+        return { resources: store, stored: 7 };
       },
     },
   };
 }
 
 test('a capture is drawn from its recording by each surface that shows it, once', async () => {
-  const { capture, rasters, draw, library } = captureLibrary();
+  const { capture, store, sources, draw, library } = captureLibrary();
   const { display, surfaces, report, metrics } = await open('webgpu', {}, library);
   // The recording's picture is identity 1, its paragraph 2 and the capture itself 3.
-  surfaces[0].captureParagraphs = [2];
-  surfaces[0].paragraphs = [];
   const submit = (surface) => {
     assert.equal(display.submit(frame(metrics, draw), new Lease()).status, 'accepted');
     surface.complete();
@@ -545,10 +531,11 @@ test('a capture is drawn from its recording by each surface that shows it, once'
   };
   submit(surfaces[0]);
   submit(surfaces[0]);
-  // What the recording draws reached the surface first, and its paragraph was rasterized at
-  // the capture's own scale. Later frames draw the kept texture by identity.
-  assert.deepEqual(surfaces[0].renders, [{ id: 3, held: [1] }]);
-  assert.deepEqual(rasters, [['text', 1]]);
+  // What the recording draws reached the surface first: its picture, and its paragraph as the
+  // layout the view's store holds. Later frames draw the kept texture by identity.
+  assert.deepEqual(surfaces[0].renders, [{ id: 3, held: [1], paragraphs: [2] }]);
+  assert.deepEqual(sources, ['text']);
+  assert.deepEqual(surfaces[0].paragraphs.get(2), { generation: 1, resources: store, stored: 7 });
   assert.deepEqual(surfaces[0].images.get(3).width, 30);
 
   // Another device cannot use the texture: the next surface draws the recording again.
@@ -556,10 +543,9 @@ test('a capture is drawn from its recording by each surface that shows it, once'
   display.submit(frame(metrics, draw), new Lease());
   await settle();
   // Identities are never used twice: the picture is 4 now, the paragraph 5, the capture 6.
-  surfaces[1].captureParagraphs = [5];
   submit(surfaces[1]);
-  assert.equal(surfaces[1].renders.length, 1);
-  assert.equal(rasters.length, 2);
+  assert.deepEqual(surfaces[1].renders, [{ id: 6, held: [4], paragraphs: [5] }]);
+  assert.equal(sources.length, 2);
 
   // So does the surface of a platform-view foreground, which has a device of its own.
   const canvas = { id: 'foreground' };
@@ -570,12 +556,11 @@ test('a capture is drawn from its recording by each surface that shows it, once'
   display.submit(frame(metrics, draw), new Lease(), undefined, composition);
   await settle();
   const layer = surfaces[2];
-  layer.captureParagraphs = [5];
   assert.equal(
     display.submit(frame(metrics, draw), new Lease(), undefined, composition).status,
     'accepted',
   );
-  assert.deepEqual(layer.renders, [{ id: 6, held: [4] }]);
+  assert.deepEqual(layer.renders, [{ id: 6, held: [4], paragraphs: [5] }]);
   assert.equal(surfaces[1].renders.length, 1, "the display's own surface kept its texture");
 
   // Retiring the capture frees its texture on every surface that drew it.
@@ -650,85 +635,96 @@ test('capture map failures respect device loss observed at the next poll', async
   display.dispose();
 });
 
-test('a paragraph is rasterized when a frame asks, then drawn from the kept raster', async () => {
+test('a paragraph reaches each surface once, as the layout its view holds', async () => {
   const resource = { id: 'text', generation: 1 };
-  const rasters = [];
+  const store = { name: 'the store of the view' };
+  let sources = 0;
   const { display, surfaces, report, metrics } = await open(
     'webgl2',
     {},
     {
-      resourceSource: () => ({ kind: 'paragraph', input: {}, fonts: [] }),
-      paragraphRaster: (paragraph, scale, tile, phase) => {
-        rasters.push([paragraph, scale, tile, phase]);
-        return {
-          left: -2,
-          top: -1,
-          tiles: [{ x: 0, y: 0, width: 1, height: 1 }],
-          pixels: new Uint8Array(4),
-        };
+      resourceSource: () => ({ kind: 'paragraph' }),
+      paragraphSource: (paragraph) => {
+        assert.deepEqual(paragraph, resource);
+        sources++;
+        return { resources: store, stored: 41 };
       },
     },
   );
-  surfaces[0].paragraphs = [1];
-  const draw = [{ op: 'paragraph', resource, x: 4, y: 8 }];
-  const submit = () => {
-    const lease = new Lease();
-    assert.equal(display.submit(frame(metrics, draw), lease).status, 'accepted');
-    surfaces[0].complete();
+  const submit = (surface, x, composition) => {
+    const draw = [{ op: 'paragraph', resource, x, y: 8 }];
+    const result = display.submit(frame(metrics, draw), new Lease(), undefined, composition);
+    assert.equal(result.status, 'accepted');
+    surface.complete();
     display.pollCompletedFrames();
   };
-  submit();
-  assert.deepEqual(rasters, [[resource, 2, 2048, 0.25]]);
-  assert.deepEqual(surfaces[0].rasters.get(1), {
-    generation: 1,
-    scale: 2,
-    phase: 0.25,
-    left: -2,
-    top: -1,
-    tiles: [{ x: 0, y: 0, width: 1, height: 1 }],
-    pixels: new Uint8Array(4),
-  });
-  assert.equal(surfaces[0].submits.length, 1, 'the refused attempt reached no GPU');
+  submit(surfaces[0], 4);
+  // The surface took the layout by identity: nothing was drawn into pixels and handed over.
+  assert.deepEqual(surfaces[0].paragraphs.get(1), { generation: 1, resources: store, stored: 41 });
+  assert.equal(surfaces[0].registerParagraph, undefined);
 
-  // Scrolling keeps the raster; only a new raster scale draws the paragraph again.
-  submit();
-  submit();
-  assert.equal(rasters.length, 1);
-  surfaces[0].rasterScale = 3;
-  submit();
-  assert.deepEqual(rasters.at(-1), [resource, 3, 2048, 0.25]);
-  assert.deepEqual(
-    report.textures.map(([, rasterized]) => rasterized),
-    [1, 0, 0, 1],
+  // Moving or scrolling the paragraph registers nothing again, and each frame is staged once.
+  submit(surfaces[0], 40);
+  submit(surfaces[0], -400);
+  assert.equal(sources, 1);
+  assert.equal(surfaces[0].stages, 3);
+  assert.deepEqual(report.textures, [1, 1, 1]);
+
+  // The surface of a platform-view foreground has a device of its own and takes it as well.
+  const canvas = { id: 'foreground' };
+  const composition = {
+    background: { start: 0, end: 0, prefix: [], restoreCount: 0 },
+    layers: [{ canvas, range: { start: 0, end: 1, prefix: [], restoreCount: 0 } }],
+  };
+  display.submit(
+    frame(metrics, [{ op: 'paragraph', resource, x: 0, y: 0 }]),
+    new Lease(),
+    undefined,
+    composition,
   );
+  await settle();
+  const layer = surfaces[1];
+  submit(surfaces[0], 0, composition);
+  assert.deepEqual(layer.paragraphs.get(1), { generation: 1, resources: store, stored: 41 });
+  assert.equal(sources, 2);
 
+  // After a loss the next surface receives the layout the view still holds.
+  surfaces[0].lostReason = 'context lost';
+  display.submit(frame(metrics, [{ op: 'paragraph', resource, x: 0, y: 0 }]), new Lease());
+  display.restore();
+  await settle();
+  const next = surfaces.at(-1);
+  assert.notEqual(next, surfaces[0]);
+  submit(next, 4);
+  assert.deepEqual(
+    [...next.paragraphs.values()],
+    [{ generation: 1, resources: store, stored: 41 }],
+  );
+  assert.equal(sources, 3);
+
+  // Retiring the paragraph releases it on every surface that holds it.
   report.retire(resourceKey(resource));
-  assert.equal(surfaces[0].rasters.size, 0);
+  assert.equal(next.paragraphs.size, 0);
   display.dispose();
 });
 
-test('a frame whose rasters keep going missing fails instead of looping', async () => {
+test('a frame whose glyphs the surface cannot draw fails once, without another attempt', async () => {
   const resource = { id: 'text', generation: 1 };
-  let calls = 0;
   const { display, surfaces, report, metrics } = await open(
     'webgpu',
     {},
     {
-      resourceSource: () => ({ kind: 'paragraph', input: {}, fonts: [] }),
-      paragraphRaster: () => {
-        calls++;
-        return { left: 0, top: 0, tiles: [], pixels: new Uint8Array(0) };
-      },
+      resourceSource: () => ({ kind: 'paragraph' }),
+      paragraphSource: () => ({ resources: {}, stored: 1 }),
     },
   );
-  surfaces[0].paragraphs = [1];
-  // A surface that drops each raster at once never has the one the frame needs.
-  surfaces[0].registerParagraph = () => {};
+  surfaces[0].next = new VelloError('frame-glyphs', 'paragraph 1: a glyph has no outline');
   assert.throws(
     () => display.submit(frame(metrics, [{ op: 'paragraph', resource, x: 0, y: 0 }]), new Lease()),
-    /vello-webgpu cannot draw this frame: 1 paragraphs need a raster/,
+    /vello-webgpu cannot draw this frame: paragraph 1: a glyph has no outline/,
   );
-  assert.equal(calls, 2);
+  assert.equal(surfaces[0].stages, 1);
+  assert.equal(surfaces[0].submits.length, 0, 'the frame reached no GPU');
   assert.equal(report.failures.at(-1)[0], 'vello-frame');
   display.dispose();
 });

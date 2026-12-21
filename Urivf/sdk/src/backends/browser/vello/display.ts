@@ -24,7 +24,6 @@ import type {
   VelloApi,
   VelloEffectProgram,
   VelloFrameResult,
-  VelloRasterNeed,
   VelloRuntime,
   VelloSurface,
   VelloTarget,
@@ -36,6 +35,7 @@ import type { RenderFailureStage } from '../render-common.ts';
 import { stageResources } from '../render-resources.ts';
 import type { VelloSupply } from '../render-selection.ts';
 import type { VelloCaptureTarget, VelloImageSource } from './resources.ts';
+import type { VelloParagraphSource } from './text.ts';
 
 /**
  * Starts the Vello module, or returns the one already started. The loader keeps one module per
@@ -61,12 +61,6 @@ function unsupportedOf(error: unknown): VelloUnsupported | undefined {
     : undefined;
 }
 
-function rasterNeeds(error: unknown): readonly VelloRasterNeed[] | undefined {
-  return velloFailureStage(error) === 'frame-rasters'
-    ? (error as { rasters?: readonly VelloRasterNeed[] }).rasters
-    : undefined;
-}
-
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** One report for a frame drawn on several surfaces. */
@@ -74,15 +68,16 @@ function combined(results: readonly VelloFrameResult[]): VelloFrameResult {
   const [first, ...rest] = results;
   if (!rest.length) return first!;
   const effects = { ...first!.effects } as Record<keyof VelloFrameResult['effects'], number>;
-  let { drawn, paragraphs, passes } = first!;
+  let { drawn, paragraphs, glyphs, passes } = first!;
   for (const result of rest) {
     drawn += result.drawn;
     paragraphs += result.paragraphs;
+    glyphs += result.glyphs;
     passes += result.passes;
     for (const key of Object.keys(effects) as (keyof typeof effects)[])
       effects[key] += result.effects[key];
   }
-  return { sequence: first!.sequence, drawn, paragraphs, passes, effects };
+  return { sequence: first!.sequence, drawn, paragraphs, glyphs, passes, effects };
 }
 const runtimeStages = ['wasm-simd', 'manifest', 'missing-file', 'integrity', 'module'];
 /** Stages after which the GPU may hold the frame, so its lease cannot return yet. */
@@ -92,13 +87,6 @@ const completionTimeoutMs = 5000;
 /** A device or context lost more often than this in the window is not opened again. */
 const recoveryLimit = 3;
 const recoveryWindowMs = 60_000;
-/**
- * Submits of one frame: the first names the paragraph rasters missing, the second draws. A
- * third covers rasters the surface let go of in between.
- */
-const rasterAttempts = 3;
-/** The largest paragraph raster tile; larger rasters are cut, as GPUs bound texture sizes. */
-const maxRasterTile = 2048;
 /** Wire bytes of the pictures one display keeps on its surface. */
 const pictureBytes = 96 * 1024 * 1024;
 
@@ -130,39 +118,6 @@ interface Entry extends NativeFrameResource {
 /** What a frame can name. Only images, paragraphs and pictures reach the surface. */
 export type VelloResourceKind = 'image' | 'font' | 'paragraph' | 'picture';
 
-/** A paragraph drawn into CPU pixels, cut into tiles a GPU texture can hold. */
-export interface VelloParagraphRaster {
-  /** The paragraph-local point raster pixel (0, 0) shows. */
-  readonly left: number;
-  readonly top: number;
-  /** The whole raster's pixels, and the square tiles of the grid it is cut into. */
-  readonly width: number;
-  readonly height: number;
-  readonly tile: number;
-  readonly tiles: readonly {
-    readonly x: number;
-    readonly y: number;
-    readonly width: number;
-    readonly height: number;
-  }[];
-  /** Premultiplied sRGB RGBA rows of each tile in turn. */
-  readonly pixels: Uint8Array;
-}
-
-/**
- * The part of a long paragraph to rasterize: grid cells as `[column, row]`, or else the cells
- * a paragraph-local rectangle touches.
- */
-export interface VelloParagraphRasterRegion {
-  readonly visible?: {
-    readonly left: number;
-    readonly top: number;
-    readonly right: number;
-    readonly bottom: number;
-  };
-  readonly cells?: readonly (readonly [number, number])[];
-}
-
 /**
  * Where a Vello display reads what its frames name, one supplier per kind. Each belongs to
  * the service that holds that kind, so a service can change hands without the others.
@@ -185,26 +140,24 @@ export interface VelloResourceSuppliers {
   };
   readonly paragraphs: {
     /**
-     * A paragraph at `scale` pixels per unit and `phase` pixels right of the raster's grid,
-     * in tiles of at most `maxTile` pixels on a side.
+     * What a surface registers a paragraph from: the layout the view's store holds. The
+     * surface takes it by identity, so no glyph is copied through JavaScript.
      */
-    raster(
-      resource: ResourceId,
-      scale: number,
-      maxTile: number,
-      phase: number,
-      region: VelloParagraphRasterRegion,
-    ): VelloParagraphRaster;
+    source(resource: ResourceId): VelloParagraphSource;
   };
   /** Called with the key of each resource the view lets go of. */
   setRetirementListener(listener: ((key: string) => void) | undefined): void;
 }
 
-/** What staging reads about one resource: its kind, the frame of a picture, an image's source. */
+/**
+ * What staging reads about one resource: its kind, the frame of a picture, and where an image
+ * or a paragraph comes from.
+ */
 type Staged =
   | { readonly kind: 'picture'; readonly frame: PaintFrame }
   | { readonly kind: 'image'; readonly image: VelloImageSource }
-  | { readonly kind: Exclude<VelloResourceKind, 'picture' | 'image'> };
+  | { readonly kind: 'paragraph'; readonly paragraph: VelloParagraphSource }
+  | { readonly kind: 'font' };
 
 export interface VelloDisplayOptions {
   readonly maxRasterScale?: number;
@@ -223,8 +176,8 @@ export interface VelloDisplayReport {
   refused(unsupported: VelloUnsupported): void;
   /** Picture bytes the surface holds, and bytes uploaded for the last frame. */
   resources(bytes: number, uploadBytes: number): void;
-  /** Textures the surface holds after a frame, and paragraphs rasterized for it. */
-  textures(stats: VelloTextureStats, rasterized: number): void;
+  /** Textures the surface holds after a frame. */
+  textures(stats: VelloTextureStats): void;
   /** The surface draws again after a device or context loss; the view needs a new frame. */
   recovered(): void;
   /** The surface is gone and this display cannot bring it back. */
@@ -233,7 +186,7 @@ export interface VelloDisplayReport {
 
 /**
  * Vello on WebGPU or WebGL2, through wgpu either way. Frames go to the module in the Web frame
- * wire; the suppliers give the pictures, images and paragraph rasters the frames name.
+ * wire; the suppliers give the pictures, images and paragraph layouts the frames name.
  *
  * `submit` checks a frame before anything reaches the GPU and keeps its lease only once the
  * GPU has the frame. The lease returns when every surface that drew the frame reports it
@@ -260,8 +213,6 @@ export class VelloDisplay implements DirectDisplay {
   /** Why the last accepted frame did not reach every platform-view layer. */
   private compositionFailure: string | undefined;
   private readonly entries = new Map<string, Entry>();
-  /** Entries by wire identity, for the paragraphs a frame asks to rasterize. */
-  private readonly identities = new Map<number, Entry>();
   /** The last resource identity given out. Identities stay unique for the display's life. */
   private sequence = 0;
   private bytes = 0;
@@ -306,6 +257,8 @@ export class VelloDisplay implements DirectDisplay {
     const kind = this.suppliers.kindOf(resource);
     if (kind === 'picture') return { kind, frame: this.suppliers.pictures.frame(resource) };
     if (kind === 'image') return { kind, image: this.suppliers.images.source(resource) };
+    if (kind === 'paragraph')
+      return { kind, paragraph: this.suppliers.paragraphs.source(resource) };
     return { kind };
   };
 
@@ -544,9 +497,13 @@ export class VelloDisplay implements DirectDisplay {
             format: 'web',
             programs: this.programsOn(foreground),
           });
-          this.renderCapture(surface, entry, bytes, image);
+          surface.renderImage(entry.id, entry.generation, bytes, image.width, image.height);
           uploaded += bytes.byteLength;
         }
+      } else if (entry.kind === 'paragraph') {
+        // The layout stays in the view's store; this surface draws its glyphs itself.
+        const { resources, stored } = this.suppliers.paragraphs.source(entry.resource);
+        surface.registerStoredParagraph(entry.id, entry.generation, resources, stored);
       }
       foreground.held.add(entry.id);
     };
@@ -584,35 +541,15 @@ export class VelloDisplay implements DirectDisplay {
   };
 
   /**
-   * Draws the recording of a capture into the texture of image `entry`, with the paragraph
-   * rasters it asks for.
-   */
-  private renderCapture(
-    surface: VelloSurface,
-    entry: Entry,
-    bytes: Uint8Array,
-    image: { readonly width: number; readonly height: number },
-  ): void {
-    for (let attempt = 1; ; attempt++)
-      try {
-        surface.renderImage(entry.id, entry.generation, bytes, image.width, image.height);
-        return;
-      } catch (error) {
-        const needs = rasterNeeds(error);
-        if (!needs || attempt === rasterAttempts) throw error;
-        this.rasterize(needs, surface);
-      }
-  }
-
-  /**
-   * Gives every resource named an identity and the surface every picture and image it draws,
-   * dependencies first. Each entry is kept as soon as the surface holds it, so a failure part
+   * Gives every resource named an identity and the surface every picture, image and paragraph
+   * it draws, dependencies first. Each entry is kept as soon as the surface holds it, so a failure part
    * way leaves nothing the surface does not know.
    */
   private register(resources: readonly ResourceId[], surface: VelloSurface): number {
     if (resources.every((resource) => this.entries.has(resourceKey(resource)))) return 0;
     const encoded = new Map<Entry, Uint8Array>(),
-      images = new Map<Entry, VelloImageSource>();
+      images = new Map<Entry, VelloImageSource>(),
+      paragraphs = new Map<Entry, VelloParagraphSource>();
     let staged = 0;
     const entries = stageResources<Entry, Staged>(
       resources,
@@ -632,6 +569,11 @@ export class VelloDisplay implements DirectDisplay {
           const entry = { ...identity(), kind: 'image' as const, resource, bytes: 0 };
           images.set(entry, source.image);
           if (recording) encoded.set(entry, recording);
+          return entry;
+        }
+        if (source.kind === 'paragraph') {
+          const entry = { ...identity(), kind: 'paragraph' as const, resource, bytes: 0 };
+          paragraphs.set(entry, source.paragraph);
           return entry;
         }
         if (source.kind !== 'picture')
@@ -660,64 +602,40 @@ export class VelloDisplay implements DirectDisplay {
     let uploaded = staged;
     for (const [key, entry] of entries) {
       const bytes = encoded.get(entry),
-        image = images.get(entry);
-      if (image?.kind === 'stored') {
+        image = images.get(entry),
+        paragraph = paragraphs.get(entry);
+      if (paragraph)
+        // The surface takes the layout from the store and keeps it until it is released.
+        surface.registerStoredParagraph(
+          entry.id,
+          entry.generation,
+          paragraph.resources,
+          paragraph.stored,
+        );
+      else if (image?.kind === 'stored') {
         // Encoded assets and codec frames alike were decoded at their target size.
         surface.registerStoredImage(entry.id, entry.generation, image.resources, image.stored);
         uploaded += image.bytes;
       } else if (image) {
-        // What the recording draws is committed by now, so its paragraphs can be rasterized.
-        this.renderCapture(surface, entry, bytes!, image);
+        // What the recording draws is committed by now.
+        surface.renderImage(entry.id, entry.generation, bytes!, image.width, image.height);
         uploaded += bytes!.byteLength;
       } else if (bytes) surface.registerPicture(entry.id, entry.generation, bytes);
       this.entries.set(key, entry);
-      this.identities.set(entry.id, entry);
       this.sequence = entry.id;
       this.bytes += entry.bytes;
     }
     return uploaded;
   }
 
-  /** Rasterizes the paragraphs a frame needs and gives them to the surface. */
-  private rasterize(needs: readonly VelloRasterNeed[], surface: VelloSurface): number {
-    const tile = Math.min(maxRasterTile, surface.maxDimension);
-    for (const need of needs) {
-      const entry = this.identities.get(need.id);
-      if (entry?.kind !== 'paragraph')
-        throw new Error('Vello asked for a raster of an unknown paragraph ' + need.id);
-      // A long paragraph draws only the tiles the frame shows; later frames add others.
-      const raster = this.suppliers.paragraphs.raster(
-        entry.resource,
-        need.scale,
-        tile,
-        need.phase,
-        {
-          visible: need.visible,
-          cells: need.cells,
-        },
-      );
-      surface.registerParagraph(entry.id, {
-        generation: entry.generation,
-        scale: need.scale,
-        phase: need.phase,
-        ...raster,
-      });
-    }
-    return needs.length;
-  }
-
   private retire(key: string): void {
     const entry = this.entries.get(key);
     if (!entry) return;
     this.entries.delete(key);
-    this.identities.delete(entry.id);
     this.bytes -= entry.bytes;
     const surfaces = [this.surface];
-    for (const foreground of this.foregrounds.values()) {
-      // Paragraph rasters arrive as frames ask, so any surface may hold one.
-      if (foreground.held.delete(entry.id) || entry.kind === 'paragraph')
-        surfaces.push(foreground.surface);
-    }
+    for (const foreground of this.foregrounds.values())
+      if (foreground.held.delete(entry.id)) surfaces.push(foreground.surface);
     for (const surface of surfaces) {
       if (!surface) continue;
       try {
@@ -812,12 +730,11 @@ export class VelloDisplay implements DirectDisplay {
     };
     const timing = { encode: 0, stage: 0, present: 0 };
     let result: VelloFrameResult, encodedBytes: number, uploadBytes: number;
-    let rasterized = 0;
     try {
       uploadBytes = this.register(frame.resources, surface);
       const bytes = this.encodePart(frame, composition?.background, this.programs, timing);
       encodedBytes = bytes.byteLength;
-      [result, rasterized] = this.stage(surface, bytes, target, timing);
+      result = this.stage(surface, bytes, target, timing);
     } catch (error) {
       discard();
       return this.refuse(error);
@@ -829,9 +746,7 @@ export class VelloDisplay implements DirectDisplay {
         uploadBytes += this.registerOn(foreground, frame.resources);
         const bytes = this.encodePart(frame, range, this.programsOn(foreground), timing);
         encodedBytes += bytes.byteLength;
-        const [part, count] = this.stage(layer, bytes, target, timing);
-        results.push(part);
-        rasterized += count;
+        results.push(this.stage(layer, bytes, target, timing));
       } catch (error) {
         discard();
         // A stage failure is a frame failure. CompositionError would retry the
@@ -870,7 +785,7 @@ export class VelloDisplay implements DirectDisplay {
     this.report.frame(combined(results), encodedBytes, timing);
     this.report.resources(this.bytes, uploadBytes);
     try {
-      this.report.textures(surface.takeTextureStats(), rasterized);
+      this.report.textures(surface.takeTextureStats());
     } catch (error) {
       this.report.failure('vello-frame', error);
     }
@@ -906,28 +821,22 @@ export class VelloDisplay implements DirectDisplay {
     return bytes;
   }
 
-  /** Stages a frame, rasterizing the paragraphs it asks for. Returns how many it rasterized. */
+  /**
+   * Stages a frame once. Every paragraph it names is on the surface already, so nothing is
+   * asked for and staged again.
+   */
   private stage(
     surface: VelloSurface,
     bytes: Uint8Array,
     target: VelloTarget,
     timing: { stage: number },
-  ): [VelloFrameResult, number] {
-    let rasterized = 0;
-    for (let attempt = 1; ; attempt++)
-      try {
-        // Sum all Rust scene attempts, excluding time spent rasterizing missing text.
-        const start = performance.now();
-        try {
-          return [surface.stage(bytes, target), rasterized];
-        } finally {
-          timing.stage += performance.now() - start;
-        }
-      } catch (error) {
-        const needs = rasterNeeds(error);
-        if (!needs || attempt === rasterAttempts) throw error;
-        rasterized += this.rasterize(needs, surface);
-      }
+  ): VelloFrameResult {
+    const start = performance.now();
+    try {
+      return surface.stage(bytes, target);
+    } finally {
+      timing.stage += performance.now() - start;
+    }
   }
 
   /**
@@ -1073,7 +982,6 @@ export class VelloDisplay implements DirectDisplay {
     for (const surface of [...this.retiring]) this.abandon(surface);
     // Resources live in the surface. Its replacement starts empty and receives them again.
     this.entries.clear();
-    this.identities.clear();
     this.bytes = 0;
     this.backing = undefined;
   }
@@ -1171,7 +1079,6 @@ export class VelloDisplay implements DirectDisplay {
       this.releasePending('drained');
     } finally {
       this.entries.clear();
-      this.identities.clear();
       this.bytes = 0;
       this.events.drain();
       for (const foreground of [...this.foregrounds.values()]) this.disposeForeground(foreground);

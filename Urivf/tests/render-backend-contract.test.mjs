@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The renderer backend contract: the same cases against the Ganesh backend and the Vello
-// backend that borrows text and fonts from CanvasKit, then the Vello backend of a build that
-// supplies no CanvasKit.
+// backend, which has every service of its own and starts no CanvasKit.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
@@ -10,12 +9,8 @@ import { WebSkiaLibrary } from '@urivf/skia-web/library';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { freezeFrame } from '@urivf/core/ui/frame';
 import { ganeshBackend } from '../sdk/dist/backends/browser/ganesh/backend.js';
-import {
-  WebBackendServiceError,
-  webBackendServices,
-} from '../sdk/dist/backends/browser/render-backend.js';
 import { velloBackend } from '../sdk/dist/backends/browser/vello/backend.js';
-import { borrowedServices } from '../sdk/dist/backends/browser/vello/borrowed.js';
+import { borrowed } from '../sdk/dist/backends/browser/vello/borrowed.js';
 import { testImage, velloRuntime } from './vello-node-runtime.mjs';
 
 const asset = (name) =>
@@ -51,11 +46,8 @@ async function canvasKitRuntime() {
 
 const backends = {
   'ganesh-webgl2': async () => ganeshBackend(await canvasKitRuntime(), root),
-  'vello-webgpu with borrowed text': async () =>
-    velloBackend('vello-webgpu', 'webgpu', noVelloRuntime, {
-      runtime: await velloRuntime(),
-      borrowed: borrowedServices(await canvasKitRuntime()),
-    }),
+  'vello-webgpu': async () =>
+    velloBackend('vello-webgpu', 'webgpu', noVelloRuntime, { runtime: await velloRuntime() }),
 };
 
 /** Opens a backend and binds the registry of a view, as app start does. */
@@ -172,12 +164,16 @@ test('Ganesh has a worker route and draws captures on its own context', async (t
   assert.equal(counts.canvases, 1);
 });
 
-test('Vello borrows text and fonts alone, and captures without CanvasKit', async (t) => {
-  const create = backends['vello-webgpu with borrowed text'];
-  const { backend, counts } = await open(t, create);
+test('Vello has every service of its own and asks for no canvas', async (t) => {
+  const { backend, counts } = await open(t, backends['vello-webgpu']);
   assert.equal(backend.workerRoute, undefined);
   assert.equal(backend.dialogWindows, true);
-  assert.deepEqual(backend.borrowedServices, ['text-fonts']);
+  assert.deepEqual(borrowed, []);
+  assert.deepEqual(backend.borrowedServices, []);
+  assert.deepEqual(backend.unavailableServices, []);
+  assert.equal(backend.wasmMemory, 'compatible');
+  assert.deepEqual(backend.diagnostics.owner, owner);
+  assert.equal(backend.diagnostics.text.paragraphs, 0);
 
   // A capture is an image at once. It is drawn by the surface that first shows it, so
   // nothing asks for a canvas, and its bytes wait for that surface.
@@ -186,13 +182,26 @@ test('Vello borrows text and fonts alone, and captures without CanvasKit', async
   await assert.rejects(image.readBytes('rawRgba'), /surface of its view, not open/);
   const later = await backend.pictures.rasterizeAsync(captureOf(red()), 40, 20);
   for (const each of [image, later]) each.retire();
-  assert.equal(counts.canvases, 0);
 
-  // A font asset goes to CanvasKit and an image asset to the Vello module.
+  // A recorded picture keeps its frame and no native object.
+  const descriptor = { id: 'picture', generation: 1, kind: 'picture' };
+  const picture = backend.pictures.framePictures.compile(captureOf(red()), descriptor);
+  assert.equal(picture.bytes, 0);
+  picture.retire();
+  backend.pictures.retirePictures();
+
+  // A font asset and an image asset both go to the store of the Vello module. A font named
+  // by no family takes the name its file gives, and a fallback family is kept once.
   const font = backend.images.decode(
     { id: 'font', kind: 'font', sha256: '', fontFamily: 'Noto Sans KR' },
     asset('NotoSansKR.ttf'),
   );
+  const unnamed = backend.images.decode(
+    { id: 'unnamed', kind: 'font', sha256: '' },
+    asset('NotoSansKR.ttf'),
+  );
+  assert.equal(backend.fonts.registerFallbackFont('Fallback', asset('NotoSansKR.ttf')), true);
+  assert.equal(backend.fonts.registerFallbackFont('Fallback', asset('NotoSansKR.ttf')), false);
   const decoded = backend.images.decode(
     { id: 'image', kind: 'image', sha256: '' },
     testImage('quad.png'),
@@ -200,90 +209,55 @@ test('Vello borrows text and fonts alone, and captures without CanvasKit', async
   assert.deepEqual([font.descriptor.kind, decoded.descriptor.kind], ['font', 'image']);
   const { width, height } = backend.images.imagePixels(decoded.descriptor);
   assert.deepEqual([width, height], [8, 6]);
-  decoded.retire();
-  font.retire();
-
-  // WebGL2 Vello cannot draw into the canvas of another window.
-  const webgl2 = velloBackend('vello-webgl2', 'webgl2', noVelloRuntime, {
-    runtime: await velloRuntime(),
-    borrowed: borrowedServices(await canvasKitRuntime()),
-  });
-  const { backend: inView } = await open(t, async () => webgl2);
-  assert.equal(inView.dialogWindows, false);
-});
-
-test('Vello without CanvasKit has every service but text and fonts', async (t) => {
-  const { backend, counts } = await open(t, async () =>
-    velloBackend('vello-webgpu', 'webgpu', noVelloRuntime, { runtime: await velloRuntime() }),
-  );
-  assert.deepEqual(backend.borrowedServices, []);
-  assert.deepEqual(backend.unavailableServices, ['text-fonts']);
-  assert.ok(webBackendServices.includes('text-fonts'));
-  assert.equal(backend.workerRoute, undefined);
-  assert.equal(backend.wasmMemory, 'compatible');
-  assert.deepEqual(backend.diagnostics.owner, owner);
-  assert.equal(backend.diagnostics.text.paragraphs, 0);
-  backend.updateMetrics(metrics);
-  backend.setVisible(true);
-
-  // Shapes and recorded pictures need nothing from CanvasKit.
-  const descriptor = { id: 'picture', generation: 1, kind: 'picture' };
-  const picture = backend.pictures.framePictures.compile(captureOf(red()), descriptor);
-  assert.equal(picture.bytes, 0);
   assert.throws(
-    () => backend.pictures.framePictures.compile(captureOf(red()), descriptor),
-    /Duplicate Web frame picture/,
-  );
-  picture.retire();
-  picture.retire();
-  backend.pictures.retirePictures();
-
-  // Nor do images, captures and path queries: the Vello module has them.
-  const frame = backend.images.createRgbaFrame(new Uint8Array([255, 0, 0, 128]), 1, 1);
-  assert.deepEqual(
-    Array.from(backend.images.imagePixels(frame.descriptor).pixels),
-    [128, 0, 0, 128],
+    () => backend.images.decode({ id: 'bad', kind: 'font', sha256: '' }, new Uint8Array(64)),
+    (error) => error.name === 'VelloError' && error.stage === 'text-font',
   );
   const codec = await backend.images.instantiateCodec(testImage('frames.gif'));
   assert.deepEqual([codec.frameCount, codec.repetitionCount], [3, 2]);
   const animated = await codec.getNextFrame();
   assert.deepEqual([animated.width, animated.height, animated.duration], [8, 6, 100]);
-  const decoded = backend.images.decode(
-    { id: 'image', kind: 'image', sha256: '' },
-    testImage('quad.jpg'),
+  codec.dispose();
+  for (const each of [animated, decoded, unnamed, font]) each.retire();
+
+  // The foreground of a native platform view needs pixels within its frame, which a GPU
+  // that is read back later cannot give.
+  assert.throws(
+    () => backend.pictures.rasterPlatformView(red(), { start: 0, end: 1 }, { x: 0, y: 0 }),
+    /vello-webgpu has no pixels for the foreground of a native platform view/,
   );
-  const capture = backend.pictures.rasterize(captureOf(red()), 40, 20);
-  assert.deepEqual([capture.width, capture.height], [40, 20]);
+  assert.equal(counts.canvases, 0);
+
+  // WebGL2 Vello cannot draw into the canvas of another window.
+  const webgl2 = velloBackend('vello-webgl2', 'webgl2', noVelloRuntime, {
+    runtime: await velloRuntime(),
+  });
+  const { backend: inView } = await open(t, async () => webgl2);
+  assert.equal(inView.dialogWindows, false);
+});
+
+test('a Vello view whose runtime did not start says so in each service', async (t) => {
+  const { backend, counts } = await open(t, async () =>
+    velloBackend('vello-webgpu', 'webgpu', noVelloRuntime),
+  );
+  // Nothing is borrowed and nothing waits for CanvasKit: the display reports the runtime.
+  assert.deepEqual(backend.borrowedServices, []);
+  assert.deepEqual(backend.unavailableServices, []);
+  assert.equal(backend.diagnostics.text.paragraphs, 0);
+  const fails = (call) => assert.throws(call, /The Vello runtime did not start/);
+  fails(() => backend.fonts.registerFont('Family', asset('NotoSansKR.ttf')));
+  fails(() => backend.fonts.registerFallbackFont(undefined, asset('NotoSansKR.ttf')));
+  fails(() =>
+    backend.images.decode({ id: 'font', kind: 'font', sha256: '' }, asset('NotoSansKR.ttf')),
+  );
+  fails(() => backend.images.createRgbaFrame(new Uint8Array(4), 1, 1));
   const { Path } = await import('@urivf/core/ui/path');
   const { Rect } = await import('@urivf/core/ui/rect');
   const path = new Path();
-  path.addOval(Rect.fromLTWH(0, 0, 10, 10));
-  assert.equal(backend.paths.contains(path.snapshot(), { x: 5, y: 5 }), true);
-  assert.equal(backend.paths.contains(path.snapshot(), { x: 0.5, y: 0.5 }), false);
-  codec.dispose();
-  for (const each of [frame, animated, decoded, capture]) each.retire();
-
-  // The foreground of a native platform view needs pixels within its frame, which a GPU
-  // that is read back later cannot give; the build names that, not a missing CanvasKit.
-  assert.throws(
-    () => backend.pictures.rasterPlatformView(red(), { start: 0, end: 1 }, { x: 0, y: 0 }),
-    (error) =>
-      !(error instanceof WebBackendServiceError) &&
-      /vello-webgpu has no pixels for the foreground of a native platform view/.test(error.message),
-  );
-
-  const fails = (call) =>
-    assert.throws(call, (error) => {
-      assert.ok(error instanceof WebBackendServiceError);
-      assert.equal(error.service, 'text-fonts');
-      assert.equal(error.profile, 'vello-webgpu');
-      assert.match(error.message, /vello-webgpu has no text-fonts service/);
-      assert.match(error.message, /build does not supply/);
-      return true;
-    });
-  fails(() => backend.text.layout({ text: 'a' }));
-  fails(() => backend.fonts.registerFont('Family', new Uint8Array(4)));
-  fails(() => backend.fonts.registerFallbackFont(undefined, new Uint8Array(4)));
-  fails(() => backend.images.decode({ id: 'font', kind: 'font', sha256: '' }, new Uint8Array(4)));
+  path.addRect(Rect.fromLTWH(0, 0, 10, 10));
+  fails(() => backend.paths.contains(path.snapshot(), { x: 5, y: 5 }));
+  // Shapes and recorded pictures need nothing of the module.
+  const descriptor = { id: 'picture', generation: 1, kind: 'picture' };
+  backend.pictures.framePictures.compile(captureOf(red()), descriptor).retire();
   assert.equal(counts.canvases, 0);
 });

@@ -12,7 +12,6 @@ import type { PaintCommand } from '@urivf/core/ui/types';
  * How the Vello profiles draw a command or a paint effect.
  *
  * - `direct`: Vello draws every case.
- * - `raster`: Vello draws pixels CanvasKit drew on the CPU, as for paragraphs.
  * - `partial`: Vello draws the cases its scene builder accepts and refuses the others by name.
  * - `refused`: a frame that needs it fails before reaching the GPU, naming it.
  *
@@ -21,7 +20,7 @@ import type { PaintCommand } from '@urivf/core/ui/types';
  * command or effect does not type-check until it is classified here, and the Rust scene
  * builder's tests hold its own table to this one.
  */
-export type VelloSupport = 'direct' | 'raster' | 'partial' | 'refused';
+export type VelloSupport = 'direct' | 'partial' | 'refused';
 
 export const velloCommandSupport: { readonly [Op in PaintCommand['op']]: VelloSupport } =
   Object.freeze({
@@ -38,7 +37,9 @@ export const velloCommandSupport: { readonly [Op in PaintCommand['op']]: VelloSu
     image: 'partial',
     drawImageRect: 'partial',
     drawImageNine: 'partial',
-    paragraph: 'raster',
+    // Glyphs of the fonts the layout chose. A perspective matrix is refused, and so is a
+    // foreground or background paint with a shader, a filter or a blend mode.
+    paragraph: 'partial',
     drawRect: 'partial',
     drawPaint: 'partial',
     drawOval: 'partial',

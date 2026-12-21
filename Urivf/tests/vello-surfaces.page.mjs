@@ -4,6 +4,7 @@ import { builtinEffectPrograms } from '@urivf/core/internal/ui/builtin-effects';
 import { Canvas } from '@urivf/core/ui/canvas';
 import { ColorFilter } from '@urivf/core/ui/color-filter';
 import { freezeFrame } from '@urivf/core/ui/frame';
+import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { encodeFrame } from '@urivf/core/ui/frame-wire';
 import { ImageFilter } from '@urivf/core/ui/image-filter';
 import { MaskFilter } from '@urivf/core/ui/mask-filter';
@@ -15,6 +16,19 @@ import { loadVello } from '@urivf/vello-web/loader';
 import { VelloDisplay } from '/Urivf/sdk/dist/backends/browser/vello/display.js';
 import { openBrowserImage } from '/Urivf/sdk/dist/backends/browser/vello/image-decoders.js';
 import { VelloViewResources } from '/Urivf/sdk/dist/backends/browser/vello/resources.js';
+import { VelloTextService } from '/Urivf/sdk/dist/backends/browser/vello/text.js';
+
+// The module's memory, taken as it is instantiated, for what text keeps in it.
+let wasmMemory;
+for (const name of ['instantiate', 'instantiateStreaming']) {
+  const original = WebAssembly[name];
+  WebAssembly[name] = async (...parameters) => {
+    const result = await original.apply(WebAssembly, parameters);
+    const memory = (result.instance ?? result).exports?.memory;
+    if (memory instanceof WebAssembly.Memory) wasmMemory = memory;
+    return result;
+  };
+}
 
 const owner = Object.freeze({ id: 'vello-surfaces', generation: 1 });
 let sequence = 0;
@@ -232,8 +246,52 @@ function quadrants(half, colors) {
 const solid = (width, height, color) =>
   new Uint8Array(width * height * 4).map((_, index) => color[index % 4]);
 
-/** An image texture and a paragraph raster, drawn through the GPU's own textures. */
-async function textures(runtime, api) {
+const fontFiles = {
+  Roboto: '/sample/urivf-testbed-app-3/assets/fonts/Roboto-regular.ttf',
+  'Noto Sans KR': '/Urivf/sdk/tooling/cli/templates/urivf-app/assets/NotoSansKR.ttf',
+  'Noto Sans Hebrew': '/Urivf/sdk/tooling/cli/templates/urivf-app/assets/NotoSansHebrew.ttf',
+  'Noto Color Emoji': '/Urivf/sdk/tooling/cli/templates/urivf-app/assets/NotoColorEmoji.ttf',
+};
+
+/** The fixed fonts every text of this page is laid out with. */
+async function loadFonts() {
+  const fonts = {};
+  for (const [family, url] of Object.entries(fontFiles))
+    fonts[family] = new Uint8Array(await (await fetch(url)).arrayBuffer());
+  return fonts;
+}
+
+/**
+ * The text of a view on `resources`, as the Vello backend opens it: Parley lays paragraphs
+ * out in the view's store with the fixed fonts, Roboto first.
+ */
+function textOf(resources, fonts) {
+  const registry = new ResourceRegistry();
+  const text = new VelloTextService(owner, resources.shared);
+  text.bind(registry);
+  const [font] = Object.entries(fonts).map(([family, bytes]) => text.registerFont(family, bytes));
+  return {
+    text,
+    input: (content, width, options = {}) => ({
+      text: content,
+      width,
+      font,
+      fontSize: 16,
+      color: 0xff000000,
+      locale: 'en',
+      direction: 'ltr',
+      scale: 1,
+      ...options,
+    }),
+    close() {
+      registry.dispose();
+      text.dispose();
+    },
+  };
+}
+
+/** An image texture and a paragraph layout, each given to the surface once and kept there. */
+async function textures(runtime, api, fonts) {
   const canvas = canvasOf(80, 40);
   const surface = await runtime.open(canvas, api);
   const target = { width: 80, height: 40, scale: 2, left: 0, right: 80, bottom: 40 };
@@ -242,74 +300,376 @@ async function textures(runtime, api) {
     blue = [0, 0, 255, 255],
     white = [255, 255, 255, 255];
   surface.registerImage(1, 1, 4, 4, quadrants(2, [red, green, blue, white]));
+  const resources = new VelloViewResources(owner, () => runtime.openResources());
+  const { text, input, close } = textOf(resources, fonts);
+  // A green letter on its own green background: the line box, whatever the glyph covers.
+  const layout = text.layout(
+    input('M', 20, { fontSize: 8, color: 0xff00ff00, style: { backgroundColor: 0xff00ff00 } }),
+  );
   const image = { id: 'image', generation: 1 };
-  const paragraph = { id: 'paragraph', generation: 1 };
   const frame = freezeFrame({ owner, sequence: ++sequence, metrics: viewMetrics(40, 20) }, [
     { op: 'clear', color: 0xff000000 },
     { op: 'image', resource: image, rect: { x: 0, y: 0, width: 20, height: 20 } },
-    { op: 'paragraph', resource: paragraph, x: 24, y: 4 },
+    { op: 'paragraph', resource: layout.resource, x: 24, y: 4 },
   ]);
   const bytes = encodeFrame(
     frame,
     (resource) => ({ id: resource.id === image.id ? 1 : 2, generation: 1 }),
     { format: 'web' },
   );
-  const result = {};
-  try {
-    surface.submit(bytes, target);
-    result.first = 'accepted';
-  } catch (error) {
-    result.first = error.stage;
-    result.needs = error.rasters;
-  }
-  // A 6x5-unit paragraph at raster scale 2, its local origin 1 unit inside the raster.
-  surface.registerParagraph(2, {
-    generation: 1,
-    scale: 2,
-    phase: 0,
-    left: -1,
-    top: -1,
-    width: 14,
-    height: 12,
-    tile: 8,
-    // The four cells of its 8-unit grid: green on the left, yellow on the right.
-    tiles: [
-      { x: 0, y: 0, width: 8, height: 8 },
-      { x: 8, y: 0, width: 6, height: 8 },
-      { x: 0, y: 8, width: 8, height: 4 },
-      { x: 8, y: 8, width: 6, height: 4 },
-    ],
-    pixels: new Uint8Array([
-      ...solid(8, 8, green),
-      ...solid(6, 8, [255, 255, 0, 255]),
-      ...solid(8, 4, green),
-      ...solid(6, 4, [255, 255, 0, 255]),
-    ]),
-  });
+  const result = { registerParagraph: typeof surface.registerParagraph };
+  const attempt = () => {
+    try {
+      surface.submit(bytes, target);
+      return 'accepted';
+    } catch (error) {
+      return `${error.stage}: ${error.message}`;
+    }
+  };
+  // A frame names the paragraph by identity; the surface has to hold its layout first.
+  result.first = attempt();
+  const source = text.source(layout.resource);
+  surface.registerStoredParagraph(2, 1, source.resources, source.stored);
   result.drawn = surface.submit(bytes, target);
   const data = read(canvas);
   result.stats = surface.takeTextureStats();
-  // The same frame again draws from the kept textures without asking.
+  // The same frame again draws from what the surface keeps.
   surface.submit(bytes, target);
-  result.again = surface.takeTextureStats().uploadedRasterBytes;
+  result.again = surface.takeTextureStats();
+  // The layout leaves the view's store; the surface draws on from its own reference.
+  close();
+  resources.dispose();
+  result.afterStore = attempt();
+  surface.releaseParagraph(2);
+  result.released = attempt();
   await completion(surface);
   surface.dispose();
   canvas.remove();
+  const { x, y, width, height } = layout.lines[0].bounds;
+  result.box = [width, layout.lines[0].height];
+  const left = (24 + x) * 2,
+    top = (4 + y) * 2;
   result.mismatches = compare(data, 80, [
     [10, 10, red],
     [30, 10, green],
     [10, 30, blue],
     [30, 30, white],
-    // Raster pixels are device pixels: the paragraph's origin (24, 4) less one unit lands at
-    // (46, 6); the green tile covers x 46..54, the yellow one 54..60, rows 6..18.
-    [47, 7, green],
-    [53, 12, green],
-    [54, 12, [255, 255, 0, 255]],
-    [59, 17, [255, 255, 0, 255]],
-    [61, 12, [0, 0, 0, 255]],
-    [50, 19, [0, 0, 0, 255]],
-    [45, 12, [0, 0, 0, 255]],
+    // The line box in device pixels: green inside its corners, the clear color around it.
+    [Math.ceil(left) + 1, Math.ceil(top) + 1, green],
+    [Math.floor(left + width * 2) - 2, Math.floor(top + height * 2) - 2, green],
+    [Math.floor(left) - 2, Math.ceil(top) + 1, [0, 0, 0, 255]],
+    [Math.ceil(left + width * 2) + 1, Math.ceil(top) + 1, [0, 0, 0, 255]],
+    [Math.ceil(left) + 1, Math.ceil(top + height * 2) + 1, [0, 0, 0, 255]],
   ]);
+  return result;
+}
+
+/** Pixels of `data` inside a device rectangle that `test` accepts. */
+function count(data, stride, [left, top, right, bottom], test) {
+  let found = 0;
+  const height = data.length / 4 / stride;
+  for (let y = Math.max(0, Math.floor(top)); y < Math.min(height, Math.ceil(bottom)); y++)
+    for (let x = Math.max(0, Math.floor(left)); x < Math.min(stride, Math.ceil(right)); x++) {
+      const at = (y * stride + x) * 4;
+      if (test(data[at], data[at + 1], data[at + 2])) found++;
+    }
+  return found;
+}
+const dark = (r, g, b) => r + g + b < 384;
+const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
+
+/**
+ * Paragraphs laid out with fixed fonts and drawn as glyphs: the same layout at two places and
+ * at another width, ink where the layout says each grapheme is, Korean, English, right to
+ * left and color emoji, backgrounds, decorations and shadows, and the glyph atlas on and off.
+ */
+async function glyphs(runtime, api, fonts) {
+  const result = {};
+  const width = 480,
+    height = 360;
+  const canvas = canvasOf(width, height);
+  const surface = await runtime.open(canvas, api);
+  const target = { width, height, scale: 2, left: 0, right: width, bottom: height };
+  const metrics = viewMetrics(width / 2, height / 2);
+  const resources = new VelloViewResources(owner, () => runtime.openResources());
+  const { text, input, close } = textOf(resources, fonts);
+  const identities = new Map();
+  const wire = (resource) => {
+    if (!identities.has(resource.id)) identities.set(resource.id, identities.size + 1);
+    return { id: identities.get(resource.id), generation: 1 };
+  };
+  const give = (layout) => {
+    const { resources: store, stored } = text.source(layout.resource);
+    surface.registerStoredParagraph(wire(layout.resource).id, 1, store, stored);
+    return layout;
+  };
+  const encoded = (commands) =>
+    encodeFrame(
+      freezeFrame({ owner, sequence: ++sequence, metrics }, [
+        { op: 'clear', color: 0xffffffff },
+        ...commands,
+      ]),
+      wire,
+      { format: 'web' },
+    );
+  const draw = (commands) => {
+    const outcome = surface.submit(encoded(commands), target);
+    return { outcome, data: read(canvas) };
+  };
+  const at = (layout, x, y) => ({ op: 'paragraph', resource: layout.resource, x, y });
+  /** The device rectangle of a paragraph-local box of a paragraph drawn at (x, y). */
+  const device = (x, y, box, pad = 0) => [
+    (x + box.x) * 2 - pad,
+    (y + box.y) * 2 - pad,
+    (x + box.x + box.width) * 2 + pad,
+    (y + box.y + box.height) * 2 + pad,
+  ];
+  const everywhere = [0, 0, width, height];
+
+  // The same layout at two places of one frame: the same pixels, a whole number of device
+  // pixels apart, and ink in the box of every grapheme the layout reports.
+  const content = '한글과 Vello glyph';
+  const wide = give(text.layout(input(content, 200)));
+  const twice = draw([at(wide, 10, 8), at(wide, 10, 68)]);
+  result.outcome = [twice.outcome.paragraphs, twice.outcome.glyphs];
+  result.lines = wide.lines.length;
+  let difference = 0;
+  for (let y = 0; y < 120; y++)
+    for (let x = 0; x < width * 4; x++)
+      difference = Math.max(
+        difference,
+        Math.abs(twice.data[y * width * 4 + x] - twice.data[(y + 120) * width * 4 + x]),
+      );
+  result.places = difference;
+  result.empty = [];
+  let inside = 0;
+  for (let offset = 0; offset < content.length; offset++) {
+    if (content[offset] === ' ') continue;
+    const glyph = text.glyphAt(wide, offset);
+    const ink = count(twice.data, width, device(10, 8, glyph.bounds, 1), dark);
+    if (!ink) result.empty.push(offset);
+    inside += ink;
+  }
+  result.ink = inside;
+  // Nothing is drawn outside the two line boxes and their half-em margin.
+  const box = wide.lines[0].bounds;
+  result.stray =
+    count(twice.data, width, everywhere, dark) -
+    count(twice.data, width, device(10, 8, box, 16), dark) -
+    count(twice.data, width, device(10, 68, box, 16), dark);
+
+  // Another width breaks the same shaped text again: every line has ink, within the width.
+  const narrow = give(text.layout(input(content, 64)));
+  const broken = draw([at(narrow, 10, 8)]);
+  result.narrow = {
+    lines: narrow.lines.length,
+    inked: narrow.lines.filter(
+      (line) => count(broken.data, width, device(10, 8, line.bounds, 1), dark) > 0,
+    ).length,
+    beyond: count(broken.data, width, [(10 + 64) * 2 + 16, 0, width, height], dark),
+    shaped: text.stats.shaping.builds,
+  };
+  // The cursor of each line start sits at the left edge of the ink of that line.
+  result.cursors = narrow.lines.map((line) => {
+    const hit = text.hit(narrow, line.bounds.x + 0.25, line.baseline - 1);
+    return hit.position - line.start;
+  });
+
+  // Upright text stands on whole rows of the target, as Skia draws it: wherever the paragraph
+  // is put, the flat top and foot of a letter fill their rows.
+  const flat = give(text.layout(input('EHEH', 200, { fontSize: 24 })));
+  result.rows = [8.1, 8.3, 8.4].map((y) => {
+    const { data } = draw([at(flat, 10, y)]);
+    const sums = [];
+    for (let row = 0; row < height; row++) {
+      let sum = 0;
+      for (let x = 0; x < width; x++) sum += 255 - data[(row * width + x) * 4 + 1];
+      sums.push(sum);
+    }
+    const first = sums.findIndex((sum) => sum > 0),
+      last = sums.findLastIndex((sum) => sum > 0);
+    return { first, last, top: sums[first] / sums[first + 1], foot: sums[last] / sums[last - 1] };
+  });
+
+  // A background, an underline and a shadow of colors of their own, around black glyphs.
+  const styled = give(
+    text.layout(
+      input('Hg Hg', 200, {
+        fontSize: 24,
+        style: {
+          backgroundColor: 0xff00ff00,
+          decoration: 1,
+          decorationColor: 0xffff0000,
+          decorationThickness: 2,
+          shadows: [{ color: 0xff0000ff, offset: { x: 0, y: 60 }, blurSigma: 0 }],
+        },
+      }),
+    ),
+  );
+  const decorated = draw([at(styled, 10, 8)]);
+  const line = styled.lines[0].bounds;
+  const lineBox = device(10, 8, line);
+  result.styled = {
+    // Green fills the corners of the line box.
+    background: compare(decorated.data, width, [
+      [Math.ceil(lineBox[0]) + 1, Math.ceil(lineBox[1]) + 1, [0, 255, 0, 255]],
+      [Math.floor(lineBox[2]) - 2, Math.ceil(lineBox[1]) + 1, [0, 255, 0, 255]],
+      [Math.ceil(lineBox[0]) - 3, Math.ceil(lineBox[1]) + 1, [255, 255, 255, 255]],
+    ]),
+    glyphs: count(decorated.data, width, lineBox, dark) > 0,
+    // The underline runs the width of the line, in its own color.
+    underline:
+      count(decorated.data, width, lineBox, (r, g, b) => r > 200 && g < 80 && b < 80) /
+      (line.width * 2),
+    // The shadow is the glyphs again, 60 units lower, in blue on the white page.
+    shadow: count(
+      decorated.data,
+      width,
+      device(10, 68, line),
+      (r, g, b) => b > 200 && r < 80 && g < 80,
+    ),
+  };
+
+  // Color emoji come from the bitmaps of the fallback font, and Hebrew from the right edge.
+  const emoji = give(text.layout(input('\u{1f600}\u{1f44d}\u{1f3fd}', 200, { fontSize: 32 })));
+  const hebrew = give(text.layout(input('שלום עולם', 120, { direction: 'rtl' })));
+  const scripts = draw([at(emoji, 10, 8), at(hebrew, 10, 80)]);
+  const pictures = surface.takeTextureStats();
+  result.emoji = {
+    unresolved: emoji.unresolvedGlyphs,
+    // Each emoji is one picture the surface holds as a texture, drawn as one glyph.
+    pictures: [pictures.glyphPictures, pictures.glyphPictureBytes > 0],
+    glyphs: scripts.outcome.glyphs,
+    colored: count(
+      scripts.data,
+      width,
+      device(10, 8, emoji.lines[0].bounds),
+      (r, g, b) => Math.max(r, g, b) - Math.min(r, g, b) > 60,
+    ),
+  };
+  const hebrewLine = hebrew.lines[0].bounds;
+  result.rtl = {
+    right: hebrewLine.x + hebrewLine.width,
+    ink: count(scripts.data, width, device(10, 80, hebrewLine, 1), dark),
+    left: count(scripts.data, width, [0, 150, (10 + hebrewLine.x) * 2 - 8, 220], dark),
+  };
+
+  // Stroked glyphs are outlines: ink, and less of it than the filled glyphs.
+  const big = { fontSize: 48 };
+  const filled = give(text.layout(input('Bo', 200, big)));
+  const stroke = new Paint({ color: 0xff000000, style: 'stroke', strokeWidth: 1 }).snapshot();
+  const outlined = give(text.layout(input('Bo', 200, { ...big, style: { foreground: stroke } })));
+  const strokes = draw([at(filled, 10, 8), at(outlined, 10, 90)]);
+  result.stroke = [
+    count(strokes.data, width, device(10, 90, outlined.lines[0].bounds, 2), dark),
+    count(strokes.data, width, device(10, 8, filled.lines[0].bounds, 2), dark),
+  ];
+
+  // A paint glyphs cannot take is refused by name before the GPU, and the next frame draws.
+  const blended = give(
+    text.layout(
+      input('refused', 200, {
+        style: { foreground: new Paint({ blendMode: 'multiply' }).snapshot() },
+      }),
+    ),
+  );
+  try {
+    surface.submit(encoded([at(blended, 10, 8)]), target);
+    result.refused = ['accepted'];
+  } catch (error) {
+    result.refused = [error.stage, error.unsupported?.reasons];
+  }
+
+  // The glyph atlas: a page of small text, first drawn, drawn again, then scrolled by parts
+  // of a pixel, once from paths and once from the atlas.
+  const page = give(
+    text.layout(
+      input(
+        Array(12)
+          .fill(
+            '다람쥐 헌 쳇바퀴에 타고파. The quick brown fox jumps over the lazy dog 0123456789.',
+          )
+          .join(' '),
+        220,
+        { fontSize: 11 },
+      ),
+    ),
+  );
+  const wait = async () => {
+    for (let turn = 0; turn < 2000; turn++) {
+      if (surface.poll().length) return;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  };
+  // Other letters at another size: what a text new to a warm atlas costs.
+  const fresh = give(
+    text.layout(
+      input(
+        Array(12)
+          .fill('키스의 고유조건은 입술끼리 만나야 한다. Sphinx of black quartz, judge my vow!')
+          .join(' '),
+        220,
+        { fontSize: 12 },
+      ),
+    ),
+  );
+  const timed = async (y, layout = page) => {
+    const bytes = encoded([at(layout, 10, y)]);
+    const start = performance.now();
+    const outcome = surface.submit(bytes, target);
+    const submitted = performance.now() - start;
+    await wait();
+    return { outcome, submitted, finished: performance.now() - start };
+  };
+  result.atlas = { lines: page.lines.length };
+  const pages = {};
+  for (const mode of ['paths', 'atlas', 'pathsAgain']) {
+    surface.setGlyphAtlas(mode === 'atlas');
+    const memory = wasmMemory?.buffer.byteLength;
+    const first = await timed(4);
+    const repeats = [],
+      scrolls = [];
+    for (let frame = 0; frame < 40; frame++) repeats.push(await timed(4));
+    for (let frame = 0; frame < 40; frame++) scrolls.push(await timed(4 - frame * 0.3));
+    const second = await timed(4, fresh);
+    // Read in the task that drew it: a canvas is empty once its frame is shown.
+    pages[mode] = draw([at(page, 10, 4)]).data;
+    await wait();
+    result.atlas[mode] = {
+      glyphs: first.outcome.glyphs,
+      first: [first.submitted, first.finished],
+      fresh: [second.outcome.glyphs, second.submitted, second.finished],
+      repeat: [
+        median(repeats.map((each) => each.submitted)),
+        median(repeats.map((each) => each.finished)),
+      ],
+      scroll: [
+        median(scrolls.map((each) => each.submitted)),
+        median(scrolls.map((each) => each.finished)),
+      ],
+      memory,
+      grown: wasmMemory ? wasmMemory.buffer.byteLength - memory : undefined,
+    };
+  }
+  surface.setGlyphAtlas(false);
+  let most = 0,
+    differing = 0;
+  for (let index = 0; index < pages.paths.length; index++) {
+    const delta = Math.abs(pages.paths[index] - pages.atlas[index]);
+    most = Math.max(most, delta);
+    if (delta > 48) differing++;
+  }
+  result.atlas.difference = [most, differing];
+  result.atlas.ink = [
+    count(pages.paths, width, everywhere, dark),
+    count(pages.atlas, width, everywhere, dark),
+  ];
+  result.fault = surface.takeFault();
+  result.textStats = resources.shared().textStats();
+  close();
+  resources.dispose();
+  surface.dispose();
+  canvas.remove();
   return result;
 }
 
@@ -426,8 +786,8 @@ async function codecs(runtime) {
  * texture, read back only when its bytes are asked for, and drawn again on the surface of a
  * platform-view foreground.
  */
-async function captures(runtime, api) {
-  const result = { failures: [], uploads: [], rasters: [] };
+async function captures(runtime, api, fonts) {
+  const result = { failures: [], uploads: [], sources: 0 };
   const { held, registry, captureOf } = captureOwners();
   const resources = new VelloViewResources(owner, () => runtime.openResources());
   resources.bind(registry);
@@ -440,31 +800,28 @@ async function captures(runtime, api) {
   const nested = record(viewMetrics(30, 20), (c) =>
     c.drawRect(Rect.fromLTWH(20, 12, 6, 6), fill(0xffffff00)),
   );
-  const paragraph = { id: 'paragraph', generation: 1 };
+  // A 6-unit green letter on its own green background, laid out once in the view's store.
+  const { text, input, close: closeText } = textOf(resources, fonts);
+  const paragraph = text.layout(
+    input('M', 20, { fontSize: 6, color: 0xff00ff00, style: { backgroundColor: 0xff00ff00 } }),
+  ).resource;
   const display = new VelloDisplay(
     {
       kindOf: (resource) =>
-        resources.has(resource) ? 'image' : resource.id === 'paragraph' ? 'paragraph' : 'picture',
+        resources.has(resource)
+          ? 'image'
+          : resource.id === pictureResource.id
+            ? 'picture'
+            : text.kindOf(resource),
       pictures: { frame: () => nested },
       images: {
         source: (resource) => resources.source(resource),
         setCaptureTarget: (target) => resources.setCaptureTarget(target),
       },
       paragraphs: {
-        // A 6x5-unit paragraph, green all over, at the scale the surface asks for.
-        raster(resource, scale, tile) {
-          result.rasters.push(scale);
-          const width = 6 * scale,
-            height = 5 * scale;
-          return {
-            left: 0,
-            top: 0,
-            width,
-            height,
-            tile,
-            tiles: [{ x: 0, y: 0, width, height }],
-            pixels: solid(width, height, green),
-          };
+        source(resource) {
+          result.sources++;
+          return text.source(resource);
         },
       },
       setRetirementListener: (listener) => resources.setRetirementListener(listener),
@@ -556,7 +913,7 @@ async function captures(runtime, api) {
 
   // The handle exists at once: nothing was drawn, and the recording is held.
   const image = resources.rasterize(captureOf(recording), 30, 20);
-  result.deferred = { ...held, images: resources.stats.images, rasters: result.rasters.length };
+  result.deferred = { ...held, images: resources.stats.images, sources: result.sources };
   result.status = await submit(drawing(image));
   result.shown = compare(read(canvas), 160, shown(10, 5));
   // Later frames draw the texture the surface kept: nothing is uploaded or drawn again.
@@ -638,7 +995,7 @@ async function captures(runtime, api) {
   display.updateMetrics(metrics);
   result.resizedStatus = await submit(drawing(image));
   result.resized = [canvas.width, canvas.height, ...compare(read(canvas), 200, shown(10, 5))];
-  result.rastersAtScale = [...result.rasters];
+  result.paragraph = [result.sources, text.stats.shaping.builds, text.stats.paragraphs];
 
   // Closing with a read in flight rejects it; every reference then goes once.
   const closing = image.readBytes('rawRgba');
@@ -656,6 +1013,7 @@ async function captures(runtime, api) {
     each.retire();
   }
   result.held = { ...held, ...resources.stats };
+  closeText();
   resources.dispose();
   canvas.remove();
   foreground.remove();
@@ -663,7 +1021,7 @@ async function captures(runtime, api) {
 }
 
 /** Frames through `VelloDisplay`, with a loss part way and closing while frames are pending. */
-async function lifetime(runtime, api) {
+async function lifetime(runtime, api, fonts) {
   const canvas = canvasOf(200, 100);
   // A capture drawn by every frame, whose recording draws an image the view's store holds:
   // the surface that follows the loss takes the pixels from the store and draws the
@@ -672,6 +1030,12 @@ async function lifetime(runtime, api) {
   const resources = new VelloViewResources(owner, () => runtime.openResources());
   resources.bind(registry);
   const magenta = [255, 0, 255, 255];
+  // A paragraph every frame draws: black letters on blue, laid out once. The surface that
+  // follows the loss takes the same layout from the store.
+  const { text, input, close: closeText } = textOf(resources, fonts);
+  const words = text.layout(
+    input('Mg', 60, { fontSize: 20, style: { backgroundColor: 0xff0000ff } }),
+  );
   const kept = resources.createRgbaFrame(solid(2, 2, magenta), 2, 2);
   const capture = resources.rasterize(
     captureOf(
@@ -712,15 +1076,21 @@ async function lifetime(runtime, api) {
   }
   const display = new VelloDisplay(
     {
-      kindOf: (resource) => (resources.has(resource) ? 'image' : 'picture'),
+      kindOf: (resource) =>
+        resources.has(resource)
+          ? 'image'
+          : resource.id === pictureResource.id
+            ? 'picture'
+            : text.kindOf(resource),
       pictures: { frame: () => picture },
       images: {
         source: (resource) => resources.source(resource),
         setCaptureTarget: (target) => resources.setCaptureTarget(target),
       },
       paragraphs: {
-        raster() {
-          throw new Error('no paragraphs');
+        source(resource) {
+          counts.paragraphSources = (counts.paragraphSources ?? 0) + 1;
+          return text.source(resource);
         },
       },
       setRetirementListener: (listener) => resources.setRetirementListener(listener),
@@ -773,6 +1143,7 @@ async function lifetime(runtime, api) {
             resource: capture.descriptor,
             rect: { x: 60, y: 30, width: 20, height: 10 },
           },
+          { op: 'paragraph', resource: words.resource, x: 10, y: 36 },
         ],
         color,
       ),
@@ -801,13 +1172,24 @@ async function lifetime(runtime, api) {
       if (result.status === 'accepted' && frame > 200 && !counts.lastColor) {
         // The display draws right after a recovery: check one frame in its own task.
         const check = submit(0xff00ff00);
-        if (check.status === 'accepted')
-          counts.lastColor = compare(read(canvas), canvas.width, [
+        if (check.status === 'accepted') {
+          const data = read(canvas);
+          counts.lastColor = compare(data, canvas.width, [
             [10, 10, [0, 255, 0, 255]],
             [130, 70, magenta],
           ]).length
             ? 'wrong'
             : 'ok';
+          // The paragraph after the loss: its blue line box, and black glyphs inside it.
+          const { x, y, width, height } = words.lines[0].bounds;
+          const box = [(10 + x) * 2, (36 + y) * 2, (10 + x + width) * 2, (36 + y + height) * 2];
+          counts.lastText = [
+            compare(data, canvas.width, [
+              [Math.ceil(box[0]) + 1, Math.ceil(box[1]) + 1, [0, 0, 255, 255]],
+            ]).length,
+            count(data, canvas.width, box, (r, g, b) => r + g + b < 120) > 0,
+          ];
+        }
       }
     }
     await new Promise(requestAnimationFrame);
@@ -823,6 +1205,9 @@ async function lifetime(runtime, api) {
   capture.retire();
   kept.retire();
   counts.capture = { ...held, ...resources.stats };
+  // One layout served both surfaces: the text was shaped and broken into lines once.
+  counts.text = [text.stats.shaping.builds, text.stats.paragraphs];
+  closeText();
   resources.dispose();
   canvas.remove();
   return { ...counts, outstanding: outstanding.size, generation: display.surfaceGeneration };
@@ -1756,7 +2141,11 @@ async function composite(runtime, api, row, stage) {
         },
         pictures: {},
         images: { setCaptureTarget() {} },
-        paragraphs: {},
+        paragraphs: {
+          source() {
+            throw new Error('no paragraphs');
+          },
+        },
         setRetirementListener() {},
       },
       owner,
@@ -1833,6 +2222,7 @@ try {
   results.codecs = await codecs(runtime);
   const probe = await (await fetch('/Urivf/tests/effects/probe/effect.json')).json();
   const quadrants = await (await fetch('/Urivf/tests/effects/quadrants/effect.json')).json();
+  const fonts = await loadFonts();
   for (const api of ['webgpu', 'webgl2']) {
     const result = (results[api] = {});
     result.effects = await effects(runtime, api, probe, quadrants);
@@ -1840,9 +2230,10 @@ try {
     result.pixels = await pixels(runtime, api);
     result.partial = await partial(runtime, api);
     Object.assign(result, await refusals(runtime, api));
-    result.textures = await textures(runtime, api);
-    result.captures = await captures(runtime, api);
-    result.lifetime = await lifetime(runtime, api);
+    result.textures = await textures(runtime, api, fonts);
+    result.glyphs = await glyphs(runtime, api, fonts);
+    result.captures = await captures(runtime, api, fonts);
+    result.lifetime = await lifetime(runtime, api, fonts);
   }
   const [a, b] = [results.webgpu.pixels.data, results.webgl2.pixels.data];
   results.maxDifference = a.reduce(

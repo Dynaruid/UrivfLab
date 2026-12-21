@@ -104,7 +104,8 @@ const labels = (p) =>
       .filter((x) => x[2] > 0 && x[2] < innerHeight),
   );
 const shot = async (p) => PNG.sync.read(await p.screenshot());
-function diff(a, b, region = { x: 0, y: 0, width: a.width, height: a.height }) {
+/** Counts the pixels of a region that differ by more than `level` in a channel. */
+function diff(a, b, region = { x: 0, y: 0, width: a.width, height: a.height }, level = 32) {
   assert.equal(a.width, b.width);
   assert.equal(a.height, b.height);
   let max = 0,
@@ -115,7 +116,7 @@ function diff(a, b, region = { x: 0, y: 0, width: a.width, height: a.height }) {
       let delta = 0;
       for (let k = 0; k < 3; k++) delta = Math.max(delta, Math.abs(a.data[i + k] - b.data[i + k]));
       max = Math.max(max, delta);
-      if (delta > 32) changed++;
+      if (delta > level) changed++;
     }
   return { max, changed, percent: +((changed * 100) / region.width / region.height).toFixed(4) };
 }
@@ -332,7 +333,11 @@ async function magnifier() {
     const lens = { x: (x + 7) * 2, y: (y - 55) * 2, width: 260, height: 150 };
     const delta = diff(reference, image, lens);
     console.log(profile, 'magnifier', delta);
-    assert.ok(delta.percent < 3, profile + ' magnifier');
+    // Each renderer draws its own glyphs. Skia lightens the edges of dark text and Vello
+    // blends the coverage as it is, so the edges of the magnified text differ. No stroke is
+    // in one lens and missing from the other.
+    assert.ok(delta.percent < 5, profile + ' magnifier');
+    assert.equal(diff(reference, image, lens, 128).changed, 0, profile + ' magnifier strokes');
     await touch('touchEnd', []);
     await delay(900);
     // A frame the renderer refused would have stopped the display and its semantics.
@@ -352,7 +357,21 @@ async function effects() {
       if (!refs.has(name)) refs.set(name, a);
       const delta = diff(refs.get(name), a);
       console.log(profile, name, delta);
-      if (name === 'scene') assert.equal(delta.changed, 0);
+      if (name === 'scene') {
+        // What the effects draw is the same pixel for pixel. The labels beside them are each
+        // renderer's own glyphs, which differ at their edges and nowhere by a whole stroke.
+        const previews = await p.evaluate(() =>
+          Array.from(document.querySelectorAll('[aria-label$=" preview"]'), (preview) => {
+            const { x, y, width, height } = preview.getBoundingClientRect();
+            return { x, y, width, height };
+          }),
+        );
+        assert.ok(previews.length >= 4, profile + ' previews');
+        for (const preview of previews)
+          assert.equal(diff(refs.get(name), a, preview).changed, 0, profile + ' preview');
+        assert.ok(delta.percent < 0.5, profile + ' scene');
+        assert.equal(diff(refs.get(name), a, undefined, 128).changed, 0, profile + ' strokes');
+      }
     }
     await tap(p, 'Platform views', 900);
     await check('dom');
@@ -448,19 +467,24 @@ async function paths() {
     const requests = await p.evaluate(() => [
       window.glRequests ?? 0,
       performance.getEntriesByType('resource').filter((e) => e.name.includes('vello')).length,
+      performance
+        .getEntriesByType('resource')
+        .filter((e) => /canvaskit|native-manifest/.test(e.name)).length,
     ]);
     assert.equal(s.profile, profile || profiles[0]);
     assert.equal(requests[0], 0);
     if (!profile) assert.equal(requests[1], 0);
+    // A Vello view asks nothing of the CanvasKit its build supplies, text and fonts included.
+    else assert.equal(requests[2], 0, profile + ' requests of CanvasKit');
     assert.equal(
       s.path,
       profile || mode === 'worker-shared' ? 'direct' : mode === 'auto' ? 'worker-shared' : mode,
     );
     if (mode === 'worker-shared') assert.equal(s.failures[0].stage, 'worker-script');
     console.log(profile, mode, s.path, s.profile, s.failures, requests);
-    // Vello takes text and fonts alone from the CanvasKit this build supplies; Ganesh borrows
-    // none.
-    assert.deepEqual(s.borrowedServices, profile ? ['text-fonts'] : []);
+    // Every service of a view is its own renderer's: Vello takes nothing from the CanvasKit
+    // this build supplies.
+    assert.deepEqual(s.borrowedServices, []);
     assert.deepEqual(s.unavailableServices, []);
     for (const name of await p.evaluate(() =>
       performance
@@ -623,9 +647,8 @@ async function benchmark() {
         p95: info.p95Ms,
         frames: [info.accepted, info.gpuRetired],
         requests: info.paragraphRequests,
-        misses: info.paragraphRasterizations,
+        glyphs: info.glyphs,
         resource: info.resourceUploadBytes,
-        raster: info.rasterUploadBytes,
         textures: info.textureBytes,
       };
       console.log(JSON.stringify(result));

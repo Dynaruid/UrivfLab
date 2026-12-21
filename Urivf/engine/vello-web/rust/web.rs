@@ -19,11 +19,12 @@ use crate::effect::{Program, Wgsl};
 use crate::passes::{self, GpuFrame, GpuPasses};
 use crate::plan::{Plan, Planner, MAX_PASSES};
 use crate::resources::VelloResources;
-use crate::scene::{self, ImageInfo, Library, Placement, Raster, SceneError, Tile};
+use crate::scene::{self, ImageInfo, Library, Placement, SceneError};
+use crate::text;
 use crate::wire;
 
 /// Changes whenever the exported functions or their arguments change.
-const ABI_VERSION: u32 = 6;
+const ABI_VERSION: u32 = 7;
 /// Effect programs a surface holds, the SDK's own included.
 const MAX_PROGRAMS: usize = 256;
 /// Vello sizes its scene in `u16`.
@@ -31,10 +32,14 @@ const MAX_SCENE_DIMENSION: u32 = u16::MAX as u32;
 /// Image textures, captures included, as much as CanvasKit keeps for decoded images
 /// (`webImageByteBudget`).
 const IMAGE_BYTES: usize = 256 * 1024 * 1024;
-/// Paragraph rasters. Rasters no frame drew lately make way for new ones.
-const RASTER_BYTES: usize = 128 * 1024 * 1024;
-/// Paragraph raster textures take identities above every image's.
-const RASTER_TEXTURES: u64 = 1 << 32;
+/// Bytes of the glyph pictures one surface keeps as textures: color emoji of the paragraphs
+/// it holds, about 70 KiB each in the usual strike.
+const GLYPH_PICTURE_BYTES: usize = 64 * 1024 * 1024;
+/// The most passes of a frame whose glyphs come from the glyph atlas: half of what Vello
+/// keeps an unused glyph for.
+const ATLAS_PASSES: usize = 32;
+/// Texture identities of glyph pictures, above those of images and below a plan's own.
+const GLYPH_TEXTURES: u64 = 1 << 40;
 
 thread_local! {
     static LAST_PANIC: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -71,26 +76,8 @@ fn numbers(values: impl IntoIterator<Item = u32>) -> js_sys::Array {
 }
 
 fn scene_failure(error: SceneError) -> JsValue {
-    if let SceneError::Rasters(needs, _) = &error {
-        // The SDK rasterizes these paragraphs and submits the frame again. Each need is
-        // `id, scale, phase, left, top, right, bottom, cell count`, then the cells' columns
-        // and rows.
-        let value = fail("frame-rasters", &error);
-        let mut list: Vec<f64> = Vec::new();
-        for need in needs {
-            let v = need.visible;
-            list.extend([f64::from(need.id), need.scale, need.phase, v.x0, v.y0, v.x1, v.y1]);
-            list.push(need.cells.len() as f64);
-            for [column, row] in &need.cells {
-                list.extend([f64::from(*column), f64::from(*row)]);
-            }
-        }
-        let _ = js_sys::Reflect::set(
-            &value,
-            &"needs".into(),
-            &js_sys::Float64Array::from(list.as_slice()),
-        );
-        return value;
+    if let SceneError::Glyphs { .. } = &error {
+        return fail("frame-glyphs", error);
     }
     let SceneError::Unsupported(unsupported) = &error else {
         return fail("frame-scene", error);
@@ -215,14 +202,16 @@ pub struct VelloSurface {
     /// The largest target width or height this GPU accepts.
     max_dimension: u32,
     image_bytes: usize,
+    /// Bytes of the glyph picture textures, the last identity given to one, how many of the
+    /// paragraphs held show each, and the pictures each paragraph shows.
+    glyph_bytes: usize,
+    next_glyph_texture: u64,
+    glyph_users: HashMap<text::PictureKey, u32>,
+    paragraph_pictures: HashMap<u32, Vec<text::PictureKey>>,
     /// Images drawn on this surface, which alone can be read back from it.
     rendered: HashSet<u32>,
-    raster_bytes: usize,
-    /// Counts the frames drawn, to find the rasters drawn least recently.
-    frames: u64,
-    next_raster_texture: u64,
-    /// Raster texture bytes uploaded since the last call to `take_upload_bytes`.
-    uploaded: usize,
+    /// Whether glyphs are drawn from Vello's glyph atlas, or as paths each frame.
+    atlas: bool,
     /// A frame built by `stage` that `present` draws.
     staged: Option<Staged>,
 }
@@ -233,7 +222,6 @@ struct Staged {
     sequence: f64,
     width: u32,
     height: u32,
-    tiles: Vec<u64>,
 }
 
 impl VelloSurface {
@@ -243,12 +231,31 @@ impl VelloSurface {
             library: Library::default(),
             max_dimension,
             image_bytes: 0,
+            glyph_bytes: 0,
+            next_glyph_texture: 0,
+            glyph_users: HashMap::new(),
+            paragraph_pictures: HashMap::new(),
             rendered: HashSet::new(),
-            raster_bytes: 0,
-            frames: 0,
-            next_raster_texture: RASTER_TEXTURES,
-            uploaded: 0,
+            atlas: false,
             staged: None,
+        }
+    }
+
+    /// One paragraph fewer shows each of these glyph pictures; one no paragraph shows goes.
+    fn drop_glyph_pictures(&mut self, keys: &[text::PictureKey]) {
+        for key in keys {
+            let Some(users) = self.glyph_users.get_mut(key) else {
+                continue;
+            };
+            *users -= 1;
+            if *users > 0 {
+                continue;
+            }
+            self.glyph_users.remove(key);
+            if let Some((texture, width, height)) = self.library.glyph_pictures.remove(key) {
+                self.glyph_bytes -= width as usize * height as usize * 4;
+                self.free_texture(texture);
+            }
         }
     }
 
@@ -297,88 +304,37 @@ impl VelloSurface {
         Ok(())
     }
 
-    fn drop_raster(&mut self, id: u32) -> bool {
-        let Some(raster) = self.library.rasters.remove(&id) else {
-            return false;
-        };
-        self.raster_bytes -= raster.bytes;
-        for tile in raster.tiles {
-            self.free_texture(tile.texture);
-        }
-        true
-    }
-
-    /// Frees the raster tiles drawn least recently, not by the last frame, until `wanted`
-    /// more bytes fit the budget. A paragraph scrolled through keeps the tiles it shows.
-    fn evict_rasters(&mut self, wanted: usize) {
-        while self.raster_bytes + wanted > RASTER_BYTES {
-            let oldest = self
-                .library
-                .rasters
-                .iter()
-                .flat_map(|(&id, raster)| raster.tiles.iter().map(move |tile| (id, tile)))
-                .filter(|(_, tile)| tile.used < self.frames)
-                .min_by_key(|(_, tile)| tile.used)
-                .map(|(id, tile)| (id, tile.texture));
-            let Some((id, texture)) = oldest else {
-                break;
-            };
-            let raster = self.library.rasters.get_mut(&id).unwrap();
-            let at = raster.tiles.iter().position(|tile| tile.texture == texture).unwrap();
-            let tile = raster.tiles.remove(at);
-            let bytes = tile.width as usize * tile.height as usize * 4;
-            raster.bytes -= bytes;
-            if raster.tiles.is_empty() {
-                self.library.rasters.remove(&id);
-            }
-            self.raster_bytes -= bytes;
-            self.free_texture(texture);
-        }
-    }
-
-    /// Marks the raster tiles a frame draws as drawn by frame `frame`.
-    fn touch_tiles(&mut self, textures: &[u64], frame: u64) {
-        if textures.is_empty() {
-            return;
-        }
-        let textures: HashSet<u64> = textures.iter().copied().collect();
-        for raster in self.library.rasters.values_mut() {
-            for tile in &mut raster.tiles {
-                if textures.contains(&tile.texture) {
-                    tile.used = frame;
-                }
-            }
-        }
-    }
-
-    /// Builds the passes of a frame placed in a `width` by `height` target. Returns the plan,
-    /// the paragraph raster tiles it draws, and what `stage` reports of the frame.
+    /// Builds the passes of a frame placed in a `width` by `height` target. Returns the plan
+    /// and what `stage` reports of the frame. Glyphs are built with this surface's resources,
+    /// which draw the plan.
     fn plan(
         &mut self,
         frame: &wire::Frame,
         width: u32,
         height: u32,
         placement: Placement,
-    ) -> Result<(Plan, Vec<u64>, Vec<f64>), JsValue> {
-        let mut planner = Planner::new(width, height, &self.library.programs);
-        let built = scene::build(frame, &self.library, placement, &mut planner);
-        let outcome = match built {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                drop(planner);
-                if let SceneError::Rasters(_, tiles) = &error {
-                    // Tiles the frame draws stay while the missing ones are registered.
-                    self.touch_tiles(tiles, self.frames);
-                }
-                return Err(scene_failure(error));
+    ) -> Result<(Plan, Vec<f64>), JsValue> {
+        let mut atlas = self.atlas;
+        let (plan, outcome) = loop {
+            let mut planner = Planner::new(width, height, &self.library.programs)
+                .with_glyphs(&mut self.gpu.resources, atlas);
+            let outcome = scene::build(frame, &self.library, placement, &mut planner)
+                .map_err(scene_failure)?;
+            let plan = planner.finish().ok_or_else(|| {
+                fail(
+                    "frame-scene",
+                    format!("the frame's effects need more than {MAX_PASSES} passes"),
+                )
+            })?;
+            // Vello ages its glyph atlas once a pass and drops what it has not seen for 64
+            // of them, so a frame of many passes could lose glyphs its later passes draw.
+            // Such a frame is built again from paths.
+            if atlas && outcome.glyphs > 0 && plan.passes.len() > ATLAS_PASSES {
+                atlas = false;
+                continue;
             }
+            break (plan, outcome);
         };
-        let plan = planner.finish().ok_or_else(|| {
-            fail(
-                "frame-scene",
-                format!("the frame's effects need more than {MAX_PASSES} passes"),
-            )
-        })?;
         // Validate every intermediate before any surface in a split frame can present.
         for &(width, height) in &plan.textures {
             scene_size(width, height, self.max_dimension)?;
@@ -397,8 +353,9 @@ impl VelloSurface {
             f64::from(effects.builtins),
             f64::from(effects.vello_blurs),
             f64::from(effects.shader_paints),
+            f64::from(outcome.glyphs),
         ];
-        Ok((plan, outcome.tiles, result))
+        Ok((plan, result))
     }
 
     fn image_fits(&self, id: u32, width: u32, height: u32) -> Result<usize, JsValue> {
@@ -785,9 +742,8 @@ impl VelloSurface {
     /// Draws a recording into a `width` by `height` texture of its own, one pixel a frame unit,
     /// and keeps the texture as image `id`. Frames then draw the image by identity, and
     /// nothing is read back. The recording runs through the same planner as a frame, with
-    /// the pictures, images, paragraph rasters and programs this surface holds; it fails as
-    /// `stage` does, with `frame-rasters` for a paragraph whose raster is missing. Returns
-    /// what `stage` returns.
+    /// the pictures, images, paragraphs and programs this surface holds; it fails as `stage`
+    /// does. Returns what `stage` returns.
     pub fn render_image(
         &mut self,
         id: u32,
@@ -802,7 +758,7 @@ impl VelloSurface {
         let size = self.image_fits(id, width, height)?;
         let frame = decode(bytes)?;
         let whole = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
-        let (plan, tiles, result) = self.plan(
+        let (plan, result) = self.plan(
             &frame,
             width,
             height,
@@ -814,8 +770,6 @@ impl VelloSurface {
         )?;
         self.gpu
             .render_image(u64::from(id), &plan, &self.library.programs, width, height)?;
-        self.frames += 1;
-        self.touch_tiles(&tiles, self.frames);
         self.image_bytes += size;
         self.rendered.insert(id);
         self.library.images.insert(
@@ -856,152 +810,90 @@ impl VelloSurface {
         true
     }
 
-    /// Keeps tiles of a paragraph raster drawn at `scale` pixels per unit and `phase` pixels
-    /// right. Raster pixel (0, 0) is the paragraph's local point (`left`, `top`); the raster
-    /// is `width` by `height` pixels in a grid of `tile` pixel squares. `tiles` holds `x, y,
-    /// width, height` for each tile given; `pixels` their premultiplied RGBA rows in turn.
-    ///
-    /// Tiles of the raster the surface holds already, at the same scale, phase and grid, join
-    /// it; any other raster of the paragraph is replaced.
-    #[allow(clippy::too_many_arguments)]
-    pub fn register_paragraph(
+    /// Holds paragraph `stored` of the view's resource store as paragraph `id`, which frames
+    /// name with `generation`. Nothing is copied or uploaded: the surface shares the layout,
+    /// and draws its glyphs from the fonts the layout chose.
+    pub fn register_stored_paragraph(
         &mut self,
         id: u32,
         generation: f64,
-        scale: f64,
-        phase: f64,
-        left: f64,
-        top: f64,
-        width: u32,
-        height: u32,
-        tile: u32,
-        tiles: &[f64],
-        pixels: &[u8],
+        resources: &VelloResources,
+        stored: u32,
     ) -> Result<(), JsValue> {
-        let placed = scale.is_finite()
-            && scale > 0.0
-            && (0.0..1.0).contains(&phase)
-            && left.is_finite()
-            && top.is_finite();
-        if !placed
-            || tile == 0
-            || !tiles.len().is_multiple_of(4)
-        {
-            return Err(fail("image-size", "invalid paragraph raster placement"));
-        }
-        let bytes = pixels.len();
-        if bytes > RASTER_BYTES {
-            return Err(fail(
-                "raster-budget",
-                format!("paragraph raster tiles of {bytes} bytes exceed {RASTER_BYTES}"),
-            ));
-        }
-        let joins = self.library.rasters.get(&id).is_some_and(|raster| {
-            raster.generation == generation
-                && raster.scale == scale
-                && raster.phase == phase
-                && raster.left == left
-                && raster.top == top
-                && (raster.width, raster.height, raster.tile) == (width, height, tile)
-        });
-        if !joins {
-            self.drop_raster(id);
-        }
-        self.evict_rasters(bytes);
-        if self.raster_bytes + bytes > RASTER_BYTES {
-            return Err(fail(
-                "raster-budget",
-                format!(
-                    "paragraph rasters drawn by one frame would hold more than {RASTER_BYTES} bytes"
-                ),
-            ));
-        }
-        let mut placed: Vec<Tile> = Vec::with_capacity(tiles.len() / 4);
-        let mut at = 0;
-        for values in tiles.chunks_exact(4) {
-            let [x, y, w, h] = [values[0], values[1], values[2], values[3]].map(|v| v as u32);
-            let size = w as usize * h as usize * 4;
-            let rows = pixels.get(at..at + size);
-            let outside = !x.is_multiple_of(tile)
-                || !y.is_multiple_of(tile)
-                || w > tile
-                || h > tile
-                || u64::from(x) + u64::from(w) > u64::from(width)
-                || u64::from(y) + u64::from(h) > u64::from(height);
-            let result = match rows {
-                None => Err(fail("image-size", "paragraph raster pixels end early")),
-                Some(_) if outside => Err(fail("image-size", "paragraph raster tile off its grid")),
-                Some(rows) => {
-                    let texture = self.next_raster_texture;
-                    self.next_raster_texture += 1;
-                    self.upload(texture, w, h, rows).map(|()| texture)
+        let paragraph = resources.paragraph(stored)?;
+        self.release_paragraph(id);
+        // Color emoji a font holds as pictures become textures here, one for each picture
+        // however many paragraphs show it. Vello draws every other glyph from its font.
+        let mut held = Vec::new();
+        for run in &paragraph.runs {
+            for picture in &run.pictures {
+                let key = picture.key(&run.font);
+                if held.contains(&key) {
+                    continue;
                 }
-            };
-            let texture = match result {
-                Ok(texture) => texture,
-                Err(error) => {
-                    for tile in &placed {
-                        self.free_texture(tile.texture);
-                    }
+                if let Some(users) = self.glyph_users.get_mut(&key) {
+                    *users += 1;
+                    held.push(key);
+                    continue;
+                }
+                let added = picture
+                    .pixels(&run.font)
+                    .map_err(|error| fail(error.stage(), error))
+                    .and_then(|pixels| {
+                        let bytes = pixels.data.len();
+                        if self.glyph_bytes + bytes > GLYPH_PICTURE_BYTES {
+                            return Err(fail(
+                                "image-budget",
+                                format!(
+                                    "glyph pictures would hold {} bytes, more than {GLYPH_PICTURE_BYTES}",
+                                    self.glyph_bytes + bytes
+                                ),
+                            ));
+                        }
+                        self.next_glyph_texture += 1;
+                        let texture = GLYPH_TEXTURES + self.next_glyph_texture;
+                        self.upload(texture, pixels.width, pixels.height, &pixels.data)?;
+                        self.glyph_bytes += bytes;
+                        self.library
+                            .glyph_pictures
+                            .insert(key, (texture, pixels.width, pixels.height));
+                        self.glyph_users.insert(key, 1);
+                        Ok(())
+                    });
+                if let Err(error) = added {
+                    self.drop_glyph_pictures(&held);
                     return Err(error);
                 }
-            };
-            placed.push(Tile {
-                texture,
-                x,
-                y,
-                width: w,
-                height: h,
-                used: self.frames,
-            });
-            at += size;
-        }
-        self.raster_bytes += bytes;
-        self.uploaded += bytes;
-        let raster = self.library.rasters.entry(id).or_insert_with(|| Raster {
-            generation,
-            scale,
-            phase,
-            left,
-            top,
-            width,
-            height,
-            tile,
-            tiles: Vec::new(),
-            bytes: 0,
-        });
-        let mut replaced = Vec::new();
-        for tile in placed {
-            // A tile given again replaces the one held.
-            if let Some(at) = raster.tiles.iter().position(|held| (held.x, held.y) == (tile.x, tile.y)) {
-                let old = raster.tiles.remove(at);
-                raster.bytes -= old.width as usize * old.height as usize * 4;
-                replaced.push(old);
+                held.push(key);
             }
-            raster.bytes += tile.width as usize * tile.height as usize * 4;
-            raster.tiles.push(tile);
         }
-        for old in replaced {
-            self.raster_bytes -= old.width as usize * old.height as usize * 4;
-            self.free_texture(old.texture);
-        }
+        // A staged frame holds what it draws already.
+        self.library.paragraphs.insert(id, (generation, paragraph));
+        self.paragraph_pictures.insert(id, held);
         Ok(())
     }
 
     pub fn release_paragraph(&mut self, id: u32) -> bool {
-        self.drop_raster(id)
+        if let Some(held) = self.paragraph_pictures.remove(&id) {
+            self.drop_glyph_pictures(&held);
+        }
+        self.library.paragraphs.remove(&id).is_some()
     }
 
-    /// `[image textures, image bytes, paragraph rasters, raster bytes, raster bytes uploaded
-    /// since the last call]`.
+    /// Draws glyphs from Vello's glyph atlas, or as paths each frame. Frames staged from now
+    /// on follow it.
+    pub fn set_glyph_atlas(&mut self, enabled: bool) {
+        self.atlas = enabled;
+    }
+
+    /// `[image textures, image bytes, paragraphs, glyph pictures, glyph picture bytes]`.
     pub fn take_texture_stats(&mut self) -> Vec<f64> {
-        let uploaded = std::mem::take(&mut self.uploaded);
         vec![
             self.library.images.len() as f64,
             self.image_bytes as f64,
-            self.library.rasters.len() as f64,
-            self.raster_bytes as f64,
-            uploaded as f64,
+            self.library.paragraphs.len() as f64,
+            self.library.glyph_pictures.len() as f64,
+            self.glyph_bytes as f64,
         ]
     }
 
@@ -1059,7 +951,7 @@ impl VelloSurface {
             ));
         }
         let content = Rect::new(f64::from(left), 0.0, f64::from(right), f64::from(bottom));
-        let (plan, tiles, result) = self.plan(
+        let (plan, result) = self.plan(
             &frame,
             width,
             height,
@@ -1075,7 +967,6 @@ impl VelloSurface {
             sequence,
             width,
             height,
-            tiles,
         });
         Ok(result)
     }
@@ -1093,13 +984,10 @@ impl VelloSurface {
             sequence,
             width,
             height,
-            tiles,
         } = staged;
         self.gpu
-            .render(&plan, &self.library.programs, width, height, sequence)?;
-        self.frames += 1;
-        self.touch_tiles(&tiles, self.frames);
-        Ok(())
+            .render(&plan, &self.library.programs, width, height, sequence)
+
     }
 
     /// Drops a staged frame without drawing it.

@@ -232,7 +232,7 @@
       },
       "nativeAbi": {
         "host": null,
-        "vello": 6
+        "vello": 7
       },
       "wireAbi": 10,
       "capabilities": {
@@ -295,7 +295,7 @@
       },
       "nativeAbi": {
         "host": null,
-        "vello": 6
+        "vello": 7
       },
       "wireAbi": 10,
       "capabilities": {

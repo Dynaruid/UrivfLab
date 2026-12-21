@@ -28,7 +28,7 @@ use crate::scene::{
 };
 use crate::shadow::BlurredShape;
 
-/// Plan textures take scene texture identities above every image and raster.
+/// Plan textures take scene texture identities above every image.
 pub const PLAN_TEXTURES: u64 = 1 << 48;
 /// Bytes of the frame block every program may read at 0/2.
 pub const FRAME_BYTES: usize = 32;
@@ -238,6 +238,9 @@ impl Target {
 /// Records a frame into passes. The bottom target is the canvas.
 pub struct Planner<'a> {
     programs: &'a Programs,
+    /// The resources of the surface that draws the plan, which hold what Vello keeps of
+    /// glyphs, and whether glyphs go through its atlas. Without them glyphs are not drawn.
+    glyphs: Option<(&'a mut vello_gpu::Resources, bool)>,
     canvas: Area,
     targets: Vec<Target>,
     plan: Plan,
@@ -254,11 +257,18 @@ impl<'a> Planner<'a> {
         let canvas = Area::new(0, 0, width as i32, height as i32);
         Self {
             programs,
+            glyphs: None,
             canvas,
             targets: vec![Target::new(canvas)],
             plan: Plan::default(),
             overflow: false,
         }
+    }
+
+    /// Draws glyphs with the resources of the surface the plan is for.
+    pub fn with_glyphs(mut self, resources: &'a mut vello_gpu::Resources, atlas: bool) -> Self {
+        self.glyphs = Some((resources, atlas));
+        self
     }
 
     /// The passes, the last of which draws the canvas. `None` when the frame needs more
@@ -758,6 +768,33 @@ fn shape_bounds(shape: &Shape) -> Rect {
 }
 
 impl Composer for Planner<'_> {
+    fn glyphs(
+        &mut self,
+        transform: Affine,
+        glyphs: &crate::scene::Glyphs<'_>,
+        color: u32,
+        stroke: Option<f64>,
+    ) -> Result<(), String> {
+        let target = self.targets.last_mut().unwrap();
+        let offset = target.offset();
+        let Some(scene) = target.scene.as_mut() else {
+            return Ok(());
+        };
+        target.drew = true;
+        match self.glyphs.as_mut() {
+            Some((resources, atlas)) => crate::scene::draw_glyphs(
+                scene,
+                resources,
+                *atlas,
+                offset * transform,
+                glyphs,
+                color,
+                stroke,
+            ),
+            None => Ok(()),
+        }
+    }
+
     fn clear_target(&mut self, color: u32) {
         self.targets[0].clear = color;
     }

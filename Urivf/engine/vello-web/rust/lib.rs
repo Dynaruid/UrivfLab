@@ -15,6 +15,7 @@ mod plan;
 mod scene;
 mod shadow;
 mod store;
+mod text;
 mod wire;
 
 #[cfg(target_arch = "wasm32")]

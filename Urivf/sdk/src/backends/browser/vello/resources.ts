@@ -120,7 +120,8 @@ function failed(errors: unknown[], message: string): void {
 
 /**
  * What a Vello view holds apart from its surfaces: decoded images, image codecs, captures and
- * path queries. Pixels live in the module's resource store, which no surface owns, so a view
+ * path queries, and the store its text keeps fonts and paragraphs in. Pixels live in the
+ * module's resource store, which no surface owns, so a view
  * decodes images and answers path queries before a surface opens and keeps every image when a
  * device is lost. A capture holds its recording and is drawn by the surface that first shows
  * or reads it.
@@ -162,10 +163,14 @@ export class VelloViewResources {
     if (this.closed) throw new Error('The resources of the Vello view are closed');
     if (!this.open)
       throw new Error(
-        'The Vello runtime did not start, so the view decodes no image and answers no path query',
+        'The Vello runtime did not start, so the view lays out no text, decodes no image and ' +
+          'answers no path query',
       );
     return (this.store ??= this.open());
   }
+
+  /** The store of the view, which its text shares. Throws where the module did not start. */
+  readonly shared = (): VelloResources => this.held;
 
   private allocate(kind: string): ResourceId {
     const prefix = `${this.owner.id}:${this.owner.generation}:${kind}`;

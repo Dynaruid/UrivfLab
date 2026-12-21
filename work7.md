@@ -369,26 +369,154 @@ Vello 뷰가 CanvasKit에서 빌리는 것은 텍스트·폰트뿐이다. 이미
 
 #### 빌드와 폰트 등록
 
-- [ ] w7.2에서 활성화한 `vello_gpu/text`를 사용한다. Parley를 같은 Wasm 모듈에 넣고 Rust 버전, `wasm32-unknown-unknown` 빌드, 폰트 타입 호환성을 검증한 버전으로 잠근다.
-- [ ] 앱·스타일시트·대체 폰트의 바이트와 폰트 파일 내 인덱스를 [폰트 카탈로그](Urivf/src/hosting/text-fonts.ts)에 연결한다. Parley가 선택한 실제 폰트를 Vello에서도 사용한다. 이름으로 다시 찾지 않는다. 대체 폰트가 뒤늦게 등록되면 해당 문단을 재배치하되 이미 제출한 프레임의 폰트는 완료까지 보유한다.
+- [x] w7.2에서 활성화한 `vello_gpu/text`를 사용한다. Parley를 같은 Wasm 모듈에 넣고 Rust 버전, `wasm32-unknown-unknown` 빌드, 폰트 타입 호환성을 검증한 버전으로 잠근다. Parley 0.13.0, glifo 0.6.0과 skrifa 0.50.0을 `=`로 고정해 같은 모듈에 넣었다. Parley가 고른 폰트의 타입이 `vello_gpu`가 그리는 타입과 같다. 시스템 폰트는 쓰지 않는다. 웹 폰트를 읽으려고 wuff 0.2.10을 더했다.
+- [x] 앱·스타일시트·대체 폰트의 바이트와 폰트 파일 내 인덱스를 [폰트 카탈로그](Urivf/src/hosting/text-fonts.ts)에 연결한다. Parley가 선택한 실제 폰트를 Vello에서도 사용한다. 이름으로 다시 찾지 않는다. 대체 폰트가 뒤늦게 등록되면 해당 문단을 재배치하되 이미 제출한 프레임의 폰트는 완료까지 보유한다. 세 종류 모두 [text.ts](Urivf/sdk/src/backends/browser/vello/text.ts)의 같은 등록 경로로 저장소의 `addFont`에 들어가고, 카탈로그마다 `openFontSet`으로 폰트 순서를 넘긴다. 글리프 묶음이 Parley가 고른 폰트 바이트, 인덱스와 가변 좌표를 그대로 갖는다. 대체 폰트를 등록하면 카탈로그 세대가 바뀌어 그 문단만 다시 조판한다. 놓아준 폰트의 바이트는 그것으로 조판한 텍스트와 그 텍스트를 그리는 프레임이 계속 보유한다.
 
 #### 레이아웃과 편집
 
-- [ ] w7.3의 뷰 자원 저장소에 Parley의 `FontContext`와 `LayoutContext`를 두고 뷰별로 재사용한다. [TextLayoutService](Urivf/src/ui/types.ts)에서 텍스트, 스타일 구간, 폭, 방향, 언어, 배율을 받아 레이아웃을 만든다. 기준선, 고유 너비, 줄 정보, 최대 줄 수, 말줄임표, 하이픈과 인라인 요소의 위치를 SDK 계약에 맞춘다.
-- [ ] 그리기와 `hit`, `range`, `boxes`, 글리프·단어·줄 경계 질의가 같은 레이아웃을 참조한다. UTF-8 바이트 오프셋과 SDK의 UTF-16 인덱스를 양방향으로 변환한다. 한글 조합, 결합 문자, 이모지, 합자와 RTL에서 글리프 번호를 문자 위치로 쓰지 않는다.
-- [ ] [레이아웃 캐시](Urivf/src/hosting/text-layout-cache.ts)와 [메모리 예산](Urivf/src/hosting/text-layout-budget.ts)을 유지한다. 폭·스타일·폰트 세대가 달라지면 필요한 레이아웃만 갱신한다. 스크롤이나 문단 원점 이동만으로는 다시 조판하지 않는다.
+- [x] w7.3의 뷰 자원 저장소에 Parley의 `FontContext`와 `LayoutContext`를 두고 뷰별로 재사용한다. [TextLayoutService](Urivf/src/ui/types.ts)에서 텍스트, 스타일 구간, 폭, 방향, 언어, 배율을 받아 레이아웃을 만든다. 기준선, 고유 너비, 줄 정보, 최대 줄 수, 말줄임표, 하이픈과 인라인 요소의 위치를 SDK 계약에 맞춘다. [text.rs](Urivf/engine/vello-web/rust/text.rs)의 `Text`가 뷰마다 하나씩 갖는다. `shapeText`가 한 번 shaping하고 `layoutParagraph`가 폭마다 줄을 나눈다. 줄 높이, 기준선, 고유 너비, 줄 범위, 말줄임표, 소프트 하이픈과 인라인 요소 상자는 SkParagraph가 보고하는 값에 맞췄다. 다른 경우는 [결과](#w74-결과)에 적었다.
+- [x] 그리기와 `hit`, `range`, `boxes`, 글리프·단어·줄 경계 질의가 같은 레이아웃을 참조한다. UTF-8 바이트 오프셋과 SDK의 UTF-16 인덱스를 양방향으로 변환한다. 한글 조합, 결합 문자, 이모지, 합자와 RTL에서 글리프 번호를 문자 위치로 쓰지 않는다. `paragraphBoxes`, `paragraphPosition`, `paragraphGrapheme`, `paragraphWord`, `paragraphLine`이 그릴 때 쓰는 `Paragraph`를 읽는다. 저장소 안의 오프셋은 UTF-8 바이트이고 로더 경계에서 UTF-16으로 바꾼다. 질의는 클러스터 단위다.
+- [x] [레이아웃 캐시](Urivf/src/hosting/text-layout-cache.ts)와 [메모리 예산](Urivf/src/hosting/text-layout-budget.ts)을 유지한다. 폭·스타일·폰트 세대가 달라지면 필요한 레이아웃만 갱신한다. 스크롤이나 문단 원점 이동만으로는 다시 조판하지 않는다. core의 두 클래스를 그대로 쓴다. 같은 텍스트·스타일·폰트의 다른 폭은 shaping을 재사용한다. 문단 원점은 프레임 명령에 있으므로 이동과 스크롤에는 조판이 없다.
 
 #### 장면과 자원 수명
 
-- [ ] [scene.rs](Urivf/engine/vello-web/rust/scene.rs)의 `paragraph`가 ID와 세대로 레이아웃을 조회하고, `Sink`와 [Planner](Urivf/engine/vello-web/rust/plan.rs)에 글리프 묶음을 전달한다. 실제 폰트, 크기, 가변 폰트 좌표, 글리프 ID와 위치를 [`Scene::glyph_run`](https://github.com/linebender/vello/blob/628e75b681b5b5710432fe6b474c252807ec7c19/vello_gpu/src/scene.rs#L736-L751)에 연결한다. 문단 원점, 기준선, 변환과 DPR은 한 번씩만 적용한다.
-- [ ] [web.rs](Urivf/engine/vello-web/rust/web.rs)에서 `stage`가 해당 표면의 `Resources`를 사용하도록 연결한다. `present`도 같은 자원을 쓴다. 클립, 레이어와 효과 순서를 유지하고 장식·그림자가 보이는 줄도 포함한다. 글리프 생성 오류나 잘못된 세대는 제출 전에 보고한다.
-- [ ] 글리프 아틀라스 사용 여부는 [`atlas_cache(true)`](https://github.com/linebender/vello/blob/628e75b681b5b5710432fe6b474c252807ec7c19/vello_gpu/src/scene.rs#L1228-L1241)를 적용한 경우와 생략한 경우의 시간과 메모리를 비교해 결정한다. 아틀라스와 문단 레이아웃의 예산을 따로 관리한다. 장치 복구 시 새 표면의 GPU 자원을 다시 만들고 살아 있는 레이아웃을 재사용한다.
+- [x] [scene.rs](Urivf/engine/vello-web/rust/scene.rs)의 `paragraph`가 ID와 세대로 레이아웃을 조회하고, `Sink`와 [Planner](Urivf/engine/vello-web/rust/plan.rs)에 글리프 묶음을 전달한다. 실제 폰트, 크기, 가변 폰트 좌표, 글리프 ID와 위치를 [`Scene::glyph_run`](https://github.com/linebender/vello/blob/628e75b681b5b5710432fe6b474c252807ec7c19/vello_gpu/src/scene.rs#L736-L751)에 연결한다. 문단 원점, 기준선, 변환과 DPR은 한 번씩만 적용한다. 없는 문단과 다른 세대는 `frame-scene`으로 거절한다. 줄마다 배경, 그림자, 글리프, 그림 글리프, 장식 순으로 `Sink`에 넘기고 클립과 대상 밖의 줄은 건너뛴다. 글리프 기준선은 SkParagraph처럼 정수 위치에 두고 장치 행에 맞춘다.
+- [x] [web.rs](Urivf/engine/vello-web/rust/web.rs)에서 `stage`가 해당 표면의 `Resources`를 사용하도록 연결한다. `present`도 같은 자원을 쓴다. 클립, 레이어와 효과 순서를 유지하고 장식·그림자가 보이는 줄도 포함한다. 글리프 생성 오류나 잘못된 세대는 제출 전에 보고한다. `present`와 캡처의 `renderImage`도 같은 자원으로 그린다. 글리프를 만들지 못하면 GPU에 보내기 전에 `frame-glyphs`로 실패하고 SDK는 다시 제출하지 않는다.
+- [x] 글리프 아틀라스 사용 여부는 [`atlas_cache(true)`](https://github.com/linebender/vello/blob/628e75b681b5b5710432fe6b474c252807ec7c19/vello_gpu/src/scene.rs#L1228-L1241)를 적용한 경우와 생략한 경우의 시간과 메모리를 비교해 결정한다. 아틀라스와 문단 레이아웃의 예산을 따로 관리한다. 장치 복구 시 새 표면의 GPU 자원을 다시 만들고 살아 있는 레이아웃을 재사용한다. **기본은 끔으로 정했다.** 반복 프레임은 아틀라스가 빠르지만 한 장이 64 MiB이고 글리프를 처음 올리는 프레임이 길다. 측정값은 [결과](#w74-결과)에 있다. 문단 레이아웃, 비트맵 이모지 텍스처와 아틀라스의 한도는 따로다. 손실 뒤의 표면은 저장소의 레이아웃을 다시 받고 조판은 다시 하지 않는다.
 
 #### Vello의 문단 타일 경로 제거
 
-- [ ] [VelloDisplay](Urivf/sdk/src/backends/browser/vello/display.ts)가 중첩 picture와 전경 표면까지 문단 ID·세대를 레이아웃에 연결한다. JS와 Wasm 사이에는 레이아웃 핸들을 전달하고 매 프레임 글리프 배열을 복사하지 않는다. `paragraphRaster`, 픽셀을 받는 `registerParagraph`, `frame-rasters` 재시도와 타일 캐시를 제거한다. [지원 표](Urivf/sdk/src/backends/browser/vello/support.ts)와 Rust 테스트도 실제 글리프 그리기 경로에 맞춘다.
-- [ ] [로더](Urivf/engine/vello-web/src/loader.ts)의 문단 등록 API 변경을 w7.2의 절차대로 Vello ABI에 반영한다. 기존 프레임의 문단 명령 형식은 유지한다.
-- [ ] 차용 모듈에서 텍스트·폰트를 제거한다. 통계의 차용 목록이 비어야 하고, CanvasKit을 함께 공급하는 빌드에서도 Vello 뷰는 CanvasKit 요청을 0건으로 유지해야 한다.
+- [x] [VelloDisplay](Urivf/sdk/src/backends/browser/vello/display.ts)가 중첩 picture와 전경 표면까지 문단 ID·세대를 레이아웃에 연결한다. JS와 Wasm 사이에는 레이아웃 핸들을 전달하고 매 프레임 글리프 배열을 복사하지 않는다. `paragraphRaster`, 픽셀을 받는 `registerParagraph`, `frame-rasters` 재시도와 타일 캐시를 제거한다. [지원 표](Urivf/sdk/src/backends/browser/vello/support.ts)와 Rust 테스트도 실제 글리프 그리기 경로에 맞춘다. 표면마다 `registerStoredParagraph`를 한 번 부르고 저장소와 문단 번호만 넘긴다. `paragraphRaster`, 픽셀을 받는 `registerParagraph`, `frame-rasters`, `raster-budget`과 타일 캐시를 지웠다. 지원 표의 `paragraph`는 `partial`이고 거절하는 paint를 적어 두었다.
+- [x] [로더](Urivf/engine/vello-web/src/loader.ts)의 문단 등록 API 변경을 w7.2의 절차대로 Vello ABI에 반영한다. 기존 프레임의 문단 명령 형식은 유지한다. Vello ABI는 7이다.
+- [x] 차용 모듈에서 텍스트·폰트를 제거한다. 통계의 차용 목록이 비어야 하고, CanvasKit을 함께 공급하는 빌드에서도 Vello 뷰는 CanvasKit 요청을 0건으로 유지해야 한다. [borrowed.ts](Urivf/sdk/src/backends/browser/vello/borrowed.ts)의 목록은 빈 배열이고 [backend.ts](Urivf/sdk/src/backends/browser/vello/backend.ts)는 그 모듈을 불러오지 않는다. [렌더러별 시작 테스트](Urivf/tests/render-backends.browser.mjs)에서 CanvasKit을 함께 공급하는 빌드의 Vello 뷰가 문단을 그리는 동안 CanvasKit 요청이 0건이다.
+
+#### w7.4 결과
+
+2026-12-21 KST · Vello 뷰는 CanvasKit을 쓰지 않는다. 문단은 Parley가 조판하고 `vello_gpu`가 글리프로 그린다. 차용 목록은 비었고 Vello ABI는 7이다. 앞 단계와 같은 기기(Windows 11, AMD Radeon 780M, Chromium headless)에서 확인했다. 다른 브라우저, WebView2와 Android WebView에서는 확인하지 않았다.
+
+| 위치 | 가진 것 |
+| --- | --- |
+| 뷰 자원 저장소 [text.rs](Urivf/engine/vello-web/rust/text.rs) · [resources.rs](Urivf/engine/vello-web/rust/resources.rs) | 폰트, 폰트 집합, shaping 결과, 문단 레이아웃과 질의. GPU를 쓰지 않는다. 뷰 하나가 폰트 64개, 파일 하나에 16 MiB까지 가진다. |
+| 장면 [scene.rs](Urivf/engine/vello-web/rust/scene.rs) · [plan.rs](Urivf/engine/vello-web/rust/plan.rs) | 문단 명령을 줄마다 배경, 그림자, 글리프, 그림 글리프, 장식으로 푼다. |
+| 표면 [web.rs](Urivf/engine/vello-web/rust/web.rs) | 저장소 레이아웃의 참조(`registerStoredParagraph`), 비트맵 이모지 텍스처(64 MiB까지), 선택 사항인 글리프 아틀라스 |
+| SDK [text.ts](Urivf/sdk/src/backends/browser/vello/text.ts) · [text-spec.ts](Urivf/sdk/src/backends/browser/vello/text-spec.ts) | `TextLayoutService` 구현. 폰트 카탈로그, 레이아웃 캐시와 메모리 예산은 core의 것을 쓴다. |
+| SDK [display.ts](Urivf/sdk/src/backends/browser/vello/display.ts) | 프레임, 중첩 picture, 캡처 기록과 전경 표면이 쓰는 문단을 표면마다 한 번 연결한다. |
+
+**조판**
+
+- 조판은 두 단계다. `shapeText`가 텍스트, 스타일 구간과 폰트 집합으로 한 번 shaping하고, `layoutParagraph`가 폭마다 줄을 나눈다. 폭만 바뀌면 줄만 다시 나눈다.
+- 폰트 파일은 TrueType, OpenType, 컬렉션, WOFF와 WOFF2를 받는다. Parley와 Vello는 sfnt만 읽으므로 WOFF·WOFF2는 등록할 때 한 번 푼다. Testbed 3의 한글 대체 폰트와 Cupertino 2의 `SUITE Variable`이 WOFF2다.
+- 줄과 상자는 SkParagraph가 보고하는 값에 맞췄다. 같은 입력을 CanvasKit과 Vello 저장소에 넣어 비교하는 임시 도구로 11,340개 경우를 돌렸고 18개가 다르다. 도구는 저장소에 넣지 않았다. 맞춘 규칙은 다음과 같다.
+  - 줄 높이는 ascent와 descent 합을 반올림한 정수다. 보고하는 기준선은 그 차이만큼 움직인다. 문단의 기준선 두 값은 첫 줄의 반올림 전 값이다.
+  - 줄의 ascent·descent는 strut과 높이 동작을 적용하기 전의 값이다. 높이를 강제하는 strut의 leading은 절반이 기준선 위로 간다.
+  - 빈 문단, 텍스트 끝의 줄바꿈 뒤 빈 줄, 줄 수 제한만으로 잘린 줄의 `hardBreak`, 양쪽 정렬한 줄의 폭.
+  - 말줄임표는 들어가는 grapheme까지만 남기고 자간 없이 따로 shaping한다. 합자는 통째로 남기거나 버린다. 줄바꿈으로 끝난 줄에는 붙이지 않는다.
+  - 자간은 줄이 왼쪽에서 시작할 때만 첫 글자 앞에 절반을 둔다. 어간은 두 단어 사이 공백 묶음의 마지막 공백에만 붙고 줄바꿈하지 않는 공백에는 붙지 않는다.
+  - 상자는 폰트, 크기, 가변 좌표와 줄 높이 배수가 같은 이웃끼리만 합친다. 인라인 요소는 합치지 않는다. `tight`는 폰트의 ascent·descent, `strut`은 leading을 뺀 strut 크기다.
+- 오프셋은 저장소 안에서 UTF-8 바이트이고 로더 경계에서 UTF-16으로 바꾼다. 질의는 클러스터 단위다.
+
+**그리기**
+
+레이아웃 값이 같아도 CanvasKit이 글리프를 놓는 자리는 보고한 기준선과 다르다. CanvasKit CPU 래스터로 확인한 세 가지를 따랐다.
+
+- **글리프 기준선** — SkParagraph는 글리프를 줄 위쪽에서 `floor(ascent + 0.5)`만큼 내려온 정수 위치에 그린다. 보고하는 기준선은 줄 높이 반올림만큼 움직인 값이라 둘이 다르다. 17 px `SUITE Variable`에서 0.42 px 차이였다. 장식과 배경, 상자는 보고한 기준선을 쓴다.
+- **장치 행** — 회전·기울임이 없는 변환에서는 기준선을 가장 가까운 장치 행으로 옮긴다. 가로 위치는 옮기지 않는다.
+- **세로 힌팅** — CanvasKit은 `disableHinting: true`를 줘도 글리프 높이를 장치 행에 맞춘다. 켠 것과 끈 것의 래스터가 같았다. Vello도 `hint(true)`로 그린다. FreeType의 light 힌팅은 TrueType 폰트의 자체 프로그램을 실행하지 않고 자동 힌터만 쓴다. glifo 0.6.0은 엔진을 고를 수 없고 폰트에 프로그램이 있으면 그것을 실행하므로, 저장소가 가진 폰트 사본에서 `fpgm`·`prep`의 길이와 `maxp`의 명령 수를 0으로 바꿔 자동 힌터가 선택되게 했다. 폰트의 치수와 힌팅 전 윤곽은 그대로다. 48 px `SUITE Variable`의 'E'가 Ganesh와 같은 행(764–797)에 놓이고, 14 px Roboto의 대문자 높이도 같아졌다(힌팅 전 10.2행, 폰트 프로그램 10행, 자동 힌터 11행).
+- 비트맵 색 이모지는 `vello_gpu`가 아틀라스 밖에서 그리지 못한다. 표면이 글리프마다 PNG strike를 텍스처로 올려 그린다. 그림자와 외곽선은 없다.
+- 합성 굵게와 기울임, 외곽선 글자, 그림자(blur 포함), 밑줄·윗줄·취소선의 다섯 가지 선 모양을 그린다.
+
+남은 픽셀 차이는 가장자리 농도다. Skia는 글리프 마스크에 감마와 대비 보정을 넣어 밝은 배경의 어두운 글자 가장자리를 옅게 한다. Vello는 커버리지를 그대로 섞는다. 같은 자리의 가장자리 픽셀이 Ganesh 0.55, Vello 0.82였고, Cupertino 2의 글꼴 화면에서 Vello의 잉크가 3–9% 많다. 획이 가는 굵기일수록 차이가 크다.
+
+**글리프 아틀라스**
+
+기본은 끔이고 로더의 `setGlyphAtlas(true)`로 켠다. SDK 설정으로는 아직 내놓지 않았다. 24줄 436글리프를 그린 [GPU 표면 검사](Urivf/tests/vello-surfaces.page.mjs)의 값이다. 앞은 `submit`이 돌아올 때까지, 뒤는 GPU가 프레임을 끝낼 때까지의 ms다.
+
+| 프로필 | 방식 | 첫 프레임 | 새 글리프 329개 | 같은 프레임 반복 | 스크롤 |
+| --- | --- | --- | --- | --- | --- |
+| WebGPU | 경로 | 4.7 / 5.9 | 3.2 / 8.8 | 1.8 / 6.6 | 1.7 / 6.8 |
+| WebGPU | 아틀라스 | 2.5 / 16.2 | 1.1 / 6.1 | 0.8 / 5.7 | 0.6 / 5.3 |
+| WebGL2 | 경로 | 3.5 / 7.6 | 3.6 / 7.8 | 1.5 / 6.1 | 1.6 / 6.4 |
+| WebGL2 | 아틀라스 | 1.5 / 29.1 | 1.0 / 6.0 | 0.7 / 5.3 | 0.6 / 5.3 |
+
+아틀라스를 기본으로 켠 임시 빌드에서 [`frames`](Urivf/tests/vello-apps.browser.mjs)의 `stage` 중앙값은 Cupertino 2 홈이 WebGPU 2.16 → 1.49 ms, WebGL2 1.98 → 1.33 ms였고 Testbed 3 홈이 3.53 → 2.18 ms, 3.52 → 2.18 ms였다. 반복 프레임의 `stage`는 아틀라스가 0.65–1.35 ms 짧다. 끈 이유는 두 가지다. 아틀라스 한 장이 4096×4096 RGBA8, 64 MiB이고 Vello의 기본 설정은 여덟 장까지 늘린다. 글리프를 처음 올리는 프레임은 GPU 완료가 16–29 ms로 경로 방식의 6–8 ms보다 길다. 아틀라스 크기를 줄여 다시 재는 일은 남겼다.
+
+Vello는 패스마다 아틀라스의 나이를 올리므로 패스가 32개를 넘는 프레임은 아틀라스를 켜도 경로로 그린다. 두 방식의 잉크는 21,049와 21,020으로 0.14% 다르다. 예산은 셋이 따로다. 문단 레이아웃은 core의 메모리 예산, 비트맵 이모지 텍스처는 표면의 64 MiB, 아틀라스는 Vello의 한도를 따른다.
+
+**계획과 달라진 점**
+
+- **WOFF·WOFF2 해제를 더했다.** 계획에 없던 의존성 wuff 0.2.10(MIT)이 들어갔다. 이것 없이는 웹 폰트를 쓰는 두 샘플의 글자가 대체 폰트로 나오거나 비었다.
+- **폰트 사본의 힌트 프로그램을 비운다.** 위의 세로 힌팅 때문이다. Vello가 엔진을 고르게 해 주면 걷어 낸다.
+- **Ganesh 쪽 코드를 두 곳 고쳤다.** [text-style.ts](Urivf/engine/skia-web/src/text-style.ts)가 폰트 굵기를 숫자로 넘겨 CanvasKit이 무시하고 있었다. `{ value }`로 고쳤고, Ganesh에서 Medium·Bold 파일이 실제로 선택된다. [library.ts](Urivf/engine/skia-web/src/library.ts)에서는 Vello 타일 전용이던 `paragraphRaster`와 그 보조 코드 198줄을 지웠다.
+- **[CanvasKit 자원 테스트](Urivf/tests/web-resource-service.test.mjs)에서 두 개를 뺐다.** 계획은 이 파일을 유지한다고 했다. 뺀 것은 `paragraphRaster`의 타일 검사 둘이고 나머지 셋은 그대로다.
+- **[샘플 비교](Urivf/tests/vello-apps.browser.mjs)의 판정 두 개를 바꿨다.** 전에는 Vello도 CanvasKit이 그린 글자 타일을 썼으므로 글자 픽셀이 Ganesh와 같았다. 이제 글자는 렌더러마다 다르다. Testbed 3 장면 효과는 "전체 0픽셀"에서 "효과 미리보기 네 곳 0픽셀, 전체 0.5% 미만, 채널 차이 128 초과 0픽셀"로 바꿨다. 돋보기는 3% 미만에서 "5% 미만, 128 초과 0픽셀"로 바꿨다. 물 비교의 0.1% 미만은 그대로다.
+- **통계 항목을 바꿨다.** [render-telemetry.ts](Urivf/sdk/src/backends/browser/render-telemetry.ts)에서 `paragraphRasterizations`와 `rasterUploadBytes`를 빼고 `glyphs`를 넣었다. Ganesh 뷰의 진단 결과에도 같은 이름이 나온다.
+- **조판 비교 도구는 테스트로 남기지 않았다.** CanvasKit과 Vello를 한 프로세스에 올려야 해서 Vello 전용 검사와 맞지 않는다. 맞춘 규칙은 Rust 단위 테스트가 값으로 고정한다.
+- `registerImage`와 [borrowed.ts](Urivf/sdk/src/backends/browser/vello/borrowed.ts)는 남아 있다. 차용 목록은 빈 배열이고 백엔드는 그 모듈을 불러오지 않는다.
+
+**미지원 조합**
+
+- **문단 paint.** 전경이나 배경 paint에 셰이더, 필터, 블렌드 모드가 있으면 `frame-unsupported`로 거절한다. 원근 변환 아래의 문단도 거절한다.
+- **밑줄의 skip-ink.** 밑줄이 descender를 지나간다.
+- **스타일의 `textBaseline`.** 글자에는 쓰지 않는다. 인라인 요소의 기준선 지정은 따른다.
+- **상자 높이 `includeLineSpacing*`.** 세 값 모두 줄 전체로 답한다.
+- **말줄임표가 가장 넓은 단어를 자를 때의 최소 고유 너비.** 비교한 경우에서 CanvasKit 27.19, Vello 31.18이었다. 위의 18개가 모두 이것이다.
+- **RTL 문단 안의 LTR 텍스트.** 최소 고유 너비에 끝 공백이 들어가고(+3.96), 줄바꿈으로 끝난 줄 왼쪽의 hit 결과와 끝 공백의 어간이 다르다.
+- **글자 감마.** 위에 적은 가장자리 농도 차이다. 맞추지 않는다.
+- **아랍 문자.** 연결형 shaping을 확인하지 않았다. 확인한 RTL은 히브리 문자다.
+- **`halfLeading`만 다른 두 문단.** SkParagraph의 문단 캐시가 이 값을 구분하지 않아 Ganesh는 먼저 만든 쪽의 결과를 다시 쓴다. Vello는 따로 조판한다. 따라 하지 않았다.
+
+**검사**
+
+| 검사 | w7.5 확장 | w7.4 |
+| --- | --- | --- |
+| `node --test "Urivf/tests/*.test.mjs"` | 157개 통과 | 166개 통과. [텍스트](Urivf/tests/vello-text.test.mjs) 11개를 더하고 타일 검사 2개를 뺐다. |
+| `node --test "Urivf/sdk/tests/*.test.mjs"` | 11개 통과 | 11개 통과 |
+| Vello crate `cargo test` | 81개 통과 | 108개 통과 |
+| [GPU 표면](Urivf/tests/vello-surfaces.browser.mjs) | 통과 | 통과. 타일 요청 검사를 아래 글리프 검사로 바꿨다. |
+| [렌더러별 시작](Urivf/tests/render-backends.browser.mjs) | 텍스트 없는 Vello 뷰에서 CanvasKit 요청 0건 | CanvasKit을 함께 공급하는 빌드에서 한글·영문 문단을 그린 Vello 뷰의 CanvasKit 요청 0건. Ganesh 뷰의 Vello 요청 0건. |
+| 샘플 비교 `panels`, `testbed`, `cupertino`, `paths`, `simd` | 통과 | 통과. `paths`의 차용 목록은 비어 있다. |
+| 샘플 비교 `magnifier` | 0.63% | 2.73%, 최대 채널 차이 105 |
+| 샘플 비교 `effects` | 장면 효과 0픽셀, 물 32·27픽셀 | 효과 미리보기 0픽셀, 화면 전체 0.18%(최대 차이 92). 물 64·59픽셀(0.0083%, 0.0077%) |
+
+Testbed 3에서 Ganesh와 채널 차이가 32를 넘는 픽셀은 화면에 따라 DPR 1에서 0.30–0.96%, 1.25에서 0.20–0.72%, 2에서 0.16–0.55%다. w7.3에서는 0.003–0.24%였다. 두 Vello 프로필의 값은 서로 같다. 라벨의 DOM 위치는 세 프로필이 같다.
+
+글리프 검사의 결과다.
+
+- **두 위치와 폭 변경** — 같은 레이아웃을 한 프레임의 두 곳에 그린 픽셀이 같고, 레이아웃이 알려 준 grapheme 상자마다 잉크가 있다. 폭을 64로 줄이면 shaping 한 번으로 세 줄이 되고 줄 시작의 커서가 각 줄의 왼쪽 끝에 놓인다.
+- **장치 행** — 'EHEH'를 y 8.1, 8.3, 8.4에 그리면 윗변과 밑변의 행이 다음 행과 같은 양으로 채워지고(비율 1.0), 8.3과 8.4는 같은 행, 8.1은 한 행 위다.
+- **다국어** — 한글과 영문은 각자의 폰트에서 나온다. 히브리 문자는 오른쪽 끝 120에서 시작하고 왼쪽에 잉크가 없다. 색 이모지 둘은 표면의 텍스처 둘로 그려진다. 결합 문자, 합자와 이모지에서 커서가 오프셋과 좌표를 오간다.
+- **대체 폰트** — 폰트를 나중에 등록하면 그 문단만 다시 조판하고 미해결 글자가 0이 된다. WOFF와 WOFF2로 싼 Roboto는 TrueType 파일과 같은 폭을 낸다.
+- **수명** — 손실 뒤의 표면이 저장소의 레이아웃으로 문단을 다시 그린다. 조판은 한 번, 표면에 넘긴 횟수는 표면마다 한 번이다. 문단 RGBA 업로드는 0 B이고 타일 재제출 경로는 없다.
+- **거절** — 없는 문단이나 다른 세대는 `frame-scene`, 블렌드 모드가 있는 문단 paint는 `frame-unsupported`로 GPU에 가기 전에 실패한다.
+
+**비용**
+
+| 런타임 파일 | w7.4 직전 (ABI 6) | ABI 7 |
+| --- | ---: | ---: |
+| `vello-web.wasm` | 5,194,940 B (gzip 1,821,097 B) | 7,863,701 B (gzip 2,771,243 B) |
+| `vello-web.mjs` | 149,865 B (gzip 24,149 B) | 157,456 B (gzip 25,338 B) |
+| `THIRD_PARTY_LICENSES.txt` | 230,084 B | 256,336 B |
+
+직전 값은 w7.5까지 든 커밋을 같은 옵션으로 따로 빌드한 것이다. 다른 폴더에서 빌드해 소스 경로 문자열만큼 압축 전 크기가 다를 수 있다. Parley, 폰트 읽기, 유니코드 분절 자료와 WOFF 해제가 2,668,761 B(gzip 950,146 B)를 더했다. wuff를 넣기 전후로는 `vello-web.wasm`이 7,556,076 B에서 7,863,491 B로 307,415 B 늘었다. WOFF2의 Brotli 해제가 대부분이다.
+
+[`frames`](Urivf/tests/vello-apps.browser.mjs)의 메인 스레드 중앙값이다. 순서는 Ganesh / WebGPU / WebGL2이고 단위는 ms다. w7.3은 두 번째 실행, w7.4는 한 번 잰 값이다.
+
+| 장면 | w7.3 | w7.4 | w7.4 `stage` (WebGPU / WebGL2) |
+| --- | --- | --- | --- |
+| Cupertino 2 홈 | 2.50 / 4.71 / 4.36 | 2.69 / 5.86 / 5.03 | 1.14 → 2.16, 1.11 → 1.98 |
+| Variable Blur | 8.43 / 10.03 / 10.46 | 8.59 / 11.31 / 12.22 | 0.92 → 2.51, 0.98 → 2.59 |
+| Testbed 3 홈 | 7.10 / 9.37 / 9.25 | 6.37 / 9.53 / 9.48 | 2.26 → 3.53, 2.12 → 3.52 |
+
+글자를 타일 텍스처 대신 경로로 매 프레임 그리면서 `stage`가 0.9–1.6 ms 늘었다. 힌팅한 윤곽은 glifo가 글리프와 크기별로 보관하므로 프레임마다 다시 만들지 않는다. 위의 아틀라스는 `stage`를 w7.3 수준으로 되돌린다. Cupertino 2 홈의 WebGPU는 165 Hz 화면에서 4초 동안 그린 프레임이 세 번 실행에 616–645개에서 552–612개로 줄었다. 아틀라스를 켠 빌드도 509–624개여서 `stage` 시간만으로는 설명되지 않는다.
+
+**남은 것**
+
+- 글리프 아틀라스를 SDK 설정으로 내놓지 않았다. 아틀라스 장 크기를 줄였을 때의 메모리와 첫 프레임 시간을 재지 않았다.
+- [통계](Urivf/sdk/src/backends/browser/render-telemetry.ts)에는 문단 수와 글리프 수만 있다. 조판 시간과 아틀라스 비용은 없다. shaping 횟수는 텍스트 서비스의 `stats`에만 있다.
+- 아랍 문자, 세로쓰기, Chromium 밖의 브라우저, WebView2와 Android WebView에서 확인하지 않았다.
+- 글자 감마 차이로 같은 앱의 글자가 Vello에서 조금 진하다. Ganesh와 맞출지, 그대로 둘지는 정하지 않았다.
+- Cupertino 2 홈의 WebGPU에서 그린 프레임 수가 준 원인을 가려내지 못했다.
+- Wasm에 skrifa가 두 버전(0.49.0, 0.50.0) 들어 있다. Parley와 glifo가 요구하는 버전이 다르다.
 
 ### w7.5 공통 WGSL 패스로 미지원 효과 추가
 

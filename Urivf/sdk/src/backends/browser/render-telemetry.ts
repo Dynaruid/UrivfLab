@@ -43,13 +43,12 @@ export class WebRenderTelemetry {
   private readonly unsupportedOpcodes = new Set<number>();
   /** What the renderer refused about those commands, such as `blend mode clear`. */
   private readonly unsupportedReasons = new Set<string>();
-  /** Image and text-raster texture bytes a Vello surface holds. */
+  /** Image texture bytes a Vello surface holds. Text is glyphs and holds none. */
   textureBytes = 0;
-  /** Paragraphs rasterized for a Vello surface, and the bytes those rasters uploaded. */
-  paragraphRasterizations = 0;
   /** Distinct visible paragraphs summed over accepted frames and surfaces. */
   paragraphRequests = 0;
-  rasterUploadBytes = 0;
+  /** Glyphs a Vello surface drew from paragraph layouts, summed the same way. */
+  glyphs = 0;
   /**
    * Effects a Vello surface ran, summed over frames. `appPrograms` are an app's own WGSL
    * effects, `counterparts` the WGSL counterparts SkSL effects carry, `builtins` the SDK's
@@ -201,8 +200,7 @@ export class WebRenderTelemetry {
       unsupportedReasons: Object.freeze([...this.unsupportedReasons].sort()),
       textureBytes: this.textureBytes,
       paragraphRequests: this.paragraphRequests,
-      paragraphRasterizations: this.paragraphRasterizations,
-      rasterUploadBytes: this.rasterUploadBytes,
+      glyphs: this.glyphs,
       effects: Object.freeze({ ...this.effects }),
       framePasses: this.framePasses,
       p95Ms: Object.freeze(p95Ms),

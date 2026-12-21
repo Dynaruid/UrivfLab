@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Turns frame commands into draws.
 //!
-//! Every `PaintCommand` is drawn directly, drawn from a CPU raster (paragraphs), or refused.
+//! Every `PaintCommand` is drawn directly or refused.
 //! `support` lists which, and a test keeps it complete. A frame with a refused command never
 //! reaches the GPU: the error names each command it lacks, why, and the pictures the first sits
 //! in, so a frame is never drawn with parts missing.
 //!
-//! Paragraphs are laid out and rasterized by CanvasKit. The scene draws the raster registered
-//! for the paragraph at the scale its transform needs; a frame that needs a raster the surface
-//! lacks reports every such paragraph instead of drawing, and the caller registers them and
-//! submits again. Like Skia's subpixel glyph positioning, an unrotated raster is drawn at the
-//! quarter pixel the paragraph's origin falls on horizontally, and lands on whole pixels.
+//! A paragraph is drawn as glyphs. The view's resource store lays it out (`text.rs`) and the
+//! surface holds the result by identity and generation; the scene hands each glyph run, with
+//! the font the layout chose, to Vello. The paragraph's origin and the frame's transform reach
+//! the glyphs once, through the run's transform.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
+use std::rc::Rc;
 
 use vello_gpu::kurbo::{Affine, BezPath, Rect, Shape as _, Stroke};
 use vello_gpu::peniko::{BlendMode, Compose, Extend, ImageQuality, Mix};
@@ -23,6 +23,7 @@ use crate::effect::{self, Effect, Filter, Payload, Programs};
 use crate::geometry::{self, FillRule, PathShape, RoundedRect, Simple};
 use crate::paint::{self, BlurStyle, Brush, MaskBlur, Paint};
 use crate::shadow::{self, BlurredShape};
+use crate::text::{self, Paragraph};
 use crate::wire::{op, Command, Frame, Record, MAX_RECORDS};
 
 /// Flutter's `saveLayer` depth limit, also `paintFrameLimits.layers`.
@@ -31,10 +32,6 @@ const MAX_PICTURE_DEPTH: usize = 32;
 const MAX_EXPANDED_RECORDS: usize = 1 << 20;
 /// Records all registered pictures may hold: `workerResourceBytes` of wire records.
 pub const MAX_PICTURE_RECORDS: usize = 96 * 1024 * 1024 / crate::wire::RECORD_BYTES;
-/// Paragraph rasters are requested in steps of 1/64 pixel per unit.
-const RASTER_SCALE_STEPS: f64 = 64.0;
-pub const MIN_RASTER_SCALE: f64 = 1.0 / 16.0;
-pub const MAX_RASTER_SCALE: f64 = 16.0;
 
 /// How the renderer handles each command. The coverage test holds it to the SDK's table
 /// (`vello/support.ts`) and to the opcodes the decoder knows.
@@ -43,8 +40,6 @@ pub const MAX_RASTER_SCALE: f64 = 16.0;
 pub enum Support {
     /// Vello draws it.
     Direct,
-    /// Vello draws a CanvasKit raster of it.
-    Raster,
     /// Vello draws it for the cases `refusals` does not name.
     Partial,
     /// Never drawn yet.
@@ -59,7 +54,7 @@ pub fn support(code: u32) -> Option<Support> {
         op::SAVE | op::RESTORE | op::TRANSFORM | op::CLIP | op::RECT | op::RRECT => Support::Direct,
         op::MATRIX_A => Support::Partial,
         op::IMAGE | op::DRAW_IMAGE_RECT | op::DRAW_IMAGE_NINE => Support::Partial,
-        op::PARAGRAPH => Support::Raster,
+        op::PARAGRAPH => Support::Partial,
         op::DRAW_RECT
         | op::DRAW_SIMPLE_RRECT
         | op::DRAW_OVAL
@@ -162,9 +157,31 @@ pub trait Sink {
     fn pop_layer(&mut self);
 }
 
+/// Glyphs of one font at one size, each `[id, x, y]` in the run's local space.
+#[derive(Debug, Clone, Copy)]
+pub struct Glyphs<'a> {
+    pub font: &'a vello_gpu::peniko::FontData,
+    pub size: f32,
+    /// Normalized variation coordinates of a variable font.
+    pub coords: &'a [i16],
+    /// The tangent of the angle synthetic italics lean by.
+    pub skew: Option<f32>,
+    pub embolden: bool,
+    pub placed: &'a [(u32, f32, f32)],
+}
+
 /// A sink that can also draw a frame in parts: effects over what was drawn, and layers drawn
 /// apart before they join the content.
 pub trait Composer: Sink {
+    /// Fills the glyphs with an ARGB color, or strokes them `stroke` wide. An error names
+    /// glyphs the font cannot give a shape.
+    fn glyphs(
+        &mut self,
+        transform: Affine,
+        glyphs: &Glyphs<'_>,
+        color: u32,
+        stroke: Option<f64>,
+    ) -> Result<(), String>;
     /// The frame starts by clearing the whole target to this ARGB color.
     fn clear_target(&mut self, color: u32);
     fn difference(&mut self, transform: Affine, shape: &Shape, rule: FillRule, anti_alias: bool);
@@ -286,27 +303,15 @@ pub enum SceneError {
     PictureDepth,
     Expansion,
     Unsupported(Unsupported),
-    /// Paragraphs whose raster at the needed scale and phase the surface does not hold, or
-    /// whose raster lacks tiles the frame shows. Also the raster tiles the frame draws, which
-    /// must stay while the missing ones are registered.
-    Rasters(Vec<RasterNeed>, Vec<u64>),
-}
-
-/// A paragraph raster a frame needs.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RasterNeed {
-    pub id: u32,
-    /// Raster pixels per paragraph unit.
-    pub scale: f64,
-    /// Horizontal offset of the glyphs within the raster's pixels, in quarters of a pixel.
-    pub phase: f64,
-    /// The part of the paragraph the frame shows, in paragraph units: the clip and the
-    /// target, mapped back.
-    pub visible: Rect,
-    /// Tiles of the held raster the frame shows and the surface lacks, as grid columns and
-    /// rows. Empty when the surface holds no raster at this scale and phase: the SDK then
-    /// draws the tiles `visible` touches.
-    pub cells: Vec<[u32; 2]>,
+    MissingParagraph {
+        id: u32,
+        generation: f64,
+    },
+    /// A paragraph has glyphs its font gives no shape.
+    Glyphs {
+        id: u32,
+        detail: String,
+    },
 }
 
 impl fmt::Display for SceneError {
@@ -326,17 +331,10 @@ impl fmt::Display for SceneError {
                     "frame expands to more than {MAX_EXPANDED_RECORDS} records"
                 )
             }
-            Self::Rasters(needs, _) => {
-                write!(f, "{} paragraphs need a raster:", needs.len())?;
-                for need in needs.iter().take(8) {
-                    write!(
-                        f,
-                        " {} at scale {} phase {}",
-                        need.id, need.scale, need.phase
-                    )?;
-                }
-                Ok(())
+            Self::MissingParagraph { id, generation } => {
+                write!(f, "paragraph {id} generation {generation} is not registered")
             }
+            Self::Glyphs { id, detail } => write!(f, "paragraph {id}: {detail}"),
             Self::Unsupported(unsupported) => {
                 write!(
                     f,
@@ -442,78 +440,16 @@ pub struct ImageInfo {
     pub texture: u64,
 }
 
-/// One texture of a paragraph raster, at `x, y` raster pixels from the raster's origin.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Tile {
-    pub texture: u64,
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-    /// The last frame that drew it.
-    pub used: u64,
-}
-
-/// A paragraph rasterized at `scale` pixels per unit. Raster pixel (0, 0) is the paragraph's
-/// local point `(left, top)`. The raster is `width` by `height` pixels, cut into a grid of
-/// `tile` pixel squares; the surface holds the tiles frames have shown, not all of them.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Raster {
-    pub generation: f64,
-    pub scale: f64,
-    pub phase: f64,
-    pub left: f64,
-    pub top: f64,
-    pub width: u32,
-    pub height: u32,
-    pub tile: u32,
-    pub tiles: Vec<Tile>,
-    pub bytes: usize,
-}
-
-impl Raster {
-    /// The grid cells that `visible` (paragraph units) touches.
-    pub fn cells(&self, visible: Rect) -> Vec<[u32; 2]> {
-        let tile = f64::from(self.tile.max(1));
-        let columns = self.width.div_ceil(self.tile.max(1));
-        let rows = self.height.div_ceil(self.tile.max(1));
-        let span = |from: f64, to: f64, origin: f64, count: u32| {
-            let first = (((from - origin) * self.scale) / tile).floor().max(0.0);
-            let last = (((to - origin) * self.scale) / tile).ceil().min(f64::from(count));
-            (first as u32, (last as u32).max(first as u32))
-        };
-        let (x0, x1) = span(visible.x0, visible.x1, self.left, columns);
-        let (y0, y1) = span(visible.y0, visible.y1, self.top, rows);
-        let mut cells = Vec::new();
-        for row in y0..y1 {
-            for column in x0..x1 {
-                cells.push([column, row]);
-            }
-        }
-        cells
-    }
-
-    /// The tile at grid cell `cell`, if the surface holds it.
-    pub fn tile_at(&self, [column, row]: [u32; 2]) -> Option<&Tile> {
-        let (x, y) = (column * self.tile, row * self.tile);
-        self.tiles.iter().find(|tile| tile.x == x && tile.y == y)
-    }
-}
-
 /// What frames refer to by identity, besides pictures.
 #[derive(Debug, Default)]
 pub struct Library {
     pub pictures: Pictures,
     pub images: HashMap<u32, ImageInfo>,
-    pub rasters: HashMap<u32, Raster>,
+    /// Paragraphs the view laid out, each with the generation frames name it by.
+    pub paragraphs: HashMap<u32, (f64, Rc<Paragraph>)>,
+    /// The texture of each glyph picture the paragraphs hold, and its pixels across and down.
+    pub glyph_pictures: HashMap<text::PictureKey, (u64, u32, u32)>,
     pub programs: Programs,
-}
-
-/// The raster scale a transform needs, rounded so a still view keeps its raster.
-pub fn raster_scale(transform: Affine) -> f64 {
-    let norm = transform.spectral_norm();
-    ((norm * RASTER_SCALE_STEPS).round() / RASTER_SCALE_STEPS)
-        .clamp(MIN_RASTER_SCALE, MAX_RASTER_SCALE)
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -523,8 +459,8 @@ pub struct Outcome {
     pub drawn: u32,
     /// Paragraph identities the frame drew.
     pub paragraphs: Vec<u32>,
-    /// Textures of the paragraph raster tiles the frame drew.
-    pub tiles: Vec<u64>,
+    /// Glyphs handed to Vello, and glyph pictures drawn as textures.
+    pub glyphs: u32,
     pub effects: EffectCounts,
 }
 
@@ -596,11 +532,8 @@ struct Builder<'a, S: Composer> {
     path: Vec<u32>,
     outcome: Outcome,
     unsupported: Unsupported,
-    needs: Vec<RasterNeed>,
-    /// The raster scale and phase each paragraph first drew at in this frame. Later draws of
-    /// the paragraph use that raster, so a frame never needs two of one paragraph and a
-    /// resubmit after registering the rasters always finds them.
-    chosen: HashMap<u32, (f64, f64)>,
+    /// The first paragraph whose glyphs Vello could not draw.
+    glyph_fault: Option<(u32, String)>,
     /// Whether a picture needs its containing layer isolated, by identity.
     picture_targets: RefCell<HashMap<u32, bool>>,
 }
@@ -627,8 +560,7 @@ pub fn build<S: Composer>(
         path: Vec::new(),
         outcome: Outcome::default(),
         unsupported: Unsupported::default(),
-        needs: Vec::new(),
-        chosen: HashMap::new(),
+        glyph_fault: None,
         picture_targets: RefCell::new(HashMap::new()),
     };
     if !placement.whole {
@@ -649,8 +581,8 @@ pub fn build<S: Composer>(
     if builder.unsupported.count > 0 {
         return Err(SceneError::Unsupported(builder.unsupported));
     }
-    if !builder.needs.is_empty() {
-        return Err(SceneError::Rasters(builder.needs, builder.outcome.tiles));
+    if let Some((id, detail)) = builder.glyph_fault {
+        return Err(SceneError::Glyphs { id, detail });
     }
     builder.outcome.paragraphs.sort_unstable();
     builder.outcome.paragraphs.dedup();
@@ -711,7 +643,7 @@ impl<S: Composer> Builder<'_, S> {
     /// Whether drawing may go on: no error has been met. Draws after a refusal are skipped,
     /// though the rest of the frame is still read to report every refusal.
     fn drawing(&self) -> bool {
-        self.unsupported.count == 0 && self.needs.is_empty()
+        self.unsupported.count == 0 && self.glyph_fault.is_none()
     }
 
     fn save(&mut self, layer: Layer) {
@@ -1706,128 +1638,256 @@ impl<S: Composer> Builder<'_, S> {
         }
     }
 
-    fn paragraph(&mut self, record: &Record) {
+    fn paragraph(&mut self, record: &Record) -> Result<(), SceneError> {
         if self.blocked {
-            return self.refuse(op::PARAGRAPH, "perspective transform");
+            self.refuse(op::PARAGRAPH, "perspective transform");
+            return Ok(());
+        }
+        let held = self.library.paragraphs.get(&record.id);
+        let Some(paragraph) = held
+            .filter(|(generation, _)| *generation == record.generation)
+            .map(|(_, paragraph)| paragraph.clone())
+        else {
+            return Err(SceneError::MissingParagraph {
+                id: record.id,
+                generation: record.generation,
+            });
+        };
+        if let Some(reason) = paragraph.unsupported() {
+            self.refuse(op::PARAGRAPH, reason);
+            return Ok(());
         }
         let transform = self.transform * Affine::translate((record.values[0], record.values[1]));
         if transform.determinant() == 0.0 {
-            return;
+            return Ok(());
         }
-        let scale = raster_scale(transform);
-        // A raster drawn at its own scale without rotation lands on whole device pixels. Its
-        // glyphs were drawn at the quarter pixel the origin falls on, where Ganesh puts them.
-        let [a, b, c, d, e, _] = transform.as_coeffs();
-        let aligned = b == 0.0 && c == 0.0 && (a - scale).abs() < 1e-9 && (d - scale).abs() < 1e-9;
-        let phase = if aligned {
-            let quarter = ((e - e.floor()) * 4.0).round() / 4.0;
-            if quarter < 1.0 {
-                quarter
-            } else {
-                0.0
-            }
-        } else {
-            0.0
-        };
-        let (wanted, phase) = *self.chosen.entry(record.id).or_insert((scale, phase));
-        // Only the part of a paragraph the clips and the target leave needs its raster.
+        self.outcome.paragraphs.push(record.id);
         let shown = self.visible();
-        if shown.width() <= 0.0 || shown.height() <= 0.0 {
+        if shown.width() <= 0.0 || shown.height() <= 0.0 || !self.drawing() {
             self.drew();
-            return;
+            return Ok(());
         }
+        // Only the part of a paragraph the clips and the target leave is drawn.
         let visible = transform.inverse().transform_rect_bbox(shown);
-        let raster = self.library.rasters.get(&record.id).filter(|raster| {
-            raster.generation == record.generation
-                && raster.scale == wanted
-                && raster.phase == phase
-        });
-        let cells = raster.map(|raster| raster.cells(visible));
-        let missing: Vec<[u32; 2]> = match (raster, &cells) {
-            (Some(raster), Some(cells)) => cells
+        // Skia blurs a text shadow by device pixels, whatever the transform.
+        let device = transform.determinant().abs().sqrt();
+        for line in &paragraph.lines {
+            let runs: Vec<&text::GlyphRun> = paragraph.runs[line.runs.clone()]
                 .iter()
-                .copied()
-                .filter(|&cell| raster.tile_at(cell).is_none())
-                .collect(),
-            _ => Vec::new(),
-        };
-        if raster.is_none() || !missing.is_empty() {
-            match self.needs.iter_mut().find(|need| need.id == record.id) {
-                // Another draw of the paragraph shows another part of it.
-                Some(need) => {
-                    need.visible = need.visible.union(visible);
-                    for cell in missing {
-                        if !need.cells.contains(&cell) {
-                            need.cells.push(cell);
-                        }
+                .filter(|run| {
+                    let style = &paragraph.styles[run.style as usize];
+                    let reach = style.shadows.iter().fold(0.0_f32, |reach, shadow| {
+                        reach.max(shadow.dx.abs().max(shadow.dy.abs()) + 3.0 * shadow.sigma / device as f32)
+                    });
+                    // Glyphs may leave the box their font names, so leave room around it.
+                    let room = f64::from(run.size + reach);
+                    let bounds = Rect::new(
+                        f64::from(run.x0) - room,
+                        f64::from(run.baseline - run.ascent.max(run.size)) - room,
+                        f64::from(run.x1) + room,
+                        f64::from(run.baseline + run.descent.max(run.size / 2.0)) + room,
+                    );
+                    bounds.intersect(visible).area() > 0.0
+                })
+                .collect();
+            for run in &runs {
+                let style = &paragraph.styles[run.style as usize];
+                if style.background >> 24 != 0 {
+                    let bounds = Rect::new(
+                        f64::from(run.x0),
+                        f64::from(run.baseline - run.ascent),
+                        f64::from(run.x1),
+                        f64::from(run.baseline + run.descent),
+                    );
+                    self.sink.draw(transform, &Shape::Rect(bounds), &Style::solid(style.background));
+                }
+            }
+            for run in &runs {
+                let style = &paragraph.styles[run.style as usize];
+                for shadow in &style.shadows {
+                    if shadow.color >> 24 == 0 {
+                        continue;
+                    }
+                    let moved = transform
+                        * Affine::translate((f64::from(shadow.dx), f64::from(shadow.dy)));
+                    let blurred = shadow.sigma > 0.0;
+                    if blurred {
+                        self.sink.push_blur(moved, f64::from(shadow.sigma) / device);
+                    }
+                    self.glyphs(record.id, on_device_rows(moved, run), run, shadow.color, None);
+                    if blurred {
+                        self.sink.pop_layer();
                     }
                 }
-                None => self.needs.push(RasterNeed {
-                    id: record.id,
-                    scale: wanted,
-                    phase,
-                    visible,
-                    cells: missing,
-                }),
             }
-            if raster.is_none() {
+            for run in &runs {
+                let style = &paragraph.styles[run.style as usize];
+                let transform = on_device_rows(transform, run);
+                self.glyphs(record.id, transform, run, style.color, style.stroke.map(f64::from));
+                self.glyph_pictures(record.id, transform, run, style.color);
+            }
+            for run in &runs {
+                self.decorations(transform, run, &paragraph.styles[run.style as usize]);
+            }
+        }
+        self.drew();
+        Ok(())
+    }
+
+    fn glyphs(
+        &mut self,
+        paragraph: u32,
+        transform: Affine,
+        run: &text::GlyphRun,
+        color: u32,
+        stroke: Option<f64>,
+    ) {
+        if run.glyphs.is_empty() || color >> 24 == 0 {
+            return;
+        }
+        let glyphs = Glyphs {
+            font: &run.font,
+            size: run.size,
+            coords: &run.coords,
+            skew: run.skew,
+            embolden: run.embolden,
+            placed: &run.glyphs,
+        };
+        self.outcome.glyphs += run.glyphs.len() as u32;
+        if let Err(detail) = self.sink.glyphs(transform, &glyphs, color, stroke) {
+            self.glyph_fault.get_or_insert((paragraph, detail));
+        }
+    }
+
+    /// Draws the glyphs a run's font holds as pictures, each from the texture the surface made
+    /// of it, with the opacity of the text color. A picture has no shadow and no stroke.
+    fn glyph_pictures(&mut self, paragraph: u32, transform: Affine, run: &text::GlyphRun, color: u32) {
+        let alpha = (color >> 24) as f32 / 255.0;
+        if alpha == 0.0 {
+            return;
+        }
+        for picture in &run.pictures {
+            let Some(&(texture, width, height)) =
+                self.library.glyph_pictures.get(&picture.key(&run.font))
+            else {
+                self.glyph_fault.get_or_insert((
+                    paragraph,
+                    format!("the surface holds no picture of glyph {}", picture.glyph),
+                ));
                 return;
+            };
+            let [left, top, wide, high] = picture.place.map(f64::from);
+            if wide <= 0.0 || high <= 0.0 {
+                continue;
             }
-        }
-        let (Some(raster), Some(cells)) = (raster, cells) else {
-            return;
-        };
-        // Another draw of the paragraph chose the raster: this one resamples it.
-        let aligned = aligned && wanted == scale;
-        let shown: Vec<Tile> = cells
-            .into_iter()
-            .filter_map(|cell| raster.tile_at(cell).copied())
-            .collect();
-        // Held tiles the frame shows stay even while it waits for the others.
-        self.outcome.tiles.extend(shown.iter().map(|tile| tile.texture));
-        self.outcome.paragraphs.push(record.id);
-        if !self.drawing() {
-            return;
-        }
-        let origin = transform * vello_gpu::kurbo::Point::new(raster.left, raster.top);
-        let snapped = if aligned {
-            let snap = |value: f64| (value + 0.5).floor() - value;
-            Affine::translate((snap(origin.x), snap(origin.y))) * transform
-        } else {
-            transform
-        };
-        // Raster pixels per unit: another draw may have chosen the raster at another scale.
-        let scale = raster.scale;
-        for tile in shown {
-            let x = raster.left + f64::from(tile.x) / scale;
-            let y = raster.top + f64::from(tile.y) / scale;
-            let bounds = Rect::new(
-                x,
-                y,
-                x + f64::from(tile.width) / scale,
-                y + f64::from(tile.height) / scale,
-            );
             let style = Style {
                 brush: SinkBrush::Texture {
-                    texture: tile.texture,
+                    texture,
                     region: None,
                     extend: (Extend::Pad, Extend::Pad),
-                    quality: if aligned {
-                        ImageQuality::Low
-                    } else {
-                        ImageQuality::Medium
-                    },
-                    alpha: 1.0,
+                    quality: ImageQuality::Medium,
+                    alpha,
                 },
-                brush_transform: Affine::translate((x, y)) * Affine::scale(1.0 / scale),
+                brush_transform: Affine::translate((left, top))
+                    * Affine::scale_non_uniform(wide / f64::from(width), high / f64::from(height)),
                 stroke: None,
                 rule: FillRule::NonZero,
                 blend: BlendMode::default(),
                 anti_alias: true,
             };
-            self.sink.draw(snapped, &Shape::Rect(bounds), &style);
+            let place = Rect::new(left, top, left + wide, top + high);
+            self.sink.draw(transform, &Shape::Rect(place), &style);
+            self.outcome.glyphs += 1;
         }
-        self.drew();
+    }
+
+    /// The lines under, over and through a run, where SkParagraph puts them.
+    fn decorations(&mut self, transform: Affine, run: &text::GlyphRun, style: &text::Style) {
+        if style.decoration == 0 || run.x1 <= run.x0 {
+            return;
+        }
+        let color = style.decoration_color.unwrap_or(style.color);
+        if color >> 24 == 0 {
+            return;
+        }
+        let lines = &run.lines;
+        let mut thickness = if lines.underline_size > 0.0 {
+            lines.underline_size
+        } else {
+            run.size / 14.0
+        };
+        if style.decoration == text::LINE_THROUGH && lines.strike_size > 0.0 {
+            thickness = lines.strike_size;
+        }
+        thickness *= style.decoration_thickness;
+        if thickness <= 0.0 {
+            return;
+        }
+        let (x0, x1) = (f64::from(run.x0), f64::from(run.x1));
+        let thickness = f64::from(thickness);
+        let scale = f64::from(run.size) / 14.0;
+        for kind in [text::UNDERLINE, text::OVERLINE, text::LINE_THROUGH] {
+            if style.decoration & kind == 0 {
+                continue;
+            }
+            let offset = match kind {
+                text::UNDERLINE if lines.underline > 0.0 => f64::from(lines.underline),
+                text::UNDERLINE => thickness,
+                text::OVERLINE => -f64::from(lines.ascent),
+                _ => -f64::from(lines.strike),
+            };
+            let y = f64::from(run.baseline) + offset;
+            let bar = |y: f64| Rect::new(x0, y - thickness / 2.0, x1, y + thickness / 2.0);
+            // Dashes of `on` separated by `off`, as rectangles.
+            let dashes = |on: f64, off: f64| {
+                let mut path = BezPath::new();
+                let mut x = x0;
+                while x < x1 && on > 0.0 {
+                    path.extend(bar(y).with_origin((x, y - thickness / 2.0)).with_size(((x + on).min(x1) - x, thickness)).path_elements(0.1));
+                    x += on + off;
+                }
+                path
+            };
+            let solid = Style::solid(color);
+            match style.decoration_style {
+                1 => {
+                    self.sink.draw(transform, &Shape::Rect(bar(y)), &solid);
+                    self.sink.draw(transform, &Shape::Rect(bar(y + 3.0)), &solid);
+                }
+                2 => self.sink.draw(transform, &Shape::Path(dashes(scale, 1.5 * scale)), &solid),
+                3 => self.sink.draw(transform, &Shape::Path(dashes(4.0 * scale, 2.0 * scale)), &solid),
+                4 => {
+                    // Quarter waves as wide as the line is thick, alternating up and down.
+                    let quarter = thickness;
+                    let width = x1 - x0;
+                    let mut path = BezPath::new();
+                    path.move_to((x0, y));
+                    let mut x = 0.0;
+                    let mut waves = 0;
+                    while x + quarter * 2.0 < width {
+                        let bend = if waves % 2 != 0 { quarter } else { -quarter };
+                        path.quad_to((x0 + x + quarter, y + bend), (x0 + x + quarter * 2.0, y));
+                        x += quarter * 2.0;
+                        waves += 1;
+                    }
+                    let rest = width - x;
+                    if rest > 0.0 {
+                        let sign = if waves % 2 == 0 { -1.0 } else { 1.0 };
+                        let end = (rest - rest * rest / (quarter * 2.0)) * sign;
+                        path.quad_to(
+                            (x0 + x + rest / 2.0, y + rest / 2.0 * sign),
+                            (x0 + x + rest, y + end),
+                        );
+                    }
+                    let style = Style {
+                        stroke: Some(Stroke::new(thickness)),
+                        ..Style::solid(color)
+                    };
+                    self.sink.draw(transform, &Shape::Path(path), &style);
+                }
+                _ => self.sink.draw(transform, &Shape::Rect(bar(y)), &solid),
+            }
+        }
     }
 
     fn run(&mut self, frame: &Frame, depth: usize) -> Result<(), SceneError> {
@@ -2036,7 +2096,7 @@ impl<S: Composer> Builder<'_, S> {
                         self.drew();
                     }
                 }
-                op::PARAGRAPH => self.paragraph(record),
+                op::PARAGRAPH => self.paragraph(record)?,
                 op::DRAW_PICTURE => {
                     if depth >= MAX_PICTURE_DEPTH {
                         return Err(SceneError::PictureDepth);
@@ -2111,6 +2171,18 @@ impl<S: Composer> Builder<'_, S> {
 
 /// A frame that cannot hold more records than one wire packet.
 const _: () = assert!(MAX_RECORDS <= MAX_EXPANDED_RECORDS);
+
+/// The transform that draws a run's glyphs on a whole row of the target. Skia rounds where the
+/// baseline of upright text falls on the target and keeps the fraction across, which keeps
+/// the flat edges of small text sharp. Text a transform turns or shears stays where it is.
+fn on_device_rows(transform: Affine, run: &text::GlyphRun) -> Affine {
+    let [_, lean, shear, down, _, moved] = transform.as_coeffs();
+    if lean != 0.0 || shear != 0.0 {
+        return transform;
+    }
+    let row = down * f64::from(run.drawn) + moved;
+    Affine::translate((0.0, (row + 0.5).floor() - row)) * transform
+}
 
 fn color(argb: u32) -> vello_gpu::color::AlphaColor<vello_gpu::color::Srgb> {
     let [a, r, g, b] = argb.to_be_bytes();
@@ -2272,6 +2344,53 @@ impl Sink for vello_gpu::Scene {
     }
 }
 
+/// Draws glyphs into a Vello scene. `atlas` keeps their coverage in the glyph atlas of
+/// `resources`, which belong to the surface that draws the scene.
+pub fn draw_glyphs(
+    scene: &mut vello_gpu::Scene,
+    resources: &mut vello_gpu::Resources,
+    atlas: bool,
+    transform: Affine,
+    glyphs: &Glyphs<'_>,
+    argb: u32,
+    stroke: Option<f64>,
+) -> Result<(), String> {
+    use vello_gpu::kurbo::Diagonal2;
+
+    scene.set_transform(transform);
+    scene.reset_paint_transform();
+    scene.set_aliasing_threshold(None);
+    scene.set_fill_rule(vello_gpu::peniko::Fill::NonZero);
+    scene.set_blend_mode(BlendMode::default());
+    scene.set_paint(color(argb));
+    if let Some(width) = stroke {
+        scene.set_stroke(Stroke::new(width));
+    }
+    // Hinted down the glyph and not across, as SkParagraph draws: CanvasKit fits the heights
+    // of upright text to the rows of the target whatever `disableHinting` says, and keeps
+    // the advances the layout measured. Vello hints no text a transform turns.
+    let mut run = scene
+        .glyph_run(resources, glyphs.font)
+        .font_size(glyphs.size)
+        .hint(true)
+        .normalized_coords(glyphs.coords)
+        .atlas_cache(atlas);
+    if let Some(skew) = glyphs.skew {
+        run = run.glyph_transform(Affine::skew(f64::from(skew), 0.0));
+    }
+    if glyphs.embolden {
+        // Skia's synthetic bold widens small text by a twenty-fourth of its size.
+        let amount = f64::from(glyphs.size) / 48.0;
+        run = run.font_embolden(glifo::FontEmbolden::new(Diagonal2::new(amount, amount)));
+    }
+    let placed = glyphs.placed.iter().map(|&(id, x, y)| glifo::Glyph { id, x, y });
+    let drawn = match stroke {
+        None => run.fill_glyphs(placed),
+        Some(_) => run.stroke_glyphs(placed),
+    };
+    drawn.map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2294,6 +2413,8 @@ mod tests {
         Isolated(Option<[f64; 4]>, bool),
         PopIsolated(Composite),
         Generate(Generator),
+        /// Transform, glyph count, color, font size and stroke width.
+        Glyphs([f64; 6], usize, u32, f32, Option<f64>),
     }
 
     #[derive(Default)]
@@ -2352,6 +2473,25 @@ mod tests {
     }
 
     impl Composer for Log {
+        fn glyphs(
+            &mut self,
+            transform: Affine,
+            glyphs: &Glyphs<'_>,
+            color: u32,
+            stroke: Option<f64>,
+        ) -> Result<(), String> {
+            self.0.push(Call::Glyphs(
+                transform.as_coeffs(),
+                glyphs.placed.len(),
+                color,
+                glyphs.size,
+                stroke,
+            ));
+            if glyphs.placed.iter().any(|glyph| glyph.0 == u32::MAX) {
+                return Err("1 glyph could not be rendered".to_owned());
+            }
+            Ok(())
+        }
         fn clear_target(&mut self, _color: u32) {}
         fn difference(&mut self, t: Affine, shape: &Shape, rule: FillRule, aa: bool) {
             self.push_clip(t, shape, rule, aa);
@@ -2481,7 +2621,6 @@ mod tests {
         let rank = |support| match support {
             Support::Refused => 0,
             Support::Partial => 1,
-            Support::Raster => 2,
             Support::Direct => 3,
         };
         let mut rust: std::collections::BTreeMap<String, Support> = Default::default();
@@ -2988,162 +3127,214 @@ mod tests {
         );
     }
 
-    /// The paragraph rasters a frame asks for, as `(id, scale, phase)`.
-    fn needed(result: Result<Outcome, SceneError>) -> Vec<(u32, f64, f64)> {
-        match result {
-            Err(SceneError::Rasters(needs, _)) => {
-                needs.iter().map(|need| (need.id, need.scale, need.phase)).collect()
-            }
-            other => panic!("expected raster needs, not {other:?}"),
-        }
-    }
-
-    #[test]
-    fn long_paragraphs_ask_for_the_tiles_they_show_and_draw_those_only() {
-        let paragraph = |y: f64| Record {
-            id: 6,
-            generation: 1.0,
-            ..record(op::PARAGRAPH, 0, &[0.0, y])
-        };
-        let mut library = Library::default();
-        // Nothing held: the need names what the frame shows, 200x100 pixels at scale 2.
-        let Err(SceneError::Rasters(needs, _)) = run(&[paragraph(0.0)], &library).0 else {
-            panic!("expected a raster need");
-        };
-        assert_eq!(needs[0].visible, Rect::new(0.0, 0.0, 100.0, 50.0));
-        assert!(needs[0].cells.is_empty());
-        let tile = |texture: u64, y: u32| Tile {
-            texture,
-            x: 0,
-            y,
-            width: 64,
-            height: 64,
-            used: 0,
-        };
-        // A raster 64 by 6000 pixels in 64-pixel tiles, of which the surface holds four.
-        library.rasters.insert(
-            6,
-            Raster {
-                generation: 1.0,
-                scale: 2.0,
-                phase: 0.0,
-                left: 0.0,
-                top: 0.0,
-                width: 64,
-                height: 6000,
-                tile: 64,
-                tiles: vec![tile(7, 0), tile(8, 64), tile(9, 128), tile(10, 1024)],
-                bytes: 4 * 64 * 64 * 4,
-            },
-        );
-        // Rows 0 and 1 cover the first 100 pixels; row 2 and row 16 stay undrawn.
-        let (outcome, calls) = run(&[paragraph(0.0)], &library);
-        assert_eq!(outcome.unwrap().tiles, vec![7, 8]);
-        assert_eq!(calls.len(), 2);
-        // Scrolled 500 units down, it shows raster rows 1000..1100: cells 15, 16 and 17.
-        let Err(SceneError::Rasters(needs, tiles)) = run(&[paragraph(-500.0)], &library).0 else {
-            panic!("expected a raster need");
-        };
-        assert_eq!(needs[0].cells, vec![[0, 15], [0, 17]]);
-        assert_eq!(tiles, vec![10], "the held tile it shows stays");
-        // Clipped to its top 10 units, it shows row 0 alone.
-        let clip = Record {
-            flags: 1,
-            ..record(op::CLIP_RECT, 0, &[0.0, 0.0, 100.0, 10.0])
-        };
-        let (outcome, _) = run(&[clip, paragraph(0.0)], &library);
-        assert_eq!(outcome.unwrap().tiles, vec![7]);
-    }
-
-    #[test]
-    fn paragraphs_need_a_raster_at_their_scale() {
-        let paragraph = |x: f64| Record {
+    fn paragraph_at(x: f64, y: f64) -> Record {
+        Record {
             id: 4,
             generation: 1.0,
-            ..record(op::PARAGRAPH, 0, &[x, 0.0])
-        };
+            ..record(op::PARAGRAPH, 0, &[x, y])
+        }
+    }
+
+    /// A library that holds paragraph 4, laid out by the view's text store.
+    fn with_paragraph(input: &text::tests::Input, width: f32) -> (Library, Rc<Paragraph>) {
+        let mut store = text::tests::store(&["roboto"]);
+        let paragraph = text::tests::laid(&mut store, input, width);
         let mut library = Library::default();
-        let need = |scale, phase| (4u32, scale, phase);
-        assert_eq!(needed(run(&[paragraph(0.5)], &library).0), vec![need(2.0, 0.0)]);
-        library.rasters.insert(
-            4,
-            Raster {
-                generation: 1.0,
-                scale: 2.0,
-                phase: 0.0,
-                left: -1.0,
-                top: -1.0,
-                width: 20,
-                height: 10,
-                tile: 2048,
-                tiles: vec![Tile {
-                    texture: 1 << 32,
-                    x: 0,
-                    y: 0,
-                    width: 20,
-                    height: 10,
-                    used: 0,
-                }],
-                bytes: 800,
-            },
-        );
-        let (outcome, calls) = run(&[paragraph(0.5)], &library);
-        assert_eq!(outcome.unwrap().paragraphs, vec![4]);
+        library.paragraphs.insert(4, (1.0, paragraph.clone()));
+        (library, paragraph)
+    }
+
+    fn glyph_calls(calls: &[Call]) -> Vec<&Call> {
+        calls.iter().filter(|call| matches!(call, Call::Glyphs(..))).collect()
+    }
+
+    #[test]
+    fn a_paragraph_draws_its_glyph_runs_once_through_the_frame_transform() {
+        let input = text::tests::Input::new("Glyphs", &["Roboto"]);
+        let (library, paragraph) = with_paragraph(&input, 100.0);
+        let (outcome, calls) = run(&[paragraph_at(10.0, 20.0)], &library);
+        let outcome = outcome.unwrap();
+        assert_eq!((outcome.drawn, outcome.glyphs), (1, 6));
+        assert_eq!(outcome.paragraphs, vec![4]);
+        // The frame's scale and the paragraph's origin, and nothing else, place the run: its
+        // glyphs keep the positions the layout gave them.
         assert_eq!(
             calls,
-            vec![Call::Draw([2.0, 0.0, 0.0, 2.0, 1.0, 0.0], "texture")]
+            vec![Call::Glyphs([2.0, 0.0, 0.0, 2.0, 20.0, 40.0], 6, 0xff00_0000, 20.0, None)]
         );
-        // An origin at 0.2 device pixels takes the raster drawn a quarter pixel right.
-        assert_eq!(needed(run(&[paragraph(0.1)], &library).0), vec![need(2.0, 0.25)]);
-        let raster = library.rasters.get_mut(&4).unwrap();
-        raster.phase = 0.25;
-        // Raster pixel 0 shows the paragraph point (-2 - 0.25) / 2.
-        raster.left = -1.125;
-        let (outcome, calls) = run(&[paragraph(0.1), paragraph(0.3)], &library);
-        assert_eq!(outcome.unwrap().drawn, 2);
-        // 0.2 - 2.25 = -2.05 lands on -2; the second draw, at 0.6, keeps the first's raster
-        // and lands on -2 from -1.65.
-        assert_eq!(calls.len(), 2);
-        for call in calls {
-            let Call::Draw(transform, "texture") = call else {
-                panic!("{call:?}");
-            };
-            let expected = [2.0, 0.0, 0.0, 2.0, 0.25, 0.0];
-            assert!(
-                transform
-                    .iter()
-                    .zip(expected)
-                    .all(|(a, b)| (a - b).abs() < 1e-9),
-                "{transform:?}"
-            );
+        assert_eq!(paragraph.runs[0].glyphs[0].1, 0.0);
+        assert_eq!(paragraph.runs[0].glyphs[0].2, paragraph.runs[0].drawn);
+        // The glyphs stand 19 under the origin. Where that is no whole row of the target, the
+        // run moves to the nearest one, as Skia draws upright text; half a row moves down.
+        for (y, row) in [(20.125, 40.0), (20.25, 41.0), (20.375, 41.0)] {
+            let (_, calls) = run(&[paragraph_at(10.0, y)], &library);
+            assert_eq!(calls, vec![Call::Glyphs([2.0, 0.0, 0.0, 2.0, 20.0, row], 6, 0xff00_0000, 20.0, None)]);
         }
-        // Twice the scale needs another raster.
-        let (outcome, _) = run(
-            &[
-                record(op::TRANSFORM, 0, &[2.0, 0.0, 0.0, 2.0, 0.0, 0.0]),
-                paragraph(0.0),
-            ],
-            &library,
-        );
-        assert_eq!(needed(outcome), vec![need(4.0, 0.0)]);
+        // Text a transform turns keeps its place.
+        let turned = [0.0, 1.0, -1.0, 0.0, 0.0, 0.0];
+        let (_, calls) = run(&[record(op::TRANSFORM, 0, &turned), paragraph_at(10.0, 20.25)], &library);
+        assert_eq!(calls, vec![Call::Glyphs([0.0, 2.0, -2.0, 0.0, -40.5, 20.0], 6, 0xff00_0000, 20.0, None)]);
+        // Drawn twice, it is laid out once: both draws read the same paragraph.
+        let (outcome, calls) = run(&[paragraph_at(0.0, 0.0), paragraph_at(0.0, 50.0)], &library);
+        assert_eq!(outcome.unwrap().paragraphs, vec![4]);
+        assert_eq!(glyph_calls(&calls).len(), 2);
+    }
 
-        // Drawn at two scales in one frame, the paragraph needs the first draw's raster only,
-        // and the frame draws once that is registered.
-        let twice = [
-            paragraph(0.5),
-            record(op::SAVE, 0, &[]),
-            record(op::TRANSFORM, 0, &[2.0, 0.0, 0.0, 2.0, 0.0, 0.0]),
-            paragraph(0.0),
-            record(op::RESTORE, 0, &[]),
-        ];
-        let raster = library.rasters.get_mut(&4).unwrap();
-        raster.phase = 0.0;
-        raster.left = -1.0;
-        let (outcome, calls) = run(&twice, &library);
-        assert_eq!(outcome.unwrap().drawn, 2);
-        assert_eq!(calls.len(), 2);
-        library.rasters.clear();
-        assert_eq!(needed(run(&twice, &library).0), vec![need(2.0, 0.0)]);
+    #[test]
+    fn a_frame_names_the_paragraph_and_generation_the_surface_lacks() {
+        let input = text::tests::Input::new("Glyphs", &["Roboto"]);
+        let (mut library, _) = with_paragraph(&input, 100.0);
+        let stale = Record {
+            generation: 2.0,
+            ..paragraph_at(0.0, 0.0)
+        };
+        assert_eq!(
+            run(&[stale], &library).0,
+            Err(SceneError::MissingParagraph {
+                id: 4,
+                generation: 2.0
+            })
+        );
+        library.paragraphs.clear();
+        assert_eq!(
+            run(&[paragraph_at(0.0, 0.0)], &library).0,
+            Err(SceneError::MissingParagraph {
+                id: 4,
+                generation: 1.0
+            })
+        );
+    }
+
+    #[test]
+    fn only_the_lines_a_clip_leaves_are_drawn() {
+        let lines: Vec<String> = (0..40).map(|line| format!("line {line}")).collect();
+        let input = text::tests::Input::new(&lines.join("\n"), &["Roboto"]);
+        let (library, paragraph) = with_paragraph(&input, 200.0);
+        assert_eq!(paragraph.lines.len(), 40);
+        let (outcome, calls) = run(&[paragraph_at(0.0, 0.0)], &library);
+        // The view is 100 units high: a handful of the 40 lines show.
+        let shown = glyph_calls(&calls).len();
+        assert!((4..=8).contains(&shown), "{shown} lines drawn");
+        assert!(outcome.unwrap().glyphs < 60);
+        // Scrolled, other lines show; the paragraph is the same one.
+        let (_, scrolled) = run(&[paragraph_at(0.0, -400.0)], &library);
+        assert!((4..=10).contains(&glyph_calls(&scrolled).len()));
+        // Clipped out of sight it counts as drawn and hands Vello nothing.
+        let clip = record(op::CLIP, 0, &[0.0, 0.0, 0.0, 0.0]);
+        let (outcome, calls) = run(&[clip, paragraph_at(0.0, 0.0)], &library);
+        assert_eq!(outcome.unwrap().glyphs, 0);
+        assert!(glyph_calls(&calls).is_empty());
+    }
+
+    #[test]
+    fn backgrounds_and_shadows_come_before_the_glyphs_and_decorations_after() {
+        let mut input = text::tests::Input::new("under", &["Roboto"]);
+        input.decoration = 1.0;
+        let (library, paragraph) = with_paragraph(&input, 200.0);
+        // The test input has no shadow or background: give the paragraph's style both.
+        let mut styled = (*paragraph).clone();
+        let mut styles = styled.styles.to_vec();
+        styles[0].background = 0xff00_ff00;
+        styles[0].shadows = vec![text::Shadow {
+            color: 0x8000_0000,
+            dx: 1.0,
+            dy: 2.0,
+            sigma: 4.0,
+        }];
+        styled.styles = styles.into();
+        let mut library = library;
+        library.paragraphs.insert(4, (1.0, Rc::new(styled)));
+        let (outcome, calls) = run(&[paragraph_at(0.0, 0.0)], &library);
+        assert_eq!(outcome.unwrap().glyphs, 10);
+        let run = &paragraph.runs[0];
+        let line = &paragraph.lines[0];
+        assert_eq!(calls.len(), 6);
+        assert_eq!(
+            calls[0],
+            Call::Fill(
+                SCALE,
+                // The box of the run about its baseline, which the whole line height moved.
+                [
+                    0.0,
+                    f64::from(run.baseline - run.ascent),
+                    f64::from(run.x1),
+                    f64::from(run.baseline + run.descent)
+                ],
+                0xff00_ff00
+            )
+        );
+        // The shadow is blurred by four device pixels: two units at this scale.
+        assert_eq!(calls[1], Call::BlurLayer(2.0));
+        assert_eq!(calls[2], Call::Glyphs([2.0, 0.0, 0.0, 2.0, 2.0, 4.0], 5, 0x8000_0000, 20.0, None));
+        assert_eq!(calls[3], Call::PopLayer);
+        assert_eq!(calls[4], Call::Glyphs(SCALE, 5, 0xff00_0000, 20.0, None));
+        // Roboto puts its underline 150 of 2048 units under the baseline, 100 thick.
+        let Call::Fill(_, edges, color) = &calls[5] else {
+            panic!("expected the underline, not {:?}", calls[5]);
+        };
+        assert_eq!(*color, 0xff00_0000);
+        let middle = f64::from(line.baseline) + 20.0 * 150.0 / 2048.0;
+        let thick = 20.0 * 100.0 / 2048.0;
+        assert!((edges[1] - (middle - thick / 2.0)).abs() < 0.01, "{edges:?}");
+        assert!((edges[3] - (middle + thick / 2.0)).abs() < 0.01, "{edges:?}");
+        assert_eq!((edges[0], edges[2]), (0.0, f64::from(run.x1)));
+    }
+
+    #[test]
+    fn a_glyph_vello_cannot_draw_fails_the_frame_by_paragraph() {
+        let input = text::tests::Input::new("ab", &["Roboto"]);
+        let (library, paragraph) = with_paragraph(&input, 200.0);
+        let mut broken = (*paragraph).clone();
+        broken.runs[0].glyphs[1].0 = u32::MAX;
+        let mut library = library;
+        library.paragraphs.insert(4, (1.0, Rc::new(broken)));
+        assert_eq!(
+            run(&[paragraph_at(0.0, 0.0)], &library).0,
+            Err(SceneError::Glyphs {
+                id: 4,
+                detail: "1 glyph could not be rendered".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn a_glyph_picture_is_drawn_from_the_texture_the_surface_holds() {
+        let mut store = text::tests::store(&["roboto", "emoji"]);
+        let input = text::tests::Input::new("a\u{1f600}", &["Roboto", "Noto Color Emoji"]);
+        let paragraph = text::tests::laid(&mut store, &input, 200.0);
+        let mut library = Library::default();
+        library.paragraphs.insert(4, (1.0, paragraph.clone()));
+        // Without the texture the frame fails before it is submitted.
+        let missing = run(&[paragraph_at(10.0, 20.0)], &library).0;
+        assert!(
+            matches!(&missing, Err(SceneError::Glyphs { id: 4, detail }) if detail.contains("no picture")),
+            "{missing:?}"
+        );
+        let emoji = paragraph.runs.iter().find(|run| !run.pictures.is_empty()).unwrap();
+        library.glyph_pictures.insert(emoji.pictures[0].key(&emoji.font), (9, 136, 128));
+        let (outcome, calls) = run(&[paragraph_at(10.0, 20.0)], &library);
+        assert_eq!(outcome.unwrap().glyphs, 2);
+        assert_eq!(glyph_calls(&calls).len(), 1);
+        let origin = [2.0, 0.0, 0.0, 2.0, 20.0, 40.0];
+        assert_eq!(
+            calls.iter().filter(|call| **call == Call::Draw(origin, "texture")).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_paragraph_paint_vello_cannot_give_glyphs_is_refused_by_name() {
+        let input = text::tests::Input::new("ab", &["Roboto"]);
+        let (library, paragraph) = with_paragraph(&input, 200.0);
+        let mut shaded = (*paragraph).clone();
+        let mut styles = shaded.styles.to_vec();
+        styles[0].unsupported = Some("paragraph paint with a shader");
+        shaded.styles = styles.into();
+        let mut library = library;
+        library.paragraphs.insert(4, (1.0, Rc::new(shaded)));
+        let unsupported = refused(run(&[paragraph_at(0.0, 0.0)], &library).0);
+        assert_eq!(unsupported.first, op::PARAGRAPH);
+        assert_eq!(unsupported.reasons, vec!["paragraph paint with a shader"]);
     }
 
     fn effect_row(color: u32, values: &[f64], id: u32, generation: f64) -> Record {

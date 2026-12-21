@@ -4,7 +4,8 @@
 //   node Urivf/tests/vello-surfaces.browser.mjs
 //
 // Needs `npm run build:sdk` first and a GPU that Chromium can use headless. It checks which
-// wgpu backend each API opened, pixels, partial targets, refusals before the GPU, and the
+// wgpu backend each API opened, pixels, partial targets, refusals before the GPU, paragraphs
+// laid out with fixed fonts and drawn as glyphs (with the glyph atlas and without), and the
 // display's submission lifetime through continuous frames, resizes, a device or context loss
 // and closing with frames in flight. Last it takes a screenshot of canvases on a checkered
 // page, for the alpha the browser composites: transparent, half and opaque pixels drawn
@@ -220,33 +221,80 @@ try {
     assert.equal(result.unsupported.afterwards, 'drawn');
     assert.deepEqual(result.sizes, ['frame-size', 'frame-size']);
     const textures = result.textures;
-    assert.equal(textures.first, 'frame-rasters', api + ' asks for the paragraph raster');
-    assert.deepEqual(
-      textures.needs.map(({ id, scale, phase, cells }) => ({ id, scale, phase, cells })),
-      [{ id: 2, scale: 2, phase: 0, cells: [] }],
-    );
+    // No surface takes paragraph pixels: a frame names a layout the surface was given.
+    assert.equal(textures.registerParagraph, 'undefined');
+    assert.match(textures.first, /^frame-scene: .*paragraph 2 generation 1 is not registered/);
     assert.deepEqual(textures.mismatches, [], api + ' image and paragraph pixels');
-    assert.equal(textures.drawn.paragraphs, 1);
-    assert.equal(textures.stats.images, 1);
-    assert.equal(textures.stats.rasters, 1);
-    assert.equal(textures.again, 0, api + ' uploads a kept raster once');
+    assert.deepEqual([textures.drawn.paragraphs, textures.drawn.glyphs], [1, 1]);
+    assert.deepEqual([textures.stats.images, textures.stats.paragraphs], [1, 1]);
+    // Text adds no texture bytes, and the same frame again registers nothing.
+    assert.equal(textures.stats.imageBytes, 4 * 4 * 4, api + ' texture bytes are the image');
+    assert.deepEqual(textures.again, textures.stats);
+    // The surface keeps the layout after the view's store let it go, until it is released.
+    assert.equal(textures.afterStore, 'accepted');
+    assert.match(textures.released, /^frame-scene: .*is not registered/);
+
+    const glyphs = result.glyphs;
+    assert.equal(glyphs.fault, undefined, api + ' glyph passes raise no GPU error');
+    // One paragraph at two places: one layout, the same pixels, ink in every grapheme's box.
+    assert.equal(glyphs.outcome[0], 1);
+    assert.ok(glyphs.outcome[1] >= 26, api + ' draws the glyphs twice');
+    assert.equal(glyphs.lines, 1);
+    assert.ok(glyphs.places <= 2, `${api} the two places differ by ${glyphs.places}`);
+    assert.deepEqual(glyphs.empty, [], api + ' graphemes without ink');
+    assert.ok(glyphs.ink > 300, api + ' glyph ink');
+    assert.equal(glyphs.stray, 0, api + ' ink outside the line boxes');
+    // A narrower width breaks the shaped text again, and each line start takes the cursor.
+    assert.ok(glyphs.narrow.lines >= 3);
+    assert.equal(glyphs.narrow.inked, glyphs.narrow.lines, api + ' lines with ink');
+    assert.equal(glyphs.narrow.beyond, 0, api + ' ink past the width');
+    assert.equal(glyphs.narrow.shaped, 1, api + ' shapes the text once for both widths');
+    assert.deepEqual(glyphs.cursors, Array(glyphs.narrow.lines).fill(0));
+    assert.deepEqual(glyphs.styled.background, [], api + ' text background');
+    assert.equal(glyphs.styled.glyphs, true);
+    // The letters are fitted to the rows of the target and stand on a whole one: half a row
+    // further down the page is the same row or the next, never a blurred edge.
+    const [high, middle, low] = glyphs.rows;
+    for (const rows of glyphs.rows)
+      assert.ok(rows.top > 0.9 && rows.foot > 0.9, api + ' glyph rows ' + JSON.stringify(rows));
+    assert.deepEqual([middle.first, middle.last], [low.first, low.last], api + ' same rows');
+    assert.deepEqual([high.first, high.last], [low.first - 1, low.last - 1], api + ' row above');
+    assert.ok(glyphs.styled.underline > 1, api + ' underline rows ' + glyphs.styled.underline);
+    assert.ok(glyphs.styled.shadow > 50, api + ' shadow ink ' + glyphs.styled.shadow);
+    assert.equal(glyphs.emoji.unresolved, 0);
+    assert.ok(glyphs.emoji.colored > 200, api + ' emoji pixels ' + glyphs.emoji.colored);
+    // Bitmap emoji are textures of the surface, one a glyph, never a paragraph raster.
+    assert.deepEqual(glyphs.emoji.pictures, [2, true], api + ' emoji pictures');
+    assert.ok(glyphs.emoji.glyphs > 2, api + ' emoji and Hebrew glyphs');
+    assert.ok(Math.abs(glyphs.rtl.right - 120) < 0.01, api + ' right-to-left line edge');
+    assert.ok(glyphs.rtl.ink > 0);
+    assert.equal(glyphs.rtl.left, 0, api + ' ink left of a right-to-left line');
+    const [outlined, filled] = glyphs.stroke;
+    assert.ok(outlined > 0 && outlined < filled, `${api} stroked ${outlined} of ${filled}`);
+    assert.deepEqual(glyphs.refused, ['frame-unsupported', ['paragraph paint with a blend mode']]);
+    // The atlas draws the same text as paths do.
+    const [pathInk, atlasInk] = glyphs.atlas.ink;
+    assert.ok(pathInk > 5000 && pathInk < 80000, `${api} page ink ${pathInk}`);
+    assert.ok(Math.abs(atlasInk - pathInk) < pathInk * 0.1, `${api} atlas ink ${atlasInk}`);
+    assert.equal(glyphs.atlas.atlas.glyphs, glyphs.atlas.paths.glyphs);
+    assert.equal(glyphs.textStats.fonts, 4);
     // A capture is an image at once and is drawn by the surface that first shows it.
     const captured = result.captures;
     assert.deepEqual(captured.failures, [], api + ' capture');
     assert.deepEqual(
       captured.deferred,
-      { leases: 1, returned: 0, retained: 1, disposed: 0, twice: 0, ids: 2, images: 2, rasters: 0 },
+      { leases: 1, returned: 0, retained: 1, disposed: 0, twice: 0, ids: 2, images: 2, sources: 0 },
       api + ' capture defers its drawing',
     );
     assert.equal(captured.status, 'accepted');
     assert.deepEqual(captured.shown, [], api + ' capture pixels in the frame');
     assert.deepEqual(captured.moved, [], api + ' capture texture drawn elsewhere');
     // The first frame gave the surface the stored image, the picture and the recording; the
-    // frames after it gave nothing, and the paragraph was rasterized once, at the capture's
-    // own scale.
+    // frames after it gave nothing. The paragraph of the recording was laid out once and each
+    // of the two surfaces took that layout once.
     assert.ok(captured.uploads[0] > 8 * 6 * 4, api + ' first upload');
     assert.deepEqual(captured.uploads.slice(1, 3), [0, 0], api + ' reuses the texture');
-    assert.deepEqual(captured.rastersAtScale, [1, 1], api + ' paragraph of the capture');
+    assert.deepEqual(captured.paragraph, [2, 1, 1], api + ' paragraph of the capture');
     // Read back: 30x20 pixels in rows the GPU padded, top row first, premultiplied.
     assert.equal(captured.rawLength, 30 * 20 * 4);
     assert.deepEqual(captured.raw, [], api + ' capture bytes');
@@ -309,6 +357,10 @@ try {
     assert.equal(life.reopened, life.opened, api + ' recovers on the same backend');
     assert.ok(life.gpuRetired > 100, api + ' frames completed');
     assert.equal(life.lastColor, 'ok', api + ' draws after recovery');
+    // The surface after the loss drew the paragraph from the layout the view still held.
+    assert.deepEqual(life.lastText, [0, true], api + ' paragraph after recovery');
+    assert.deepEqual(life.text, [1, 1], api + ' lays the paragraph out once');
+    assert.equal(life.paragraphSources, 2, api + ' gives each surface the layout once');
   }
   assert.ok(results.maxDifference <= 2, 'WebGPU and WebGL2 differ by ' + results.maxDifference);
   // The browser's decoders and the module's codec agree on each test image.
