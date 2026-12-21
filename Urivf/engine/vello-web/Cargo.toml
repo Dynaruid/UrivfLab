@@ -11,26 +11,29 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 vello_gpu = { version = "=0.5.0", default-features = false, features = [
-  "std", "wgpu", "webgl", "full_image_support", "gradient_sweep", "blurred_rounded_rect",
+  "std", "wgpu", "text", "full_image_support", "gradient_sweep", "blurred_rounded_rect",
 ] }
-wgpu = { version = "30", default-features = false, features = ["std", "webgpu", "wgsl"] }
+# Both browser backends in one module: a surface names the one its profile draws with.
+# `naga-ir` hands the WebGL2 backend an effect's module with its uniform blocks sized as
+# std140 sizes them.
+wgpu = { version = "30", default-features = false, features = [
+  "std",
+  "webgpu",
+  "webgl",
+  "wgsl",
+  "naga-ir",
+] }
+# Image codecs for the view resource store: none of them links Skia. Only the formats named are
+# compiled in, without the crate's threads.
+image = { version = "0.25", default-features = false, features = [
+  "png", "jpeg", "gif", "webp", "bmp", "ico",
+] }
+# Embedded ICC profiles to sRGB; `image` links it already.
+moxcms = "0.8"
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "=0.3.107"
-web-sys = { version = "=0.3.107", features = [
-  "HtmlCanvasElement",
-  "WebGl2RenderingContext",
-  "WebGlBuffer",
-  "WebGlFramebuffer",
-  "WebGlProgram",
-  "WebGlRenderbuffer",
-  "WebGlSampler",
-  "WebGlShader",
-  "WebGlSync",
-  "WebGlTexture",
-  "WebGlUniformLocation",
-  "WebGlVertexArrayObject",
-] }
+web-sys = { version = "=0.3.107", features = ["HtmlCanvasElement", "WebGl2RenderingContext"] }
 
 [profile.release]
 # Speed over size: a frame's strips are built on the CPU (see work6.md). The module grows by

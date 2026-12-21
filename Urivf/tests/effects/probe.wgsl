@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// A test effect: swaps red and blue, scales green by `gain`, and goes black when the frame
-// block is missing. An upside-down input or output shows as swapped rows.
+// A test effect: puts red and blue through `channels`, scales green by `gain`, and goes black
+// when the frame block is missing. An upside-down input or output shows as swapped rows.
 struct Frame {
     input_size: vec2u,
     output_size: vec2u,
@@ -10,6 +10,9 @@ struct Frame {
 }
 
 struct Parameters {
+    // std140 gives each column 16 bytes and WGSL 8, so `gain` follows at another offset in
+    // each layout: a renderer that binds the wrong one shows it.
+    channels: mat2x2f,
     gain: f32,
 }
 
@@ -21,5 +24,7 @@ struct Parameters {
 @fragment
 fn shade(@location(0) uv: vec2f) -> @location(0) vec4f {
     let texel = textureSample(input_image, input_sampler, uv);
-    return vec4f(texel.b, texel.g * parameters.gain, texel.r, texel.a) * min(frame.scale, 1.0);
+    let red_blue = parameters.channels * texel.rb;
+    return vec4f(red_blue.x, texel.g * parameters.gain, red_blue.y, texel.a)
+        * min(frame.scale, 1.0);
 }

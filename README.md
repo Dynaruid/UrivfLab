@@ -50,9 +50,9 @@ Append `?profile=vello-webgpu&renderMode=direct` or `?profile=vello-webgl2&rende
 
 The Vello runtime is compiled with WebAssembly SIMD. In a browser without it a Vello profile fetches no runtime and stops with a `wasm-simd` error.
 
-Android 13 x64 emulator testing with WebView 109 covered Ganesh and Vello WebGL2. WebGPU was unavailable. Physical Android devices remain unverified.
+Android 13 x64 emulator testing with WebView 109 covered Ganesh and Vello WebGL2. WebGPU was unavailable. Physical Android devices remain unverified. Both Vello profiles now draw through one wgpu executor. The Vello results on WebView2 and Android WebView come from the dedicated WebGL2 renderer before that change; since then only Windows Chromium has been checked again.
 
-Vello still uses CanvasKit for paragraphs and images. Unsupported effects such as SkSL without a WGSL counterpart stop the view. There is no automatic profile switch. [Configuration](Urivf/sdk/tooling/cli/README.md) · [Device results](work5.md#w55-비교와-인수)
+The Vello runtime decodes images, draws captures and answers path queries; Vello still uses CanvasKit for paragraphs and fonts. Over an OS control in Tauri, a Vello profile shows only the foreground that can be sent as shapes. Unsupported effects such as SkSL or GLSL without a WGSL counterpart stop the view. There is no automatic profile switch, and a profile whose API is missing does not open on the other API. [Configuration](Urivf/sdk/tooling/cli/README.md) · [Device results](work5.md#w55-비교와-인수)
 
 ### Sample deployment helper
 

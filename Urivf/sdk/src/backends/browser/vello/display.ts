@@ -32,10 +32,10 @@ import type {
   VelloUnsupported,
 } from '@urivf/vello-web/loader';
 import type { DirectDisplay, DisplayComposition } from '../direct-display.ts';
-import type { WebImagePixels } from '../render-backend.ts';
 import type { RenderFailureStage } from '../render-common.ts';
 import { stageResources } from '../render-resources.ts';
 import type { VelloSupply } from '../render-selection.ts';
+import type { VelloCaptureTarget, VelloImageSource } from './resources.ts';
 
 /**
  * Starts the Vello module, or returns the one already started. The loader keeps one module per
@@ -86,8 +86,9 @@ function combined(results: readonly VelloFrameResult[]): VelloFrameResult {
 }
 const runtimeStages = ['wasm-simd', 'manifest', 'missing-file', 'integrity', 'module'];
 /** Stages after which the GPU may hold the frame, so its lease cannot return yet. */
-const uncertainStages = ['frame-fence', 'panic'];
-const fenceTimeoutMs = 5000;
+const uncertainStages = ['panic'];
+/** A frame the GPU reports no completion of for this long has failed. */
+const completionTimeoutMs = 5000;
 /** A device or context lost more often than this in the window is not opened again. */
 const recoveryLimit = 3;
 const recoveryWindowMs = 60_000;
@@ -174,8 +175,13 @@ export interface VelloResourceSuppliers {
     frame(resource: ResourceId): PaintFrame;
   };
   readonly images: {
-    /** An image decoded at the size it draws at. */
-    pixels(resource: ResourceId): WebImagePixels;
+    /**
+     * What a surface registers an image from: pixels of the view's store, decoded at the
+     * size the image draws at, or the recording of a capture.
+     */
+    source(resource: ResourceId): VelloImageSource;
+    /** The display draws and reads the view's captures while it is open. */
+    setCaptureTarget(target: VelloCaptureTarget | undefined): void;
   };
   readonly paragraphs: {
     /**
@@ -194,10 +200,11 @@ export interface VelloResourceSuppliers {
   setRetirementListener(listener: ((key: string) => void) | undefined): void;
 }
 
-/** What staging reads about one resource: its kind, and the frame of a picture. */
+/** What staging reads about one resource: its kind, the frame of a picture, an image's source. */
 type Staged =
   | { readonly kind: 'picture'; readonly frame: PaintFrame }
-  | { readonly kind: Exclude<VelloResourceKind, 'picture'> };
+  | { readonly kind: 'image'; readonly image: VelloImageSource }
+  | { readonly kind: Exclude<VelloResourceKind, 'picture' | 'image'> };
 
 export interface VelloDisplayOptions {
   readonly maxRasterScale?: number;
@@ -225,13 +232,15 @@ export interface VelloDisplayReport {
 }
 
 /**
- * Vello on WebGPU or WebGL2. Frames go to the module in the Web frame wire; the suppliers
- * give the pictures, images and paragraph rasters the frames name.
+ * Vello on WebGPU or WebGL2, through wgpu either way. Frames go to the module in the Web frame
+ * wire; the suppliers give the pictures, images and paragraph rasters the frames name.
  *
  * `submit` checks a frame before anything reaches the GPU and keeps its lease only once the
- * GPU has the frame. A loss discards the frames in flight, opens a new surface on the same
- * canvas and registers resources again; completions of an earlier surface never reach the
- * view, because each surface reports only the frames it received.
+ * GPU has the frame. The lease returns when every surface that drew the frame reports it
+ * complete, which is the one thing that tells on either API. A loss discards the frames in
+ * flight, opens a new surface of the same API on the same canvas and registers resources
+ * again; completions of an earlier surface never reach the view, because each surface reports
+ * only the frames it received.
  */
 export class VelloDisplay implements DirectDisplay {
   readonly failureStage: RenderFailureStage;
@@ -242,8 +251,12 @@ export class VelloDisplay implements DirectDisplay {
     number,
     { lease: ResourceLease; started: number; waiting: Set<VelloSurface> }
   >();
+  /** Rejects each capture read the GPU has not answered yet. */
+  private readonly reads = new Set<(error: Error) => void>();
   /** Platform-view foregrounds by canvas, each with a surface of its own. */
   private readonly foregrounds = new Map<HTMLCanvasElement, Foreground>();
+  /** Surfaces of foregrounds let go, kept until the GPU is done with the frames they drew. */
+  private readonly retiring = new Set<VelloSurface>();
   /** Why the last accepted frame did not reach every platform-view layer. */
   private compositionFailure: string | undefined;
   private readonly entries = new Map<string, Entry>();
@@ -291,7 +304,9 @@ export class VelloDisplay implements DirectDisplay {
 
   private readonly staged = (resource: ResourceId): Staged => {
     const kind = this.suppliers.kindOf(resource);
-    return kind === 'picture' ? { kind, frame: this.suppliers.pictures.frame(resource) } : { kind };
+    if (kind === 'picture') return { kind, frame: this.suppliers.pictures.frame(resource) };
+    if (kind === 'image') return { kind, image: this.suppliers.images.source(resource) };
+    return { kind };
   };
 
   stageOf(error: unknown): RenderFailureStage {
@@ -316,6 +331,73 @@ export class VelloDisplay implements DirectDisplay {
     this.canvas = canvas;
     this.install(surface);
     this.suppliers.setRetirementListener((key) => this.retire(key));
+    this.suppliers.images.setCaptureTarget(this.captures);
+  }
+
+  /** The surface a capture may draw on now. */
+  private drawable(): VelloSurface | undefined {
+    return this.closed || this.lost || this.failed ? undefined : this.surface;
+  }
+
+  /** Whether `error` is a device or context loss, which the next surface recovers from. */
+  private lostBy(error: unknown): boolean {
+    if (velloFailureStage(error) !== 'surface-lost' && !this.readLost()) return false;
+    this.lose();
+    this.recover();
+    return true;
+  }
+
+  /**
+   * Captures draw on the display's own surface, like any image a frame names: the surface
+   * keeps the texture under the capture's identity, and only a read copies pixels back.
+   */
+  private readonly captures: VelloCaptureTarget = {
+    draw: (resource) => {
+      const surface = this.drawable();
+      if (!surface) return;
+      try {
+        this.register([resource], surface);
+      } catch (error) {
+        // The surface that follows a loss draws the capture when a frame shows it.
+        if (!this.lostBy(error)) throw error;
+      }
+    },
+    read: (resource) => {
+      const surface = this.drawable();
+      if (!surface)
+        return Promise.reject(
+          new Error(`${this.failureStage} has no surface to read the capture from`),
+        );
+      let read: Promise<Uint8Array>;
+      try {
+        this.register([resource], surface);
+        read = surface.readImage(this.resolve(resource).id);
+      } catch (error) {
+        this.lostBy(error);
+        return Promise.reject(error);
+      }
+      return new Promise((resolve, reject) => {
+        const fail = (error: Error) => {
+          if (this.reads.delete(fail)) reject(error);
+        };
+        this.reads.add(fail);
+        read.then(
+          (pixels) => {
+            if (this.reads.delete(fail)) resolve(pixels);
+          },
+          (error: unknown) => {
+            if (this.reads.delete(fail)) reject(error);
+          },
+        );
+        // WebGL2 answers a read from a later poll.
+        this.schedule();
+      });
+    },
+  };
+
+  /** No surface answers the capture reads in flight any more. */
+  private failReads(reason: string): void {
+    for (const fail of [...this.reads]) fail(new Error(reason));
   }
 
   private install(surface: VelloSurface): void {
@@ -395,24 +477,38 @@ export class VelloDisplay implements DirectDisplay {
     return opening;
   }
 
-  /** Lets a foreground go once the GPU is done with what it drew. */
+  /**
+   * Lets a foreground go. Its surface stays until the GPU reports the frames it drew complete,
+   * so their leases return no sooner than for a surface still in use.
+   */
   private dropForeground(foreground: Foreground): void {
     if (this.foregrounds.get(foreground.canvas) === foreground)
       this.foregrounds.delete(foreground.canvas);
     const surface = foreground.surface;
     foreground.surface = undefined;
     if (!surface) return;
-    try {
-      surface.finish();
-    } catch (error) {
-      this.report.failure('vello-frame', error);
-    }
-    for (const pending of this.pending.values()) pending.waiting.delete(surface);
+    for (const pending of this.pending.values())
+      if (pending.waiting.has(surface)) {
+        this.retiring.add(surface);
+        this.schedule();
+        return;
+      }
+    this.disposeSurface(surface);
+  }
+
+  private disposeSurface(surface: VelloSurface): void {
     try {
       surface.dispose();
     } catch (error) {
       this.report.failure('vello-frame', error);
     }
+  }
+
+  /** Disposes a retiring surface, done or not: no frame waits for it any longer. */
+  private abandon(surface: VelloSurface): void {
+    this.retiring.delete(surface);
+    for (const pending of this.pending.values()) pending.waiting.delete(surface);
+    this.disposeSurface(surface);
   }
 
   /**
@@ -435,9 +531,20 @@ export class VelloDisplay implements DirectDisplay {
         surface.registerPicture(entry.id, entry.generation, bytes);
         uploaded += bytes.byteLength;
       } else if (entry.kind === 'image') {
-        const image = this.suppliers.images.pixels(entry.resource);
-        surface.registerImage(entry.id, entry.generation, image.width, image.height, image.pixels);
-        uploaded += image.pixels.byteLength;
+        const image = this.suppliers.images.source(entry.resource);
+        if (image.kind === 'stored') {
+          surface.registerStoredImage(entry.id, entry.generation, image.resources, image.stored);
+          uploaded += image.bytes;
+        } else {
+          // Each surface has its own device, so a capture is drawn again from its recording.
+          image.frame.resources.forEach(visit);
+          const bytes = encodeFrame(image.frame, this.resolve, {
+            format: 'web',
+            programs: this.programsOn(foreground),
+          });
+          this.renderCapture(surface, entry, bytes, image);
+          uploaded += bytes.byteLength;
+        }
       }
       foreground.held.add(entry.id);
     };
@@ -475,19 +582,56 @@ export class VelloDisplay implements DirectDisplay {
   };
 
   /**
-   * Gives every resource the frame names an identity and the surface every picture it draws,
+   * Draws the recording of a capture into the texture of image `entry`, with the paragraph
+   * rasters it asks for.
+   */
+  private renderCapture(
+    surface: VelloSurface,
+    entry: Entry,
+    bytes: Uint8Array,
+    image: { readonly width: number; readonly height: number },
+  ): void {
+    for (let attempt = 1; ; attempt++)
+      try {
+        surface.renderImage(entry.id, entry.generation, bytes, image.width, image.height);
+        return;
+      } catch (error) {
+        const needs = rasterNeeds(error);
+        if (!needs || attempt === rasterAttempts) throw error;
+        this.rasterize(needs, surface);
+      }
+  }
+
+  /**
+   * Gives every resource named an identity and the surface every picture and image it draws,
    * dependencies first. Each entry is kept as soon as the surface holds it, so a failure part
    * way leaves nothing the surface does not know.
    */
-  private register(frame: PaintFrame, surface: VelloSurface): number {
-    if (frame.resources.every((resource) => this.entries.has(resourceKey(resource)))) return 0;
-    const encoded = new Map<Entry, Uint8Array>();
+  private register(resources: readonly ResourceId[], surface: VelloSurface): number {
+    if (resources.every((resource) => this.entries.has(resourceKey(resource)))) return 0;
+    const encoded = new Map<Entry, Uint8Array>(),
+      images = new Map<Entry, VelloImageSource>();
     let staged = 0;
     const entries = stageResources<Entry, Staged>(
-      frame.resources,
+      resources,
       this.staged,
       { entries: this.entries, count: this.entries.size, sequence: this.sequence },
       (resource, source, stage, identity) => {
+        if (source.kind === 'image') {
+          // A capture draws a recording, whose resources the surface needs first.
+          let recording: Uint8Array | undefined;
+          if (source.image.kind === 'capture') {
+            source.image.frame.resources.forEach(stage);
+            recording = encodeFrame(source.image.frame, stage, {
+              format: 'web',
+              programs: this.programs,
+            });
+          }
+          const entry = { ...identity(), kind: 'image' as const, resource, bytes: 0 };
+          images.set(entry, source.image);
+          if (recording) encoded.set(entry, recording);
+          return entry;
+        }
         if (source.kind !== 'picture')
           return { ...identity(), kind: source.kind, resource, bytes: 0 };
         source.frame.resources.forEach(stage);
@@ -513,14 +657,17 @@ export class VelloDisplay implements DirectDisplay {
     );
     let uploaded = staged;
     for (const [key, entry] of entries) {
-      const bytes = encoded.get(entry);
-      if (bytes) surface.registerPicture(entry.id, entry.generation, bytes);
-      else if (entry.kind === 'image') {
-        // Encoded assets and codec frames alike arrive decoded at their target size.
-        const image = this.suppliers.images.pixels(entry.resource);
-        surface.registerImage(entry.id, entry.generation, image.width, image.height, image.pixels);
-        uploaded += image.pixels.byteLength;
-      }
+      const bytes = encoded.get(entry),
+        image = images.get(entry);
+      if (image?.kind === 'stored') {
+        // Encoded assets and codec frames alike were decoded at their target size.
+        surface.registerStoredImage(entry.id, entry.generation, image.resources, image.stored);
+        uploaded += image.bytes;
+      } else if (image) {
+        // What the recording draws is committed by now, so its paragraphs can be rasterized.
+        this.renderCapture(surface, entry, bytes!, image);
+        uploaded += bytes!.byteLength;
+      } else if (bytes) surface.registerPicture(entry.id, entry.generation, bytes);
       this.entries.set(key, entry);
       this.identities.set(entry.id, entry);
       this.sequence = entry.id;
@@ -659,7 +806,7 @@ export class VelloDisplay implements DirectDisplay {
     let result: VelloFrameResult, encodedBytes: number, uploadBytes: number;
     let rasterized = 0;
     try {
-      uploadBytes = this.register(frame, surface);
+      uploadBytes = this.register(frame.resources, surface);
       const bytes = this.encodePart(frame, composition?.background, this.programs, timing);
       encodedBytes = bytes.byteLength;
       [result, rasterized] = this.stage(surface, bytes, target, timing);
@@ -799,6 +946,7 @@ export class VelloDisplay implements DirectDisplay {
       return { status: 'rejected', reason: 'busy' };
     }
     this.failed = true;
+    this.failReads('The display stopped before the capture was read');
     if (stage !== undefined && uncertainStages.includes(stage))
       return { status: 'unknown', reason: `${this.failureStage}: ${message(error)}` };
     throw new Error(`${this.failureStage} cannot draw this frame: ${message(error)}`, {
@@ -821,7 +969,7 @@ export class VelloDisplay implements DirectDisplay {
   }
 
   private schedule(): void {
-    if (this.timer !== undefined || this.closed || !this.pending.size) return;
+    if (this.timer !== undefined || this.closed || !(this.pending.size || this.reads.size)) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
       this.pollCompletedFrames();
@@ -836,10 +984,20 @@ export class VelloDisplay implements DirectDisplay {
 
   pollCompletedFrames(): void {
     const surface = this.surface;
-    if (this.closed || this.lost || this.failed || !surface || !this.pending.size) return;
+    if (this.closed || this.lost || this.failed || !surface) return;
+    if (!this.pending.size && !this.reads.size) return;
     const surfaces = [surface];
     for (const { surface: layer } of this.foregrounds.values()) if (layer) surfaces.push(layer);
     const done: [VelloSurface, readonly number[]][] = [];
+    for (const each of [...this.retiring])
+      try {
+        // A retiring surface that is lost has no completions to give; its frames are let go.
+        if (each.lost() !== undefined) this.abandon(each);
+        else done.push([each, each.poll()]);
+      } catch (error) {
+        this.report.failure('vello-frame', error);
+        this.abandon(each);
+      }
     try {
       for (const each of surfaces) {
         done.push([each, each.poll()]);
@@ -849,6 +1007,7 @@ export class VelloDisplay implements DirectDisplay {
     } catch (error) {
       this.failed = true;
       this.clearTimer();
+      this.failReads('The display stopped before the capture was read');
       this.report.failure('vello-frame', error);
       return;
     }
@@ -861,6 +1020,11 @@ export class VelloDisplay implements DirectDisplay {
     // The surface reports each frame once; one it did not receive is not ours to retire.
     for (const [each, sequences] of done)
       for (const sequence of sequences) this.pending.get(sequence)?.waiting.delete(each);
+    for (const each of [...this.retiring]) {
+      let waited = false;
+      for (const pending of this.pending.values()) waited ||= pending.waiting.has(each);
+      if (!waited) this.abandon(each);
+    }
     for (const [sequence, pending] of this.pending) {
       // A frame retires once every surface that drew it is done with it.
       if (pending.waiting.size) continue;
@@ -873,12 +1037,14 @@ export class VelloDisplay implements DirectDisplay {
     }
     const now = performance.now();
     for (const [sequence, pending] of this.pending)
-      if (now - pending.started > fenceTimeoutMs) {
+      if (now - pending.started > completionTimeoutMs) {
         this.failed = true;
         this.events.failed(sequence, 'GPU completion timeout; lease retained until owned drain');
       }
-    if (this.failed) this.clearTimer();
-    else this.schedule();
+    if (this.failed) {
+      this.clearTimer();
+      this.failReads('The display stopped before the capture was read');
+    } else this.schedule();
   }
 
   private releasePending(result: 'discarded' | 'drained'): void {
@@ -897,8 +1063,11 @@ export class VelloDisplay implements DirectDisplay {
     this.lost = true;
     this.clearTimer();
     this.releasePending('discarded');
+    // The textures went with the device; a capture is drawn again by the next surface.
+    this.failReads('The GPU surface was lost before the capture was read');
     // Their surfaces open again when a frame needs them.
     for (const foreground of [...this.foregrounds.values()]) this.disposeForeground(foreground);
+    for (const surface of [...this.retiring]) this.abandon(surface);
     // Resources live in the surface. Its replacement starts empty and receives them again.
     this.entries.clear();
     this.identities.clear();
@@ -906,7 +1075,10 @@ export class VelloDisplay implements DirectDisplay {
     this.backing = undefined;
   }
 
-  /** The canvas announced a restored WebGL2 context. */
+  /**
+   * The canvas announced a restored WebGL2 context. The new surface opens with WebGL2 again:
+   * a loss never moves a view to the other API.
+   */
   restore(): void {
     if (this.api === 'webgl2') this.reopen();
   }
@@ -984,19 +1156,14 @@ export class VelloDisplay implements DirectDisplay {
     if (this.closed) return;
     this.closed = true;
     this.suppliers.setRetirementListener(undefined);
+    this.suppliers.images.setCaptureTarget(undefined);
+    this.failReads('The view closed before the capture was read');
     this.clearTimer();
     this.events.stop();
     const surface = this.surface;
     this.surface = undefined;
-    try {
-      // Let WebGL2 finish reading the frames in flight before their leases return.
-      if (!this.lost) {
-        surface?.finish();
-        for (const { surface: layer } of this.foregrounds.values()) layer?.finish();
-      }
-    } catch (error) {
-      this.report.failure('vello-frame', error);
-    }
+    // Nothing waits for the frames in flight. The GPU keeps what they read until it has
+    // drawn them: the surface holds its own copies of every resource, so the leases return.
     try {
       this.releasePending('drained');
     } finally {
@@ -1005,6 +1172,7 @@ export class VelloDisplay implements DirectDisplay {
       this.bytes = 0;
       this.events.drain();
       for (const foreground of [...this.foregrounds.values()]) this.disposeForeground(foreground);
+      for (const retiring of [...this.retiring]) this.abandon(retiring);
       surface?.dispose();
     }
   }

@@ -1,32 +1,35 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The surface the browser loader drives: one canvas, one GPU API, frames in and fences out.
+//! The surface the browser loader drives: one canvas, one wgpu backend, frames in and their
+//! completions out.
+//!
+//! A surface is opened for one browser API, WebGPU or WebGL2, and wgpu is told to use that one
+//! and no other. Everything after the device exists is the same code for both.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::sync::{Arc, Mutex};
 
 use vello_gpu::kurbo::{Affine, Rect};
-use vello_gpu::{
-    RenderTargetConfig, Renderer, Resources, TextureBindings, TextureId, WebGlError,
-    WebGlRenderer, WebGlTextureBindings,
-};
+use vello_gpu::{RenderSize, RenderTargetConfig, Renderer, Resources, TextureBindings, TextureId};
 use wasm_bindgen::prelude::*;
-use web_sys::{HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlSync, WebGlTexture};
+use web_sys::{HtmlCanvasElement, WebGl2RenderingContext as Gl};
 
-use crate::effect::{Glsl, Program, Wgsl};
-use crate::passes::{self, GlFrame, GlPasses, GpuFrame, GpuPasses};
+use crate::effect::{Program, Wgsl};
+use crate::passes::{self, GpuFrame, GpuPasses};
 use crate::plan::{Plan, Planner, MAX_PASSES};
+use crate::resources::VelloResources;
 use crate::scene::{self, ImageInfo, Library, Placement, Raster, SceneError, Tile};
 use crate::wire;
 
 /// Changes whenever the exported functions or their arguments change.
-const ABI_VERSION: u32 = 4;
+const ABI_VERSION: u32 = 6;
 /// Effect programs a surface holds, the SDK's own included.
 const MAX_PROGRAMS: usize = 256;
 /// Vello sizes its scene in `u16`.
 const MAX_SCENE_DIMENSION: u32 = u16::MAX as u32;
-/// Image textures, as much as CanvasKit keeps for decoded images (`webImageByteBudget`).
+/// Image textures, captures included, as much as CanvasKit keeps for decoded images
+/// (`webImageByteBudget`).
 const IMAGE_BYTES: usize = 256 * 1024 * 1024;
 /// Paragraph rasters. Rasters no frame drew lately make way for new ones.
 const RASTER_BYTES: usize = 128 * 1024 * 1024;
@@ -135,7 +138,54 @@ fn global(name: &str) -> JsValue {
 
 type Shared<T> = Arc<Mutex<T>>;
 
-struct WebGpu {
+/// The browser API a profile draws with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Api {
+    WebGpu,
+    WebGl2,
+}
+
+impl Api {
+    fn name(self) -> &'static str {
+        match self {
+            Self::WebGpu => "webgpu",
+            Self::WebGl2 => "webgl2",
+        }
+    }
+
+    /// The one wgpu backend an instance of this profile may use.
+    fn backends(self) -> wgpu::Backends {
+        match self {
+            Self::WebGpu => wgpu::Backends::BROWSER_WEBGPU,
+            Self::WebGl2 => wgpu::Backends::GL,
+        }
+    }
+
+    fn backend(self) -> wgpu::Backend {
+        match self {
+            Self::WebGpu => wgpu::Backend::BrowserWebGpu,
+            Self::WebGl2 => wgpu::Backend::Gl,
+        }
+    }
+
+    /// The failure stage of a step of opening, such as `webgl2-adapter`.
+    fn stage(self, step: &str) -> String {
+        format!("{}-{step}", self.name())
+    }
+}
+
+/// The name a profile gives the browser API a wgpu backend draws with.
+fn backend_name(backend: wgpu::Backend) -> String {
+    match backend {
+        wgpu::Backend::BrowserWebGpu => "webgpu".to_owned(),
+        wgpu::Backend::Gl => "webgl2".to_owned(),
+        other => format!("{other:?}").to_lowercase(),
+    }
+}
+
+/// One canvas and the wgpu device that draws on it.
+struct Gpu {
+    api: Api,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -145,34 +195,28 @@ struct WebGpu {
     bindings: TextureBindings,
     textures: HashMap<u64, wgpu::Texture>,
     passes: GpuPasses,
+    /// The depth buffer of the canvas pass, as large as the canvas.
+    depth: wgpu::TextureView,
+    /// Sequences of the frames whose last submit the GPU has finished.
     done: Shared<Vec<f64>>,
     lost: Shared<Option<String>>,
     fault: Shared<Option<String>>,
+    /// The WebGL2 context wgpu draws with. Nothing but this tells that it is lost.
+    context: Option<Gl>,
+    /// The backend of the adapter wgpu chose, which opening checked against `api`.
+    backend: wgpu::Backend,
     description: String,
-}
-
-struct WebGl {
-    canvas: HtmlCanvasElement,
-    renderer: WebGlRenderer,
-    resources: Resources,
-    bindings: WebGlTextureBindings,
-    textures: HashMap<u64, WebGlTexture>,
-    passes: GlPasses,
-    fences: Vec<(f64, WebGlSync)>,
-}
-
-enum Backend {
-    WebGpu(Box<WebGpu>),
-    WebGl(Box<WebGl>),
 }
 
 #[wasm_bindgen]
 pub struct VelloSurface {
-    backend: Backend,
+    gpu: Box<Gpu>,
     library: Library,
     /// The largest target width or height this GPU accepts.
     max_dimension: u32,
     image_bytes: usize,
+    /// Images drawn on this surface, which alone can be read back from it.
+    rendered: HashSet<u32>,
     raster_bytes: usize,
     /// Counts the frames drawn, to find the rasters drawn least recently.
     frames: u64,
@@ -193,16 +237,13 @@ struct Staged {
 }
 
 impl VelloSurface {
-    fn new(backend: Backend, max_dimension: u32) -> Self {
-        let library = Library {
-            webgpu: matches!(backend, Backend::WebGpu(_)),
-            ..Library::default()
-        };
+    fn new(gpu: Gpu, max_dimension: u32) -> Self {
         Self {
-            backend,
-            library,
+            gpu: Box::new(gpu),
+            library: Library::default(),
             max_dimension,
             image_bytes: 0,
+            rendered: HashSet::new(),
             raster_bytes: 0,
             frames: 0,
             next_raster_texture: RASTER_TEXTURES,
@@ -214,20 +255,10 @@ impl VelloSurface {
     fn free_texture(&mut self, texture: u64) {
         // A staged frame may sample the texture.
         self.staged = None;
-        match &mut self.backend {
-            Backend::WebGpu(gpu) => {
-                gpu.bindings.remove(TextureId(texture));
-                // WebGPU frees the texture once the frames that read it are done.
-                if let Some(texture) = gpu.textures.remove(&texture) {
-                    texture.destroy();
-                }
-            }
-            Backend::WebGl(gl) => {
-                gl.bindings.remove(TextureId(texture));
-                if let Some(texture) = gl.textures.remove(&texture) {
-                    gl.renderer.gl_context().delete_texture(Some(&texture));
-                }
-            }
+        self.gpu.bindings.remove(TextureId(texture));
+        // The GPU frees the texture once the frames that read it are done.
+        if let Some(texture) = self.gpu.textures.remove(&texture) {
+            texture.destroy();
         }
     }
 
@@ -258,10 +289,11 @@ impl VelloSurface {
                 ),
             ));
         }
-        match &mut self.backend {
-            Backend::WebGpu(gpu) => gpu.upload(texture, width, height, pixels),
-            Backend::WebGl(gl) => gl.upload(texture, width, height, pixels)?,
+        // wgpu's GL backend expects every call on a lost context to succeed.
+        if let Some(reason) = self.lost() {
+            return Err(fail("surface-lost", reason));
         }
+        self.gpu.upload(texture, width, height, pixels);
         Ok(())
     }
 
@@ -309,7 +341,7 @@ impl VelloSurface {
         if textures.is_empty() {
             return;
         }
-        let textures: std::collections::HashSet<u64> = textures.iter().copied().collect();
+        let textures: HashSet<u64> = textures.iter().copied().collect();
         for raster in self.library.rasters.values_mut() {
             for tile in &mut raster.tiles {
                 if textures.contains(&tile.texture) {
@@ -318,11 +350,94 @@ impl VelloSurface {
             }
         }
     }
+
+    /// Builds the passes of a frame placed in a `width` by `height` target. Returns the plan,
+    /// the paragraph raster tiles it draws, and what `stage` reports of the frame.
+    fn plan(
+        &mut self,
+        frame: &wire::Frame,
+        width: u32,
+        height: u32,
+        placement: Placement,
+    ) -> Result<(Plan, Vec<u64>, Vec<f64>), JsValue> {
+        let mut planner = Planner::new(width, height, &self.library.programs);
+        let built = scene::build(frame, &self.library, placement, &mut planner);
+        let outcome = match built {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                drop(planner);
+                if let SceneError::Rasters(_, tiles) = &error {
+                    // Tiles the frame draws stay while the missing ones are registered.
+                    self.touch_tiles(tiles, self.frames);
+                }
+                return Err(scene_failure(error));
+            }
+        };
+        let plan = planner.finish().ok_or_else(|| {
+            fail(
+                "frame-scene",
+                format!("the frame's effects need more than {MAX_PASSES} passes"),
+            )
+        })?;
+        let effects = outcome.effects;
+        let result = vec![
+            frame.header.sequence,
+            f64::from(outcome.drawn),
+            outcome.paragraphs.len() as f64,
+            plan.passes.len() as f64,
+            f64::from(effects.backdrops),
+            f64::from(effects.filtered_layers),
+            f64::from(effects.isolated_layers),
+            f64::from(effects.app_programs),
+            f64::from(effects.counterparts),
+            f64::from(effects.builtins),
+            f64::from(effects.vello_blurs),
+            f64::from(effects.shader_paints),
+        ];
+        Ok((plan, outcome.tiles, result))
+    }
+
+    fn image_fits(&self, id: u32, width: u32, height: u32) -> Result<usize, JsValue> {
+        if self.library.images.contains_key(&id) {
+            return Err(fail("image-budget", "image identity is already registered"));
+        }
+        if width == 0 || height == 0 || width > self.max_dimension || height > self.max_dimension {
+            return Err(fail(
+                "image-size",
+                format!(
+                    "a {width}x{height} texture is outside 1..={} pixels",
+                    self.max_dimension
+                ),
+            ));
+        }
+        let bytes = width as usize * height as usize * 4;
+        if self.image_bytes + bytes > IMAGE_BYTES {
+            return Err(fail(
+                "image-budget",
+                format!(
+                    "image textures would hold {} bytes, more than {IMAGE_BYTES}",
+                    self.image_bytes + bytes
+                ),
+            ));
+        }
+        Ok(bytes)
+    }
 }
 
 /// Opens the canvas with the browser's WebGPU. The canvas must not have another context.
 #[wasm_bindgen]
 pub async fn open_webgpu(canvas: HtmlCanvasElement) -> Result<VelloSurface, JsValue> {
+    open(canvas, Api::WebGpu).await
+}
+
+/// Opens the canvas with WebGL2, whether the browser has WebGPU or not. The canvas must not
+/// have a context of another kind.
+#[wasm_bindgen]
+pub async fn open_webgl2(canvas: HtmlCanvasElement) -> Result<VelloSurface, JsValue> {
+    open(canvas, Api::WebGl2).await
+}
+
+fn webgpu_available() -> Result<(), JsValue> {
     if global("isSecureContext").as_bool() == Some(false) {
         return Err(fail(
             "webgpu-unavailable",
@@ -339,32 +454,141 @@ pub async fn open_webgpu(canvas: HtmlCanvasElement) -> Result<VelloSurface, JsVa
             "this browser does not expose navigator.gpu",
         ));
     }
+    Ok(())
+}
+
+/// The WebGL2 context of `canvas`, created with the attributes the surface relies on.
+///
+/// wgpu asks the canvas for its `webgl2` context afterwards and receives this one. It draws a
+/// frame into an RGBA texture of its own and copies all four channels to the drawing buffer,
+/// so a drawing buffer with premultiplied alpha is composited as a WebGPU canvas is, although
+/// wgpu names the surface opaque. Vello draws without multisampling and wgpu keeps its own
+/// depth buffers, so the drawing buffer holds color alone.
+fn webgl2_context(canvas: &HtmlCanvasElement) -> Result<Gl, JsValue> {
+    let attributes = js_sys::Object::new();
+    for (name, value) in [
+        ("alpha", true),
+        ("premultipliedAlpha", true),
+        ("antialias", false),
+        ("depth", false),
+        ("stencil", false),
+        ("preserveDrawingBuffer", false),
+    ] {
+        let _ = js_sys::Reflect::set(&attributes, &name.into(), &value.into());
+    }
+    let context = canvas
+        .get_context_with_context_options("webgl2", &attributes)
+        .map_err(|error| fail("webgl2-context", format!("canvas.getContext threw {error:?}")))?
+        .ok_or_else(|| {
+            fail(
+                "webgl2-context",
+                "the canvas gives no WebGL2 context: the browser has none to give, or the \
+                 canvas holds a context of another kind",
+            )
+        })?;
+    // wgpu traps on a context of another window, which is not an instance of this window's
+    // `WebGL2RenderingContext`.
+    let context: Gl = context.dyn_into().map_err(|_| {
+        fail(
+            "canvas-realm",
+            "WebGL2 needs a canvas created by the window that loaded the runtime",
+        )
+    })?;
+    if context.is_context_lost() {
+        return Err(fail("webgl2-context", "the WebGL2 context of the canvas is lost"));
+    }
+    Ok(context)
+}
+
+/// The largest drawing buffer side WebGL2 keeps: a larger one shrinks without notice.
+fn drawing_buffer_limit(gl: &Gl) -> u32 {
+    let renderbuffer = gl
+        .get_parameter(Gl::MAX_RENDERBUFFER_SIZE)
+        .ok()
+        .and_then(|value| value.as_f64())
+        .unwrap_or(0.0) as u32;
+    let viewport = gl
+        .get_parameter(Gl::MAX_VIEWPORT_DIMS)
+        .ok()
+        .map(|value| js_sys::Int32Array::from(value).to_vec())
+        .unwrap_or_default();
+    [
+        renderbuffer,
+        viewport.first().copied().unwrap_or(0).max(0) as u32,
+        viewport.get(1).copied().unwrap_or(0).max(0) as u32,
+    ]
+    .into_iter()
+    .min()
+    .unwrap_or(0)
+}
+
+async fn open(canvas: HtmlCanvasElement, api: Api) -> Result<VelloSurface, JsValue> {
+    let context = match api {
+        Api::WebGpu => {
+            webgpu_available()?;
+            None
+        }
+        Api::WebGl2 => Some(webgl2_context(&canvas)?),
+    };
     let width = canvas.width().max(1);
     let height = canvas.height().max(1);
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    // Only the browser's WebGPU: this crate builds wgpu without its WebGL2 fallback, and a
-    // WebGPU profile must not end up drawing through GL.
-    descriptor.backends = wgpu::Backends::BROWSER_WEBGPU;
+    // The module holds both of wgpu's browser backends. Naming one keeps a WebGPU profile from
+    // drawing through GL where the browser has no adapter, and a WebGL2 profile from WebGPU.
+    descriptor.backends = api.backends();
     let instance = wgpu::Instance::new(descriptor);
     let surface = instance
         .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
-        .map_err(|error| fail("webgpu-surface", error))?;
+        .map_err(|error| fail(&api.stage("surface"), error))?;
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
             ..Default::default()
         })
         .await
-        .map_err(|error| fail("webgpu-adapter", error))?;
+        .map_err(|error| fail(&api.stage("adapter"), error))?;
+    let info = adapter.get_info();
+    if info.backend != api.backend() {
+        return Err(fail(
+            "backend-mismatch",
+            format!(
+                "a {} surface needs wgpu's {:?} backend, and the adapter draws with {:?}",
+                api.name(),
+                api.backend(),
+                info.backend
+            ),
+        ));
+    }
+    let offered = adapter.limits();
+    let required_limits = match api {
+        // The default texture size limit is 8192; take what the adapter offers.
+        Api::WebGpu => wgpu::Limits::default().using_resolution(offered),
+        // WebGL2 has no compute shaders and no storage buffers or textures. Texture and buffer
+        // sizes are the context's own.
+        Api::WebGl2 => wgpu::Limits {
+            max_buffer_size: offered.max_buffer_size,
+            ..wgpu::Limits::downlevel_webgl2_defaults().using_resolution(offered)
+        },
+    };
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("Urivf Vello"),
-            // The default texture size limit is 8192; take what the adapter offers.
-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+            required_limits,
             ..Default::default()
         })
         .await
-        .map_err(|error| fail("webgpu-device", error))?;
+        .map_err(|error| fail(&api.stage("device"), error))?;
+    // Before anything else uses the device: without a handler wgpu panics on a GPU error.
+    let lost = Shared::<Option<String>>::default();
+    let fault = Shared::<Option<String>>::default();
+    let slot = lost.clone();
+    device.set_device_lost_callback(move |reason, message| {
+        *slot.lock().unwrap() = Some(format!("{reason:?}: {message}"));
+    });
+    let slot = fault.clone();
+    device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+        slot.lock().unwrap().get_or_insert(error.to_string());
+    }));
 
     let capabilities = surface.get_capabilities(&adapter);
     // Vello writes sRGB-encoded values, as CanvasKit does, into a plain 8-bit target.
@@ -380,44 +604,46 @@ pub async fn open_webgpu(canvas: HtmlCanvasElement) -> Result<VelloSurface, JsVa
         })
         .ok_or_else(|| {
             fail(
-                "webgpu-surface",
+                &api.stage("surface"),
                 format!(
                     "the canvas offers no 8-bit unorm format: {:?}",
                     capabilities.formats
                 ),
             )
         })?;
-    if !capabilities
-        .alpha_modes
-        .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
-    {
+    // The mode each backend shows a premultiplied frame with: see `webgl2_context` for GL.
+    let alpha_mode = match api {
+        Api::WebGpu => wgpu::CompositeAlphaMode::PreMultiplied,
+        Api::WebGl2 => wgpu::CompositeAlphaMode::Opaque,
+    };
+    if !capabilities.alpha_modes.contains(&alpha_mode) {
         return Err(fail(
-            "webgpu-surface",
-            "the canvas cannot composite premultiplied alpha",
+            &api.stage("surface"),
+            format!(
+                "the canvas composites {:?}, not {alpha_mode:?}",
+                capabilities.alpha_modes
+            ),
         ));
     }
     let mut config = surface
         .get_default_config(&adapter, width, height)
-        .ok_or_else(|| fail("webgpu-surface", "the adapter cannot present to the canvas"))?;
+        .ok_or_else(|| {
+            fail(
+                &api.stage("surface"),
+                "the adapter cannot present to the canvas",
+            )
+        })?;
     config.format = format;
-    config.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
+    config.alpha_mode = alpha_mode;
     surface.configure(&device, &config);
 
-    let lost = Shared::<Option<String>>::default();
-    let fault = Shared::<Option<String>>::default();
-    let slot = lost.clone();
-    device.set_device_lost_callback(move |reason, message| {
-        *slot.lock().unwrap() = Some(format!("{reason:?}: {message}"));
-    });
-    let slot = fault.clone();
-    device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
-        slot.lock().unwrap().get_or_insert(error.to_string());
-    }));
-
-    let max_dimension = device
+    let mut max_dimension = device
         .limits()
         .max_texture_dimension_2d
         .min(MAX_SCENE_DIMENSION);
+    if let Some(gl) = &context {
+        max_dimension = max_dimension.min(drawing_buffer_limit(gl));
+    }
     let scene_size = scene_size(width, height, max_dimension)?;
     let (renderer, resources) = Renderer::new(
         &device,
@@ -428,9 +654,20 @@ pub async fn open_webgpu(canvas: HtmlCanvasElement) -> Result<VelloSurface, JsVa
             height: scene_size.1,
         },
     );
-    let info = adapter.get_info();
+    let depth = renderer.create_depth_texture_view(&RenderSize {
+        width: scene_size.0,
+        height: scene_size.1,
+    });
+    // Browsers leave the WebGPU adapter name empty unless the page may see it. GL names its
+    // renderer and version.
+    let description = ["wgpu", &format!("{:?} {format:?}", info.backend), &info.name, &info.driver_info]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     Ok(VelloSurface::new(
-        Backend::WebGpu(Box::new(WebGpu {
+        Gpu {
+            api,
             surface,
             device,
             queue,
@@ -439,59 +676,15 @@ pub async fn open_webgpu(canvas: HtmlCanvasElement) -> Result<VelloSurface, JsVa
             resources,
             bindings: TextureBindings::new(),
             textures: HashMap::new(),
-            passes: GpuPasses::new(),
+            passes: GpuPasses::new(info.backend == wgpu::Backend::Gl),
+            depth,
             done: Shared::default(),
             lost,
             fault,
-            // Browsers leave the adapter name empty unless the page may see it.
-            description: format!("WebGPU {format:?} {}", info.name).trim().to_owned(),
-        })),
-        max_dimension,
-    ))
-}
-
-/// Opens the canvas with WebGL2. The canvas must not have a context of another kind. Vello
-/// creates its own context, so it shares no GL state with CanvasKit.
-#[wasm_bindgen]
-pub fn open_webgl2(canvas: HtmlCanvasElement) -> Result<VelloSurface, JsValue> {
-    let (renderer, resources) = WebGlRenderer::new(&canvas).map_err(|error| match error {
-        WebGlError::ContextUnavailable => fail("webgl2-context", error),
-        other => fail("webgl2-renderer", other),
-    })?;
-    let gl = renderer.gl_context();
-    let parameter = |name| {
-        gl.get_parameter(name)
-            .ok()
-            .and_then(|value| value.as_f64())
-            .unwrap_or(0.0) as u32
-    };
-    // A drawing buffer larger than the viewport limit shrinks without notice.
-    let viewport = gl
-        .get_parameter(Gl::MAX_VIEWPORT_DIMS)
-        .ok()
-        .map(|value| js_sys::Int32Array::from(value).to_vec())
-        .unwrap_or_default();
-    let max_dimension = [
-        parameter(Gl::MAX_TEXTURE_SIZE),
-        parameter(Gl::MAX_RENDERBUFFER_SIZE),
-        viewport.first().copied().unwrap_or(0).max(0) as u32,
-        viewport.get(1).copied().unwrap_or(0).max(0) as u32,
-        MAX_SCENE_DIMENSION,
-    ]
-    .into_iter()
-    .min()
-    .unwrap_or(0);
-    scene_size(canvas.width().max(1), canvas.height().max(1), max_dimension)?;
-    Ok(VelloSurface::new(
-        Backend::WebGl(Box::new(WebGl {
-            canvas,
-            renderer,
-            resources,
-            bindings: WebGlTextureBindings::new(),
-            textures: HashMap::new(),
-            passes: GlPasses::new(),
-            fences: Vec::new(),
-        })),
+            context,
+            backend: info.backend,
+            description,
+        },
         max_dimension,
     ))
 }
@@ -508,26 +701,18 @@ fn scene_size(width: u32, height: u32, max: u32) -> Result<(u16, u16), JsValue> 
 
 #[wasm_bindgen]
 impl VelloSurface {
-    /// `webgpu` or `webgl2`.
+    /// The browser API the surface was opened for: `webgpu` or `webgl2`.
     pub fn api(&self) -> String {
-        match self.backend {
-            Backend::WebGpu(_) => "webgpu",
-            Backend::WebGl(_) => "webgl2",
-        }
-        .to_owned()
+        self.gpu.api.name().to_owned()
+    }
+
+    /// The browser API of the adapter wgpu draws with, which opening checked against `api`.
+    pub fn backend(&self) -> String {
+        backend_name(self.gpu.backend)
     }
 
     pub fn describe(&self) -> String {
-        match &self.backend {
-            Backend::WebGpu(gpu) => gpu.description.clone(),
-            Backend::WebGl(gl) => gl
-                .renderer
-                .gl_context()
-                .get_parameter(Gl::VERSION)
-                .ok()
-                .and_then(|value| value.as_string())
-                .unwrap_or_default(),
-        }
+        self.gpu.description.clone()
     }
 
     pub fn max_dimension(&self) -> u32 {
@@ -565,19 +750,7 @@ impl VelloSurface {
         height: u32,
         pixels: &[u8],
     ) -> Result<(), JsValue> {
-        if self.library.images.contains_key(&id) {
-            return Err(fail("image-budget", "image identity is already registered"));
-        }
-        let bytes = pixels.len();
-        if self.image_bytes + bytes > IMAGE_BYTES {
-            return Err(fail(
-                "image-budget",
-                format!(
-                    "image textures would hold {} bytes, more than {IMAGE_BYTES}",
-                    self.image_bytes + bytes
-                ),
-            ));
-        }
+        let bytes = self.image_fits(id, width, height)?;
         self.upload(u64::from(id), width, height, pixels)?;
         self.image_bytes += bytes;
         self.library.images.insert(
@@ -592,10 +765,88 @@ impl VelloSurface {
         Ok(())
     }
 
+    /// Keeps image `stored` of the view's resource store as the texture of image `id`. The
+    /// pixels stay in the store, which gives them again to the surface that follows a loss.
+    pub fn register_stored_image(
+        &mut self,
+        id: u32,
+        generation: f64,
+        resources: &VelloResources,
+        stored: u32,
+    ) -> Result<(), JsValue> {
+        let pixels = resources.held(stored)?;
+        self.register_image(id, generation, pixels.width, pixels.height, &pixels.data)
+    }
+
+    /// Draws a recording into a `width` by `height` texture of its own, one pixel a frame unit,
+    /// and keeps the texture as image `id`. Frames then draw the image by identity, and
+    /// nothing is read back. The recording runs through the same planner as a frame, with
+    /// the pictures, images, paragraph rasters and programs this surface holds; it fails as
+    /// `stage` does, with `frame-rasters` for a paragraph whose raster is missing. Returns
+    /// what `stage` returns.
+    pub fn render_image(
+        &mut self,
+        id: u32,
+        generation: f64,
+        bytes: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<f64>, JsValue> {
+        if let Some(reason) = self.lost() {
+            return Err(fail("surface-lost", reason));
+        }
+        let size = self.image_fits(id, width, height)?;
+        let frame = decode(bytes)?;
+        let whole = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+        let (plan, tiles, result) = self.plan(
+            &frame,
+            width,
+            height,
+            Placement {
+                transform: Affine::IDENTITY,
+                content: whole,
+                whole: true,
+            },
+        )?;
+        self.gpu
+            .render_image(u64::from(id), &plan, &self.library.programs, width, height)?;
+        self.frames += 1;
+        self.touch_tiles(&tiles, self.frames);
+        self.image_bytes += size;
+        self.rendered.insert(id);
+        self.library.images.insert(
+            id,
+            ImageInfo {
+                generation,
+                width,
+                height,
+                texture: u64::from(id),
+            },
+        );
+        Ok(result)
+    }
+
+    /// Reads back an image `render_image` drew. Resolves with its premultiplied RGBA rows, top
+    /// row first, once the GPU has copied them: WebGPU settles the promise itself, and WebGL2
+    /// when `poll` finds the copy done. Only a request for bytes reaches this.
+    pub fn read_image(&mut self, id: u32) -> Result<js_sys::Promise, JsValue> {
+        if let Some(reason) = self.lost() {
+            return Err(fail("surface-lost", reason));
+        }
+        let image = self
+            .library
+            .images
+            .get(&id)
+            .filter(|_| self.rendered.contains(&id))
+            .ok_or_else(|| fail("image-read", format!("the surface drew no image {id}")))?;
+        Ok(self.gpu.read(image.texture, image.width, image.height))
+    }
+
     pub fn release_image(&mut self, id: u32) -> bool {
         let Some(image) = self.library.images.remove(&id) else {
             return false;
         };
+        self.rendered.remove(&id);
         self.image_bytes -= image.width as usize * image.height as usize * 4;
         self.free_texture(image.texture);
         true
@@ -755,8 +1006,7 @@ impl VelloSurface {
     /// The frame covers `left..right` and `0..bottom` of the target, `scale` pixels per frame
     /// unit; the rest of the target stays transparent. Returns `[sequence, drawn]`.
     ///
-    /// Every error before the GPU receives the frame has its own stage. `frame-fence` is the
-    /// one failure after WebGL2 received the commands.
+    /// Every error has its own stage, and each happens before the GPU receives the frame.
     #[allow(clippy::too_many_arguments)]
     pub fn submit(
         &mut self,
@@ -803,56 +1053,23 @@ impl VelloSurface {
             ));
         }
         let content = Rect::new(f64::from(left), 0.0, f64::from(right), f64::from(bottom));
-        let mut planner = Planner::new(width, height, &self.library.programs);
-        let built = scene::build(
+        let (plan, tiles, result) = self.plan(
             &frame,
-            &self.library,
+            width,
+            height,
             Placement {
                 transform: Affine::translate((f64::from(left), 0.0)) * Affine::scale(scale),
                 content,
                 whole: content == Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
             },
-            &mut planner,
-        );
-        let outcome = match built {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                drop(planner);
-                if let SceneError::Rasters(_, tiles) = &error {
-                    // Tiles the frame draws stay while the missing ones are registered.
-                    self.touch_tiles(tiles, self.frames);
-                }
-                return Err(scene_failure(error));
-            }
-        };
-        let plan = planner.finish().ok_or_else(|| {
-            fail(
-                "frame-scene",
-                format!("the frame's effects need more than {MAX_PASSES} passes"),
-            )
-        })?;
+        )?;
         let sequence = frame.header.sequence;
-        let effects = outcome.effects;
-        let result = vec![
-            sequence,
-            f64::from(outcome.drawn),
-            outcome.paragraphs.len() as f64,
-            plan.passes.len() as f64,
-            f64::from(effects.backdrops),
-            f64::from(effects.filtered_layers),
-            f64::from(effects.isolated_layers),
-            f64::from(effects.app_programs),
-            f64::from(effects.counterparts),
-            f64::from(effects.builtins),
-            f64::from(effects.vello_blurs),
-            f64::from(effects.shader_paints),
-        ];
         self.staged = Some(Staged {
             plan,
             sequence,
             width,
             height,
-            tiles: outcome.tiles,
+            tiles,
         });
         Ok(result)
     }
@@ -872,11 +1089,8 @@ impl VelloSurface {
             height,
             tiles,
         } = staged;
-        let programs = &self.library.programs;
-        match &mut self.backend {
-            Backend::WebGpu(gpu) => gpu.render(&plan, programs, width, height, sequence)?,
-            Backend::WebGl(gl) => gl.render(&plan, programs, width, height, sequence)?,
-        }
+        self.gpu
+            .render(&plan, &self.library.programs, width, height, sequence)?;
         self.frames += 1;
         self.touch_tiles(&tiles, self.frames);
         Ok(())
@@ -888,10 +1102,14 @@ impl VelloSurface {
     }
 
     /// Keeps an effect program frames name by `id`, replacing the one before. `wgsl` is
-    /// `None` for an effect with only a WebGL2 artifact, which WebGPU refuses. `wgsl_inputs`
-    /// holds bits for the input texture (1), its sampler (2) and the frame block (4).
-    /// `spans` holds `[std140 offset, WGSL offset, length]` triples; `floats` the std140
-    /// offset of each float an SkSL counterpart takes, or nothing for parameter bytes.
+    /// `None` for an effect with only a WebGL2 artifact, which a frame is refused for.
+    /// `wgsl_inputs` holds bits for the input texture (1), its sampler (2) and the frame block
+    /// (4). A frame carries `parameter_bytes` of std140 parameters for the program; `spans`
+    /// holds `[std140 offset, WGSL offset, length]` triples, and `floats` the std140 offset of
+    /// each float an SkSL counterpart takes, or nothing for parameter bytes.
+    ///
+    /// The pipeline is built when a frame first runs the program. WGSL that does not compile
+    /// is a GPU error then, which `take_fault` reports.
     #[allow(clippy::too_many_arguments)]
     pub fn register_program(
         &mut self,
@@ -900,11 +1118,6 @@ impl VelloSurface {
         entry_point: String,
         wgsl_inputs: u32,
         wgsl_parameters: u32,
-        vertex: String,
-        fragment: String,
-        sampler: Option<String>,
-        frame: Option<String>,
-        parameters: Option<String>,
         parameter_bytes: u32,
         spans: Vec<u32>,
         floats: Option<Vec<u32>>,
@@ -922,7 +1135,7 @@ impl VelloSurface {
         if !spans.len().is_multiple_of(3) {
             return Err(invalid("parameter spans are not triples"));
         }
-        let std140 = if parameters.is_some() { parameter_bytes } else { 0 };
+        let std140 = parameter_bytes;
         let spans: Vec<[u32; 3]> = spans
             .chunks_exact(3)
             .map(|span| [span[0], span[1], span[2]])
@@ -948,26 +1161,12 @@ impl VelloSurface {
                 frame: wgsl_inputs & 4 != 0,
                 parameters: wgsl_parameters,
             }),
-            glsl: Glsl {
-                vertex,
-                fragment,
-                sampler,
-                frame,
-                parameters: parameters.map(|name| (name, parameter_bytes)),
-            },
+            std140,
             spans,
             floats,
         };
-        match &mut self.backend {
-            // Compile now, so a program that does not build fails its registration.
-            Backend::WebGl(gl) => {
-                let context = gl.renderer.gl_context().clone();
-                gl.passes
-                    .compile(&context, id, &program.glsl)
-                    .map_err(|error| fail("program-compile", error))?;
-            }
-            Backend::WebGpu(gpu) => gpu.passes.forget(id),
-        }
+        // The pipeline of a program registered again is of the program before.
+        self.gpu.passes.forget(id);
         self.library.programs.insert(id, program);
         Ok(())
     }
@@ -978,51 +1177,44 @@ impl VelloSurface {
 
     /// `[plan textures kept, their bytes]`.
     pub fn pass_texture_stats(&self) -> Vec<f64> {
-        let (count, bytes) = match &self.backend {
-            Backend::WebGpu(gpu) => (gpu.passes.pool.len(), gpu.passes.pool.bytes()),
-            Backend::WebGl(gl) => (gl.passes.pool.len(), gl.passes.pool.bytes()),
-        };
-        vec![count as f64, bytes as f64]
+        let pool = &self.gpu.passes.pool;
+        vec![pool.len() as f64, pool.bytes() as f64]
     }
 
-    /// Sequences of the frames the GPU has finished since the last call.
+    /// Sequences of the frames the GPU has finished since the last call. A frame is finished
+    /// once the last commands submitted for it are: wgpu tells through
+    /// `Queue::on_submitted_work_done`.
     pub fn poll(&mut self) -> Vec<f64> {
-        match &mut self.backend {
-            Backend::WebGpu(gpu) => std::mem::take(&mut *gpu.done.lock().unwrap()),
-            Backend::WebGl(gl) => gl.poll(),
+        if self.lost().is_some() {
+            // Its frames were discarded, not completed, whatever a lost context says of them.
+            self.gpu.done.lock().unwrap().clear();
+            return Vec::new();
         }
-    }
-
-    /// Waits for WebGL2 to finish its commands. WebGPU cannot wait; its work completes on its
-    /// own after the surface is released.
-    pub fn finish(&self) {
-        if let Backend::WebGl(gl) = &self.backend {
-            gl.renderer.gl_context().finish();
-        }
+        // WebGPU calls back by itself. wgpu's GL backend looks at its fences only when asked,
+        // so a view that draws nothing more still learns that its last frame is done.
+        let _ = self.gpu.device.poll(wgpu::PollType::Poll);
+        std::mem::take(&mut *self.gpu.done.lock().unwrap())
     }
 
     /// Why the surface can no longer draw, once the GPU device or context is gone.
     pub fn lost(&self) -> Option<String> {
-        match &self.backend {
-            Backend::WebGpu(gpu) => gpu.lost.lock().unwrap().clone(),
-            Backend::WebGl(gl) => gl
-                .renderer
-                .gl_context()
-                .is_context_lost()
-                .then(|| "the WebGL2 context was lost".to_owned()),
+        if let Some(reason) = self.gpu.lost.lock().unwrap().clone() {
+            return Some(reason);
         }
+        self.gpu
+            .context
+            .as_ref()
+            .filter(|context| context.is_context_lost())
+            .map(|_| "the WebGL2 context was lost".to_owned())
     }
 
-    /// The first GPU error reported since the last call. WebGPU reports these after the submit.
+    /// The first GPU error reported since the last call. WebGPU reports them after the submit.
     pub fn take_fault(&mut self) -> Option<String> {
-        match &self.backend {
-            Backend::WebGpu(gpu) => gpu.fault.lock().unwrap().take(),
-            Backend::WebGl(_) => None,
-        }
+        self.gpu.fault.lock().unwrap().take()
     }
 }
 
-impl WebGpu {
+impl Gpu {
     fn upload(&mut self, id: u64, width: u32, height: u32, pixels: &[u8]) {
         let size = wgpu::Extent3d {
             width,
@@ -1090,6 +1282,10 @@ impl WebGpu {
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
+            self.depth = self.renderer.create_depth_texture_view(&RenderSize {
+                width: width as u16,
+                height: height as u16,
+            });
         }
         let texture = self.acquire()?;
         let view = texture
@@ -1104,6 +1300,7 @@ impl WebGpu {
             passes: &mut self.passes,
             format: self.config.format,
             canvas: &view,
+            depth: Some(&self.depth),
             held: Vec::new(),
         };
         passes::execute(&mut frame, plan, programs)?;
@@ -1113,115 +1310,132 @@ impl WebGpu {
         self.queue.present(texture);
         Ok(())
     }
-}
 
-impl WebGl {
-    fn upload(&mut self, id: u64, width: u32, height: u32, pixels: &[u8]) -> Result<(), JsValue> {
-        let gl = self.renderer.gl_context();
-        let texture = gl
-            .create_texture()
-            .ok_or_else(|| fail("surface-lost", "WebGL2 could not create a texture"))?;
-        // Vello binds the texture of each unit it samples before it draws, so the unit's
-        // binding need not be asked for and put back (see `passes`).
-        gl.active_texture(Gl::TEXTURE0);
-        gl.bind_texture(Gl::TEXTURE_2D, Some(&texture));
-        gl.tex_storage_2d(Gl::TEXTURE_2D, 1, Gl::RGBA8, width as i32, height as i32);
-        let result = gl.tex_sub_image_2d_with_i32_and_i32_and_u32_and_type_and_opt_u8_array(
-            Gl::TEXTURE_2D,
-            0,
-            0,
-            0,
-            width as i32,
-            height as i32,
-            Gl::RGBA,
-            Gl::UNSIGNED_BYTE,
-            Some(pixels),
-        );
-        for (name, value) in [
-            (Gl::TEXTURE_MIN_FILTER, Gl::LINEAR),
-            (Gl::TEXTURE_MAG_FILTER, Gl::LINEAR),
-            (Gl::TEXTURE_WRAP_S, Gl::CLAMP_TO_EDGE),
-            (Gl::TEXTURE_WRAP_T, Gl::CLAMP_TO_EDGE),
-        ] {
-            gl.tex_parameteri(Gl::TEXTURE_2D, name, value as i32);
-        }
-        gl.bind_texture(Gl::TEXTURE_2D, None);
-        if let Err(error) = result {
-            gl.delete_texture(Some(&texture));
-            return Err(fail(
-                "image-size",
-                format!("WebGL2 texture upload: {error:?}"),
-            ));
-        }
-        // Vello's WebGL2 bindings hold sizes in u16; `upload` bounded them by the GPU's.
-        self.bindings
-            .insert(TextureId(id), texture.clone(), width as u16, height as u16);
-        self.textures.insert(id, texture);
-        Ok(())
-    }
-
-    fn render(
+    /// Runs a plan whose last pass draws a new texture instead of the canvas, and binds the
+    /// texture as `id` for scenes to sample. The texture has the format every pass of the
+    /// surface draws, so a later frame samples it as it samples a plan texture.
+    fn render_image(
         &mut self,
+        id: u64,
         plan: &Plan,
         programs: &crate::effect::Programs,
         width: u32,
         height: u32,
-        sequence: f64,
     ) -> Result<(), JsValue> {
-        if self.canvas.width() != width {
-            self.canvas.set_width(width);
-        }
-        if self.canvas.height() != height {
-            self.canvas.set_height(height);
-        }
-        let mut frame = GlFrame {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Urivf Vello capture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut frame = GpuFrame {
+            device: &self.device,
+            queue: &self.queue,
             renderer: &mut self.renderer,
             resources: &mut self.resources,
             bindings: &mut self.bindings,
             passes: &mut self.passes,
+            format: self.config.format,
+            canvas: &view,
+            depth: None,
+            held: Vec::new(),
         };
-        passes::execute(&mut frame, plan, programs)?;
-        let gl = self.renderer.gl_context();
-        match gl.fence_sync(Gl::SYNC_GPU_COMMANDS_COMPLETE, 0) {
-            Some(fence) => {
-                gl.flush();
-                self.fences.push((sequence, fence));
-                Ok(())
-            }
-            // A lost context dropped the commands with it.
-            None if gl.is_context_lost() => {
-                Err(fail("surface-lost", "the WebGL2 context was lost"))
-            }
-            None => Err(fail(
-                "frame-fence",
-                "WebGL2 received the frame but could not create its fence",
-            )),
+        if let Err(error) = passes::execute(&mut frame, plan, programs) {
+            texture.destroy();
+            return Err(error);
         }
+        self.bindings.insert(TextureId(id), view);
+        self.textures.insert(id, texture);
+        Ok(())
     }
 
-    fn poll(&mut self) -> Vec<f64> {
-        let gl = self.renderer.gl_context();
-        let lost = gl.is_context_lost();
-        let mut done = Vec::new();
-        // Fences signal in submission order, so stop at the first one still pending. A lost
-        // context reports nothing: its frames were discarded, not completed.
-        while let Some((sequence, fence)) = self.fences.first() {
-            if lost {
-                self.fences.clear();
-                break;
-            }
-            let status = gl.client_wait_sync_with_u32(fence, 0, 0);
-            if status == Gl::TIMEOUT_EXPIRED {
-                break;
-            }
-            if status == Gl::WAIT_FAILED {
-                // Leave it pending; the SDK reports a frame that never completes.
-                break;
-            }
-            gl.delete_sync(Some(fence));
-            done.push(*sequence);
-            self.fences.remove(0);
-        }
-        done
+    /// Copies a texture this surface drew into a buffer and maps it. The promise resolves with
+    /// RGBA rows without the padding a buffer copy puts after each row.
+    fn read(&self, id: u64, width: u32, height: u32) -> js_sys::Promise {
+        let Some(texture) = self.textures.get(&id) else {
+            return js_sys::Promise::reject(&fail("image-read", "the image has no texture"));
+        };
+        let row = width * 4;
+        let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Urivf Vello readback"),
+            size: u64::from(padded) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Urivf Vello readback"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit([encoder.finish()]);
+        // A WebGPU canvas draws BGRA; the rows leave as RGBA either way.
+        let swap = self.config.format == wgpu::TextureFormat::Bgra8Unorm;
+        js_sys::Promise::new(&mut |resolve, reject| {
+            let mapped = buffer.clone();
+            buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| match result {
+                    Ok(()) => {
+                        let mut rows = Vec::with_capacity(row as usize * height as usize);
+                        let read = mapped.slice(..).get_mapped_range().map(|view| {
+                            for line in view.chunks_exact(padded as usize) {
+                                rows.extend_from_slice(&line[..row as usize]);
+                            }
+                        });
+                        mapped.unmap();
+                        mapped.destroy();
+                        if let Err(error) = read {
+                            let _ = reject.call1(&JsValue::NULL, &fail("image-read", error));
+                            return;
+                        }
+                        if swap {
+                            for pixel in rows.chunks_exact_mut(4) {
+                                pixel.swap(0, 2);
+                            }
+                        }
+                        let _ = resolve.call1(
+                            &JsValue::NULL,
+                            &js_sys::Uint8Array::from(rows.as_slice()),
+                        );
+                    }
+                    Err(error) => {
+                        mapped.destroy();
+                        let _ = reject.call1(&JsValue::NULL, &fail("image-read", error));
+                    }
+                });
+        })
     }
 }

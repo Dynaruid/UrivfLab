@@ -850,21 +850,15 @@ impl Composer for Planner<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::effect::{Glsl, Program, Step, BOUNDED_BLUR};
+    use crate::effect::{wgsl, Program, Step, BOUNDED_BLUR};
 
     fn programs() -> Programs {
         let mut programs = Programs::default();
         programs.insert(
             BOUNDED_BLUR,
             Program {
-                wgsl: None,
-                glsl: Glsl {
-                    vertex: String::new(),
-                    fragment: String::new(),
-                    sampler: Some("input".into()),
-                    frame: Some("Frame".into()),
-                    parameters: Some(("Parameters".into(), 16)),
-                },
+                wgsl: Some(wgsl(true)),
+                std140: 16,
                 spans: Vec::new(),
                 floats: Some(vec![0, 4, 8, 12]),
             },
@@ -872,14 +866,8 @@ mod tests {
         programs.insert(
             40,
             Program {
-                wgsl: None,
-                glsl: Glsl {
-                    vertex: String::new(),
-                    fragment: String::new(),
-                    sampler: Some("input".into()),
-                    frame: Some("Frame".into()),
-                    parameters: Some(("Parameters".into(), 4)),
-                },
+                wgsl: Some(wgsl(true)),
+                std140: 4,
                 spans: Vec::new(),
                 floats: None,
             },
@@ -887,14 +875,8 @@ mod tests {
         programs.insert(
             41,
             Program {
-                wgsl: None,
-                glsl: Glsl {
-                    vertex: String::new(),
-                    fragment: String::new(),
-                    sampler: None,
-                    frame: Some("Frame".into()),
-                    parameters: Some(("Parameters".into(), 16)),
-                },
+                wgsl: Some(wgsl(false)),
+                std140: 16,
                 spans: Vec::new(),
                 floats: Some(vec![0, 4]),
             },

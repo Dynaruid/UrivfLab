@@ -4,9 +4,9 @@
 //!
 //! Vello cannot run a custom shader inside a scene. A frame whose layer or backdrop filter needs
 //! one is drawn in parts: the content so far goes to a texture, an effect pass runs the program
-//! over a region of it into another texture, and the next part draws both. A program is WGSL
-//! for WebGPU and its GLSL ES 3.00 translation for WebGL2, as `urivf-wgsl` compiles them; the
-//! frame names it by identity and carries only its inputs.
+//! over a region of it into another texture, and the next part draws both. A program is WGSL,
+//! as `urivf-wgsl` compiles it, which wgpu runs on WebGPU and on WebGL2 alike; the frame names
+//! it by identity and carries only its inputs.
 
 use std::collections::HashMap;
 
@@ -39,7 +39,7 @@ mod code {
     pub const REFERENCE: u32 = 31;
 }
 
-/// A program's WGSL, for WebGPU.
+/// A program's WGSL.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wgsl {
     pub source: String,
@@ -53,21 +53,12 @@ pub struct Wgsl {
     pub parameters: u32,
 }
 
-/// A program's GLSL ES 3.00, for WebGL2.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Glsl {
-    pub vertex: String,
-    pub fragment: String,
-    pub sampler: Option<String>,
-    pub frame: Option<String>,
-    /// The parameter block's name and std140 bytes.
-    pub parameters: Option<(String, u32)>,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
+    /// `None` for an effect that ships only a WebGL2 artifact, which no surface runs.
     pub wgsl: Option<Wgsl>,
-    pub glsl: Glsl,
+    /// std140 bytes of the parameter block a frame carries for the program.
+    pub std140: u32,
     /// `[std140 offset, WGSL offset, length]` runs that copy std140 bytes into the WGSL block.
     pub spans: Vec<[u32; 3]>,
     /// For float inputs: the std140 offset of each float.
@@ -75,13 +66,16 @@ pub struct Program {
 }
 
 impl Program {
-    fn std140_size(&self) -> usize {
-        self.glsl.parameters.as_ref().map_or(0, |(_, size)| *size as usize)
+    /// The program samples an input image.
+    pub fn reads_input(&self) -> bool {
+        self.wgsl
+            .as_ref()
+            .is_some_and(|wgsl| wgsl.texture || wgsl.sampler)
     }
 
     /// The std140 parameter block for `payload`, or why it does not fit the program.
     pub fn std140(&self, payload: &Payload) -> Result<Vec<u8>, Refusal> {
-        let size = self.std140_size();
+        let size = self.std140 as usize;
         match (payload, &self.floats) {
             (Payload::Bytes(bytes), None) => {
                 if bytes.len() != size {
@@ -532,6 +526,19 @@ impl Programs {
     }
 }
 
+/// The WGSL of a program in a test, which only says whether it reads an input image.
+#[cfg(test)]
+pub fn wgsl(reads_input: bool) -> Wgsl {
+    Wgsl {
+        source: String::new(),
+        entry_point: "main".into(),
+        texture: reads_input,
+        sampler: reads_input,
+        frame: true,
+        parameters: 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -562,13 +569,7 @@ mod tests {
                 frame: true,
                 parameters: 12,
             }),
-            glsl: Glsl {
-                vertex: String::new(),
-                fragment: String::new(),
-                sampler: None,
-                frame: None,
-                parameters: Some(("P".into(), size)),
-            },
+            std140: size,
             spans: vec![[0, 0, 8], [16, 8, 4]],
             floats,
         }

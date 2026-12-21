@@ -204,7 +204,7 @@ test('a platform-view raster on the CPU refuses a WebGL2 effect instead of drawi
     new Paint({
       imageFilter: ImageFilter.webGL2Backdrop(probe, {
         bounds: Rect.fromLTWH(0, 0, 20, 20),
-        parameters: new Uint8Array(16),
+        parameters: new Uint8Array(48),
       }),
     }),
   );

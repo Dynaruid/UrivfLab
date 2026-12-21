@@ -99,16 +99,31 @@
         "binding": 0
       },
       "slot": 1,
-      "wgslSize": 4,
+      "wgslSize": 24,
       "layout": {
         "kind": "struct",
         "alignment": 16,
-        "size": 16,
+        "size": 48,
         "members": [
           {
-            "name": "gain",
+            "name": "channels",
             "offset": 0,
             "wgslOffset": 0,
+            "layout": {
+              "kind": "matrix",
+              "scalar": "f32",
+              "alignment": 16,
+              "size": 32,
+              "columns": 2,
+              "rows": 2,
+              "stride": 16,
+              "wgslStride": 8
+            }
+          },
+          {
+            "name": "gain",
+            "offset": 32,
+            "wgslOffset": 16,
             "layout": {
               "kind": "scalar",
               "scalar": "f32",

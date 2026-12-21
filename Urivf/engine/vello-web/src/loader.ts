@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { sha256 as portableSha256 } from '@noble/hashes/sha2.js';
 
-/** GPU API a Vello surface draws with. */
+/**
+ * The browser GPU API a Vello surface draws with. wgpu runs either one from the same module:
+ * a surface opens the API asked for and no other.
+ */
 export type VelloApi = 'webgpu' | 'webgl2';
 
 /** Written by the package build next to the files it describes. */
 export interface VelloRuntimeManifest {
   readonly schema: 'urivf.vello/v1';
-  readonly abi: 4;
+  readonly abi: 6;
   readonly version: string;
   readonly engine: {
     readonly velloGpu: string;
@@ -23,8 +26,10 @@ export interface VelloRuntimeManifest {
 
 /**
  * The step that failed. The first group is the runtime: what it needs of the browser, then
- * its files. The second is the GPU, the third a frame. Every frame stage but `frame-fence`
- * fails before the GPU receives the frame.
+ * its files. The second is the GPU, where `backend-mismatch` is an adapter of another API than
+ * the surface asked for. The third is a frame; every frame stage fails before the GPU receives
+ * the frame. The fourth is a view resource: an image that does not decode or fit, a read of
+ * pixels the surface cannot give, and path rows no frame carries.
  */
 export type VelloFailureStage =
   | 'wasm-simd'
@@ -38,7 +43,10 @@ export type VelloFailureStage =
   | 'webgpu-device'
   | 'webgpu-surface'
   | 'webgl2-context'
-  | 'webgl2-renderer'
+  | 'webgl2-adapter'
+  | 'webgl2-device'
+  | 'webgl2-surface'
+  | 'backend-mismatch'
   | 'surface-lost'
   | 'frame-size'
   | 'frame-decode'
@@ -46,13 +54,14 @@ export type VelloFailureStage =
   | 'frame-rasters'
   | 'frame-unsupported'
   | 'frame-render'
-  | 'frame-fence'
   | 'picture-budget'
   | 'image-size'
   | 'image-budget'
+  | 'image-decode'
+  | 'image-read'
+  | 'path-invalid'
   | 'raster-budget'
   | 'program-invalid'
-  | 'program-compile'
   | 'program-budget'
   | 'panic';
 
@@ -157,7 +166,7 @@ export interface VelloEffectCounts {
   readonly filteredLayers: number;
   /** Layers drawn apart because a backdrop inside them reads their content. */
   readonly isolatedLayers: number;
-  /** Program runs of an app's own WGSL effect, or its WebGL2 translation. */
+  /** Program runs of an app's own WGSL effect. */
   readonly appPrograms: number;
   /** Program runs of the WGSL counterpart an SkSL effect carries. */
   readonly counterparts: number;
@@ -173,8 +182,9 @@ export interface VelloEffectCounts {
 }
 
 /**
- * An effect program as `GpuEffectProgram` carries it: WGSL for WebGPU, its GLSL ES 3.00
- * translation for WebGL2, and how parameters reach each.
+ * An effect program as `GpuEffectProgram` carries it. Both APIs run the WGSL; of the WebGL2
+ * artifact a surface reads only the size of the std140 parameter block frames carry. A program
+ * without WGSL registers, and a frame that runs it is refused.
  */
 export interface VelloEffectProgram {
   readonly wgsl: {
@@ -234,8 +244,85 @@ export interface VelloTextureStats {
   readonly uploadedRasterBytes: number;
 }
 
+/** An encoded image whose frames a view asks for one at a time. Decoded by the module. */
+export interface VelloCodec {
+  /** Size of the picture as it stands upright. */
+  readonly width: number;
+  readonly height: number;
+  /** The media type of the encoded image, such as `image/png`. */
+  readonly mediaType: string;
+  /** The file stores the picture turned or mirrored, and says how to stand it upright. */
+  readonly oriented: boolean;
+  readonly frameCount: number;
+  /** How often the animation plays again after its first run; -1 without end. */
+  readonly repetitionCount: number;
+  /** How long frame `index` shows, in milliseconds, as the file says; zero for a still. */
+  duration(index: number): number;
+  /**
+   * Decode the next frame into image `id` of the store the codec was opened from, resized to
+   * the target when one is given. Returns how long the frame shows, in milliseconds. After the
+   * last frame the first follows.
+   */
+  nextFrame(id: number, target?: { readonly width: number; readonly height: number }): number;
+  dispose(): void;
+}
+
+/**
+ * What a view holds apart from any surface: the pixels of its images, its image codecs and its
+ * path queries. Nothing here touches the GPU, so it works before a surface opens and keeps
+ * everything when a surface is lost; a surface takes an image from it by identity.
+ */
+export interface VelloResources {
+  /**
+   * Whether filling a path covers the point. `codes` holds the verb of each row a frame would
+   * carry for the path, and zero for the corner row after `addRRect`; `values` six numbers a
+   * row. A point on the outline counts as covered.
+   */
+  contains(
+    codes: Uint8Array,
+    values: Float64Array,
+    evenOdd: boolean,
+    x: number,
+    y: number,
+  ): boolean;
+  /**
+   * Keep sRGB RGBA rows as image `id`. Rows with `straight` alpha are multiplied by it; a
+   * `target` resizes the picture with a linear filter.
+   */
+  addImage(
+    id: number,
+    width: number,
+    height: number,
+    pixels: Uint8Array,
+    options?: {
+      readonly straight?: boolean;
+      readonly target?: { readonly width: number; readonly height: number };
+    },
+  ): void;
+  /**
+   * Decode an encoded image at its own size into image `id`, at once: the picture of a still
+   * image, or the first frame of an animation.
+   */
+  decodeImage(id: number, bytes: Uint8Array): { readonly width: number; readonly height: number };
+  /** Premultiplied RGBA rows of image `id`, top row first. */
+  imagePixels(id: number): Uint8Array;
+  /** Image `id` as a PNG. */
+  imagePng(id: number): Uint8Array;
+  releaseImage(id: number): void;
+  /** Read the header of an encoded image; frames decode as they are asked for. */
+  openCodec(bytes: Uint8Array): VelloCodec;
+  /** Premultiplied RGBA rows as a PNG, for pixels read back from a surface. */
+  encodePng(width: number, height: number, pixels: Uint8Array): Uint8Array;
+  stats(): { readonly images: number; readonly bytes: number };
+  dispose(): void;
+}
+
 export interface VelloSurface {
+  /** The API the surface was opened for. */
   readonly api: VelloApi;
+  /** The API of the adapter wgpu draws with. A surface never opens with another than `api`. */
+  readonly backend: VelloApi;
+  /** The wgpu backend, the canvas format and what the adapter says of itself. */
   readonly description: string;
   /** The largest backing width or height the GPU accepts. */
   readonly maxDimension: number;
@@ -250,6 +337,35 @@ export interface VelloSurface {
     height: number,
     pixels: Uint8Array,
   ): void;
+  /**
+   * Keep image `stored` of a view's resource store as the texture of image `id`. The pixels
+   * stay in the store, which gives them again to the surface that follows a loss.
+   */
+  registerStoredImage(
+    id: number,
+    generation: number,
+    resources: VelloResources,
+    stored: number,
+  ): void;
+  /**
+   * Draw a recorded frame into a `width` by `height` texture of its own, one pixel a frame
+   * unit, and keep the texture as image `id`: later frames draw it by identity and nothing is
+   * read back. The recording draws with what the surface holds and fails as `stage` does,
+   * with `frame-rasters` for a paragraph whose raster is missing.
+   */
+  renderImage(
+    id: number,
+    generation: number,
+    frame: Uint8Array,
+    width: number,
+    height: number,
+  ): VelloFrameResult;
+  /**
+   * Read back an image `renderImage` drew: premultiplied RGBA rows, top row first. The GPU
+   * copies them into a buffer and maps it, so nothing waits on the main thread; on WebGL2 the
+   * promise settles from a later `poll`.
+   */
+  readImage(id: number): Promise<Uint8Array>;
   releaseImage(id: number): void;
   /**
    * Keep tiles of a paragraph raster. Tiles of the raster held at the same scale, phase and
@@ -259,8 +375,9 @@ export interface VelloSurface {
   releaseParagraph(id: number): void;
   takeTextureStats(): VelloTextureStats;
   /**
-   * Keep an effect program that frames name by `id`, replacing any earlier one. WebGL2
-   * compiles it at once and fails with `program-compile` when it does not build.
+   * Keep an effect program that frames name by `id`, replacing any earlier one. Its pipeline
+   * is built when a frame first runs it; WGSL that does not compile is a GPU error then, which
+   * `takeFault` reports.
    */
   registerProgram(id: number, program: VelloEffectProgram): void;
   /**
@@ -278,13 +395,15 @@ export interface VelloSurface {
   /** Draw the staged frame. */
   present(): void;
   discard(): void;
-  /** Wait for the GPU to finish; WebGPU cannot wait and returns at once. */
-  finish(): void;
-  /** Sequences of the frames the GPU finished since the last call. */
+  /**
+   * Sequences of the frames the GPU finished since the last call. Nothing else tells that a
+   * frame is done, and nothing waits for one: a surface disposed with frames in flight leaves
+   * them to the GPU.
+   */
   poll(): readonly number[];
   /** Why the surface cannot draw any more, once its device or context is gone. */
   lost(): string | undefined;
-  /** The first GPU error since the last call. WebGPU reports these after the submit. */
+  /** The first GPU error since the last call. WebGPU reports them after the submit. */
   takeFault(): string | undefined;
   dispose(): void;
 }
@@ -293,9 +412,53 @@ export interface VelloRuntime {
   readonly identity: string;
   readonly manifest: VelloRuntimeManifest;
   open(canvas: HTMLCanvasElement, api: VelloApi): Promise<VelloSurface>;
+  /** Open the resource store of one view. Needs no canvas and no GPU. */
+  openResources(): VelloResources;
+}
+
+interface WasmResources {
+  contains(
+    codes: Uint8Array,
+    values: Float64Array,
+    even_odd: boolean,
+    x: number,
+    y: number,
+  ): boolean;
+  add_image(
+    id: number,
+    width: number,
+    height: number,
+    pixels: Uint8Array,
+    straight: boolean,
+    target_width: number,
+    target_height: number,
+  ): void;
+  decode_image(id: number, bytes: Uint8Array): Uint32Array;
+  image_pixels(id: number): Uint8Array;
+  image_png(id: number): Uint8Array;
+  release_image(id: number): boolean;
+  stats(): Float64Array;
+  free(): void;
+}
+interface WasmCodec {
+  width(): number;
+  height(): number;
+  media_type(): string;
+  oriented(): boolean;
+  duration(index: number): number;
+  frame_count(): number;
+  repetition_count(): number;
+  next_frame(
+    resources: WasmResources,
+    id: number,
+    target_width: number,
+    target_height: number,
+  ): number;
+  free(): void;
 }
 
 interface WasmSurface {
+  backend(): string;
   describe(): string;
   max_dimension(): number;
   register_picture(id: number, generation: number, bytes: Uint8Array): void;
@@ -307,6 +470,20 @@ interface WasmSurface {
     height: number,
     pixels: Uint8Array,
   ): void;
+  register_stored_image(
+    id: number,
+    generation: number,
+    resources: WasmResources,
+    stored: number,
+  ): void;
+  render_image(
+    id: number,
+    generation: number,
+    bytes: Uint8Array,
+    width: number,
+    height: number,
+  ): Float64Array;
+  read_image(id: number): Promise<Uint8Array>;
   release_image(id: number): boolean;
   register_paragraph(
     id: number,
@@ -329,11 +506,6 @@ interface WasmSurface {
     entry_point: string,
     wgsl_inputs: number,
     wgsl_parameters: number,
-    vertex: string,
-    fragment: string,
-    sampler: string | undefined,
-    frame: string | undefined,
-    parameters: string | undefined,
     parameter_bytes: number,
     spans: Uint32Array,
     floats: Uint32Array | undefined,
@@ -359,7 +531,6 @@ interface WasmSurface {
   present(): void;
   discard(): void;
   poll(): Float64Array;
-  finish(): void;
   lost(): string | undefined;
   take_fault(): string | undefined;
   free(): void;
@@ -369,10 +540,13 @@ interface WasmModule {
   abi_version(): number;
   take_panic(): string | undefined;
   open_webgpu(canvas: HTMLCanvasElement): Promise<WasmSurface>;
-  open_webgl2(canvas: HTMLCanvasElement): WasmSurface;
+  open_webgl2(canvas: HTMLCanvasElement): Promise<WasmSurface>;
+  open_resources(): WasmResources;
+  open_codec(bytes: Uint8Array): WasmCodec;
+  encode_png(width: number, height: number, pixels: Uint8Array): Uint8Array;
 }
 
-const abi = 4;
+const abi = 6;
 const files = ['vello-web.mjs', 'vello-web.wasm'] as const;
 /**
  * A module of one function, `i32.const 0; i8x16.splat; i8x16.popcnt`, which validates only
@@ -463,6 +637,19 @@ async function instantiate(
   } finally {
     URL.revokeObjectURL(url);
   }
+  return bindVelloModule(module, manifest, identity);
+}
+
+/**
+ * The runtime of a module already started. `loadVello` ends here; a test that starts the
+ * module itself, where no page fetches it, begins here.
+ */
+export function bindVelloModule(
+  started: unknown,
+  manifest: VelloRuntimeManifest,
+  identity: string,
+): VelloRuntime {
+  const module = started as WasmModule;
   if (module.abi_version() !== manifest.abi)
     throw new VelloError('module', 'Vello runtime module ABI differs from its manifest');
 
@@ -518,12 +705,90 @@ async function instantiate(
     }
   }
 
+  /** The module's store behind each open one, for a surface that takes an image from it. */
+  const stores = new WeakMap<VelloResources, WasmResources>();
+  function openResources(): VelloResources {
+    const store = call(() => module.open_resources());
+    let open = true;
+    const codecs = new Set<WasmCodec>();
+    const live = <T>(run: () => T): T => {
+      if (!open) throw new VelloError('image-size', 'The resource store is closed');
+      return call(run);
+    };
+    const resources: VelloResources = {
+      contains: (codes, values, evenOdd, x, y) =>
+        live(() => store.contains(codes, values, evenOdd, x, y)),
+      addImage(id, width, height, pixels, options) {
+        const target = options?.target;
+        live(() =>
+          store.add_image(
+            id,
+            width,
+            height,
+            pixels,
+            options?.straight === true,
+            target?.width ?? 0,
+            target?.height ?? 0,
+          ),
+        );
+      },
+      decodeImage(id, bytes) {
+        const [width = 0, height = 0] = live(() => store.decode_image(id, bytes));
+        return { width, height };
+      },
+      imagePixels: (id) => live(() => store.image_pixels(id)),
+      imagePng: (id) => live(() => store.image_png(id)),
+      releaseImage(id) {
+        if (open && !trapped) call(() => store.release_image(id));
+      },
+      openCodec(bytes) {
+        const codec = live(() => module.open_codec(bytes));
+        codecs.add(codec);
+        const read = <T>(run: () => T): T => {
+          if (!codecs.has(codec)) throw new VelloError('image-decode', 'The image codec is closed');
+          return call(run);
+        };
+        return {
+          width: read(() => codec.width()),
+          height: read(() => codec.height()),
+          mediaType: read(() => codec.media_type()),
+          oriented: read(() => codec.oriented()),
+          frameCount: read(() => codec.frame_count()),
+          repetitionCount: read(() => codec.repetition_count()),
+          duration: (index) => read(() => codec.duration(index)),
+          nextFrame: (id, target) =>
+            read(() => codec.next_frame(store, id, target?.width ?? 0, target?.height ?? 0)),
+          dispose() {
+            if (codecs.delete(codec) && !trapped) call(() => codec.free());
+          },
+        };
+      },
+      encodePng: (width, height, pixels) => live(() => module.encode_png(width, height, pixels)),
+      stats() {
+        const [images = 0, bytes = 0] = open && !trapped ? call(() => store.stats()) : [];
+        return { images, bytes };
+      },
+      dispose() {
+        if (!open) return;
+        open = false;
+        stores.delete(resources);
+        if (trapped) return;
+        for (const codec of codecs) call(() => codec.free());
+        codecs.clear();
+        call(() => store.free());
+      },
+    };
+    stores.set(resources, store);
+    return resources;
+  }
+
   return Object.freeze({
     identity,
     manifest,
+    openResources,
     async open(canvas: HTMLCanvasElement, api: VelloApi): Promise<VelloSurface> {
       if (trapped) throw trapped;
-      // Vello checks the WebGL2 context against this window's constructors and traps on a
+      // wgpu checks the WebGL2 context against this window's constructors and traps on a
       // canvas that belongs to another window.
       if (api === 'webgl2' && !(canvas instanceof HTMLCanvasElement))
         throw new VelloError(
@@ -532,11 +797,15 @@ async function instantiate(
         );
       let surface: WasmSurface;
       try {
-        surface = api === 'webgpu' ? await module.open_webgpu(canvas) : module.open_webgl2(canvas);
+        surface = await (api === 'webgpu'
+          ? module.open_webgpu(canvas)
+          : module.open_webgl2(canvas));
       } catch (error) {
         throw failure(error);
       }
       let open = true;
+      // The module refuses an adapter of another API itself; this is what it opened.
+      const backend = call(() => surface.backend()) as VelloApi;
       const description = call(() => surface.describe());
       const maxDimension = call(() => surface.max_dimension());
       type Draw = (
@@ -548,18 +817,7 @@ async function instantiate(
         bottom: number,
         scale: number,
       ) => Float64Array;
-      const frameResult = (draw: Draw, frame: Uint8Array, target: VelloTarget) => {
-        const result = call(() =>
-          draw(
-            frame,
-            target.width,
-            target.height,
-            target.left,
-            target.right,
-            target.bottom,
-            target.scale,
-          ),
-        );
+      const described = (result: Float64Array): VelloFrameResult => {
         const at = (index: number) => result[index] ?? 0;
         return {
           sequence: at(0),
@@ -578,8 +836,23 @@ async function instantiate(
           },
         };
       };
+      const frameResult = (draw: Draw, frame: Uint8Array, target: VelloTarget) =>
+        described(
+          call(() =>
+            draw(
+              frame,
+              target.width,
+              target.height,
+              target.left,
+              target.right,
+              target.bottom,
+              target.scale,
+            ),
+          ),
+        );
       return {
         api,
+        backend,
         description,
         maxDimension,
         registerPicture: (id, generation, frame) =>
@@ -589,6 +862,21 @@ async function instantiate(
         },
         registerImage: (id, generation, width, height, pixels) =>
           call(() => surface.register_image(id, generation, width, height, pixels)),
+        registerStoredImage(id, generation, resources, stored) {
+          const held = stores.get(resources);
+          if (!held) throw new VelloError('image-size', 'The resource store is closed or foreign');
+          call(() => surface.register_stored_image(id, generation, held, stored));
+        },
+        renderImage: (id, generation, frame, width, height) =>
+          described(call(() => surface.render_image(id, generation, frame, width, height))),
+        async readImage(id) {
+          if (!open) throw new VelloError('surface-lost', 'the surface is closed');
+          try {
+            return await call(() => surface.read_image(id));
+          } catch (error) {
+            throw failure(error);
+          }
+        },
         releaseImage(id) {
           if (open) call(() => surface.release_image(id));
         },
@@ -631,11 +919,6 @@ async function instantiate(
               wgsl?.entryPoint ?? '',
               wgsl ? (wgsl.texture ? 1 : 0) | (wgsl.sampler ? 2 : 0) | (wgsl.frame ? 4 : 0) : 0,
               wgsl?.parameters ?? 0,
-              webgl2.vertex,
-              webgl2.fragment,
-              webgl2.sampler ?? undefined,
-              webgl2.frame?.name,
-              webgl2.parameters?.name,
               webgl2.parameters?.size ?? 0,
               Uint32Array.from(program.spans),
               program.floats ? Uint32Array.from(program.floats) : undefined,
@@ -649,9 +932,6 @@ async function instantiate(
         },
         discard() {
           call(() => surface.discard());
-        },
-        finish() {
-          if (open) call(() => surface.finish());
         },
         poll: () => (open ? Array.from(call(() => surface.poll())) : []),
         lost: () => (open ? call(() => surface.lost()) : 'the surface is closed'),

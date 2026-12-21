@@ -180,38 +180,188 @@ Rust와 Wasm은 그대로다. [scene.rs](Urivf/engine/vello-web/rust/scene.rs)�
 | [`vello_gpu` 0.5.0](https://github.com/linebender/vello/blob/628e75b681b5b5710432fe6b474c252807ec7c19/vello_gpu/Cargo.toml#L51-L82) | `std`, `wgpu`, `text`, `full_image_support`, `gradient_sweep`, `blurred_rounded_rect` |
 | [`wgpu` 30](https://github.com/gfx-rs/wgpu/blob/v30.0.2/wgpu/Cargo.toml) | `std`, `webgpu`, `webgl`, `wgsl` |
 
-- [ ] **`webgl`을 켜는 위치를 `vello_gpu`에서 wgpu로 옮긴다.** Wasm 대상의 Cargo 기능 트리에서 `wgpu/webgl`과 `wgpu/webgpu`가 활성화되고 `vello_gpu/webgl`이 전이 의존성으로도 켜지지 않는지 확인한다.
-- [ ] [loader.ts](Urivf/engine/vello-web/src/loader.ts)에서 두 프로필 모두 비동기로 표면을 연다. Rust에서는 선택한 백엔드로 `Instance`와 캔버스 `Surface`를 만든 뒤 `compatible_surface`를 지정해 어댑터를 요청한다. 실제 `adapter.get_info().backend`를 프로필과 대조하고 불일치하면 시작을 중단한다. 진단 정보에는 요청한 프로필과 실제 백엔드를 따로 남긴다.
-- [ ] WebGPU는 보안 컨텍스트와 `navigator.gpu`를 확인한다. WebGL2는 WebGPU가 없는 브라우저에서도 열려야 한다. GL 장치 요청은 [`Limits::downlevel_webgl2_defaults()`](https://github.com/gfx-rs/wgpu/blob/v30.0.2/wgpu-types/src/limits.rs#L644-L668)에서 시작하고 텍스처 크기와 버퍼 한도를 어댑터가 지원하는 범위에서 조정한다.
+- [x] **`webgl`을 켜는 위치를 `vello_gpu`에서 wgpu로 옮긴다.** Wasm 대상의 Cargo 기능 트리에서 `wgpu/webgl`과 `wgpu/webgpu`가 활성화되고 `vello_gpu/webgl`이 전이 의존성으로도 켜지지 않는지 확인한다. wgpu에는 표의 기능에 `naga-ir`을 더했다. GL 장치에 유니폼 블록 크기를 맞춘 모듈을 넘기는 데 쓴다. [이유](#w72-결과)
+- [x] [loader.ts](Urivf/engine/vello-web/src/loader.ts)에서 두 프로필 모두 비동기로 표면을 연다. Rust에서는 선택한 백엔드로 `Instance`와 캔버스 `Surface`를 만든 뒤 `compatible_surface`를 지정해 어댑터를 요청한다. 실제 `adapter.get_info().backend`를 프로필과 대조하고 불일치하면 시작을 중단한다. 진단 정보에는 요청한 프로필과 실제 백엔드를 따로 남긴다. 불일치는 `backend-mismatch` 단계로 실패한다. 표면의 `api`가 요청값, `backend`와 `description`(`wgpu Gl …`, `wgpu BrowserWebGpu …`)이 실제 값이고, 통계에서는 `profile`·`gpuBackend`와 `gpu`로 나뉜다.
+- [x] WebGPU는 보안 컨텍스트와 `navigator.gpu`를 확인한다. WebGL2는 WebGPU가 없는 브라우저에서도 열려야 한다. GL 장치 요청은 [`Limits::downlevel_webgl2_defaults()`](https://github.com/gfx-rs/wgpu/blob/v30.0.2/wgpu-types/src/limits.rs#L644-L668)에서 시작하고 텍스처 크기와 버퍼 한도를 어댑터가 지원하는 범위에서 조정한다. `maxDimension`에는 drawing buffer 한도(`MAX_RENDERBUFFER_SIZE`, `MAX_VIEWPORT_DIMS`)도 적용한다.
 
 #### 첫 검증은 캔버스의 투명 합성
 
 [현재 WebGPU 초기화](https://github.com/Dynaruid/UrivfLab/blob/810680836ba708ce6cc4c8f81f47359500d8e142/Urivf/engine/vello-web/rust/web.rs#L390-L404)는 `PreMultiplied`를 요구한다. [wgpu-hal 30.0.2의 GL 구현](https://github.com/gfx-rs/wgpu/blob/v30.0.2/wgpu-hal/src/gles/adapter.rs#L1368-L1379)은 표면 모드로 `Opaque`만 보고한다. 기존 검사를 그대로 공통화하면 GL 표면을 열 수 없다.
 
-- [ ] 첫 검증에서는 두 경로 모두 알파를 보존하는 RGBA 중간 텍스처에 그린다. 불투명 화면은 마지막 패스에서 배경까지 합성해 표시할 수 있다. 투명 표면은 브라우저가 합성한 결과까지 검사한다.
-- [ ] 체크무늬 DOM 위에 투명 영역, 50% 반투명 도형, 불투명 도형을 그리고 리사이즈 후 남는 여백과 플랫폼 뷰 전경을 확인한다. 오프스크린 픽셀과 최종 스크린샷을 각각 비교한다. 투명 합성을 보장할 수 없으면 해당 기능을 미완료로 표시하고 이를 지원하는 wgpu 버전이나 표면 설정을 검토한다. 불투명 처리로 문제를 숨기거나 기존 전용 렌더러로 우회하지 않는다.
+- [x] 첫 검증에서는 두 경로 모두 알파를 보존하는 RGBA 중간 텍스처에 그린다. 불투명 화면은 마지막 패스에서 배경까지 합성해 표시할 수 있다. 투명 표면은 브라우저가 합성한 결과까지 검사한다. 우리 쪽에 프레임 크기 텍스처를 하나 더 두지는 않았다. wgpu의 GL 표면이 이미 RGBA8 텍스처에 그린 뒤 alpha째 drawing buffer로 옮기기 때문이다. 대신 wgpu보다 먼저 `alpha`와 `premultipliedAlpha`를 켠 context를 만들어 둔다. [근거와 결과](#w72-결과)
+- [x] 체크무늬 DOM 위에 투명 영역, 50% 반투명 도형, 불투명 도형을 그리고 리사이즈 후 남는 여백과 플랫폼 뷰 전경을 확인한다. 오프스크린 픽셀과 최종 스크린샷을 각각 비교한다. 투명 합성을 보장할 수 없으면 해당 기능을 미완료로 표시하고 이를 지원하는 wgpu 버전이나 표면 설정을 검토한다. 불투명 처리로 문제를 숨기거나 기존 전용 렌더러로 우회하지 않는다.
 
 #### 렌더링과 완료 처리
 
-- [ ] 기존 `GpuFrame`과 `GpuPasses`를 공통화한다. 두 경로 모두 `vello_gpu::Renderer`, `Resources`, `TextureBindings`와 wgpu 명령 인코더를 사용한다. 장면, 이미지 업로드, 효과, 캡처, 화면 제출을 이 실행기로 옮긴다.
-- [ ] 마지막 제출 뒤 `Queue::on_submitted_work_done`으로 프레임 완료를 추적한다. GL에서는 새 프레임이 없을 때도 [비차단 폴링](https://github.com/gfx-rs/wgpu/blob/v30.0.2/wgpu/src/api/queue.rs#L305-L324)으로 콜백을 진행시킨다. 분할 표면이 모두 끝난 뒤에만 프레임 참조를 반납한다. 장치·컨텍스트 손실 시 이전 세대의 완료 통지를 무시하고 같은 프로필로 복구한다.
-- [ ] [VelloDisplay](Urivf/sdk/src/backends/browser/vello/display.ts)에서 GL fence와 `finish()`에 의존하는 종료 처리를 wgpu 완료 통지로 교체한다. `WebGlRenderer`, `GlFrame`, `GlPasses`, 전용 GLSL 컴파일·바인딩과 불필요해진 `web-sys` 기능을 Vello 코드에서 제거한다. 이전 구현과의 비교는 별도 기준 빌드로 한다.
-- [ ] 로더와 Wasm의 인터페이스가 바뀌는 이 단계부터 Vello ABI를 현재의 4와 구분한다. [빌드 스크립트](Urivf/eng/build-vello.mjs), [런타임 계약](Urivf/sdk/tooling/contracts/src/web-runtime.mjs), Rust와 manifest를 함께 갱신한다. 이전 로더와 새 Wasm을 섞으면 초기화 단계에서 거절한다. w7.3과 w7.4에서 자원 등록 API가 바뀔 때도 같은 절차를 따른다.
-- [ ] w7.1의 CanvasKit 없는 도형 뷰를 두 프로필의 wgpu 경로에서 다시 연다. 기존 샘플은 차용 서비스로 계속 실행하며 [샘플 비교](Urivf/tests/vello-apps.browser.mjs)로 이관 전후 화면을 비교한다.
+- [x] 기존 `GpuFrame`과 `GpuPasses`를 공통화한다. 두 경로 모두 `vello_gpu::Renderer`, `Resources`, `TextureBindings`와 wgpu 명령 인코더를 사용한다. 장면, 이미지 업로드, 효과, 캡처, 화면 제출을 이 실행기로 옮긴다.
+- [x] 마지막 제출 뒤 `Queue::on_submitted_work_done`으로 프레임 완료를 추적한다. GL에서는 새 프레임이 없을 때도 [비차단 폴링](https://github.com/gfx-rs/wgpu/blob/v30.0.2/wgpu/src/api/queue.rs#L305-L324)으로 콜백을 진행시킨다. 분할 표면이 모두 끝난 뒤에만 프레임 참조를 반납한다. 장치·컨텍스트 손실 시 이전 세대의 완료 통지를 무시하고 같은 프로필로 복구한다.
+- [x] [VelloDisplay](Urivf/sdk/src/backends/browser/vello/display.ts)에서 GL fence와 `finish()`에 의존하는 종료 처리를 wgpu 완료 통지로 교체한다. `WebGlRenderer`, `GlFrame`, `GlPasses`, 전용 GLSL 컴파일·바인딩과 불필요해진 `web-sys` 기능을 Vello 코드에서 제거한다. 이전 구현과의 비교는 별도 기준 빌드로 한다. 표면에서 `finish()`가 없어졌으므로 종료는 GPU를 기다리지 않고 참조를 바로 반납한다. 프레임이 진행 중일 때 놓은 전경 표면은 완료 통지가 올 때까지 폴링 대상으로 남겼다가 닫는다.
+- [x] 로더와 Wasm의 인터페이스가 바뀌는 이 단계부터 Vello ABI를 현재의 4와 구분한다. 새 값은 5다. [빌드 스크립트](Urivf/eng/build-vello.mjs), [런타임 계약](Urivf/sdk/tooling/contracts/src/web-runtime.mjs), Rust와 manifest를 함께 갱신한다. 이전 로더와 새 Wasm을 섞으면 초기화 단계에서 거절한다. w7.3과 w7.4에서 자원 등록 API가 바뀔 때도 같은 절차를 따른다.
+- [x] w7.1의 CanvasKit 없는 도형 뷰를 두 프로필의 wgpu 경로에서 다시 연다. 기존 샘플은 차용 서비스로 계속 실행하며 [샘플 비교](Urivf/tests/vello-apps.browser.mjs)로 이관 전후 화면을 비교한다.
+
+#### w7.2 결과
+
+두 프로필이 같은 `Gpu` 실행기를 쓴다. [web.rs](Urivf/engine/vello-web/rust/web.rs)의 `open_webgpu`와 `open_webgl2`는 백엔드 하나만 가진 `Instance`를 만드는 것만 다르고, 그 뒤는 `vello_gpu::Renderer`, `Resources`, `TextureBindings`와 [passes.rs](Urivf/engine/vello-web/rust/passes.rs)의 `GpuFrame`·`GpuPasses`를 함께 쓴다. `WebGlRenderer`, `GlFrame`, `GlPasses`, GLSL 컴파일·바인딩 코드와 `Executor` trait은 지웠다. `web-sys` 기능은 `HtmlCanvasElement`와 `WebGl2RenderingContext` 둘만 남는다. Windows 11, AMD Radeon 780M, Chromium 156 headless에서 확인했다. WebView2와 Android WebView는 통합 뒤 다시 확인하지 않았다.
+
+**계획과 달라진 점**
+
+- **투명 합성** — wgpu-hal의 GL 표면은 `Opaque`만 보고하지만 자기 RGBA8 텍스처에 그리고 `present`에서 색 버퍼를 alpha째 drawing buffer로 blit한다. 그래서 중간 텍스처를 더하지 않고 `alpha_mode`만 WebGPU `PreMultiplied`, GL `Opaque`로 나눴다. context 속성은 wgpu의 기본값에 맡기지 않는다. 모듈이 먼저 `alpha: true`, `premultipliedAlpha: true`로 context를 만들고 wgpu는 같은 context를 받는다. 다른 창의 canvas는 wgpu가 trap을 내기 전에 `canvas-realm`으로 거절한다.
+- **유니폼 블록** — wgpu는 WGSL을 GLSL로 옮길 때 구조체를 std140 블록에 둔다. std140은 블록을 16바이트 단위로 끝내고, 행이 둘인 행렬의 열마다 16바이트를 쓴다. Testbed 3의 `tint` 효과(`mat2x2f` 뒤에 `f32`)는 WGSL 32 B, std140 48 B여서 WGSL 배치의 버퍼를 묶으면 GL이 그리기를 버렸고(`uniform buffer that is too small`), 4 B짜리 블록은 wgpu가 파이프라인 생성에서 거절했다. GL 장치에서는 프레임이 싣고 오는 std140 바이트를 그대로 묶고, naga 모듈에서 유니폼 구조체의 크기를 std140 크기로 맞춰 넘긴다. 이 때문에 wgpu의 `naga-ir` 기능이 필요하다. WebGPU는 전과 같이 원본 WGSL과 WGSL 배치를 쓴다. 테스트 효과 [probe](Urivf/tests/effects/probe.wgsl)에 `mat2x2f`를 넣어 두 배치가 다른 경우를 [GPU 표면 테스트](Urivf/tests/vello-surfaces.browser.mjs)가 직접 본다.
+- **w7.5에서 당겨 온 것** — GLSL을 실행하는 코드가 없어졌으므로 Rust의 `Program.glsl`을 지우고 입력 텍스처 판정을 WGSL 바인딩으로, 매개변수 크기를 `std140` 필드로 바꿨다. WGSL 없이 GLSL만 가진 효과는 이제 `vello-webgl2`에서도 `effect without WGSL`로 거절한다. 저장소의 효과 자산 10개는 모두 WGSL이 있다. 로더의 `VelloEffectProgram.webgl2`는 std140 크기를 읽는 데만 쓰며 형식 정리는 w7.5에 남긴다. 등록할 때 GLSL을 컴파일하던 `program-compile` 실패도 없어졌다. 잘못된 WGSL은 등록할 때가 아니라 처음 쓰는 프레임에서 GPU 오류로 드러나고 `takeFault`가 돌려준다.
+- **depth** — 캔버스 패스는 두 백엔드 모두 depth buffer를 쓰고 중간 텍스처에는 주지 않는다. 이전에는 WebGL2의 캔버스만 썼다.
+- **실패 단계** — `webgl2-renderer`, `frame-fence`, `program-compile`을 없애고 `webgl2-adapter`, `webgl2-device`, `webgl2-surface`, `backend-mismatch`를 더했다. 프레임 상태를 알 수 없는 단계는 `panic`뿐이다.
+
+**검사**
+
+| 검사 | 변경 전 | 변경 후 |
+| --- | --- | --- |
+| Wasm 기능 트리 | `vello_gpu`: `std`, `wgpu`, `webgl`, `full_image_support`, `gradient_sweep`, `blurred_rounded_rect`. wgpu: `std`, `webgpu`, `wgsl` | `vello_gpu`: `std`, `wgpu`, `text`, `full_image_support`, `gradient_sweep`, `blurred_rounded_rect`. wgpu: `std`, `webgpu`, `webgl`, `wgsl`, `naga-ir`. `vello_gpu/webgl`과 `vello_cpu`는 없다. |
+| `node --test "Urivf/tests/*.test.mjs"` | 137개 통과 | 138개 통과. 진행 중인 프레임이 있는 전경 표면의 해제 1개를 더했다. |
+| `node --test "Urivf/sdk/tests/*.test.mjs"` | 11개 통과 | 11개 통과 |
+| Vello crate `cargo test` | 63개 통과 | 64개 통과. WGSL 없는 효과의 거절 1개를 더했다. |
+| [GPU 표면](Urivf/tests/vello-surfaces.browser.mjs) | `maxDifference` 0 | `maxDifference` 0. 아래 검사를 더했다. |
+| [렌더러별 시작](Urivf/tests/render-backends.browser.mjs) | 두 프로필이 CanvasKit 없이 도형 뷰를 연다 | 같다. CanvasKit 요청 0건이고, 통계의 `gpu`가 `wgpu BrowserWebGpu Bgra8Unorm`과 `wgpu Gl Rgba8Unorm ANGLE (…)`이다. |
+| 샘플 비교 `panels`, `testbed`, `magnifier` | 통과 | 통과. 출력한 픽셀 차이가 DPR 1, 1.25, 2에서 모두 같다. |
+| 샘플 비교 `paths` | Vello는 두 프로필 모두 `direct` | 같다 |
+| 샘플 비교 `effects`, `cupertino` | 통과 | 통과. 장면 효과 차이 0픽셀과 물 비교(WebGPU 32픽셀, WebGL2 27픽셀)는 같고, w7.1에 적은 실행마다 달라지는 값만 다르다. |
+
+새로 더한 검사의 결과다.
+
+- **백엔드 선택** — 각 표면의 `api`와 `backend`가 프로필과 같다. `navigator.gpu`를 지운 브라우저에서 `vello-webgl2`는 열리고 `vello-webgpu`는 `webgpu-unavailable`로 실패한다. `getContext('webgl2')`를 막으면 `vello-webgpu`는 열리고 `vello-webgl2`는 `webgl2-context`로 실패한다. 어느 쪽도 남은 API로 바꿔 열지 않고, 먼저 연 뷰는 계속 그린다.
+- **투명 합성** — 20픽셀 체크무늬(흰색과 `#404040`) 위의 160×100 canvas 네 개를 API마다 그렸다. 한 번에 그린 프레임, 필터 레이어 때문에 중간 텍스처를 거치는 프레임(패스 4개), 더 큰 backing의 일부만 덮은 리사이즈 뒤의 프레임, 플랫폼 뷰 전경 표면이다. 투명 영역, 50% 파랑, 불투명 초록과 리사이즈 여백을 canvas에서 읽은 픽셀과 스크린샷으로 따로 비교했다. canvas 픽셀은 불일치가 없고, 스크린샷은 API마다 31개 지점이 모두 기대값에서 채널당 3 이내다.
+- **완료와 복구** — 연속 프레임, 리사이즈, 손실과 종료를 거친 수명 검사에서 미반납 0건, 중복 반납 0건이다. WebGPU는 GPU 프로세스 충돌, WebGL2는 `WEBGL_lose_context`로 손실을 냈고 둘 다 한 번 복구해 두 번째 표면에서 그렸다. 복구 뒤의 `description`이 처음과 같다. 제출한 프레임 수는 변경 전과 같은 범위다(WebGPU 233 → 234, WebGL2 232 → 230).
+- **ABI** — 이전 로더에 새 런타임을, 새 로더에 이전 런타임을 주면 둘 다 파일을 받기 전에 `manifest`로 거절한다. 매니페스트의 값만 고쳐도 모듈의 `abi_version()` 대조에서 걸린다.
+
+**비용**
+
+| 런타임 파일 | ABI 4 | ABI 5 |
+| --- | ---: | ---: |
+| `vello-web.wasm` | 984,910 B (gzip 357,785 B) | 3,979,612 B (gzip 1,348,575 B) |
+| `vello-web.mjs` | 101,883 B | 136,200 B |
+| `THIRD_PARTY_LICENSES.txt` | 170,050 B | 172,471 B |
+
+모듈이 4배가 됐다. `vello_gpu`의 GL 실행기 대신 wgpu-core, wgpu-hal의 GLES 백엔드, naga의 WGSL 입력과 GLSL 출력이 들어왔기 때문이다. `naga-ir`은 그중 약 130 KB다. WebGPU만 쓰는 앱도 같은 모듈을 받는다. 프로필별로 모듈을 나누는 일은 범위 밖이고, 전송량 비교는 w7.6의 프로필별 공급에서 다시 한다.
+
+[`frames`](Urivf/tests/vello-apps.browser.mjs)의 메인 스레드 중앙값이다. 순서는 Ganesh / WebGPU / WebGL2이고 단위는 ms다. 변경 전은 ABI 4 기준 빌드, 변경 후는 두 번 잰 값이다. 두 측정은 같은 기기의 다른 시각이므로 같은 실행의 Ganesh를 기준으로 읽는다.
+
+| 장면 | 변경 전 | 변경 후 | WebGL2 `present` |
+| --- | --- | --- | --- |
+| Cupertino 2 홈 | 2.91 / 5.08 / 3.51 | 2.35 / 4.24 / 4.12, 2.30 / 4.30 / 4.02 | 0.50 → 1.18, 1.15 |
+| Variable Blur | 8.81 / 10.19 / 8.72 | 8.65 / 9.87 / 10.51, 8.45 / 10.16 / 10.24 | 0.67 → 2.32, 2.40 |
+| Testbed 3 홈 | 6.40 / 8.84 / 7.33 | 7.17 / 9.63 / 9.22, 7.09 / 9.43 / 9.21 | 0.52 → 1.43, 1.34 |
+
+- **WebGL2가 느려졌다.** `present`가 프레임당 0.7–1.7 ms 늘어 WebGPU의 `present`(홈 1.02, blur 1.86–1.89, Testbed 1.36–1.46 ms)와 같은 수준이 됐다. 전용 GL 실행기가 하던 일을 wgpu-core의 검증·추적과 GLES 백엔드가 Wasm 안에서 하기 때문이다. 홈에서 Vello Wasm 시간이 1.26 → 1.88 ms다. 전용 실행기의 수치를 목표로 삼던 [후속 지표](#후속-최적화-후보)의 WebGL2 값은 이 경로에서 다시 정해야 한다.
+- WebGPU는 Ganesh 대비 비율이 변경 전과 비슷하다(Testbed 1.38 → 1.33–1.34, 홈 1.75 → 1.80–1.87). Testbed의 변경 후 실행은 Ganesh까지 세 프로필 모두 늦은 프레임이 늘어난 느린 구간이었다.
+
+**남은 것**
+
+- WebView2와 Android WebView 109에서 wgpu WebGL2 경로를 열어 보지 않았다. [work5의 기기별 결과](work5.md#w55-비교와-인수)는 전용 WebGL2 렌더러의 것이다.
+- `vello-webgl2`의 대화창은 전과 같이 앱 안에 그린다. 다른 창의 canvas에서 WebGL2 표면을 여는 일은 wgpu가 받지 않는다.
+- WebGL2 `present` 비용의 내역은 재지 않았다.
 
 ### w7.3 이미지, 경로 질의와 캡처
 
 이 단계가 끝나면 Vello가 CanvasKit에서 빌리는 서비스는 텍스트·폰트만 남는다. 문단은 아직 CanvasKit 타일로 그린다. 캡처용 오프스크린 대상도 화면과 같은 표면의 타일을 쓰므로 문단이 있는 picture를 그대로 캡처할 수 있다.
 
-- [ ] **뷰 자원 저장소** — 로더에 표면과 별개로 여는 뷰 단위 핸들을 추가한다. 경로 질의처럼 표면 없이 호출하는 기능과 이미지 원본, w7.4의 폰트·레이아웃이 여기에 속한다. [표면](Urivf/engine/vello-web/rust/web.rs)에는 GPU 텍스처와 그 표면에 올린 사본만 남긴다. 장치를 잃어 표면을 다시 열어도 뷰 자원은 유지된다.
-- [ ] **이미지** — [이미지 서비스](Urivf/src/hosting/images.ts)의 크기·프레임·메모리 한도를 유지한다. 브라우저 디코더가 지원하는 입력은 그 경로를 쓰고 나머지는 Skia를 링크하지 않는 Rust/Wasm 코덱으로 처리한다. 정적 PNG·JPEG·WebP, 애니메이션 GIF·WebP, 목표 크기, 반복·지속 시간, 취소, 손상 입력을 검사한다. 동기 자산 디코딩과 비동기 코덱 호출을 구분한다.
-- [ ] **업로드와 복구** — 색 공간과 알파 형식을 sRGB, premultiplied RGBA8로 맞춘 뒤 `registerImage`를 사용한다. 같은 표면의 같은 ID·세대는 재사용한다. 장치 손실 후에는 보관한 원본 또는 재생성에 필요한 데이터로 복원한다. 프레임이 참조 중인 자원은 완료 통지까지 유지한다.
-- [ ] `Path.contains`는 [Vello 쪽 도형 변환](Urivf/engine/vello-web/rust/geometry.rs)을 공유한다. even-odd와 non-zero, 구멍, 닫히지 않은 윤곽, 곡선의 경계 안팎을 검사한다. 중첩 picture는 명령과 자원 참조를 보관하고 같은 planner에서 재생한다.
-- [ ] [Picture.toImage](Urivf/src/ui/picture.ts)는 오프스크린 대상에 그린다. [현재 RasterizationBackend](Urivf/src/hosting/rasterization.ts)는 비동기 API에서도 동기 `rasterize`를 호출하므로 비동기 훅을 분리한다. 같은 표면에서 다시 그릴 때는 자원 ID로 결과 텍스처를 참조한다. 다른 표면에서는 보관한 기록으로 다시 그린다. 두 프로필 모두 바이트 요청이 있을 때만 wgpu의 `copy_texture_to_buffer`와 `map_async`로 결과를 읽는다. GL에서도 대상 형식과 버퍼 복사가 지원되는지 확인한다. 행 패딩·상하 방향·알파·PNG 출력을 확인한다.
-- [ ] `toImageSync`에서는 크기와 지원 범위를 확인하고 [Image](Urivf/src/ui/image.ts) 핸들을 즉시 반환하는 방식을 검증한다. `PictureCapture.retain()`으로 기록을 보유하고 첫 그리기나 `toByteData()` 요청 시점까지 GPU 작업을 미룰 수 있게 한다. 캡처 이미지는 `imagePixels()`로 읽어 다시 올리지 않는다. 원본 picture를 즉시 폐기해도 이미지가 유효해야 하며, 이미지 해제·취소·실패 때 보유한 참조를 정리한다.
-- [ ] [네이티브 전경](Urivf/sdk/src/backends/browser/native-platform-views.ts)은 즉시 픽셀 바이트를 요구하는 별도 경로다. 호스트에 그리기 명령을 보내거나 프레임 번호를 검증한 뒤 비동기 결과를 반영할 수 있는지 확인한다. 메인 스레드를 차단하거나 CPU 렌더러를 자동으로 붙이지 않는다. 기존 동작을 충족하지 못한 조합은 미지원으로 기록한다.
-- [ ] DOM 플랫폼 뷰의 앞뒤 표면, 리사이즈, 장치 손실과 종료 중 캡처를 테스트한다. 실패와 취소 시에도 picture·이미지·버퍼 참조가 한 번씩만 해제돼야 한다.
-- [ ] 차용 모듈에서 이미지, picture·캡처, 경로 질의와 `useCpuRasterization()` 호출을 제거한다. 통계의 차용 목록에 텍스트·폰트만 남는지 확인한다. CanvasKit이 없는 구성에서 폰트 없이 이미지, 캡처와 경로 질의를 쓰는 뷰가 열려야 한다.
+- [x] **뷰 자원 저장소** — 로더에 표면과 별개로 여는 뷰 단위 핸들을 추가한다. 경로 질의처럼 표면 없이 호출하는 기능과 이미지 원본, w7.4의 폰트·레이아웃이 여기에 속한다. [표면](Urivf/engine/vello-web/rust/web.rs)에는 GPU 텍스처와 그 표면에 올린 사본만 남긴다. 장치를 잃어 표면을 다시 열어도 뷰 자원은 유지된다. 로더의 `runtime.openResources()`가 [resources.rs](Urivf/engine/vello-web/rust/resources.rs)의 `VelloResources`를 열고, SDK에서는 [resources.ts](Urivf/sdk/src/backends/browser/vello/resources.ts)의 `VelloViewResources`가 뷰마다 하나를 가진다. 표면은 `registerStoredImage`로 저장소의 이미지를 식별자로 받아 텍스처만 만든다.
+- [x] **이미지** — [이미지 서비스](Urivf/src/hosting/images.ts)의 크기·프레임·메모리 한도를 유지한다. 브라우저 디코더가 지원하는 입력은 그 경로를 쓰고 나머지는 Skia를 링크하지 않는 Rust/Wasm 코덱으로 처리한다. 정적 PNG·JPEG·WebP, 애니메이션 GIF·WebP, 목표 크기, 반복·지속 시간, 취소, 손상 입력을 검사한다. 동기 자산 디코딩과 비동기 코덱 호출을 구분한다. 헤더는 항상 모듈의 [codec.rs](Urivf/engine/vello-web/rust/codec.rs)가 읽으므로 한도, 프레임 수, 반복 횟수와 지속 시간이 두 경로에서 같다. 프레임은 WebCodecs `ImageDecoder`가 있고 [사전 검사](Urivf/sdk/src/backends/browser/vello/image-decoders.ts)를 통과한 입력만 브라우저에서 디코딩한다. 자산 `decode`는 동기 호출이라 모듈 코덱만 쓴다. [경로 선택과 결과](#w73-결과)
+- [x] **업로드와 복구** — 색 공간과 알파 형식을 sRGB, premultiplied RGBA8로 맞춘 뒤 `registerImage`를 사용한다. 같은 표면의 같은 ID·세대는 재사용한다. 장치 손실 후에는 보관한 원본 또는 재생성에 필요한 데이터로 복원한다. 프레임이 참조 중인 자원은 완료 통지까지 유지한다. 저장소가 sRGB, premultiplied RGBA8 원본을 갖고 있어서 손실 뒤의 표면은 같은 `registerStoredImage` 호출로 다시 올린다. 캡처는 보관한 기록으로 다시 그린다. `registerImage`는 표면에 남아 있지만 SDK는 더 쓰지 않는다.
+- [x] `Path.contains`는 [Vello 쪽 도형 변환](Urivf/engine/vello-web/rust/geometry.rs)을 공유한다. even-odd와 non-zero, 구멍, 닫히지 않은 윤곽, 곡선의 경계 안팎을 검사한다. 중첩 picture는 명령과 자원 참조를 보관하고 같은 planner에서 재생한다. 질의는 프레임에 실리는 것과 같은 경로 행을 `path_from_rows`로 바꿔 [store.rs](Urivf/engine/vello-web/rust/store.rs)에서 winding 수로 판정하고, 윤곽선 위의 점은 `SkPath::contains`처럼 안쪽으로 본다. 중첩 picture는 w7.1의 [pictures.ts](Urivf/sdk/src/backends/browser/vello/pictures.ts)가 이미 CanvasKit 없이 보관한다. 캡처의 기록도 같은 프레임 바이트로 `plan`을 거친다.
+- [x] [Picture.toImage](Urivf/src/ui/picture.ts)는 오프스크린 대상에 그린다. [현재 RasterizationBackend](Urivf/src/hosting/rasterization.ts)는 비동기 API에서도 동기 `rasterize`를 호출하므로 비동기 훅을 분리한다. 같은 표면에서 다시 그릴 때는 자원 ID로 결과 텍스처를 참조한다. 다른 표면에서는 보관한 기록으로 다시 그린다. 두 프로필 모두 바이트 요청이 있을 때만 wgpu의 `copy_texture_to_buffer`와 `map_async`로 결과를 읽는다. GL에서도 대상 형식과 버퍼 복사가 지원되는지 확인한다. 행 패딩·상하 방향·알파·PNG 출력을 확인한다. `RasterizationBackend.rasterizeAsync`를 선택 훅으로 더했고 Vello만 구현한다. 표면의 `renderImage`가 캔버스와 같은 형식의 텍스처에 그리고 `readImage`가 읽는다. WebGL2에서도 같은 코드가 동작했다. [결과](#w73-결과)
+- [x] `toImageSync`에서는 크기와 지원 범위를 확인하고 [Image](Urivf/src/ui/image.ts) 핸들을 즉시 반환하는 방식을 검증한다. `PictureCapture.retain()`으로 기록을 보유하고 첫 그리기나 `toByteData()` 요청 시점까지 GPU 작업을 미룰 수 있게 한다. 캡처 이미지는 `imagePixels()`로 읽어 다시 올리지 않는다. 원본 picture를 즉시 폐기해도 이미지가 유효해야 하며, 이미지 해제·취소·실패 때 보유한 참조를 정리한다. 핸들은 크기, 이미지 한도와 자원 임대만 확인하고 바로 돌아온다. **지원 범위는 그 시점에 확인하지 못한다.** 렌더러가 그리지 못하는 기록은 그 이미지를 처음 보여 주는 프레임이나 `toByteData()`에서 실패한다. 비동기 `toImage`는 표면이 열려 있으면 끝나기 전에 그려서 거절한다. [근거](#w73-결과)
+- [x] [네이티브 전경](Urivf/sdk/src/backends/browser/native-platform-views.ts)은 즉시 픽셀 바이트를 요구하는 별도 경로다. 호스트에 그리기 명령을 보내거나 프레임 번호를 검증한 뒤 비동기 결과를 반영할 수 있는지 확인한다. 메인 스레드를 차단하거나 CPU 렌더러를 자동으로 붙이지 않는다. 기존 동작을 충족하지 못한 조합은 미지원으로 기록한다. **Vello 프로필과 픽셀 전경의 조합은 미지원으로 남겼다.** 호스트 패킷은 프레임을 만드는 동기 구간에서 픽셀을 담아야 하고, GPU에서 읽은 결과는 다음 프레임 이후에야 온다. 도형 명령으로 옮길 수 있는 전경은 전과 같이 나간다. Tauri 빌드에서는 실행해 보지 않았다. [동작](#w73-결과)
+- [x] DOM 플랫폼 뷰의 앞뒤 표면, 리사이즈, 장치 손실과 종료 중 캡처를 테스트한다. 실패와 취소 시에도 picture·이미지·버퍼 참조가 한 번씩만 해제돼야 한다. [GPU 표면 테스트](Urivf/tests/vello-surfaces.browser.mjs)의 `captures`와 `lifetime`, [자원 테스트](Urivf/tests/vello-resources.test.mjs)가 이 경우를 본다.
+- [x] 차용 모듈에서 이미지, picture·캡처, 경로 질의와 `useCpuRasterization()` 호출을 제거한다. 통계의 차용 목록에 텍스트·폰트만 남는지 확인한다. CanvasKit이 없는 구성에서 폰트 없이 이미지, 캡처와 경로 질의를 쓰는 뷰가 열려야 한다. [borrowed.ts](Urivf/sdk/src/backends/browser/vello/borrowed.ts)는 텍스트·폰트와 문단 타일만 넘긴다. [렌더러별 시작 테스트](Urivf/tests/render-backends.browser.mjs)가 CanvasKit 요청 0건인 뷰에서 세 서비스를 쓴다.
+
+#### w7.3 결과
+
+Vello 뷰가 CanvasKit에서 빌리는 것은 텍스트·폰트뿐이다. 이미지 디코딩, 캡처와 경로 질의는 Vello 모듈이 한다. Vello ABI는 6이다. w7.2와 같은 기기(Windows 11, AMD Radeon 780M, Chromium headless)에서 확인했고 다른 브라우저, WebView2와 Android WebView에서는 확인하지 않았다.
+
+| 위치 | 가진 것 |
+| --- | --- |
+| 뷰 자원 저장소 [resources.rs](Urivf/engine/vello-web/rust/resources.rs) · [store.rs](Urivf/engine/vello-web/rust/store.rs) · [codec.rs](Urivf/engine/vello-web/rust/codec.rs) | premultiplied sRGB RGBA8 이미지 픽셀, 이미지 코덱, 경로 질의. GPU를 쓰지 않는다. |
+| 표면 [web.rs](Urivf/engine/vello-web/rust/web.rs) | 저장소 이미지의 텍스처(`registerStoredImage`), 캡처 텍스처(`renderImage`)와 읽기(`readImage`) |
+| SDK [resources.ts](Urivf/sdk/src/backends/browser/vello/resources.ts) | 이미지 한도, 코덱 경로 선택, 캡처의 기록과 자원 임대 |
+| SDK [display.ts](Urivf/sdk/src/backends/browser/vello/display.ts) | 표면마다 이미지를 한 번 올리고, 캡처를 그리고 읽는다. 손실 뒤 다시 올리고 다시 그린다. |
+
+**이미지 경로**
+
+- 헤더는 항상 모듈이 읽는다. 크기, 프레임 수, 반복 횟수와 프레임별 지속 시간이 브라우저에 따라 달라지지 않고 [이미지 서비스](Urivf/src/hosting/images.ts)의 한도(16 MiB, 한 변 8192, 16,777,216픽셀, 4096프레임)가 디코딩 전에 걸린다. 반복 횟수는 Skia의 뜻을 따른다. 반복 지정이 없는 GIF는 0, 무한 반복은 -1이다.
+- 프레임은 WebCodecs `ImageDecoder`로 디코딩한다. 다음 중 하나라도 해당하면 모듈 코덱을 쓴다. `ImageDecoder`나 `VideoFrame`이 없다. `VideoFrame.copyTo`가 RGBA를 내지 못한다. 알파 128인 1×1 PNG를 straight alpha로 돌려주지 않는다. `isTypeSupported`가 형식을 거절한다. 브라우저가 센 프레임 수가 헤더와 다르다. EXIF 방향이 있는 파일이다.
+- 자산 `decode`는 동기 호출이므로 모듈 코덱으로 바로 디코딩한다. `instantiateCodec`은 모듈 코덱이면 동기로, 브라우저 디코더면 Promise로 돌아오고 `getNextFrame`도 그 경로에서만 비동기다.
+- 한 뷰는 이미지 1024개, 픽셀과 열린 코덱을 합쳐 256 MiB까지 가진다. 코덱은 정지 이미지 한 프레임, 애니메이션 세 프레임 분량을 예약한다.
+
+**캡처 경로**
+
+- `toImageSync`는 크기와 이미지 한도를 확인하고 자원 임대와 `PictureCapture.retain()`을 잡은 뒤 핸들을 돌려준다. GPU 작업은 없다. 이미지를 처음 보여 주는 프레임을 제출할 때 그 표면이 `renderImage`로 그린다. 문단 타일이 없으면 프레임과 같이 `frame-rasters`를 받아 타일을 올리고 다시 그린다.
+- 텍스처는 표면마다 따로 있다. 본 표면과 플랫폼 뷰 전경 표면은 각자 한 번씩 그리고, 같은 표면의 뒤 프레임은 식별자로 텍스처를 쓴다. 손실 뒤의 표면은 보관한 기록으로 다시 그린다.
+- 바이트는 `toByteData()`에서만 읽는다. 아직 그리지 않은 캡처는 그때 그린다. `rawRgba`와 `rawUnmodified`는 premultiplied, `rawStraightRgba`와 `rawExtendedRgba128`은 straight이고 `png`는 모듈이 인코딩한다.
+- 비동기 `toImage`는 표면이 열려 있으면 끝나기 전에 그린다. 그리지 못하는 기록이면 Promise를 거절하고 잡았던 참조를 모두 놓는다.
+
+**계획과 달라진 점**
+
+- **SDK 공통 코드를 세 곳 고쳤다.** 계획은 w7.3이 w7.1의 계약 뒤에서 구현만 바꾼다고 했다. core의 `RasterizationBackend`에 선택 훅 `rasterizeAsync`를 더한 것은 이 단계의 항목이다. 여기에 [`WebPictureService.rasterizeAsync`](Urivf/sdk/src/backends/browser/render-backend.ts)와 [services.ts](Urivf/sdk/src/backends/browser/services.ts)의 전달이 따라왔다. 훅이 없는 Ganesh는 전과 같이 동기 `rasterize`를 쓴다.
+- **캡처 비트맵 캐시를 Vello에서 껐다.** `PictureBitmapCache`는 기록별로 캡처 이미지를 보관한다. Vello의 캡처 이미지는 기록을 보유하므로 캐시에 들어간 이미지가 자기 기록을 살려 두게 된다. `rasterizeAsync`가 있는 백엔드에는 캐시를 주지 않는다. Vello에서 같은 기록을 여러 번 캡처하면 매번 새 텍스처에 그린다.
+- **`toImageSync`는 지원 범위를 미리 확인하지 못한다.** 판정은 표면의 planner가 하고 표면은 아직 없을 수 있다. 렌더러가 그리지 못하는 기록의 이미지는 그것을 처음 보여 주는 프레임에서 `frame-unsupported`로 실패하고, 뷰는 다른 미지원 프레임과 같이 멈춘다. `toByteData()`는 거절된다. 비동기 `toImage`는 위와 같이 미리 거절한다.
+- **캡처에는 `imagePixels()`가 없다.** 계획대로 다시 올리지 않는다. 호출하면 `toByteData`를 쓰라는 오류를 낸다.
+- **백엔드를 만들기 전에 Vello 런타임을 기다린다.** 이미지와 경로 질의가 표면보다 먼저 모듈을 쓰기 때문이다. 런타임이 시작하지 못하면 뷰의 표시가 전과 같은 단계 이름으로 실패를 알리고, 그 사이의 이미지·경로 호출은 런타임이 없다는 오류를 낸다.
+- `registerImage`는 표면에 남겼지만 SDK는 쓰지 않는다. `useCpuRasterization()`은 [`library.ts`](Urivf/engine/skia-web/src/library.ts)에 남아 있고 CanvasKit 자원 테스트만 부른다.
+
+**미지원 조합**
+
+- **Vello 프로필 × 네이티브 플랫폼 뷰의 픽셀 전경.** `rasterPlatformView`는 프로필 이름과 이유를 담은 오류를 던진다. [native-platform-views.ts](Urivf/sdk/src/backends/browser/native-platform-views.ts)의 기존 처리대로, 배경 장면의 GPU 사본을 쓰는 경로는 도형 전경으로 돌아가고 도형으로 옮기지 못한 라이브 전경은 그 플랫폼 뷰의 배치를 거절한다. 메인 스레드를 막거나 CPU 렌더러를 붙이지 않았다. 프레임 번호를 붙여 늦게 도착한 픽셀을 반영하는 방식은 만들지 않았고, 이 조합을 Tauri에서 실행해 보지도 않았다. w7.6의 네이티브 전경 검증에 남긴다.
+- **표면이 없는 동안의 캡처 읽기.** 뷰가 표면을 열기 전, 닫은 뒤, 손실 뒤 복구 전의 `toByteData()`는 거절된다. 읽는 중에 표면을 잃거나 뷰를 닫아도 거절된다. 캡처 이미지는 그대로 유효해서 복구한 표면에서 다시 그리고 읽는다.
+- **색 프로필.** ICC는 RGB 프로필만 sRGB로 옮긴다. 회색조·CMYK 프로필은 무시한다. 브라우저 디코더 경로는 브라우저의 sRGB 변환을 쓴다.
+- **형식.** PNG, JPEG, GIF, WebP, BMP, ICO만 읽는다. 애니메이션 PNG는 첫 프레임만 디코딩한다.
+- **브라우저 디코더.** Chromium에서만 확인했다. 다른 브라우저에서는 위의 사전 검사가 실패하면 모듈 코덱으로 간다.
+
+**검사**
+
+| 검사 | w7.2 | w7.3 |
+| --- | --- | --- |
+| `node --test "Urivf/tests/*.test.mjs"` | 138개 통과 | 153개 통과. [자원](Urivf/tests/vello-resources.test.mjs) 13개와 [표시](Urivf/tests/vello-display.test.mjs) 2개를 더했다. |
+| `node --test "Urivf/sdk/tests/*.test.mjs"` | 11개 통과 | 11개 통과 |
+| Vello crate `cargo test` | 64개 통과 | 76개 통과. 코덱과 저장소 12개를 더했다. |
+| [GPU 표면](Urivf/tests/vello-surfaces.browser.mjs) | `maxDifference` 0 | 통과. 아래 검사를 더했다. |
+| [렌더러별 시작](Urivf/tests/render-backends.browser.mjs) | CanvasKit 없이 도형 뷰를 연다 | CanvasKit 요청 0건인 뷰가 이미지, 캡처, 경로 질의를 쓴다 |
+| 샘플 비교 `panels`, `testbed`, `magnifier` | 통과 | 통과. 출력한 픽셀 차이가 DPR 1, 1.25, 2에서 모두 같다. Testbed의 이미지 화면도 같다. |
+| 샘플 비교 `paths` | Vello는 두 프로필 모두 `direct` | 같다. Vello 뷰의 차용 목록은 `text-fonts` 하나다. |
+| 샘플 비교 `effects`, `cupertino` | 통과 | 통과. 장면 효과 차이 0픽셀과 물 비교(WebGPU 32픽셀, WebGL2 27픽셀)는 같고, w7.1에 적은 실행마다 달라지는 값만 다르다. |
+
+새로 더한 검사의 결과다.
+
+- **코덱** — [시험 이미지](Urivf/tests/images) 여덟 개를 쓴다. 정지 PNG·JPEG·WebP, 세 프레임 GIF(100·200·300 ms, 반복 횟수 2)와 세 번 재생하는 WebP(반복 횟수 2), 반복 지정이 없는 GIF(0), EXIF로 돌려 저장한 JPEG, 중간에 잘린 PNG다. 모듈 코덱은 Node에서 픽셀, 목표 크기, 지속 시간, 마지막 프레임 뒤의 되돌아감, 손상 입력의 거절을 본다. 브라우저에서는 두 경로의 픽셀 차이가 PNG, WebP, GIF에서 0, JPEG에서 채널당 1이다. 돌려 저장한 JPEG는 모듈로 가고, 잘린 PNG는 두 경로 모두 실패한다. 디코딩 중에 코덱을 닫으면 프레임 요청이 거절되고 저장소가 0개, 0 B로 돌아온다.
+- **경로 질의** — 같은 방향으로 감은 안팎 두 사각형의 even-odd와 non-zero, 방향이 반대인 구멍, 닫지 않은 삼각형, 타원·2차·3차·conic·둥근 사각형의 경계 바로 안과 밖, 윤곽선 위의 점, 유한하지 않은 좌표의 거절을 본다.
+- **캡처** — 두 API 모두 같다. 저장 이미지, 중첩 picture와 문단이 든 기록을 30×20으로 캡처했다. 핸들을 받은 시점에는 임대 1건, 보유 1건이고 표면에 올라간 것이 없다. 첫 프레임에서 한 번 그리고 뒤의 두 프레임은 업로드 0 B다. 문단 타일은 화면 배율이 2여도 캡처의 배율 1로 요청되고, 캡처를 그린 표면마다 한 번이다. 읽은 바이트는 2400 B이고(버퍼 행 256 B에서 120 B씩) 위에서부터 premultiplied로 기대값과 같다. straight 변환과 PNG 왕복도 같다. 그리지 못하는 기록은 `frame-unsupported`로 거절되고 이미지와 바이트가 0으로 남는다. 전경 표면과 200×120으로 리사이즈한 뒤의 프레임도 같은 픽셀을 그린다. 닫는 중의 읽기는 거절되고, 캡처 세 개의 임대 반납 3건, 기록 해제 3건, 중복 0건이다.
+- **수명** — 매 프레임 캡처를 그리며 리사이즈, 손실과 종료를 거쳤다. 손실 전과 복구 뒤에 읽은 픽셀이 같다. 손실 순간의 읽기는 WebGPU에서는 끝났고 WebGL2에서는 거절됐다. 종료 중의 읽기는 거절됐다. 미반납 0건, 중복 반납 0건이다.
+- **CanvasKit 없는 뷰** — 두 프로필에서 PNG를 디코딩해 그리고, 기록을 `toImageSync`와 `toImage`로 캡처한 뒤 picture를 바로 폐기하고 그렸다. `toByteData`의 raw와 PNG, 경로 질의와 스크린샷 픽셀이 기대값과 같다. 문단 배치는 `text-fonts` 이름으로 실패한다.
+
+**비용**
+
+| 런타임 파일 | ABI 5 | ABI 6 |
+| --- | ---: | ---: |
+| `vello-web.wasm` | 3,979,612 B (gzip 1,348,575 B) | 5,171,355 B (gzip 1,820,023 B) |
+| `vello-web.mjs` | 136,200 B | 149,865 B |
+| `THIRD_PARTY_LICENSES.txt` | 172,471 B | 230,084 B |
+
+코덱과 색 변환이 1,191,743 B(gzip 471,448 B)를 더했다. 브라우저 디코더가 있는 브라우저도 헤더, 동기 자산 디코딩과 대체 경로 때문에 같은 모듈을 받는다. 코덱을 따로 받는 구성은 w7.6의 프로필별 공급에서 전송량과 함께 본다.
+
+[`frames`](Urivf/tests/vello-apps.browser.mjs)의 메인 스레드 중앙값이다. 순서는 Ganesh / WebGPU / WebGL2이고 단위는 ms다. w7.3은 두 번 쟀다.
+
+| 장면 | w7.2 | w7.3 |
+| --- | --- | --- |
+| Cupertino 2 홈 | 2.35 / 4.24 / 4.12, 2.30 / 4.30 / 4.02 | 2.87 / 4.65 / 5.06, 2.50 / 4.71 / 4.36 |
+| Variable Blur | 8.65 / 9.87 / 10.51, 8.45 / 10.16 / 10.24 | 9.37 / 10.32 / 11.01, 8.43 / 10.03 / 10.46 |
+| Testbed 3 홈 | 7.17 / 9.63 / 9.22, 7.09 / 9.43 / 9.21 | 7.74 / 10.39 / 10.44, 7.10 / 9.37 / 9.25 |
+
+첫 실행은 Ganesh까지 8–22% 느린 구간이었다. 두 번째 실행에서 Variable Blur와 Testbed는 w7.2의 범위에 있다. 홈은 두 실행 모두 Vello의 `present`가 w7.2보다 높다(WebGPU 1.02 → 1.17·1.18 ms, WebGL2 1.15–1.18 → 1.53·1.33 ms). 이 단계는 프레임 제출 경로를 바꾸지 않았고 원인은 가려내지 못했다.
+
+**남은 것**
+
+- 네이티브 플랫폼 뷰 위의 Vello 전경을 Tauri에서 실행해 보지 않았다.
+- Chromium 밖의 브라우저 디코더, WebView2와 Android WebView의 캡처 읽기를 확인하지 않았다.
+- 홈 장면의 `present` 차이를 다시 재지 않았다.
+- 같은 기록의 반복 캡처는 캐시 없이 매번 그린다. 스냅샷을 자주 다시 찍는 화면의 비용은 재지 않았다.
 
 ### w7.4 Parley 레이아웃과 vello_gpu 글리프 그리기
 
@@ -255,7 +405,7 @@ Rust와 Wasm은 그대로다. [scene.rs](Urivf/engine/vello-web/rust/scene.rs)�
 | 계속 거절 | WGSL 대응이 없는 GLSL·SkSL 전용 효과, 검증 전인 원근 변환과 조합 | 명령, 효과, picture 경로와 프로필을 포함해 `frame-unsupported`로 보고한다. |
 
 - [ ] [내장 효과](Urivf/src/ui/builtin-effects.ts)에 [WGSL 셰이더](Urivf/assets/shaders/)를 등록하고 [effect.rs](Urivf/engine/vello-web/rust/effect.rs)에서 필터를 패스로 변환한다. [scene.rs](Urivf/engine/vello-web/rust/scene.rs)의 거절 조건과 Rust·TS 지원 표를 테스트와 함께 바꾼다. 내장 ID 1~5와 앱 ID 16 이상을 보존하고 빈 ID부터 쓴다.
-- [ ] [프로그램 정의](Urivf/src/ui/webgl2-effect.ts), [로더](Urivf/engine/vello-web/src/loader.ts)와 [Rust 효과](Urivf/engine/vello-web/rust/effect.rs)에서 WGSL과 바인딩 정보만으로 Vello 프로그램을 등록할 수 있게 한다. `Program.glsl`에 의존하던 입력 텍스처 판정과 파라미터 크기 계산도 바꾼다. [기존 도구](tools/Urivf.Wgsl/)가 생성한 std140 데이터는 경계에서 WGSL 레이아웃으로 변환한다. 두 번 변환하지 않는다.
+- [ ] [프로그램 정의](Urivf/src/ui/webgl2-effect.ts), [로더](Urivf/engine/vello-web/src/loader.ts)와 [Rust 효과](Urivf/engine/vello-web/rust/effect.rs)에서 WGSL과 바인딩 정보만으로 Vello 프로그램을 등록할 수 있게 한다. `Program.glsl`에 의존하던 입력 텍스처 판정과 파라미터 크기 계산도 바꾼다. Rust 쪽은 [w7.2](#w72-결과)에서 먼저 바꿨고 프로그램 정의와 로더의 형식이 남았다. [기존 도구](tools/Urivf.Wgsl/)가 생성한 std140 데이터는 경계에서 WGSL 레이아웃으로 변환한다. 두 번 변환하지 않는다. wgpu의 GL 백엔드는 std140 블록을 읽으므로 그 장치에서는 변환 없이 묶는다.
 - [ ] [앱 효과](Urivf/src/ui/paint-effects-data.ts)는 SkSL 없이도 등록할 수 있게 한다. 기존 GLSL 전용 자산은 사용처와 WGSL 원본을 확인해 이관한다. WGSL 대응이 없는 GLSL·SkSL 전용 효과는 Vello에서만 사전에 거절한다. Ganesh가 사용하는 자산과 [기존 프레임 형식](Urivf/src/ui/paint-effects-wire.ts)은 보존한다.
 - [ ] 기본 blur, variable blur, 색 행렬, 확대경과 앱 셰이더를 먼저 비교하고 1차 효과를 추가한다. 바인딩 수, uniform 정렬, 텍스처 형식과 샘플링을 두 장치에서 검증한다. 효과용 좌표 변환과 GL 백엔드의 화면 출력 변환이 겹쳐 Y축이 두 번 반전되지 않게 사분면 패턴으로 검사한다.
 - [ ] 전체 장면을 `stage`하는 동안 지원 여부와 텍스처 한도를 검증한다. 분할 표면 중 하나라도 실패하면 전체를 `discard`하고 이전 화면을 유지한다. 성공한 경우에만 `present`한다.

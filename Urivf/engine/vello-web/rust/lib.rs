@@ -7,15 +7,19 @@
 // Only the browser build calls into the frame reader; the host build runs its tests.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
+mod codec;
 mod effect;
 mod geometry;
 mod paint;
 mod plan;
 mod scene;
 mod shadow;
+mod store;
 mod wire;
 
 #[cfg(target_arch = "wasm32")]
 mod passes;
+#[cfg(target_arch = "wasm32")]
+mod resources;
 #[cfg(target_arch = "wasm32")]
 mod web;

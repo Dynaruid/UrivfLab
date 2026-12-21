@@ -101,7 +101,7 @@ export const velloImageFilterSupport: {
   colorMatrix: 'partial',
   linearToSrgb: 'refused',
   srgbToLinear: 'refused',
-  // Effects with a WGSL program (or a WebGL2 one on WebGL2); SkSL alone is refused.
+  // Effects with a WGSL program; SkSL or a WebGL2 artifact alone is refused.
   runtimeFilter: 'partial',
   // Gaussian passes along and across the ramp. `full` blurs the captured pixels and `quarter`
   // a quarter-size copy; the other qualities add both where the device sigma passes from 4 to

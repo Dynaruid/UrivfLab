@@ -639,11 +639,23 @@ export function createWebServices(
       },
       rasterization: {
         create: (resources) =>
-          new RasterizationService(resources, {
-            rasterize: (capture, width, height) =>
-              backend.pictures.rasterize(capture, width, height),
-            dispose: () => backend.pictures.retirePictures(),
-          }),
+          new RasterizationService(
+            resources,
+            {
+              rasterize: (capture, width, height) =>
+                backend.pictures.rasterize(capture, width, height),
+              ...(backend.pictures.rasterizeAsync
+                ? {
+                    rasterizeAsync: (capture, width, height) =>
+                      backend.pictures.rasterizeAsync!(capture, width, height),
+                  }
+                : {}),
+              dispose: () => backend.pictures.retirePictures(),
+            },
+            // A capture drawn later keeps its recording, and a cache of captures by recording
+            // would then keep every recording it has seen alive.
+            { bitmapCache: !backend.pictures.rasterizeAsync },
+          ),
       },
       renderer: {
         async create(_surface, resources) {

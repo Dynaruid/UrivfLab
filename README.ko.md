@@ -50,9 +50,9 @@ Testbed 3의 웹 주소에 `?profile=vello-webgpu&renderMode=direct` 또는 `?pr
 
 Vello 런타임은 WebAssembly SIMD로 컴파일합니다. SIMD가 없는 브라우저에서 Vello 프로필은 런타임을 받지 않고 `wasm-simd` 오류로 멈춥니다.
 
-Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh와 Vello WebGL2가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다.
+Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh와 Vello WebGL2가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다. 두 Vello 프로필은 이제 wgpu의 같은 실행기로 그립니다. WebView2와 Android WebView의 Vello 결과는 그 전의 전용 WebGL2 렌더러로 얻은 것이고, 통합 뒤에는 Windows Chromium에서만 다시 확인했습니다.
 
-Vello는 선택형입니다. 문단과 이미지 처리는 CanvasKit에 의존하며 WGSL 대응이 없는 SkSL 등은 거절합니다. 실패 시 자동 전환하지 않습니다. [설정과 제약](Urivf/sdk/tooling/cli/README.ko.md) · [기기별 확인 결과](work5.md#w55-비교와-인수)
+Vello는 선택형입니다. 이미지 디코딩, 캡처와 경로 질의는 Vello 런타임이 하고 문단과 폰트만 CanvasKit에 의존합니다. Tauri의 OS 컨트롤 위에 그리는 전경은 Vello 프로필에서 도형으로 옮길 수 있는 것만 나옵니다. WGSL 대응이 없는 SkSL이나 GLSL 전용 효과 등은 거절합니다. 실패 시 자동 전환하지 않으며, WebGPU나 WebGL2 중 하나가 없을 때 다른 API로 바꿔 열지도 않습니다. [설정과 제약](Urivf/sdk/tooling/cli/README.ko.md) · [기기별 확인 결과](work5.md#w55-비교와-인수)
 
 ### 샘플 배포 헬퍼
 

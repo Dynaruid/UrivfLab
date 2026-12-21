@@ -505,8 +505,6 @@ pub struct Library {
     pub images: HashMap<u32, ImageInfo>,
     pub rasters: HashMap<u32, Raster>,
     pub programs: Programs,
-    /// The surface draws with WebGPU, so effect programs need their WGSL.
-    pub webgpu: bool,
 }
 
 /// The raster scale a transform needs, rounded so a still view keeps its raster.
@@ -839,9 +837,7 @@ impl<S: Composer> Builder<'_, S> {
             return Ok(None);
         }
         let program = self.library.programs.get(shader.program).unwrap();
-        let reads_input = program.glsl.sampler.is_some()
-            || program.wgsl.as_ref().is_some_and(|wgsl| wgsl.texture || wgsl.sampler);
-        if reads_input {
+        if program.reads_input() {
             self.refuse(code, "runtime shader program reads an input image");
             return Ok(None);
         }
@@ -1177,8 +1173,8 @@ impl<S: Composer> Builder<'_, S> {
                 self.refuse(code, reason);
                 return Ok(false);
             }
-            if self.library.webgpu && program.wgsl.is_none() {
-                self.refuse(code, "effect without WGSL on WebGPU");
+            if program.wgsl.is_none() {
+                self.refuse(code, "effect without WGSL");
                 return Ok(false);
             }
         }
@@ -3089,14 +3085,8 @@ mod tests {
         library.programs.insert(
             id,
             effect::Program {
-                wgsl: None,
-                glsl: effect::Glsl {
-                    vertex: String::new(),
-                    fragment: String::new(),
-                    sampler: Some("input".into()),
-                    frame: Some("Frame".into()),
-                    parameters: Some(("Parameters".into(), 16)),
-                },
+                wgsl: Some(effect::wgsl(true)),
+                std140: 16,
                 spans: Vec::new(),
                 floats: Some(vec![0, 4]),
             },
@@ -3142,6 +3132,23 @@ mod tests {
             refused(run(&records, &library).0).reasons,
             ["blend mode src"]
         );
+    }
+
+    #[test]
+    fn effects_without_wgsl_are_refused() {
+        let mut library = with_program(20);
+        let mut webgl2_only = library.programs.get(20).unwrap().clone();
+        webgl2_only.wgsl = None;
+        library.programs.insert(21, webgl2_only);
+        let mut records = backdrop(21, 0xff);
+        records.push(record(op::RESTORE, 0, &[]));
+        assert_eq!(
+            refused(run(&records, &library).0).reasons,
+            ["effect without WGSL"]
+        );
+        records = backdrop(20, 0xff);
+        records.push(record(op::RESTORE, 0, &[]));
+        assert_eq!(run(&records, &library).0.unwrap().effects.backdrops, 1);
     }
 
     #[test]
@@ -3249,14 +3256,8 @@ mod tests {
             library.programs.insert(
                 id,
                 effect::Program {
-                    wgsl: None,
-                    glsl: effect::Glsl {
-                        vertex: String::new(),
-                        fragment: String::new(),
-                        sampler: Some("input".into()),
-                        frame: Some("Frame".into()),
-                        parameters: Some(("Parameters".into(), 64)),
-                    },
+                    wgsl: Some(effect::wgsl(true)),
+                    std140: 64,
                     spans: Vec::new(),
                     floats: Some((0..floats).map(|slot| slot * 4).collect()),
                 },
@@ -3377,7 +3378,7 @@ mod tests {
     fn runtime_shader_paints_fill_with_the_colors_their_program_generates() {
         let mut library = with_program(20);
         let mut generator = library.programs.get(20).unwrap().clone();
-        generator.glsl.sampler = None;
+        generator.wgsl = Some(effect::wgsl(false));
         library.programs.insert(22, generator);
         let shader_paint = |id: u32| {
             vec![

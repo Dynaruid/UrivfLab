@@ -458,11 +458,9 @@ async function paths() {
     );
     if (mode === 'worker-shared') assert.equal(s.failures[0].stage, 'worker-script');
     console.log(profile, mode, s.path, s.profile, s.failures, requests);
-    // Vello takes four services from the CanvasKit this build supplies; Ganesh borrows none.
-    assert.deepEqual(
-      s.borrowedServices,
-      profile ? ['text-fonts', 'images', 'pictures-captures', 'path-queries'] : [],
-    );
+    // Vello takes text and fonts alone from the CanvasKit this build supplies; Ganesh borrows
+    // none.
+    assert.deepEqual(s.borrowedServices, profile ? ['text-fonts'] : []);
     assert.deepEqual(s.unavailableServices, []);
     for (const name of await p.evaluate(() =>
       performance

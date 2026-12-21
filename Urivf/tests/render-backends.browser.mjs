@@ -7,8 +7,11 @@
 //
 // - A build that supplies the Vello runtime and no CanvasKit opens a view of shapes on both
 //   Vello profiles, resizes it and opens a second view, while every CanvasKit request is
-//   blocked and counted: there must be none. Asking that view for text, an image or a path
-//   query fails with the name of the service.
+//   blocked and counted: there must be none. Without a font the view decodes an image, captures
+//   a picture, reads the capture back and asks a path query, and draws the image and the
+//   capture; asking it for text fails with the name of the service. Each profile draws with
+//   the wgpu backend of its own API, and with one API taken from the browser the other profile
+//   still opens while the profile that needs it fails at its own stage.
 // - A build that supplies CanvasKit alone opens the Ganesh profile without one request for
 //   Vello, and refuses a Vello profile before it reads any manifest.
 import assert from 'node:assert/strict';
@@ -98,8 +101,9 @@ const canvasKitRequest = /canvaskit|native-manifest|skia-web|\/browser\/ganesh\/
 const velloRequest = /vello/;
 
 /** A page of one build, with every request it makes recorded. */
-async function openPage(browser, build, blocked) {
+async function openPage(browser, build, blocked, init) {
   const tab = await browser.newPage({ viewport: { width: 700, height: 600 } });
+  if (init) await tab.addInitScript(init);
   const state = { tab, requests: [], blocked: [], errors: [] };
   tab.on('request', (request) => state.requests.push(new URL(request.url()).pathname));
   tab.on('pageerror', (error) => state.errors.push(error.message));
@@ -142,6 +146,21 @@ async function drawn({ tab }, name, label) {
 
 const state = ({ tab }, name) => tab.evaluate((view) => window.viewState(view), name);
 
+/** The surface description of each profile names the wgpu backend that draws it. */
+const wgpuBackend = { 'vello-webgpu': /^wgpu BrowserWebGpu /, 'vello-webgl2': /^wgpu Gl / };
+/** A browser without one of the two APIs. */
+const without = {
+  WebGPU: () => {
+    delete Navigator.prototype.gpu;
+  },
+  WebGL2: () => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+      return type === 'webgl2' ? null : getContext.call(this, type, ...rest);
+    };
+  },
+};
+
 const browser = await chromium.launch({
   channel: 'chromium',
   headless: true,
@@ -162,13 +181,10 @@ try {
     assert.equal(first.rendering.profile, profile);
     assert.equal(first.rendering.path, 'direct');
     assert.equal(first.canvas.urivfRenderProfile, profile);
+    assert.match(first.rendering.gpu, wgpuBackend[profile], profile + ' draws with its own API');
     assert.deepEqual(first.rendering.borrowedServices, []);
-    assert.deepEqual(first.rendering.unavailableServices, [
-      'text-fonts',
-      'images',
-      'pictures-captures',
-      'path-queries',
-    ]);
+    // Text and fonts are all a build without CanvasKit lacks.
+    assert.deepEqual(first.rendering.unavailableServices, ['text-fonts']);
     assert.ok(first.rendering.gpuRetired > 0 && first.rendering.drawnCommands === 3);
 
     await tab.evaluate(() => window.resizeView('first', 420, 260));
@@ -183,23 +199,60 @@ try {
       assert.equal(view.rendering.unsupportedCommands, 0);
     }
 
-    // What the shapes never needed fails with the name of its service, and still asks
-    // nothing of CanvasKit.
+    // Text fails with the name of its service; images and path queries are Vello's own. None
+    // of it asks anything of CanvasKit.
     const services = await tab.evaluate(() => window.requestServices('second'));
-    for (const [request, service] of [
-      ['text', 'text-fonts'],
-      ['image', 'images'],
-      ['path', 'path-queries'],
-    ]) {
-      const error = services[request];
-      assert.equal(error.name, 'WebBackendServiceError', profile + ' ' + request);
-      assert.equal(error.service, service);
-      assert.equal(error.profile, profile);
-      assert.match(error.message, new RegExp(`${profile} has no ${service} service`));
-    }
-    // The view goes on drawing after those refusals.
+    assert.equal(services.text.name, 'WebBackendServiceError', profile + ' text');
+    assert.equal(services.text.service, 'text-fonts');
+    assert.equal(services.text.profile, profile);
+    assert.match(services.text.message, new RegExp(`${profile} has no text-fonts service`));
+    assert.deepEqual(services.image, { ok: true }, profile + ' image');
+    assert.deepEqual(services.path, { ok: true }, profile + ' path query');
+    // The view goes on drawing after the refusal.
     await tab.evaluate(() => window.resizeView('second', 240, 180));
-    await drawn(page, 'second', profile + ' after refused services');
+    await drawn(page, 'second', profile + ' after a refused service');
+
+    // Without a font: an image from a file, captures of a picture, their bytes and a path
+    // query, then a frame that draws the image and a capture.
+    const used = await tab.evaluate(() => window.useResources('first'));
+    const blue = [0, 0, 255, 255],
+      halfWhite = [128, 128, 128, 128];
+    assert.deepEqual(used.image, [8, 6, halfWhite], profile + ' decoded image');
+    assert.deepEqual(used.capture, [40, 50, 40 * 50 * 4], profile + ' capture');
+    // Premultiplied rows, top first: blue, half white, the image's red and its half white.
+    assert.deepEqual(used.pixels, [blue, halfWhite, [255, 0, 0, 255], halfWhite]);
+    assert.deepEqual(used.png, [40, 50, [80, 78, 71]], profile + ' capture as PNG');
+    assert.deepEqual(used.path, [true, false], profile + ' path query');
+    await drawn(page, 'first', profile + ' with an image and a capture');
+    {
+      const { bounds } = await state(page, 'first');
+      let found;
+      for (let attempt = 0; attempt < 80; attempt++) {
+        const image = PNG.sync.read(await tab.screenshot());
+        const pixel = (x, y) => {
+          const at = (Math.round(bounds.y + y) * image.width + Math.round(bounds.x + x)) * 4;
+          return Array.from(image.data.subarray(at, at + 3));
+        };
+        // The capture at (70, 10): blue, then half white over the ground, then the image.
+        found = [pixel(75, 15), pixel(100, 15), pixel(75, 35), pixel(125, 15), pixel(150, 15)];
+        if (JSON.stringify(found[0]) === JSON.stringify([0, 0, 255])) break;
+        await delay(100);
+      }
+      const near = (actual, expected, what) =>
+        assert.ok(
+          actual.every((value, index) => Math.abs(value - expected[index]) <= 2),
+          `${profile} ${what}: ${actual} is not ${expected}`,
+        );
+      near(found[0], [0, 0, 255], 'capture');
+      near(found[1], [136, 144, 160], 'capture with alpha over the view');
+      near(found[2], [255, 0, 0], 'image inside the capture');
+      near(found[3], [255, 0, 0], 'decoded image');
+      near(found[4], [0, 255, 0], 'decoded image, second quarter');
+    }
+    const after = await state(page, 'first');
+    assert.deepEqual(after.rendering.failures, [], profile + ' after images and captures');
+    assert.deepEqual(after.errors, []);
+    assert.equal(after.rendering.unsupportedCommands, 0);
 
     await tab.evaluate(() => window.closeViews());
     assert.deepEqual(page.blocked, [], profile + ' asks nothing of CanvasKit');
@@ -217,6 +270,41 @@ try {
       gpu: first.rendering.gpu,
       views: 2,
       canvasKitRequests: page.blocked.length,
+    });
+    await tab.close();
+  }
+
+  // The same build in a browser that lacks one API. The profile of the other API opens, and
+  // the profile that needs the missing one fails there: it never draws with the API left.
+  for (const [missing, opens, fails, stage] of [
+    ['WebGPU', 'vello-webgl2', 'vello-webgpu', 'webgpu-unavailable'],
+    ['WebGL2', 'vello-webgpu', 'vello-webgl2', 'webgl2-context'],
+  ]) {
+    const page = await openPage(browser, 'vello', canvasKitRequest, without[missing]);
+    const { tab } = page;
+    assert.deepEqual(
+      await tab.evaluate((id) => window.openView('first', 300, 200, id), opens),
+      {},
+      opens + ' opens without ' + missing,
+    );
+    await drawn(page, 'first', opens + ' without ' + missing);
+    const first = await state(page, 'first');
+    assert.equal(first.rendering.profile, opens);
+    assert.match(first.rendering.gpu, wgpuBackend[opens]);
+    assert.deepEqual(first.rendering.failures, []);
+    const refused = await tab.evaluate((id) => window.openView('second', 200, 150, id), fails);
+    assert.equal(refused.error?.name, 'WebRenderProfileError');
+    assert.equal(refused.error.stage, stage, fails + ' without ' + missing);
+    assert.equal(refused.error.profile, fails);
+    // The refusal leaves the view that opened as it was.
+    await tab.evaluate(() => window.resizeView('first', 420, 260));
+    await drawn(page, 'first', opens + ' after the refusal');
+    assert.equal((await state(page, 'first')).rendering.profile, opens);
+    await tab.evaluate(() => window.closeViews());
+    assert.deepEqual(page.blocked, []);
+    console.log(opens, 'without ' + missing + ':', {
+      gpu: first.rendering.gpu,
+      refused: fails + ' at ' + refused.error.stage,
     });
     await tab.close();
   }

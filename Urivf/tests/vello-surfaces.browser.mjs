@@ -3,9 +3,13 @@
 //
 //   node Urivf/tests/vello-surfaces.browser.mjs
 //
-// Needs `npm run build:sdk` first and a GPU that Chromium can use headless. It checks pixels,
-// partial targets, refusals before the GPU, and the display's submission lifetime through
-// continuous frames, resizes, a device or context loss and closing with frames in flight.
+// Needs `npm run build:sdk` first and a GPU that Chromium can use headless. It checks which
+// wgpu backend each API opened, pixels, partial targets, refusals before the GPU, and the
+// display's submission lifetime through continuous frames, resizes, a device or context loss
+// and closing with frames in flight. Last it takes a screenshot of canvases on a checkered
+// page, for the alpha the browser composites: transparent, half and opaque pixels drawn
+// straight to the canvas and through textures, a resized backing and a platform-view
+// foreground.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -14,7 +18,9 @@ import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const urivf = path.join(root, 'Urivf');
-const { chromium } = createRequire(path.join(root, 'package.json'))('playwright');
+const load = createRequire(path.join(root, 'package.json'));
+const { chromium } = load('playwright');
+const { PNG } = load('playwright-core/lib/utilsBundle');
 
 function importMap() {
   const imports = {
@@ -63,7 +69,10 @@ const browser = await chromium.launch({
   args: ['--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu'],
 });
 try {
-  const context = await browser.newContext();
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+    deviceScaleFactor: 1,
+  });
   const tab = await context.newPage();
   // A real device loss: the GPU process crashes, as a driver reset would take it down.
   const cdp = await browser.newBrowserCDPSession();
@@ -78,10 +87,42 @@ try {
   }
   assert.deepEqual(errors, []);
   assert.ok(results, 'the page finished');
-  console.log(JSON.stringify(results, (key, value) => (key === 'data' ? undefined : value), 2));
+  console.log(
+    JSON.stringify(
+      results,
+      (key, value) => (key === 'data' || key === 'samples' ? undefined : value),
+      2,
+    ),
+  );
   assert.equal(results.error, undefined, results.error);
+  // The canvases of `composite` as the browser shows them over the page behind.
+  await tab.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  const shown = PNG.sync.read(await tab.screenshot({ clip: { x: 0, y: 0, ...results.stage } }));
+  const wgpuBackend = { webgpu: /^wgpu BrowserWebGpu /, webgl2: /^wgpu Gl / };
   for (const api of ['webgpu', 'webgl2']) {
     const result = results[api];
+    // The surface opened the API it was asked for, and says so apart from what it was asked.
+    assert.equal(result.pixels.adapter.api, api);
+    assert.equal(result.pixels.adapter.backend, api, api + ' adapter backend');
+    assert.match(result.pixels.adapter.description, wgpuBackend[api]);
+    const { samples, offscreen } = result.composite;
+    assert.equal(offscreen.failure, undefined, api + ' composite');
+    for (const name of ['direct', 'layers', 'resized', 'foreground'])
+      assert.deepEqual(offscreen[name], [], `${api} ${name} canvas pixels`);
+    assert.ok(offscreen.layerPasses > 1, api + ' draws the filtered frame through textures');
+    assert.deepEqual(offscreen.resizedBacking, [160, 100]);
+    assert.equal(offscreen.foregroundStatus, 'accepted');
+    const composited = [];
+    for (const { case: name, x, y, expected } of samples) {
+      const at = (y * shown.width + x) * 4;
+      const actual = Array.from(shown.data.subarray(at, at + 3));
+      if (actual.some((value, index) => Math.abs(value - expected[index]) > 3))
+        composited.push({ name, x, y, expected, actual });
+    }
+    assert.deepEqual(composited, [], api + ' pixels the browser composites');
+    assert.equal(samples.length, 31);
     assert.deepEqual(result.pixels.mismatches, [], api + ' pixels');
     const effects = result.effects;
     assert.equal(effects.fault, undefined, api + ' effect passes raise no GPU error');
@@ -141,7 +182,74 @@ try {
     assert.equal(textures.stats.images, 1);
     assert.equal(textures.stats.rasters, 1);
     assert.equal(textures.again, 0, api + ' uploads a kept raster once');
+    // A capture is an image at once and is drawn by the surface that first shows it.
+    const captured = result.captures;
+    assert.deepEqual(captured.failures, [], api + ' capture');
+    assert.deepEqual(
+      captured.deferred,
+      { leases: 1, returned: 0, retained: 1, disposed: 0, twice: 0, ids: 2, images: 2, rasters: 0 },
+      api + ' capture defers its drawing',
+    );
+    assert.equal(captured.status, 'accepted');
+    assert.deepEqual(captured.shown, [], api + ' capture pixels in the frame');
+    assert.deepEqual(captured.moved, [], api + ' capture texture drawn elsewhere');
+    // The first frame gave the surface the stored image, the picture and the recording; the
+    // frames after it gave nothing, and the paragraph was rasterized once, at the capture's
+    // own scale.
+    assert.ok(captured.uploads[0] > 8 * 6 * 4, api + ' first upload');
+    assert.deepEqual(captured.uploads.slice(1, 3), [0, 0], api + ' reuses the texture');
+    assert.deepEqual(captured.rastersAtScale, [1, 1], api + ' paragraph of the capture');
+    // Read back: 30x20 pixels in rows the GPU padded, top row first, premultiplied.
+    assert.equal(captured.rawLength, 30 * 20 * 4);
+    assert.deepEqual(captured.raw, [], api + ' capture bytes');
+    assert.deepEqual(captured.straight, [], api + ' capture bytes with straight alpha');
+    assert.deepEqual(captured.pngSignature, [137, 80, 78, 71]);
+    assert.deepEqual(captured.png, [30, 20, 0], api + ' capture as PNG');
+    assert.deepEqual(captured.laterRaw, [], api + ' asynchronous capture');
+    assert.equal(captured.refused, 'frame-unsupported');
+    assert.deepEqual(captured.refusedKept, [0, 0, true], api + ' refused capture keeps nothing');
+    assert.equal(captured.foregroundStatus, 'accepted');
+    assert.deepEqual(captured.foreground, [], api + ' capture on a foreground surface');
+    assert.equal(captured.resizedStatus, 'accepted');
+    assert.deepEqual(captured.resized, [200, 120], api + ' capture after a resize');
+    assert.match(captured.closing, /closed before the capture was read/);
+    assert.match(captured.afterClose, /surface of its view, not open/);
+    assert.deepEqual(
+      captured.held,
+      {
+        leases: 3,
+        returned: 3,
+        retained: 3,
+        disposed: 3,
+        twice: 0,
+        ids: 5,
+        images: 0,
+        bytes: 0,
+        codecBytes: 0,
+      },
+      api + ' capture references go once',
+    );
     const life = result.lifetime;
+    // The capture every frame draws: read before the loss, drawn and read again after it.
+    assert.equal(life.read, '255,0,255,255', api + ' capture read');
+    assert.match(life.readAtLoss, /^(255,0,255,255|rejected: .*lost before the capture was read)$/);
+    assert.equal(life.readAfter, '255,0,255,255', api + ' capture read after recovery');
+    assert.match(life.readAtClose, /closed before the capture was read/);
+    assert.deepEqual(
+      life.capture,
+      {
+        leases: 1,
+        returned: 1,
+        retained: 1,
+        disposed: 1,
+        twice: 0,
+        ids: 2,
+        images: 0,
+        bytes: 0,
+        codecBytes: 0,
+      },
+      api + ' capture after closing',
+    );
     assert.equal(life.outstanding, 0, api + ' leases outstanding after closing');
     assert.equal(life.returnedTwice, 0);
     // Closing stops the observers before it drains, so only frames in flight then go unseen.
@@ -149,10 +257,41 @@ try {
     assert.equal(life.submitted, life.retired + life.pendingAtClose, api + ' retirements');
     assert.equal(life.recovered, 1, api + ' surface recovered');
     assert.equal(life.generation, 2, api + ' second surface');
+    assert.match(life.opened, wgpuBackend[api], api + ' lifetime surface');
+    assert.equal(life.reopened, life.opened, api + ' recovers on the same backend');
     assert.ok(life.gpuRetired > 100, api + ' frames completed');
     assert.equal(life.lastColor, 'ok', api + ' draws after recovery');
   }
   assert.ok(results.maxDifference <= 2, 'WebGPU and WebGL2 differ by ' + results.maxDifference);
+  // The browser's decoders and the module's codec agree on each test image.
+  const still = { frames: [1, 0], durations: [0, 0], size: [4, 3] };
+  const animated = (repetitions) => ({
+    frames: [3, repetitions],
+    durations: [100, 200, 300, 100],
+    size: [4, 3],
+  });
+  for (const [name, browser, decoded, tolerance] of [
+    ['quad.png', true, still, 0],
+    ['quad.jpg', true, still, 8],
+    ['quad.webp', true, still, 0],
+    ['frames.gif', true, animated(2), 0],
+    ['once.gif', true, animated(0), 0],
+    ['frames.webp', true, animated(2), 0],
+    // A picture stored turned is the module's to stand upright.
+    ['turned.jpg', false, { ...still, size: [4, 3] }, 0],
+  ]) {
+    const codec = results.codecs[name];
+    assert.equal(codec.browser, browser, name + ' browser decoder');
+    assert.deepEqual(codec.decoded, decoded, name);
+    assert.ok(codec.same, name + ' reads the same either way');
+    assert.ok(codec.difference <= tolerance, `${name} pixels differ by ${codec.difference}`);
+  }
+  assert.ok(results.codecs['cut.png'].decoded.error, 'a file cut short fails to decode');
+  assert.equal(results.codecs.cancelled, 'rejected');
+  assert.deepEqual(results.codecs.held, [
+    { images: 0, bytes: 0, codecBytes: 0 },
+    { images: 0, bytes: 0, codecBytes: 0 },
+  ]);
   console.log('Vello surfaces: both GPU paths agree');
 } finally {
   await browser.close();

@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import type { RendererCapabilities } from '@urivf/core/ui/types';
-import { WebBackendServiceError, webBackendServices } from '../render-backend.ts';
+import { WebBackendServiceError } from '../render-backend.ts';
 import type {
   WebBackendFactory,
   WebBackendRequest,
-  WebBackendService,
   WebDisplayHost,
   WebRenderBackend,
 } from '../render-backend.ts';
 import type { CanvasKitSupply, WebRenderChoice } from '../render-selection.ts';
 import type { VelloApi, VelloRuntime } from '@urivf/vello-web/loader';
-import type { BorrowedFactory } from './borrowed.ts';
+import type { BorrowedFactory, VelloText } from './borrowed.ts';
 import { loadVelloRuntime, VelloDisplay } from './display.ts';
 import type { VelloResourceSuppliers } from './display.ts';
 import { VelloPictureFrames } from './pictures.ts';
-
-/** Everything of the contract but the display, which is Vello's own in every build. */
-type Services = Omit<WebRenderBackend, 'openDisplay' | 'dialogWindows'>;
+import { VelloViewResources } from './resources.ts';
 
 function velloOf(choice: WebRenderChoice) {
   if (!choice.vello) throw new Error('A Vello profile needs the Vello runtime of its build');
@@ -51,115 +48,113 @@ const capabilities: RendererCapabilities = Object.freeze({
 });
 
 /**
- * The services of a view whose build supplies no CanvasKit. Shapes, gradients, effects and
- * recorded pictures draw, as Vello needs nothing else for them; a call that needs text,
- * fonts, image decoding, a capture or a path query fails with the name of its service.
+ * Text of a view whose build supplies no CanvasKit: every call fails with the name of the
+ * service. Shapes, gradients, effects, pictures, images, captures and path queries need
+ * nothing of it.
  */
-function standaloneServices(
-  profile: string,
-  request: WebBackendRequest,
-): { readonly services: Services; readonly suppliers: VelloResourceSuppliers } {
-  const fail = (service: WebBackendService, operation: string): never => {
-    throw new WebBackendServiceError(service, profile, operation);
+function standaloneText(profile: string, request: WebBackendRequest): VelloText {
+  const fail = (operation: string): never => {
+    throw new WebBackendServiceError('text-fonts', profile, operation);
   };
-  const frames = new VelloPictureFrames();
   return {
-    services: {
-      capabilities,
-      bind() {},
-      updateMetrics() {},
-      setVisible() {},
-      async dispose() {
-        frames.clear();
-      },
-      text: {
-        layout: () => fail('text-fonts', 'text layout'),
-        range: () => fail('text-fonts', 'a text range query'),
-        hit: () => fail('text-fonts', 'a text hit test'),
-      },
-      fonts: {
-        registerFont: (family) => fail('text-fonts', `registering the font ${family}`),
-        registerFallbackFont: () => fail('text-fonts', 'registering a fallback font'),
-        onMissingGlyphs: undefined,
-      },
-      images: {
-        decode: (asset) =>
-          asset.kind === 'font'
-            ? fail('text-fonts', `the font asset ${asset.id}`)
-            : fail('images', `decoding the image asset ${asset.id}`),
-        createRgbaFrame: () => fail('images', 'an image from pixels'),
-        instantiateCodec: () => fail('images', 'decoding an image'),
-        imagePixels: () => fail('images', 'reading image pixels'),
-      },
-      pictures: {
-        framePictures: frames.backend,
-        rasterize: () => fail('pictures-captures', 'a capture'),
-        retirePictures() {},
-        rasterPlatformView: () =>
-          fail('pictures-captures', 'the foreground of a native platform view'),
-      },
-      paths: { contains: () => fail('path-queries', 'a path hit test') },
-      wasmMemory: 'compatible',
-      borrowedServices: [],
-      unavailableServices: webBackendServices,
-      diagnostics: {
-        owner: request.owner,
-        text: Object.freeze({
-          paragraphs: 0,
-          producers: 0,
-          retainedOnly: 0,
-          fontProviders: 0,
-          fontProviderSourceBytes: 0,
-          failed: false,
-        }),
-      },
+    bind() {},
+    updateMetrics() {},
+    setVisible() {},
+    async dispose() {},
+    text: {
+      layout: () => fail('text layout'),
+      range: () => fail('a text range query'),
+      hit: () => fail('a text hit test'),
     },
-    suppliers: {
-      // Only pictures exist here: every other kind comes from a service that fails first.
-      kindOf(resource) {
-        if (!frames.has(resource)) throw new Error('Vello resource retired or unknown');
-        return 'picture';
-      },
-      pictures: { frame: (resource) => frames.frame(resource) },
-      images: { pixels: () => fail('images', 'reading image pixels') },
-      paragraphs: { raster: () => fail('text-fonts', 'a paragraph raster') },
-      setRetirementListener: (listener) => frames.setRetirementListener(listener),
+    fonts: {
+      registerFont: (family) => fail(`registering the font ${family}`),
+      registerFallbackFont: () => fail('registering a fallback font'),
+      onMissingGlyphs: undefined,
     },
+    wasmMemory: 'compatible',
+    diagnostics: {
+      owner: request.owner,
+      text: Object.freeze({
+        paragraphs: 0,
+        producers: 0,
+        retainedOnly: 0,
+        fontProviders: 0,
+        fontProviderSourceBytes: 0,
+        failed: false,
+      }),
+    },
+    decodeFont: (asset) => fail(`the font asset ${asset.id}`),
+    kindOf() {
+      throw new Error('Vello resource retired or unknown');
+    },
+    paragraphs: { raster: () => fail('a paragraph raster') },
+    setRetirementListener() {},
   };
 }
 
 /**
- * Resolves with the way to open a Vello view's backend. The Vello runtime itself starts when
- * the display opens, so the display reports a runtime that fails.
+ * Resolves with the way to open a Vello view's backend. The Vello module starts here, as a
+ * view keeps its images and answers its path queries in the module before any surface opens.
+ * A module that fails is reported by the display of the view, with the stage that failed.
  */
 export async function load(choice: WebRenderChoice): Promise<WebBackendFactory> {
   const { api, supply } = velloOf(choice);
-  return velloBackend(
-    choice.profile.id,
-    api,
-    () => loadVelloRuntime(supply),
-    choice.canvasKit && (await borrow(choice.canvasKit)),
-  );
+  const [runtime, borrowed] = await Promise.all([
+    loadVelloRuntime(supply).catch(() => undefined),
+    choice.canvasKit && borrow(choice.canvasKit),
+  ]);
+  return velloBackend(choice.profile.id, api, () => loadVelloRuntime(supply), {
+    ...(runtime ? { runtime } : {}),
+    ...(borrowed ? { borrowed } : {}),
+  });
+}
+
+export interface VelloBackendOptions {
+  /** The started Vello module, whose store keeps the images of a view. */
+  readonly runtime?: Pick<VelloRuntime, 'openResources'>;
+  /** Text and fonts from CanvasKit, where the build supplies it. */
+  readonly borrowed?: BorrowedFactory;
+  /** False decodes every image in the module, whatever decoders the browser has. */
+  readonly browserDecoders?: boolean;
 }
 
 /**
- * The Vello backend of `profile`. The display is Vello's own. The four services come from
- * CanvasKit through `borrowed` where the build supplies it, and fail by name where it does
- * not.
+ * The Vello backend of `profile`. The display, pictures, images, captures and path queries
+ * are Vello's own. Text and fonts come from CanvasKit through `borrowed` where the build
+ * supplies it, and fail by name where it does not.
  */
 export function velloBackend(
   profile: string,
   api: VelloApi,
   loadRuntime: () => Promise<Pick<VelloRuntime, 'open'>>,
-  borrowed?: BorrowedFactory,
+  { runtime, borrowed, browserDecoders }: VelloBackendOptions = {},
 ): WebBackendFactory {
   return (request): WebRenderBackend => {
-    let services: Services, suppliers: VelloResourceSuppliers;
-    if (borrowed) {
-      const { suppliers: read, ...library } = borrowed(request);
-      suppliers = read;
-      services = { ...library, borrowedServices: webBackendServices, unavailableServices: [] };
-    } else ({ services, suppliers } = standaloneServices(profile, request));
+    const text = borrowed ? borrowed(request) : standaloneText(profile, request);
+    const frames = new VelloPictureFrames();
+    const resources = new VelloViewResources(
+      request.owner,
+      runtime && (() => runtime.openResources()),
+      browserDecoders === undefined ? {} : { browserDecoders },
+    );
+    const suppliers: VelloResourceSuppliers = {
+      kindOf(resource) {
+        if (frames.has(resource)) return 'picture';
+        if (resources.has(resource)) return 'image';
+        return text.kindOf(resource);
+      },
+      pictures: { frame: (resource) => frames.frame(resource) },
+      images: {
+        source: (resource) => resources.source(resource),
+        setCaptureTarget: (target) => resources.setCaptureTarget(target),
+      },
+      paragraphs: text.paragraphs,
+      setRetirementListener(listener) {
+        frames.setRetirementListener(listener);
+        resources.setRetirementListener(listener);
+        text.setRetirementListener(listener);
+      },
+    };
     const options = {
       ...(request.maxRasterScale === undefined ? {} : { maxRasterScale: request.maxRasterScale }),
       ...(request.retainedBackingPixelLimit === undefined
@@ -167,7 +162,51 @@ export function velloBackend(
         : { retainedBackingPixelLimit: request.retainedBackingPixelLimit }),
     };
     return {
-      ...services,
+      capabilities,
+      bind(registry) {
+        resources.bind(registry);
+        text.bind(registry);
+      },
+      updateMetrics: (metrics) => text.updateMetrics(metrics),
+      setVisible: (visible) => text.setVisible(visible),
+      async dispose() {
+        frames.clear();
+        try {
+          resources.dispose();
+        } finally {
+          await text.dispose();
+        }
+      },
+      text: text.text,
+      fonts: text.fonts,
+      images: {
+        decode: (asset, bytes) =>
+          asset.kind === 'font' ? text.decodeFont(asset, bytes) : resources.decode(asset, bytes),
+        createRgbaFrame: (bytes, width, height) => resources.createRgbaFrame(bytes, width, height),
+        instantiateCodec: (bytes, options) => resources.instantiateCodec(bytes, options),
+        imagePixels: (resource) => resources.imagePixels(resource),
+      },
+      pictures: {
+        framePictures: frames.backend,
+        rasterize: (capture, width, height) => resources.rasterize(capture, width, height),
+        rasterizeAsync: (capture, width, height) =>
+          resources.rasterizeAsync(capture, width, height),
+        retirePictures() {},
+        // The foreground of a native platform view goes to its host as pixels within the
+        // frame that shows it. Vello draws on the GPU and reads back later, and no CPU
+        // renderer stands in, so the host keeps the foreground it can draw from shapes.
+        rasterPlatformView() {
+          throw new Error(
+            `Urivf render profile ${profile} has no pixels for the foreground of a native ` +
+              'platform view within the frame: it draws on the GPU and reads back later',
+          );
+        },
+      },
+      paths: resources.paths,
+      wasmMemory: text.wasmMemory,
+      borrowedServices: borrowed ? ['text-fonts'] : [],
+      unavailableServices: borrowed ? [] : ['text-fonts'],
+      diagnostics: text.diagnostics,
       // Vello's WebGL2 surface only takes canvases of the window that loaded its module, so a
       // view drawn with it shows dialogs inside the view. WebGPU draws into popup canvases.
       dialogWindows: api !== 'webgl2',

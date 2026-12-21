@@ -123,7 +123,8 @@ test('each profile declares the ABI of the one runtime it draws with', () => {
     /Invalid nativeAbi/,
   );
   assert.throws(
-    () => validateProvider(withAbi('vello-webgpu', { host: null, skia: 1, vello: 4 })),
+    () =>
+      validateProvider(withAbi('vello-webgpu', { host: null, skia: 1, vello: velloManifest.abi })),
     /Invalid nativeAbi/,
   );
   assert.throws(

@@ -81,6 +81,11 @@ export interface WebImageService extends Pick<ImageBackend, 'instantiateCodec'> 
 export interface WebPictureService {
   readonly framePictures: FramePictureBackend;
   rasterize: RasterizationBackend['rasterize'];
+  /**
+   * For a backend that draws captures on a GPU it cannot wait for. Its captures keep their
+   * recordings until they retire, so the view keeps no cache of captures by recording.
+   */
+  rasterizeAsync?: NonNullable<RasterizationBackend['rasterizeAsync']>;
   /** Let go of the native pictures kept for captures. */
   retirePictures(): void;
   /**

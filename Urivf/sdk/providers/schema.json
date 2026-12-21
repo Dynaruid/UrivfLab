@@ -540,7 +540,7 @@
           "const": 1
         },
         "vello": {
-          "const": 4
+          "const": 6
         }
       },
       "oneOf": [

@@ -10,7 +10,18 @@ import type { PictureCapture, PictureRasterizer } from '../ui/picture.ts';
 import type { NativeImageFrame } from './images.ts';
 import { imageTargetSize } from './images.ts';
 export interface RasterizationBackend {
+  /** Draws at once, or returns the frame of a drawing the backend makes later. */
   rasterize(capture: PictureCapture, width: number, height: number): NativeImageFrame;
+  /**
+   * The asynchronous API calls this in place of `rasterize` when a backend has it, so a
+   * backend that draws on a GPU it cannot wait for resolves once the frame is drawn, and
+   * rejects when it cannot be drawn. A backend that rejects keeps nothing of the request.
+   */
+  rasterizeAsync?(
+    capture: PictureCapture,
+    width: number,
+    height: number,
+  ): Promise<NativeImageFrame>;
   dispose(): void | Promise<void>;
 }
 /** A backend must preserve every native owner until drain confirms completion. */
@@ -97,7 +108,33 @@ export class RasterizationService implements PictureRasterizer {
     invariant(!this.closed, 'closed-rasterizer', 'Rasterization owner is closed');
     const cached = this.bitmaps?.lookup(capture, width, height);
     if (cached) return cached;
-    const frame = this.backend.rasterize(capture, width, height);
+    return this.admit(capture, this.backend.rasterize(capture, width, height), width, height);
+  }
+  /** Draws through the asynchronous hook of a backend that has one. */
+  private async renderLater(
+    draw: NonNullable<RasterizationBackend['rasterizeAsync']>,
+    capture: PictureCapture,
+    width: number,
+    height: number,
+  ): Promise<Image> {
+    invariant(!this.closed, 'closed-rasterizer', 'Rasterization owner is closed');
+    const cached = this.bitmaps?.lookup(capture, width, height);
+    if (cached) return cached;
+    const frame = await draw.call(this.backend, capture, width, height);
+    try {
+      return this.admit(capture, frame, width, height);
+    } catch (error) {
+      if (this.bitmaps?.debugStats.failed) this.stop();
+      throw error;
+    }
+  }
+  /** Gives a backend's frame its image; a frame that is not admitted retires. */
+  private admit(
+    capture: PictureCapture,
+    frame: NativeImageFrame,
+    width: number,
+    height: number,
+  ): Image {
     let registered = false,
       initial = false,
       image: Image | undefined;
@@ -224,12 +261,15 @@ export class RasterizationService implements PictureRasterizer {
           : new AggregateError(errors, 'Raster request admission and retirement failed'),
       );
     }
-    const job = Promise.resolve().then(() => {
+    const later = this.backend.rasterizeAsync;
+    const job = Promise.resolve().then(async () => {
       const errors: unknown[] = [];
       let image: Image | undefined,
         owned: ResourceLease | undefined = lease;
       try {
-        image = this.render(capture, width, height);
+        image = later
+          ? await this.renderLater(later, capture, width, height)
+          : this.render(capture, width, height);
       } catch (error) {
         errors.push(error);
         if (this.preserve(error, capture, lease)) owned = undefined;

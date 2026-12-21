@@ -83,6 +83,38 @@ class Surface {
     assert.equal(pixels.byteLength, width * height * 4);
     this.images.set(id, { generation, width, height });
   }
+  registerStoredImage(id, generation, resources, stored) {
+    assert.ok(!this.images.has(id), 'an image identity is registered once');
+    this.images.set(id, { generation, resources, stored });
+  }
+  /** Identities of the paragraphs a capture draws; each needs a raster at scale one. */
+  captureParagraphs = [];
+  renders = [];
+  renderImage(id, generation, bytes, width, height) {
+    assert.ok(!this.images.has(id), 'an image identity is registered once');
+    if (this.lostReason) throw new VelloError('surface-lost', this.lostReason);
+    if (this.next) {
+      const error = this.next;
+      this.next = undefined;
+      throw error;
+    }
+    const missing = this.captureParagraphs.filter((each) => this.rasters.get(each)?.scale !== 1);
+    if (missing.length)
+      throw new VelloError(
+        'frame-rasters',
+        `${missing.length} paragraphs need a raster`,
+        missing.map((each) => ({ id: each, scale: 1, phase: 0 })),
+      );
+    this.renders.push({ id, held: [...this.pictures.keys(), ...this.images.keys()] });
+    this.images.set(id, { generation, width, height, bytes: bytes.byteLength });
+    return { sequence: 0, drawn: 1 };
+  }
+  /** Reads the GPU has not answered yet. */
+  reads = [];
+  readImage(id) {
+    assert.ok(this.images.has(id), 'only a held image is read');
+    return new Promise((resolve, reject) => this.reads.push({ id, resolve, reject }));
+  }
   releaseImage(id) {
     this.images.delete(id);
   }
@@ -160,7 +192,6 @@ class Surface {
     return this.lostReason;
   }
   takeFault() {}
-  finish() {}
   dispose() {
     this.disposed = true;
   }
@@ -175,7 +206,10 @@ async function open(api = 'webgl2', options = {}, library = {}) {
     {
       kindOf: (resource) => source(resource).kind,
       pictures: { frame: (resource) => source(resource).frame },
-      images: { pixels: library.imagePixels ?? (() => assert.fail('no images')) },
+      images: {
+        source: library.imageSource ?? (() => assert.fail('no images')),
+        setCaptureTarget: (target) => (report.captures = target),
+      },
       paragraphs: { raster: library.paragraphRaster ?? (() => assert.fail('no paragraphs')) },
       setRetirementListener: (listener) => (report.retire = listener),
     },
@@ -278,11 +312,12 @@ test('a frame with commands the renderer cannot draw fails the view before the G
 
 test('a frame the GPU may hold is unknown, and its lease is not returned by the display', async () => {
   const { display, surfaces, metrics } = await open();
-  surfaces[0].next = new VelloError('frame-fence', 'no fence');
+  // Only a trap leaves the frame's state unknown: every other stage fails before the GPU.
+  surfaces[0].next = new VelloError('panic', 'unreachable');
   const lease = new Lease();
   const result = display.submit(frame(metrics), lease);
   assert.equal(result.status, 'unknown');
-  assert.match(result.reason, /no fence/);
+  assert.match(result.reason, /unreachable/);
   assert.equal(lease.holder, 'caller');
   display.dispose();
   assert.equal(lease.returned, undefined);
@@ -414,31 +449,27 @@ test('a retained backing grows ahead of the view and keeps the frame in its corn
   display.dispose();
 });
 
-test('a display stops listening for retired resources when it closes', async () => {
+test('a display stops listening for retired resources and captures when it closes', async () => {
   const { display, report } = await open('webgpu');
   assert.equal(typeof report.retire, 'function');
+  assert.equal(typeof report.captures.read, 'function');
   display.dispose();
   assert.equal(report.retire, undefined);
+  assert.equal(report.captures, undefined);
 });
 
-test('an image uploads once, as pixels, and its texture goes when the image retires', async () => {
+test('an image is taken from the store once, and its texture goes when the image retires', async () => {
   const resource = { id: 'image', generation: 1 };
-  const reads = [];
+  const store = { name: 'the store of the view' };
+  const asked = [];
   const { display, surfaces, report, metrics } = await open(
     'webgpu',
     {},
     {
-      resourceSource: () => ({
-        kind: 'image',
-        width: 2,
-        height: 1,
-        encoding: 'encoded',
-        byteLength: 9,
-        read: () => assert.fail('encoded bytes are not pixels'),
-      }),
-      imagePixels: (image) => {
-        reads.push(image);
-        return { width: 2, height: 1, pixels: new Uint8Array(8) };
+      resourceSource: () => ({ kind: 'image' }),
+      imageSource: (image) => {
+        asked.push(image);
+        return { kind: 'stored', resources: store, stored: 7, bytes: 8 };
       },
     },
   );
@@ -449,11 +480,151 @@ test('an image uploads once, as pixels, and its texture goes when the image reti
     surfaces[0].complete();
     display.pollCompletedFrames();
   }
-  assert.deepEqual(reads, [resource]);
-  assert.deepEqual([...surfaces[0].images], [[1, { generation: 1, width: 2, height: 1 }]]);
+  // The same identity and generation on the same surface is used again, not uploaded again.
+  assert.deepEqual(asked, [resource]);
+  assert.deepEqual([...surfaces[0].images], [[1, { generation: 1, resources: store, stored: 7 }]]);
+
+  // The surface that follows a loss takes the pixels from the store again.
+  surfaces[0].lostReason = 'device destroyed';
+  display.submit(frame(metrics, draw), new Lease());
+  await settle();
+  assert.equal(display.submit(frame(metrics, draw), new Lease()).status, 'accepted');
+  assert.deepEqual(
+    [...surfaces[1].images.values()],
+    [{ generation: 1, resources: store, stored: 7 }],
+  );
+  assert.equal(asked.length, 2);
+
   report.retire(resourceKey(resource));
-  assert.equal(surfaces[0].images.size, 0);
+  assert.equal(surfaces[1].images.size, 0);
   display.dispose();
+});
+
+/** A capture whose recording draws a picture and a paragraph. */
+function captureLibrary() {
+  const metrics = viewMetrics();
+  const picture = { id: 'picture', generation: 1 },
+    text = { id: 'text', generation: 1 },
+    capture = { id: 'capture', generation: 1 };
+  const inner = freezeFrame({ owner, sequence: 1, metrics }, [{ op: 'clear', color: 0xff000000 }]);
+  const recording = freezeFrame({ owner, sequence: 2, metrics }, [
+    { op: 'drawPicture', resource: picture },
+    { op: 'paragraph', resource: text, x: 0, y: 0 },
+  ]);
+  const rasters = [];
+  return {
+    capture,
+    rasters,
+    draw: [{ op: 'image', resource: capture, rect: { x: 0, y: 0, width: 30, height: 20 } }],
+    library: {
+      resourceSource: (resource) =>
+        resource.id === 'picture'
+          ? { kind: 'picture', frame: inner }
+          : { kind: resource.id === 'text' ? 'paragraph' : 'image' },
+      imageSource: () => ({ kind: 'capture', frame: recording, width: 30, height: 20 }),
+      paragraphRaster: (paragraph, scale) => {
+        rasters.push([paragraph.id, scale]);
+        return { left: 0, top: 0, tiles: [], pixels: new Uint8Array(0) };
+      },
+    },
+  };
+}
+
+test('a capture is drawn from its recording by each surface that shows it, once', async () => {
+  const { capture, rasters, draw, library } = captureLibrary();
+  const { display, surfaces, report, metrics } = await open('webgpu', {}, library);
+  // The recording's picture is identity 1, its paragraph 2 and the capture itself 3.
+  surfaces[0].captureParagraphs = [2];
+  surfaces[0].paragraphs = [];
+  const submit = (surface) => {
+    assert.equal(display.submit(frame(metrics, draw), new Lease()).status, 'accepted');
+    surface.complete();
+    display.pollCompletedFrames();
+  };
+  submit(surfaces[0]);
+  submit(surfaces[0]);
+  // What the recording draws reached the surface first, and its paragraph was rasterized at
+  // the capture's own scale. Later frames draw the kept texture by identity.
+  assert.deepEqual(surfaces[0].renders, [{ id: 3, held: [1] }]);
+  assert.deepEqual(rasters, [['text', 1]]);
+  assert.deepEqual(surfaces[0].images.get(3).width, 30);
+
+  // Another device cannot use the texture: the next surface draws the recording again.
+  surfaces[0].lostReason = 'device destroyed';
+  display.submit(frame(metrics, draw), new Lease());
+  await settle();
+  // Identities are never used twice: the picture is 4 now, the paragraph 5, the capture 6.
+  surfaces[1].captureParagraphs = [5];
+  submit(surfaces[1]);
+  assert.equal(surfaces[1].renders.length, 1);
+  assert.equal(rasters.length, 2);
+
+  // So does the surface of a platform-view foreground, which has a device of its own.
+  const canvas = { id: 'foreground' };
+  const composition = {
+    background: { start: 0, end: 0, prefix: [], restoreCount: 0 },
+    layers: [{ canvas, range: { start: 0, end: 1, prefix: [], restoreCount: 0 } }],
+  };
+  display.submit(frame(metrics, draw), new Lease(), undefined, composition);
+  await settle();
+  const layer = surfaces[2];
+  layer.captureParagraphs = [5];
+  assert.equal(
+    display.submit(frame(metrics, draw), new Lease(), undefined, composition).status,
+    'accepted',
+  );
+  assert.deepEqual(layer.renders, [{ id: 6, held: [4] }]);
+  assert.equal(surfaces[1].renders.length, 1, "the display's own surface kept its texture");
+
+  // Retiring the capture frees its texture on every surface that drew it.
+  report.retire(resourceKey(capture));
+  assert.equal(surfaces[1].images.size, 0);
+  assert.equal(layer.images.size, 0);
+  display.dispose();
+});
+
+test('a capture is drawn or read when asked, without failing the display', async () => {
+  const { capture, draw, library } = captureLibrary();
+  const { display, surfaces, report, metrics } = await open('webgl2', {}, library);
+  const [surface] = surfaces;
+
+  // Drawing ahead of any frame reports a recording the renderer cannot draw to the caller.
+  const refused = new VelloError('frame-unsupported', 'blend mode clear');
+  surface.next = refused;
+  assert.throws(
+    () => report.captures.draw(capture),
+    (error) => error === refused,
+  );
+  assert.equal(display.canBuildFrame(), true, 'the view goes on');
+  assert.equal(surface.images.size, 0, 'nothing of the capture is held');
+  report.captures.draw(capture);
+  assert.equal(surface.renders.length, 1);
+
+  // A read copies the texture back; nothing is drawn again, and frames use the same texture.
+  const read = report.captures.read(capture);
+  assert.deepEqual(
+    surface.reads.map(({ id }) => id),
+    [3],
+  );
+  surface.reads[0].resolve(new Uint8Array([1, 2, 3, 4]));
+  assert.deepEqual(Array.from(await read), [1, 2, 3, 4]);
+  assert.equal(display.submit(frame(metrics, draw), new Lease()).status, 'accepted');
+  assert.equal(surface.renders.length, 1);
+
+  // A read the GPU has not answered is rejected by a loss, once, and by closing.
+  const lost = report.captures.read(capture);
+  display.lose();
+  await assert.rejects(lost, /lost before the capture was read/);
+  surface.reads[1].resolve(new Uint8Array(4));
+  // Without a surface a draw waits for the next one and a read says so.
+  report.captures.draw(capture);
+  await assert.rejects(report.captures.read(capture), /no surface to read the capture from/);
+  display.restore();
+  await settle();
+  const closing = report.captures.read(capture);
+  assert.equal(surfaces[1].renders.length, 1, 'the new surface drew the capture for the read');
+  display.dispose();
+  await assert.rejects(closing, /closed before the capture was read/);
 });
 
 test('a paragraph is rasterized when a frame asks, then drawn from the kept raster', async () => {
@@ -612,5 +783,53 @@ test('a frame split for platform views draws each part on its own surface, all o
     events.filter(([kind]) => kind === 'retired').map(([, , result]) => result),
     ['gpu-retired', 'gpu-retired', 'gpu-retired'],
   );
+  display.dispose();
+});
+
+test('a foreground let go with a frame in flight stays until the GPU completes the frame', async () => {
+  const { display, surfaces, metrics } = await open();
+  const rect = (x) => ({ op: 'rect', rect: { x, y: 0, width: 4, height: 4 }, color: -1 >>> 0 });
+  const commands = [rect(0), rect(10)];
+  const canvas = { id: 'foreground' };
+  const composition = {
+    background: { start: 0, end: 1, prefix: [], restoreCount: 0 },
+    layers: [{ canvas, range: { start: 1, end: 2, prefix: [], restoreCount: 0 } }],
+  };
+  display.submit(frame(metrics, commands), new Lease(), undefined, composition);
+  await settle();
+  const [main, layer] = surfaces;
+  const lease = new Lease();
+  assert.equal(
+    display.submit(frame(metrics, commands), lease, undefined, composition).status,
+    'accepted',
+  );
+  // Nothing waits for the GPU: the surface is kept and asked until it reports the frame.
+  display.releaseCanvas(canvas);
+  assert.ok(!layer.disposed, 'the surface outlives its canvas while its frame is in flight');
+  main.complete();
+  display.pollCompletedFrames();
+  assert.equal(lease.returned, undefined, 'the lease waits for the foreground the frame drew on');
+  assert.ok(!layer.disposed);
+  layer.complete();
+  display.pollCompletedFrames();
+  assert.equal(lease.returned, 'renderer');
+  assert.ok(layer.disposed, 'the surface goes once its frame is complete');
+
+  // A foreground with nothing in flight goes at once, and one lost while it retires gives
+  // its frame up instead of holding the lease.
+  const again = new Lease();
+  display.submit(frame(metrics, commands), again, undefined, composition);
+  await settle();
+  const replacement = surfaces[2];
+  assert.equal(
+    display.submit(frame(metrics, commands), again, undefined, composition).status,
+    'accepted',
+  );
+  display.releaseCanvas(canvas);
+  replacement.lostReason = 'context lost';
+  main.complete();
+  display.pollCompletedFrames();
+  assert.ok(replacement.disposed);
+  assert.equal(again.returned, 'renderer');
   display.dispose();
 });

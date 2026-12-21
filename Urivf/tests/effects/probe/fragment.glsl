@@ -12,6 +12,7 @@ struct Frame {
     float time;
 };
 struct Parameters {
+    mat2x2 channels;
     float gain;
 };
 uniform highp sampler2D _group_0_binding_0_fs;
@@ -26,9 +27,11 @@ layout(location = 0) out vec4 _fs2p_location0;
 void main() {
     vec2 uv = _vs2fs_location0;
     vec4 texel = texture(_group_0_binding_0_fs, vec2(uv));
-    float _e8 = _group_1_binding_0_fs.gain;
-    float _e15 = _group_0_binding_2_fs.scale;
-    _fs2p_location0 = (vec4(texel.z, (texel.y * _e8), texel.x, texel.w) * min(_e15, 1.0));
+    mat2x2 _e6 = _group_1_binding_0_fs.channels;
+    vec2 red_blue = (_e6 * texel.xz);
+    float _e13 = _group_1_binding_0_fs.gain;
+    float _e20 = _group_0_binding_2_fs.scale;
+    _fs2p_location0 = (vec4(red_blue.x, (texel.y * _e13), red_blue.y, texel.w) * min(_e20, 1.0));
     return;
 }
 
