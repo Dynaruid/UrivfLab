@@ -24,10 +24,15 @@ pub const COLOR_MATRIX: u32 = 3;
 pub const VARIABLE_BLUR: u32 = 4;
 /// Draws its input at another size, weighted as a level of a variable blur.
 pub const RESAMPLE: u32 = 5;
+pub const MORPHOLOGY: u32 = 6;
+pub const COLOR_FILTER: u32 = 7;
 
 /// Effect codes in a paint's image filter section.
 mod code {
+    pub const COLOR_MODE: u32 = 10;
     pub const COLOR_MATRIX: u32 = 11;
+    pub const LINEAR_TO_SRGB: u32 = 12;
+    pub const SRGB_TO_LINEAR: u32 = 13;
     pub const BLUR: u32 = 20;
     pub const DILATE: u32 = 21;
     pub const ERODE: u32 = 22;
@@ -51,6 +56,71 @@ pub struct Wgsl {
     pub frame: bool,
     /// WGSL bytes of its parameter block at 1/0; zero when it reads none.
     pub parameters: u32,
+}
+
+impl Wgsl {
+    /// Check the fragment interface once per registered program, before any split frame draws.
+    pub fn validate_bindings(&self) -> Result<(), Refusal> {
+        use wgpu::naga::{
+            self, AddressSpace, ImageClass, ImageDimension, ScalarKind, ShaderStage, TypeInner,
+        };
+        let module = naga::front::wgsl::parse_str(&self.source).map_err(|_| "invalid WGSL")?;
+        let index = module
+            .entry_points
+            .iter()
+            .position(|entry| {
+                entry.stage == ShaderStage::Fragment && entry.name == self.entry_point
+            })
+            .ok_or("missing WGSL fragment entry point")?;
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .map_err(|_| "invalid WGSL module")?;
+        let mut bindings = [false; 4];
+        for (handle, global) in module.global_variables.iter() {
+            if info.get_entry_point(index)[handle].is_empty() {
+                continue;
+            }
+            let Some(binding) = &global.binding else {
+                continue;
+            };
+            let ty = &module.types[global.ty].inner;
+            match (binding.group, binding.binding, global.space, ty) {
+                (
+                    0,
+                    0,
+                    AddressSpace::Handle,
+                    TypeInner::Image {
+                        dim: ImageDimension::D2,
+                        arrayed: false,
+                        class:
+                            ImageClass::Sampled {
+                                kind: ScalarKind::Float,
+                                multi: false,
+                            },
+                    },
+                ) => bindings[0] = true,
+                (0, 1, AddressSpace::Handle, TypeInner::Sampler { comparison: false }) => {
+                    bindings[1] = true
+                }
+                (0, 2, AddressSpace::Uniform, TypeInner::Struct { span: 32, .. }) => {
+                    bindings[2] = true
+                }
+                (1, 0, AddressSpace::Uniform, TypeInner::Struct { span, .. })
+                    if *span == self.parameters =>
+                {
+                    bindings[3] = true
+                }
+                _ => return Err("unsupported WGSL effect binding"),
+            }
+        }
+        if bindings != [self.texture, self.sampler, self.frame, self.parameters > 0] {
+            return Err("WGSL bindings do not match the effect program");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -117,6 +187,50 @@ impl Program {
     }
 }
 
+/// A tint can use Vello's separable and non-separable blend modes on the
+/// offscreen image. Run pointwise WGSL passes after it (including inversion).
+pub struct ImageColors {
+    pub tint: Option<(u32, vello_gpu::peniko::BlendMode)>,
+    pub effect: Effect,
+}
+
+pub fn image_colors(filters: &[paint::ColorFilter]) -> Result<ImageColors, Refusal> {
+    use paint::ColorFilter::*;
+    let mut tint = None;
+    let mut steps = Vec::new();
+    for filter in filters {
+        let (program, values) = match filter {
+            Matrix(m) => (COLOR_MATRIX, m.to_vec()),
+            LinearToSrgb => (COLOR_FILTER, vec![0., 0., 0., 0., 1.]),
+            SrgbToLinear => (COLOR_FILTER, vec![0., 0., 0., 0., 2.]),
+            Mode { color, mode } => {
+                let blend = paint::blend_mode(*mode)?;
+                if !blend.is_destructive() {
+                    tint = Some((*color, blend));
+                    continue;
+                }
+                let [a, r, g, b] = color.to_be_bytes().map(|v| f32::from(v) / 255.0);
+                (COLOR_FILTER, vec![r, g, b, a, (mode + 3) as f32])
+            }
+        };
+        steps.push(Step {
+            program,
+            payload: Payload::Floats(values),
+            time: 0.0,
+            resolution: 1.0,
+        });
+    }
+    Ok(ImageColors {
+        tint,
+        effect: Effect {
+            steps,
+            added: Vec::new(),
+            bounds: None,
+            padding: 0.0,
+        },
+    })
+}
+
 /// What a frame passes to a program.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Payload {
@@ -154,6 +268,20 @@ pub struct Effect {
 }
 
 impl Effect {
+    /// The whole chain can read this far beyond a clip, in device pixels. Morphology
+    /// radii have already been rounded per pass, so use exactly the shader's footprint.
+    pub fn read_padding(&self, scale: f64) -> (f64, f64) {
+        let mut pixels = [self.padding * scale; 2];
+        for step in &self.steps {
+            if let (MORPHOLOGY, Payload::Floats(values)) = (step.program, &step.payload) {
+                if let [radius, axis, _] = values.as_slice() {
+                    pixels[usize::from(*axis > 0.0)] += f64::from(*radius);
+                }
+            }
+        }
+        (pixels[0], pixels[1])
+    }
+
     /// Every chain: `steps`, then the added ones.
     pub fn chains(&self) -> impl Iterator<Item = &[Step]> {
         std::iter::once(self.steps.as_slice()).chain(self.added.iter().map(Vec::as_slice))
@@ -204,11 +332,11 @@ pub fn image_rows<'a>(records: &'a [Record], command: &Command) -> &'a [Record] 
 }
 
 /// Reads an image filter section into the effect it asks for.
-pub fn image_filter(rows: &[Record]) -> Result<Option<Filter>, Refusal> {
+pub fn image_filter(rows: &[Record], scale: f64) -> Result<Option<Filter>, Refusal> {
     if rows.is_empty() {
         return Ok(None);
     }
-    let mut reader = Reader { rows, at: 0 };
+    let mut reader = Reader { rows, at: 0, scale };
     let head = reader.next()?;
     let filter = match head.color {
         code::REFERENCE => Filter::Effect(reader.reference(head)?),
@@ -221,7 +349,13 @@ pub fn image_filter(rows: &[Record]) -> Result<Option<Filter>, Refusal> {
                 Filter::Blur(sigma_x, sigma_y)
             }
         }
-        code::COMPOSE | code::COLOR_MATRIX => {
+        code::COMPOSE
+        | code::COLOR_MATRIX
+        | code::COLOR_MODE
+        | code::LINEAR_TO_SRGB
+        | code::SRGB_TO_LINEAR
+        | code::DILATE
+        | code::ERODE => {
             reader.at = 0;
             let steps = reader.chain(0)?;
             let padding = steps
@@ -409,16 +543,15 @@ fn refusal(code: u32) -> Refusal {
     match code {
         code::RUNTIME | code::WEBGL2 => "runtime filter without a GPU program",
         code::VARIABLE_BLUR => "variable blur inside a composed filter",
-        code::DILATE => "image filter dilate",
-        code::ERODE => "image filter erode",
+        code::COLOR_MODE => "image filter colorMode requires srcOver",
         code::MATRIX => "image filter matrix",
         code::BLUR => "bounded blur inside a composed filter",
-        10 | 12 | 13 => "color filter as an image filter",
         _ => "image filter",
     }
 }
 
 struct Reader<'a> {
+    scale: f64,
     rows: &'a [Record],
     at: usize,
 }
@@ -492,6 +625,47 @@ impl<'a> Reader<'a> {
             code::BLUR if head.flags & 8 == 0 => {
                 Ok(gaussian(head.values[0].max(0.0), head.values[1].max(0.0)))
             }
+            code::DILATE | code::ERODE => {
+                let mut steps = Vec::new();
+                for (axis, radius) in head.values[..2].iter().enumerate() {
+                    if *radius < 0.0 {
+                        return Err("negative morphology radius");
+                    }
+                    // A radius beyond the axis extent has the same result as the extent.
+                    let pixels = (radius * self.scale.abs()).round().min(f64::from(u16::MAX));
+                    if pixels > 0.0 {
+                        steps.push(Step {
+                            program: MORPHOLOGY,
+                            payload: Payload::Floats(vec![
+                                pixels as f32,
+                                axis as f32,
+                                f32::from(head.color == code::ERODE),
+                            ]),
+                            time: 0.0,
+                            resolution: 1.0,
+                        });
+                    }
+                }
+                Ok(steps)
+            }
+            code::COLOR_MODE if head.flags != 3 => Err(refusal(head.color)),
+            code::COLOR_MODE | code::LINEAR_TO_SRGB | code::SRGB_TO_LINEAR => {
+                let [a, r, g, b] = head
+                    .id
+                    .to_be_bytes()
+                    .map(|channel| f32::from(channel) / 255.0);
+                let operation = match head.color {
+                    code::LINEAR_TO_SRGB => 1.0,
+                    code::SRGB_TO_LINEAR => 2.0,
+                    _ => 0.0,
+                };
+                Ok(vec![Step {
+                    program: COLOR_FILTER,
+                    payload: Payload::Floats(vec![r, g, b, a, operation]),
+                    time: 0.0,
+                    resolution: 1.0,
+                }])
+            }
             code::COLOR_MATRIX => {
                 let values = self.values(20)?;
                 Ok(vec![Step {
@@ -553,6 +727,10 @@ mod tests {
             generation,
             ..record(op::EFFECT_ROW, 0, values)
         }
+    }
+
+    fn image_filter(rows: &[Record]) -> Result<Option<Filter>, Refusal> {
+        super::image_filter(rows, 1.0)
     }
 
     fn data(values: &[f64]) -> Record {
@@ -663,9 +841,48 @@ mod tests {
             Err("image filter matrix with perspective")
         );
         assert_eq!(
-            image_filter(&[row(21, &[1.0, 1.0], 0, 0, 0.0)]),
-            Err("image filter dilate")
+            image_filter(&[row(10, &[], 1, 0, 0.0)]),
+            Err("image filter colorMode requires srcOver")
         );
+    }
+
+    #[test]
+    fn filter_passes_match_the_sdk_support_and_execution_tables() {
+        const SDK: &str = include_str!("../../../sdk/src/backends/browser/vello/support.ts");
+        let table = |name: &str| SDK.split_once(name).unwrap().1.split_once("});").unwrap().0;
+        for (name, code, builtin) in [
+            ("dilate", code::DILATE, MORPHOLOGY),
+            ("erode", code::ERODE, MORPHOLOGY),
+            ("linearToSrgb", code::LINEAR_TO_SRGB, COLOR_FILTER),
+            ("srgbToLinear", code::SRGB_TO_LINEAR, COLOR_FILTER),
+            ("colorMode", code::COLOR_MODE, COLOR_FILTER),
+        ] {
+            let flags = if code == code::COLOR_MODE { 3 } else { 0 };
+            let rows = [row(code, &[1.0, 0.0], flags, 0, 0.0)];
+            let Some(Filter::Effect(effect)) = image_filter(&rows).unwrap() else {
+                panic!("expected a pass for {name}");
+            };
+            assert_eq!(effect.steps[0].program, builtin);
+            assert!(table("const velloImageFilterSupport").contains(&format!("{name}: 'partial'")));
+            assert!(table("const velloImageFilterExecution").contains(&format!("{name}: 'wgsl'")));
+        }
+    }
+
+    #[test]
+    fn morphology_rounds_each_axis_at_device_scale_and_skips_empty_passes() {
+        let rows = [
+            row(24, &[], 0, 0, 0.0),
+            row(22, &[0.0, 1.25], 0, 0, 0.0),
+            row(21, &[2.0, 1.0], 0, 0, 0.0),
+        ];
+        let Some(Filter::Effect(effect)) = super::image_filter(&rows, 2.0).unwrap() else {
+            panic!()
+        };
+        assert_eq!(effect.steps.len(), 3);
+        assert_eq!(floats(&effect.steps[0]), [4.0, 0.0, 0.0]);
+        assert_eq!(floats(&effect.steps[1]), [2.0, 1.0, 0.0]);
+        assert_eq!(floats(&effect.steps[2]), [3.0, 1.0, 1.0]);
+        assert_eq!(effect.read_padding(2.0), (4.0, 5.0));
     }
 
     #[test]

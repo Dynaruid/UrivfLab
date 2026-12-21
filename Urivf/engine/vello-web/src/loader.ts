@@ -182,9 +182,8 @@ export interface VelloEffectCounts {
 }
 
 /**
- * An effect program as `GpuEffectProgram` carries it. Both APIs run the WGSL; of the WebGL2
- * artifact a surface reads only the size of the std140 parameter block frames carry. A program
- * without WGSL registers, and a frame that runs it is refused.
+ * Both profiles run WGSL. A missing source marks a legacy program whose use is
+ * refused during staging, with the command and picture path.
  */
 export interface VelloEffectProgram {
   readonly wgsl: {
@@ -196,13 +195,7 @@ export interface VelloEffectProgram {
     /** WGSL bytes of the parameter block; zero when the program reads none. */
     readonly parameters: number;
   } | null;
-  readonly webgl2: {
-    readonly vertex: string;
-    readonly fragment: string;
-    readonly sampler: string | null;
-    readonly frame: { readonly name: string; readonly size: number } | null;
-    readonly parameters: { readonly name: string; readonly size: number } | null;
-  };
+  readonly std140: number;
   /** `[std140 offset, WGSL offset, length]` triples. */
   readonly spans: readonly number[];
   /** The std140 offset of each float an SkSL counterpart takes; `null` for parameter bytes. */
@@ -375,9 +368,8 @@ export interface VelloSurface {
   releaseParagraph(id: number): void;
   takeTextureStats(): VelloTextureStats;
   /**
-   * Keep an effect program that frames name by `id`, replacing any earlier one. Its pipeline
-   * is built when a frame first runs it; WGSL that does not compile is a GPU error then, which
-   * `takeFault` reports.
+   * Check the WGSL entry point and bindings, then register the program as `id`.
+   * The pipeline is built on first use. Device errors surface through `takeFault`.
    */
   registerProgram(id: number, program: VelloEffectProgram): void;
   /**
@@ -911,7 +903,7 @@ export function bindVelloModule(
           return { images, imageBytes, rasters, rasterBytes, uploadedRasterBytes: uploaded };
         },
         registerProgram(id, program) {
-          const { wgsl, webgl2 } = program;
+          const { wgsl, std140 } = program;
           call(() =>
             surface.register_program(
               id,
@@ -919,7 +911,7 @@ export function bindVelloModule(
               wgsl?.entryPoint ?? '',
               wgsl ? (wgsl.texture ? 1 : 0) | (wgsl.sampler ? 2 : 0) | (wgsl.frame ? 4 : 0) : 0,
               wgsl?.parameters ?? 0,
-              webgl2.parameters?.size ?? 0,
+              std140,
               Uint32Array.from(program.spans),
               program.floats ? Uint32Array.from(program.floats) : undefined,
             ),

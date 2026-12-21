@@ -394,21 +394,61 @@ Vello 뷰가 CanvasKit에서 빌리는 것은 텍스트·폰트뿐이다. 이미
 
 두 Vello 프로필에서 Urivf는 같은 WGSL 소스와 바인딩 정보를 wgpu에 넘긴다. WebGL2에 필요한 GLSL 변환은 wgpu에 맡긴다. Urivf의 셰이더 코드에서 브라우저 API를 직접 호출하지 않는다. 공통 효과는 프래그먼트 셰이더, uniform 버퍼, 입력 텍스처와 별도 렌더 타깃으로 구성한다. WebGL2에서 쓸 수 없는 컴퓨트 셰이더와 스토리지 버퍼·텍스처는 공통 경로에서 제외한다.
 
-[지원 표](Urivf/sdk/src/backends/browser/vello/support.ts)의 `partial`과 `refused`를 출발점으로 삼는다. **지원 범위**와 **실행 경로**를 분리해 기록한다. 매개변수와 프로필에 따라 Vello 직접 처리, 추가 GPU 패스, 명시적 거절 중 하나를 택한다. 아래의 **1차 필수** 항목까지 이번 인수에 포함한다.
+[지원 표](Urivf/sdk/src/backends/browser/vello/support.ts)의 `partial`과 `refused`를 출발점으로 삼는다. **지원 범위**와 **실행 경로**를 분리해 기록한다. 매개변수와 프로필에 따라 Vello 직접 처리, 추가 GPU 패스, 명시적 거절 중 하나를 택한다. **1차 필수**와 [추가 요청한 확장](#w75-확장-결과)을 구현했다. [1차 결과](#w75-결과)
 
-| 순서 | 현재 제약 | 구현과 판정 |
+| 순서 | 착수 전 제약 | 구현과 판정 |
 | --- | --- | --- |
 | 1차 필수 | 이미지 필터 `dilate`, `erode` 거절 | 기존 [wire](Urivf/src/ui/paint-effects-wire.ts)의 반경을 읽고 두 축의 max/min 패스를 추가한다. 반경 0, 비대칭 반경, DPR, 반투명 경계, 레이어와 배경에서 읽을 영역을 검사한다. |
 | 1차 필수 | 이미지 필터 `linearToSrgb`, `srgbToLinear`, `colorMode` 거절 | sRGB 변환은 알파가 0이면 투명한 검정으로 두고, 그 외에는 RGB를 알파로 나눠 변환한 뒤 다시 알파를 곱한다. `colorMode`는 우선 지정색을 입력 위에 `srcOver`로 합성한다. 기존 색 행렬과 묶어 `compose`의 안쪽부터 실행되는지 확인한다. |
-| 다음 확장 | 이미지에 적용하는 색 필터, 회전된 runtime shader paint, path 차집합 클립 | 이미지 색 처리는 텍스처 패스, 회전은 역변환한 로컬 좌표, 차집합은 클립 커버리지 마스크로 처리한다. 각각 별도 픽셀 테스트를 둔다. |
-| 다음 확장 | `clear`, `src`, `srcIn`, `dstIn` 등 대상 픽셀을 지울 수 있는 합성 | 원본·대상·도형 커버리지를 구분한다. 필요하면 [단일 입력 Effect](Urivf/engine/vello-web/rust/plan.rs)와 바인딩을 확장한다. `src`로 투명색을 그리면 도형 내부만 지워지고 바깥은 보존돼야 한다. |
+| 확장 완료 | 이미지에 적용하는 색 필터, 회전된 runtime shader paint, path 차집합 클립 | 이미지 색 처리는 텍스처 패스, 회전은 역변환한 로컬 좌표, 차집합은 클립 커버리지 마스크로 처리한다. 각각 별도 픽셀 테스트를 둔다. |
+| 확장 완료 | `clear`, `src`, `srcIn`, `dstIn` 등 대상 픽셀을 지울 수 있는 합성 | 원본·대상·도형 커버리지를 구분한다. 필요하면 [단일 입력 Effect](Urivf/engine/vello-web/rust/plan.rs)와 바인딩을 확장한다. `src`로 투명색을 그리면 도형 내부만 지워지고 바깥은 보존돼야 한다. |
 | 계속 거절 | WGSL 대응이 없는 GLSL·SkSL 전용 효과, 검증 전인 원근 변환과 조합 | 명령, 효과, picture 경로와 프로필을 포함해 `frame-unsupported`로 보고한다. |
 
-- [ ] [내장 효과](Urivf/src/ui/builtin-effects.ts)에 [WGSL 셰이더](Urivf/assets/shaders/)를 등록하고 [effect.rs](Urivf/engine/vello-web/rust/effect.rs)에서 필터를 패스로 변환한다. [scene.rs](Urivf/engine/vello-web/rust/scene.rs)의 거절 조건과 Rust·TS 지원 표를 테스트와 함께 바꾼다. 내장 ID 1~5와 앱 ID 16 이상을 보존하고 빈 ID부터 쓴다.
-- [ ] [프로그램 정의](Urivf/src/ui/webgl2-effect.ts), [로더](Urivf/engine/vello-web/src/loader.ts)와 [Rust 효과](Urivf/engine/vello-web/rust/effect.rs)에서 WGSL과 바인딩 정보만으로 Vello 프로그램을 등록할 수 있게 한다. `Program.glsl`에 의존하던 입력 텍스처 판정과 파라미터 크기 계산도 바꾼다. Rust 쪽은 [w7.2](#w72-결과)에서 먼저 바꿨고 프로그램 정의와 로더의 형식이 남았다. [기존 도구](tools/Urivf.Wgsl/)가 생성한 std140 데이터는 경계에서 WGSL 레이아웃으로 변환한다. 두 번 변환하지 않는다. wgpu의 GL 백엔드는 std140 블록을 읽으므로 그 장치에서는 변환 없이 묶는다.
-- [ ] [앱 효과](Urivf/src/ui/paint-effects-data.ts)는 SkSL 없이도 등록할 수 있게 한다. 기존 GLSL 전용 자산은 사용처와 WGSL 원본을 확인해 이관한다. WGSL 대응이 없는 GLSL·SkSL 전용 효과는 Vello에서만 사전에 거절한다. Ganesh가 사용하는 자산과 [기존 프레임 형식](Urivf/src/ui/paint-effects-wire.ts)은 보존한다.
-- [ ] 기본 blur, variable blur, 색 행렬, 확대경과 앱 셰이더를 먼저 비교하고 1차 효과를 추가한다. 바인딩 수, uniform 정렬, 텍스처 형식과 샘플링을 두 장치에서 검증한다. 효과용 좌표 변환과 GL 백엔드의 화면 출력 변환이 겹쳐 Y축이 두 번 반전되지 않게 사분면 패턴으로 검사한다.
-- [ ] 전체 장면을 `stage`하는 동안 지원 여부와 텍스처 한도를 검증한다. 분할 표면 중 하나라도 실패하면 전체를 `discard`하고 이전 화면을 유지한다. 성공한 경우에만 `present`한다.
+- [x] [내장 효과](Urivf/src/ui/builtin-effects.ts)에 [WGSL 셰이더](Urivf/assets/shaders/)를 등록하고 [effect.rs](Urivf/engine/vello-web/rust/effect.rs)에서 필터를 패스로 변환한다. [scene.rs](Urivf/engine/vello-web/rust/scene.rs)의 거절 조건과 Rust·TS 지원 표를 테스트와 함께 바꾼다. 내장 ID 1~5와 앱 ID 16 이상을 보존하고 빈 ID부터 쓴다.
+- [x] [프로그램 정의](Urivf/src/ui/webgl2-effect.ts), [로더](Urivf/engine/vello-web/src/loader.ts)와 [Rust 효과](Urivf/engine/vello-web/rust/effect.rs)에서 WGSL과 바인딩 정보만으로 Vello 프로그램을 등록할 수 있게 한다. `Program.glsl`에 의존하던 입력 텍스처 판정과 파라미터 크기 계산도 바꾼다. Rust 변경은 [w7.2](#w72-결과)에서 먼저 적용했고 프로그램 정의와 로더는 이번에 갱신했다. [기존 도구](tools/Urivf.Wgsl/)가 생성한 std140 데이터는 경계에서 WGSL 레이아웃으로 변환한다. 두 번 변환하지 않는다. wgpu의 GL 백엔드는 std140 블록을 읽으므로 그 장치에서는 변환 없이 묶는다.
+- [x] [앱 효과](Urivf/src/ui/paint-effects-data.ts)는 SkSL 없이도 등록할 수 있게 한다. 기존 GLSL 전용 자산은 사용처와 WGSL 원본을 확인해 이관한다. WGSL 대응이 없는 GLSL·SkSL 전용 효과는 Vello에서만 사전에 거절한다. Ganesh가 사용하는 자산과 [기존 프레임 형식](Urivf/src/ui/paint-effects-wire.ts)은 보존한다.
+- [x] 기본 blur, variable blur, 색 행렬, 확대경과 앱 셰이더를 먼저 비교하고 1차 효과를 추가한다. 바인딩 수, uniform 정렬, 텍스처 형식과 샘플링을 두 장치에서 검증한다. 효과용 좌표 변환과 GL 백엔드의 화면 출력 변환이 겹쳐 Y축이 두 번 반전되지 않게 사분면 패턴으로 검사한다.
+- [x] 전체 장면을 `stage`하는 동안 지원 여부와 텍스처 한도를 검증한다. 분할 표면 중 하나라도 실패하면 전체를 `discard`하고 이전 화면을 유지한다. 성공한 경우에만 `present`한다.
+
+#### w7.5 결과
+
+2026-12-21 KST · **1차 필수 완료** · w7.4의 문단 이관과 w7.6의 패키지 분리는 별도 단계다.
+
+- [공통 프로그램](Urivf/src/ui/builtin-effects.ts)에 6번 [팽창·침식](Urivf/assets/shaders/morphology.wgsl)과 7번 [색 변환·합성](Urivf/assets/shaders/color_filter.wgsl)을 추가했다. 기존 내장 1~5, 앱 시작 ID 16과 프레임 레코드 형식은 유지했다. [지원 표](Urivf/sdk/src/backends/browser/vello/support.ts)의 `velloImageFilterSupport`는 허용 범위를, `velloImageFilterExecution`은 허용된 경우의 실행 경로를 표시한다.
+- [효과 해석](Urivf/engine/vello-web/rust/effect.rs)은 기기 배율을 곱한 반경을 축마다 반올림한다. 0인 축은 건너뛰고 나머지는 가로, 세로 순으로 정수 텍셀의 채널별 최댓값 또는 최솟값을 구한다. 입력 밖은 투명 검정이다. [장면](Urivf/engine/vello-web/rust/scene.rs)과 [플래너](Urivf/engine/vello-web/rust/plan.rs)는 합성 순서대로 각 축의 읽기 범위를 더한다. 레이어는 투명한 별도 타깃에서, 배경은 먼저 그린 내용에서 읽고 바깥 클립과 레이어 알파는 마지막에 적용한다.
+- `linearToSrgb`와 `srgbToLinear`는 알파가 0이면 투명 검정, 그 외에는 알파로 나눈 RGB를 변환한 뒤 다시 알파를 곱한다. `colorMode`는 지정색을 입력 위에 `srcOver`로 합성한다. 색 행렬, 경계 없는 blur, 위 필터의 `compose`는 안쪽부터 실행한다.
+- [앱 효과](Urivf/src/ui/webgl2-effect.ts)는 기존 `effect.json` 또는 WGSL과 바인딩을 담은 `WgslEffectAsset`을 받는다. `ImageFilter.shader({ effect, uniforms }, { bounds })`, `new RuntimeShader(effect, uniforms)`와 바이트 입력의 `ImageFilter.webGL2Backdrop`에 SkSL 없이 등록할 수 있다. Vello에 넘기는 프로그램에는 GLSL 원문이 없다. 각 표면은 등록할 때 WGSL 진입점, 사용 중인 바인딩과 블록 크기를 확인한다. WebGPU에서만 std140을 WGSL 배치로 한 번 변환한다. GL은 std140 그대로 사용한다. Ganesh의 기존 SkSL·GLSL 인라인 경로는 유지했다.
+- [표면](Urivf/engine/vello-web/rust/web.rs)은 새 `stage`를 시작할 때 이전 계획을 지우고 중간 텍스처 크기를 검사한다. [SDK](Urivf/sdk/src/backends/browser/vello/display.ts)는 일부 표면의 준비가 실패하면 분할 프레임 전체를 폐기한다. 배경으로 재제출하지 않는다. 이 보장은 `present` 전까지다. 이미 표시를 시작한 뒤 장치를 잃는 경우는 기존 복구 절차를 따른다.
+- **제약** — 공통 효과는 회전·반전이 없는 양의 균일 배율에서 지원한다. `colorMode`의 다른 블렌드, 원근 변환, WGSL이 없는 프로그램은 명시적으로 거절한다. 이 제약은 레이어·배경의 이미지 필터 기준이다. 이후 추가한 이미지 paint와 런타임 셰이더의 범위는 아래에 따로 기록한다. WebView2와 Android WebView는 이번에 별도로 실행하지 않았다.
+
+**검증** · Windows, AMD Radeon 780M, Chromium headless. 두 샘플의 최종 빌드에 들어간 Vello Wasm과 JS는 SDK 출력과 SHA-256이 각각 같다. 저장소의 `effect.json` 10개에는 모두 WGSL이 있어 별도로 이관할 GLSL 전용 샘플은 없었다.
+
+| 검사 | 결과 |
+| --- | --- |
+| Vello crate, 코어·SDK | Rust 78개, Node 168개 통과. [프레임](Urivf/tests/vello-wire.test.mjs)에서 입력 48 B가 그대로 전달되고 WebGPU용 레이아웃이 24 B인 probe, 기존 Ganesh 인라인 소스 보존을 확인했다. |
+| [렌더러 시작](Urivf/tests/render-backends.browser.mjs) | 텍스트 없는 Vello 뷰에서 CanvasKit 요청 0건, Ganesh에서 Vello 요청 0건. 한 API를 차단해도 다른 API를 지정한 뷰는 열렸다. |
+| [GPU 표면](Urivf/tests/vello-surfaces.browser.mjs) | WebGPU·WebGL2 모두 기존 blur, 가변 blur, 색 행렬, 확대경, 사분면과 앱 셰이더 통과. 새 필터의 채널 오차 2 초과 0픽셀. 7×7의 한 픽셀이 반경 (2, 1)로 중앙 5×3만 채우고 침식 후 복원됐다. 반경 0은 0패스, DPR 2, 입력 경계, 채널별 최댓값, 클립 밖 읽기, 반투명 합성과 순서를 검사했다. 일반 필터 제출 중 WebGPU `copyTextureToBuffer`와 GL `readPixels`는 각 0회였다. |
+| 캡처와 실패 | 팽창을 포함한 동기·비동기 캡처의 픽셀, 재표시, 이동, PNG 왕복과 전경 재생 통과. 잘못된 바인딩·크기·진입점은 `program-invalid`, 미지원 색 합성과 SkSL·GLSL 전용 효과는 `frame-unsupported`였다. 중첩 picture 경로와 이전 화면 유지를 확인했다. [표시 테스트](Urivf/tests/vello-display.test.mjs)에서 마지막 전경이 실패하면 세 표면이 모두 폐기하고 제출하지 않았다. |
+| [샘플 effects](Urivf/tests/vello-apps.browser.mjs) | Ganesh 대비 RGB 채널 차이 32 초과 기준으로 Testbed 3 장면 효과는 두 프로필 모두 0픽셀(최대 차이 12), Shallow Water는 WebGPU 32픽셀(0.0042%), WebGL2 27픽셀(0.0035%). 플랫폼 뷰 입력과 구명환 드래그 통과. |
+
+GPU 강제 종료 시 캡처 버퍼의 매핑 실패가 장치 손실 알림보다 먼저 오는 경우가 있었다. SDK가 다음 GPU 폴링에서 손실 여부를 확인하고, 장치가 살아 있으면 원래 읽기 오류를 전달하도록 했다. 두 순서를 단위 테스트로 구분했고 기존 표면 검사의 허용 조건은 유지했다.
+
+#### w7.5 확장 결과
+
+2026-12-21 KST · **추가 요청 4개 구현** · 두 Vello 프로필은 같은 [장면](Urivf/engine/vello-web/rust/scene.rs), [패스 계획](Urivf/engine/vello-web/rust/plan.rs)과 [wgpu 실행기](Urivf/engine/vello-web/rust/passes.rs)를 사용한다. 프레임 형식과 기존 효과 ID는 그대로다.
+
+| 항목 | 처리 방식 | [GPU 픽셀 검사](Urivf/tests/vello-surfaces.page.mjs) |
+| --- | --- | --- |
+| 이미지 색 필터 | `drawImageRect`, `drawImageNine`, `ImageShader`가 참조하는 이미지에 알파, 색 필터, 색 반전을 순서대로 적용한다. 일반 tint는 Vello가 오프스크린 텍스처에 합성한다. 파괴적 tint, 색 행렬과 감마는 WGSL을 사용한다. 원본 이미지는 그대로 두고 nine-patch는 필터 결과 한 장을 나눠 쓴다. | 반투명 픽셀의 위치와 감마, 색 행렬, `srcIn` tint와 알파, 이미지 셰이더 반전 및 `screen` tint 뒤 `src` 합성 |
+| 회전한 런타임 셰이더 paint | 보이는 영역을 역변환해 로컬 축으로 렌더링하고, 원래 변환으로 텍스처를 도형에 매핑한다. | 45°·90°로 회전한 사분면 색과 바깥 투명 영역 |
+| 경로 차집합 클립 | 단순 도형과 `evenOdd`는 바깥 윤곽을 추가한다. 일반 `nonZero`는 원래 winding으로 커버리지 마스크를 만든다. 배경을 읽을 때와 클립을 닫을 때 제외 영역을 저장한 픽셀로 복원한다. | 같은 방향으로 겹친 두 윤곽의 채움 규칙 차이, 클립 복원, 반투명 레이어 안의 삼각형 차집합과 배경 팽창 |
+| 파괴적 합성 | `clear`, `src`, `srcIn`, `dstIn`, `srcOut`, `dstATop`, `modulate`를 지원한다. `Pass::Composite`가 기존 화면, 색을 그린 텍스처, 흰색으로 그린 커버리지를 읽고 다른 텍스처에 쓴다. 색에 이미 곱한 커버리지는 다시 곱하지 않는다. | 알파가 다른 원본과 대상, 투명한 `src`, 외곽선 내부 보존, 반 픽셀 경계, 사각형 클립, 후속 투명도 지정 clear, 경계가 있는 레이어 복원 |
+
+**검증** — Rust 81개, Node 168개 통과. Windows의 Chromium에서 WebGPU·WebGL2 모두 추가 사례의 채널별 오차 2 초과 0픽셀, 일반 필터 제출 중 GPU 픽셀 읽기 0회였다. [렌더러 시작 검사](Urivf/tests/render-backends.browser.mjs)도 통과했다. 기존 거절 검사는 이제 지원하는 `clear` 대신 WGSL 없는 셰이더를 사용한다.
+
+[샘플 비교](Urivf/tests/vello-apps.browser.mjs)도 두 앱을 다시 빌드한 뒤 통과했다. SDK와 두 앱의 Vello Wasm·JS 해시가 각각 같았다. Ganesh 대비 RGB 채널 차이 32를 넘은 픽셀은 Testbed 3 장면 효과에서 양쪽 모두 0개(최대 차이 12), Shallow Water에서 WebGPU 32개·WebGL2 27개로 1차 결과와 같다.
+
+**남은 제약** — 파괴적 합성과 blur 마스크의 조합, 런타임 셰이더 paint에 직접 붙는 색 필터, 원근 변환, 역행렬이 없는 셰이더 변환은 지원하지 않는다. 파괴적 합성과 일반 차집합 경로에는 중간 GPU 텍스처가 필요하다. 이번 검사는 픽셀과 자원 수명을 확인했으며 대형 장면의 메모리·프레임 비용, WebView2 및 Android WebView는 별도로 측정하지 않았다.
 
 ### w7.6 프로필별 패키지와 런타임 공급
 

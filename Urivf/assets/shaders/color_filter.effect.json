@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "assetId": "ColorFilter",
+  "entryPoint": "shade",
+  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+}

@@ -13,9 +13,9 @@ import type {
 import type { Rect } from './types.ts';
 import boundedBlurEffect from './effects/bounded-blur.effect.ts';
 import { encodeGpuEffect, encodeWebGL2Effect, encodeWebGL2OnlyEffect } from './webgl2-effect.ts';
-import type { EffectAsset, WebGL2EffectAssets } from './webgl2-effect.ts';
+import type { EffectAsset, WgslEffectAsset, WebGL2EffectAssets } from './webgl2-effect.ts';
 export type { VariableBlurQuality } from './paint-effects-data.ts';
-export type { EffectAsset, WebGL2EffectAssets } from './webgl2-effect.ts';
+export type { EffectAsset, WgslEffectAsset, WebGL2EffectAssets } from './webgl2-effect.ts';
 export abstract class ImageFilter {
   protected constructor() {}
   abstract snapshot(): ImageFilterSnapshot;
@@ -67,15 +67,14 @@ export abstract class ImageFilter {
     return true;
   }
   /**
-   * An SkSL layer filter. `effect` is its WGSL counterpart compiled by `urivf-wgsl`, which
-   * renderers without SkSL run instead: its parameter block holds the float uniforms in order.
+   * A runtime layer filter with float uniforms. Vello uses `effect` and Ganesh uses
+   * the optional SkSL `source`. A Vello-only filter needs no SkSL.
    */
   static shader(
-    program: {
-      readonly source: string;
-      readonly uniforms: readonly number[];
-      readonly effect?: EffectAsset;
-    },
+    program: { readonly uniforms: readonly number[] } & (
+      | { readonly source: string; readonly effect?: EffectAsset | WgslEffectAsset }
+      | { readonly source?: string; readonly effect: EffectAsset | WgslEffectAsset }
+    ),
     options: { readonly bounds: Rect; readonly samplingRadius?: number },
   ): ImageFilter;
   static shader(_fragmentShader: unknown): never;
@@ -87,16 +86,18 @@ export abstract class ImageFilter {
       !options ||
       !program ||
       typeof program !== 'object' ||
-      !('source' in program) ||
-      typeof program.source !== 'string' ||
+      ('source' in program && typeof program.source !== 'string') ||
       !('uniforms' in program) ||
       !Array.isArray(program.uniforms)
     )
-      throw new TypeError('A SkSL layer filter requires source, float uniforms and bounds');
-    const effect = 'effect' in program ? (program.effect as EffectAsset | undefined) : undefined;
+      throw new TypeError('A runtime layer filter requires float uniforms and bounds');
+    const effect =
+      'effect' in program
+        ? (program.effect as EffectAsset | WgslEffectAsset | undefined)
+        : undefined;
     return new ValueImageFilter({
       kind: 'runtimeFilter',
-      source: program.source,
+      source: 'source' in program && typeof program.source === 'string' ? program.source : '',
       uniforms: program.uniforms,
       ...(effect ? { gpu: encodeGpuEffect(effect, program.uniforms.length) } : {}),
       bounds: options.bounds,
@@ -106,18 +107,18 @@ export abstract class ImageFilter {
   /**
    * Run a compiled WGSL fragment over a display backdrop. Provide SkSL for isolated layers.
    *
-   * Pass the compiler's `effect.json` so renderers on WebGPU can run the WGSL itself; the
-   * WebGL2 files alone serve WebGL2 renderers only.
+   * Pass the compiler's `effect.json` for both Vello profiles. The WebGL2 files alone
+   * serve Ganesh only.
    */
   static webGL2Backdrop(
-    assets: WebGL2EffectAssets | EffectAsset,
+    assets: WebGL2EffectAssets | EffectAsset | WgslEffectAsset,
     {
       bounds,
       samplingRadius = 0,
       resolutionScale = 1,
       parameters = new Uint8Array(),
       time = 0,
-      fallback = { source: passthrough, uniforms: [] },
+      fallback,
     }: {
       readonly bounds: Rect;
       readonly samplingRadius?: number;
@@ -128,15 +129,20 @@ export abstract class ImageFilter {
       readonly fallback?: { readonly source: string; readonly uniforms: readonly number[] };
     },
   ): ImageFilter {
-    const effect = 'wgsl' in assets ? assets : undefined;
-    const webgl2 = effect ? effect.webgl2 : (assets as WebGL2EffectAssets);
+    const webgl2 = 'wgsl' in assets ? ('webgl2' in assets ? assets.webgl2 : undefined) : assets;
+    const gpu = 'wgsl' in assets ? encodeGpuEffect(assets) : encodeWebGL2OnlyEffect(assets);
+    if ('wgsl' in assets && 'bindings' in assets) {
+      const block = assets.bindings.uniforms.find(({ binding }) => binding.group === 1);
+      if (!(parameters instanceof Uint8Array) || parameters.length !== (block?.layout.size ?? 0))
+        throw new RangeError('Parameter bytes must match the compiler std140 block size');
+    }
     return new ValueImageFilter({
       kind: 'runtimeFilter',
-      webGL2: encodeWebGL2Effect(webgl2, parameters, time, resolutionScale),
-      gpu: effect ? encodeGpuEffect(effect) : encodeWebGL2OnlyEffect(webgl2),
+      ...(webgl2 ? { webGL2: encodeWebGL2Effect(webgl2, parameters, time, resolutionScale) } : {}),
+      gpu,
       gpuInput: { bytes: Array.from(parameters), time, resolutionScale },
-      source: fallback.source,
-      uniforms: fallback.uniforms,
+      source: fallback?.source ?? (webgl2 ? passthrough : ''),
+      uniforms: fallback?.uniforms ?? [],
       bounds,
       samplingRadius,
     });

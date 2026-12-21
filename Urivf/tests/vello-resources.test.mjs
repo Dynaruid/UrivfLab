@@ -672,7 +672,7 @@ test('an asynchronous capture is drawn at once where a surface is open', async (
   decoded.retire();
 
   // A recording the renderer cannot draw rejects the request, which keeps nothing.
-  refuse = new Error('blend mode clear is not drawn');
+  refuse = new Error('runtime shader without a GPU program is not drawn');
   await assert.rejects(resources.rasterizeAsync(capture, 2, 1), (error) => error === refuse);
   assert.deepEqual([held.leases, held.returned, held.retained, held.disposed], [3, 1, 3, 1]);
   assert.equal(resources.stats.images, 2);

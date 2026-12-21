@@ -379,6 +379,10 @@ impl VelloSurface {
                 format!("the frame's effects need more than {MAX_PASSES} passes"),
             )
         })?;
+        // Validate every intermediate before any surface in a split frame can present.
+        for &(width, height) in &plan.textures {
+            scene_size(width, height, self.max_dimension)?;
+        }
         let effects = outcome.effects;
         let result = vec![
             frame.header.sequence,
@@ -1038,6 +1042,8 @@ impl VelloSurface {
         bottom: u32,
         scale: f64,
     ) -> Result<Vec<f64>, JsValue> {
+        // A failed replacement must never leave the previous plan available to present.
+        self.staged = None;
         if let Some(reason) = self.lost() {
             return Err(fail("surface-lost", reason));
         }
@@ -1108,8 +1114,8 @@ impl VelloSurface {
     /// holds `[std140 offset, WGSL offset, length]` triples, and `floats` the std140 offset of
     /// each float an SkSL counterpart takes, or nothing for parameter bytes.
     ///
-    /// The pipeline is built when a frame first runs the program. WGSL that does not compile
-    /// is a GPU error then, which `take_fault` reports.
+    /// Check the shader contract here, before staging a frame. Device-specific pipeline
+    /// errors during first use are reported by `take_fault`.
     #[allow(clippy::too_many_arguments)]
     pub fn register_program(
         &mut self,
@@ -1136,6 +1142,20 @@ impl VelloSurface {
             return Err(invalid("parameter spans are not triples"));
         }
         let std140 = parameter_bytes;
+        if wgsl_inputs & !7 != 0 || wgsl_inputs & 3 == 2 {
+            return Err(invalid("invalid effect input bindings"));
+        }
+        if wgsl.is_some() {
+            let limit = self.gpu.device.limits().max_uniform_buffer_binding_size;
+            if u64::from(std140.max(wgsl_parameters)) > u64::from(limit)
+                || !std140.is_multiple_of(16)
+                || !wgsl_parameters.is_multiple_of(4)
+                || (std140 == 0) != (wgsl_parameters == 0)
+                || (std140 == 0) != spans.is_empty()
+            {
+                return Err(invalid("invalid effect uniform block sizes or spans"));
+            }
+        }
         let spans: Vec<[u32; 3]> = spans
             .chunks_exact(3)
             .map(|span| [span[0], span[1], span[2]])
@@ -1165,6 +1185,9 @@ impl VelloSurface {
             spans,
             floats,
         };
+        if let Some(wgsl) = &program.wgsl {
+            wgsl.validate_bindings().map_err(invalid)?;
+        }
         // The pipeline of a program registered again is of the program before.
         self.gpu.passes.forget(id);
         self.library.programs.insert(id, program);

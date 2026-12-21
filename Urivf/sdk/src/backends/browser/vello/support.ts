@@ -26,8 +26,8 @@ export type VelloSupport = 'direct' | 'raster' | 'partial' | 'refused';
 export const velloCommandSupport: { readonly [Op in PaintCommand['op']]: VelloSupport } =
   Object.freeze({
     drawPicture: 'direct',
-    // A translucent clear after a draw would need a destructive blend mode.
-    clear: 'partial',
+    // A later translucent clear replaces pixels inside the active clip.
+    clear: 'direct',
     save: 'direct',
     restore: 'direct',
     // A perspective matrix is refused.
@@ -48,10 +48,10 @@ export const velloCommandSupport: { readonly [Op in PaintCommand['op']]: VelloSu
     // `velloImageFilterSupport` refuses.
     saveLayer: 'partial',
     // Translucent unbounded blur, color matrix and their compositions include children in
-    // the layer. Nested reads use an isolated target. Destructive restore blends are refused.
+    // the layer. Nested reads and destructive restores use an isolated target.
     // Bounded effects mix only the filter. See velloImageFilterSupport for filter limits.
     saveBackdropFilter: 'partial',
-    // Difference clips of a path are refused.
+    // General nonzero difference clips use a coverage mask. Perspective is refused.
     clipRect: 'partial',
     clipRRect: 'partial',
     drawPath: 'partial',
@@ -67,14 +67,15 @@ export const velloShaderSupport: { readonly [Kind in ShaderSnapshot['kind']]: Ve
     linear: 'partial',
     radial: 'partial',
     sweep: 'partial',
-    // Image shaders with a color filter or a perspective matrix are refused.
+    // Image colors are filtered on the texture before tiling. Perspective is refused.
     image: 'partial',
-    // SkSL with a WGSL counterpart runs it in a pass of its own, which the draw fills with;
-    // SkSL alone, a color filter or a rotated transform is refused.
+    // Runtime shader paints render WGSL on local axes before the shape samples it.
+    // Affine rotations use local coordinates. Missing WGSL, color filters and singular transforms fail.
     runtime: 'partial',
   });
 
-/** Color filters fold into solid colors and gradient stops; on images they are refused. */
+/** Solid colors and stops fold the filter in. Image draws and image shaders use
+ * offscreen textures for all tint modes, matrices, gamma and inversion. */
 export const velloColorFilterSupport: {
   readonly [Kind in ColorFilterSnapshot['kind']]: VelloSupport;
 } = Object.freeze({
@@ -90,17 +91,18 @@ export const velloImageFilterSupport: {
   // Vello blurs a layer itself; a backdrop blur, a bounded blur and a blur a backdrop inside
   // the layer reads run as effect passes. A bounded blur inside `compose` is refused.
   blur: 'partial',
-  dilate: 'refused',
-  erode: 'refused',
+  dilate: 'partial',
+  erode: 'partial',
   // A backdrop is drawn again through an affine matrix, as a magnifier does. A matrix with
   // perspective, one on a layer's own content and one inside `compose` are refused.
   matrix: 'partial',
-  // Chains of blurs and color matrices.
+  // Chains of unbounded blurs, morphology and color filters, inner first.
   compose: 'partial',
-  colorMode: 'refused',
+  // Only srcOver with the supplied color as source.
+  colorMode: 'partial',
   colorMatrix: 'partial',
-  linearToSrgb: 'refused',
-  srgbToLinear: 'refused',
+  linearToSrgb: 'partial',
+  srgbToLinear: 'partial',
   // Effects with a WGSL program; SkSL or a WebGL2 artifact alone is refused.
   runtimeFilter: 'partial',
   // Gaussian passes along and across the ramp. `full` blurs the captured pixels and `quarter`
@@ -110,11 +112,30 @@ export const velloImageFilterSupport: {
   variableBlur: 'partial',
 });
 
+/** Execution of accepted cases. All WGSL passes require a positive uniform scale
+ * without rotation. A zero radius skips that axis. Matrix resampling uses Vello.
+ */
+export const velloImageFilterExecution: {
+  readonly [Kind in ImageFilterSnapshot['kind']]: 'vello' | 'wgsl' | 'vello-or-wgsl';
+} = Object.freeze({
+  blur: 'vello-or-wgsl',
+  dilate: 'wgsl',
+  erode: 'wgsl',
+  matrix: 'vello',
+  compose: 'wgsl',
+  colorMode: 'wgsl',
+  colorMatrix: 'wgsl',
+  linearToSrgb: 'wgsl',
+  srgbToLinear: 'wgsl',
+  runtimeFilter: 'wgsl',
+  variableBlur: 'wgsl',
+});
+
 /**
  * Blurs draw for solid paints: analytically for rectangles, rounded rectangles and circles,
  * in a blur layer for other shapes and strokes. `solid`, `outer` and `inner` keep the shape
  * with its blur, the blur outside it or the blur inside it. Shader paints are refused, and so
- * is a blend mode other than srcOver on every blur but an analytic normal one.
+ * is a destructive blend. Only analytic normal blur accepts other non-srcOver modes.
  */
 export const velloMaskFilterSupport: { readonly [Style in BlurStyle]: VelloSupport } =
   Object.freeze({
@@ -124,22 +145,23 @@ export const velloMaskFilterSupport: { readonly [Style in BlurStyle]: VelloSuppo
     inner: 'partial',
   });
 
-/** Vello cannot draw the modes that clear what lies outside the drawn shape. */
+/** Destructive draws use separate destination, ink and shape coverage textures.
+ * Combining them with a blur mask remains unsupported. */
 export const velloBlendSupport: { readonly [Mode in BlendMode]: VelloSupport } = Object.freeze({
-  clear: 'refused',
-  src: 'refused',
+  clear: 'partial',
+  src: 'partial',
   dst: 'direct',
   srcOver: 'direct',
   dstOver: 'direct',
-  srcIn: 'refused',
-  dstIn: 'refused',
-  srcOut: 'refused',
+  srcIn: 'partial',
+  dstIn: 'partial',
+  srcOut: 'partial',
   dstOut: 'direct',
   srcATop: 'direct',
-  dstATop: 'refused',
+  dstATop: 'partial',
   xor: 'direct',
   plus: 'direct',
-  modulate: 'refused',
+  modulate: 'partial',
   screen: 'direct',
   overlay: 'direct',
   darken: 'direct',

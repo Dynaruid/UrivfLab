@@ -55,7 +55,7 @@ pub enum Support {
 #[cfg(test)]
 pub fn support(code: u32) -> Option<Support> {
     Some(match code {
-        op::CLEAR => Support::Partial,
+        op::CLEAR => Support::Direct,
         op::SAVE | op::RESTORE | op::TRANSFORM | op::CLIP | op::RECT | op::RRECT => Support::Direct,
         op::MATRIX_A => Support::Partial,
         op::IMAGE | op::DRAW_IMAGE_RECT | op::DRAW_IMAGE_NINE => Support::Partial,
@@ -167,6 +167,8 @@ pub trait Sink {
 pub trait Composer: Sink {
     /// The frame starts by clearing the whole target to this ARGB color.
     fn clear_target(&mut self, color: u32);
+    fn difference(&mut self, transform: Affine, shape: &Shape, rule: FillRule, anti_alias: bool);
+    fn filter_image(&mut self, image: ImageInfo, alpha: f32, colors: &effect::ImageColors) -> u64;
     /// Runs an effect over the content drawn so far and puts its result in place of that
     /// content, within the current clip.
     fn backdrop(&mut self, backdrop: Backdrop);
@@ -174,9 +176,9 @@ pub trait Composer: Sink {
     /// clip.
     fn resample(&mut self, resample: Resample);
     /// Draws what follows into a layer of its own, transparent to begin with, until
-    /// `pop_isolated`. The layer covers `region` (target pixels) when given; `clip_limited`
-    /// further limits it to the current clip.
-    fn push_isolated(&mut self, region: Option<Rect>, clip_limited: bool);
+    /// `pop_isolated`. Limit the target to `region` and, when given, the current clip
+    /// expanded by `clip_padding` device pixels for reads before final compositing.
+    fn push_isolated(&mut self, region: Option<Rect>, clip_padding: Option<(f64, f64)>);
     fn pop_isolated(&mut self, composite: Composite);
     /// Runs a runtime shader's program over the target pixels its draw may cover within the
     /// current clip. Returns the texture holding the shader's colors and the transform from
@@ -224,7 +226,7 @@ impl BackdropMode {
         match self {
             Self::Mix(_) => {}
             Self::Layer(alpha, blend) => sink.push_layer(transform, None, blend, alpha),
-            Self::Isolated => sink.push_isolated(None, true),
+            Self::Isolated => sink.push_isolated(None, Some((0.0, 0.0))),
         }
     }
 }
@@ -599,8 +601,8 @@ struct Builder<'a, S: Composer> {
     /// the paragraph use that raster, so a frame never needs two of one paragraph and a
     /// resubmit after registering the rasters always finds them.
     chosen: HashMap<u32, (f64, f64)>,
-    /// Whether a picture holds a backdrop filter anywhere, by identity.
-    backdrops: RefCell<HashMap<u32, bool>>,
+    /// Whether a picture needs its containing layer isolated, by identity.
+    picture_targets: RefCell<HashMap<u32, bool>>,
 }
 
 /// Draws `frame` into `sink`, or explains why it cannot.
@@ -627,7 +629,7 @@ pub fn build<S: Composer>(
         unsupported: Unsupported::default(),
         needs: Vec::new(),
         chosen: HashMap::new(),
-        backdrops: RefCell::new(HashMap::new()),
+        picture_targets: RefCell::new(HashMap::new()),
     };
     if !placement.whole {
         builder.sink.push_clip(
@@ -655,6 +657,17 @@ pub fn build<S: Composer>(
     Ok(builder.outcome)
 }
 
+/// Cuts cannot cross a Vello layer. Isolate a parent if any descendant needs a snapshot.
+fn needs_target(frame: &Frame, command: &Command) -> bool {
+    let record = &frame.records[command.head];
+    record.op == op::SAVE_BACKDROP
+        || (record.op == op::CLIP_PATH && record.flags & 2 != 0)
+        || (record.op == op::CLEAR && record.color >> 24 != 255)
+        || command.paint.is_some_and(|index| {
+            paint::blend_mode(frame.records[index].flags >> 6).is_ok_and(|b| b.is_destructive())
+        })
+}
+
 fn rect(values: &[f64; 6]) -> Rect {
     Rect::new(
         values[0],
@@ -672,19 +685,7 @@ fn fill_rule(even_odd: bool) -> FillRule {
     }
 }
 
-/// The shape a simple shape draws as.
-fn simple_shape(simple: Simple) -> Shape {
-    match simple {
-        Simple::Rect(rect) => Shape::Rect(rect.abs()),
-        Simple::Rounded(rounded) => Shape::Path(rounded.to_path()),
-        Simple::Oval(rect) => {
-            let mut path = BezPath::new();
-            geometry::append_oval(&mut path, rect);
-            Shape::Path(path)
-        }
-    }
-}
-
+/// Keep square corners on the fast rectangle path.
 fn rounded_shape(rounded: RoundedRect) -> (Shape, Simple) {
     if rounded.is_rect() {
         (Shape::Rect(rounded.rect), Simple::Rect(rounded.rect))
@@ -783,13 +784,17 @@ impl<S: Composer> Builder<'_, S> {
             Brush::Gradient(gradient, matrix) => (SinkBrush::Gradient(gradient.clone()), *matrix),
             Brush::Image(shader) => {
                 let image = self.texture(shader.id, shader.generation)?;
+                let Some((image, alpha)) = self.filtered_image(code, image, shader.alpha, paint)?
+                else {
+                    return Ok(None);
+                };
                 (
                     SinkBrush::Texture {
                         texture: image.texture,
                         region: None,
                         extend: shader.extend,
                         quality: shader.quality,
-                        alpha: shader.alpha,
+                        alpha,
                     },
                     shader.matrix,
                 )
@@ -833,7 +838,11 @@ impl<S: Composer> Builder<'_, S> {
             bounds: Some(bounds),
             padding: 0.0,
         };
-        if !self.check_effect(code, &effect)? {
+        if self.transform.determinant() == 0.0 {
+            self.refuse(code, "singular runtime shader transform");
+            return Ok(None);
+        }
+        if !self.check_programs(code, &effect)? {
             return Ok(None);
         }
         let program = self.library.programs.get(shader.program).unwrap();
@@ -905,7 +914,9 @@ impl<S: Composer> Builder<'_, S> {
             // Skia blurs the coverage and shades it with the color. A rectangle, circle or
             // rounded rectangle is blurred analytically; a blurred layer of another solid
             // draw is the same picture, composited source-over.
-            if paint.blend != BlendMode::default() && (caster.is_none() || kind != BlurStyle::Normal)
+            if paint.blend.is_destructive()
+                || (paint.blend != BlendMode::default()
+                    && (caster.is_none() || kind != BlurStyle::Normal))
             {
                 self.refuse(code, "mask filter with a blend mode");
                 return Ok(());
@@ -1034,7 +1045,13 @@ impl<S: Composer> Builder<'_, S> {
             }
             self.drew();
         } else {
-            self.refuse(op::CLEAR, "translucent clear after a draw");
+            if self.drawing() {
+                let mut style = Style::solid(color);
+                style.blend = BlendMode::new(Mix::Normal, Compose::Copy);
+                self.sink
+                    .draw(Affine::IDENTITY, &Shape::Rect(self.content), &style);
+            }
+            self.drew();
         }
     }
 
@@ -1076,19 +1093,24 @@ impl<S: Composer> Builder<'_, S> {
         }
         let anti_alias = code == op::CLIP || flags & 1 != 0;
         let shape = if code != op::CLIP && flags & 2 != 0 {
-            // A difference clip keeps what lies outside a simple shape: the content's bounds
-            // with the shape cut out by the even-odd rule.
-            let (Some(simple), Some(content)) = (simple, self.local_content()) else {
-                return self.refuse(code, "difference clip of a path");
+            // A singular transform covers no pixels, so subtracting it is a no-op.
+            let Some(content) = self.local_content() else {
+                return;
             };
+            // A nonzero path may have overlapping contours of the same winding.
+            // Preserve its actual coverage instead of changing the fill rule.
+            if simple.is_none() && rule == FillRule::NonZero {
+                if self.drawing() {
+                    self.sink
+                        .difference(self.transform, &shape, rule, anti_alias);
+                    self.clips += 1;
+                    self.clip_bounds.push(self.visible());
+                }
+                return;
+            }
             let mut path = BezPath::new();
-            geometry::append_rect(
-                &mut path,
-                content
-                    .inflate(1.0, 1.0)
-                    .union(simple_shape(simple).bounds()),
-            );
-            match simple_shape(simple) {
+            geometry::append_rect(&mut path, content.inflate(1.0, 1.0).union(shape.bounds()));
+            match shape {
                 Shape::Rect(rect) => geometry::append_rect(&mut path, rect),
                 Shape::Path(inner) => path.extend(inner),
             }
@@ -1115,24 +1137,23 @@ impl<S: Composer> Builder<'_, S> {
         }
     }
 
-    /// Whether a frame command reads the content under it through a backdrop filter, in its
-    /// own frame or a picture it draws, before the restore that matches the save at `start`.
-    fn span_reads_backdrop(&self, frame: &Frame, start: usize) -> bool {
+    /// Whether the layer or a picture it draws needs a snapshot before its restore.
+    fn span_needs_target(&self, frame: &Frame, start: usize) -> bool {
         let mut depth = 0usize;
         for command in &frame.commands[start + 1..] {
             let record = &frame.records[command.head];
+            if needs_target(frame, command) {
+                return true;
+            }
             match record.op {
                 op::SAVE | op::SAVE_LAYER => depth += 1,
-                op::SAVE_BACKDROP => return true,
                 op::RESTORE => {
                     if depth == 0 {
                         return false;
                     }
                     depth -= 1;
                 }
-                op::DRAW_PICTURE
-                    if self.picture_reads_backdrop(record.id, record.generation, 0) =>
-                {
+                op::DRAW_PICTURE if self.picture_needs_target(record.id, record.generation, 0) => {
                     return true;
                 }
                 _ => {}
@@ -1141,11 +1162,11 @@ impl<S: Composer> Builder<'_, S> {
         false
     }
 
-    fn picture_reads_backdrop(&self, id: u32, generation: f64, depth: usize) -> bool {
+    fn picture_needs_target(&self, id: u32, generation: f64, depth: usize) -> bool {
         if depth >= MAX_PICTURE_DEPTH {
             return false;
         }
-        if let Some(&known) = self.backdrops.borrow().get(&id) {
+        if let Some(&known) = self.picture_targets.borrow().get(&id) {
             return known;
         }
         let Some(frame) = self.library.pictures.get(id, generation) else {
@@ -1153,16 +1174,16 @@ impl<S: Composer> Builder<'_, S> {
         };
         let reads = frame.commands.iter().any(|command| {
             let record = &frame.records[command.head];
-            record.op == op::SAVE_BACKDROP
+            needs_target(frame, command)
                 || (record.op == op::DRAW_PICTURE
-                    && self.picture_reads_backdrop(record.id, record.generation, depth + 1))
+                    && self.picture_needs_target(record.id, record.generation, depth + 1))
         });
-        self.backdrops.borrow_mut().insert(id, reads);
+        self.picture_targets.borrow_mut().insert(id, reads);
         reads
     }
 
     /// Checks that every step of an effect can run here, refusing `code` otherwise.
-    fn check_effect(&mut self, code: u32, effect: &Effect) -> Result<bool, SceneError> {
+    fn check_programs(&mut self, code: u32, effect: &Effect) -> Result<bool, SceneError> {
         for step in effect.chains().flatten() {
             let program = self
                 .library
@@ -1177,6 +1198,13 @@ impl<S: Composer> Builder<'_, S> {
                 self.refuse(code, "effect without WGSL");
                 return Ok(false);
             }
+        }
+        Ok(true)
+    }
+
+    fn check_effect(&mut self, code: u32, effect: &Effect) -> Result<bool, SceneError> {
+        if !self.check_programs(code, effect)? {
+            return Ok(false);
         }
         // The frame block gives one scale and the origin of an unrotated input.
         let [a, b, c, d, _, _] = self.transform.as_coeffs();
@@ -1196,7 +1224,9 @@ impl<S: Composer> Builder<'_, S> {
                     | effect::GAUSSIAN_BLUR
                     | effect::COLOR_MATRIX
                     | effect::VARIABLE_BLUR
-                    | effect::RESAMPLE,
+                    | effect::RESAMPLE
+                    | effect::MORPHOLOGY
+                    | effect::COLOR_FILTER,
                     _,
                 ) => counts.builtins += 1,
                 (_, Payload::Floats(_)) => counts.counterparts += 1,
@@ -1206,8 +1236,16 @@ impl<S: Composer> Builder<'_, S> {
     }
 
     /// The image filter of the paint before `command`, or `None` after refusing it.
-    fn filter(&mut self, code: u32, records: &[Record], command: &Command) -> Option<Option<Filter>> {
-        match effect::image_filter(effect::image_rows(records, command)) {
+    fn filter(
+        &mut self,
+        code: u32,
+        records: &[Record],
+        command: &Command,
+    ) -> Option<Option<Filter>> {
+        match effect::image_filter(
+            effect::image_rows(records, command),
+            self.transform.spectral_norm(),
+        ) {
             Ok(filter) => Some(filter),
             Err(reason) => {
                 self.refuse(code, reason);
@@ -1246,7 +1284,7 @@ impl<S: Composer> Builder<'_, S> {
             self.save(Layer::None);
             return Ok(());
         }
-        let reads = self.span_reads_backdrop(frame, index);
+        let reads = blend.is_destructive() || self.span_needs_target(frame, index);
         let effect = match filter {
             Some(Filter::Effect(effect)) => Some(effect),
             Some(Filter::Matrix(..)) => {
@@ -1290,7 +1328,24 @@ impl<S: Composer> Builder<'_, S> {
                 self.transform
                     .transform_rect_bbox(area.inflate(effect.padding, effect.padding))
             });
-            self.sink.push_isolated(region, region.is_none());
+            let scale = self.transform.as_coeffs()[0];
+            let padding = effect.read_padding(scale);
+            let morphology = effect
+                .steps
+                .iter()
+                .any(|step| step.program == effect::MORPHOLOGY);
+            let bounds = if morphology {
+                bounds.map(|area| area.inflate(padding.0 / scale, padding.1 / scale))
+            } else {
+                bounds
+            };
+            let clip_padding = region.is_none().then_some(padding);
+            let region = if morphology {
+                bounds.map(|area| self.transform.transform_rect_bbox(area))
+            } else {
+                region
+            };
+            self.sink.push_isolated(region, clip_padding);
             self.count_programs(&effect);
             self.outcome.effects.filtered_layers += 1;
             let composite = Composite {
@@ -1306,7 +1361,7 @@ impl<S: Composer> Builder<'_, S> {
         if reads {
             self.sink.push_isolated(
                 bounds.map(|area| self.transform.transform_rect_bbox(area)),
-                true,
+                Some((0.0, 0.0)),
             );
             self.outcome.effects.isolated_layers += 1;
             let composite = Composite {
@@ -1403,14 +1458,20 @@ impl<S: Composer> Builder<'_, S> {
             ),
         };
         let mut layer = Layer::None;
+        // Even an opaque destructive restore needs the backdrop and children
+        // grouped together. Bounded scene effects only mix the filter itself.
+        let restore_group = opacity < 1.0
+            || command.paint.is_some_and(|index| {
+                paint::blend_mode(records[index].flags >> 6).is_ok_and(|b| b.is_destructive())
+            });
         let (group, runs) = match &source {
             Source::Effect(effect) => {
-                let group = opacity < 1.0 && effect.bounds.is_none();
+                let group = restore_group && effect.bounds.is_none();
                 let runs = (group || !effect.steps.is_empty())
                     && self.check_effect(op::SAVE_BACKDROP, effect)?;
                 (group, runs)
             }
-            Source::Matrix(..) => (opacity < 1.0, true),
+            Source::Matrix(..) => (restore_group, true),
         };
         if runs {
             if self.in_vello_layer() {
@@ -1430,7 +1491,7 @@ impl<S: Composer> Builder<'_, S> {
                                 return Ok(());
                             }
                         };
-                        if self.span_reads_backdrop(frame, index) {
+                        if blend.is_destructive() || self.span_needs_target(frame, index) {
                             self.outcome.effects.isolated_layers += 1;
                             layer = Layer::Isolated(Box::new(Composite {
                                 effect: None,
@@ -1558,43 +1619,42 @@ impl<S: Composer> Builder<'_, S> {
         self.sink.draw(self.transform, &Shape::Rect(dst), &style);
     }
 
-    /// The alpha, blend mode and quality an image draw takes from its paint.
-    fn image_paint(
+    fn filtered_image(
         &mut self,
-        records: &[Record],
-        command: &Command,
-    ) -> Option<(f32, BlendMode, u32)> {
-        let code = records[command.head].op;
-        let paint = match paint::paint(records, command) {
-            Ok(paint) => paint,
+        code: u32,
+        mut image: ImageInfo,
+        alpha: f32,
+        paint: &Paint,
+    ) -> Result<Option<(ImageInfo, f32)>, SceneError> {
+        if paint.image_colors.is_empty() {
+            return Ok(Some((image, alpha)));
+        }
+        let colors = match effect::image_colors(&paint.image_colors) {
+            Ok(colors) => colors,
             Err(reason) => {
                 self.refuse(code, reason);
-                return None;
+                return Ok(None);
             }
         };
-        if paint.mask.is_some() {
-            self.refuse(code, "mask filter on an image");
-            return None;
+        if !self.check_programs(code, &colors.effect)? {
+            return Ok(None);
         }
-        // Skia ignores a shader on an image draw; a color filter would change the image.
-        let record = &records[command.paint.unwrap()];
-        if let Brush::Solid(color) = paint.brush {
-            if color & 0x00ff_ffff != record.color & 0x00ff_ffff
-                || color >> 24 != record.color >> 24
-            {
-                self.refuse(code, "color filter on an image");
-                return None;
-            }
+        if self.drawing() {
+            self.count_programs(&colors.effect);
+            image.texture = self.sink.filter_image(image, alpha, &colors);
         }
-        if self.blocked {
-            self.refuse(code, "perspective transform");
-            return None;
+        Ok(Some((image, 1.0)))
+    }
+
+    fn image_paint(&mut self, records: &[Record], command: &Command) -> Option<Paint> {
+        let code = records[command.head].op;
+        match paint::paint(records, command) {
+            Err(reason) => self.refuse(code, reason),
+            Ok(paint) if paint.mask.is_some() => self.refuse(code, "mask filter on an image"),
+            Ok(_) if self.blocked => self.refuse(code, "perspective transform"),
+            Ok(paint) => return Some(paint),
         }
-        Some((
-            f32::from(paint.alpha) / 255.0,
-            paint.blend,
-            records[command.head].flags,
-        ))
+        None
     }
 
     fn nine(
@@ -1943,7 +2003,17 @@ impl<S: Composer> Builder<'_, S> {
                 }
                 op::DRAW_IMAGE_RECT | op::DRAW_IMAGE_NINE => {
                     let image = self.texture(record.id, record.generation)?;
-                    if let Some((alpha, blend, quality)) = self.image_paint(records, command) {
+                    if let Some(paint) = self.image_paint(records, command) {
+                        let Some((image, alpha)) = self.filtered_image(
+                            record.op,
+                            image,
+                            f32::from(paint.alpha) / 255.0,
+                            &paint,
+                        )?
+                        else {
+                            continue;
+                        };
+                        let (blend, quality) = (paint.blend, record.flags);
                         let dst = rect(&rows[0].values);
                         if record.op == op::DRAW_IMAGE_RECT {
                             self.image(
@@ -2283,6 +2353,12 @@ mod tests {
 
     impl Composer for Log {
         fn clear_target(&mut self, _color: u32) {}
+        fn difference(&mut self, t: Affine, shape: &Shape, rule: FillRule, aa: bool) {
+            self.push_clip(t, shape, rule, aa);
+        }
+        fn filter_image(&mut self, image: ImageInfo, _: f32, _: &effect::ImageColors) -> u64 {
+            image.texture
+        }
         fn backdrop(&mut self, backdrop: Backdrop) {
             backdrop.open_group(self);
             self.0.push(Call::Backdrop(backdrop));
@@ -2291,8 +2367,9 @@ mod tests {
             resample.mode.open_group(Affine::IDENTITY, self);
             self.0.push(Call::Resample(resample));
         }
-        fn push_isolated(&mut self, region: Option<Rect>, clip_limited: bool) {
-            self.0.push(Call::Isolated(region.map(edges), clip_limited));
+        fn push_isolated(&mut self, region: Option<Rect>, clip_padding: Option<(f64, f64)>) {
+            self.0
+                .push(Call::Isolated(region.map(edges), clip_padding.is_some()));
         }
         fn pop_isolated(&mut self, composite: Composite) {
             self.0.push(Call::PopIsolated(composite));
@@ -2575,7 +2652,7 @@ mod tests {
     }
 
     #[test]
-    fn difference_clips_cut_simple_shapes_out_of_the_content() {
+    fn difference_clips_accept_simple_shapes_and_nonzero_paths() {
         let (outcome, calls) = run(
             &[
                 Record {
@@ -2589,22 +2666,20 @@ mod tests {
         assert_eq!(outcome.unwrap().drawn, 1);
         // The clip covers the whole content, in local units, and a pixel more.
         assert_eq!(calls[0], Call::Push(SCALE, [-1.0, -1.0, 101.0, 51.0]));
-        let path = refused(
-            run(
-                &[
-                    Record {
-                        flags: 2,
-                        generation: 2.0,
-                        ..record(op::CLIP_PATH, 0, &[])
-                    },
-                    record(op::PATH_ROW, 1, &[0.0, 0.0]),
-                    record(op::PATH_ROW, 3, &[4.0, 4.0]),
-                ],
-                &Library::default(),
-            )
-            .0,
+        let (path, calls) = run(
+            &[
+                Record {
+                    flags: 2,
+                    generation: 2.0,
+                    ..record(op::CLIP_PATH, 0, &[])
+                },
+                record(op::PATH_ROW, 1, &[0.0, 0.0]),
+                record(op::PATH_ROW, 3, &[4.0, 4.0]),
+            ],
+            &Library::default(),
         );
-        assert_eq!(path.first_reason, "difference clip of a path");
+        assert!(path.is_ok());
+        assert!(matches!(calls.as_slice(), [Call::Push(..), Call::Pop]));
     }
 
     #[test]
@@ -2718,14 +2793,13 @@ mod tests {
         let unsupported = refused(outcome);
         // Nothing reaches the scene after the first refusal.
         assert!(calls.is_empty());
-        assert_eq!(unsupported.count, 5);
+        assert_eq!(unsupported.count, 4);
         assert_eq!(
             unsupported.opcodes().collect::<Vec<_>>(),
             [
                 op::RECT,
                 op::DRAW_RECT,
                 op::MATRIX_A,
-                op::CLIP_PATH,
                 op::SAVE_BACKDROP
             ]
         );
@@ -3129,8 +3203,8 @@ mod tests {
         assert_eq!(calls[3], Call::PopLayer);
         records[0].flags = 1 << 6;
         assert_eq!(
-            refused(run(&records, &library).0).reasons,
-            ["blend mode src"]
+            run(&records, &library).0.unwrap().effects.isolated_layers,
+            1
         );
     }
 

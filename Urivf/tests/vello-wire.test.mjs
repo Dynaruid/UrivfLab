@@ -4,6 +4,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import {
+  builtinEffectPrograms,
+  firstAppEffectProgram,
+} from '@urivf/core/internal/ui/builtin-effects';
+import { ImageFilter } from '@urivf/core/ui/image-filter';
 import { Canvas } from '@urivf/core/ui/canvas';
 import { ColorFilter } from '@urivf/core/ui/color-filter';
 import { freezeFrame } from '@urivf/core/ui/frame';
@@ -83,6 +88,77 @@ function frame(draw, extra = []) {
     format: 'web',
   });
 }
+
+test('Vello registers WGSL and layouts alone and keeps std140 bytes on the reference wire', () => {
+  const asset = JSON.parse(fs.readFileSync(new URL('effects/probe/effect.json', import.meta.url)));
+  const { webgl2, ...source } = asset;
+  const wgsl = { ...source, bindings: webgl2.bindings };
+  const bounds = Rect.fromLTWH(0, 0, 5, 5);
+  const parameters = new Uint8Array(48).map((_, i) => i);
+  const backdrop = (input) => ImageFilter.webGL2Backdrop(input, { bounds, parameters });
+  const snapshot = backdrop(wgsl).snapshot();
+  assert.equal(snapshot.source, '');
+  assert.equal(snapshot.webGL2, undefined);
+  assert.equal(snapshot.gpu, backdrop(asset).snapshot().gpu);
+  const program = JSON.parse(snapshot.gpu);
+  assert.equal(program.webgl2, undefined);
+  assert.equal(program.wgsl.parameters, 24);
+  assert.equal(program.std140, 48);
+  assert.deepEqual(program.spans, [0, 0, 8, 16, 8, 8, 32, 16, 4]);
+  assert.deepEqual(
+    builtinEffectPrograms.map(([id]) => id),
+    [1, 2, 3, 4, 5, 6, 7],
+  );
+  assert.equal(firstAppEffectProgram, 16);
+  for (const [, encoded] of builtinEffectPrograms) {
+    assert.equal(JSON.parse(encoded).webgl2, undefined);
+    assert.ok(JSON.parse(encoded).wgsl.source);
+  }
+  const paintFrame = (input) => {
+    const c = new Canvas();
+    c.saveBackdropFilter(new Paint({ imageFilter: backdrop(input) }));
+    c.restore();
+    return freezeFrame(token, c.commands);
+  };
+  const bytes = encodeFrame(paintFrame(wgsl), wireId, {
+    format: 'web',
+    programs: (gpu) => {
+      assert.equal(gpu, snapshot.gpu);
+      return firstAppEffectProgram;
+    },
+  });
+  const decoded = decodeWebFrame(bytes, owner, fromWire, (id) => {
+    assert.equal(id, firstAppEffectProgram);
+    return { source: '', gpu: snapshot.gpu };
+  });
+  assert.deepEqual(decoded.commands[0].paint.imageFilter.gpuInput.bytes, [...parameters]);
+  assert.doesNotThrow(() => vello.inspect_frame(bytes));
+  assert.throws(() => encodeFrame(paintFrame(wgsl), wireId, { format: 'web' }), /WGSL-only/);
+  // Legacy Ganesh frames keep the inline SkSL and GLSL without a program resolver.
+  const inline = decodeWebFrame(
+    encodeFrame(paintFrame(asset), wireId, { format: 'web' }),
+    owner,
+    fromWire,
+  );
+  const legacy = inline.commands[0].paint.imageFilter;
+  assert.ok(legacy.source);
+  assert.equal(JSON.parse(legacy.webGL2).program.fragment, webgl2.fragment);
+  assert.throws(
+    () =>
+      backdrop({
+        ...wgsl,
+        bindings: {
+          ...wgsl.bindings,
+          samplers: [...wgsl.bindings.samplers, ...wgsl.bindings.samplers],
+        },
+      }),
+    /input texture/,
+  );
+  assert.throws(
+    () => ImageFilter.webGL2Backdrop(wgsl, { bounds, parameters: new Uint8Array(32) }),
+    /std140/,
+  );
+});
 
 test('native shape foreground accepts the Web encoder version', () => {
   const source = fs.readFileSync(

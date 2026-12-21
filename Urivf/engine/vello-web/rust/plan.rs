@@ -14,6 +14,7 @@
 //!
 //! Effect textures run bottom-up, as the effect contract has them on both APIs: row 0 is the
 //! bottom of the region, `uv` (0, 0) its bottom-left. Textures Vello draws run top-down.
+//! Pointwise image filters and coverage composites preserve those top-down rows.
 
 use vello_gpu::kurbo::{Affine, Point, Rect};
 use vello_gpu::peniko::{BlendMode, Compose, Extend, ImageQuality, Mix};
@@ -22,8 +23,8 @@ use vello_gpu::Scene;
 use crate::effect::{Effect, Payload, Programs};
 use crate::geometry::FillRule;
 use crate::scene::{
-    Backdrop, BackdropMode, Composer, Composite, Generator, Resample, Shape, Sink, SinkBrush,
-    Style,
+    Backdrop, BackdropMode, Composer, Composite, Generator, ImageInfo, Resample, Shape, Sink,
+    SinkBrush, Style,
 };
 use crate::shadow::BlurredShape;
 
@@ -115,6 +116,15 @@ pub enum Pass {
     },
     /// Copies `area` of a plan texture (in its own pixels) into `input`, bottom-up.
     Capture { source: u32, area: Area, input: u32 },
+    /// Top-down inputs. Source and coverage share a crop in destination space.
+    Composite {
+        destination: u32,
+        source: u32,
+        coverage: u32,
+        output: u32,
+        origin: [i32; 2],
+        mode: i32,
+    },
     /// Runs a program over `input` into `output`. A program without an input generates the
     /// colors of a runtime shader paint.
     Effect {
@@ -133,6 +143,13 @@ impl Pass {
         match self {
             Self::Scene { target, reads, .. } => (reads.clone(), *target),
             Self::Capture { source, input, .. } => (vec![*source], Some(*input)),
+            Self::Composite {
+                destination,
+                source,
+                coverage,
+                output,
+                ..
+            } => (vec![*destination, *source, *coverage], Some(*output)),
             Self::Effect { input, output, .. } => (input.iter().copied().collect(), Some(*output)),
         }
     }
@@ -162,6 +179,8 @@ impl Plan {
 
 #[derive(Debug, Clone)]
 struct Clip {
+    /// For a difference clip, restore the saved pixels through this coverage mask.
+    difference: Option<(u32, u32)>,
     transform: Affine,
     shape: Shape,
     rule: FillRule,
@@ -279,6 +298,13 @@ impl<'a> Planner<'a> {
     /// Draws the open part of the top target into a new texture and starts the next part from
     /// it. Returns the texture.
     fn cut(&mut self) -> Option<u32> {
+        let texture = self.snapshot()?;
+        self.resume(texture);
+        Some(texture)
+    }
+
+    /// Finish a part without constructing a scene that a composite would immediately replace.
+    fn snapshot(&mut self) -> Option<u32> {
         let area = self.top().area;
         if area.is_empty() {
             return None;
@@ -286,7 +312,7 @@ impl<'a> Planner<'a> {
         let texture = self.texture(area.width(), area.height());
         let target = self.top();
         let mut scene = target.scene.take().unwrap();
-        for _ in &target.clips {
+        for _ in target.clips.iter().filter(|clip| clip.difference.is_none()) {
             scene.pop_clip();
         }
         let clear = if target.base.is_some() {
@@ -295,6 +321,18 @@ impl<'a> Planner<'a> {
             target.clear
         };
         let reads = std::mem::take(&mut target.reads);
+        self.push_pass(Pass::Scene {
+            scene,
+            target: Some(texture),
+            clear,
+            reads,
+        });
+        Some(texture)
+    }
+
+    fn resume(&mut self, texture: u32) {
+        let target = self.top();
+        let area = target.area;
         let mut next = Scene::new(area.width() as u16, area.height() as u16);
         // The next part starts as this one ended.
         draw_texture(
@@ -308,7 +346,7 @@ impl<'a> Planner<'a> {
             ImageQuality::Low,
         );
         let offset = target.offset();
-        for clip in &target.clips {
+        for clip in target.clips.iter().filter(|clip| clip.difference.is_none()) {
             Sink::push_clip(
                 &mut next,
                 offset * clip.transform,
@@ -322,13 +360,106 @@ impl<'a> Planner<'a> {
         target.reads = vec![texture];
         target.drew = false;
         target.pending.clear();
+    }
+
+    fn scene_texture(&mut self, scene: Scene, area: Area, reads: Vec<u32>) -> u32 {
+        let texture = self.texture(area.width(), area.height());
         self.push_pass(Pass::Scene {
             scene,
             target: Some(texture),
-            clear,
+            clear: 0,
             reads,
         });
-        Some(texture)
+        texture
+    }
+
+    fn composite(
+        &mut self,
+        destination: u32,
+        source: u32,
+        coverage: u32,
+        origin: [i32; 2],
+        mode: i32,
+    ) -> u32 {
+        let (width, height) = self.plan.textures[destination as usize];
+        let output = self.texture(width, height);
+        self.push_pass(Pass::Composite {
+            destination,
+            source,
+            coverage,
+            output,
+            origin,
+            mode,
+        });
+        output
+    }
+
+    /// A backdrop must see the original pixels in excluded regions. Resolve a copy
+    /// for this read, leaving the open clip's antialiased edge untouched until pop.
+    fn clipped_input(&mut self, mut texture: u32) -> u32 {
+        let masks: Vec<_> = self
+            .top()
+            .clips
+            .iter()
+            .rev()
+            .filter_map(|c| c.difference)
+            .collect();
+        for (saved, mask) in masks {
+            texture = self.composite(texture, saved, mask, [0, 0], -1);
+        }
+        texture
+    }
+
+    /// Vello rejects destructive per-draw blends. Draw the same geometry twice,
+    /// once with its brush and once opaque, so transparent ink retains its coverage.
+    fn destructive(&mut self, transform: Affine, shape: &Shape, style: &Style) {
+        let target = self.top();
+        let reach = style
+            .stroke
+            .as_ref()
+            .map_or(0.0, |s| s.width * s.miter_limit.max(2.0));
+        let bounds = transform.transform_rect_bbox(shape_bounds(shape).inflate(reach, reach));
+        let area = target.clip_area().intersect(Area::around(bounds));
+        if area.is_empty() {
+            return;
+        }
+        let origin = [area.x0 - target.area.x0, area.y0 - target.area.y0];
+        let offset = Affine::translate((-f64::from(area.x0), -f64::from(area.y0)));
+        let mut source = Scene::new(area.width() as u16, area.height() as u16);
+        let mut mask = Scene::new(area.width() as u16, area.height() as u16);
+        for clip in target.clips.iter().filter(|c| c.difference.is_none()) {
+            for scene in [&mut source, &mut mask] {
+                Sink::push_clip(
+                    scene,
+                    offset * clip.transform,
+                    &clip.shape,
+                    clip.rule,
+                    clip.anti_alias,
+                );
+            }
+        }
+        let mut ink = style.clone();
+        ink.blend = BlendMode::default();
+        Sink::draw(&mut source, offset * transform, shape, &ink);
+        ink.brush = SinkBrush::Solid(0xffff_ffff);
+        Sink::draw(&mut mask, offset * transform, shape, &ink);
+        for _ in target.clips.iter().filter(|c| c.difference.is_none()) {
+            source.pop_clip();
+            mask.pop_clip();
+        }
+        let Some(destination) = self.snapshot() else {
+            return;
+        };
+        let reads = brush_read(style).into_iter().collect();
+        let source = self.scene_texture(source, area, reads);
+        let coverage = self.scene_texture(mask, area, Vec::new());
+        let mode = if style.blend == crate::paint::MODULATE {
+            13
+        } else {
+            style.blend.compose as i32
+        };
+        let output = self.composite(destination, source, coverage, origin, mode);
+        self.resume(output);
     }
 
     /// Copies `area` of `source` (a texture covering `covers`) out and runs each chain of
@@ -411,8 +542,8 @@ impl<'a> Planner<'a> {
                 ),
             ),
             None => {
-                let pixels = effect.padding * transform.as_coeffs()[0];
-                (clip, Area::around(clip.rect().inflate(pixels, pixels)))
+                let (x, y) = effect.read_padding(transform.as_coeffs()[0]);
+                (clip, Area::around(clip.rect().inflate(x, y)))
             }
         };
         let read = read.intersect(target.area);
@@ -429,7 +560,7 @@ impl<'a> Planner<'a> {
                 .iter()
                 .all(|pending| !pending.write.overlaps(read));
         let source = if joins { target.base } else { self.cut() };
-        let source = source?;
+        let source = self.clipped_input(source?);
         let covers = self.top().area;
         let Some(results) = self.run_effect(effect, source, covers, read, transform) else {
             self.overflow = true;
@@ -501,11 +632,29 @@ fn quality(area: Area, size: (u32, u32)) -> ImageQuality {
     }
 }
 
+fn brush_read(style: &Style) -> Option<u32> {
+    match style.brush {
+        SinkBrush::Texture { texture, .. } if texture >= PLAN_TEXTURES => {
+            Some((texture - PLAN_TEXTURES) as u32)
+        }
+        _ => None,
+    }
+}
+
 impl Sink for Planner<'_> {
     fn draw(&mut self, transform: Affine, shape: &Shape, style: &Style) {
+        if style.blend.is_destructive() {
+            self.destructive(transform, shape, style);
+            return;
+        }
         let target = self.top();
         let offset = target.offset();
         if let Some(scene) = target.scene.as_mut() {
+            if let Some(id) = brush_read(style) {
+                if !target.reads.contains(&id) {
+                    target.reads.push(id);
+                }
+            }
             Sink::draw(scene, offset * transform, shape, style);
             target.drew = true;
         }
@@ -530,6 +679,7 @@ impl Sink for Planner<'_> {
             Sink::push_clip(scene, offset * transform, shape, rule, anti_alias);
         }
         target.clips.push(Clip {
+            difference: None,
             transform,
             shape: shape.clone(),
             rule,
@@ -540,10 +690,17 @@ impl Sink for Planner<'_> {
 
     fn pop_clip(&mut self) {
         let target = self.top();
-        if let Some(scene) = target.scene.as_mut() {
+        let Some(clip) = target.clips.pop() else {
+            return;
+        };
+        if let Some((saved, mask)) = clip.difference {
+            if let Some(current) = self.snapshot() {
+                let output = self.composite(current, saved, mask, [0, 0], -1);
+                self.resume(output);
+            }
+        } else if let Some(scene) = target.scene.as_mut() {
             Sink::pop_clip(scene);
         }
-        target.clips.pop();
     }
 
     fn push_layer(
@@ -603,6 +760,85 @@ fn shape_bounds(shape: &Shape) -> Rect {
 impl Composer for Planner<'_> {
     fn clear_target(&mut self, color: u32) {
         self.targets[0].clear = color;
+    }
+
+    fn difference(&mut self, transform: Affine, shape: &Shape, rule: FillRule, anti_alias: bool) {
+        let area = self.top().clip_area();
+        let difference = self.cut().map(|saved| {
+            let target = self.top();
+            let full = target.area;
+            let mut mask = Scene::new(full.width() as u16, full.height() as u16);
+            let mut style = Style::solid(0xffff_ffff);
+            style.rule = rule;
+            style.anti_alias = anti_alias;
+            Sink::draw(&mut mask, target.offset() * transform, shape, &style);
+            (saved, self.scene_texture(mask, full, Vec::new()))
+        });
+        self.top().clips.push(Clip {
+            difference,
+            transform,
+            shape: shape.clone(),
+            rule,
+            anti_alias,
+            area,
+        });
+    }
+
+    fn filter_image(
+        &mut self,
+        image: ImageInfo,
+        alpha: f32,
+        colors: &crate::effect::ImageColors,
+    ) -> u64 {
+        let (w, h) = (image.width, image.height);
+        let area = Area::new(0, 0, w as i32, h as i32);
+        let mut scene = Scene::new(w as u16, h as u16);
+        let mut style = Style::solid(0);
+        style.brush = SinkBrush::Texture {
+            texture: image.texture,
+            region: None,
+            extend: (Extend::Pad, Extend::Pad),
+            quality: ImageQuality::Low,
+            alpha,
+        };
+        Sink::draw(
+            &mut scene,
+            Affine::IDENTITY,
+            &Shape::Rect(area.rect()),
+            &style,
+        );
+        if let Some((color, blend)) = colors.tint {
+            let mut tint = Style::solid(color);
+            tint.blend = blend;
+            Sink::draw(
+                &mut scene,
+                Affine::IDENTITY,
+                &Shape::Rect(area.rect()),
+                &tint,
+            );
+        }
+        let mut input = self.scene_texture(scene, area, Vec::new());
+        // Pointwise filters preserve the top-down rows, including nine-patch regions.
+        for step in &colors.effect.steps {
+            let Some(parameters) = self
+                .programs
+                .get(step.program)
+                .and_then(|p| p.std140(&step.payload).ok())
+            else {
+                self.overflow = true;
+                return image.texture;
+            };
+            let output = self.texture(w, h);
+            self.push_pass(Pass::Effect {
+                program: step.program,
+                input: Some(input),
+                output,
+                frame: frame_block([w, h, w, h], [0., 0., 1., 0.]),
+                parameters,
+            });
+            input = output;
+        }
+        texture_id(input)
     }
 
     fn backdrop(&mut self, backdrop: Backdrop) {
@@ -698,6 +934,7 @@ impl Composer for Planner<'_> {
         } else {
             self.cut()
         };
+        let source = source.map(|id| self.clipped_input(id));
         // Even a backdrop that shows nothing needs a matching group for restore.
         mode.open_group(Affine::IDENTITY, self);
         let Some(source) = source else {
@@ -731,11 +968,16 @@ impl Composer for Planner<'_> {
         target.drew = true;
     }
 
-    fn push_isolated(&mut self, region: Option<Rect>, clip_limited: bool) {
+    fn push_isolated(&mut self, region: Option<Rect>, clip_padding: Option<(f64, f64)>) {
         let canvas = self.canvas;
         let mut area = region.map_or(canvas, Area::around);
-        if clip_limited {
-            area = area.intersect(self.top().clip_area());
+        if let Some((x, y)) = clip_padding {
+            let clip = self.top().clip_area();
+            area = if clip.is_empty() {
+                Area::EMPTY
+            } else {
+                area.intersect(Area::around(clip.rect().inflate(x, y)))
+            };
         }
         let area = area.intersect(canvas);
         let area = if area.is_empty() { Area::EMPTY } else { area };
@@ -747,7 +989,7 @@ impl Composer for Planner<'_> {
             return;
         }
         let area = self.top().area;
-        let layer = if area.is_empty() { None } else { self.cut() };
+        let layer = self.snapshot();
         let target = self.targets.pop().unwrap();
         drop(target);
         let Some(layer) = layer else {
@@ -767,40 +1009,34 @@ impl Composer for Planner<'_> {
             }
             None => (layer, area, None),
         };
-        let parent = self.top();
-        let offset = parent.offset();
-        let Some(scene) = parent.scene.as_mut() else {
-            return;
-        };
         let device = match size {
             Some(size) => flipped(brush_area, size),
             None => Affine::translate((f64::from(area.x0), f64::from(area.y0))),
         };
         let quality = size.map_or(ImageQuality::Low, |size| quality(brush_area, size));
-        match composite.bounds {
-            Some(bounds) if composite.transform.determinant() != 0.0 => draw_texture(
-                scene,
-                offset * composite.transform,
-                &Shape::Rect(bounds),
-                texture,
+        let (transform, shape, brush_transform) = match composite.bounds {
+            Some(bounds) if composite.transform.determinant() != 0.0 => (
+                composite.transform,
+                Shape::Rect(bounds),
                 composite.transform.inverse() * device,
-                composite.blend,
-                composite.opacity,
-                quality,
             ),
-            _ => draw_texture(
-                scene,
-                offset,
-                &Shape::Rect(area.rect()),
-                texture,
-                device,
-                composite.blend,
-                composite.opacity,
+            _ => (Affine::IDENTITY, Shape::Rect(area.rect()), device),
+        };
+        let style = Style {
+            brush: SinkBrush::Texture {
+                texture: texture_id(texture),
+                region: None,
+                extend: (Extend::Pad, Extend::Pad),
                 quality,
-            ),
-        }
-        parent.reads.push(texture);
-        parent.drew = true;
+                alpha: composite.opacity,
+            },
+            brush_transform,
+            blend: composite.blend,
+            stroke: None,
+            rule: FillRule::NonZero,
+            anti_alias: true,
+        };
+        self.draw(transform, &shape, &style);
     }
 
     fn generate(&mut self, generator: Generator) -> Option<(u64, Affine)> {
@@ -828,11 +1064,41 @@ impl Composer for Planner<'_> {
             return None;
         };
         // The pass reads nothing the frame drew, so it runs before the part that draws it.
-        let local = transform.inverse() * Point::new(area.x0.into(), area.y0.into());
+        // Rasterize the visible region on the shader's local axes. Vello maps
+        // that texture back with the original affine, so its inverse selects
+        // local shader coordinates even when the device axes have rotated.
+        let [a, b, c, d, _, _] = transform.as_coeffs();
+        let (area, local, scale, device) = if a > 0.0 && a == d && b == 0.0 && c == 0.0 {
+            (
+                area,
+                transform.inverse() * Point::new(area.x0.into(), area.y0.into()),
+                a,
+                Affine::IDENTITY,
+            )
+        } else {
+            let scale = transform.spectral_norm();
+            let visible = transform
+                .inverse()
+                .transform_rect_bbox(area.rect())
+                .intersect(bounds);
+            let origin = Point::new(visible.x0, visible.y0);
+            let area = Area::around(Rect::new(
+                0.,
+                0.,
+                visible.width() * scale,
+                visible.height() * scale,
+            ));
+            let device =
+                transform * Affine::translate(origin.to_vec2()) * Affine::scale(1.0 / scale);
+            (area, origin, scale, device)
+        };
+        if area.is_empty() {
+            return None;
+        }
         let size = (area.width(), area.height());
         let frame = frame_block(
             [0, 0, size.0, size.1],
-            [local.x as f32, local.y as f32, transform.as_coeffs()[0] as f32, 0.0],
+            [local.x as f32, local.y as f32, scale as f32, 0.0],
         );
         let output = self.texture(size.0, size.1);
         self.push_pass(Pass::Effect {
@@ -843,7 +1109,7 @@ impl Composer for Planner<'_> {
             parameters,
         });
         self.top().reads.push(output);
-        Some((texture_id(output), flipped(area, size)))
+        Some((texture_id(output), device * flipped(area, size)))
     }
 }
 
@@ -882,6 +1148,57 @@ mod tests {
             },
         );
         programs
+    }
+
+    #[test]
+    fn transparent_copy_keeps_a_separate_coverage_and_crops_both_inputs() {
+        let programs = programs();
+        let mut planner = Planner::new(100, 80, &programs);
+        let mut style = Style::solid(0);
+        style.blend = BlendMode::new(Mix::Normal, Compose::Copy);
+        planner.draw(
+            Affine::scale(2.0),
+            &Shape::Rect(Rect::new(4., 7., 10., 9.)),
+            &style,
+        );
+        let plan = planner.finish().unwrap();
+        assert_eq!(plan.textures, [(100, 80), (12, 4), (12, 4), (100, 80)]);
+        assert!(matches!(
+            &plan.passes[3],
+            Pass::Composite {
+                origin: [8, 14],
+                mode: 1,
+                ..
+            }
+        ));
+        assert_eq!(plan.passes[3].textures(), (vec![0, 1, 2], Some(3)));
+        assert_eq!(plan.last_uses(), [3, 3, 3, 4]);
+    }
+
+    #[test]
+    fn rotated_generator_maps_the_bottom_up_texture_back_to_local_axes() {
+        let programs = programs();
+        let mut planner = Planner::new(100, 80, &programs);
+        let transform = Affine::new([0., 2., -2., 0., 50., 10.]);
+        let (_, device) = planner
+            .generate(Generator {
+                program: 41,
+                uniforms: vec![1., 2.],
+                transform,
+                bounds: Rect::new(2., 4., 14., 11.),
+            })
+            .unwrap();
+        let local = transform.inverse() * device;
+        assert_eq!(local * Point::new(0., 14.), Point::new(2., 4.));
+        assert_eq!(local * Point::new(24., 0.), Point::new(14., 11.));
+        let plan = planner.finish().unwrap();
+        assert_eq!(plan.textures, [(24, 14)]);
+        let Pass::Effect { frame, .. } = &plan.passes[0] else {
+            panic!()
+        };
+        assert_eq!(frame[16..20], 2f32.to_le_bytes());
+        assert_eq!(frame[20..24], 4f32.to_le_bytes());
+        assert_eq!(frame[24..28], 2f32.to_le_bytes());
     }
 
     #[test]
@@ -953,7 +1270,13 @@ mod tests {
                     "capture {source} {},{},{},{} -> {input}",
                     area.x0, area.y0, area.x1, area.y1
                 ),
-                Pass::Effect { program, input, output, .. } => {
+                Pass::Composite { mode, .. } => format!("composite {mode}"),
+                Pass::Effect {
+                    program,
+                    input,
+                    output,
+                    ..
+                } => {
                     let input = input.map_or("-".to_string(), |input| input.to_string());
                     format!("effect {program} {input} -> {output}")
                 }
@@ -1215,7 +1538,7 @@ mod tests {
             FillRule::NonZero,
             true,
         );
-        planner.push_isolated(None, true);
+        planner.push_isolated(None, Some((0.0, 0.0)));
         solid(&mut planner, Rect::new(0.0, 0.0, 30.0, 30.0));
         planner.backdrop(Backdrop {
             effect: effect(Rect::new(10.0, 10.0, 20.0, 20.0), 0.0),
@@ -1231,7 +1554,7 @@ mod tests {
         });
         Sink::pop_clip(&mut planner);
         // A filtered layer over its bounds and padding.
-        planner.push_isolated(Some(Rect::new(0.0, 50.0, 20.0, 70.0)), false);
+        planner.push_isolated(Some(Rect::new(0.0, 50.0, 20.0, 70.0)), None);
         solid(&mut planner, Rect::new(0.0, 50.0, 20.0, 70.0));
         planner.pop_isolated(Composite {
             effect: Some(effect(Rect::new(2.0, 52.0, 18.0, 68.0), 2.0)),
@@ -1269,7 +1592,7 @@ mod tests {
             FillRule::NonZero,
             true,
         );
-        planner.push_isolated(None, true);
+        planner.push_isolated(None, Some((0.0, 0.0)));
         solid(&mut planner, Rect::new(0.0, 0.0, 30.0, 30.0));
         planner.pop_isolated(Composite {
             effect: None,

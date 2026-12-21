@@ -66,19 +66,23 @@ export interface WebGL2EffectAssets {
   };
 }
 
-/**
- * The WGSL compiler's `effect.json`: the WGSL source of one fragment effect, its entry point and
- * its WebGL2 translation. A renderer on WebGPU runs the WGSL; one on WebGL2 runs the GLSL. The
- * bindings give both memory layouts of the parameter block, so the same parameter bytes serve
- * either.
- */
-export interface EffectAsset {
+/** Both Vello profiles use the WGSL source and the compiler's layout metadata. */
+interface FragmentAsset {
   readonly schema: 1;
   readonly profile: 'urivf-effect';
   readonly assetId: string;
   readonly entryPoint: string;
   readonly wgsl: string;
+}
+
+/** A compiled effect.json that also carries the GLSL translation for Ganesh. */
+export interface EffectAsset extends FragmentAsset {
   readonly webgl2: WebGL2EffectAssets;
+}
+
+/** WGSL without a GLSL translation. The layout includes both WGSL and std140 offsets. */
+export interface WgslEffectAsset extends FragmentAsset {
+  readonly bindings: WebGL2EffectAssets['bindings'];
 }
 
 /** The WGSL half of a GPU effect program. */
@@ -100,7 +104,8 @@ export interface WgslEffectProgram {
  */
 export interface GpuEffectProgram {
   readonly wgsl: WgslEffectProgram | null;
-  readonly webgl2: WebGL2EffectProgram;
+  /** Size of the parameter bytes carried on the wire. */
+  readonly std140: number;
   /**
    * `[std140 offset, WGSL offset, length]` triples that copy std140 parameter bytes into the
    * WGSL block.
@@ -267,14 +272,14 @@ function parameterRuns(block: Uniform) {
   return runs;
 }
 
-const encodedEffects = new WeakMap<EffectAsset, Map<number | undefined, string>>();
+const encodedEffects = new WeakMap<FragmentAsset, Map<number | undefined, string>>();
 
 /**
  * Describes an effect asset for renderers that run WGSL or its WebGL2 translation. `floats`
  * gives the number of float uniforms an SkSL effect passes to the asset's parameter block,
  * which must hold that many floats and nothing else; omit it for parameter bytes.
  */
-export function encodeGpuEffect(asset: EffectAsset, floats?: number): string {
+export function encodeGpuEffect(asset: EffectAsset | WgslEffectAsset, floats?: number): string {
   // Filters are built every frame; encode each asset once.
   const known = encodedEffects.get(asset)?.get(floats);
   if (known !== undefined) return known;
@@ -285,20 +290,44 @@ export function encodeGpuEffect(asset: EffectAsset, floats?: number): string {
   return encoded;
 }
 
-function encodeGpuEffectOnce(asset: EffectAsset, floats?: number): string {
+function encodeGpuEffectOnce(asset: EffectAsset | WgslEffectAsset, floats?: number): string {
   if (
     !asset ||
     asset.schema !== 1 ||
     asset.profile !== 'urivf-effect' ||
     typeof asset.wgsl !== 'string' ||
+    !asset.wgsl.trim() ||
     !glslName.test(asset.entryPoint)
   )
     throw new TypeError('Expected a WGSL effect asset (effect.json)');
-  const webgl2 = webGL2EffectProgram(asset.webgl2);
-  const { samplers, uniforms } = asset.webgl2.bindings;
+  const { samplers, uniforms } = 'bindings' in asset ? asset.bindings : asset.webgl2.bindings;
+  const [sampler] = samplers;
+  if (
+    samplers.length > 1 ||
+    (sampler &&
+      (sampler.texture?.group !== 0 ||
+        sampler.texture.binding !== 0 ||
+        (sampler.sampler !== null &&
+          (sampler.sampler?.group !== 0 || sampler.sampler.binding !== 1))))
+  )
+    throw new TypeError('Expected input texture at 0/0 and optional sampler at 0/1');
   const binding = (group: number, index: number) =>
     uniforms.find((block) => block.binding.group === group && block.binding.binding === index);
+  const frame = binding(0, 2);
   const parameters = binding(1, 0);
+  if (
+    uniforms.length !== Number(!!frame) + Number(!!parameters) ||
+    (frame && (frame.layout.size !== 32 || frame.wgslSize !== 32)) ||
+    (parameters &&
+      (!Number.isSafeInteger(parameters.layout.size) ||
+        parameters.layout.size <= 0 ||
+        parameters.layout.size % 16 !== 0 ||
+        !parameters.wgslSize ||
+        !Number.isSafeInteger(parameters.wgslSize) ||
+        parameters.wgslSize < 0 ||
+        parameters.wgslSize % 4 !== 0))
+  )
+    throw new TypeError('Invalid or duplicate WGSL effect uniform block');
   const runs = parameters ? parameterRuns(parameters) : [];
   const spans: number[] = [];
   for (const [s, w, n] of runs) {
@@ -316,25 +345,24 @@ function encodeGpuEffectOnce(asset: EffectAsset, floats?: number): string {
     slots = [];
     for (const [s, , n, scalar] of runs) {
       if (scalar !== 'f32')
-        throw new TypeError('An SkSL counterpart takes only f32 parameters, not ' + scalar);
+        throw new TypeError('A float effect takes only f32 parameters, not ' + scalar);
       for (let at = 0; at < n; at += 4) slots.push(s + at);
     }
     if (slots.length !== floats)
       throw new RangeError(
-        `The counterpart reads ${slots.length} floats; the SkSL effect passes ${floats}`,
+        `The counterpart reads ${slots.length} floats; the effect passes ${floats}`,
       );
   }
-  const [sampler] = samplers;
   const program: GpuEffectProgram = {
     wgsl: {
       source: asset.wgsl,
       entryPoint: asset.entryPoint,
       texture: !!sampler,
       sampler: !!sampler && sampler.sampler !== null,
-      frame: !!binding(0, 2),
+      frame: !!frame,
       parameters: parameters?.wgslSize ?? 0,
     },
-    webgl2,
+    std140: parameters?.layout.size ?? 0,
     spans,
     floats: slots,
   };
@@ -352,7 +380,7 @@ function encodeGpuEffectOnce(asset: EffectAsset, floats?: number): string {
 export function encodeWebGL2OnlyEffect(assets: WebGL2EffectAssets): string {
   const program: GpuEffectProgram = {
     wgsl: null,
-    webgl2: webGL2EffectProgram(assets),
+    std140: webGL2EffectProgram(assets).parameters?.size ?? 0,
     spans: [],
     floats: null,
   };

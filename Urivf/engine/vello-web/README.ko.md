@@ -4,7 +4,7 @@
 
 `@urivf/vello-web`은 Urivf Web 프레임을 [Vello GPU](https://github.com/linebender/vello)로 브라우저 canvas에 그립니다. WebGPU와 WebGL2 두 경로가 있고, 둘 다 wgpu의 같은 실행기로 그립니다. [SDK](../../sdk/README.ko.md)는 렌더 프로필 `vello-webgpu`, `vello-webgl2`로 이 렌더러를 선택합니다. 이미지 디코딩, 캡처와 경로 질의는 이 모듈이 하고, 텍스트와 폰트만 [`@urivf/skia-web`](../skia-web/README.ko.md)에서 가져옵니다. CanvasKit을 공급하지 않는 빌드의 Vello 뷰는 텍스트 없이 열립니다.
 
-아직 검증을 마치지 않은 렌더러입니다. clear, save·restore, affine 변환, 사각형·둥근 사각형·경로 클립, 사각형, 둥근 사각형, 타원, 선, 경로, `drawPaint`, 단색과 그라디언트, 일반·반투명 레이어, 그림자, 모든 스타일의 blur 마스크 필터, 이미지, nine-patch, 중첩 picture를 그립니다. 이미지 필터와 배경 필터로 쓰인 blur, 가변 blur, 색 행렬, WGSL 효과와, 돋보기에 필요한 행렬 배경 필터, WGSL 대응이 있는 런타임 셰이더 paint도 그립니다. 문단은 이미지로 받습니다. [`@urivf/skia-web`](../skia-web/README.ko.md)이 CanvasKit CPU 표면에 그리고 SDK가 등록합니다. WGSL 없는 SkSL 프로그램, 형태학 필터, 파괴적 블렌드 모드처럼 다른 것이 필요한 프레임은 GPU에 보내기 전에 거절합니다. 오류에 첫 미지원 명령, 그 명령을 감싼 picture, 효과, 미지원 명령 전체의 opcode가 들어가므로 일부가 빠진 프레임을 그리지 않습니다. SDK는 모든 명령과 효과의 분류를 [`vello/support.ts`](../../sdk/src/backends/browser/vello/support.ts)에 두고, crate 테스트가 모듈을 이 표와 대조합니다.
+아직 검증을 마치지 않은 렌더러입니다. clear, save·restore, affine 변환, 사각형·둥근 사각형·경로 클립, 사각형, 둥근 사각형, 타원, 선, 경로, `drawPaint`, 단색과 그라디언트, 일반·반투명 레이어, 그림자, 모든 스타일의 blur 마스크 필터, 이미지, nine-patch, 중첩 picture를 그립니다. 이미지 필터와 배경 필터로 쓰인 blur, 가변 blur, 색 행렬, WGSL 효과와, 돋보기에 필요한 행렬 배경 필터, WGSL 대응이 있는 런타임 셰이더 paint도 그립니다. 문단은 이미지로 받습니다. [`@urivf/skia-web`](../skia-web/README.ko.md)이 CanvasKit CPU 표면에 그리고 SDK가 등록합니다. WGSL 없는 SkSL 프로그램, 파괴적 합성과 blur 마스크의 조합처럼 다른 것이 필요한 프레임은 GPU에 보내기 전에 거절합니다. 오류에 첫 미지원 명령, 그 명령을 감싼 picture, 효과, 미지원 명령 전체의 opcode가 들어가므로 일부가 빠진 프레임을 그리지 않습니다. SDK는 모든 명령과 효과의 분류를 [`vello/support.ts`](../../sdk/src/backends/browser/vello/support.ts)에 두고, crate 테스트가 모듈을 이 표와 대조합니다.
 
 ## 구성
 
@@ -56,7 +56,16 @@ WebGL2 경로는 런타임을 불러온 창이 만든 canvas가 필요합니다.
 
 ## 효과
 
-경계 없는 blur, 색 행렬과 이들의 compose는 반투명일 때 필터 결과와 자식을 한 레이어로 합성합니다. 자식이 배경을 읽는 경우에만 격리 표면을 씁니다. 경계가 있는 blur, variableBlur, WGSL 장면 효과는 필터 결과만 섞은 뒤 자식을 그립니다. 반투명 레이어를 복원할 때 src 등 파괴적 블렌드는 거절합니다.
+레이어와 배경에서 `dilate`와 `erode`는 반경에 기기 배율을 곱하고 반올림해 축마다 채널별 최댓값과 최솟값을 구합니다. 반경이 0인 축은 건너뛰며 입력 밖은 투명한 검정입니다. `linearToSrgb`와 `srgbToLinear`는 알파를 나눠 색을 변환한 뒤 다시 곱합니다. `colorMode`는 지정색을 입력 위에 얹는 `srcOver`만 지원합니다. `compose`는 안쪽부터 실행합니다. 공통 패스는 회전과 반전이 없는 양의 균일 배율에서 동작합니다.
+
+`WgslEffectAsset`에는 컴파일러의 `effect.json`에서 `webgl2`를 제외한 필드와 `bindings: webgl2.bindings`를 넣습니다. 기존 `effect.json`도 그대로 쓸 수 있습니다. 등록할 때 WGSL 진입점과 실제 바인딩을 확인합니다. GPU 파이프라인 생성은 첫 사용 시점입니다.
+
+경계 없는 blur, 색 행렬, 위 필터와 이들의 compose는 반투명일 때 필터 결과와 자식을 한 레이어로 합성합니다. 자식이 배경을 읽거나 부모의 픽셀이 필요한 합성에서는 격리 표면을 씁니다. 경계가 있는 blur, variableBlur, WGSL 장면 효과는 필터 결과만 섞은 뒤 자식을 그립니다. 레이어를 복원할 때 파괴적 합성은 레이어 경계와 현재 클립 안에서 적용합니다.
+
+- 이미지와 nine-patch, 이미지 셰이더는 별도 텍스처에 paint 알파와 색 필터를 적용하고, 요청한 경우 마지막에 색을 반전합니다. nine-patch 조각은 같은 결과를 참조합니다.
+- 런타임 셰이더 paint는 보이는 영역을 역변환해 로컬 축으로 그린 뒤 원래 변환으로 샘플링합니다. 회전해도 셰이더의 기준점은 도형을 따라갑니다. 역행렬이 없는 변환은 거절합니다.
+- 경로 차집합은 단순 도형과 `evenOdd`에서는 바깥 사각형을 추가합니다. 일반 `nonZero` 경로에서는 원래 픽셀과 경로 마스크를 보관하고 배경을 읽거나 클립을 닫을 때 제외 영역을 복원합니다.
+- `clear`, `src`, `srcIn`, `dstIn`, `srcOut`, `dstATop`, `modulate`는 기존 화면, 도형을 그린 색, 도형의 픽셀별 커버리지를 따로 읽습니다. 투명한 `src`도 도형 안쪽만 지웁니다. 이 패스는 상하 반전이나 CPU 픽셀 읽기를 하지 않습니다.
 
 행렬 배경 필터는 프로그램을 실행하지 않습니다. 그때까지 그린 프레임을 행렬로 변환해 그 위에 다시 그립니다. 가변 blur는 sigma가 변하는 축 방향으로 먼저, 그다음 수직 방향으로 가우시안 패스를 실행합니다. `full`은 캡처한 픽셀을, `quarter`는 1/4 크기 사본을 흐립니다. 나머지 품질은 둘 다 흐린 뒤 기기 sigma가 4에서 8로 넘어가는 구간에서 각자의 비중을 곱해 더하므로 선명한 쪽 끝의 디테일이 남습니다. `dualKawase`는 피라미드 대신 이 가우시안 단계로 그립니다. [네 패널 비교](../../../sample/urivf-backdrop-opacity-app/README.ko.md)
 

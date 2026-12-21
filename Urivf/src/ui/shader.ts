@@ -9,7 +9,7 @@ import { retainResource } from './resource-retention.ts';
 import { freezeShader } from './paint-effects-data.ts';
 import type { ShaderSnapshot, TileMode, FilterQuality } from './paint-effects-data.ts';
 import { encodeGpuEffect } from './webgl2-effect.ts';
-import type { EffectAsset } from './webgl2-effect.ts';
+import type { EffectAsset, WgslEffectAsset } from './webgl2-effect.ts';
 /** CPU descriptions own no GPU handle; a recorded frame retains image leases. */
 export abstract class Shader {
   private _debugDisposed = false;
@@ -119,7 +119,17 @@ export class ImageShader extends Shader {
  * Its parameter block holds the float uniforms in the order SkSL declares them.
  */
 export class RuntimeShader extends Shader {
-  constructor(source: string, uniforms: readonly number[], effect?: EffectAsset) {
+  constructor(source: string, uniforms: readonly number[], effect?: EffectAsset | WgslEffectAsset);
+  constructor(effect: EffectAsset | WgslEffectAsset, uniforms: readonly number[]);
+  constructor(
+    source: string | EffectAsset | WgslEffectAsset,
+    uniforms: readonly number[],
+    effect?: EffectAsset | WgslEffectAsset,
+  ) {
+    if (typeof source !== 'string') {
+      effect = source;
+      source = '';
+    }
     super(
       freezeShader({
         kind: 'runtime',

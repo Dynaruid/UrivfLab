@@ -176,6 +176,22 @@ pub fn execute(
                     let input = texture(&slots, executor, *input)?;
                     executor.capture(&source, *area, &input)?;
                 }
+                Pass::Composite {
+                    destination,
+                    source,
+                    coverage,
+                    output,
+                    origin,
+                    mode,
+                } => {
+                    let inputs = [
+                        texture(&slots, executor, *destination)?,
+                        texture(&slots, executor, *source)?,
+                        texture(&slots, executor, *coverage)?,
+                    ];
+                    let output = texture(&slots, executor, *output)?;
+                    executor.composite(&inputs, &output, *origin, *mode);
+                }
                 Pass::Effect {
                     program,
                     input,
@@ -265,6 +281,44 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
 }
 ";
 
+/// The brush texture already contains coverage times premultiplied ink. The
+/// separate white mask recovers the untouched share even for transparent ink.
+const COMPOSITE: &str = r"
+@group(0) @binding(0) var destination: texture_2d<f32>;
+@group(0) @binding(1) var source: texture_2d<f32>;
+@group(0) @binding(2) var mask: texture_2d<f32>;
+@group(0) @binding(3) var<uniform> params: vec4i;
+
+@vertex
+fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    let uv = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let at = vec2i(position.xy);
+    let d = textureLoad(destination, at, 0);
+    let p = at - params.xy;
+    if (any(p < vec2i(0)) || any(p >= vec2i(textureDimensions(mask)))) {
+        return d;
+    }
+    let s = textureLoad(source, p, 0);
+    let c = textureLoad(mask, p, 0).a;
+    let keep = d * (1.0 - c);
+    switch params.z {
+        case -1: { return mix(d, s, c); } // Restore through a difference clip.
+        case 0: { return keep; }
+        case 1: { return keep + s; }
+        case 5: { return keep + s * d.a; }
+        case 6: { return keep + d * s.a; }
+        case 7: { return keep + s * (1.0 - d.a); }
+        case 10: { return keep + d * s.a + s * (1.0 - d.a); }
+        default: { return keep + s * d; } // Modulate.
+    }
+}
+";
+
 #[derive(Clone)]
 pub struct GpuTexture {
     texture: wgpu::Texture,
@@ -283,6 +337,7 @@ pub struct GpuPasses {
     programs: HashMap<u32, GpuProgram>,
     vertex: Option<wgpu::ShaderModule>,
     capture: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
+    composite: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
     sampler: Option<wgpu::Sampler>,
     /// The device runs programs as GLSL, whose uniform blocks std140 lays out.
     std140_blocks: bool,
@@ -295,6 +350,7 @@ impl GpuPasses {
             programs: HashMap::new(),
             vertex: None,
             capture: None,
+            composite: None,
             sampler: None,
             std140_blocks,
         }
@@ -711,6 +767,69 @@ impl GpuFrame<'_> {
         let commands = self.draw("Urivf effect capture", &input.view, pipeline, &[&group]);
         self.held.push(commands);
         Ok(())
+    }
+
+    fn composite(
+        &mut self,
+        inputs: &[GpuTexture; 3],
+        output: &GpuTexture,
+        origin: [i32; 2],
+        mode: i32,
+    ) {
+        const LABEL: &str = "Urivf coverage composite";
+        if self.passes.composite.is_none() {
+            let module = self
+                .device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(LABEL),
+                    source: wgpu::ShaderSource::Wgsl(COMPOSITE.into()),
+                });
+            let layout = self
+                .device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some(LABEL),
+                    entries: &[
+                        texture_entry(0, false),
+                        texture_entry(1, false),
+                        texture_entry(2, false),
+                        uniform_entry(3),
+                    ],
+                });
+            let pipeline = self.pipeline(
+                LABEL,
+                &[Some(&layout)],
+                &module,
+                "vertex",
+                &module,
+                "fragment",
+            );
+            self.passes.composite = Some((pipeline, layout));
+        }
+        let mut bytes = [0; 16];
+        for (chunk, value) in bytes.chunks_exact_mut(4).zip([origin[0], origin[1], mode]) {
+            chunk.copy_from_slice(&value.to_le_bytes());
+        }
+        let buffer = self.uniform(&bytes);
+        let (pipeline, layout) = self.passes.composite.as_ref().unwrap();
+        let input = |i: usize| wgpu::BindGroupEntry {
+            binding: i as u32,
+            resource: wgpu::BindingResource::TextureView(&inputs[i].view),
+        };
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(LABEL),
+            layout,
+            entries: &[
+                input(0),
+                input(1),
+                input(2),
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let commands = self.draw(LABEL, &output.view, pipeline, &[&group]);
+        self.held.push(commands);
     }
 
     fn effect(

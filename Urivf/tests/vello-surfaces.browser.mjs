@@ -124,6 +124,54 @@ try {
     assert.deepEqual(composited, [], api + ' pixels the browser composites');
     assert.equal(samples.length, 31);
     assert.deepEqual(result.pixels.mismatches, [], api + ' pixels');
+    const filters = result.filters;
+    assert.equal(filters.fault, undefined, api + ' filter GPU error');
+    assert.deepEqual(filters.mismatches, [], api + ' image filter pixels');
+    assert.equal(filters.readbacks, 0, api + ' filters stay on the GPU');
+    assert.deepEqual(filters.counts, {
+      image: 1,
+      nine: 1,
+      imageShader: 2,
+      rotation: 0,
+      diagonal: 0,
+      imageGamma: 1,
+      nonZero: 0,
+      evenOdd: 0,
+      clear: 0,
+      src: 0,
+      srcIn: 0,
+      dstIn: 0,
+      srcOut: 0,
+      dstATop: 0,
+      modulate: 0,
+      tintedCopy: 0,
+      pathBackdrop: 1,
+      lateClear: 0,
+      stroke: 0,
+      fractional: 0,
+      restore: 0,
+      dilate: 2,
+      erode: 4,
+      identity: 0,
+      edge: 2,
+      channels: 1,
+      bounds: 2,
+      dpr: 2,
+      clipped: 2,
+      backdrop: 2,
+      linearToSrgb: 1,
+      srgbToLinear: 1,
+      compose: 2,
+      wgsl: 0,
+    });
+    assert.deepEqual(filters.invalid, Array(3).fill('program-invalid'));
+    assert.deepEqual(filters.picture, ['frame-unsupported', [2], [15], ['effect without WGSL']]);
+    assert.deepEqual(filters.refused, [
+      ['frame-unsupported', ['image filter colorMode requires srcOver']],
+      ['frame-unsupported', ['runtime filter without a GPU program']],
+      ['frame-unsupported', ['effect without WGSL']],
+    ]);
+    assert.deepEqual(filters.previous, [], api + ' refused stages preserve the previous frame');
     const effects = result.effects;
     assert.equal(effects.fault, undefined, api + ' effect passes raise no GPU error');
     for (const name of ['backdrops', 'opacity', 'layers', 'shaders', 'lens']) {
@@ -168,7 +216,7 @@ try {
     assert.deepEqual(result.partial.mismatches, [], api + ' partial target');
     assert.equal(result.unsupported.stage, 'frame-unsupported');
     assert.deepEqual(result.unsupported.opcodes, [11]);
-    assert.deepEqual(result.unsupported.reasons, ['blend mode clear']);
+    assert.deepEqual(result.unsupported.reasons, ['runtime shader without a GPU program']);
     assert.equal(result.unsupported.afterwards, 'drawn');
     assert.deepEqual(result.sizes, ['frame-size', 'frame-size']);
     const textures = result.textures;

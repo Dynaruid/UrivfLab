@@ -3,7 +3,7 @@
 //!
 //! A paint either converts to something Vello draws the way CanvasKit does, or names the part
 //! it cannot draw. Color filters and inverted colors are folded into solid colors and gradient
-//! stops; on an image they are refused.
+//! stops. Images carry the filters to the GPU instead.
 
 use vello_gpu::color::{AlphaColor, Srgb};
 use vello_gpu::kurbo::{Affine, Cap, Join, Stroke};
@@ -79,6 +79,7 @@ pub struct Paint {
     /// `None` fills; a stroke of width 0 is a hairline one device pixel wide.
     pub stroke: Option<Stroke>,
     pub blend: BlendMode,
+    pub image_colors: Vec<ColorFilter>,
     pub anti_alias: bool,
     pub mask: Option<MaskBlur>,
     /// `filterQuality` of the paint, which an image draw uses.
@@ -99,8 +100,11 @@ fn shader_kind(code: u32) -> &'static str {
     }
 }
 
-/// Converts the blend mode a paint stores. Vello draws blend modes that keep the destination
-/// outside the source; the others are refused.
+/// Modulate multiplies premultiplied channels, unlike the separable multiply mode.
+/// Only the coverage pass consumes this combination.
+pub const MODULATE: BlendMode = BlendMode::new(Mix::Multiply, Compose::SrcIn);
+
+/// Destructive modes go through the planner, never Scene::set_blend_mode.
 pub fn blend_mode(index: u32) -> Result<BlendMode, Refusal> {
     let mix = |mix| Ok(BlendMode::new(mix, Compose::SrcOver));
     let compose = |compose| Ok(BlendMode::new(Mix::Normal, compose));
@@ -127,13 +131,13 @@ pub fn blend_mode(index: u32) -> Result<BlendMode, Refusal> {
         26 => mix(Mix::Saturation),
         27 => mix(Mix::Color),
         28 => mix(Mix::Luminosity),
-        0 => Err("blend mode clear"),
-        1 => Err("blend mode src"),
-        5 => Err("blend mode srcIn"),
-        6 => Err("blend mode dstIn"),
-        7 => Err("blend mode srcOut"),
-        10 => Err("blend mode dstATop"),
-        13 => Err("blend mode modulate"),
+        0 => compose(Compose::Clear),
+        1 => compose(Compose::Copy),
+        5 => compose(Compose::SrcIn),
+        6 => compose(Compose::DestIn),
+        7 => compose(Compose::SrcOut),
+        10 => compose(Compose::DestAtop),
+        13 => Ok(MODULATE),
         _ => Err("blend mode"),
     }
 }
@@ -189,7 +193,7 @@ fn pack(color: Rgba) -> u32 {
 
 /// A color filter applied to one color, the way Skia filters an unpremultiplied source.
 #[derive(Debug, Clone, PartialEq)]
-enum ColorFilter {
+pub enum ColorFilter {
     /// Blend `color` over the source with a Porter-Duff or separable mode.
     Mode {
         color: u32,
@@ -398,6 +402,7 @@ fn read_with(
         anti_alias: flags & 32 != 0,
         mask: None,
         quality: 0,
+        image_colors: Vec::new(),
         alpha,
     };
     let Some(effects) = command.effects else {
@@ -431,6 +436,17 @@ fn read_with(
     if header.flags & 4 != 0 {
         filters.push(ColorFilter::Matrix(INVERT));
     }
+    let image_draw = matches!(
+        records[command.head].op,
+        crate::wire::op::DRAW_IMAGE_RECT | crate::wire::op::DRAW_IMAGE_NINE
+    );
+    if image_draw || sections.shader.first().is_some_and(|head| head.color == 4) {
+        result.image_colors = std::mem::take(&mut filters);
+    }
+    if image_draw {
+        // Image draws ignore the paint shader, but use its alpha and color filters.
+        return Ok(result);
+    }
     let filter = |color: u32| -> Result<u32, Refusal> {
         let mut value = unpack(color);
         for filter in &filters {
@@ -439,9 +455,6 @@ fn read_with(
         Ok(pack(value))
     };
     if let Some(head) = sections.shader.first() {
-        if !filters.is_empty() && head.color == 4 {
-            return Err("color filter on an image shader");
-        }
         if !filters.is_empty() && head.color == RUNTIME_REFERENCE {
             return Err("color filter on a runtime shader");
         }
@@ -713,18 +726,18 @@ mod tests {
     }
 
     #[test]
+    fn only_destructive_modes_require_separate_coverage() {
+        for index in 0..=28 {
+            assert_eq!(
+                blend_mode(index).unwrap().is_destructive(),
+                matches!(index, 0 | 1 | 5 | 6 | 7 | 10 | 13)
+            );
+        }
+    }
+
+    #[test]
     fn refuses_what_it_cannot_draw() {
         let refused = |records: &[Record]| read(records).unwrap_err();
-        assert_eq!(
-            refused(&[
-                Record {
-                    flags: 5 << 6,
-                    ..fill(0)
-                },
-                record(op::DRAW_RECT, 0, &[]),
-            ]),
-            "blend mode srcIn"
-        );
         assert_eq!(
             refused(&[
                 fill(0),

@@ -9,7 +9,8 @@ import { ImageFilter } from '@urivf/core/ui/image-filter';
 import { MaskFilter } from '@urivf/core/ui/mask-filter';
 import { Paint } from '@urivf/core/ui/paint';
 import { Rect } from '@urivf/core/ui/rect';
-import { RuntimeShader } from '@urivf/core/ui/shader';
+import { Path } from '@urivf/core/ui/path';
+import { ImageShader, RuntimeShader } from '@urivf/core/ui/shader';
 import { loadVello } from '@urivf/vello-web/loader';
 import { VelloDisplay } from '/Urivf/sdk/dist/backends/browser/vello/display.js';
 import { openBrowserImage } from '/Urivf/sdk/dist/backends/browser/vello/image-decoders.js';
@@ -179,10 +180,14 @@ async function refusals(runtime, api) {
   const target = { width: 40, height: 40, scale: 2, left: 0, right: 40, bottom: 40 };
   const unsupported = {};
   try {
-    // Vello cannot clear what lies outside the drawn shape.
-    const clear = new Paint({ color: 0xff000000, blendMode: 'clear' });
+    // A shader without WGSL must still fail before submission.
+    const unsupportedPaint = new Paint({
+      shader: new RuntimeShader('half4 main(float2 p) { return half4(1); }', []),
+    });
     surface.submit(
-      encode(record(viewMetrics(20, 20), (c) => c.drawRect(Rect.fromLTWH(0, 0, 5, 5), clear))),
+      encode(
+        record(viewMetrics(20, 20), (c) => c.drawRect(Rect.fromLTWH(0, 0, 5, 5), unsupportedPaint)),
+      ),
       target,
     );
     unsupported.stage = 'accepted';
@@ -509,6 +514,9 @@ async function captures(runtime, api) {
     (c) => {
       c.drawRect(Rect.fromLTWH(0, 0, 15, 10), fill(0xffff0000));
       c.drawRect(Rect.fromLTWH(15, 0, 15, 5), fill(0x800000ff));
+      c.saveLayer(null, new Paint({ imageFilter: ImageFilter.dilate({ radiusX: 2, radiusY: 1 }) }));
+      c.drawRect(Rect.fromLTWH(24, 8, 1, 1), fill(0xff00ffff));
+      c.restore();
     },
     [
       { op: 'image', resource: stored.descriptor, rect: { x: 0, y: 10, width: 8, height: 6 } },
@@ -521,6 +529,9 @@ async function captures(runtime, api) {
     [5, 5, red],
     [20, 2, [0, 0, 128, 128]],
     [20, 8, nothing],
+    [22, 7, [0, 255, 255, 255]],
+    [26, 9, [0, 255, 255, 255]],
+    [27, 9, nothing],
     [1, 11, red],
     [6, 11, green],
     [1, 14, blue],
@@ -580,11 +591,16 @@ async function captures(runtime, api) {
   // rejects there; the view goes on and the request keeps nothing.
   const later = await resources.rasterizeAsync(captureOf(recording), 30, 20);
   result.laterRaw = compare(await later.readBytes('rawRgba'), 30, expected);
-  const clearing = record(viewMetrics(30, 20), (c) =>
-    c.drawRect(Rect.fromLTWH(0, 0, 4, 4), new Paint({ color: 0xff000000, blendMode: 'clear' })),
+  const unsupported = record(viewMetrics(30, 20), (c) =>
+    c.drawRect(
+      Rect.fromLTWH(0, 0, 4, 4),
+      new Paint({
+        shader: new RuntimeShader('half4 main(float2 p) { return half4(1); }', []),
+      }),
+    ),
   );
   const before = { ...held };
-  result.refused = await resources.rasterizeAsync(captureOf(clearing), 30, 20).then(
+  result.refused = await resources.rasterizeAsync(captureOf(unsupported), 30, 20).then(
     () => 'resolved',
     (error) => error.stage,
   );
@@ -812,6 +828,504 @@ async function lifetime(runtime, api) {
   return { ...counts, outstanding: outstanding.size, generation: display.surfaceGeneration };
 }
 
+// Exercise the effect path with no GLSL and no SkSL.
+function wgslOnly({ webgl2, ...asset }) {
+  return { ...asset, bindings: webgl2.bindings };
+}
+
+async function filterPixels(runtime, api, probe, quadrants) {
+  const canvas = canvasOf(7, 7);
+  const surface = await runtime.open(canvas, api);
+  const programs = programTable(surface);
+  const metrics = { ...viewMetrics(7, 7), physicalWidth: 7, physicalHeight: 7, scale: 1 };
+  const target = { width: 7, height: 7, scale: 1, left: 0, right: 7, bottom: 7 };
+  const bounds = Rect.fromLTWH(0, 0, 7, 7);
+  const center = Rect.fromLTWH(3, 3, 1, 1);
+  const radii = { radiusX: 2, radiusY: 1 };
+  const grow = ImageFilter.dilate(radii);
+  const shrink = ImageFilter.erode(radii);
+  const red = [255, 0, 0, 255];
+  const clear = [0, 0, 0, 0];
+  const dot = new Uint8Array(7 * 7 * 4);
+  dot.set(red, 24 * 4);
+  surface.registerImage(1, 1, 7, 7, dot);
+  const image = (c) => c.image({ id: 'dot', generation: 1 }, bounds);
+  const layer =
+    (imageFilter, draw, area = null, color = 0xff000000) =>
+    (c) => {
+      c.saveLayer(area, new Paint({ imageFilter, color }));
+      draw(c);
+      c.restore();
+    };
+  const encodeDraw = (draw) =>
+    encodeFrame(
+      record(metrics, draw),
+      (resource) => (resource.id === 'top' ? { id: 3, generation: 1 } : resolve()),
+      { format: 'web', programs },
+    );
+  const out = { mismatches: [], counts: {}, refused: [], readbacks: 0 };
+  const grid = (pixel) =>
+    Array.from({ length: 49 }, (_, n) => {
+      const x = n % 7,
+        y = Math.floor(n / 7);
+      return [x, y, pixel(x, y)];
+    });
+  const original = grid((x, y) => (x === 3 && y === 3 ? red : clear));
+  const expanded = grid((x, y) => (Math.abs(x - 3) <= 2 && Math.abs(y - 3) <= 1 ? red : clear));
+  // Count GPU readbacks only in ordinary frame submission, excluding the test's canvas copy.
+  const [prototype, method] =
+    api === 'webgpu'
+      ? [GPUCommandEncoder.prototype, 'copyTextureToBuffer']
+      : [WebGL2RenderingContext.prototype, 'readPixels'];
+  const originalRead = prototype[method];
+  function check(name, draw, samples, placement = target) {
+    const bytes = encodeDraw(draw);
+    prototype[method] = function (...args) {
+      out.readbacks++;
+      return originalRead.apply(this, args);
+    };
+    try {
+      out.counts[name] = surface.submit(bytes, placement).effects.builtins;
+    } finally {
+      prototype[method] = originalRead;
+    }
+    const mismatches = compare(read(canvas), 7, samples);
+    if (mismatches.length) out.mismatches.push({ name, mismatches });
+  }
+  try {
+    const green = [0, 255, 0, 255];
+    const blue = [0, 0, 255, 255];
+    const resource = { id: 'dot', generation: 1 };
+    const matrix = ColorFilter.matrix(swapRedGreen);
+    const top = new Uint8Array(7 * 7 * 4);
+    top.set([64, 32, 16, 128], (7 + 2) * 4);
+    surface.registerImage(3, 1, 7, 7, top);
+    check(
+      'imageGamma',
+      (c) =>
+        c.addCommands([
+          {
+            op: 'drawImageRect',
+            resource: { id: 'top', generation: 1 },
+            src: bounds,
+            dst: bounds,
+            paint: new Paint({ colorFilter: ColorFilter.linearToSrgbGamma() }).snapshot(),
+          },
+        ]),
+      [
+        [2, 1, [188, 137, 99, 128]],
+        [2, 5, clear],
+        [0, 0, clear],
+      ],
+    );
+    // The matrix leaves the default black paint unchanged. It must operate on texels.
+    check(
+      'image',
+      (c) =>
+        c.addCommands([
+          {
+            op: 'drawImageRect',
+            resource,
+            src: bounds,
+            dst: bounds,
+            paint: new Paint({ colorFilter: matrix }).snapshot(),
+          },
+        ]),
+      [
+        [3, 3, green],
+        [0, 0, clear],
+      ],
+    );
+    check(
+      'nine',
+      (c) =>
+        c.addCommands([
+          {
+            op: 'drawImageNine',
+            resource,
+            center,
+            dst: bounds,
+            paint: new Paint({
+              color: 0x80000000,
+              colorFilter: ColorFilter.mode(0xff0000ff, 'srcIn'),
+            }).snapshot(),
+          },
+        ]),
+      [
+        [3, 3, [0, 0, 255, 128]],
+        [2, 3, clear],
+        [0, 0, clear],
+      ],
+    );
+    check(
+      'imageShader',
+      (c) => {
+        const shader = new ImageShader(
+          resource,
+          'clamp',
+          'clamp',
+          [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        );
+        c.drawRect(bounds, new Paint({ shader, colorFilter: matrix, invertColors: true }));
+      },
+      [
+        [3, 3, [255, 0, 255, 255]],
+        [1, 2, clear],
+      ],
+    );
+    check(
+      'tintedCopy',
+      (c) => {
+        c.drawRect(bounds, fill(0xff0000ff));
+        c.addCommands([
+          {
+            op: 'drawImageRect',
+            resource,
+            src: bounds,
+            dst: bounds,
+            paint: new Paint({
+              blendMode: 'src',
+              colorFilter: ColorFilter.mode(0xff00ff00, 'screen'),
+            }).snapshot(),
+          },
+        ]);
+      },
+      [
+        [3, 3, [255, 255, 0, 255]],
+        [0, 0, green],
+      ],
+    );
+    check(
+      'rotation',
+      (c) => {
+        c.save();
+        c.translate(7, 0);
+        c.rotate(Math.PI / 2);
+        c.drawRect(bounds, new Paint({ shader: new RuntimeShader(wgslOnly(quadrants), [3, 3]) }));
+        c.restore();
+      },
+      [
+        [5, 1, red],
+        [5, 5, [255, 255, 0, 255]],
+        [1, 1, blue],
+        [1, 5, [0, 255, 255, 255]],
+      ],
+    );
+    check(
+      'diagonal',
+      (c) => {
+        c.save();
+        c.translate(3.5, 3.5);
+        c.rotate(Math.PI / 4);
+        c.translate(-3.5, -3.5);
+        c.drawRect(
+          bounds,
+          new Paint({ shader: new RuntimeShader(wgslOnly(quadrants), [3.5, 3.5]) }),
+        );
+        c.restore();
+      },
+      [
+        [3, 1, red],
+        [5, 3, [255, 255, 0, 255]],
+        [1, 3, blue],
+        [3, 5, [0, 255, 255, 255]],
+        [0, 0, clear],
+      ],
+    );
+    for (const fillType of ['nonZero', 'evenOdd']) {
+      check(
+        fillType,
+        (c) => {
+          c.drawRect(bounds, fill(0xffff0000));
+          const path = new Path();
+          path.fillType = fillType;
+          path.addRect(Rect.fromLTWH(1, 1, 3, 4));
+          path.addRect(Rect.fromLTWH(3, 1, 3, 4));
+          c.save();
+          c.clipPath(path, { clipOp: 'difference' });
+          c.drawRect(bounds, fill(0xff0000ff));
+          c.restore();
+          c.drawRect(Rect.fromLTWH(2, 2, 1, 1), fill(0xff00ff00));
+        },
+        [
+          [0, 0, blue],
+          [1, 3, red],
+          [2, 2, green],
+          [3, 3, fillType === 'nonZero' ? red : blue],
+          [5, 2, red],
+          [5, 6, blue],
+        ],
+      );
+    }
+    const quarterRed = [255, 0, 0, 64];
+    for (const [blendMode, expected] of [
+      ['clear', clear],
+      ['src', clear],
+      ['srcIn', [0, 0, 255, 32]],
+      ['dstIn', [255, 0, 0, 32]],
+      ['srcOut', [0, 0, 255, 96]],
+      ['dstATop', [64, 0, 191, 128]],
+      ['modulate', [255, 0, 0, 32]],
+    ]) {
+      check(
+        blendMode,
+        (c) => {
+          c.drawRect(bounds, fill(0x40ff0000));
+          const color =
+            blendMode === 'src' ? 0 : blendMode === 'modulate' ? 0x80ff00ff : 0x800000ff;
+          c.drawRect(Rect.fromLTWH(1, 2, 4, 3), new Paint({ blendMode, color }));
+        },
+        grid((x, y) => (x >= 1 && x < 5 && y >= 2 && y < 5 ? expected : quarterRed)),
+      );
+    }
+    check(
+      'lateClear',
+      (c) => {
+        c.drawRect(bounds, fill(0xffff0000));
+        c.save();
+        c.clipRect(Rect.fromLTWH(0, 2, 4, 2));
+        c.addCommands([{ op: 'clear', color: 0x800000ff }]);
+        c.restore();
+      },
+      [
+        [1, 1, red],
+        [1, 2, [0, 0, 255, 128]],
+        [5, 2, red],
+      ],
+    );
+    check(
+      'pathBackdrop',
+      (c) => {
+        c.saveLayer(null, new Paint({ color: 0x80000000 }));
+        c.drawRect(bounds, fill(0xffff0000));
+        c.save();
+        const cut = new Path();
+        cut.moveTo(0, 0);
+        cut.lineTo(6, 0);
+        cut.lineTo(0, 6);
+        cut.close();
+        c.clipPath(cut, { clipOp: 'difference' });
+        c.drawRect(bounds, new Paint({ blendMode: 'clear' }));
+        c.saveBackdropFilter(new Paint({ imageFilter: ImageFilter.dilate({ radiusX: 2 }) }));
+        c.restore();
+        c.restore();
+        c.restore();
+      },
+      [
+        [1, 1, [255, 0, 0, 128]],
+        [5, 1, [255, 0, 0, 128]],
+        [6, 6, clear],
+      ],
+    );
+    check(
+      'stroke',
+      (c) => {
+        c.drawRect(bounds, fill(0xffff0000));
+        c.drawRect(
+          Rect.fromLTWH(1.5, 1.5, 4, 4),
+          new Paint({ style: 'stroke', strokeWidth: 1, blendMode: 'src', color: 0 }),
+        );
+      },
+      [
+        [0, 0, red],
+        [1, 3, clear],
+        [3, 3, red],
+        [5, 4, clear],
+      ],
+    );
+    check(
+      'fractional',
+      (c) => {
+        c.drawRect(bounds, fill(0xffff0000));
+        c.save();
+        c.clipRect(Rect.fromLTWH(0, 0, 4, 7));
+        c.drawRect(Rect.fromLTWH(1.5, 1, 5, 4), new Paint({ blendMode: 'src', color: 0x800000ff }));
+        c.restore();
+      },
+      [
+        [0, 2, red],
+        [1, 2, [170, 0, 85, 192]],
+        [2, 2, [0, 0, 255, 128]],
+        [4, 2, red],
+      ],
+    );
+    check(
+      'restore',
+      (c) => {
+        c.drawRect(bounds, fill(0xffff0000));
+        c.saveLayer(Rect.fromLTWH(2, 2, 3, 3), new Paint({ blendMode: 'src' }));
+        c.drawRect(center, fill(0xff0000ff));
+        c.restore();
+      },
+      [
+        [1, 1, red],
+        [2, 2, clear],
+        [3, 3, blue],
+        [4, 4, clear],
+        [5, 5, red],
+      ],
+    );
+    check('dilate', layer(grow, image), expanded);
+    check('erode', layer(ImageFilter.compose({ outer: shrink, inner: grow }), image), original);
+    check('identity', layer(ImageFilter.erode(), image), original);
+    check(
+      'edge',
+      layer(shrink, (c) => c.drawRect(bounds, fill(0xffff0000))),
+      grid((x, y) => (x >= 2 && x <= 4 && y >= 1 && y <= 5 ? red : clear)),
+    );
+    check(
+      'channels',
+      layer(ImageFilter.dilate({ radiusX: 1 }), (c) => {
+        c.drawRect(center, fill(0x80ff0000));
+        c.drawRect(Rect.fromLTWH(4, 3, 1, 1), fill(0xff0000ff));
+      }),
+      [
+        [2, 3, [255, 0, 0, 128]],
+        [3, 3, [128, 0, 255, 255]],
+        [5, 3, [0, 0, 255, 255]],
+      ],
+    );
+    check(
+      'bounds',
+      layer(grow, (c) => c.drawRect(center, fill(0xffff0000)), center),
+      expanded,
+    );
+    check(
+      'dpr',
+      layer(ImageFilter.dilate({ radiusX: 1, radiusY: 0.5 }), (c) =>
+        c.drawRect(Rect.fromLTWH(1.5, 1.5, 0.5, 0.5), fill(0xffff0000)),
+      ),
+      expanded,
+      { ...target, scale: 2 },
+    );
+    // The sample is outside the clip. Only the output inside the clip is composited.
+    for (const backdrop of [false, true]) {
+      check(
+        backdrop ? 'backdrop' : 'clipped',
+        (c) => {
+          const draw = (c) => c.drawRect(center, fill(0x80ff0000));
+          if (backdrop) draw(c);
+          c.save();
+          c.clipRect(Rect.fromLTWH(5, 3, 1, 1));
+          if (backdrop) {
+            c.saveBackdropFilter(new Paint({ imageFilter: grow }));
+            c.restore();
+          } else layer(grow, draw, null, 0x80000000)(c);
+          c.restore();
+        },
+        grid((x, y) =>
+          y === 3 && ((backdrop && x === 3) || x === 5) ? [255, 0, 0, backdrop ? 128 : 64] : clear,
+        ),
+      );
+    }
+    const half = (c) => c.drawRect(center, fill(0x80804020));
+    check('linearToSrgb', layer(ColorFilter.linearToSrgbGamma(), half), [
+      [3, 3, [188, 137, 99, 128]],
+      [0, 0, clear],
+    ]);
+    check('srgbToLinear', layer(ColorFilter.srgbToLinearGamma(), half), [
+      [3, 3, [55, 14, 4, 128]],
+      [0, 0, clear],
+    ]);
+    check(
+      'compose',
+      layer(
+        ImageFilter.compose({
+          outer: ColorFilter.matrix(swapRedGreen),
+          inner: ColorFilter.mode(0x80ff0000, 'srcOver'),
+        }),
+        (c) => c.drawRect(center, fill(0x800000ff)),
+      ),
+      [
+        [3, 3, [0, 170, 85, 192]],
+        [0, 0, [0, 255, 0, 128]],
+      ],
+    );
+    check(
+      'wgsl',
+      layer(
+        ImageFilter.shader({ effect: wgslOnly(probe), uniforms: [0, 1, 1, 0, 1] }, { bounds }),
+        image,
+      ),
+      [
+        [3, 3, [0, 0, 255, 255]],
+        [0, 0, clear],
+      ],
+    );
+
+    const builtin = JSON.parse(builtinEffectPrograms.find(([id]) => id === 6)[1]);
+    out.invalid = [];
+    for (const change of [{ sampler: true }, { parameters: 16 }, { entryPoint: 'missing' }]) {
+      try {
+        surface.registerProgram(100, { ...builtin, wgsl: { ...builtin.wgsl, ...change } });
+        out.invalid.push('accepted');
+      } catch (error) {
+        out.invalid.push(error.stage);
+      }
+    }
+    for (const filter of [
+      ColorFilter.mode(0xff00ff00, 'src'),
+      ImageFilter.shader(
+        {
+          source: 'uniform shader child; half4 main(float2 p) { return child.eval(p); }',
+          uniforms: [],
+        },
+        { bounds },
+      ),
+      ImageFilter.webGL2Backdrop(probe.webgl2, { bounds, parameters: new Uint8Array(48) }),
+    ]) {
+      surface.stage(encodeDraw(image), target);
+      try {
+        surface.stage(encodeDraw(layer(filter, image)), target);
+        out.refused.push('accepted');
+      } catch (error) {
+        out.refused.push([error.stage, error.unsupported?.reasons]);
+      }
+      try {
+        surface.present();
+        out.refused.push('stale present');
+      } catch (error) {
+        if (error.stage !== 'frame-scene') throw error;
+      }
+    }
+    // The picture path must survive the rejection of a nested legacy program.
+    surface.registerPicture(
+      2,
+      1,
+      encodeDraw(
+        layer(
+          ImageFilter.webGL2Backdrop(probe.webgl2, { bounds, parameters: new Uint8Array(48) }),
+          image,
+        ),
+      ),
+    );
+    try {
+      surface.stage(
+        encodeFrame(
+          record(metrics, () => {}, [{ op: 'drawPicture', resource: pictureResource }]),
+          () => ({ id: 2, generation: 1 }),
+          { format: 'web', programs },
+        ),
+        target,
+      );
+    } catch (error) {
+      out.picture = [
+        error.stage,
+        error.unsupported?.pictures,
+        error.unsupported?.opcodes,
+        error.unsupported?.reasons,
+      ];
+    }
+    out.previous = compare(read(canvas), 7, [[3, 3, [0, 0, 255, 255]]]);
+    await completion(surface);
+    out.fault = surface.takeFault();
+    return out;
+  } finally {
+    surface.dispose();
+    canvas.remove();
+  }
+}
+
 /** Gives the surface the SDK's effects, and app effects as frames name them. */
 function programTable(surface) {
   for (const [id, program] of builtinEffectPrograms)
@@ -924,11 +1438,11 @@ async function effects(runtime, api, probe, quadrants) {
     [],
     0xffffffff,
   );
-  // The SkSL is never read here: the surface runs the counterpart.
+  // Paint the quadrants from WGSL and binding metadata alone.
   const shaderPaint = (color) =>
     new Paint({
       color,
-      shader: new RuntimeShader('half4 main(float2 p) { return half4(1); }', [30, 20], quadrants),
+      shader: new RuntimeShader(wgslOnly(quadrants), [30, 20]),
     });
   const shaders = record(
     viewMetrics(60, 40),
@@ -1322,6 +1836,7 @@ try {
   for (const api of ['webgpu', 'webgl2']) {
     const result = (results[api] = {});
     result.effects = await effects(runtime, api, probe, quadrants);
+    result.filters = await filterPixels(runtime, api, probe, quadrants);
     result.pixels = await pixels(runtime, api);
     result.partial = await partial(runtime, api);
     Object.assign(result, await refusals(runtime, api));

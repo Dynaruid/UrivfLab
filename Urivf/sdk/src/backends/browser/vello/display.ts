@@ -252,7 +252,7 @@ export class VelloDisplay implements DirectDisplay {
     { lease: ResourceLease; started: number; waiting: Set<VelloSurface> }
   >();
   /** Rejects each capture read the GPU has not answered yet. */
-  private readonly reads = new Set<(error: Error) => void>();
+  private readonly reads = new Map<(error: unknown) => void, { error: unknown } | undefined>();
   /** Platform-view foregrounds by canvas, each with a surface of its own. */
   private readonly foregrounds = new Map<HTMLCanvasElement, Foreground>();
   /** Surfaces of foregrounds let go, kept until the GPU is done with the frames they drew. */
@@ -377,16 +377,18 @@ export class VelloDisplay implements DirectDisplay {
         return Promise.reject(error);
       }
       return new Promise((resolve, reject) => {
-        const fail = (error: Error) => {
+        const fail = (error: unknown) => {
           if (this.reads.delete(fail)) reject(error);
         };
-        this.reads.add(fail);
+        this.reads.set(fail, undefined);
         read.then(
           (pixels) => {
             if (this.reads.delete(fail)) resolve(pixels);
           },
           (error: unknown) => {
-            if (this.reads.delete(fail)) reject(error);
+            // A pending map can reject before the browser reports device loss. Settle
+            // failures on the next scheduled poll, after checking the owning surface.
+            if (this.reads.has(fail)) this.reads.set(fail, { error });
           },
         );
         // WebGL2 answers a read from a later poll.
@@ -397,7 +399,7 @@ export class VelloDisplay implements DirectDisplay {
 
   /** No surface answers the capture reads in flight any more. */
   private failReads(reason: string): void {
-    for (const fail of [...this.reads]) fail(new Error(reason));
+    for (const fail of this.reads.keys()) fail(new Error(reason));
   }
 
   private install(surface: VelloSurface): void {
@@ -796,11 +798,17 @@ export class VelloDisplay implements DirectDisplay {
     // Nothing is staged yet; the frame waits for the surfaces still opening.
     if (layers.some(({ foreground }) => !foreground.surface))
       return { status: 'rejected', reason: 'busy' };
-    // Every surface builds and checks its part before any draws, so a part one refuses
-    // reaches no GPU and the frame may still be drawn whole with the same lease.
-    const staged: VelloSurface[] = [];
+    // A rejected stage invalidates the entire split frame, including any plan left
+    // on a surface we have not reached yet. Keep their last presented contents.
     const discard = () => {
-      for (const each of staged) each.discard();
+      for (const each of [surface, ...layers.map(({ foreground }) => foreground.surface!)]) {
+        try {
+          each.discard();
+        } catch (error) {
+          // A trapped module must not mask the original failure or skip the other surfaces.
+          this.report.failure('vello-frame', error);
+        }
+      }
     };
     const timing = { encode: 0, stage: 0, present: 0 };
     let result: VelloFrameResult, encodedBytes: number, uploadBytes: number;
@@ -810,7 +818,6 @@ export class VelloDisplay implements DirectDisplay {
       const bytes = this.encodePart(frame, composition?.background, this.programs, timing);
       encodedBytes = bytes.byteLength;
       [result, rasterized] = this.stage(surface, bytes, target, timing);
-      staged.push(surface);
     } catch (error) {
       discard();
       return this.refuse(error);
@@ -823,20 +830,13 @@ export class VelloDisplay implements DirectDisplay {
         const bytes = this.encodePart(frame, range, this.programsOn(foreground), timing);
         encodedBytes += bytes.byteLength;
         const [part, count] = this.stage(layer, bytes, target, timing);
-        staged.push(layer);
         results.push(part);
         rasterized += count;
       } catch (error) {
         discard();
-        this.report.failure('vello-frame', error);
-        const unsupported = unsupportedOf(error);
-        if (unsupported) this.report.refused(unsupported);
-        // A foreground that failed this way may hold resources half registered.
-        this.dropForeground(foreground);
-        throw new CompositionError(
-          'A platform-view foreground cannot draw its part of the frame: ' + message(error),
-          { cause: error },
-        );
+        // A stage failure is a frame failure. CompositionError would retry the
+        // frame without its platform views and overwrite the previous background.
+        return this.refuse(error);
       }
     }
     const presenting = performance.now();
@@ -1016,6 +1016,9 @@ export class VelloDisplay implements DirectDisplay {
       this.lose();
       this.recover();
       return;
+    }
+    for (const [fail, failure] of this.reads) {
+      if (failure) fail(failure.error);
     }
     // The surface reports each frame once; one it did not receive is not ours to retire.
     for (const [each, sequences] of done)

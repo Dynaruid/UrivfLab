@@ -136,6 +136,7 @@ export function encodePaintEffects(
     for (let at = 0; at < values.length; at += 6) record(30, 0, values.slice(at, at + 6));
   };
   const program = (source: string, uniforms: readonly number[]) => {
+    if (!source) throw new TypeError('A WGSL-only effect requires a Vello program reference');
     const packed: number[] = [];
     for (let n = 0; n < source.length; n += 3)
       packed.push(
