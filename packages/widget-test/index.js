@@ -4,6 +4,8 @@ import { createRequire } from 'node:module';
 import { sameKey } from '@urivf/core/foundation/key';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
 import { widgetApplication } from '@urivf/core/framework/widgets/root';
+import { ImageService } from '@urivf/core/hosting/images';
+import { FramePictureService } from '@urivf/core/hosting/pictures';
 import { webTaffySession } from '@urivf/core/hosting/taffy-web';
 import { MethodCall } from '@urivf/core/services/message-codec';
 import { JSONMethodCodec, StandardMethodCodec } from '@urivf/core/services/message-codecs';
@@ -12,6 +14,14 @@ import { installOsServices } from '@urivf/sdk/runtime/os-services';
 import { PluginPlatformMessagePort } from '@urivf/sdk/runtime/plugin-port';
 
 const empty = () => {};
+const unavailable = (what) => async () => {
+  throw new Error('Widget tests have no ' + what);
+};
+// A widget may read the platform before mountWidget configures it, for example in the
+// constructor of a MaterialApp built outside the call.
+const defaultPlatform = Object.freeze({ kind: 'web', operatingSystem: 'unknown' });
+if (FoundationPlatform.hostEnvironment.operatingSystem === 'unknown')
+  FoundationPlatform.configure(defaultPlatform);
 const noDisplay = () => {
   throw new Error('Widget tests have no display canvas');
 };
@@ -49,6 +59,10 @@ async function openSkia() {
       registerFont: (family, bytes) => library.registerFont(family, bytes),
       text: library,
       paths: library,
+      images: {
+        createRgbaFrame: (bytes, width, height) => library.createRgbaFrame(bytes, width, height),
+        instantiateCodec: (bytes, options) => library.instantiateBrowserImageCodec(bytes, options),
+      },
       dispose: () => library.dispose(),
     };
   };
@@ -78,6 +92,7 @@ async function openVello() {
       registerFont: (family, bytes) => backend.fonts.registerFont(family, bytes),
       text: backend.text,
       paths: backend.paths,
+      images: backend.images,
       dispose: () => backend.dispose(),
     };
   };
@@ -91,7 +106,7 @@ export async function mountWidget(widget, options = {}) {
   const library = (await openRenderer())(owner);
   const taffy = options.openLayout?.() ?? webTaffySession(module);
   const originalPlatform = FoundationPlatform.hostEnvironment;
-  const target = options.platform ?? { kind: 'web', operatingSystem: 'unknown' };
+  const target = options.platform ?? defaultPlatform;
   const metrics = {
     logicalWidth: options.width ?? 400,
     logicalHeight: options.height ?? 320,
@@ -109,6 +124,7 @@ export async function mountWidget(widget, options = {}) {
     nodes = [],
     font,
     handlesBack = false,
+    clipboard = '',
     submitted = 0;
   const ticks = new Set();
   const errors = [];
@@ -117,14 +133,14 @@ export async function mountWidget(widget, options = {}) {
   const backCodec = new StandardMethodCodec();
   installOsServices(port, {
     readEnvironment: () => ({
-      locales: ['en-US'],
+      locales: options.locales ?? ['en-US'],
       localeSource: 'runtime',
       brightness: 'light',
       lifecycle: 'resumed',
       textScale: 1,
       capabilities: {
-        clipboardRead: 'unavailable',
-        clipboardWrite: 'unavailable',
+        clipboardRead: 'available',
+        clipboardWrite: 'available',
         navigation: 'available',
       },
     }),
@@ -133,9 +149,20 @@ export async function mountWidget(widget, options = {}) {
       handlesBack = enabled;
     },
     pop: () => options.onUnhandledBack?.(),
+    playSystemSound: empty,
+    vibrateHapticFeedback: empty,
+    systemChrome: empty,
+    readText: async () => clipboard,
+    async writeText(text) {
+      clipboard = text;
+    },
+    hasStrings: async () => clipboard !== '',
   });
 
-  const definition = widgetApplication({ id: owner.id, createRoot: () => widget });
+  const definition = widgetApplication({
+    id: owner.id,
+    createRoot: () => (typeof widget === 'function' ? widget() : widget),
+  });
   const application = await bootstrapApplication(definition, {
     identity: { target: 'web' },
     foundationPlatform: target,
@@ -178,6 +205,27 @@ export async function mountWidget(widget, options = {}) {
     readDefaultFont: () => font,
     text: { create: () => library.text },
     paths: library.paths,
+    // Scenes are divided into pictures as in the browser. Nothing is drawn.
+    pictures: {
+      create: (resources) =>
+        new FramePictureService(resources, { compile: () => ({ bytes: 0, retire: empty }) }, owner),
+    },
+    images: {
+      create: (resources, clock, time) =>
+        new ImageService(
+          resources,
+          {
+            createRgbaFrame: library.images.createRgbaFrame,
+            instantiateCodec: library.images.instantiateCodec,
+            loadAsset: options.loadAsset
+              ? async (key) => options.loadAsset(key)
+              : unavailable('image assets'),
+            loadNetwork: unavailable('network'),
+          },
+          clock,
+          time,
+        ),
+    },
     editing: {
       capabilities: {
         indexUnit: 'utf16',
@@ -220,7 +268,8 @@ export async function mountWidget(widget, options = {}) {
     },
     platformMessages: port,
     initializePlatformServices: true,
-    reportError: (error) => errors.push(error),
+    onError: (error) => errors.push(error),
+    reportError: options.reportError ?? (({ exception }) => errors.push(exception)),
   }).catch(async (error) => {
     await Promise.allSettled([
       Promise.resolve().then(() => taffy.close()),
@@ -333,6 +382,12 @@ export async function mountWidget(widget, options = {}) {
       },
       get handlesBack() {
         return handlesBack;
+      },
+      get clipboard() {
+        return clipboard;
+      },
+      set clipboard(text) {
+        clipboard = text;
       },
       popRoute: () => dispatch('flutter/navigation', navigationCodec, 'popRoute'),
       backGesture(method, motion) {

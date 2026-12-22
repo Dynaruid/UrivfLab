@@ -2,7 +2,7 @@
 // Browser OS text-input transport. Core owns the document, painting and geometry.
 import type { EditingBinding, EditingOptions } from '@urivf/core/hosting/interaction';
 import type { Rect, TextEditingValue, TextInputGeometry, ViewOwner } from '@urivf/core/ui/types';
-import { freezeEditing, freezeTextInputGeometry } from '@urivf/core/ui/editing';
+import { freezeEditing, freezeTextInputGeometry, shortenEdit } from '@urivf/core/ui/editing';
 import { sameOwner } from '@urivf/core/ui/frame';
 import { textOffset } from '@urivf/core/ui/text';
 
@@ -163,6 +163,11 @@ export function createBrowserEditContext({
     );
   const emit = (source: 'native' | 'programmatic') => {
     if (source === 'native' && !canceling && !admitsInput()) return;
+    const shortened = shortenEdit(value.text, context.text);
+    if (shortened) {
+      context.updateText(0, context.text.length, shortened.text);
+      context.updateSelection(shortened.caret, shortened.caret);
+    }
     value = freezeEditing({
       text: context.text,
       selection: { anchor: context.selectionStart, focus: context.selectionEnd },

@@ -4,7 +4,7 @@ import { RasterizationPendingError } from './rasterization.ts';
 import type { Picture, PictureCapture, PictureResourceProvider } from '../ui/picture.ts';
 import type { PaintCommand, ResourceDescriptor, ResourceId, ViewOwner } from '../ui/types.ts';
 import type { ResourceRegistry, ResourceLease } from './resources.ts';
-import { paintFrameLimits, resourceKey } from '../ui/frame.ts';
+import { resourceKey, sceneLimits } from '../ui/frame.ts';
 
 export interface NativeFramePicture {
   readonly bytes: number;
@@ -27,10 +27,10 @@ interface Entry {
   cancel: () => void;
 }
 // A composition snapshot owns its leaves even before GPU admission. Allow one
-// bounded frame being built plus the renderer's two admitted frames and the LRU.
+// scene being built plus the renderer's two admitted frames and the LRU.
 const limits = Object.freeze({
   entries: 64,
-  live: paintFrameLimits.commands * 3 + 64,
+  live: sceneLimits.layers * 3 + 64,
   bytes: 32 * 1024 * 1024,
 });
 /** App-local native picture LRU. Eviction drops a producer, never an admitted GPU lease. */

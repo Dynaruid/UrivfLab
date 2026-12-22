@@ -1,4 +1,5 @@
 import { finishOwnedDisposal } from '../../runtime/owned-disposal.ts';
+import type { FlutterErrorDetails } from '@urivf/core/foundation/assertions';
 import type { ApplicationDefinition } from '@urivf/core/hosting/runtime';
 import type { CSSProperties } from 'react';
 import { useEffect, useRef } from 'react';
@@ -13,7 +14,10 @@ export interface WebSurfaceProps {
   >;
   readonly style?: CSSProperties;
   readonly onReady?: (application: WebApplication) => void;
+  /** The application did not start, or failed and closed. */
   readonly onError?: (error: unknown) => void;
+  /** An error was recorded and recovered from; the application keeps running. */
+  readonly reportError?: (details: FlutterErrorDetails) => void;
 }
 /** StrictMode serializes each canvas's start and drain. */
 export function ApplicationSurface(properties: WebSurfaceProps) {
@@ -49,6 +53,7 @@ export function ApplicationSurface(properties: WebSurfaceProps) {
         input: input.current!,
         button: button.current!,
         ...(properties.onError ? { onError: properties.onError } : {}),
+        ...(properties.reportError ? { reportError: properties.reportError } : {}),
       });
       if (!alive) {
         await finishOwnedDisposal(() => application!.dispose());

@@ -5,6 +5,7 @@ import {
   captureBorrowedFrame,
   freezeFrame,
   isCapturedFrame,
+  paintFrameLimits,
   resourceKey,
   disposeFrame,
 } from './frame.ts';
@@ -45,6 +46,13 @@ const uint32 = (value: number, label: string) => {
   );
   return value;
 };
+/** Numbers of one record while a frame is encoded: op, color, six values, flags, id, generation. */
+const recordFields = 11;
+const keptFields = recordFields * paintFrameLimits.commands;
+const noValues: readonly number[] = [];
+// The records of one frame after another go through this array. An encode takes it while it runs:
+// a resolver may encode the picture it prepares, and that encode then makes its own.
+let spareFields: Float64Array | undefined;
 /** Wire 11 adds bounded runtime shaders; native replay retains wires1..10. */
 export function encodeFrame(
   frame: PaintFrame,
@@ -56,9 +64,11 @@ export function encodeFrame(
         ? frame
         : captureBorrowedFrame(frame.token, frame.commands)
       : freezeFrame(frame.token, frame.commands),
-    records: number[][] = [],
     bindings = new Map<string, NativeFrameResource>(),
     ids = new Map<number, string>();
+  let fields = spareFields ?? new Float64Array(recordFields * 256),
+    used = 0;
+  spareFields = undefined;
   try {
     function native(resource: ResourceId): NativeFrameResource {
       const key = resourceKey(resource),
@@ -78,22 +88,29 @@ export function encodeFrame(
       ids.set(id, key);
       return result;
     }
+    /** Adds a record with the six values that start at `from`. Missing values are zero. */
     const record = (
       op: number,
       color = 0,
-      values: readonly number[] = [],
+      values = noValues,
       flags = 0,
       id = 0,
       generation = 0,
-    ) =>
-      records.push([
-        op,
-        color,
-        ...Array.from({ length: 6 }, (_, i) => values[i] ?? 0),
-        flags,
-        id,
-        generation,
-      ]);
+      from = 0,
+    ) => {
+      if (used === fields.length) {
+        const grown = new Float64Array(fields.length * 2);
+        grown.set(fields);
+        fields = grown;
+      }
+      fields[used] = op;
+      fields[used + 1] = color;
+      for (let n = 0; n < 6; n++) fields[used + 2 + n] = values[from + n] ?? 0;
+      fields[used + 8] = flags;
+      fields[used + 9] = id;
+      fields[used + 10] = generation;
+      used += recordFields;
+    };
     const rectangle = (r: Rect) => [r.x, r.y, r.width, r.height];
     function paint(p: PaintSnapshot): void {
       const flags =
@@ -109,7 +126,7 @@ export function encodeFrame(
     function pathOperations(p: PathSnapshot): void {
       for (const item of p.operations) {
         record(23, pathOperationNames.indexOf(item.verb) + 1, item.values);
-        if (item.verb === 'addRRect') record(26, 0, item.values.slice(6));
+        if (item.verb === 'addRRect') record(26, 0, item.values, 0, 0, 0, 6);
       }
     }
     function path(op: 21 | 22, p: PathSnapshot, flags = 0): void {
@@ -118,7 +135,7 @@ export function encodeFrame(
     }
     function rounded(op: 24 | 25, values: readonly number[], flags = 0): void {
       record(op, 0, values, flags);
-      record(26, 0, values.slice(6));
+      record(26, 0, values, 0, 0, 0, 6);
     }
     for (const c of frozen.commands)
       switch (c.op) {
@@ -138,9 +155,9 @@ export function encodeFrame(
           break;
         case 'transform':
           if (c.matrix.length === 16) {
-            record(18, 0, c.matrix.slice(0, 6));
-            record(19, 0, c.matrix.slice(6, 12));
-            record(20, 0, c.matrix.slice(12, 16));
+            record(18, 0, c.matrix);
+            record(19, 0, c.matrix, 0, 0, 0, 6);
+            record(20, 0, c.matrix, 0, 0, 0, 12);
           } else record(4, 0, c.matrix);
           break;
         case 'clip':
@@ -241,8 +258,9 @@ export function encodeFrame(
           throw new Error('Unhandled paint command: ' + String((unhandled as { op: string }).op));
         }
       }
+    const records = used / recordFields;
     if (web) {
-      const byteLength = webFrameHeaderBytes + records.length * webFrameRecordBytes,
+      const byteLength = webFrameHeaderBytes + records * webFrameRecordBytes,
         bytes = web.allocate?.(byteLength) ?? new Uint8Array(byteLength);
       invariant(
         bytes.byteLength === byteLength,
@@ -250,7 +268,7 @@ export function encodeFrame(
         'Web packet allocation length',
       );
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      [webFrameMagic, webFrameWireVersion, byteLength, records.length].forEach((value, index) =>
+      [webFrameMagic, webFrameWireVersion, byteLength, records].forEach((value, index) =>
         view.setUint32(index * 4, value, true),
       );
       const token = frozen.token,
@@ -269,21 +287,20 @@ export function encodeFrame(
         metrics.scale,
       ].forEach((value, index) => view.setFloat64(16 + index * 8, value, true));
       for (
-        let i = 0, at = webFrameHeaderBytes;
-        i < records.length;
-        i++, at += webFrameRecordBytes
+        let row = 0, at = webFrameHeaderBytes;
+        row < used;
+        row += recordFields, at += webFrameRecordBytes
       ) {
-        const row = records[i]!;
-        view.setUint32(at, row[0]!, true);
-        view.setUint32(at + 4, row[1]!, true);
-        view.setUint32(at + 8, row[8]!, true);
-        view.setUint32(at + 12, row[9]!, true);
-        view.setFloat64(at + 16, row[10]!, true);
-        for (let n = 0; n < 6; n++) view.setFloat64(at + 24 + n * 8, row[2 + n]!, true);
+        view.setUint32(at, fields[row]!, true);
+        view.setUint32(at + 4, fields[row + 1]!, true);
+        view.setUint32(at + 8, fields[row + 8]!, true);
+        view.setUint32(at + 12, fields[row + 9]!, true);
+        view.setFloat64(at + 16, fields[row + 10]!, true);
+        for (let n = 0; n < 6; n++) view.setFloat64(at + 24 + n * 8, fields[row + 2 + n]!, true);
       }
       return bytes;
     }
-    const byteLength = 64 + records.length * 48,
+    const byteLength = 64 + records * 48,
       buffer = new WriteBuffer({ startCapacity: byteLength }),
       put = (value: number) =>
         buffer.putUint32(uint32(value, 'wire integer'), { endian: 'little' }),
@@ -301,7 +318,7 @@ export function encodeFrame(
       0x494c5a4f,
       frameWireVersion,
       byteLength,
-      records.length,
+      records,
       t.owner.generation,
       m.viewportGeneration,
       m.rendererGeneration,
@@ -317,21 +334,24 @@ export function encodeFrame(
     for (let i = 0; i < 12; i++) buffer.putUint8(0);
     // Final reserved bytes use scalar adds, preserving the exact-size owned buffer
     // without triggering WriteBuffer's source bulk-write growth at an exact fit.
-    let remaining = records.length;
-    for (const record of records) {
-      const op = record[0]!;
+    for (let row = 0; row < used; row += recordFields) {
+      const op = fields[row]!,
+        flags = fields[row + 8]!,
+        id = fields[row + 9]!,
+        generation = fields[row + 10]!;
       put(op);
-      put(record[1]!);
-      for (let n = 0; n < 6; n++) float(record[2 + n]!);
-      put(op === 8 || op === 9 ? record[9]! : record[8]!);
-      put(op >= 27 ? record[9]! : op === 8 || op === 9 || op === 21 || op === 22 ? record[10]! : 0);
-      put(op >= 27 ? record[10]! : 0);
-      if (--remaining === 0) for (let i = 0; i < 4; i++) buffer.putUint8(0);
+      put(fields[row + 1]!);
+      for (let n = 0; n < 6; n++) float(fields[row + 2 + n]!);
+      put(op === 8 || op === 9 ? id : flags);
+      put(op >= 27 ? id : op === 8 || op === 9 || op === 21 || op === 22 ? generation : 0);
+      put(op >= 27 ? generation : 0);
+      if (row + recordFields === used) for (let i = 0; i < 4; i++) buffer.putUint8(0);
       else put(0);
     }
     const result = buffer.done();
     return new Uint8Array(result.buffer, result.byteOffset, result.byteLength);
   } finally {
+    if (fields.length <= keptFields) spareFields = fields;
     if (frozen !== frame) disposeFrame(frozen);
   }
 }

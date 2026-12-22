@@ -12,20 +12,45 @@ const definitions = [
   [
     'material/search_anchor.dart',
     'search-anchor',
-    ['SearchAnchor', 'SearchAnchorChildBuilder', 'SearchBar', 'SearchController', 'SuggestionsBuilder', 'ViewBuilder'],
+    [
+      'SearchAnchor',
+      'SearchAnchorChildBuilder',
+      'SearchBar',
+      'SearchController',
+      'SuggestionsBuilder',
+      'ViewBuilder',
+    ],
     'Search bar, anchored or full view, route lifecycle and generation-guarded suggestions. Independent editor bindings share the controller value. Source expansion animation and host input flags await parity.',
     'material',
   ],
   [
     'widgets/raw_menu_anchor.dart',
     'widgets/raw-menu-anchor',
-    ['RawMenuOverlayInfo', 'RawMenuAnchorOverlayBuilder', 'RawMenuAnchorChildBuilder', 'RawMenuAnchorOpenRequestedCallback', 'RawMenuAnchorCloseRequestedCallback', 'RawMenuAnchor', 'RawMenuAnchorGroup', 'MenuController', 'DismissMenuAction'],
+    [
+      'RawMenuOverlayInfo',
+      'RawMenuAnchorOverlayBuilder',
+      'RawMenuAnchorChildBuilder',
+      'RawMenuAnchorOpenRequestedCallback',
+      'RawMenuAnchorCloseRequestedCallback',
+      'RawMenuAnchor',
+      'RawMenuAnchorGroup',
+      'MenuController',
+      'DismissMenuAction',
+    ],
     'Shared controller, cascade grouping and anchored overlay with Core Overlay, TapRegion and Navigator. The overlay builder receives the transformed anchor bounds.',
   ],
   [
     'material/menu_anchor.dart',
     'menu-anchor',
-    ['MenuAnchor', 'MenuAnchorChildBuilder', 'MenuBar', 'MenuItemButton', 'SubmenuButton', 'CheckboxMenuButton', 'RadioMenuButton'],
+    [
+      'MenuAnchor',
+      'MenuAnchorChildBuilder',
+      'MenuBar',
+      'MenuItemButton',
+      'SubmenuButton',
+      'CheckboxMenuButton',
+      'RadioMenuButton',
+    ],
     'Material panels and actions using the shared menu controller, focus scope, selection, and anchored layout. Intrinsic sizing, shortcuts and native motion await parity.',
     'material',
   ],
@@ -66,8 +91,14 @@ const definitions = [
     'material/action_buttons.dart',
     'action-buttons',
     [
-      'BackButton', 'BackButtonIcon', 'CloseButton', 'CloseButtonIcon',
-      'DrawerButton', 'DrawerButtonIcon', 'EndDrawerButton', 'EndDrawerButtonIcon',
+      'BackButton',
+      'BackButtonIcon',
+      'CloseButton',
+      'CloseButtonIcon',
+      'DrawerButton',
+      'DrawerButtonIcon',
+      'EndDrawerButton',
+      'EndDrawerButtonIcon',
     ],
     'Platform-default artwork and labels, ActionIconTheme overrides and default Navigator or Scaffold actions.',
     'material',
@@ -559,13 +590,7 @@ try {
       }[declaration.kind];
       if (!kind) throw Error('Unsupported port declaration kind: ' + declaration.kind);
       const qualifiedId =
-        'package:flutter/' +
-        'src/' +
-        (library ?? part) +
-        '::' +
-        symbol +
-        ':' +
-        kind;
+        'package:flutter/' + 'src/' + (library ?? part) + '::' + symbol + ':' + kind;
       const output = designPackage
         ? `packages/${designPackage}/src/${target}.ts`
         : `Urivf/src/framework/${target}.ts`;

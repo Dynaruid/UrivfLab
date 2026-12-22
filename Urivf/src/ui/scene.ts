@@ -19,7 +19,15 @@ import type {
   SceneCompositionSource,
   SceneCompositionTransaction,
 } from '../hosting/scene-composition.ts';
-import { paintFrameLimits, validateCapturedPaintCommands, freezePaintCommand } from './frame.ts';
+import {
+  paintCommandRecordCount,
+  paintFrameLimits,
+  sceneLimits,
+  validateCapturedPaintCommands,
+  freezePaintCommand,
+} from './frame.ts';
+import { splitPaintCommands } from './command-splitting.ts';
+import { releaseCommandResources } from './resource-retention.ts';
 import type { PlatformViewMarker, RecordedPlatformView } from '../hosting/platform-views.ts';
 const affineIdentity = [1, 0, 0, 1, 0, 0],
   identity44 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -48,6 +56,54 @@ function passesBackdropOpacity(command: PaintCommand): boolean {
     command.op === 'clipRRect' ||
     command.op === 'clipPath'
   );
+}
+
+/** Replace the commands from `mark` by pictures when they are more than one frame or picture
+ * holds. `mark` must be outside any scope that the commands close. */
+function divideRecording(
+  canvas: Canvas,
+  mark: number,
+  owner: PictureResourceProvider,
+  limit: number = paintFrameLimits.commands,
+): void {
+  const { commands } = canvas;
+  let records = 0;
+  for (let index = mark; index < commands.length; index++)
+    records += paintCommandRecordCount(commands[index]!);
+  if (records <= limit) return;
+  const pictures: Picture[] = [],
+    draws: PaintCommand[] = [],
+    divided = new Canvas(),
+    errors: unknown[] = [];
+  try {
+    divided.addCommands(
+      splitPaintCommands(commands.slice(mark), limit, (part) => {
+        const picture = Picture._fromBorrowedRecording(part);
+        pictures.push(picture);
+        Picture.onCreate?.(picture);
+        // The command holds the picture until the recording that draws it does.
+        const draw = freezePaintCommand({ op: 'drawPicture', resource: owner.resource(picture) });
+        draws.push(draw);
+        return draw;
+      }),
+    );
+    canvas.rollback(mark);
+    canvas.addCommands(divided.commands);
+  } catch (error) {
+    errors.push(error);
+  }
+  for (const release of [
+    () => divided.dispose(),
+    () => releaseCommandResources(draws),
+    ...pictures.map((picture) => () => picture.dispose()),
+  ])
+    try {
+      release();
+    } catch (error) {
+      errors.push(error);
+    }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length) throw new AggregateError(errors, 'Scene division and retirement failed');
 }
 
 /** Retain child snapshots without copying their display lists into every ancestor. */
@@ -280,7 +336,7 @@ class LayerRecording {
           if (frame.scoped) canvas.addCommands(restoreCommands);
           stack.pop();
         }
-        if (!(canvas.commands.length - mark <= paintFrameLimits.commands))
+        if (!(canvas.commands.length - mark <= sceneLimits.commands))
           invariant(false, 'oversize', 'Scene command budget exceeded');
       }
     } catch (error) {
@@ -321,6 +377,7 @@ class LayerRecording {
       let picture: Picture | undefined;
       try {
         this.draw(flat, true);
+        divideRecording(flat, 0, owner);
         picture = Picture._fromBorrowedRecording(flat.commands);
         Picture.onCreate?.(picture);
         invariant(
@@ -564,7 +621,7 @@ export class SceneBuilder {
           'Old layer has the wrong type, is disposed or already used in this scene',
         );
     }
-    if (!(this.created.length < paintFrameLimits.commands))
+    if (!(this.created.length < sceneLimits.layers))
       invariant(false, 'oversize', 'Scene layer budget exceeded');
     const next = recording(layer, this.pictures);
     try {
@@ -864,6 +921,10 @@ export class SceneBuilder {
             } else canvas._addCommandRange(part.source.commands, part.begin, part.end);
           }
         else snapshot.draw(canvas, false, this.pictures, platformViews);
+        // A platform view is placed by command position, so its scene stays in one piece.
+        // The view adds its background to the frame.
+        if (this.pictures && !platformViews)
+          divideRecording(canvas, mark, this.pictures, paintFrameLimits.commands - 1);
         validateCapturedPaintCommands(canvas.commands, mark);
       } catch (error) {
         errors.push(error);
@@ -906,6 +967,7 @@ export class SceneBuilder {
       try {
         snapshot = new LayerRecording(root.canvas, root.insertions);
         snapshot.draw(canvas, false, this.pictures);
+        if (this.pictures) divideRecording(canvas, 0, this.pictures);
         picture = recorder.endRecording();
       } catch (error) {
         errors.push(error);

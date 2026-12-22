@@ -24,6 +24,38 @@ function installWorker({ appId, revision, files }) {
     if (bytes.byteLength !== file.bytes || actual !== file.sha256)
       throw new Error('PWA precache integrity mismatch: ' + file.path);
   }
+  // The hash decides whether a copy is good, so one the page has just loaded is not loaded
+  // again. The network replaces a copy that an earlier release left in the HTTP cache.
+  async function receive(file) {
+    const url = urlOf(file.path);
+    const kept = await fetch(url, { cache: 'force-cache', redirect: 'error' });
+    if (kept.ok)
+      try {
+        await verify(file, kept);
+        return kept;
+      } catch {
+        // Load it again below.
+      }
+    const response = await fetch(url, { cache: 'reload', redirect: 'error' });
+    if (!response.ok) throw new Error('Cannot precache ' + file.path);
+    await verify(file, response);
+    return response;
+  }
+  // The optional files are the runtime of one renderer. A visitor who has opened it keeps it
+  // for offline use: the page has just loaded it, or the cache of an earlier release has it.
+  async function usesOptionalFiles() {
+    const file = files.find((file) => file.optional);
+    if (!file) return false;
+    const url = urlOf(file.path);
+    for (const key of await caches.keys())
+      if (key.startsWith(prefix) && key !== cacheName)
+        if (await (await caches.open(key)).match(url)) return true;
+    try {
+      return (await fetch(url, { cache: 'only-if-cached', mode: 'same-origin' })).ok;
+    } catch {
+      return false;
+    }
+  }
   // Revalidate policy-bearing responses even when a deploy keeps the same
   // release bytes and the same service worker revision.
   async function readPolicyResponse(cache, url) {
@@ -56,16 +88,12 @@ function installWorker({ appId, revision, files }) {
       (async () => {
         const cache = await caches.open(cacheName);
         try {
-          for (let start = 0; start < files.length; start += 6) {
-            const batch = files.slice(start, start + 6);
+          const everything = await usesOptionalFiles();
+          const wanted = files.filter((file) => everything || !file.optional);
+          for (let start = 0; start < wanted.length; start += 6) {
+            const batch = wanted.slice(start, start + 6);
             const results = await Promise.allSettled(
-              batch.map(async (file) => {
-                const url = urlOf(file.path);
-                const response = await fetch(url, { cache: 'reload', redirect: 'error' });
-                if (!response.ok) throw new Error('Cannot precache ' + file.path);
-                await verify(file, response);
-                await cache.put(url, response);
-              }),
+              batch.map(async (file) => cache.put(urlOf(file.path), await receive(file))),
             );
             const failure = results.find((result) => result.status === 'rejected');
             if (failure) throw failure.reason;
@@ -138,11 +166,20 @@ function installWorker({ appId, revision, files }) {
     event.respondWith(
       (async () => {
         const cache = await caches.open(cacheName);
-        const response =
+        const saved =
           request.destination === 'worker'
             ? await readPolicyResponse(cache, url.href)
             : await cache.match(url.href);
-        return response ?? Response.error();
+        if (saved) return saved;
+        const file = assets.get(url.pathname);
+        if (!file.optional) return Response.error();
+        try {
+          const response = await receive(file);
+          event.waitUntil(cache.put(url.href, response.clone()).catch(() => {}));
+          return response;
+        } catch {
+          return Response.error();
+        }
       })(),
     );
   });

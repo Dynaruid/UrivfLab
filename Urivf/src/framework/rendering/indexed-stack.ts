@@ -14,10 +14,9 @@ import {
 } from '../../ui/geometry.ts';
 import type { Offset, TransformMatrix } from '../../ui/geometry.ts';
 import type { SemanticsNode, Rect } from '../../ui/types.ts';
-import { Offset as OffsetValue } from '../../ui/offset.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import { BoxConstraints } from './constraints.ts';
-import { RenderStack, StackParentData } from './boxes.ts';
+import { RenderStack } from './boxes.ts';
 import type { RenderStackOptions } from './boxes.ts';
 import { RenderBox } from './object.ts';
 import type { RenderObject, TextBaseline, HitTestEntry } from './object.ts';

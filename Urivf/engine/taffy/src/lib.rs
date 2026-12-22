@@ -71,4 +71,9 @@ mod wasm {
     pub extern "C" fn taffy_error_length() -> usize {
         BUFFER.with_borrow(Vec::len)
     }
+
+    #[no_mangle]
+    pub extern "C" fn taffy_failed_node() -> u32 {
+        super::tree::take_failed_node()
+    }
 }

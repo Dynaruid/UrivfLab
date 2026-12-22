@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+// oxlint-disable-next-line no-unused-vars -- windows_viewport.rs appends the call.
 function setupRetainedViewport(physicalWidth, physicalHeight, physicalLeft) {
   if (window !== window.top) return;
   function applySize() {

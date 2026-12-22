@@ -862,9 +862,13 @@ test('one async delegate can serve two views and recover after a child throws', 
     }
   }
   const delegate = new Delegate();
+  const errors = [];
   const view = (width) => {
     const session = webTaffySession(module),
-      owner = new PipelineOwner({ taffy: session });
+      owner = new PipelineOwner({
+        taffy: session,
+        reportError: ({ exception }) => errors.push(exception.message),
+      });
     const a = new Fixed(width / 5, 4),
       b = new Second(1, 1);
     const box = new RenderCustomMultiChildLayoutBox(delegate, [a, b]);
@@ -881,13 +885,18 @@ test('one async delegate can serve two views and recover after a child throws', 
     await Promise.resolve();
     assert.deepEqual(order, ['enter 50']);
     release();
-    await assert.rejects(one, /child measurement failed/);
+    await one;
     await two;
-    assert.deepEqual(order, ['enter 50', 'enter 80', 'exit 80']);
+    assert.deepEqual(errors, ['child measurement failed']);
+    assert.deepEqual(order, ['enter 50', 'exit 50', 'enter 80', 'exit 80']);
     assert.deepEqual(second.b.layoutOffset, { x: 16, y: 8 });
-    assert.equal(first.b.hasSize, false);
-    await first.layout();
+    assert.equal(first.b._showsLayoutFailure, true);
     assert.deepEqual(first.b.layoutOffset, { x: 10, y: 8 });
+    first.b.markNeedsLayout();
+    await first.layout();
+    assert.equal(first.b._showsLayoutFailure, false);
+    assert.deepEqual(first.b.layoutOffset, { x: 10, y: 8 });
+    assert.equal(errors.length, 1);
   } finally {
     release();
     for (const v of [first, second]) {

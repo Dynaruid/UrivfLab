@@ -7,7 +7,7 @@ import { AnimationStatus } from '@urivf/core/framework/animation/animation';
 import type { AnimationController } from '@urivf/core/framework/animation/animation-controller';
 import type { AnimationStyle } from '@urivf/core/framework/animation/animation-style';
 import { MediaQuery } from '@urivf/core/framework/widgets/app-data';
-import { Element, InheritedWidget, StatefulWidget } from '@urivf/core/framework/widgets/framework';
+import { InheritedWidget, StatefulWidget } from '@urivf/core/framework/widgets/framework';
 import type { BuildContext, Widget, WidgetOptions } from '@urivf/core/framework/widgets/framework';
 import { TickerProviderStateMixin } from '@urivf/core/framework/widgets/ticker-provider';
 import { scrollChromeTimer } from '@urivf/core/internal/framework/widgets/scroll-chrome-timers';

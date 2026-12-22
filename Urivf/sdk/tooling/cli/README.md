@@ -83,6 +83,12 @@ Pass `--port 0` to `run` to have the preview server bind a free port.
 
 Deploy the full `.urivf/web/` directory. Set the Wasm MIME type to `application/wasm`. For application route fallback use the deployment directory as the HTML base, and return 404 for missing assets. A `targets.web.pwa` declaration adds the manifest and service worker. The worker verifies all cached files, including the app backend Wasm. Refresh fixed-name assets and `sw.js` through cache revalidation.
 
+A release build writes a `.gz` file beside each JS, Wasm, font and text file that gzip makes more than 10% smaller. Send that file with `Content-Encoding: gzip` and `Vary: Accept-Encoding` when the request accepts gzip, and keep the MIME type of the original file. In nginx, `gzip_static on` does this, and [nginx.conf](../../../../helpers/deploy-helper/cloudflared/nginx.conf) is a complete example. The service worker checks hashes on the unpacked bytes. `urivf run` serves the files the same way.
+
+Files under `chunks/` have a content hash in their names. Send them with `Cache-Control: public, max-age=31536000, immutable`, but leave that header off error responses such as 404. `runtime/`, `assets/`, `index.html`, `build.json` and `sw.js` have fixed names, so send them with `no-cache`.
+
+On installation the service worker stores the files that the first render profile needs. When the build also ships another renderer, its runtime is stored the first time it is used. A profile of a renderer that was never opened online cannot be opened offline.
+
 ### Web rendering and cross-origin isolation
 
 Web rendering defaults to `direct`. Add `?renderMode=auto` to the app URL or set `renderMode: 'auto'` in the SDK's `ApplicationSurface` options to probe the dedicated worker and WebGL2 for the view. The SDK uses shared slots when the document and worker are isolated and the shared-memory round trip succeeds. A successful worker WebGL2 probe also supports transfer buffers. The SDK renders on the main thread when the worker path is unavailable. Use `worker-transfer` or `worker-shared` to compare paths with fallback enabled.

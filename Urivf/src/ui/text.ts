@@ -19,10 +19,13 @@ import {
 } from './text-input-data.ts';
 import type { TextRun, TextPlaceholder } from './text-styles.ts';
 export const textLimits = Object.freeze({
-  units: 4096,
+  // One paragraph. Both engines lay out this many characters in 25 to 50 ms, and this many
+  // empty lines in 35 to 90 ms.
+  units: 65536,
+  lines: 16384,
   width: 16777216,
-  // Active references guide optional cache retention. Required layouts share
-  // the resident resource and input payload budgets below.
+  // Budgets for all paragraphs of a view. Past them caches shrink, optional work stops and text
+  // off screen is released. Text on screen may exceed them.
   resources: 256,
   // Leave headroom for short labels when pages overlap.
   pageTransitionReserve: 48,
@@ -31,11 +34,10 @@ export const textLimits = Object.freeze({
   retainedUnits: 262144,
   producerInputBytes: 4194304,
   retainedInputBytes: 16777216,
-  lines: 128,
+  // A view that exceeds its retained budgets this many times over is taken for a runaway.
+  overcommit: 8,
   runs: 256,
   placeholders: 64,
-  geometryBytes: 32768,
-  glyphBytes: 262144,
 });
 export interface TextInputCost {
   readonly units: number;
@@ -63,6 +65,18 @@ export function textLayoutOptionalHeadroom(totals: TextLayoutResourceTotals): nu
     0,
     Math.floor(textLimits.resources * (1 - fractionUsed)) - textLimits.pageTransitionReserve,
   );
+}
+export interface TextLayoutExcess {
+  readonly resources: number;
+  readonly units: number;
+  readonly bytes: number;
+}
+/** @internal What to release so that the live paragraphs fit their budgets again. */
+export function textLayoutExcess(totals: TextLayoutResourceTotals): TextLayoutExcess | null {
+  const resources = totals.resident - textLimits.retainedResources,
+    units = totals.residentUnits - textLimits.retainedUnits,
+    bytes = totals.residentBytes - textLimits.retainedInputBytes;
+  return resources > 0 || units > 0 || bytes > 0 ? { resources, units, bytes } : null;
 }
 const retainedInputCosts = new WeakMap<TextLayout, TextInputCost>();
 const capturedInputs = new WeakMap<TextLayoutInput, TextLayoutInput>();
@@ -222,21 +236,22 @@ function checkTextLayoutAdmission(
       'stale-resource',
       'Cached paragraph must be the exact retained layout owned by this service',
     );
-  if (!(resident + (reusing ? 0 : 1) <= textLimits.retainedResources))
+  const most = textLimits.overcommit;
+  if (!(resident + (reusing ? 0 : 1) <= textLimits.retainedResources * most))
     invariant(false, 'oversize', 'Retained paragraph resource budget exhausted');
   if (
     !(
-      residentUnits + (reusing ? 0 : candidate.units) <= textLimits.retainedUnits &&
-      residentBytes + (reusing ? 0 : candidate.bytes) <= textLimits.retainedInputBytes
+      residentUnits + (reusing ? 0 : candidate.units) <= textLimits.retainedUnits * most &&
+      residentBytes + (reusing ? 0 : candidate.bytes) <= textLimits.retainedInputBytes * most
     )
   )
     invariant(false, 'oversize', 'Retained paragraph content budget exhausted');
   if (
     !(
       producerUnits + candidate.units <=
-        textLimits.producerUnits + (request.transient ? candidate.units : 0) &&
+        textLimits.retainedUnits * most + (request.transient ? candidate.units : 0) &&
       producerBytes + candidate.bytes <=
-        textLimits.producerInputBytes + (request.transient ? candidate.bytes : 0)
+        textLimits.retainedInputBytes * most + (request.transient ? candidate.bytes : 0)
     )
   )
     invariant(false, 'oversize', 'Live paragraph content budget exhausted');
@@ -334,7 +349,7 @@ export function freezeTextInput(input: TextLayoutInput): TextLayoutInput {
     invariant(false, 'invalid-text', 'invalid paragraph width');
   const textScale = input.textScale ?? 1,
     color = input.color ?? 0xffeef5ff,
-    maxLines = input.maxLines ?? 128,
+    maxLines = input.maxLines ?? textLimits.lines,
     ellipsis = input.ellipsis ?? '';
   if (!(finite(input.scale, 'pixel scale') > 0 && finite(textScale, 'text scale') >= 0))
     invariant(false, 'invalid-text', 'Pixel scale must be positive and text scale nonnegative');

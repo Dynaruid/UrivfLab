@@ -79,8 +79,7 @@ if (response.error || response.status !== 0)
   throw Error('Cannot extract pinned Material time digits: ' + (response.error ?? response.stderr));
 const digits = JSON.parse(response.stdout);
 assert.deepEqual(Object.keys(digits), Object.keys(labels));
-for (const [locale, value] of Object.entries(digits))
-  assert.equal(new Set([...value]).size, 10, locale);
+for (const [locale, value] of Object.entries(digits)) assert.equal(new Set(value).size, 10, locale);
 const output = new URL(
   '../../packages/material/src/generated/localizations/time-localizations-data.generated.ts',
   import.meta.url,

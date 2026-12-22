@@ -14,8 +14,7 @@ import type { ScrollContext } from './scroll-context.ts';
 import type { ScrollPhysics } from './scroll-physics.ts';
 import type { ScrollDirection } from '../rendering/viewport-offset.ts';
 import { UserScrollNotification } from './scroll-notification.ts';
-import { AxisDirection } from '../painting/basic-types.ts';
-import type { Axis } from '../painting/basic-types.ts';
+import { Axis, AxisDirection } from '../painting/basic-types.ts';
 import type { Drag } from '../gestures/drag.ts';
 import type { DragStartDetails } from '../gestures/drag-details.ts';
 import { SemanticsAction } from '../../ui/semantics-action.ts';
@@ -60,6 +59,11 @@ export interface EnsureVisibleOptions {
   readonly curve?: Curve;
   readonly alignmentPolicy?: ScrollPositionAlignmentPolicy;
   readonly targetRenderObject?: RenderObject | null;
+  /**
+   * @internal How far the scroll views around the target move it. Their children keep the paint
+   * offsets of the last layout, so the next scroll view out has to add this itself.
+   */
+  readonly travel?: { x: number; y: number };
 }
 export interface ScrollPositionOptions {
   readonly physics: ScrollPhysics;
@@ -514,6 +518,7 @@ export abstract class ScrollPosition extends ScrollMetricsMixin(ViewportOffset) 
       curve = Curves.ease,
       alignmentPolicy = ScrollPositionAlignmentPolicy.explicit,
       targetRenderObject = null,
+      travel,
     }: EnsureVisibleOptions = {},
   ): Promise<void> {
     invariant(
@@ -533,6 +538,7 @@ export abstract class ScrollPosition extends ScrollMetricsMixin(ViewportOffset) 
           Rect.fromLTWH(targetBounds.x, targetBounds.y, targetBounds.width, targetBounds.height),
         ),
       );
+      if (travel) targetRect = targetRect.translate(travel.x, travel.y);
     }
     let policy = alignmentPolicy;
     if (this.axisDirection === AxisDirection.up || this.axisDirection === AxisDirection.left) {
@@ -568,6 +574,13 @@ export abstract class ScrollPosition extends ScrollMetricsMixin(ViewportOffset) 
       );
     else throw new TypeError('Unknown ScrollPositionAlignmentPolicy');
     if (target === this.pixels) return;
+    if (travel) {
+      const reversed =
+        this.axisDirection === AxisDirection.up || this.axisDirection === AxisDirection.left;
+      travel[this.axis === Axis.vertical ? 'y' : 'x'] += reversed
+        ? target - this.pixels
+        : this.pixels - target;
+    }
     if (duration === 0) {
       this.jumpTo(target);
       return;

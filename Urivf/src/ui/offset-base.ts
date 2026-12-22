@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Adapted from Flutter dart:ui geometry.dart at the recorded upstream pin.
-import { number, hashDoubles, fixed, protect } from './value-math.ts';
+import { number, hashDoubles, fixed } from './value-math.ts';
 
-/** Common immutable components and partial ordering for Offset and Size. */
+/**
+ * Common immutable components and partial ordering for Offset and Size. The constructor freezes
+ * the instance, which is much cheaper than protecting each field, so a subclass has no fields.
+ */
 export abstract class OffsetBase {
   protected readonly horizontal: number;
   protected readonly vertical: number;
@@ -10,7 +13,7 @@ export abstract class OffsetBase {
   constructor(horizontal: number, vertical: number) {
     this.horizontal = number(horizontal);
     this.vertical = number(vertical);
-    protect(this, ['horizontal', 'vertical']);
+    Object.freeze(this);
   }
   /** Positive infinity only, matching dart:ui even for negative infinity/NaN. */
   get isInfinite(): boolean {

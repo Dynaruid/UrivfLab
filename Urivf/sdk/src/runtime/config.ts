@@ -167,6 +167,7 @@ function desktopMenu(groups: readonly TauriMenuGroup[]): readonly TauriMenuGroup
     typeof value === 'string' &&
     value.trim().length > 0 &&
     value.length <= 100 &&
+    // oxlint-disable-next-line no-control-regex -- Titles must not contain control characters.
     !/[\x00-\x1f\x7f]/.test(value);
   if (!Array.isArray(groups) || !groups.length || groups.length > 12)
     throw new Error('A Tauri menu must declare between 1 and 12 groups');
@@ -551,6 +552,7 @@ function defineTauri(tauri: UrivfTargetConfig): UrivfTargetConfig {
           !['location', 'camera', 'nfc', 'biometrics'].includes(key) ||
           typeof text !== 'string' ||
           !text.trim() ||
+          // oxlint-disable-next-line no-control-regex -- Texts may contain only tab, line feed and carriage return.
           /[\0\u0001-\u0008\u000B\u000C\u000E-\u001F]/.test(text),
       ))
   )

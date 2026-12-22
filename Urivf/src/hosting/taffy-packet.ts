@@ -131,8 +131,8 @@ export class PacketReader {
     const count = this.u32();
     if (count > (this.view.byteLength - this.offset) / minimum)
       throw new Error('Invalid Taffy vector length');
-    const items = new Array<T>(count);
-    for (let i = 0; i < count; i++) items[i] = decode(this);
+    const items: T[] = [];
+    for (let i = 0; i < count; i++) items.push(decode(this));
     return items;
   }
 

@@ -66,6 +66,24 @@ pub fn clipboard_policy(input: ClipboardInput) -> Result<ClipboardPolicy, Backen
 
 Tauri에서는 `urivf.targets.native.webFontOrigins`에 스타일시트와 폰트 파일을 제공하는 HTTPS 출처를 적습니다. 생성되는 스타일·폰트·연결 정책에 해당 출처가 추가됩니다. [Cupertino App 2 예시](../../sample/urivf-cupertino-app-2/README.ko.md)
 
+## 오류 처리
+
+`ApplicationSurface`와 `openApplication`은 오류 콜백을 두 개 받습니다.
+
+- `onError`: 앱이 시작하지 못했거나 오류로 닫혔습니다. GPU 장치 손실이나 Wasm trap처럼 상태를 믿을 수 없는 오류가 여기로 옵니다. 앱 자리에 안내 문구를 보여 주세요.
+- `reportError`: 프레임워크가 오류에서 복구했고 앱은 계속 동작합니다. 위젯의 `build`·배치·그리기 예외와 실패한 `onRefresh`가 여기로 옵니다. 배치나 그리기에 실패한 위젯 자리에는 오류 상자가 나타나고 나머지 화면은 그대로입니다. 수집 도구에 보내는 용도이며, 여기서 앱을 닫을 필요는 없습니다.
+
+```tsx
+<ApplicationSurface
+  definition={definition}
+  options={options}
+  onError={(error) => setMessage(describeError(error))}
+  reportError={({ exception, context }) => telemetry.record(exception, String(context ?? ''))}
+/>
+```
+
+`reportError`를 생략해도 앱은 계속 동작합니다. 복구한 오류는 먼저 `FlutterError.onError`를 거치며, 기본 동작은 콘솔 출력입니다. 문단 하나에는 65,536자와 16,384줄까지, 경로 하나에는 연산 4,096개까지 담을 수 있고, 이를 넘으면 그 위젯만 실패합니다. [옵션 선언](src/frontend/dom/surface.tsx) · [문단 한도](../src/ui/text.ts)
+
 ## 레이아웃 세션과 사용자 delegate
 
 SDK는 뷰를 빌드하기 전에 Taffy 세션을 연다. 웹에서는 WASM 호출이 동기로 끝날 수 있고 네이티브 뷰는 Tauri 호스트의 Rust 응답을 기다린다. 단독 Core에서는 `new PipelineOwner({ taffy: session })`으로 세션을 전달하거나 분리된 렌더 트리의 루트에 `root.setLayoutSession(session)`을 호출한다. 게시된 크기와 좌표는 `await owner.flushLayout(size)` 이후 읽는다. 뷰 사용을 마치면 세션을 닫는다. [파이프라인](../src/framework/rendering/object.ts) · [웹 세션 생성](../src/hosting/taffy-web.ts)

@@ -123,7 +123,8 @@ export class FlutterError extends Error implements Diagnosticable {
           label: String(details.exception),
           maxFrames: 100,
         });
-    } else ErrorToConsoleDumper.dump('Another exception was thrown: ' + details.summary);
+    } else
+      ErrorToConsoleDumper.dump('Another exception was thrown: ' + details.summary.toDescription());
     this._errorCount++;
   }
   static addDefaultStackFilter(filter: StackFilter): void {

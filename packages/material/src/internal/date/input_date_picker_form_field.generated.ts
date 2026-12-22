@@ -281,9 +281,13 @@ export class _InputDatePickerFormFieldState extends State<InputDatePickerFormFie
   };
   private scheduleFormatRefresh(submitted: boolean): void {
     if (
-      this.formatRefreshQueued || !this.inputLocalization || this.inputLocalization === this.localization ||
-      !(this.context instanceof Element) || !this.context.active
-    ) return;
+      this.formatRefreshQueued ||
+      !this.inputLocalization ||
+      this.inputLocalization === this.localization ||
+      !(this.context instanceof Element) ||
+      !this.context.active
+    )
+      return;
     this.formatRefreshQueued = true;
     this.context.owner.postFrame(() => {
       this.formatRefreshQueued = false;
@@ -293,7 +297,11 @@ export class _InputDatePickerFormFieldState extends State<InputDatePickerFormFie
   }
   private refreshInputFormat(submitted = false): void {
     const controller = this._dart_08de5281b9ede809_controller.core;
-    if (this.inputLocalization === this.localization || controller.isComposing || (!submitted && this.dateFocus.hasFocus))
+    if (
+      this.inputLocalization === this.localization ||
+      controller.isComposing ||
+      (!submitted && this.dateFocus.hasFocus)
+    )
       return;
     if (controller.text !== this._dart_08de5281b9ede809_inputText) {
       const parsed = this._dart_08de5281b9ede809_parseDate(controller.text);

@@ -66,6 +66,24 @@ Add a stylesheet `<link>` in `index.html` and use its `@font-face` family in a w
 
 For Tauri, list the HTTPS origins serving the stylesheets and font files in `urivf.targets.native.webFontOrigins`. This adds those origins to the generated style, font, and connection policies. [Cupertino App 2 example](../../sample/urivf-cupertino-app-2)
 
+## Error handling
+
+`ApplicationSurface` and `openApplication` take two error callbacks.
+
+- `onError`: the app did not start, or an error closed it. Errors after which the state cannot be trusted, such as a lost GPU device or a Wasm trap, arrive here. Show a message in place of the app.
+- `reportError`: the framework recovered from an error and the app keeps running. Exceptions from a widget's `build`, layout or painting and a rejected `onRefresh` arrive here. A widget that failed to lay out or paint shows an error box and the rest of the screen stays as it was. Use it for telemetry; it never needs to close the app.
+
+```tsx
+<ApplicationSurface
+  definition={definition}
+  options={options}
+  onError={(error) => setMessage(describeError(error))}
+  reportError={({ exception, context }) => telemetry.record(exception, String(context ?? ''))}
+/>
+```
+
+The app keeps running without `reportError` too. A recovered error first passes through `FlutterError.onError`, which prints it to the console by default. A paragraph holds up to 65,536 characters and 16,384 lines, and a path up to 4,096 operations; past that only the widget itself fails. [Options](src/frontend/dom/surface.tsx) · [Paragraph limits](../src/ui/text.ts)
+
 ## Layout sessions and custom delegates
 
 The SDK prepares a Taffy session before building each view. Web and native views both run `runtime/taffy.wasm` in the browser or WebView, and each layout call returns immediately. For standalone Core, pass the session in `new PipelineOwner({ taffy: session })`, or call `root.setLayoutSession(session)` on a detached render tree. Await `owner.flushLayout(size)` before reading published geometry and close the session when its owner is finished. [Pipeline](../src/framework/rendering/object.ts) · [Web session factory](../src/hosting/taffy-web.ts)

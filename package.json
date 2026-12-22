@@ -33,7 +33,11 @@
     "pack:sdk": "node Urivf/eng/prepare-sample.mjs --packages",
     "wgsl": "node tools/Urivf.Wgsl/cli.ts",
     "cleanup": "node cleanup-plan-all.mjs",
-    "format": "oxfmt --write \"**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}\" .oxlintrc.json .oxfmtrc.json"
+    "test": "node Urivf/eng/test.mjs",
+    "test:node": "node Urivf/eng/test.mjs --node",
+    "lint": "oxlint --deny-warnings",
+    "format": "oxfmt --write \"**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}\" .oxlintrc.json .oxfmtrc.json",
+    "format:check": "oxfmt --check \"**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}\" .oxlintrc.json .oxfmtrc.json"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

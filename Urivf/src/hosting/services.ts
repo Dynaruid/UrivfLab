@@ -63,7 +63,10 @@ export interface BackendServices<TText extends TextLayoutService = TextLayoutSer
   /** Opt in only for the single default messenger owner of this JS realm. */
   readonly useDefaultBinaryMessenger?: boolean;
   readonly foundationPlatform?: FoundationPlatformEnvironment;
-  readonly reportError?: (error: unknown) => void;
+  /** The application failed and is closing. */
+  readonly onError?: (error: unknown) => void;
+  /** An error was recorded and recovered from. The application keeps running. */
+  readonly reportError?: import('./error-report.ts').RecoveredErrorListener;
   readonly identity: BackendIdentity;
   readonly surface: SurfaceHost;
   readonly clock: FrameClock;

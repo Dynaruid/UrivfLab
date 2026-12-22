@@ -45,28 +45,33 @@ export function registerDartValueSemantics<T extends object>(
   semantics.set(owner.prototype, Object.freeze({ ...value }) as unknown as ErasedSemantics);
 }
 
-function objectSemantics(value: object): ErasedSemantics {
+function registeredSemantics(value: object): ErasedSemantics | undefined {
   for (
     let prototype = Object.getPrototypeOf(value);
     prototype !== null;
     prototype = Object.getPrototypeOf(prototype)
   ) {
     const candidate = semantics.get(prototype);
-    if (candidate) {
-      if (!candidate.accepts(value))
-        throw new TypeError('Value was not admitted by its registered Dart owner');
-      return candidate;
-    }
+    if (candidate) return candidate;
   }
-  throw new TypeError('Object has no registered Dart value semantics');
+  return undefined;
 }
 
+function objectSemantics(value: object): ErasedSemantics {
+  const candidate = registeredSemantics(value);
+  if (!candidate) throw new TypeError('Object has no registered Dart value semantics');
+  if (!candidate.accepts(value))
+    throw new TypeError('Value was not admitted by its registered Dart owner');
+  return candidate;
+}
+
+function isRepresented(value: unknown): boolean {
+  return (
+    value === null || ['string', 'boolean', 'number', 'object', 'function'].includes(typeof value)
+  );
+}
 function checkRepresentation(value: unknown): void {
-  if (
-    value !== null &&
-    !['string', 'boolean', 'number', 'object', 'function'].includes(typeof value)
-  )
-    throw new TypeError('Unrepresented Dart value');
+  if (!isRepresented(value)) throw new TypeError('Unrepresented Dart value');
 }
 
 /** Receiver-directed dispatch, including non-reflexive user equality. */
@@ -88,6 +93,18 @@ export function dartValueEquals(value: unknown, other: unknown): boolean {
     return value === other;
   if (typeof value !== 'object' && typeof value !== 'function') return value === other;
   return objectSemantics(value).equals(value, other as {});
+}
+
+/**
+ * Equality for a value that an application supplied, such as the value of a radio button. A type
+ * with registered semantics keeps its own rule. Anything else, including a plain object, an array,
+ * a symbol or a bigint, equals only itself, as an object without `operator ==` does in Dart.
+ */
+export function appValueEquals(value: unknown, other: unknown): boolean {
+  if (!isRepresented(value) || !isRepresented(other)) return Object.is(value, other);
+  if (typeof value === 'object' && value !== null && !isDartNumeric(value))
+    if (!registeredSemantics(value)?.accepts(value)) return value === other;
+  return dartValueEquals(value, other);
 }
 
 /** Identity is an explicitly chosen policy, not an equality fallback. */

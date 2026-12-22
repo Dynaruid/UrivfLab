@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
+import type { LayoutResult } from './layout-result.ts';
 import { RenderSliverVariedExtentList } from './sliver-fixed-extent-list.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import { Offset } from '../../ui/offset.ts';

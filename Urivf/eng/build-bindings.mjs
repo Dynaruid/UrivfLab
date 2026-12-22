@@ -11,13 +11,14 @@ import {
   readBuildState,
   writeBuildState,
 } from '../sdk/tooling/cli/src/build-cache.mjs';
-import { capture, execute } from '../sdk/tooling/cli/src/commands.mjs';
+import { execute } from '../sdk/tooling/cli/src/commands.mjs';
 import {
   publishDirectory,
   removeDirectory,
   withSignals,
 } from '../sdk/tooling/cli/src/publication.mjs';
 import { withSdkLock } from './sdk-lock.mjs';
+import { wasmBindgenCommand } from './wasm-bindgen.mjs';
 
 const root = path.resolve(import.meta.dirname, '../sdk/bindings');
 const dist = path.join(root, 'dist');
@@ -46,8 +47,7 @@ export async function buildBindingParser(signal) {
   const key = inputs();
   const target = path.resolve(root, '../../platform/.cache/cargo');
   const options = { cwd: root, signal };
-  if (capture('wasm-bindgen', ['--version'], options).trim() !== 'wasm-bindgen ' + bindgenVersion)
-    throw new Error('Urivf bindings require wasm-bindgen-cli ' + bindgenVersion);
+  const bindgen = await wasmBindgenCommand(signal);
   await execute(
     'cargo',
     ['build', '--locked', '--release', '--lib', '--target', wasmTarget, '--target-dir', target],
@@ -56,7 +56,7 @@ export async function buildBindingParser(signal) {
   const stage = fs.mkdtempSync(path.join(root, '.parser-'));
   try {
     await execute(
-      'wasm-bindgen',
+      bindgen,
       [
         '--target',
         'nodejs',

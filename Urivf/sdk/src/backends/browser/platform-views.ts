@@ -10,6 +10,7 @@ import type {
   PlatformViewPlacement,
   PlatformViewScene,
 } from '@urivf/core/hosting/platform-views';
+import type { FlutterErrorDetails } from '@urivf/core/foundation/assertions';
 import type { FrameBuildToken, PaintFrame, Rect, ViewOwner } from '@urivf/core/ui/types';
 import { NativePlatformViews } from './native-platform-views.ts';
 import type {
@@ -112,7 +113,7 @@ export class DomPlatformViews {
     private readonly viewport: HTMLElement,
     owner: ViewOwner,
     factories: DomPlatformViewFactories,
-    reportError: ((error: unknown) => void) | undefined,
+    reportError: ((details: FlutterErrorDetails) => void) | undefined,
     nativeTypes?: readonly NativePlatformViewType[],
     openNative?: OpenNativePlatformViews,
     windowsComposition = false,

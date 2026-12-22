@@ -12,17 +12,32 @@ export function deviceOperationError(error: unknown): PlatformException {
   if (error instanceof PlatformException) return error;
   const value = error as { name?: unknown; code?: unknown; message?: unknown } | null;
   const message = typeof value?.message === 'string' ? value.message : String(error);
-  if (typeof value?.code === 'string' && typeof value.message === 'string' && /^[a-z]+(?:-[a-z]+)+$/.test(value.code))
+  if (
+    typeof value?.code === 'string' &&
+    typeof value.message === 'string' &&
+    /^[a-z]+(?:-[a-z]+)+$/.test(value.code)
+  )
     return deviceError(value.code, message);
   const name = value?.name ?? value?.code;
-  if (name === 'TimeoutError' || /timed? out|timeout/i.test(message)) return deviceError('timeout', message);
-  if (name === 'AbortError' || /\bcancell?ed\b/i.test(message)) return deviceError('cancelled', message);
-  if (name === 'NotAllowedError' || name === 'SecurityError' || /permission|not authori[sz]ed|denied/i.test(message))
+  if (name === 'TimeoutError' || /timed? out|timeout/i.test(message))
+    return deviceError('timeout', message);
+  if (name === 'AbortError' || /\bcancell?ed\b/i.test(message))
+    return deviceError('cancelled', message);
+  if (
+    name === 'NotAllowedError' ||
+    name === 'SecurityError' ||
+    /permission|not authori[sz]ed|denied/i.test(message)
+  )
     return deviceError('permission-denied', message);
   if (name === 'NotSupportedError' || /\bunsupported\b|not supported/i.test(message))
     return deviceError('unsupported', message);
-  if (name === 'NotFoundError' || name === 'NotReadableError' ||
-      /location (?:services? (?:are )?(?:disabled|not enabled)|(?:is )?unavailable)|empty location array/i.test(message))
+  if (
+    name === 'NotFoundError' ||
+    name === 'NotReadableError' ||
+    /location (?:services? (?:are )?(?:disabled|not enabled)|(?:is )?unavailable)|empty location array/i.test(
+      message,
+    )
+  )
     return deviceError('unavailable', message);
   return deviceError('platform-error', message);
 }
@@ -52,7 +67,10 @@ export class DeviceScope {
     }
   }
 
-  cancelWith<T>(user: AbortSignal | undefined, action: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  cancelWith<T>(
+    user: AbortSignal | undefined,
+    action: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
     return this.run(async () => {
       if (!user) return action(this.signal);
       throwIfCancelled(user);
@@ -90,7 +108,9 @@ export class DeviceScope {
     this.stop();
     return (this.closing ??= (async () => {
       const results = await Promise.allSettled([...this.cleanups].map((dispose) => dispose()));
-      const errors = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
+      const errors = results.flatMap((result) =>
+        result.status === 'rejected' ? [result.reason] : [],
+      );
       if (errors.length) throw new AggregateError(errors, 'Device services disposal failed');
     })());
   }

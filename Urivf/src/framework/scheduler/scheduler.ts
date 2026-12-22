@@ -28,6 +28,15 @@ export interface SchedulerOptions {
   readonly reportError?: (error: unknown, phase: FramePhase) => void;
   readonly requestForcedFrame?: () => void;
 }
+/** @internal The report of an exception that one scheduler callback threw. */
+export function schedulerErrorDetails(exception: unknown, phase: FramePhase): FlutterErrorDetails {
+  return new FlutterErrorDetails({
+    exception,
+    stack: exceptionStack(exception),
+    library: 'scheduler library',
+    context: new ErrorDescription('during a scheduler callback in ' + phase),
+  });
+}
 interface Completion {
   readonly promise: Promise<void>;
   readonly resolve: () => void;
@@ -399,14 +408,7 @@ export class FrameScheduler {
         }
       else
         try {
-          FlutterError.reportError(
-            new FlutterErrorDetails({
-              exception: error,
-              stack: exceptionStack(error),
-              library: 'scheduler library',
-              context: new ErrorDescription('during a scheduler callback in ' + this.phase),
-            }),
-          );
+          FlutterError.reportError(schedulerErrorDetails(error, this.phase));
         } catch (failure) {
           if (this.closed)
             throw new AggregateError(

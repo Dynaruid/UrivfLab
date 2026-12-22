@@ -7,7 +7,7 @@ import { RadioGroup, RadioGroupRegistry } from '@urivf/core/framework/widgets/ra
 import type { RadioClient } from '@urivf/core/framework/widgets/radio-group';
 import { ExcludeFocus } from '@urivf/core/framework/widgets/focus-scope';
 import { Transform } from '@urivf/core/framework/widgets/basic';
-import { dartValueEquals } from '@urivf/core/internal/foundation/dart-value';
+import { appValueEquals } from '@urivf/core/internal/foundation/dart-value';
 import { invariant } from '@urivf/core/foundation/errors';
 import { Color } from '@urivf/core/ui/color';
 import { Radio } from '../../radio.ts';
@@ -69,7 +69,7 @@ class RadioListTileState<T> extends State<RadioListTile<T>> implements RadioClie
     if (
       old.enabled !== this.widget.enabled ||
       old.focusNode !== this.widget.focusNode ||
-      !dartValueEquals(old.value, this.widget.value)
+      !appValueEquals(old.value, this.widget.value)
     ) {
       this.registry?.unregisterClient(this);
       this.registry?.registerClient(this);
@@ -82,7 +82,7 @@ class RadioListTileState<T> extends State<RadioListTile<T>> implements RadioClie
     }
   };
   private readonly handleTap = (): void => {
-    const checked = dartValueEquals(this.radioValue, this.groupValue);
+    const checked = appValueEquals(this.radioValue, this.groupValue);
     if (!checked || this.tristate) this.handleChange(checked ? null : this.radioValue);
   };
   build(context: BuildContext): Widget {

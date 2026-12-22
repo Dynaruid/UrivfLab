@@ -14,7 +14,7 @@ import type { KeyEventResult } from './focus.ts';
 import { LogicalKeyboardKey } from '../../services/keyboard-key.ts';
 import { SemanticsRole } from '../../ui/semantics.ts';
 import { Semantics } from './semantics.ts';
-import { dartValueEquals } from '../../foundation/dart-value.ts';
+import { appValueEquals } from '../../foundation/dart-value.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { ToggleableControl } from './toggleable-control.ts';
 import type { ToggleableMotion } from './toggleable-control.ts';
@@ -74,7 +74,7 @@ class RadioGroupScope<T> extends InheritedWidget {
     return (
       old.registry !== this.registry ||
       old.groupToken !== this.groupToken ||
-      !dartValueEquals(old.value, this.value) ||
+      !appValueEquals(old.value, this.value) ||
       old.revision !== this.revision
     );
   }
@@ -159,7 +159,7 @@ class RadioGroupState<T> extends State<RadioGroup<T>> implements RadioGroupRegis
       this.scheduled = false;
       if (this.mounted && !this.closed && (this.context as Element).active) {
         const selected = [...this.clients].filter((c) =>
-          dartValueEquals(c.radioValue, this.groupValue),
+          appValueEquals(c.radioValue, this.groupValue),
         );
         invariant(
           selected.length < 2,
@@ -259,7 +259,7 @@ class RadioTraversalPolicy<T> extends ReadingOrderTraversalPolicy {
     const candidates = [...descendants],
       radios = this.clients(),
       ordered = [...super.sortDescendants(candidates, currentNode)];
-    let selected = radios.find((c) => dartValueEquals(c.radioValue, this.value()));
+    let selected = radios.find((c) => appValueEquals(c.radioValue, this.value()));
     if (!selected)
       for (const node of ordered) {
         selected = radios.find((c) => c.focusNode === node);
@@ -347,7 +347,7 @@ class RawRadioState<T> extends State<RawRadio<T>> implements RadioClient<T> {
     this.resolve();
     if (
       old.options.enabled !== this.widget.options.enabled ||
-      !dartValueEquals(old.options.value, this.widget.options.value) ||
+      !appValueEquals(old.options.value, this.widget.options.value) ||
       old.options.focusNode !== this.widget.options.focusNode
     ) {
       this.registry?.unregisterClient(this);
@@ -357,7 +357,7 @@ class RawRadioState<T> extends State<RawRadio<T>> implements RadioClient<T> {
   private select(): void {
     if (this.retired || !this.mounted || !(this.context as Element).active || !this.enabled) return;
     const registry = this.registry!;
-    if (!dartValueEquals(registry.groupValue, this.radioValue)) registry.onChanged(this.radioValue);
+    if (!appValueEquals(registry.groupValue, this.radioValue)) registry.onChanged(this.radioValue);
     else if (this.tristate) registry.onChanged(null);
   }
   override deactivate(): void {
@@ -380,7 +380,7 @@ class RawRadioState<T> extends State<RawRadio<T>> implements RadioClient<T> {
   }
   build(): Widget {
     const options = this.widget.options,
-      selected = dartValueEquals(this.registry?.groupValue ?? null, this.radioValue),
+      selected = appValueEquals(this.registry?.groupValue ?? null, this.radioValue),
       apple = ['iOS', 'macOS'].includes(FoundationPlatform.defaultTargetPlatform),
       {
         key: _,

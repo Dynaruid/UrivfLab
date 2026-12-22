@@ -424,9 +424,10 @@ export async function bootstrapApplication<TText extends TextLayoutService>(
       ...(services.observeInput ? { observeInput: services.observeInput } : {}),
       onError: (error) => {
         void application?.dispose().catch(() => {});
-        if (services.reportError) services.reportError(error);
+        if (services.onError) services.onError(error);
         else throw error;
       },
+      ...(services.reportError ? { reportError: services.reportError } : {}),
       services: {
         ...(services.taffy ? { taffy: services.taffy } : {}),
         assets,

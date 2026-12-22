@@ -11,7 +11,6 @@ import {
   type LayoutResult,
 } from './layout-result.ts';
 import { UniqueKey } from '../../foundation/key.ts';
-import { RenderObject } from '../rendering/object.ts';
 import { RenderBox } from '../rendering/object.ts';
 import { SliverMultiBoxAdaptorParentData } from '../rendering/sliver-multi-box-adaptor.ts';
 import { RenderSliverBoxChildManager } from '../rendering/sliver-multi-box-adaptor.ts';
@@ -44,7 +43,6 @@ import { dartMapWrite } from '../../foundation/dart-collections.ts';
 import { wheelPaintChild } from './list-wheel-renderer-adapter.ts';
 import { AxisDirection } from '../painting/basic-types.ts';
 import { isWheelBox } from './list-wheel-renderer-adapter.ts';
-import { isWheelRenderObject } from './list-wheel-renderer-adapter.ts';
 import { treePushClipRect } from './tree-sliver-source-adapter.ts';
 import { treePaintAnimationIndices } from './tree-sliver-source-adapter.ts';
 import { boxSourceDartInt } from '../../foundation/dart-numeric.ts';

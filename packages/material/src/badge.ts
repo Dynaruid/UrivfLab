@@ -2,7 +2,6 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/badge.dart @ 71e4717a61786faab4c7aa39825989305ed29e8a
 import {
-  afterLayout,
   layoutSteps,
   readLayout,
   type LayoutResult,

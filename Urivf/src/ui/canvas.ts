@@ -10,6 +10,7 @@ import { Path, pathOperationLimit, isCapturedPathSnapshot } from './path.ts';
 import type { PathSnapshot } from './path.ts';
 import { RRect } from './rrect.ts';
 import { captureRRect } from './rrect-data.ts';
+import { opensScope } from './command-splitting.ts';
 import { freezePaintCommand } from './frame.ts';
 import { releaseCommandResources } from './resource-retention.ts';
 import { Image } from './image.ts';
@@ -31,6 +32,9 @@ export class Canvas {
   private static readonly shadowCommands = new WeakMap<PathSnapshot, PaintCommand>();
   private static readonly clipCommands = new WeakMap<PathSnapshot, PaintCommand>();
   readonly commands: PaintCommand[] = [];
+  /** Open scopes after the first `counted` commands. `getSaveCount` counts the rest once. */
+  private depth = 0;
+  private counted = 0;
   private dead = false;
   constructor(
     private readonly recorder: PictureRecorder | null = null,
@@ -80,7 +84,13 @@ export class Canvas {
   rollback(start: number): void {
     if (!(Number.isSafeInteger(start) && start >= 0 && start <= this.commands.length))
       invariant(false, 'invalid-command-mark', 'Invalid recording rollback');
-    releaseCommandResources(this.commands.splice(start));
+    const removed = this.commands.splice(start);
+    for (; this.counted > start; this.counted--) {
+      const command = removed[this.counted - start - 1]!;
+      if (opensScope(command)) this.depth--;
+      else if (command.op === 'restore') this.depth++;
+    }
+    releaseCommandResources(removed);
   }
   dispose(): void {
     if (this.dead) return;
@@ -181,12 +191,7 @@ export class Canvas {
     let matrix = matrix4Identity;
     const stack: (typeof matrix)[] = [];
     for (const command of this.commands) {
-      if (
-        command.op === 'save' ||
-        command.op === 'saveLayer' ||
-        command.op === 'saveBackdropFilter'
-      )
-        stack.push(matrix);
+      if (opensScope(command)) stack.push(matrix);
       else if (command.op === 'restore') {
         if (!(stack.length > 0)) invariant(false, 'unbalanced-save', 'restore without save');
         matrix = stack.pop()!;
@@ -202,20 +207,15 @@ export class Canvas {
     return { matrix, depth: stack.length + 1 };
   }
   getSaveCount(): number {
-    let count = 1;
-    for (const command of this.commands) {
-      if (
-        command.op === 'save' ||
-        command.op === 'saveLayer' ||
-        command.op === 'saveBackdropFilter'
-      )
-        count++;
+    for (; this.counted < this.commands.length; this.counted++) {
+      const command = this.commands[this.counted]!;
+      if (opensScope(command)) this.depth++;
       else if (command.op === 'restore') {
-        if (!(count > 1)) invariant(false, 'unbalanced-save', 'restore without save');
-        count--;
+        if (!(this.depth > 0)) invariant(false, 'unbalanced-save', 'restore without save');
+        this.depth--;
       }
     }
-    return count;
+    return this.depth + 1;
   }
   getTransform(): Float64Array {
     return new Float64Array(this.state().matrix);

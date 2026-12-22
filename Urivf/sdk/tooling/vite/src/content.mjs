@@ -29,6 +29,17 @@ export function mediaType(file) {
   );
 }
 
+/** Whether an `Accept-Encoding` header admits a gzip body. */
+export function acceptsGzip(header = '') {
+  return header.split(',').some((entry) => {
+    const [name, ...parameters] = entry
+      .trim()
+      .toLowerCase()
+      .split(/\s*;\s*/);
+    return name === 'gzip' && !parameters.some((value) => /^q=0(?:\.0*)?$/.test(value));
+  });
+}
+
 export function isAppNavigation(relative) {
   return (
     relative === '' ||

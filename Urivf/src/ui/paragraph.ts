@@ -25,6 +25,7 @@ import type { Offset } from './offset.ts';
 import { GlyphInfo } from './glyph-info.ts';
 import { LineMetrics } from './line-metrics.ts';
 import { checkedInteger } from './value-math.ts';
+import { textLimits } from './text.ts';
 import { markCapturedTextRecord, isCapturedTextRecord } from './text-input-data.ts';
 
 const layoutInputFields: readonly (keyof TextLayoutInput)[] = [
@@ -174,7 +175,7 @@ export class Paragraph {
       direction: style.textDirection ?? 'ltr',
       textAlign: style.textAlign ?? 'start',
       color: context.color ?? 0xff000000,
-      maxLines: style.maxLines ?? 128,
+      maxLines: style.maxLines ?? textLimits.lines,
       ...(style.maxLines === null ? { unlimitedLines: true } : {}),
       ellipsis: style.ellipsis ?? '',
       ...(style.strutStyle ? { strutStyle: style.strutStyle } : {}),
@@ -264,7 +265,7 @@ export class Paragraph {
         ...(context.transient ? { transient: true } : {}),
       });
     // Preserve native unlimited-line semantics (notably ellipsis). Host geometry
-    // admission still rejects results over 128 lines; never silently clip them.
+    // admission still rejects results over its line limit; never silently clip them.
     // Reject an oversized result while retaining the previous completed layout.
     try {
       invariant(

@@ -49,6 +49,12 @@ pub struct Tree {
     published: HashMap<u32, BoxGeometry>,
     alternate: HashMap<u32, BoxGeometry>,
     intrinsic: HashMap<u32, HashMap<(TreeQuery, u64), f64>>,
+    failed: Option<u32>,
+}
+
+/// The node whose own rule or input rejected the last tree layout, or 0. Reading forgets it.
+pub fn take_failed_node() -> u32 {
+    with_tree(|tree| tree.failed.take().unwrap_or(0))
 }
 
 pub(crate) fn with_tree<T>(f: impl FnOnce(&mut Tree) -> T) -> T {
@@ -356,10 +362,18 @@ struct Pass<'a> {
     order: Vec<u32>,
     path: HashSet<u32>,
     intrinsic: HashMap<u32, HashMap<(TreeQuery, u64), f64>>,
+    failed: Option<u32>,
     visited: u32,
     modeled: u32,
 }
 impl Pass<'_> {
+    /// The deepest node returns first, so the first one recorded is where the error arose.
+    fn blame<T>(&mut self, id: u32, result: Result<T, Evaluation>) -> Result<T, Evaluation> {
+        if matches!(result, Err(Evaluation::Invalid(_))) {
+            self.failed.get_or_insert(id);
+        }
+        result
+    }
     // Independent child measurements form one ordered batch. A flex or stack
     // with a dependent second phase must finish before visiting later siblings.
     fn batch(
@@ -525,6 +539,15 @@ impl Pass<'_> {
         }
     }
     fn intrinsic_size(
+        &mut self,
+        id: u32,
+        kind: TreeQuery,
+        argument: f64,
+    ) -> Result<f64, Evaluation> {
+        let result = self.intrinsic_node(id, kind, argument);
+        self.blame(id, result)
+    }
+    fn intrinsic_node(
         &mut self,
         id: u32,
         kind: TreeQuery,
@@ -704,7 +727,7 @@ impl Pass<'_> {
     fn measure(&mut self, id: u32, bounds: Bounds) -> Result<Size, Evaluation> {
         let result = self.measure_node(id, bounds);
         self.path.remove(&id);
-        result
+        self.blame(id, result)
     }
     fn measure_node(&mut self, id: u32, bounds: Bounds) -> Result<Size, Evaluation> {
         if self.removed.contains(&id) || !bounds.valid(true) {
@@ -1281,6 +1304,7 @@ impl Tree {
             order: Vec::new(),
             path: HashSet::new(),
             intrinsic: HashMap::new(),
+            failed: None,
             visited: 0,
             modeled: 0,
         }
@@ -1445,10 +1469,14 @@ impl Tree {
     }
 
     fn layout(&mut self, q: TreeRequest, answers: Answers) -> Result<TreeResult, BackendError> {
+        self.failed = None;
         let mut changed = HashMap::new();
         let removed: HashSet<_> = q.removed.into_iter().collect();
         for node in q.changed {
-            node.validate()?;
+            if let Err(error) = node.validate() {
+                self.failed = Some(node.id);
+                return Err(error);
+            }
             if removed.contains(&node.id) || changed.insert(node.id, node).is_some() {
                 return Err("duplicate Taffy update");
             }
@@ -1509,6 +1537,7 @@ impl Tree {
             order: Vec::new(),
             path: HashSet::new(),
             intrinsic: HashMap::new(),
+            failed: None,
             visited: 0,
             modeled: 0,
         };
@@ -1551,7 +1580,10 @@ impl Tree {
                 );
                 return Ok(TreeResult::pending(self.next_handle, demands));
             }
-            Err(e) => return Err(e.error()),
+            Err(e) => {
+                self.failed = pass.failed;
+                return Err(e.error());
+            }
         };
         let Pass {
             changed,

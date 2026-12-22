@@ -27,6 +27,7 @@ import type {
   ViewMetrics,
   ViewOwner,
 } from '../ui/types.ts';
+import { recoveredErrorReporter, type RecoveredErrorListener } from './error-report.ts';
 import { ResourceRegistry } from './resources.ts';
 import type { ResourceLease } from './resources.ts';
 export interface Renderer extends Disposable {
@@ -143,6 +144,7 @@ export interface ViewControllerContext extends ViewServices {
   readonly readMetrics: (...fields: readonly (keyof ViewMetrics)[]) => ViewMetrics;
   /** The View owner is authoritative before controller/service retirement. */
   readonly readStatus: () => ViewRuntimeStatus;
+  /** Record an error its owner recovered from. It never closes the View. */
   readonly reportError?: (error: unknown) => void;
 }
 export interface ViewController {
@@ -184,7 +186,10 @@ export interface ViewOptions {
   readonly renderer: Renderer;
   readonly ownership: 'owned' | 'borrowed';
   readonly services?: ViewServices;
+  /** The View failed and stopped. Its owner has to dispose it. */
   readonly onError?: (error: unknown) => void;
+  /** Observes errors that the View already recorded and recovered from. */
+  readonly reportError?: RecoveredErrorListener;
   readonly observeInput?: (event: ViewInputObservation) => void;
   readonly frameDiagnostics?: FrameDiagnostics;
 }
@@ -260,7 +265,7 @@ export class ViewRuntime implements Disposable {
           requestOptionalWork: (callback) => this.requestOptionalWork(callback),
           readMetrics: () => this.metrics,
           readStatus: () => this.state,
-          ...(options.onError ? { reportError: options.onError } : {}),
+          reportError: recoveredErrorReporter(options.reportError),
         });
         this.scene = (context) => this.controller!.build(context);
       } else {

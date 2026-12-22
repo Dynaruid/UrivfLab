@@ -25,7 +25,7 @@ import type {
 import type { PointerEvent, KeyEvent } from '../../ui/input.ts';
 import { transform, inversePaintTransform, captureTransform } from '../../ui/geometry.ts';
 import { Offset as SourceOffset } from '../../ui/offset.ts';
-import { BuildOwner } from './framework.ts';
+import { BuildOwner, ErrorWidget } from './framework.ts';
 import type { Widget, Element } from './framework.ts';
 import { PipelineOwner, PipelineManifold, RenderBox, RenderObject } from '../rendering/object.ts';
 import { SemanticsTransportSnapshot } from '../rendering/semantics-transport.ts';
@@ -39,6 +39,7 @@ import { AnnotationType } from '../rendering/layer.ts';
 import type { AnnotationResult } from '../rendering/layer.ts';
 import type { Offset } from '../../ui/geometry.ts';
 import { PaintingContext } from '../painting/context.ts';
+import { textLayoutExcess } from '../../ui/text.ts';
 import { FrameRecording, sameOwner } from '../../ui/frame.ts';
 import type { SceneFrameSource } from '../../ui/frame.ts';
 import type { PlatformViewScene } from '../../hosting/platform-views.ts';
@@ -47,7 +48,7 @@ import { platformViewInput } from '../rendering/platform-view-input.ts';
 import { PaintingBinding } from '../painting/binding.ts';
 import { withRenderPaint, assertOutsideRenderPaint } from '../rendering/phase.ts';
 import { paintRenderObject } from '../rendering/retained-paint.ts';
-import { FrameScheduler } from '../scheduler/scheduler.ts';
+import { FrameScheduler, schedulerErrorDetails } from '../scheduler/scheduler.ts';
 import { MouseTracker } from '../rendering/mouse-tracker.ts';
 import {
   hasEmptyPointerSignalHandler,
@@ -345,7 +346,12 @@ export class FrameworkRoot implements ViewController {
     context = this.context;
     initializeFoundationBindings();
     this.scheduler = new FrameScheduler(context.clock, context.requestFrame, {
-      ...(context.reportError ? { reportError: context.reportError } : {}),
+      ...(context.reportError
+        ? {
+            reportError: (exception, phase) =>
+              context.reportError!(schedulerErrorDetails(exception, phase)),
+          }
+        : {}),
       ...(context.requestForcedFrame ? { requestForcedFrame: context.requestForcedFrame } : {}),
     });
     this.scheduler.observeDispose(() => this.cancelSemanticsWake());
@@ -433,6 +439,8 @@ export class FrameworkRoot implements ViewController {
       createSemanticsUpdateBuilder: () => null,
       systemFonts: systemFonts ? { systemFonts, scheduler: this.scheduler } : null,
       ...(context.binaryMessenger ? { messenger: context.binaryMessenger } : {}),
+      reportError: (details) => this.buildOwner.reportError(details),
+      createErrorSurface: (error) => ErrorWidget._surface(error, context),
     });
     this.layerRoot.layer!.attach(this.pipeline);
     this.mouseTracker = new MouseTracker(
@@ -1249,6 +1257,8 @@ export class FrameworkRoot implements ViewController {
         // is suppressed then, but the pending Widget must run on the next frame.
         if (this.buildOwner.defaultBuildScope.hasDirty) this.scheduler.requestFrame();
         this.pipeline._flushPaintRetirements();
+        const excess = textLayoutExcess(this.context.resources.accountedTotals);
+        if (excess) this.pipeline._releaseHiddenText(excess);
         finishDiagnostic?.('semantics');
         this.scheduler.addPostFrameCallback(() => {
           if (!this.closed) {

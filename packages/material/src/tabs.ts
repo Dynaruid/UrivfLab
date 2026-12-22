@@ -529,7 +529,7 @@ class TabBarState extends State<TabBar> {
         : unselectedColor;
     const padding = options.labelPadding ?? local.labelPadding ?? kTabLabelPadding;
     const hasTallTabs = this.widget.tabHasTextAndIcon;
-    const strip = new ListenableBuilder(this.listenable!, (context) => {
+    const strip = new ListenableBuilder(this.listenable!, () => {
       const fill = alignment === TabAlignment.fill;
       const height = this.widget.preferredSize.height;
       const buttons = tabs.map((tab, index) => {

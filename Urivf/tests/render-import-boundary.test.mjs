@@ -183,7 +183,7 @@ test('the SDK depends on no renderer, and declares both as optional peers', () =
       const file = path.join(directory, entry.name);
       if (entry.isDirectory()) visit(file);
       else if (
-        /\.ts$/.test(entry.name) &&
+        entry.name.endsWith('.ts') &&
         /['"]canvaskit-wasm['"]/.test(fs.readFileSync(file, 'utf8'))
       )
         direct.push(path.relative(urivf, file));

@@ -17,7 +17,7 @@ import type {
 import type { SemanticsInputObserver } from '@urivf/core/hosting/interaction';
 import type { SemanticsAction } from '@urivf/core/ui/types';
 import type { TextEditingValue, SemanticsNode, Rect } from '@urivf/core/ui/types';
-import { freezeEditing } from '@urivf/core/ui/editing';
+import { editingLimits, freezeEditing } from '@urivf/core/ui/editing';
 import { sameOwner } from '@urivf/core/ui/frame';
 import { freezeSemantics, flattenSemantics } from '@urivf/core/framework/semantics/semantics';
 import { LocaleStringAttribute, SpellOutStringAttribute } from '@urivf/core/ui/string-attribute';
@@ -536,6 +536,7 @@ export function createDomInteraction(
         element.type = configuration.obscureText ? 'password' : 'text';
       else element.wrap = configuration.multiline ? 'soft' : 'off';
       element.readOnly = configuration.readOnly;
+      element.maxLength = editingLimits.units;
       element.inputMode = (
         {
           text: 'text',

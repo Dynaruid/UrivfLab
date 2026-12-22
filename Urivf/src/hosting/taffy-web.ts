@@ -1,7 +1,12 @@
 /// <reference lib="dom" />
 // SPDX-License-Identifier: BSD-3-Clause
 import { taffyVersion } from './taffy.generated.ts';
-import { createEngineSession, measureTaffyTransport, type TaffyEngine } from './taffy.ts';
+import {
+  createEngineSession,
+  measureTaffyTransport,
+  TaffyEngineError,
+  type TaffyEngine,
+} from './taffy.ts';
 
 /** One engine instance. `observe` reports each call to the frame diagnostics. */
 function bind(
@@ -21,6 +26,7 @@ function bind(
   const reserve = endpoint('taffy_reserve');
   const result = endpoint('taffy_result');
   const errorLength = endpoint('taffy_error_length');
+  const failedNode = endpoint('taffy_failed_node');
   return {
     call(operation, packet) {
       const finish = observe?.start(operation, packet.byteLength);
@@ -32,7 +38,10 @@ function bind(
         const start = result() >>> 0;
         if (!length) {
           const error = new Uint8Array(memory.buffer, start, errorLength());
-          throw new Error('Web Taffy ' + operation + ': ' + new TextDecoder().decode(error));
+          throw new TaffyEngineError(
+            'Web Taffy ' + operation + ': ' + new TextDecoder().decode(error),
+            failedNode() >>> 0 || null,
+          );
         }
         const bytes = new Uint8Array(memory.buffer, start, length);
         finish?.(length);

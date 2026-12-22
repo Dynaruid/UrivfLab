@@ -99,6 +99,7 @@ try {
   process.off('SIGINT', stop);
   process.off('SIGTERM', stop);
   if (path.dirname(owned) !== scratch || fs.realpathSync(owned) !== owned)
+    // oxlint-disable-next-line no-unsafe-finally -- Deleting an unowned directory is worse than losing the first error.
     throw Error('Unexpected design analysis scratch owner');
   if (linked)
     await execute('git', ['-C', repository, 'worktree', 'remove', '--force', checkout], {

@@ -83,6 +83,12 @@ npx.cmd --no-install urivf run --app . --target web --base /demo/
 
 `.urivf/web/` 전체를 배포합니다. 서버의 Wasm MIME은 `application/wasm`을 사용합니다. 앱 경로의 HTML fallback에는 배포 디렉터리를 base로 지정하고, 빠진 자산은 404로 응답합니다. `targets.web.pwa`가 있으면 설치 manifest와 서비스 워커가 포함됩니다. 서비스 워커는 앱 백엔드 Wasm까지 검증한 뒤 캐시에 저장합니다. `sw.js`와 이름이 고정된 자산은 캐시 재검증을 사용합니다.
 
+릴리스 빌드는 압축해서 10% 넘게 작아지는 JS, Wasm, 폰트, 텍스트 파일 옆에 같은 이름의 `.gz` 파일을 만듭니다. 서버는 `Accept-Encoding`에 gzip이 있는 요청에 `.gz` 파일을 `Content-Encoding: gzip`과 `Vary: Accept-Encoding`으로 보냅니다. MIME 타입은 원본 파일의 것을 씁니다. nginx에서는 `gzip_static on`이 이 일을 하며, [nginx.conf](../../../../helpers/deploy-helper/cloudflared/nginx.conf)에 전체 예가 있습니다. 서비스 워커는 압축을 푼 바이트로 해시를 검사합니다. `urivf run`도 같은 방식으로 보냅니다.
+
+`chunks/`의 파일은 이름에 내용의 해시가 있으므로 `Cache-Control: public, max-age=31536000, immutable`로 보냅니다. 404 같은 오류 응답에는 이 헤더를 붙이지 않습니다. `runtime/`, `assets/`, `index.html`, `build.json`, `sw.js`는 이름이 고정이므로 `no-cache`로 보냅니다.
+
+서비스 워커는 설치할 때 첫 번째 렌더 프로필에 필요한 파일을 저장합니다. 빌드에 다른 렌더러도 들어 있으면 그 런타임은 처음 사용할 때 저장합니다. 온라인에서 한 번도 열지 않은 렌더러의 프로필은 오프라인에서 열 수 없습니다.
+
 ### 웹 렌더링과 출처 간 격리
 
 웹의 기본 렌더링 모드는 `direct`입니다. 검증할 앱에서 URL에 `?renderMode=auto`를 붙이거나 SDK의 `ApplicationSurface` 옵션에 `renderMode: 'auto'`를 지정하면, 해당 화면의 전용 워커와 WebGL2를 먼저 검사합니다. 격리된 문서와 워커에서 공유 메모리 왕복 검사가 통과하면 공유 슬롯을 사용합니다. 그 외에 워커 WebGL2 검사가 통과하면 전송 버퍼를 사용합니다. 워커를 열 수 없으면 메인 스레드에서 렌더링합니다. `worker-transfer`와 `worker-shared`는 경로 비교에 사용할 수 있으며 실패 시 사용 가능한 경로로 복구합니다.

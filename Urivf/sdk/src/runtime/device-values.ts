@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import type { DeviceFileFilter, DeviceNfcText, DevicePermission, DevicePosition } from '../devices.ts';
+import type {
+  DeviceFileFilter,
+  DeviceNfcText,
+  DevicePermission,
+  DevicePosition,
+} from '../devices.ts';
 import { deviceError } from './device-scope.ts';
 
 export function externalUrl(input: URL | string): string {
@@ -16,8 +21,15 @@ export function externalUrl(input: URL | string): string {
 
 export function selectedFilters(filters: readonly DeviceFileFilter[] | undefined) {
   return filters?.map(({ name, extensions }) => {
-    if (!name.trim() || !extensions.length || extensions.some((value) => !/^[a-z0-9][a-z0-9+-]{0,15}$/i.test(value)))
-      throw deviceError('invalid-arguments', 'File filters need a name and extensions without a dot');
+    if (
+      !name.trim() ||
+      !extensions.length ||
+      extensions.some((value) => !/^[a-z0-9][a-z0-9+-]{0,15}$/i.test(value))
+    )
+      throw deviceError(
+        'invalid-arguments',
+        'File filters need a name and extensions without a dot',
+      );
     return { name, extensions: [...extensions] };
   });
 }
@@ -30,22 +42,34 @@ export function deviceKey(key: string): string {
 
 export function permission(value: unknown): DevicePermission {
   switch (value) {
-    case 'granted': return 'granted';
-    case 'denied': return 'denied';
+    case 'granted':
+      return 'granted';
+    case 'denied':
+      return 'denied';
     case 'prompt':
     case 'default':
-    case 'prompt-with-rationale': return 'prompt';
-    default: return 'unknown';
+    case 'prompt-with-rationale':
+      return 'prompt';
+    default:
+      return 'unknown';
   }
 }
 
-type Position = Pick<GeolocationPosition, 'timestamp'> & { coords: Partial<GeolocationCoordinates> };
+type Position = Pick<GeolocationPosition, 'timestamp'> & {
+  coords: Partial<GeolocationCoordinates>;
+};
 
 export function position({ coords, timestamp }: Position): DevicePosition {
   const { latitude, longitude, accuracy } = coords;
-  if (typeof latitude !== 'number' || !Number.isFinite(latitude) ||
-      typeof longitude !== 'number' || !Number.isFinite(longitude) ||
-      typeof accuracy !== 'number' || !Number.isFinite(accuracy) || !Number.isFinite(timestamp))
+  if (
+    typeof latitude !== 'number' ||
+    !Number.isFinite(latitude) ||
+    typeof longitude !== 'number' ||
+    !Number.isFinite(longitude) ||
+    typeof accuracy !== 'number' ||
+    !Number.isFinite(accuracy) ||
+    !Number.isFinite(timestamp)
+  )
     throw deviceError('unavailable', 'Location is unavailable');
   return {
     latitude,
@@ -63,16 +87,24 @@ export function locationError(error: unknown): unknown {
   const location = error as { code?: unknown; message?: string } | null;
   const message = location?.message ?? 'Unable to get your location';
   switch (location?.code) {
-    case 1: return deviceError('permission-denied', message);
-    case 2: return deviceError('unavailable', message);
-    case 3: return deviceError('timeout', message);
-    default: return error;
+    case 1:
+      return deviceError('permission-denied', message);
+    case 2:
+      return deviceError('unavailable', message);
+    case 3:
+      return deviceError('timeout', message);
+    default:
+      return error;
   }
 }
 
 export function nfcText(record: DeviceNfcText): { text: string; language: string } {
   const language = record.language ?? 'en';
-  if (typeof record.text !== 'string' || !/^[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*$/.test(language) || language.length > 63)
+  if (
+    typeof record.text !== 'string' ||
+    !/^[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*$/.test(language) ||
+    language.length > 63
+  )
     throw deviceError('invalid-arguments', 'A text payload and a language tag are required');
   return { text: record.text, language };
 }

@@ -28,7 +28,7 @@ import {
 import { backendWatcher } from './backend-watch.mjs';
 import { frontendInputs } from './frontend-inputs.mjs';
 import { buildStage, readBuildState, writeBuildState } from './build-cache.mjs';
-import { isAppNavigation, mediaType } from '@urivf/vite/content';
+import { acceptsGzip, isAppNavigation, mediaType } from '@urivf/vite/content';
 import { localFile } from '@urivf/tooling-contracts/node-files';
 import {
   ensureDirectory,
@@ -430,8 +430,11 @@ export async function runWeb(
               ? 'index.html'
               : null;
       if (!file) return res.writeHead(404).end();
-      let bytes = fs.readFileSync(localFile(directory, file));
-      if (file === 'index.html' && request !== '' && request !== 'index.html')
+      const rebased = file === 'index.html' && request !== '' && request !== 'index.html';
+      const compressed = !rebased && names.has(file + '.gz');
+      const gzip = compressed && acceptsGzip(req.headers['accept-encoding']);
+      let bytes = fs.readFileSync(localFile(directory, gzip ? file + '.gz' : file));
+      if (rebased)
         bytes = Buffer.from(bytes.toString().replace('<!--urivf-base-->', `<base href="${base}">`));
       res
         .writeHead(200, {
@@ -442,6 +445,8 @@ export async function runWeb(
             ? 'public, max-age=31536000, immutable'
             : 'no-cache',
           'X-Content-Type-Options': 'nosniff',
+          ...(compressed ? { Vary: 'Accept-Encoding' } : {}),
+          ...(gzip ? { 'Content-Encoding': 'gzip' } : {}),
         })
         .end(req.method === 'HEAD' ? undefined : bytes);
     } catch {

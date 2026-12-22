@@ -7,6 +7,17 @@ import { compareBox, compareSliver, delegateSize, measuredSize } from './taffy-l
 export { prepareLayoutPolicy } from './taffy-pipeline.ts';
 export type { TaffySession } from './taffy-session.generated.ts';
 export type { TaffyEngine } from './taffy-web.generated.ts';
+/** The engine rejected a command. Its state is as it was before that command. */
+export class TaffyEngineError extends Error {
+  constructor(
+    message: string,
+    /** The tree node whose rule or input was rejected, when a tree layout failed. */
+    readonly node: number | null,
+  ) {
+    super(message);
+    this.name = 'TaffyEngineError';
+  }
+}
 
 /** Shared by the two transports. No timing or per-call allocation without a reader. */
 export function measureTaffyTransport(now: () => number) {

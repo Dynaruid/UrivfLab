@@ -43,6 +43,7 @@ import { PlaceholderDimensions } from '../painting/placeholder-dimensions.ts';
 import { Size as SizeValue } from '../../ui/size.ts';
 import { collectInlinePlaceholders } from '../painting/inline-layout.ts';
 import { textLimits } from '../../ui/text.ts';
+import type { TextInputCost } from '../../ui/text.ts';
 import { TextStyle } from '../painting/text-style.ts';
 import { TextScaler } from '../painting/text-scaler.ts';
 import type { ParagraphContext } from '../../ui/paragraph.ts';
@@ -770,7 +771,12 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
     });
     this.canonicalTextSize = this.painter.size;
     this.paintOffsetX = this.painter._paintOffset;
+    this.owner?._addLaidOutText(this);
     return this.painter._layoutSnapshot();
+  }
+  /** @internal */
+  _releaseIdleText(): TextInputCost | null {
+    return this.painter._releaseIdleLayout();
   }
   private dimensions(
     width: number,
@@ -946,13 +952,15 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
     this.paintSelectionHandles(context);
   }
   override detach(): void {
-    const errors: unknown[] = [];
+    const errors: unknown[] = [],
+      owner = this.owner;
     try {
       super.detach();
     } catch (error) {
       errors.push(error);
     }
     if (!this.attached) {
+      owner?._forgetLaidOutText(this);
       try {
         this.intrinsicPainter?._releaseLayoutResources();
       } catch (error) {

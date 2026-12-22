@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { TextLayoutBudget } from '@urivf/core/hosting/text-layout-budget';
-import { admitTextLayoutResources, textLimits } from '@urivf/core/ui/text';
+import { admitTextLayoutResources, textLayoutExcess, textLimits } from '@urivf/core/ui/text';
 
 const label = {
   text: 'OK',
@@ -47,24 +47,47 @@ test('many owners of one paragraph shrink optional caches and allow required tex
 });
 
 test('shared paragraphs still charge input units and bytes per owner', () => {
+  const units = textLimits.retainedUnits * textLimits.overcommit;
   const input = { ...label, text: 'x'.repeat(textLimits.units) };
   const layout = { input };
-  const owners = textLimits.producerUnits / textLimits.units;
+  const owners = units / textLimits.units;
   assert.throws(() => admitTextLayoutResources([layout], () => owners, label), /content budget/);
   admitTextLayoutResources([layout], () => owners, label, { replacing: layout });
 
   const shared = { input: label };
   const byteCost = JSON.stringify(label).length * 2;
-  const byteLimitedOwners = Math.floor(textLimits.producerInputBytes / byteCost);
-  assert.ok((byteLimitedOwners + 1) * label.text.length < textLimits.producerUnits);
+  const byteLimitedOwners = Math.floor(
+    (textLimits.retainedInputBytes * textLimits.overcommit) / byteCost,
+  );
+  assert.ok((byteLimitedOwners + 1) * label.text.length < units);
   assert.throws(
     () => admitTextLayoutResources([shared], () => byteLimitedOwners, label),
     /content budget/,
   );
 });
 
-test('a full resident pool can reuse a paragraph but cannot admit a new one', () => {
-  const layouts = Array.from({ length: textLimits.retainedResources }, () => ({ input: label }));
+test('text on screen may exceed the resident budget', () => {
+  const layouts = Array.from({ length: textLimits.retainedResources * 2 }, () => ({
+    input: label,
+  }));
+  admitTextLayoutResources(layouts, () => 1, label);
+  const totals = (resident) => ({
+    resident,
+    producers: resident,
+    residentUnits: resident * 2,
+    producerUnits: resident * 2,
+    residentBytes: resident * 300,
+    producerBytes: resident * 300,
+  });
+  assert.equal(textLayoutExcess(totals(textLimits.retainedResources)), null);
+  assert.equal(textLayoutExcess(totals(textLimits.retainedResources + 5)).resources, 5);
+});
+
+test('a runaway view can reuse a paragraph but cannot admit a new one', () => {
+  const layouts = Array.from(
+    { length: textLimits.retainedResources * textLimits.overcommit },
+    () => ({ input: label }),
+  );
   assert.throws(() => admitTextLayoutResources(layouts, () => 0, label), /resource budget/);
   admitTextLayoutResources(layouts, () => 0, label, {}, layouts[0]);
 });

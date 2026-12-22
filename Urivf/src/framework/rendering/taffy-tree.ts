@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { hasProjectionBounds } from '../../hosting/taffy-pipeline.ts';
-import { execution } from './layout-context.ts';
-import { isEngineLayoutSession, type TaffySession } from '../../hosting/taffy.ts';
+import { captureLayout, execution, inLayout } from './layout-context.ts';
+import { isEngineLayoutSession, TaffyEngineError, type TaffySession } from '../../hosting/taffy.ts';
 import type {
   AlignPolicy,
   Bounds,
@@ -27,6 +27,7 @@ import type {
 } from '../../hosting/taffy.generated.ts';
 import type { RenderBox, RenderObject } from './object.ts';
 import { taffyBoundaryLabel } from './boundary-label.ts';
+import { failedExtent } from './layout-failure.ts';
 import type { Size } from '../../ui/geometry.ts';
 import { BoxConstraints, boxConstraintsFromTaffy, taffyBounds as bounds } from './constraints.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
@@ -230,6 +231,13 @@ function boxAdapter(box: Box): Adapter | undefined {
   }
   return;
 }
+/** A failed node is a leaf that the engine sizes without asking. */
+const failedBounds: Bounds = Object.freeze({
+  min_width: failedExtent.width,
+  max_width: failedExtent.width,
+  min_height: failedExtent.height,
+  max_height: failedExtent.height,
+});
 const mirrors = new WeakMap<TaffySession, Mirror>();
 const handles = new WeakMap<Box, Mirror>();
 export function markTaffyChange(box: Box): void {
@@ -352,7 +360,7 @@ function externalMeasurement(
 ): LayoutResult<NodeMeasurement> {
   const timings = child.owner?._frameDiagnostics;
   const counts = timings?.boundaries;
-  if (!counts) return measureExternal(child, d);
+  if (!counts) return measureOrReport(child, d);
   const entry = boundaryCounts(counts, taffyBoundaryLabel(child));
   const host = (
     session as (TaffySession & { measureHost?: () => { finish(): { calls: number } } }) | undefined
@@ -365,7 +373,7 @@ function externalMeasurement(
   };
   let result: LayoutResult<NodeMeasurement>;
   try {
-    result = measureExternal(child, d);
+    result = measureOrReport(child, d);
   } catch (error) {
     finish();
     throw error;
@@ -375,6 +383,25 @@ function externalMeasurement(
     return result;
   }
   return result.finally(finish);
+}
+/** A box that lays out may still be unable to answer an intrinsic, dry or baseline query, as a
+ * LayoutBuilder is. Its parent then uses the empty answer. */
+function measureOrReport(child: Box, d: NodeDemand): LayoutResult<NodeMeasurement> {
+  if (d.kind === 'Layout') return measureExternal(child, d);
+  const { owner } = child;
+  const unanswered = (error: unknown): NodeMeasurement => {
+    if (!owner?._canContinueAfter(error)) throw error;
+    owner._reportRenderError(error, 'measurement', child);
+    if (d.kind === 'Dry')
+      return { size: boxConstraintsFromTaffy(d.bounds, false).smallest, scalar: null };
+    return { size: null, scalar: d.kind === 'Baseline' || d.kind === 'DryBaseline' ? null : 0 };
+  };
+  try {
+    const result = measureExternal(child, d);
+    return result instanceof Promise ? result.catch(unanswered) : result;
+  } catch (error) {
+    return unanswered(error);
+  }
 }
 function measureExternal(child: Box, d: NodeDemand): LayoutResult<NodeMeasurement> {
   const b = d.bounds,
@@ -755,6 +782,8 @@ class Mirror {
     handles.delete(box);
   }
 
+  /** One tree holds many boxes, and its layout fails as a whole. Find the box at fault, make it
+   * a failed leaf and lay the others out again. */
   run(
     root: Box,
     constraints: BoxConstraints,
@@ -762,10 +791,57 @@ class Mirror {
     argument: number,
     session: TaffySession,
   ): LayoutResult<TreeResult> | undefined {
+    const failed = new Map<Box, unknown>();
+    const attempt = (): LayoutResult<TreeResult> | undefined => {
+      const at: { box?: Box | undefined } = {};
+      const retry = (error: unknown) => {
+        const id = error instanceof TaffyEngineError ? error.node : null;
+        const box = at.box ?? (id === null ? undefined : this.nodes.get(id)?.deref());
+        // The caller handles the failure of the root, and of a query, which publishes nothing.
+        if (
+          query !== 'Layout' ||
+          !box ||
+          box === root ||
+          failed.has(box) ||
+          failed.size >= 64 ||
+          !root.owner?._canContinueAfter(error)
+        )
+          throw error;
+        failed.set(box, error);
+        this.invalidate(box);
+        return attempt();
+      };
+      try {
+        const result = this.layoutTree(root, constraints, query, argument, session, failed, at);
+        if (!(result instanceof Promise)) return result;
+        const scope = captureLayout();
+        return result.catch((error) => inLayout(scope, retry, error)) as Promise<TreeResult>;
+      } catch (error) {
+        return retry(error);
+      }
+    };
+    return attempt();
+  }
+
+  /** `at.box` is the box whose own code is running, so an exception there is its failure. */
+  private layoutTree(
+    root: Box,
+    constraints: BoxConstraints,
+    query: TreeQuery,
+    argument: number,
+    session: TaffySession,
+    failed: ReadonlyMap<Box, unknown>,
+    at: { box?: Box | undefined },
+  ): LayoutResult<TreeResult> | undefined {
     const dry = query !== 'Layout';
     const changed: BoxNode[] = [];
     const visited: TreeMember[] = [];
     const visit = (box: Box): number | undefined => {
+      const id = describe(box);
+      at.box = undefined;
+      return id;
+    };
+    const describe = (box: Box): number | undefined => {
       const previous = handles.get(box);
       if (previous && previous !== this) previous.remove(box);
       let entry = this.entries.get(box);
@@ -779,7 +855,9 @@ class Mirror {
         !entry.needsPublication &&
         entry.children === box.children;
       if (clean && box !== root) return entry!.id;
-      const adapter = boxAdapter(box);
+      const failure = failed.has(box);
+      at.box = box;
+      const adapter = failure ? undefined : boxAdapter(box);
       const external = !adapter;
       if ((external && box === root) || (dry && adapter?.wetOnly)) return;
       if (!entry) {
@@ -798,18 +876,19 @@ class Mirror {
           if (id === undefined) return;
           children.push(id);
         }
+      at.box = box;
       entry.mixed =
         external ||
         !!adapter?.wetOnly ||
         children.some((id) => this.entries.get(this.nodes.get(id)!.deref()!)?.mixed);
       const policy: Policy = external ? {} : adapter!.describe(box, dry);
-      const leaf = external ? textLeaf(box) : undefined;
+      const leaf = external && !failure ? textLeaf(box) : undefined;
       const textVersion = leaf?.version(box);
       const spec: BoxNode = {
         id: entry.id,
         text: leaf?.model(box) ?? null,
         // A deferred session cannot lay the content out while it applies a result.
-        fixed: (external && fixedLeaf(box)?.(box)) || null,
+        fixed: failure ? failedBounds : (external && fixedLeaf(box)?.(box)) || null,
         delegate: policy.delegate ?? null,
         rule: policy.rule ?? null,
         minimum: policy.minimum ?? null,
@@ -852,7 +931,7 @@ class Mirror {
     // Branching policies still ask for children in the engine's demand order.
     const linear = () => {
       const rootEntry = this.entries.get(root)!;
-      if (dry || !rootEntry.mixed) return;
+      if (dry || !rootEntry.mixed || failed.size) return;
       const key = (shape: LinearShape) => ({
         ...shape,
         key:
@@ -901,7 +980,8 @@ class Mirror {
     };
     const chain = linear();
     const removed = Array.from(this.removed);
-    const branchEligible = !dry && !chain && !!execution.draft && isEngineLayoutSession(session);
+    const branchEligible =
+      !dry && !chain && !failed.size && !!execution.draft && isEngineLayoutSession(session);
     const outer = bounds(constraints);
     const revisionOnly = changed.every((n) => {
       const box = this.nodes.get(n.id)?.deref();
@@ -1019,7 +1099,9 @@ class Mirror {
               execution.draft?.checkContinuation();
               const child = this.nodes.get(demand.id)?.deref();
               if (!child) throw new Error('Taffy measurement child has been detached');
+              at.box = child;
               measured.push(yield* readLayout(externalMeasurement(child, demand, session)));
+              at.box = undefined;
             }
             execution.draft?.checkContinuation();
           } catch (error) {
@@ -1102,6 +1184,7 @@ class Mirror {
         if (branchEligible && !reused) this.rememberBranch(id, outer);
         for (const item of visited)
           if (item.box.needsLayout || item.entry.needsPublication) apply.add(item.box);
+        for (const box of failed.keys()) if (!box._showsLayoutFailure) apply.add(box);
         const draft = execution.draft;
         if (draft?.obsolete) {
           // Rust has already committed its diff. Keep the mirror in step, but
@@ -1129,7 +1212,9 @@ class Mirror {
           entry.needsPublication = false;
           if (execution.draft) staged.push(entry);
           const adapter = entry.adapter;
-          if (box !== root && entry.spec?.text) {
+          if (failed.has(box))
+            box._layoutFailed(boxConstraintsFromTaffy(geometry.bounds, true), failed.get(box));
+          else if (box !== root && entry.spec?.text) {
             if (this.settleTextLeaf(box, geometry)) settled++;
             else rejected++;
           } else if (box !== root && entry.spec?.fixed) this.settleFixedLeaf(box, geometry);
@@ -1141,6 +1226,8 @@ class Mirror {
             (placed ??= new Set()).add(parent);
         }
         if (placed) for (const box of placed) this.entries.get(box)!.adapter!.placed!(box);
+        // The next layout gives a failed box another chance, with its own policy.
+        for (const box of failed.keys()) this.invalidate(box);
         // A layout made here or in a callback may have measured a new width row.
         // Describe those leaves again on the next request.
         for (const box of this.measuredLeaves) {

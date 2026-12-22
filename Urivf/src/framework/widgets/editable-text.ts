@@ -35,7 +35,7 @@ import type {
   TextInputHitTest,
   SemanticsTextActions,
 } from '../../ui/types.ts';
-import { freezeEditingGeometry } from '../../ui/editing.ts';
+import { freezeEditingGeometry, shortenEdit } from '../../ui/editing.ts';
 import {
   freezeEditingConfiguration,
   editingConfigurationKey,
@@ -2950,7 +2950,13 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     const controller = this.widget.controller,
       old = this.textEditingValue,
       identity = this.editingIdentity,
-      revision = controller.revision;
+      revision = controller.revision,
+      shortened = shortenEdit(old.text, value.text);
+    if (shortened)
+      value = value.copyWith({
+        text: shortened.text,
+        selection: SourceSelection.collapsed(shortened.caret),
+      });
     const focusRequest =
       this.context instanceof Element ? this.context.owner.focus.currentFocusRequest : undefined;
     if (value.equals(old)) {

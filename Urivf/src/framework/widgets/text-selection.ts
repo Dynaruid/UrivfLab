@@ -156,6 +156,8 @@ export class ClipboardStatusNotifier extends ValueNotifier<ClipboardStatus> {
     super.dispose();
   }
 }
+// The deprecated member is optional and has no implementation, so the class only declares it.
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
 export interface TextSelectionControls {
   /** @deprecated Use contextMenuBuilder. */
   buildToolbar?(

@@ -10,7 +10,7 @@ import { DateTime } from '@urivf/core/foundation/date-time';
 import { invariant } from '@urivf/core/foundation/errors';
 import { Curves } from '@urivf/core/framework/animation/curves';
 import { AlignmentDirectional } from '@urivf/core/framework/painting/alignment';
-import { EdgeInsets, EdgeInsetsDirectional } from '@urivf/core/framework/painting/edge-insets';
+import { EdgeInsetsDirectional } from '@urivf/core/framework/painting/edge-insets';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
 import { MultiChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
@@ -534,7 +534,7 @@ class DatePickerState extends State<CupertinoDatePicker> {
     strings: CupertinoLocalizations,
     today: number,
   ): Widget | null {
-    const { month, day, year, meridiem } = this.selection;
+    const { month, year, meridiem } = this.selection;
     const picker = this.widget;
     let label: string;
     let description: string | null = null;

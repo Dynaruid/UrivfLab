@@ -14,6 +14,8 @@ npm run deploy "--" web --app Testbed3 --tunnel
 
 터널 도구는 선택한 앱을 기존 Urivf 빌드 명령으로 게시하고, `.urivf/web`을 읽기 전용으로 마운트합니다. 공개 HTTPS에서 빌드 ID, COOP/COEP 헤더, JS·워커·Wasm의 MIME 타입을 확인한 뒤 주소를 출력하고 이 폴더의 `generated-url.txt`에 저장합니다.
 
+Nginx는 Release 빌드가 만든 `.gz` 파일을 보내고, 이름에 해시가 있는 `chunks/`는 브라우저가 다시 묻지 않도록 `immutable`로 보냅니다. `no-transform`을 함께 보내므로 Cloudflare가 대신 압축할 것으로 기대하지 않습니다.
+
 ## 독립 실행
 
 `start`를 직접 실행하면 주소를 출력한 뒤 터널을 Docker에서 계속 실행합니다. 기본 앱은 `sample/urivf-testbed-app-3`입니다. 다른 샘플을 사용하거나 기존 빌드를 재사용할 수 있습니다. `-App`과 `-PublishRoot`의 상대 경로는 저장소 루트를 기준으로 해석합니다.

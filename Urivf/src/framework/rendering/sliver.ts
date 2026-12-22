@@ -26,6 +26,7 @@ import { objectRuntimeType } from '../../foundation/object.ts';
 import { diagnosticDoubleString } from '../../foundation/debug.ts';
 import { fixed, protect } from '../../ui/value-math.ts';
 import { RenderObject, RenderBox, ParentData } from './object.ts';
+import { failedExtent, type ErrorSurface } from './layout-failure.ts';
 import type { LayoutOptions, HitTestEntry as LegacyHitTestEntry } from './object.ts';
 import { HitTestResult, HitTestEntry } from '../gestures/hit-test.ts';
 import { Offset } from '../../ui/offset.ts';
@@ -326,6 +327,41 @@ export abstract class RenderSliver extends RenderObject {
         invariant(false, 'invalid-sliver-constraints', 'RenderSliver requires SliverConstraints');
       yield* readLayout(this.runLayout(constraints, options));
     });
+  }
+  protected override layoutErrorGeometry(constraints: SliverConstraints): boolean {
+    const extent = failedExtent.height,
+      paintExtent = Math.min(
+        Math.max(0, extent - constraints.scrollOffset),
+        constraints.remainingPaintExtent,
+      );
+    this.geometry = new SliverGeometry({
+      scrollExtent: extent,
+      maxPaintExtent: extent,
+      paintExtent,
+    });
+    return true;
+  }
+  protected override layoutErrorMembers(surface: ErrorSurface): PropertyDescriptorMap {
+    return {
+      ...super.layoutErrorMembers(surface),
+      paintBounds: {
+        get: () => {
+          const along = this.geometry!.paintExtent,
+            across = this.constraints.crossAxisExtent;
+          return this.constraints.axis === Axis.horizontal
+            ? { x: 0, y: 0, width: along, height: across }
+            : { x: 0, y: 0, width: across, height: along };
+        },
+      },
+      hitTest: {
+        value: (_result: SliverHitTestResult, position: SliverHitPosition) =>
+          position.mainAxisPosition >= 0 &&
+          position.mainAxisPosition < (this.geometry?.paintExtent ?? 0) &&
+          position.crossAxisPosition >= 0 &&
+          position.crossAxisPosition < this.constraints.crossAxisExtent,
+      },
+      collectSemantics: { value() {} },
+    };
   }
   protected override performLayoutInScope(constraints: SliverConstraints): LayoutResult<void> {
     return layoutSteps(this, function* () {

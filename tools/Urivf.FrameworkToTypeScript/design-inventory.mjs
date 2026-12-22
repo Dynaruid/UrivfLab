@@ -381,9 +381,13 @@ export function designInventory(repository, { coverageFile } = {}) {
   const iconCatalog = decode(local(`${tooling}data/work8/w11-icon-data-ownership.json`));
   const animatedIconParts = new Map(
     fs.existsSync(path.join(root, animatedIconFramesFile))
-      ? [...local(animatedIconFramesFile).toString().matchAll(
-          /^  \/\/ animated_icons\/data\/([a-z_]+)\.g\.dart \(Git blob ([a-f0-9]{40})\)$/gm,
-        )].map(([, name, blob]) => [name, blob])
+      ? [
+          ...local(animatedIconFramesFile)
+            .toString()
+            .matchAll(
+              /^  \/\/ animated_icons\/data\/([a-z_]+)\.g\.dart \(Git blob ([a-f0-9]{40})\)$/gm,
+            ),
+        ].map(([, name, blob]) => [name, blob])
       : [],
   );
   const matches = currentExports(coverage);

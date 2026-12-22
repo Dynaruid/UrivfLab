@@ -46,7 +46,11 @@ function row(context, fixed) {
       ),
   );
   // An own layout hook keeps a box a measurement boundary.
-  if (!fixed) for (const icon of icons) icon.performLayout = icon.performLayout;
+  if (!fixed)
+    for (const icon of icons) {
+      const { performLayout } = icon;
+      icon.performLayout = performLayout;
+    }
   const padded = icons.map((icon) => new RenderPadding(EdgeInsets.all(3), icon));
   const flex = new RenderFlex(
     'vertical',

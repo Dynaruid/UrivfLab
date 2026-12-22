@@ -32,7 +32,8 @@ import type { PreparationResourceBudget } from '../../hosting/resources.ts';
 import { ViewWorkBudget, viewChildBudgetLimits } from './view-work-budget.ts';
 import { DormantChildCache } from './dormant-child-cache.ts';
 import { RenderObject } from '../rendering/object.ts';
-import { RenderErrorBox } from '../rendering/error-box.ts';
+import { RenderErrorBox, errorSurface, type ErrorBoxOptions } from '../rendering/error-box.ts';
+import type { ErrorSurface } from '../rendering/layout-failure.ts';
 import { assertOutsideRenderPaint } from '../rendering/phase.ts';
 import type { ParentData } from '../rendering/object.ts';
 import { GestureArenaManager } from '../gestures/arena.ts';
@@ -1325,10 +1326,10 @@ export class BuildOwner {
   _forgetViewMetricsReader(element: Element): void {
     this.viewMetricsReaders.delete(element);
   }
-  /** Global source hook runs first; the owning View may also observe handled errors. */
+  /** The View's reporter runs the global source hook first, then the app's listener. */
   reportError(details: FlutterErrorDetails): void {
-    FlutterError.reportError(details);
-    this.services.reportError?.(details);
+    if (this.services.reportError) this.services.reportError(details);
+    else FlutterError.reportError(details);
   }
   schedule(element: Element): void {
     assertOutsideRenderPaint();
@@ -3266,12 +3267,22 @@ export class ErrorWidget extends LeafRenderObjectWidget {
     }
   }
   override createRenderObject(context: BuildContext): RenderErrorBox {
-    return new RenderErrorBox(this.message, {
-      text: context.services.text,
-      resources: context.services.resources,
-      scale: context.services.readMetrics().scale,
-      ...(context.services.defaultFont ? { font: context.services.defaultFont } : {}),
-    });
+    return new RenderErrorBox(this.message, ErrorWidget.textOptions(context.services));
+  }
+  private static textOptions(services: BuildContext['services']): ErrorBoxOptions {
+    return {
+      text: services.text,
+      resources: services.resources,
+      scale: services.readMetrics().scale,
+      ...(services.defaultFont ? { font: services.defaultFont } : {}),
+    };
+  }
+  /** @internal What a render object shows when its own layout or paint fails. */
+  static _surface(exception: unknown, services: BuildContext['services']): ErrorSurface {
+    return errorSurface(
+      FlutterError.debugMode ? ErrorWidget._stringify(exception) : '',
+      ErrorWidget.textOptions(services),
+    );
   }
   override debugFillProperties(properties: DiagnosticPropertiesBuilder): void {
     super.debugFillProperties(properties);

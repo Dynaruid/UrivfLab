@@ -160,9 +160,10 @@ export class Scrollable extends StatefulWidget {
   }
   static ensureVisible(
     context: BuildContext,
-    options: Omit<EnsureVisibleOptions, 'targetRenderObject'> = {},
+    options: Omit<EnsureVisibleOptions, 'targetRenderObject' | 'travel'> = {},
   ): Promise<void> {
-    const futures: Promise<void>[] = [];
+    const futures: Promise<void>[] = [],
+      travel = { x: 0, y: 0 };
     let targetRenderObject: RenderObject | null = null,
       scrollable = this.maybeOf(context);
     const seen = new Set<ScrollableState>();
@@ -179,7 +180,11 @@ export class Scrollable extends StatefulWidget {
         'missing-ensure-visible-render',
         'ensureVisible requires a mounted render object',
       );
-      const result = scrollable.performEnsureVisible(render, { ...options, targetRenderObject });
+      const result = scrollable.performEnsureVisible(render, {
+        ...options,
+        targetRenderObject,
+        travel,
+      });
       futures.push(...result[0]);
       targetRenderObject ??= render;
       if (!scrollable.mounted || !result[1].mounted) break;

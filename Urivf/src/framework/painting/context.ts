@@ -41,6 +41,14 @@ import {
   paintFrameLimits,
   isCapturedPaintCommand,
 } from '../../ui/frame.ts';
+import {
+  changesState,
+  opensScope,
+  pictureScopeRecords,
+  PictureState,
+  restoreCommand,
+  saveCommand,
+} from '../../ui/command-splitting.ts';
 import { resourceOwner } from '../../ui/resource-retention.ts';
 import { paintRenderObject, paintRepaintBoundary } from '../rendering/retained-paint.ts';
 // Captured commands and their resource bindings are immutable. Weak identity
@@ -360,13 +368,6 @@ export class PaintingContext extends Canvas {
     if (!(this.recordsLayers && !this.assembled && !this.debugDisposed))
       invariant(false, 'closed-layer-recording', 'Layer recording has ended');
     this.assembled = true;
-    if (
-      !(
-        this.commands.length <= paintFrameLimits.commands &&
-        this.entries.length <= paintFrameLimits.commands
-      )
-    )
-      invariant(false, 'oversize', 'Layer recording budget exceeded');
     const root = new RecordedCompositionLayer();
     // A replacement is assembled for the previous body's destination. Starting
     // at zero would lower every retained subtree, then raise it again when the
@@ -382,9 +383,11 @@ export class PaintingContext extends Canvas {
     }
     let pendingRecords = 0,
       pictureIndex = 0;
+    // State changes that the pending picture contains, for what follows it in the same scope.
+    const state = new PictureState();
     const flush = () => {
       if (!pending.length) return;
-      const commands = pending,
+      const commands = state.changed ? [saveCommand, ...pending, restoreCommand] : pending,
         previous = reusablePictures?.[pictureIndex++];
       pending = [];
       pendingRecords = 0;
@@ -464,6 +467,8 @@ export class PaintingContext extends Canvas {
       // every save/transform/clip initially compiled hundreds of tiny pictures.
       const batches = new Map<number, { end: number; records: number; effects: number }>(),
         scopes: Array<{ index: number; insertions: number; records: number; effects: number }> = [],
+        // Scopes with more records than one picture holds.
+        long = new Set<number>(),
         costs = this.commands.map(paintCommandRecordCount);
       let insertions = 0,
         records = 0,
@@ -488,17 +493,14 @@ export class PaintingContext extends Canvas {
           default:
             effects++;
         }
-        if (
-          command.op === 'save' ||
-          command.op === 'saveLayer' ||
-          command.op === 'saveBackdropFilter'
-        )
+        if (opensScope(command))
           scopes.push({ index, insertions, records: before, effects: beforeEffects });
         else if (command.op === 'restore') {
           const scope = scopes.pop();
           if (!scope) invariant(false, 'unbalanced-save', 'restore without save');
           const size = records - scope.records;
-          if (scope.insertions === insertions && size <= paintFrameLimits.commands)
+          if (size > paintFrameLimits.commands) long.add(scope.index);
+          else if (scope.insertions === insertions)
             batches.set(scope.index, {
               end: index,
               records: size,
@@ -507,10 +509,23 @@ export class PaintingContext extends Canvas {
         }
       }
       if (!(scopes.length === 0)) invariant(false, 'unbalanced-save', 'unclosed save');
+      // A long scope keeps its state changes inside its pictures and repeats them between
+      // pictures. Elsewhere each change separates two pictures, which keeps moving content
+      // apart from what stays.
+      const dividing = [records > paintFrameLimits.commands];
+      const divide = () => {
+        flush();
+        for (const command of state.take()) root.appendState(command);
+      };
+      const reserve = (count: number) => {
+        const scope = dividing.at(-1) ? pictureScopeRecords : 0;
+        if (pendingRecords + count + scope > paintFrameLimits.commands) divide();
+        pendingRecords += count;
+      };
       for (let index = 0; index <= this.commands.length; index++) {
         const layers = at.get(index);
         if (layers) {
-          flush();
+          divide();
           for (const layer of layers) {
             layer.remove();
             if (layer.attached) layer.detach();
@@ -522,32 +537,35 @@ export class PaintingContext extends Canvas {
         const batch = batches.get(index);
         if (batch) {
           if (batch.effects > 0) {
-            if (pendingRecords + batch.records > paintFrameLimits.commands) flush();
+            reserve(batch.records);
             for (let item = index; item <= batch.end; item++) pending.push(this.commands[item]!);
-            pendingRecords += batch.records;
           }
           index = batch.end;
           continue;
         }
-        if (
-          [
-            'save',
-            'saveLayer',
-            'saveBackdropFilter',
-            'restore',
-            'transform',
-            'clip',
-            'clipRect',
-            'clipRRect',
-            'clipPath',
-          ].includes(command.op)
-        ) {
+        if (command.op === 'restore') {
+          // The scope ends here, and with it the state that its last picture changed.
           flush();
+          state.take();
+          dividing.pop();
           root.appendState(command);
+        } else if (opensScope(command)) {
+          divide();
+          dividing.push(long.has(index));
+          root.appendState(command);
+        } else if (changesState(command)) {
+          const size = pendingRecords + costs[index]! + pictureScopeRecords;
+          if (dividing.at(-1) && pending.length && size <= paintFrameLimits.commands) {
+            pending.push(command);
+            pendingRecords += costs[index]!;
+            state.add(command);
+          } else {
+            divide();
+            root.appendState(command);
+          }
         } else {
-          if (pendingRecords + costs[index]! > paintFrameLimits.commands) flush();
+          reserve(costs[index]!);
           pending.push(command);
-          pendingRecords += costs[index]!;
         }
       }
       flush();

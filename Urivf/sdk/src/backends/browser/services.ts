@@ -1,4 +1,5 @@
 import type { AssetRef } from '@urivf/core/foundation/assets';
+import type { FlutterErrorDetails } from '@urivf/core/foundation/assertions';
 import { FramePictureService } from '@urivf/core/hosting/pictures';
 import { RasterizationService } from '@urivf/core/hosting/rasterization';
 import type { ApplicationDefinition, ViewRuntime } from '@urivf/core/hosting/runtime';
@@ -111,7 +112,7 @@ export function createWebServices(
     readonly applePlatformViews?: boolean;
     readonly backend?: BackendConnection;
     readonly signal?: AbortSignal;
-    readonly onError?: (error: unknown) => void;
+    readonly reportError?: (details: FlutterErrorDetails) => void;
   },
 ): {
   services: BackendServices & {
@@ -155,7 +156,7 @@ export function createWebServices(
           canvasViewport,
           owner,
           options?.platformViews ?? {},
-          options?.onError,
+          options?.reportError,
           nativeTypes,
           options?.backend?.nativePlatformViews?.(window),
           options?.backend?.host.os === 'windows',

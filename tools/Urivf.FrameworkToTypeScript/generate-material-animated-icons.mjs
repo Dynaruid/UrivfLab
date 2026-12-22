@@ -25,7 +25,7 @@ assert.deepEqual(
 function parseFrames(file, name) {
   const input = source.text(file);
   const lexer =
-    /\s+|\/\/[^\n]*|[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][-+]?\d+)?|[A-Za-z_$][\w$]*|[<>()\[\]:,;=]/y;
+    /\s+|\/\/[^\n]*|[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][-+]?\d+)?|[A-Za-z_$][\w$]*|[<>()[\]:,;=]/y;
   const tokens = [];
   while (lexer.lastIndex < input.length) {
     const offset = lexer.lastIndex;

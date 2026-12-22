@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import {
   backendFiles,
   backendHash,
@@ -131,6 +133,30 @@ function inventory(directory) {
     const file = localFile(directory, name);
     return { path: name, bytes: fs.statSync(file).size, sha256: sha256(file) };
   });
+}
+
+/** Finds the runtime files of the renderer that an app with this default profile starts without. */
+export function optionalRuntime(profile) {
+  return webRenderProfiles[profile].renderer === 'vello-gpu'
+    ? (name) => name.startsWith(canvasKitDirectory) && canvasKitFiles.includes(name)
+    : (name) => name.startsWith(velloDirectory);
+}
+
+/** Text, Wasm and plain font files. Images and WOFF fonts are compressed already. */
+const compressible = /\.(?:m?js|css|html|json|webmanifest|svg|txt|md|wasm|ttf|otf)$/i;
+const compress = promisify(gzip);
+/** Writes `<name>.gz` beside each file it makes smaller, for a server that sends it as it is. */
+async function compressFiles(directory) {
+  await Promise.all(
+    fileTree(directory)
+      .filter((name) => compressible.test(name))
+      .map(async (name) => {
+        const bytes = fs.readFileSync(localFile(directory, name));
+        if (bytes.length < 1024) return;
+        const packed = await compress(bytes, { level: 9 });
+        if (packed.length < bytes.length * 0.9) writeAsset(directory, name + '.gz', packed);
+      }),
+  );
 }
 
 function verifyReleaseEntries(output, manifest, htmlEntry) {
@@ -331,8 +357,17 @@ export async function buildFrontend(
       background_color: pwa.themeColor,
       icons,
     });
-    writeAsset(output, 'sw.js', serviceWorker(pwa.id, inventory(output)));
+    const optional = optionalRuntime(renderSupply(config).profile);
+    writeAsset(
+      output,
+      'sw.js',
+      serviceWorker(
+        pwa.id,
+        inventory(output).map((file) => (optional(file.path) ? { ...file, optional: true } : file)),
+      ),
+    );
   }
+  if (target === 'web' && !debug) await compressFiles(output);
   const data = identity({
     ...profileValues(config),
     ...(value.vello ? { vello: velloIdentity(value.vello.manifest) } : {}),
@@ -449,7 +484,7 @@ export function verifyFrontend(
         names.some(
           (name) =>
             canvasKitFiles.includes(name) ||
-            /^runtime\/canvaskit\./.test(name) ||
+            name.startsWith('runtime/canvaskit.') ||
             rendererLicenses.ganesh.test(name),
         )) ||
     (supplied.vello

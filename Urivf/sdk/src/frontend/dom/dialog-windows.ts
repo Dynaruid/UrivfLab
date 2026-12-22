@@ -154,6 +154,7 @@ export function webDialogWindows(
             onError: (error) => {
               void finish(undefined, { error }).catch(() => {});
             },
+            ...(options.reportError ? { reportError: options.reportError } : {}),
           },
         );
         if (!closing) {

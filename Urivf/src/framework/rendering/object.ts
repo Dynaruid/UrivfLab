@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed port of selected Doroti Rendering/object.cs and box.cs ownership/layout semantics.
 import { flushTaffyTrees, forgetTaffyBox, markTaffyChange } from './taffy-tree.ts';
+import { failedExtent, isLocalFailure, type ErrorSurface } from './layout-failure.ts';
 import {
   decideLayout,
   prepareLayoutPolicy,
@@ -16,10 +17,13 @@ import {
   type LayoutQueryKind,
   type IntrinsicQueryKind,
 } from './layout-context.ts';
-import { invariant } from '../../foundation/errors.ts';
+import { exceptionStack, invariant } from '../../foundation/errors.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { DiagnosticableTreeMixin } from '../../foundation/diagnosticable.ts';
-import { DiagnosticsProperty } from '../../foundation/diagnostics.ts';
+import { DiagnosticsProperty, ErrorDescription } from '../../foundation/diagnostics.ts';
+import { FlutterErrorDetails } from '../../foundation/assertions.ts';
+import { FlutterError } from '../../foundation/flutter-error.ts';
+import type { TextInputCost, TextLayoutExcess } from '../../ui/text.ts';
 import type {
   DiagnosticPropertiesBuilder,
   DiagnosticsNode,
@@ -32,6 +36,8 @@ import {
   disposeRetainedPaint,
   invalidateRetainedPaint,
   retireHiddenPaint,
+  isPaintHidden,
+  releaseHiddenPaint,
 } from './retained-paint.ts';
 import {
   contains,
@@ -372,7 +378,18 @@ export interface PipelineOwnerOptions {
   readonly systemFonts?: SystemFontsRelayoutContext | null;
   readonly messenger?: SemanticsOwnerOptions['messenger'];
   readonly createSemanticsUpdateBuilder?: SemanticsOwnerOptions['createSemanticsUpdateBuilder'];
+  /** Receives a layout or paint error of one render object. The others continue. */
+  readonly reportError?: (details: FlutterErrorDetails) => void;
+  /** What a failed render object shows. A plain rectangle when absent. */
+  readonly createErrorSurface?: (error: unknown) => ErrorSurface;
 }
+type TextOwner = RenderObject & { _releaseIdleText(): TextInputCost | null };
+const plainErrorSurface: ErrorSurface = Object.freeze({
+  paint(context: PaintingContext, bounds: Rect): void {
+    context.rect(bounds, FlutterError.debugMode ? 0xf0900000 : 0xf0c0c0c0);
+  },
+  dispose() {},
+});
 class _LocalSemanticsHandle extends SemanticsHandle {
   constructor(
     private readonly owner: PipelineOwner,
@@ -515,6 +532,31 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
     }
     if (errors) throwFailures(errors, 'Hidden paint retirement failed');
   }
+  private readonly laidOutText = new Set<TextOwner>();
+  /** @internal Text that holds an engine paragraph, the least recently laid out first. */
+  _addLaidOutText(text: TextOwner): void {
+    this.laidOutText.delete(text);
+    this.laidOutText.add(text);
+  }
+  /** @internal */
+  _forgetLaidOutText(text: TextOwner): void {
+    this.laidOutText.delete(text);
+  }
+  /** @internal Release text that the last frame did not show until `excess` is covered. */
+  _releaseHiddenText(excess: TextLayoutExcess): void {
+    let { resources, units, bytes } = excess;
+    for (const text of this.laidOutText) {
+      if (resources <= 0 && units <= 0 && bytes <= 0) return;
+      if (!isPaintHidden(text)) continue;
+      const cost = text._releaseIdleText();
+      this.laidOutText.delete(text);
+      if (!cost) continue;
+      releaseHiddenPaint(text);
+      resources--;
+      units -= cost.units;
+      bytes -= cost.bytes;
+    }
+  }
   private flushingLayout = false;
   private flushingChildLayout = false;
   private flushingSemantics = false;
@@ -535,6 +577,40 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
     SemanticsOwnerOptions,
     'messenger' | 'createSemanticsUpdateBuilder'
   >;
+  private readonly failures: Pick<PipelineOwnerOptions, 'reportError' | 'createErrorSurface'>;
+  /** @internal Objects that show an error box in place of a layout. */
+  readonly _failedLayouts = new Set<RenderObject>();
+  /** @internal Whether an error of one object leaves this pipeline usable. A preparation
+   * reports to the view that asked for it, which lays the same widgets out again. */
+  _canContinueAfter(error: unknown): boolean {
+    return (
+      !this.dead &&
+      !this.detachedPreparation &&
+      !this.taffy?.closed &&
+      !execution.draft?.interrupted(error) &&
+      isLocalFailure(error)
+    );
+  }
+  /** @internal */
+  _reportRenderError(error: unknown, method: string, node: RenderObject): void {
+    const details = new FlutterErrorDetails({
+      exception: error,
+      stack: exceptionStack(error),
+      library: 'rendering library',
+      context: new ErrorDescription(`during ${method}()`),
+      informationCollector: () => [new DiagnosticsProperty('RenderObject', node.toString())],
+    });
+    let owner: PipelineOwner | null = this;
+    while (owner && !owner.failures.reportError) owner = owner.parentOwner;
+    if (owner) owner.failures.reportError!(details);
+    else FlutterError.reportError(details);
+  }
+  /** @internal */
+  _createErrorSurface(error: unknown): ErrorSurface {
+    let owner: PipelineOwner | null = this;
+    while (owner && !owner.failures.createErrorSurface) owner = owner.parentOwner;
+    return owner?.failures.createErrorSurface!(error) ?? plainErrorSurface;
+  }
   constructor(
     options: PipelineOwnerOptions | (() => void) = {},
     systemFonts: SystemFontsRelayoutContext | null = null,
@@ -550,6 +626,10 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
     this.onSemanticsUpdate = settings.onSemanticsUpdate ?? null;
     this.onSemanticsOwnerDisposed = settings.onSemanticsOwnerDisposed ?? null;
     this.systemFonts = settings.systemFonts ?? systemFonts;
+    this.failures = {
+      ...(settings.reportError ? { reportError: settings.reportError } : {}),
+      ...(settings.createErrorSurface ? { createErrorSurface: settings.createErrorSurface } : {}),
+    };
     this.semanticsFactory = {
       ...(settings.messenger ? { messenger: settings.messenger } : {}),
       ...(settings.createSemanticsUpdateBuilder
@@ -1948,34 +2028,129 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     execution.active = this;
     this.doingLayout = true;
     let pending = false;
+    const recovering = this.layoutFailure !== undefined;
+    if (recovering) this.clearLayoutFailure();
     try {
       const result = perform ? perform() : this.performLayoutInScope(constraints);
       if (result instanceof Promise) {
         pending = true;
         const scope = captureLayout();
         return result
-          .then(() => inLayout(scope, () => this.finishLayoutRevision(revision), undefined))
-          .catch((error) => {
-            this.layoutDirty = true;
-            throw error;
-          })
+          .then(() =>
+            inLayout(scope, () => this.finishLayoutRevision(revision, recovering), undefined),
+          )
+          .catch((error) => inLayout(scope, () => this.failLayout(error, constraints), undefined))
           .finally(() => {
             this.doingLayout = false;
           });
       }
-      this.finishLayoutRevision(revision);
+      this.finishLayoutRevision(revision, recovering);
     } catch (error) {
-      this.layoutDirty = true;
-      throw error;
+      this.failLayout(error, constraints);
     } finally {
       execution.active = previous;
       if (!pending) this.doingLayout = false;
     }
   }
-  private finishLayoutRevision(revision: number): void {
+  private finishLayoutRevision(revision: number, recovered: boolean): void {
     this.layoutDirty = this.layoutRevision !== revision;
     if (this.needsLayout) this.owner?.requestLayout(this);
     this.markNeedsPaintAfterLayout();
+    if (recovered) this.layoutFailureChanged();
+  }
+  private layoutFailure:
+    | { surface: ErrorSurface; replaced: Map<string, PropertyDescriptor | undefined> }
+    | undefined;
+  private paintFailure: ErrorSurface | undefined;
+  /** @internal */
+  get _showsLayoutFailure(): boolean {
+    return this.layoutFailure !== undefined;
+  }
+  /** Size for an object whose layout failed. False when its protocol has none. */
+  protected layoutErrorGeometry(_constraints: Constraints): boolean {
+    return false;
+  }
+  /** Own members of an object that shows an error box. Its children may never have been laid
+   * out, so nothing may paint, hit or describe them. */
+  protected layoutErrorMembers(surface: ErrorSurface): PropertyDescriptorMap {
+    return {
+      paint: { value: (context: PaintingContext) => surface.paint(context, this.paintBounds) },
+      paintsChild: { value: () => false },
+      visitChildrenForSemantics: { value() {} },
+      describeSemanticsConfiguration: { value() {} },
+      semanticsTransport: { get: () => null },
+    };
+  }
+  /** @internal Lay this box out as failed, for an error that its tree layout found in it. */
+  _layoutFailed(constraints: Constraints, error: unknown): void {
+    const pending = this.runLayout(
+      constraints,
+      { parentUsesSize: true },
+      () => {
+        throw error;
+      },
+      true,
+    );
+    invariant(!pending, 'async-geometry-publication', 'A failed layout must finish synchronously');
+  }
+  /** Report the error and keep the rest of the tree, or rethrow what the view cannot survive. */
+  private failLayout(error: unknown, constraints: Constraints): void {
+    const owner = this.owner;
+    let sized = false;
+    if (owner?._canContinueAfter(error))
+      try {
+        sized = this.layoutErrorGeometry(constraints);
+      } catch {
+        // The original error explains more than a rejected fallback.
+      }
+    if (!owner || !sized) {
+      this.layoutDirty = true;
+      throw error;
+    }
+    const surface = owner._createErrorSurface(error),
+      replaced = new Map<string, PropertyDescriptor | undefined>();
+    for (const [name, member] of Object.entries(this.layoutErrorMembers(surface))) {
+      replaced.set(name, Object.getOwnPropertyDescriptor(this, name));
+      Object.defineProperty(this, name, { ...member, configurable: true, enumerable: false });
+    }
+    this.layoutFailure = { surface, replaced };
+    owner._failedLayouts.add(this);
+    // A change below or in this object requests the next attempt.
+    this.layoutDirty = false;
+    this.layoutFailureChanged();
+    owner._reportRenderError(error, 'performLayout', this);
+  }
+  private layoutFailureChanged(): void {
+    this.markNeedsPaint();
+    this.markNeedsSemanticsUpdate();
+  }
+  private clearLayoutFailure(): void {
+    const failure = this.layoutFailure;
+    if (!failure) return;
+    this.layoutFailure = undefined;
+    this.pipelineOwner?._failedLayouts.delete(this);
+    for (const [name, member] of failure.replaced) {
+      Reflect.deleteProperty(this, name);
+      if (member) Object.defineProperty(this, name, member);
+    }
+    failure.surface.dispose();
+  }
+  /** @internal The surface to draw in place of a failed paint. Rethrows an error that the view
+   * cannot survive. */
+  _failPaint(error: unknown): ErrorSurface {
+    const owner = this.owner;
+    if (!owner?._canContinueAfter(error)) throw error;
+    const surface = owner._createErrorSurface(error);
+    this._clearPaintFailure();
+    this.paintFailure = surface;
+    owner._reportRenderError(error, 'paint', this);
+    return surface;
+  }
+  /** @internal */
+  _clearPaintFailure(): void {
+    const surface = this.paintFailure;
+    this.paintFailure = undefined;
+    surface?.dispose();
   }
   protected previousEngineBounds(b: BoxGeometry['bounds']): BoxConstraints | undefined {
     const c = this.lastConstraints;
@@ -2375,6 +2550,12 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     if (owner) owner[treeTransitionDepth]++;
     try {
       if (this instanceof RenderBox) forgetTaffyBox(this);
+      for (const clear of [() => this.clearLayoutFailure(), () => this._clearPaintFailure()])
+        try {
+          clear();
+        } catch (error) {
+          (errors ??= []).push(error);
+        }
       this.pipelineOwner = undefined;
       owner?._forgetPaintRetirement(this);
       try {
@@ -2483,6 +2664,12 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
       } catch (error) {
         (errors ??= []).push(error);
       }
+    } else if (wasDirty && this.owner?._failedLayouts.size) {
+      // A failed layout leaves children it never reached dirty, so their next change stops
+      // here. The failed ancestor is what has to try again.
+      let failed: RenderObject | undefined = this.parent;
+      while (failed && !failed.layoutFailure) failed = failed.parent;
+      if (failed && !failed.layoutDirty) errors = failed.invalidateLayout(visited, errors);
     }
     return errors;
   }
@@ -4533,6 +4720,21 @@ export abstract class RenderBox<
   }
   override get paintBounds(): Rect {
     return { x: 0, y: 0, ...this.size };
+  }
+  protected override layoutErrorGeometry(constraints: BoxConstraints): boolean {
+    const { width, height } = failedExtent;
+    this.size = constraints.constrain({ width, height });
+    return true;
+  }
+  protected override layoutErrorMembers(surface: ErrorSurface): PropertyDescriptorMap {
+    const area = () => ({ x: 0, y: 0, ...this.size });
+    return {
+      ...super.layoutErrorMembers(surface),
+      paintBounds: { get: area },
+      // The error box covers what is behind it and handles nothing.
+      hitTest: { value: (position: Offset) => this.hasSize && contains(area(), position) },
+      collectSemantics: { value() {} },
+    };
   }
   override get constraints(): BoxConstraints {
     return super.constraints as BoxConstraints;

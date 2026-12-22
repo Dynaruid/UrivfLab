@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import type { Disposable } from '../foundation/disposable.ts';
-import { ErrorToConsoleDumper } from '../foundation/flutter-error.ts';
+import { recoveredErrorReporter, type RecoveredErrorListener } from './error-report.ts';
 import type { Rect, ViewOwner } from '../ui/types.ts';
 
 export interface PlatformViewIdentity {
@@ -48,13 +48,11 @@ export class PlatformViewRegistry implements Disposable {
   private nextId = 0;
   private closed = false;
   private preparedInput: readonly PlatformViewHitRegion[] = [];
+  private readonly reportError: (error: unknown) => void;
   readonly owner: ViewOwner;
 
-  constructor(
-    owner: ViewOwner,
-    private readonly reportError: (error: unknown) => void = (error) =>
-      ErrorToConsoleDumper.dump(String(error)),
-  ) {
+  constructor(owner: ViewOwner, reportError?: RecoveredErrorListener) {
+    this.reportError = recoveredErrorReporter(reportError, 'urivf platform views');
     this.owner = Object.freeze({ ...owner });
   }
 

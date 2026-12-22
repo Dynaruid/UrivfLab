@@ -9,7 +9,7 @@ import type {
   SemanticsTextNavigation,
   SemanticsTextRange,
 } from '../../ui/types.ts';
-import { textOffset } from '../../ui/text.ts';
+import { textLimits, textOffset } from '../../ui/text.ts';
 import { StringAttribute } from '../../ui/string-attribute.ts';
 import { protect, finalFieldProtector, ownFieldInitializer, fixed } from '../../ui/value-math.ts';
 import { objectRuntimeType } from '../../foundation/object.ts';
@@ -1032,7 +1032,7 @@ function freezeTextNavigation(node: TransportSemanticsNode): SemanticsTextNaviga
     node.role === 'text-field' &&
       !node.obscured &&
       typeof node.value === 'string' &&
-      node.value.length <= 4096,
+      node.value.length <= textLimits.units,
     'invalid-semantics-text-navigation',
     'Text navigation requires an unobscured Core editing value',
   );
@@ -1043,7 +1043,7 @@ function freezeTextNavigation(node: TransportSemanticsNode): SemanticsTextNaviga
     invariant(
       Array.isArray(stops) &&
         stops.length > 0 &&
-        stops.length <= 4097 &&
+        stops.length <= textLimits.units + 1 &&
         stops[0] === 0 &&
         stops.at(-1) === text.length,
       'invalid-semantics-text-navigation',

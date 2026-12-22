@@ -20,7 +20,8 @@ import type { BoxHeightStyle, BoxWidthStyle } from '../../ui/text-box.ts';
 import { TextSelection as SourceTextSelection } from '../../services/text-editing.ts';
 import type { Rect, TextSelection } from '../../ui/types.ts';
 import { invariant } from '../../foundation/errors.ts';
-import { textOffset, textRange } from '../../ui/text.ts';
+import { textInputCost, textOffset, textRange } from '../../ui/text.ts';
+import type { TextInputCost } from '../../ui/text.ts';
 import { textPaintResources } from '../../ui/text-builder.ts';
 import { FoundationBuildMode } from '../../foundation/constants.ts';
 import { WordBoundary } from './word-boundary.ts';
@@ -174,9 +175,11 @@ export class TextPainter {
     this.selectedFontRevision = revision;
   }
   private get paintOffsetX(): number {
+    this.restoreLayout();
     return this.cache?.paintOffset ?? 0;
   }
   private get contentWidth(): number | undefined {
+    this.restoreLayout();
     return this.cache?.contentWidth;
   }
   private template:
@@ -203,6 +206,8 @@ export class TextPainter {
   private needsRelayout = true;
   private rebuildParagraphForPaint = true;
   private cache: TextPainterLayoutCache | undefined;
+  private layoutWidths: TextPainterLayoutOptions = {};
+  private idle = false;
   private _text: InlineSpan | null = null;
   private cachedPlainText: string | undefined;
   private _textAlign: TextAlign = 'start';
@@ -295,7 +300,7 @@ export class TextPainter {
   }
   get _needsLayout(): boolean {
     return (
-      this.cache === undefined ||
+      (this.cache === undefined && !this.idle) ||
       this.needsRelayout ||
       this.selectedFontRevision !== (this.context ? textFontRevision(this.context.text) : undefined)
     );
@@ -530,10 +535,27 @@ export class TextPainter {
     const paragraph = this.cache?.paragraph ?? this.prepared;
     this.current = undefined;
     this.cache = undefined;
+    this.idle = false;
     this.prepared = undefined;
     this.caret = undefined;
     this.measurements.clear();
     paragraph?.dispose();
+  }
+  /** @internal Give up the engine paragraph of text that nobody sees, and return what it cost.
+   * The next paint or query lays out the same text at the same widths. */
+  _releaseIdleLayout(): TextInputCost | null {
+    const cache = this.cache,
+      layout = this.current;
+    if (this.dead || !cache || !layout || this.needsRelayout) return null;
+    this.cache = undefined;
+    this.current = undefined;
+    this.caret = undefined;
+    this.idle = true;
+    cache.paragraph.dispose();
+    return textInputCost(layout.input);
+  }
+  private restoreLayout(): void {
+    if (this.idle) this.layoutInline(this.layoutWidths);
   }
   /** @internal A detached render subtree keeps configuration, not engine producers.
    * Existing recordings retain their own leases; reattachment performs layout. */
@@ -651,6 +673,7 @@ export class TextPainter {
     )
       invariant(false, 'invalid-text-width', 'Text layout requires ordered nonnegative widths');
     this.needsRelayout = false;
+    this.layoutWidths = { minWidth, maxWidth };
     const cached = this.cache;
     if (cached?.resizeToFit(minWidth, maxWidth, this.textWidthBasis)) {
       this.syncCache();
@@ -705,6 +728,7 @@ export class TextPainter {
         );
       }
       this.cache = new TextPainterLayoutCache(paragraph, alignment, layoutWidth, width);
+      this.idle = false;
       this.prepared = undefined;
       if (!cached) this.rebuildParagraphForPaint = false;
       this.syncCache();
@@ -722,6 +746,7 @@ export class TextPainter {
   }
   paint(canvas: Canvas, offset: OffsetValue): void {
     this.live();
+    this.restoreLayout();
     const cache = this.cache;
     if (!cache) invariant(false, 'text-not-laid-out', 'Call TextPainter.layout before paint');
     if (!Number.isFinite(cache.paintOffset)) return;
@@ -786,6 +811,7 @@ export class TextPainter {
     }
   }
   get inlinePlaceholderBoxes(): readonly TextBox[] | null {
+    this.restoreLayout();
     const cache = this.cache;
     if (!cache) return null;
     const x = cache.paintOffset;
@@ -849,6 +875,7 @@ export class TextPainter {
   }
   private laidOut(): TextLayout {
     this.live();
+    this.restoreLayout();
     if (!(this.current && this.resources.hasInitialProducer(this.current.resource)))
       invariant(false, 'text-not-laid-out', 'TextPainter requires a current live layout');
     return this.current;
@@ -1232,6 +1259,7 @@ export class TextPainter {
     readonly offset: number;
     readonly affinity?: 'upstream' | 'downstream';
   }): TextRange {
+    this.restoreLayout();
     if (this.cache) return this.cache.paragraph.getLineBoundary(new TextPosition(position));
     const layout = this.laidOut();
     textOffset(layout.input.text, position.offset);

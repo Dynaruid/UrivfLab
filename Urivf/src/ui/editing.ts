@@ -1,8 +1,13 @@
 import { invariant } from '../foundation/errors.ts';
 import { sameOwner } from './frame.ts';
 import type { TextEditingValue, ViewOwner, EditingGeometry, TextInputGeometry } from './types.ts';
-import { freezeTextRect } from './text.ts';
+import { freezeTextRect, textLimits } from './text.ts';
 import { captureTransform } from './geometry.ts';
+/** An edited text is one paragraph. Mixed directions can select a line in several pieces. */
+export const editingLimits = Object.freeze({
+  units: textLimits.units,
+  selectionRects: textLimits.lines * 4,
+});
 // Identity reuse is limited to snapshots validated and deeply captured here.
 // Object.freeze on a caller's outer object does not validate its nested values.
 const capturedInputGeometries = new WeakSet<TextInputGeometry>();
@@ -30,7 +35,7 @@ export function freezeTextInputGeometry(geometry: TextInputGeometry): TextInputG
     'Invalid Core input geometry owner, epoch or coordinate space',
   );
   invariant(
-    geometry.selectionRects.length <= 4096,
+    geometry.selectionRects.length <= editingLimits.selectionRects,
     'text-input-geometry-budget',
     'Core selection geometry exceeds the editing text budget',
   );
@@ -95,11 +100,37 @@ function offset(text: string, index: number): void {
       'offset splits surrogate pair',
     );
 }
+/** Fit an edit into the text limit. Only what it inserted is cut, and the caret goes after the
+ * part that stays. Null when the edit fits, or when it is not the insertion that is too long. */
+export function shortenEdit(
+  previous: string,
+  next: string,
+): { readonly text: string; readonly caret: number } | null {
+  const over = next.length - editingLimits.units;
+  if (over <= 0) return null;
+  const shared = Math.min(previous.length, next.length);
+  let start = 0,
+    end = 0;
+  while (start < shared && previous.charCodeAt(start) === next.charCodeAt(start)) start++;
+  while (
+    end < shared - start &&
+    previous.charCodeAt(previous.length - 1 - end) === next.charCodeAt(next.length - 1 - end)
+  )
+    end++;
+  let caret = next.length - end - over;
+  if (caret < start) return null;
+  // Keep both halves of a surrogate pair, or neither.
+  const last = next.charCodeAt(caret - 1);
+  if (caret > start && last >= 0xd800 && last <= 0xdbff) caret--;
+  return { text: next.slice(0, caret) + next.slice(next.length - end), caret };
+}
 export function validateEditingContent(
   value: Pick<TextEditingValue, 'text' | 'selection' | 'composing'>,
 ): void {
   invariant(
-    typeof value.text === 'string' && value.text.length <= 4096 && !value.text.includes('\0'),
+    typeof value.text === 'string' &&
+      value.text.length <= editingLimits.units &&
+      !value.text.includes('\0'),
     'invalid-text',
     'native editing text budget or NUL',
   );

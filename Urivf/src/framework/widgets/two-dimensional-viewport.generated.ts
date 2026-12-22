@@ -43,7 +43,6 @@ import { dartMethodTearOff } from '../../foundation/dart-method-tear-off.ts';
 import { createWheelRevealedOffset } from '../rendering/list-wheel-renderer-adapter.ts';
 import { isChildVicinity } from './child-vicinity.generated.ts';
 import { castChildVicinity } from './child-vicinity.generated.ts';
-import { integerString } from './child-vicinity.generated.ts';
 import { ErrorDescription } from '../../foundation/diagnostics.ts';
 import { ChildVicinity } from './child-vicinity.generated.ts';
 import { DartMap } from '../../foundation/dart-collections.ts';
@@ -59,7 +58,6 @@ import { ScrollCacheExtent } from '../rendering/viewport.ts';
 import { SourceTwoDimensionalChildDelegate } from './two-dimensional-delegate.generated.ts';
 import { dartRecord } from '../../foundation/dart-record.ts';
 import { dartRecordRead } from '../../foundation/dart-record.ts';
-import { Exception } from './two-dimensional-viewport-adapter.ts';
 import { TwoDimensionalRenderHost } from './two-dimensional-viewport-adapter.ts';
 import { TwoDimensionalElementHost } from './two-dimensional-viewport-adapter.ts';
 import { TwoDimensionalWidgetHost } from './two-dimensional-viewport-adapter.ts';
@@ -1678,6 +1676,7 @@ export abstract class SourceRenderTwoDimensionalViewport
   abstract layoutChildSequence(): LayoutResult<void>;
   override sourcePerformLayout(): LayoutResult<void> {
     return layoutSteps(this, function* () {
+      this._dart_d3f54e1615a1e8f2_hasVisualOverflow = false;
       this.sourceFirstChild = null;
       this.sourceLastChild = null;
       this.sourceActiveChildren.clear();
@@ -2044,8 +2043,12 @@ export abstract class SourceRenderTwoDimensionalViewport
           this.computeAbsolutePaintOffsetFor(child, { layoutOffset: data.layoutOffset! }),
         );
       }
+      // Flutter compares the child's layout offset with its paint extent and never resets the flag,
+      // so it always clips. Here a visible child that is cut by the viewport turns the clip on. When
+      // every child fits, what a child paints outside its own box (a shadow, for example) is
+      // therefore not cut at the edge of the viewport, which differs from Flutter.
       this._dart_d3f54e1615a1e8f2_hasVisualOverflow ||=
-        !data.layoutOffset!.equals(data._dart_d3f54e1615a1e8f2_paintExtent) || !data.isVisible;
+        data.isVisible && !data._dart_d3f54e1615a1e8f2_paintExtent!.equals(wheelBoxSize(child));
     });
   }
   computeChildPaintExtent(layoutOffset: Offset, childSize: Size): LayoutResult<Size> {

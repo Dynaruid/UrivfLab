@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-export {
-  RangeValues,
-  RangeLabels,
-} from './internal/slider/range-slider-parts-values.generated.ts';
+export { RangeValues, RangeLabels } from './internal/slider/range-slider-parts-values.generated.ts';
 import type { RangeValues } from './internal/slider/range-slider-parts-values.generated.ts';
 import type { Thumb } from './internal/slider/slider-theme-values.generated.ts';
 import type { Size } from '@urivf/core/ui/size';

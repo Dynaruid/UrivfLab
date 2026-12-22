@@ -8,7 +8,7 @@ import { EditableText, EditorTextRestoration } from './editable-text.ts';
 import type { EditableTextOptions, TextEditingController } from './editable-text.ts';
 import type { FocusNode } from './focus.ts';
 import { Element } from './framework.ts';
-import type { BuildContext, Widget, WidgetOptions } from './framework.ts';
+import type { Widget, WidgetOptions } from './framework.ts';
 import { RestorationScope, UnmanagedRestorationScope } from './restoration.ts';
 import { Column, Text } from './basic.ts';
 import { invariant } from '../../foundation/errors.ts';

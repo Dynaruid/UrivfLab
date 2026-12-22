@@ -2,6 +2,7 @@ import { OwnedDisposal, finishOwnedDisposal } from '../../runtime/owned-disposal
 import * as React from 'react';
 import type { ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
+import type { FlutterErrorDetails } from '@urivf/core/foundation/assertions';
 import type { ApplicationDefinition } from '@urivf/core/hosting/runtime';
 import type { ViewOwner } from '@urivf/core/ui/types';
 import { FrameDiagnostics } from '@urivf/core/ui/frame';
@@ -279,7 +280,14 @@ export interface WebApplicationOptions extends Omit<
   /** Grants replacement of a transferred canvas while keeping its view and app data. */
   readonly replaceCanvas?: (previous: HTMLCanvasElement) => HTMLCanvasElement;
   readonly signal?: AbortSignal;
+  /** The application failed and closed, or its display cannot be restored. */
   readonly onError?: (error: unknown) => void;
+  /**
+   * An error was recovered from and the application keeps running: a build that shows an
+   * `ErrorWidget`, a refresh callback that rejected, and the like. `FlutterError.onError`
+   * has already recorded it, so this is for telemetry and never needs to close anything.
+   */
+  readonly reportError?: (details: FlutterErrorDetails) => void;
 }
 export interface WebApplication extends ComposedApplication {
   readonly rendering: WebRenderDiagnostics;
@@ -598,7 +606,8 @@ async function openWebApplication(
     devices: { scope: deviceScope, services: deviceServices },
     initializePlatformServices: options.initializePlatformServices ?? !options.platformMessages,
     ...(options.useDefaultBinaryMessenger ? { useDefaultBinaryMessenger: true } : {}),
-    ...(options.onError ? { reportError: options.onError } : {}),
+    ...(options.onError ? { onError: options.onError } : {}),
+    ...(options.reportError ? { reportError: options.reportError } : {}),
   });
   const fallback = options.fallbackFont;
   if (fallback && job.fontLoad) {

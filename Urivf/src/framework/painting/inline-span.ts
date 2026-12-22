@@ -12,6 +12,7 @@ import type { DiagnosticPropertiesBuilder } from '../../foundation/diagnostics.t
 import type { GestureRecognizer } from '../gestures/recognizer.ts';
 import type { StringAttribute } from '../../ui/string-attribute.ts';
 import { TextRange } from '../../ui/text-range.ts';
+import { textLimits } from '../../ui/text.ts';
 import { valueEquals, hashValues } from './value-equality.ts';
 import { objectRuntimeType } from '../../foundation/object.ts';
 import type { ParagraphBuilder } from '../../ui/paragraph-builder.ts';
@@ -228,7 +229,7 @@ export abstract class InlineSpan extends DiagnosticableTree {
         throw new RangeError('InlineSpan tree is cyclic or exceeds budget');
       seen.add(span);
       result += span.ownPlainText(options);
-      if (result.length > 4096) throw new RangeError('InlineSpan text budget exceeded');
+      if (result.length > textLimits.units) throw new RangeError('InlineSpan text budget exceeded');
       span.visitDirectChildren((child) => {
         visit(child, depth + 1);
         return true;

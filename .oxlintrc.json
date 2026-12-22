@@ -22,6 +22,8 @@
     ],
     // Tree cursors and owner captures in iterators, accessors and super callbacks
     // intentionally retain or reassign the current instance.
-    "typescript/no-this-alias": "off"
+    "typescript/no-this-alias": "off",
+    // Listeners may change the collection that calls them, so loops walk a copy of it.
+    "unicorn/no-useless-spread": "off"
   }
 }
