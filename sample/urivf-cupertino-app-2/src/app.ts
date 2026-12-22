@@ -29,7 +29,6 @@ import {
   CupertinoListTile,
   CupertinoSlider,
   CupertinoSwitch,
-  CupertinoTabBar,
   CupertinoTabController,
   CupertinoTabScaffold,
   CupertinoTextField,
@@ -42,15 +41,17 @@ import { FileUploadPage } from './file-upload-page.ts';
 import { FontComparisonPage } from './font-comparison-page.ts';
 import { VariableBlurPage } from './variable-blur-page.ts';
 import { color, scrollPage, section } from './layout.ts';
+import { runtimeInfo, type RuntimeApplication } from './runtime-info.ts';
+import { ScrollableTabBar } from './scrollable-tab-bar.ts';
 
 const appName = 'Urivf Cupertino App 2';
 const tabs = [
   [CupertinoIcons.square_grid_2x2, 'Components'],
   [CupertinoIcons.person, 'Profile'],
-  [CupertinoIcons.settings, 'Settings'],
   [CupertinoIcons.list_bullet, 'Variable Blur'],
   [CupertinoIcons.textformat, 'Fonts'],
   [CupertinoIcons.tray_arrow_up, 'Upload'],
+  [CupertinoIcons.settings, 'Settings'],
 ] as const;
 const tabItems = tabs.map(
   ([icon, label]) => new BottomNavigationBarItem({ icon: new Icon(icon), label }),
@@ -62,6 +63,10 @@ function inset(child: Widget): Widget {
 }
 
 export class CupertinoSample extends StatefulWidget {
+  constructor(readonly application: RuntimeApplication) {
+    super();
+  }
+
   override createState(): State<CupertinoSample> {
     return new CupertinoSampleState();
   }
@@ -104,19 +109,19 @@ class CupertinoSampleState extends State<CupertinoSample> {
       },
       home: new CupertinoTabScaffold({
         controller: this.tabs,
-        tabBar: new CupertinoTabBar({ items: tabItems }),
+        tabBar: new ScrollableTabBar({ items: tabItems }),
         tabBuilder: (context, index) => {
           switch (index) {
             case 1:
               return this.profile(context);
             case 2:
-              return this.settings(context);
-            case 3:
               return new VariableBlurPage();
-            case 4:
+            case 3:
               return new FontComparisonPage();
-            case 5:
+            case 4:
               return new FileUploadPage();
+            case 5:
+              return this.settings(context);
             default:
               return this.components(context);
           }
@@ -275,6 +280,7 @@ class CupertinoSampleState extends State<CupertinoSample> {
             }),
         ),
       ),
+      runtimeInfo(this.widget.application),
       section(
         'ABOUT',
         new CupertinoListTile({
@@ -283,6 +289,7 @@ class CupertinoSampleState extends State<CupertinoSample> {
         }),
         new CupertinoListTile({ title: new Text('Design'), additionalInfo: new Text('Cupertino') }),
       ),
+      new SizedBox(undefined, 24),
     ]);
   }
 

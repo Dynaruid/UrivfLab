@@ -5,10 +5,13 @@
 A Urivf sample based on `DorotiLab/samples/DorotiCupertinoApp2`. The six tabs share a Cupertino widget tree across Web and Tauri.
 
 - **Components** demonstrates buttons, a switch, a slider, an activity indicator, and an alert.
-- **Profile** keeps the name and greeting when switching tabs. **Settings** follows the system appearance or uses a light or dark theme for the current session.
+- **Profile** keeps the name and greeting when switching tabs.
 - **Variable Blur** overlays a fixed 180-pixel region on a 60-row list. Change the strength or choose full-resolution Gaussian, adaptive, fast adaptive, fixed quarter-resolution, or Dual Kawase while scrolling.
 - **Fonts** compares SUITE Variable, Roboto, and Galmuri11 with a continuous `wght` control and a multiline editor. Urivf loads SUITE Variable from the jsDelivr stylesheet in `web/index.html`. Roboto is the bundled default when the CDN is unavailable. Galmuri11 uses bundled TrueType files decompressed from the reference WOFF2 files.
 - **Upload** previews up to eight selected or dropped files. Images are limited to 10 MiB each and UTF-8 or BOM-marked UTF-16 text to 1 MiB each. Desktop hosts with file-drop support also accept drops on the Upload tab. The preview list stays in the current app session.
+- **Settings** follows the system appearance or uses a light or dark theme for the current session. It also shows the current runtime: cross-origin isolation, secure context, `SharedArrayBuffer`, CanvasKit memory, the requested mode, the active renderer, and worker isolation.
+
+The bottom tab bar is a horizontally scrolling row with a small gap between tabs. The tabs are centered while they fit. On a narrow screen you can drag the row, and the selected tab scrolls into view. [Tab bar code](src/scrollable-tab-bar.ts)
 
 ## Run
 
