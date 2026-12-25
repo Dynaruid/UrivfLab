@@ -107,7 +107,10 @@ export interface UrivfTargetConfig {
   readonly html?: string;
   readonly identifier: string;
   readonly productName?: string;
-  /** Opt the bundled HTTPS app origin into Android WebView's cross-origin-isolated APIs. */
+  /**
+   * Allow Android WebView's cross-origin-isolated APIs for the bundled HTTPS app origin. Follows
+   * `crossOriginIsolated` when omitted; set to `false` to leave only Android out.
+   */
   readonly androidCrossOriginIsolated?: boolean;
   /** Enable Android WebView feedback for gestures such as a long press. Off by default. */
   readonly androidWebViewHaptics?: boolean;

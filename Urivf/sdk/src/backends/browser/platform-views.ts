@@ -11,7 +11,11 @@ import type {
   PlatformViewScene,
 } from '@urivf/core/hosting/platform-views';
 import type { FlutterErrorDetails } from '@urivf/core/foundation/assertions';
+import { recoveredErrorReporter } from '@urivf/core/hosting/error-report';
 import type { FrameBuildToken, PaintFrame, Rect, ViewOwner } from '@urivf/core/ui/types';
+import { BlockedFrames, blockedFrameNotice } from './blocked-frames.ts';
+import type { BlockedFrameRequest } from './blocked-frames.ts';
+import type { BlockedResource } from './blocked-resources.ts';
 import { NativePlatformViews } from './native-platform-views.ts';
 import type {
   OpenNativePlatformViews,
@@ -36,6 +40,11 @@ export interface DomPlatformViewFactory {
       readonly signal: AbortSignal;
     },
   ): DomPlatformView | Promise<DomPlatformView>;
+  /**
+   * Content that covers an iframe of this view whose page isolation or the content security
+   * policy blocked. Omit it for the notice of the SDK.
+   */
+  createBlockedNotice?(request: BlockedFrameRequest): HTMLElement;
 }
 
 export type DomPlatformViewFactories = Readonly<Record<string, DomPlatformViewFactory>>;
@@ -56,6 +65,7 @@ export interface DomViewFrame {
 interface Slot {
   readonly container: HTMLDivElement;
   readonly focusTarget: HTMLElement;
+  readonly frames: BlockedFrames;
 }
 
 interface Foreground {
@@ -87,6 +97,8 @@ function position(element: HTMLElement, { x, y, width, height }: Rect): void {
 export class DomPlatformViews {
   readonly registry: PlatformViewRegistry;
   readonly native?: NativePlatformViews;
+  /** Opens a blocked page outside the app, once the host services are ready. */
+  openUrl?: (url: string) => void;
   private readonly surfaceId = ++nextSurface;
   private readonly document: Document;
   private readonly slots = new Map<number, Slot>();
@@ -124,6 +136,7 @@ export class DomPlatformViews {
       css?.supports(property, 'blur(1px)'),
     );
     this.registry = new PlatformViewRegistry(owner, reportError);
+    const recovered = recoveredErrorReporter(reportError, 'urivf platform views');
     if (nativeTypes?.length)
       this.native = new NativePlatformViews(
         viewport,
@@ -174,13 +187,28 @@ export class DomPlatformViews {
           element.style.height ||= '100%';
           element.style.boxSizing ||= 'border-box';
           container.appendChild(element);
-          this.slots.set(request.instanceId, { container, focusTarget });
+          const frames = new BlockedFrames(container, (resource) => {
+            const { document, openUrl } = this;
+            const notice: BlockedFrameRequest = {
+              document,
+              resource,
+              ...(openUrl ? { openUrl: () => openUrl(resource.url) } : {}),
+            };
+            try {
+              if (factory.createBlockedNotice) return factory.createBlockedNotice(notice);
+            } catch (error) {
+              recovered(error);
+            }
+            return blockedFrameNotice(notice);
+          });
+          this.slots.set(request.instanceId, { container, focusTarget, frames });
           this.viewport.appendChild(container);
           return {
             update: (value) => instance.update?.(value),
             dispose: () => {
               abort.dispose();
               this.slots.delete(request.instanceId);
+              frames.dispose();
               if (this.shown.delete(request.instanceId)) this.cancelPointerStreams?.();
               container.remove();
               instance.dispose?.();
@@ -207,6 +235,21 @@ export class DomPlatformViews {
 
   refitCanvases(): void {
     for (const { canvas } of this.foregrounds) this.configureCanvas?.(canvas);
+  }
+
+  /** Covers the iframe that a policy report is about and returns the page it was given. */
+  blockFrame(blocked: BlockedResource): BlockedResource | undefined {
+    let latest:
+      | (ReturnType<BlockedFrames['match']> & { readonly frames: BlockedFrames })
+      | undefined;
+    for (const { frames } of this.slots.values()) {
+      const match = frames.match(blocked);
+      if (match && (!latest || match.order > latest.order)) latest = { ...match, frames };
+    }
+    if (!latest) return;
+    const resource = { ...blocked, url: latest.frame.src };
+    latest.frames.show(latest.frame, resource);
+    return resource;
   }
 
   bindInputCancellation(cancel: (() => void) | undefined): void {
@@ -526,7 +569,7 @@ export class DomPlatformViews {
         return [{ element, native: true, nativeId: platformViewId }];
       const slot = this.slots.get(platformViewId);
       return slot && this.shown.has(platformViewId) && !slot.container.inert
-        ? [{ element: slot.focusTarget, native: true }]
+        ? [{ element: slot.frames.focusTarget(slot.focusTarget), native: true }]
         : [];
     });
   }

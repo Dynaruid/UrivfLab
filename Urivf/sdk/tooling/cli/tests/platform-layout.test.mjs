@@ -13,6 +13,7 @@ import { createApp } from '../src/create-app.mjs';
 import { changePlatforms } from '../src/platform-changes.mjs';
 import { platformFiles, selectPlatforms } from '../src/platform-projects.mjs';
 import { androidManifest, writeDeviceAndroidLinks } from '../src/tauri-device-host.mjs';
+import { androidIsolated } from '../src/tauri-host.mjs';
 import { publishDirectoryWithRetry, removeDirectory } from '../src/publication.mjs';
 import { supplyVersions } from '@urivf/tooling-contracts/supply-versions';
 import { parse as toml } from 'smol-toml';
@@ -196,6 +197,31 @@ const manifest = () => ({
     targets: { web: {}, native: { identifier: 'example.app' } },
     backend: { manifest: './shared/Cargo.toml' },
   },
+});
+
+test('an Android app is isolated unless it or the whole app opts out', { timeout }, () => {
+  const isolated = (options, native, platform = 'android') =>
+    androidIsolated(
+      defineConfig({
+        schema: 'urivf.app/v5',
+        name: 'Isolation',
+        appEntry: './src/index.tsx',
+        assets: [],
+        platforms: ['android', 'windows'],
+        targets: { native: { identifier: 'dev.urivf.isolation', ...native } },
+        ...options,
+      }),
+      platform,
+    );
+  assert.equal(isolated(), true);
+  assert.equal(isolated({}, { androidCrossOriginIsolated: true }), true);
+  assert.equal(isolated({}, { androidCrossOriginIsolated: false }), false);
+  assert.equal(isolated({ crossOriginIsolated: false }), false);
+  assert.equal(
+    isolated({ crossOriginIsolated: false }, { androidCrossOriginIsolated: true }),
+    false,
+  );
+  assert.equal(isolated({}, {}, 'windows'), false);
 });
 
 test('generated apps keep the component entry for every design selection', { timeout }, (t) => {

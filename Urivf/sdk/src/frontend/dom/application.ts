@@ -35,6 +35,9 @@ export type {
   DomPlatformViewFactory,
   DomPlatformViewFactories,
 } from '../../backends/browser/platform-views.ts';
+export type { BlockedFrameRequest } from '../../backends/browser/blocked-frames.ts';
+export { BlockedResourceError } from '../../backends/browser/blocked-resources.ts';
+export type { BlockedResource } from '../../backends/browser/blocked-resources.ts';
 import type { WebRenderDiagnostics } from '../../backends/browser/render-telemetry.ts';
 import { getFrontendHost } from './environment.ts';
 
@@ -286,6 +289,8 @@ export interface WebApplicationOptions extends Omit<
    * An error was recovered from and the application keeps running: a build that shows an
    * `ErrorWidget`, a refresh callback that rejected, and the like. `FlutterError.onError`
    * has already recorded it, so this is for telemetry and never needs to close anything.
+   * An external resource that isolation or the content security policy blocked arrives with a
+   * `BlockedResourceError` as its exception.
    */
   readonly reportError?: (details: FlutterErrorDetails) => void;
 }
@@ -509,6 +514,7 @@ async function openWebApplication(
     deviceServices =
       options.backend?.devices?.(view, deviceOptions) ??
       (options.backend?.host.target === 'native' ? {} : browserDeviceServices(view, deviceOptions));
+    binding.bindOpenUrl(deviceServices.openUrl);
     if (options.platformMessages) platformMessages = options.platformMessages;
     else {
       const port = createBrowserPlatformMessages(

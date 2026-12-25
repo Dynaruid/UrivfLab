@@ -41,6 +41,11 @@ const template = path.resolve(import.meta.dirname, '../templates/tauri');
 export const hostPath = (app) => path.join(app, '.urivf', 'tauri', 'host');
 export const tauriFrontend = (app, mode) =>
   path.join(app, '.urivf', 'tauri', mode === 'debug' ? 'frontend-debug' : 'frontend');
+// COOP and COEP alone do not isolate a page in Android WebView. The host adds a policy and allowlist.
+export const androidIsolated = (config, platform) =>
+  platform === 'android' &&
+  config.crossOriginIsolated &&
+  config.targets.native.androidCrossOriginIsolated !== false;
 export const mobileDirectory = (host, platform) =>
   host.appProject ?? path.join(host.directory, 'gen', platform === 'ios' ? 'apple' : platform);
 const plugin = 'urivf-platform:allow-';
@@ -642,8 +647,7 @@ export function generateTauriHost(value, project, platform, frontendBuildId) {
   const base = readJson(localFile(template, 'tauri.conf.json'));
   const tauri = config.targets.native;
   const display = config.displayName ?? config.name;
-  const androidIsolation =
-    platform === 'android' && config.crossOriginIsolated && tauri.androidCrossOriginIsolated;
+  const androidIsolation = androidIsolated(config, platform);
   const features = windowFeatures(value, base, platform, androidIsolation);
   const allFeatures = windowFeatures(value, base, 'windows', false);
   const windowsViews =

@@ -16,6 +16,7 @@
     "hosting/taffy.generated.ts",
     "hosting/taffy-web.ts",
     "hosting/pointer-targets.ts",
+    "hosting/error-report.ts",
     "hosting/section-lifetime.ts",
     "hosting/semantics-geometry.ts",
     "hosting/scene-composition.ts",

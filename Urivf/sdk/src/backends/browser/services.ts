@@ -1,5 +1,6 @@
 import type { AssetRef } from '@urivf/core/foundation/assets';
 import type { FlutterErrorDetails } from '@urivf/core/foundation/assertions';
+import { recoveredErrorReporter } from '@urivf/core/hosting/error-report';
 import { FramePictureService } from '@urivf/core/hosting/pictures';
 import { RasterizationService } from '@urivf/core/hosting/rasterization';
 import type { ApplicationDefinition, ViewRuntime } from '@urivf/core/hosting/runtime';
@@ -9,6 +10,7 @@ import type { ResourceId, ViewOwner } from '@urivf/core/ui/types';
 import type { WebSurfaceMetrics } from '@urivf/core/hosting/web-surface';
 import type { WebRenderBackend } from './render-backend.ts';
 import type { BrowserRenderer } from './renderer.ts';
+import { superviseBlockedResources } from './blocked-resources.ts';
 import { DomPlatformViews } from './platform-views.ts';
 import type { DomPlatformViewFactories } from './platform-views.ts';
 import type { BackendConnection } from '../backend-contract.ts';
@@ -119,6 +121,8 @@ export function createWebServices(
     readDefaultFont(assets: ReadonlyMap<string, ResourceId>): ResourceId | undefined;
   };
   registerFallbackFont(family: string | undefined, bytes: Uint8Array): Promise<boolean>;
+  /** Lets the notice over a blocked page offer to open it outside the app. */
+  bindOpenUrl(open: ((url: string) => Promise<void>) | undefined): void;
   cursor: BrowserMouseCursor;
   selectionContextMenu: BrowserSelectionContextMenu;
   definition: ResolvedWebDefinition;
@@ -162,6 +166,16 @@ export function createWebServices(
           options?.backend?.host.os === 'windows',
         )
       : undefined;
+  const reportBlocked = recoveredErrorReporter(options?.reportError, 'urivf blocked resources');
+  const stopBlockedResources = superviseBlockedResources(window, {
+    ownsDocument: options?.ownsDocument === true,
+    report: reportBlocked,
+    ...(platformViews ? { blockFrame: (resource) => platformViews.blockFrame(resource) } : {}),
+  });
+  function bindOpenUrl(open: ((url: string) => Promise<void>) | undefined): void {
+    if (platformViews && open)
+      platformViews.openUrl = (url) => void Promise.resolve(open(url)).catch(reportBlocked);
+  }
   let nativeSelectionContextMenu: BrowserSelectionContextMenu | undefined;
   const cursor = new BrowserMouseCursor(canvas),
     interaction = createDomInteraction(
@@ -710,6 +724,7 @@ export function createWebServices(
         async dispose() {
           if (closed) return;
           closed = true;
+          stopBlockedResources();
           platformViews?.dispose();
           if (platformViews) canvasViewport!.style.isolation = isolation;
           viewLocale?.dispose();
@@ -738,6 +753,7 @@ export function createWebServices(
     return {
       services,
       registerFallbackFont,
+      bindOpenUrl,
       cursor,
       selectionContextMenu,
       definition,
@@ -745,6 +761,7 @@ export function createWebServices(
   } catch (error) {
     const errors = [error];
     for (const close of [
+      stopBlockedResources,
       () => {
         platformViews?.dispose();
         if (platformViews) canvasViewport!.style.isolation = isolation;
