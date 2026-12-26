@@ -358,54 +358,36 @@ async function undrawn(runtime, api, fonts) {
   surface.registerImage(3, 1, 2, 2, solid(2, 2, [255, 0, 0, 255]));
   const identities = { image: 3, [words.resource.id]: 2 };
   const box = Rect.fromLTWH(5, 5, 20, 10);
-  const oval = new Path();
-  oval.addOval(box);
   const red = fill(0xffff0000);
-  const gradient = new Paint({
-    shader: Gradient.linear(new Offset(5, 5), new Offset(25, 5), [0xffff0000, 0xff0000ff]),
-  });
+  const tiled = (tileMode) => [
+    (c) =>
+      c.drawRect(
+        box,
+        new Paint({
+          shader: Gradient.linear(
+            new Offset(5, 5),
+            new Offset(15, 5),
+            [0xffff0000, 0xff0000ff],
+            null,
+            tileMode,
+          ),
+        }),
+      ),
+  ];
+  const mirrored = new ImageShader(
+    { id: 'image', generation: 1 },
+    'mirror',
+    'clamp',
+    [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+  );
   const paragraph = { op: 'paragraph', resource: words.resource, x: 5, y: 2 };
   const cases = {
-    gradient: [(c) => c.drawRect(box, gradient)],
-    image: [
-      () => {},
-      [
-        {
-          op: 'image',
-          resource: { id: 'image', generation: 1 },
-          rect: { x: 5, y: 5, width: 20, height: 10 },
-        },
-      ],
-    ],
-    blend: [(c) => c.drawRect(box, new Paint({ color: 0xffff0000, blendMode: 'plus' }))],
-    clip: [
-      (c) => {
-        c.save();
-        c.clipPath(oval);
-        c.drawRect(box, red);
-        c.restore();
-      },
-    ],
-    layer: [
-      (c) => {
-        c.saveLayer(box, new Paint({ color: 0x80000000 }));
-        c.drawRect(box, red);
-        c.restore();
-      },
-    ],
-    'blurred layer': [
-      (c) => {
-        c.saveLayer(box, new Paint({ imageFilter: ImageFilter.blur({ sigmaX: 2, sigmaY: 2 }) }));
-        c.drawRect(box, red);
-        c.restore();
-      },
-    ],
-    'blurred shape': [
-      (c) =>
-        c.drawRect(box, new Paint({ color: 0xffff0000, maskFilter: MaskFilter.blur('normal', 2) })),
-    ],
-    text: [() => {}, [paragraph]],
-    several: [(c) => c.drawRect(box, gradient), [paragraph, paragraph]],
+    'repeated gradient': tiled('repeated'),
+    'mirrored gradient': tiled('mirror'),
+    'mirrored image': [(c) => c.drawRect(box, new Paint({ shader: mirrored }))],
+    ...(femtovgDraws.text
+      ? {}
+      : { text: [() => {}, [paragraph]], 'text twice': [() => {}, [paragraph, paragraph]] }),
   };
   const encoded = (frame) =>
     encodeFrame(frame, (resource) => ({ id: identities[resource.id], generation: 1 }), {
@@ -427,8 +409,8 @@ async function undrawn(runtime, api, fonts) {
       out.reasons[name] = 'accepted';
     } catch (error) {
       const { count, opcodes, pictures, reasons } = error.unsupported ?? {};
-      out.reasons[name] = [error.stage, reasons];
-      if (count !== reasons?.length || opcodes.length || pictures.length)
+      out.reasons[name] = [error.stage, reasons, opcodes];
+      if (count !== reasons?.length || pictures.length)
         out.changed.push([name, count, opcodes, pictures]);
     }
     const pixels = compare(read(canvas), 80, expected);
@@ -2519,8 +2501,7 @@ try {
     const result = (results[api] = {});
     result.solid = await solidShapes(runtime, api);
     result.readBack = await readBack(runtime, api);
-    if (!Object.values(femtovgDraws).every(Boolean))
-      result.undrawn = await undrawn(runtime, api, fonts);
+    result.undrawn = await undrawn(runtime, api, fonts);
     if (femtovgDraws.effects) {
       result.effects = await effects(runtime, api, probe, quadrants);
       result.filters = await filterPixels(runtime, api, probe, quadrants);

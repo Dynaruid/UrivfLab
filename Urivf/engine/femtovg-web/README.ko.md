@@ -4,14 +4,12 @@
 
 `@urivf/femtovg-web`은 Urivf Web 프레임을 [femtovg](https://github.com/femtovg/femtovg)로 브라우저 canvas에 그립니다. WebGPU와 WebGL2 두 경로가 있고, 둘 다 wgpu의 같은 실행기로 그립니다. [SDK](../../sdk/README.ko.md)는 렌더 프로필 `femtovg-webgpu`, `femtovg-webgl2`로 이 렌더러를 선택합니다. 이미지 디코딩, 경로 질의와 문단 조판은 이 모듈이 직접 합니다. femtovg 뷰는 CanvasKit을 불러오지 않습니다.
 
-**아직 만드는 중이라 앱 화면을 그리지 못합니다.** 지금 그리는 것은 clear, save·restore, affine 변환, 한 가지 색으로 채우거나 선을 그은 사각형·둥근 사각형·타원·선·경로·`drawPaint`, 중첩 picture, 픽셀 경계에 맞는 사각형 클립입니다. 그라디언트, 이미지, 다른 블렌드 모드와 클립, 레이어, 그림자, blur, 글자, 효과, 캡처는 거절합니다. 모든 것을 그리는 프로필은 `ganesh-webgl2`입니다.
+**아직 만드는 중입니다. 글자를 그리지 않아 앱 화면을 보여 주지 못합니다.** 도형, 그라디언트, 이미지, 블렌드 모드, 클립, 레이어, 그림자, blur는 그리고, Ganesh와 픽셀로 비교했습니다. 효과와 캡처는 실행되지만 렌더러를 femtovg로 바꾼 뒤에는 Ganesh와 아직 비교하지 않았습니다. 모든 것을 그리는 프로필은 `ganesh-webgl2`입니다.
 
 프레임은 두 단계 검사를 통과해야 GPU로 갑니다. 그래서 일부가 빠진 프레임을 그리지 않습니다.
 
 - 장면 변환기가 모든 명령을 읽습니다. 위에 적은 종류를 모두 받고, WGSL 없는 SkSL 프로그램이나 파괴적 합성과 blur 마스크의 조합처럼 엔진 어디서도 그리지 않는 것을 거절합니다. 오류에 첫 미지원 명령, 그 명령을 감싼 picture, 효과, 미지원 명령 전체의 opcode가 들어갑니다. SDK는 이 분류를 [`femtovg/support.ts`](../../sdk/src/backends/browser/femtovg/support.ts)에 두고, crate 테스트가 모듈을 이 표와 대조합니다.
-- 장면의 그리기는 목록([`draws.rs`](rust/draws.rs))에 담겼다가 프레임을 표시할 때 femtovg로 갑니다. femtovg로 아직 옮기지 않은 것은 이 목록이 거절합니다. 오류는 `text`나 `gradient`처럼 무엇이 없는지 알리지만 어느 명령인지는 알리지 않습니다.
-
-아래의 이미지와 문단, 캡처, 효과 절은 femtovg의 장면 앞뒤에서 도는 엔진 부분을 설명합니다. GPU 없이 테스트하고 있고, 함께 놓인 장면을 그릴 수 있을 때까지 이것을 쓰는 프레임은 거절합니다.
+- 장면의 그리기는 목록([`draws.rs`](rust/draws.rs))에 담겼다가 프레임을 표시할 때 femtovg로 갑니다. femtovg로 아직 옮기지 않은 것은 이 목록이 거절합니다. 지금은 글자뿐입니다. 오류는 `text`라고 알리지만 어느 명령인지는 알리지 않습니다.
 
 ## 구성
 
@@ -20,7 +18,7 @@
 
 ## 런타임
 
-패키지 빌드가 아래 파일을 `dist/runtime`에 씁니다. `urivf.renderProfiles`에 femtovg 프로필을 넣은 앱만 이 패키지를 설치하고 이 파일을 `runtime/femtovg/`에서 제공합니다. 다른 앱에는 들어가지 않습니다. 빌드는 모듈에 femtovg, wgpu의 GL 백엔드(glow, naga)와 Parley가 링크됐는지, 다른 렌더러가 링크되지 않았는지, lock 파일에 wgpu와 naga가 31 한 버전씩만 있는지 확인합니다.
+패키지 빌드가 아래 파일을 `dist/runtime`에 씁니다. `urivf.renderProfiles`에 femtovg 프로필을 넣은 앱만 이 패키지를 설치하고 이 파일을 `runtime/femtovg/`에서 제공합니다. 다른 앱에는 들어가지 않습니다. 빌드는 모듈에 femtovg, wgpu의 GL 백엔드(glow, naga)와 Parley가 링크됐는지, lock 파일에 wgpu와 naga가 31 한 버전씩만 있는지 확인합니다.
 
 | 파일 | 내용 |
 | --- | --- |
@@ -66,6 +64,17 @@ WebGL2 경로는 런타임을 불러온 창이 만든 canvas가 필요합니다.
 
 비트맵 색 이모지는 표면이 글리프마다 텍스처로 올려 그리고 합쳐서 64 MiB까지 가집니다. `takeTextureStats`는 이미지 수와 바이트, 표면이 받은 문단 수, 글리프 텍스처 수와 바이트를 알려 줍니다. 조판이 SkParagraph와 다른 경우는 [work7](../../../history/26/12/20/work7-summary.md#skparagraph와-다른-경우)에 있습니다.
 
+## 도형, 클립, 레이어
+
+도형, `clamp` 그라디언트, 사각형 클립과 둥근 클립만 있는 프레임은 렌더 패스 하나로 그립니다. 그룹으로 합쳐야 하는 레이어, `multiply`처럼 femtovg가 그리기 하나에 줄 수 없는 블렌드 모드, blur에는 오프스크린 텍스처가 하나씩 더 듭니다.
+
+- **가장자리** — femtovg가 안티앨리어싱하고, Ganesh와는 가장자리가 지나는 픽셀 안에서 다릅니다. 스스로 교차하는 `evenOdd` 경로는 안쪽 가장자리가 최대 한 픽셀 넓습니다. 폭이 약 2픽셀보다 좁은 채우기는 CPU에서 만든 커버리지 마스크로 그려 가는 선의 농도를 지킵니다.
+- **그라디언트** — `clamp` 타일 모드로 그립니다. `repeat`, `mirror`, `decal`은 거절합니다.
+- **이미지** — 두 방향으로 반복할 수 있습니다. `mirror`와 `decal` 타일 모드는 거절하고, cubic 샘플링은 linear로 그립니다. nine-patch 조각처럼 이미지의 일부만 쓰는 그리기는 처음 그리는 프레임에 그 부분을 별도 텍스처로 복사하고, 그리는 동안 다시 씁니다.
+- **클립** — 사각형, 타원, 반경이 하나인 둥근 사각형은 셰이더가 계산합니다. 그 밖의 경로, 네 모서리 반경이 다른 사각형, 겹친 둥근 클립은 CPU에서 만든 커버리지 마스크를 거칩니다. 클립이 멈춰 있거나 정수 픽셀만큼 움직이면 마스크를 다시 쓰고, 픽셀의 일부만큼 움직이거나 모양이 바뀌면 다시 만듭니다. 곡선 클립은 명령이 딱딱한 가장자리를 요청해도 안티앨리어싱합니다.
+- **레이어** — 투명도 1, `srcOver`, 필터 없음이고 안의 그리기가 모두 `srcOver`이면 결과가 같으므로 레이어를 열지 않습니다. 그리기 하나만 감싼 레이어는 그 그리기에 합칩니다.
+- **그림자** — 둥근 사각형과 원의 그림자는 Ganesh의 감쇠에 맞춘 상자 그라디언트 두 개로 그리고 오프스크린 텍스처를 쓰지 않습니다. 다른 모양의 그림자와 모든 `MaskFilter.blur`는 가우시안 blur 레이어에 그립니다.
+
 ## 효과
 
 레이어와 배경에서 `dilate`와 `erode`는 반경에 기기 배율을 곱하고 반올림해 축마다 채널별 최댓값과 최솟값을 구합니다. 반경이 0인 축은 건너뛰며 입력 밖은 투명한 검정입니다. `linearToSrgb`와 `srgbToLinear`는 알파를 나눠 색을 변환한 뒤 다시 곱합니다. `colorMode`는 지정색을 입력 위에 얹는 `srcOver`만 지원합니다. `compose`는 안쪽부터 실행합니다. 공통 패스는 회전과 반전이 없는 양의 균일 배율에서 동작합니다.
@@ -99,9 +108,10 @@ SDK가 크기 변경 동안 더 큰 backing을 유지하면 프레임은 backing
 cargo test --locked --manifest-path Urivf/engine/femtovg-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo
 node --test Urivf/tests/femtovg-wire.test.mjs Urivf/tests/femtovg-display.test.mjs Urivf/tests/femtovg-resources.test.mjs Urivf/tests/femtovg-text.test.mjs
 node Urivf/tests/femtovg-surfaces.browser.mjs
+node Urivf/tests/femtovg-ganesh.browser.mjs
 ```
 
-[`femtovg-wire.test.mjs`](../../tests/femtovg-wire.test.mjs)는 빌드한 모듈을 Node에서 실행해 TypeScript decoder와 같은 프레임을 받고 거절하는지 확인합니다. [`femtovg-resources.test.mjs`](../../tests/femtovg-resources.test.mjs)는 같은 모듈로 [이미지 자료](../../tests/images)를 디코딩하고 경로 질의와 캡처의 참조 수명을 확인합니다. [`femtovg-text.test.mjs`](../../tests/femtovg-text.test.mjs)는 고정 폰트로 한글·영문 조판, 폭 변경, 커서 왕복, 오른쪽에서 왼쪽으로 쓰는 글, 이모지, 나중에 등록한 대체 폰트와 WOFF·WOFF2를 확인합니다. [`femtovg-surfaces.browser.mjs`](../../tests/femtovg-surfaces.browser.mjs)는 headless Chromium이 쓸 수 있는 GPU가 필요합니다. 같은 프레임을 WebGPU와 WebGL2에 그려 픽셀을 비교하고, 각 표면이 프로필의 wgpu 백엔드로 그리는지 확인하고, 체크무늬 DOM 위에서 투명·반투명·불투명 영역을 오프스크린 픽셀과 화면 캡처로 따로 비교한 뒤, SDK display를 크기 변경, GPU 프로세스 충돌이나 WebGL2 context 유실, 진행 중인 프레임이 있는 종료까지 실행합니다. 브라우저 디코더와 모듈 코덱의 픽셀을 비교하고, 캡처를 본 표면과 전경 표면에 그리고 읽는 검사도 여기서 합니다. 이미지, 글자, 효과, 캡처 검사는 [`femtovg-draws.mjs`](../../tests/femtovg-draws.mjs)가 그릴 수 있다고 적을 때까지 빼고, 뺀 항목을 콘솔에 적습니다. 그때까지는 그런 프레임이 거절되고 canvas가 그대로인지 확인합니다.
+[`femtovg-wire.test.mjs`](../../tests/femtovg-wire.test.mjs)는 빌드한 모듈을 Node에서 실행해 TypeScript decoder와 같은 프레임을 받고 거절하는지 확인합니다. [`femtovg-resources.test.mjs`](../../tests/femtovg-resources.test.mjs)는 같은 모듈로 [이미지 자료](../../tests/images)를 디코딩하고 경로 질의와 캡처의 참조 수명을 확인합니다. [`femtovg-text.test.mjs`](../../tests/femtovg-text.test.mjs)는 고정 폰트로 한글·영문 조판, 폭 변경, 커서 왕복, 오른쪽에서 왼쪽으로 쓰는 글, 이모지, 나중에 등록한 대체 폰트와 WOFF·WOFF2를 확인합니다. [`femtovg-surfaces.browser.mjs`](../../tests/femtovg-surfaces.browser.mjs)는 headless Chromium이 쓸 수 있는 GPU가 필요합니다. 같은 프레임을 WebGPU와 WebGL2에 그려 픽셀을 비교하고, 각 표면이 프로필의 wgpu 백엔드로 그리는지 확인하고, 체크무늬 DOM 위에서 투명·반투명·불투명 영역을 오프스크린 픽셀과 화면 캡처로 따로 비교한 뒤, SDK display를 크기 변경, GPU 프로세스 충돌이나 WebGL2 context 유실, 진행 중인 프레임이 있는 종료까지 실행합니다. 브라우저 디코더와 모듈 코덱의 픽셀을 비교하고, 캡처를 본 표면과 전경 표면에 그리고 읽는 검사도 여기서 합니다. 글자, 효과, 캡처 검사는 [`femtovg-draws.mjs`](../../tests/femtovg-draws.mjs)에서 켤 때까지 빼고, 뺀 항목을 콘솔에 적습니다. 그때까지는 글자가 있는 프레임이 거절되고 canvas가 그대로인지 확인합니다. [`femtovg-ganesh.browser.mjs`](../../tests/femtovg-ganesh.browser.mjs)도 같은 GPU가 필요합니다. 도형, 그라디언트, 이미지, 블렌드 모드, 클립, 레이어, blur, 그림자 프레임 520개를 Ganesh, WebGPU, WebGL2로 그려 묶음마다 Ganesh와의 차이가 한도 안인지, 도형 프레임이 패스 하나로 그려지는지 확인합니다. 인자로 묶음 이름을 주면 그 묶음만 돌리고, `--save <폴더>`는 그림을 저장합니다.
 
 `node Urivf/tests/femtovg-apps.browser.mjs`는 빌드한 샘플을 Ganesh와 비교합니다. 샘플에는 글자가 있어서 femtovg 프로필에서는 아직 실행할 수 없습니다.
 

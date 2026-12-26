@@ -5,49 +5,204 @@
 //! back. A frame may still be refused or discarded after it is staged, so its draws are kept
 //! here and reach the canvas only when the frame is presented (`passes.rs`).
 //!
-//! The renderer fills and strokes shapes with one color so far, clipped to rectangles of whole
-//! pixels, as the frame of a view smaller than its backing is. A list asked for more notes what
-//! it was, and a frame with such a note is refused before the GPU receives any of it.
+//! The list also settles, in numbers a test can read, how femtovg is to draw each thing:
+//!
+//! - Clips to upright rectangles become one scissor carried by every draw, so that they cost
+//!   nothing. Other clips are steps of their own.
+//! - A blend mode the GPU's blend stage computes is a property of the draw. One that reads the
+//!   content under it is a layer, which femtovg blends in a pass of its own.
+//! - A layer is as large as what was drawn in it. One that holds a single draw is that draw,
+//!   with the layer's opacity and blend mode, and one that changes nothing goes unless a blend
+//!   mode inside it is to see the layer's content alone.
+//! - Gradients have their local matrix folded in, and images keep only a matrix that moves and
+//!   stretches them, because femtovg places an image with nothing else.
+//! - A shadow is two ramps over the edge of a rounded rectangle (`shadow.rs`), and a blurred
+//!   shape a layer with a Gaussian.
+//!
+//! Text is not drawn yet. A list asked for it notes that, and a frame with such a note is
+//! refused before the GPU receives any of it.
 
-use kurbo::{Affine, Rect, Stroke};
-use peniko::BlendMode;
+use kurbo::{Affine, Point, Rect, Shape as _, Stroke, Vec2};
+use peniko::{BlendMode, Compose, Extend, GradientKind, ImageQuality, Mix};
 
-use crate::geometry::FillRule;
+use crate::geometry::{FillRule, RoundedRect};
 use crate::scene::{Shape, Sink, SinkBrush, Style};
-use crate::shadow::BlurredShape;
+use crate::shadow::{BlurredShape, Ramp, Shadow};
 
-/// A shape filled or stroked with one color, source-over.
+/// More pixels than any target has: where a list without a size may draw.
+const EVERYWHERE: Rect = Rect::new(-1e9, -1e9, 1e9, 1e9);
+/// Standard deviations a Gaussian reaches: 99.7% of it lies within.
+const REACH: f64 = 3.0;
+/// A blur of fewer device pixels changes nothing (`SkBlurImageFilter`).
+const NO_BLUR: f64 = 0.03;
+/// femtovg allocates a layer in steps of this many pixels, with a byte of stencil beside the
+/// four of color.
+const LAYER_STEP: f64 = 64.0;
+const LAYER_PIXEL_BYTES: f64 = 5.0;
+/// femtovg draws a linear ramp no shorter than one unit of the space it is drawn in.
+const SHORTEST_RAMP: f64 = 16.0;
+
+/// A color at an offset, not premultiplied.
+pub type Stop = (f32, [f32; 4]);
+
+/// What fills a shape, in the shape's local space.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ink {
+    /// Non-premultiplied ARGB.
+    Solid(u32),
+    Linear {
+        from: Point,
+        to: Point,
+        stops: Vec<Stop>,
+    },
+    /// Between two circles, mapped to the shape's space by `matrix`.
+    Radial {
+        from: (Point, f64),
+        to: (Point, f64),
+        matrix: Affine,
+        stops: Vec<Stop>,
+    },
+    /// Around a point, offsets in turns clockwise from the x axis.
+    Sweep {
+        center: Point,
+        matrix: Affine,
+        stops: Vec<Stop>,
+    },
+    /// One color, fading out over the edge of a rounded rectangle.
+    Edge(Ramp),
+    Texture {
+        texture: u64,
+        /// The part of the texture sampled, or the whole texture.
+        region: Option<[u16; 4]>,
+        repeat: (bool, bool),
+        nearest: bool,
+        /// Moves and stretches the texture's pixels, without turning or flipping them.
+        origin: Point,
+        scale: Vec2,
+    },
+}
+
+/// A shape filled or stroked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Draw {
     pub transform: Affine,
     pub shape: Shape,
-    /// Non-premultiplied ARGB.
-    pub color: u32,
+    pub ink: Ink,
+    pub alpha: f32,
     /// `None` fills. Only a transform that keeps the stroke's outline a stroke carries one.
     pub stroke: Option<Stroke>,
     pub rule: FillRule,
     pub anti_alias: bool,
-    /// The whole pixels of the target the draw is kept to; `None` for all of them.
-    pub clip: Option<Rect>,
+    /// The upright part of the target the draw is kept to; `None` for all of it.
+    pub scissor: Option<Rect>,
+    /// Never one that reads the content under it.
+    pub blend: BlendMode,
 }
 
-#[derive(Debug, Clone, Default)]
+/// A group drawn apart and composited as one picture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layer {
+    /// The whole pixels of the target the finished layer covers.
+    pub bounds: Rect,
+    pub scissor: Option<Rect>,
+    pub blend: BlendMode,
+    pub opacity: f32,
+    /// Deviations of the Gaussian over the content, in pixels across and down.
+    pub blur: Option<(f64, f64)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    Draw(Draw),
+    /// Keeps the steps up to its `Unclip` to a shape.
+    Clip {
+        transform: Affine,
+        shape: Shape,
+        rule: FillRule,
+    },
+    Unclip,
+    /// Holds the steps up to its `EndLayer`.
+    Layer(Layer),
+    EndLayer,
+}
+
+/// An open clip, by what it leaves of the target with those around it.
+#[derive(Debug, Clone, Copy)]
+struct Clip {
+    scissor: Option<Rect>,
+    /// The pixels a draw may show in.
+    area: Rect,
+    /// The clip is a step, not part of the scissor.
+    step: bool,
+}
+
+/// An open layer.
+#[derive(Debug, Clone)]
+struct Open {
+    /// Its place in the steps, and how many clips were open around it.
+    step: usize,
+    clips: usize,
+    layer: Layer,
+    /// The pixels its content may show in: its bounds and what its blur brings in.
+    area: Rect,
+    /// What was drawn in it so far.
+    ink: Option<Rect>,
+    /// Bytes of the layers inside it, the most open at one time.
+    inner: f64,
+}
+
+#[derive(Debug, Clone)]
 pub struct DrawList {
-    draws: Vec<Draw>,
-    /// What each open clip leaves of the target, innermost last. A refused clip leaves what the
-    /// one around it does.
-    clips: Vec<Option<Rect>>,
+    target: Rect,
+    steps: Vec<Step>,
+    clips: Vec<Clip>,
+    layers: Vec<Open>,
     refused: Vec<&'static str>,
+    reads_target: bool,
+    layer_bytes: f64,
+}
+
+impl Default for DrawList {
+    fn default() -> Self {
+        Self {
+            target: EVERYWHERE,
+            steps: Vec::new(),
+            clips: Vec::new(),
+            layers: Vec::new(),
+            refused: Vec::new(),
+            reads_target: false,
+            layer_bytes: 0.0,
+        }
+    }
 }
 
 impl DrawList {
-    pub fn draws(&self) -> &[Draw] {
-        &self.draws
+    /// A list for a target of this many pixels. Nothing outside them is recorded.
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            target: Rect::new(0.0, 0.0, width.into(), height.into()),
+            ..Self::default()
+        }
+    }
+
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
     }
 
     /// What the renderer cannot draw of this list yet, each named once.
     pub fn refused(&self) -> &[&'static str] {
         &self.refused
+    }
+
+    /// Whether a layer blends with what the target itself holds. femtovg reads only what it
+    /// draws into a texture of its own, so such a list is drawn into one.
+    pub fn reads_target(&self) -> bool {
+        self.reads_target
+    }
+
+    /// Bytes of texture the layers take, the most at one time.
+    pub fn layer_bytes(&self) -> f64 {
+        self.layer_bytes
     }
 
     pub fn glyphs(&mut self) {
@@ -59,6 +214,175 @@ impl DrawList {
             self.refused.push(reason);
         }
     }
+
+    /// The scissor and the pixels the open clips and layers leave.
+    fn open(&self) -> (Option<Rect>, Rect) {
+        let around = self.layers.last();
+        match self.clips.last() {
+            Some(clip) if around.is_none_or(|open| self.clips.len() > open.clips) => {
+                (clip.scissor, clip.area)
+            }
+            _ => (None, around.map_or(self.target, |open| open.area)),
+        }
+    }
+
+    /// Notes that the innermost layer shows something in `ink`.
+    fn mark(&mut self, ink: Rect) {
+        if let Some(open) = self.layers.last_mut() {
+            open.ink = Some(open.ink.map_or(ink, |before| before.union(ink)));
+        }
+    }
+
+    fn open_layer(
+        &mut self,
+        clip: Option<Rect>,
+        blend: BlendMode,
+        opacity: f32,
+        blur: Option<(f64, f64)>,
+    ) {
+        let (scissor, area) = self.open();
+        let bounds = clip.map_or(area, |clip| area.intersect(clip.expand()));
+        // A cut the layer makes itself, for the draw that may take its place.
+        let scissor = match (scissor, clip) {
+            (Some(outer), Some(clip)) => Some(outer.intersect(clip.expand())),
+            (outer, clip) => outer.or(clip.map(|clip| clip.expand())),
+        };
+        let blur = blur.filter(|&(x, y)| x > NO_BLUR || y > NO_BLUR);
+        let layer = Layer {
+            bounds,
+            scissor,
+            blend,
+            opacity: opacity.clamp(0.0, 1.0),
+            blur,
+        };
+        let area = blur.map_or(bounds, |(x, y)| bounds.inflate(x * REACH, y * REACH));
+        self.layers.push(Open {
+            step: self.steps.len(),
+            clips: self.clips.len(),
+            layer: layer.clone(),
+            area,
+            ink: None,
+            inner: 0.0,
+        });
+        self.steps.push(Step::Layer(layer));
+    }
+
+    fn close_layer(&mut self) {
+        let Some(open) = self.layers.pop() else {
+            return;
+        };
+        let Open {
+            step,
+            mut layer,
+            ink,
+            inner,
+            ..
+        } = open;
+        let bounds = ink.map(|ink| {
+            let (x, y) = layer.blur.unwrap_or((0.0, 0.0));
+            layer
+                .bounds
+                .intersect(ink.inflate(x * REACH, y * REACH))
+                .expand()
+        });
+        // No layer changes the target where it is transparent: a mode that does is drawn by
+        // the planner. So one with nothing in it goes.
+        let shown = bounds.filter(|bounds| {
+            !bounds.is_zero_area() && layer.opacity > 0.0 && layer.blend.compose != Compose::Dest
+        });
+        let Some(bounds) = shown else {
+            self.steps.truncate(step);
+            return;
+        };
+        self.mark(bounds);
+        if layer.blur.is_none() && !reads_backdrop(layer.blend) && self.steps.len() == step + 2 {
+            if let Some(Step::Draw(draw)) = self.steps.last_mut() {
+                if draw.blend == BlendMode::default() {
+                    draw.scissor = match (layer.scissor, draw.scissor) {
+                        (Some(outer), Some(inner)) => Some(outer.intersect(inner)),
+                        (outer, inner) => outer.or(inner),
+                    };
+                    draw.alpha *= layer.opacity;
+                    draw.blend = layer.blend;
+                    self.steps.remove(step);
+                    return;
+                }
+            }
+        }
+        if layer.blur.is_none()
+            && layer.opacity == 1.0
+            && layer.blend == BlendMode::default()
+            && self.dissolve(step, layer.scissor)
+        {
+            match self.layers.last_mut() {
+                Some(around) => around.inner = around.inner.max(inner),
+                None => self.layer_bytes = self.layer_bytes.max(inner),
+            }
+            return;
+        }
+        let step_up = |length: f64| (length / LAYER_STEP).ceil() * LAYER_STEP;
+        // What femtovg takes for the layer: the content, the blur's result and its two
+        // scratches, the backdrop and the blend's result.
+        let (x, y) = layer.blur.unwrap_or((0.0, 0.0));
+        let store = bounds.inflate(x * REACH, y * REACH);
+        let images = 1 + if layer.blur.is_some() { 3 } else { 0 }
+            + if reads_backdrop(layer.blend) { 2 } else { 0 };
+        let bytes = inner
+            + step_up(store.width()) * step_up(store.height()) * LAYER_PIXEL_BYTES * f64::from(images);
+        match self.layers.last_mut() {
+            Some(around) => around.inner = around.inner.max(bytes),
+            None => {
+                self.layer_bytes = self.layer_bytes.max(bytes);
+                self.reads_target |= reads_backdrop(layer.blend);
+            }
+        }
+        layer.bounds = bounds;
+        self.steps[step] = Step::Layer(layer);
+        self.steps.push(Step::EndLayer);
+    }
+
+    /// Puts what the open layer at `step` holds straight on what is around it, which looks the
+    /// same where all of it is source-over. Returns whether it is.
+    fn dissolve(&mut self, step: usize, scissor: Option<Rect>) -> bool {
+        // What the layer composites itself, without the content of the layers inside it.
+        let mut depth = 0;
+        let mut held = Vec::new();
+        for inside in &mut self.steps[step + 1..] {
+            let within = depth > 0;
+            let (blend, cut) = match inside {
+                Step::Draw(draw) => (draw.blend, &mut draw.scissor),
+                Step::Layer(layer) => {
+                    depth += 1;
+                    (layer.blend, &mut layer.scissor)
+                }
+                Step::EndLayer => {
+                    depth -= 1;
+                    continue;
+                }
+                Step::Clip { .. } | Step::Unclip => continue,
+            };
+            if within {
+                continue;
+            }
+            if blend != BlendMode::default() {
+                return false;
+            }
+            held.push(cut);
+        }
+        if let Some(outer) = scissor {
+            for cut in held {
+                *cut = Some(cut.map_or(outer, |inner| outer.intersect(inner)));
+            }
+        }
+        self.steps.remove(step);
+        true
+    }
+}
+
+/// Whether femtovg computes a blend mode in a pass that reads the content under a layer. The
+/// others are factors of the GPU's blend stage, screen among them: s + d x (1 - s).
+pub fn reads_backdrop(blend: BlendMode) -> bool {
+    blend.compose == Compose::SrcOver && !matches!(blend.mix, Mix::Normal | Mix::Screen)
 }
 
 /// Whether lengths grow alike in every direction. femtovg gives a stroke one width on the
@@ -70,111 +394,479 @@ fn scales_evenly(transform: Affine) -> bool {
     (x - y).abs() <= slack && (a * c + b * d).abs() <= slack
 }
 
-/// The part of the target `shape` covers, if that is a rectangle of whole pixels.
-fn whole_pixels(transform: Affine, shape: &Shape) -> Option<Rect> {
+/// The upright rectangle of the target `shape` covers, if it covers one.
+fn upright(transform: Affine, shape: &Shape) -> Option<Rect> {
     let Shape::Rect(rect) = shape else {
         return None;
     };
     let [a, b, c, d, _, _] = transform.as_coeffs();
-    let upright = (b == 0.0 && c == 0.0) || (a == 0.0 && d == 0.0);
-    let area = transform.transform_rect_bbox(*rect);
-    let edges = [area.x0, area.y0, area.x1, area.y1];
-    (upright && edges.iter().all(|edge| edge.fract() == 0.0)).then_some(area)
+    ((b == 0.0 && c == 0.0) || (a == 0.0 && d == 0.0))
+        .then(|| transform.transform_rect_bbox(*rect))
+}
+
+fn whole(rect: Rect) -> bool {
+    [rect.x0, rect.y0, rect.x1, rect.y1]
+        .iter()
+        .all(|edge| edge.fract() == 0.0)
+}
+
+fn bounds(shape: &Shape) -> Rect {
+    match shape {
+        Shape::Rect(rect) => *rect,
+        Shape::Path(path) => path.bounding_box(),
+    }
+}
+
+/// The shape seen through `transform`, which stays a rectangle while its sides stay upright.
+fn mapped(transform: Affine, shape: Shape) -> Shape {
+    match (upright(transform, &shape), shape) {
+        (Some(rect), _) => Shape::Rect(rect),
+        (None, Shape::Rect(rect)) => Shape::Path(transform * rect.to_path(0.1)),
+        (None, Shape::Path(path)) => Shape::Path(transform * path),
+    }
+}
+
+/// Deviations across and down of a Gaussian of `x` and `y` local units on the target. femtovg
+/// blurs along the target's axes, so one a transform turns while its deviations differ is
+/// drawn with the spread it has along them.
+fn deviations(transform: Affine, x: f64, y: f64) -> (f64, f64) {
+    let [a, b, c, d, _, _] = transform.as_coeffs();
+    ((a * x).hypot(c * y), (b * x).hypot(d * y))
+}
+
+fn lerp(from: [f32; 4], to: [f32; 4], t: f32) -> [f32; 4] {
+    std::array::from_fn(|at| from[at] + (to[at] - from[at]) * t)
+}
+
+/// The colors a sweep of `stops` between two angles (in turns) has over one whole turn, where
+/// femtovg has it start: at the x axis.
+fn turn(stops: &[Stop], start: f32, end: f32) -> Vec<Stop> {
+    let (first, last) = (stops[0].1, stops[stops.len() - 1].1);
+    let span = end - start;
+    if !(span > 0.0) {
+        // Nothing lies between the angles: the last color follows the first.
+        let at = start.clamp(0.0, 1.0);
+        return vec![(0.0, first), (at, first), (at, last), (1.0, last)];
+    }
+    let mut placed: Vec<Stop> = Vec::with_capacity(stops.len() + 2);
+    placed.push((f32::NEG_INFINITY, first));
+    placed.extend(stops.iter().map(|&(at, color)| (start + span * at, color)));
+    placed.push((f32::INFINITY, last));
+    let color = |at: f32| {
+        let next = placed.partition_point(|stop| stop.0 <= at).max(1);
+        let (before, after) = (placed[next - 1], placed[next.min(placed.len() - 1)]);
+        if !before.0.is_finite() || !after.0.is_finite() {
+            return if before.0.is_finite() { before.1 } else { after.1 };
+        }
+        lerp(before.1, after.1, (at - before.0) / (after.0 - before.0))
+    };
+    let mut around = vec![(0.0, color(0.0))];
+    around.extend(placed.iter().copied().filter(|stop| stop.0 > 0.0 && stop.0 < 1.0));
+    around.push((1.0, color(1.0)));
+    around
+}
+
+/// The ink of a gradient whose space `matrix` maps to the shape's, or `None` when the matrix
+/// leaves none to draw.
+fn gradient(gradient: &peniko::Gradient, matrix: Affine) -> Option<Ink> {
+    if matrix.determinant() == 0.0 {
+        return None;
+    }
+    let mut stops: Vec<Stop> = gradient
+        .stops
+        .iter()
+        .map(|stop| {
+            let color = stop.color.to_alpha_color::<peniko::color::Srgb>();
+            (stop.offset, color.components)
+        })
+        .collect();
+    let last = stops.last()?.1;
+    // What Skia draws where a gradient has no length.
+    let flat = Ink::Solid(pack(last));
+    // femtovg samples two stops at the ends exactly, and any others from a table of 256
+    // colors. Two stops anywhere are such ends of a shorter gradient.
+    let span = match stops[..] {
+        [(start, _), (end, _)] if end > start => {
+            stops[0].0 = 0.0;
+            stops[1].0 = 1.0;
+            Some((f64::from(start), f64::from(end)))
+        }
+        _ => None,
+    };
+    let (start, end) = span.unwrap_or((0.0, 1.0));
+    Some(match gradient.kind {
+        GradientKind::Linear(line) => {
+            let along = line.end - line.start;
+            // The color changes along the normal of its bands, which a matrix keeps: map the
+            // bands, and the ramp crosses them.
+            let [a, b, c, d, _, _] = matrix.inverse().as_coeffs();
+            let length = along.hypot2();
+            let slope = Vec2::new(a * along.x + b * along.y, c * along.x + d * along.y) / length;
+            if !(length > 1e-12) || !(slope.hypot2() > 0.0) || !slope.hypot2().is_finite() {
+                return Some(flat);
+            }
+            let ramp = slope / slope.hypot2();
+            let origin = matrix * line.start;
+            Ink::Linear {
+                from: origin + ramp * start,
+                to: origin + ramp * end,
+                stops,
+            }
+        }
+        GradientKind::Radial(circles) => {
+            let (from, to) = (circles.start_center, circles.end_center);
+            let (inner, outer) = (
+                f64::from(circles.start_radius),
+                f64::from(circles.end_radius),
+            );
+            let apart = (to - from).hypot();
+            if apart < 1e-6 && (outer - inner).abs() < 1e-6 {
+                if !(outer > 1e-6) {
+                    return Some(flat);
+                }
+                // One circle twice: the first color inside it and the last outside.
+                let first = stops[0].1;
+                return Some(Ink::Radial {
+                    from: (from, outer),
+                    to: (from, outer * (1.0 + 1e-4)),
+                    matrix,
+                    stops: vec![(0.0, first), (1.0, last)],
+                });
+            }
+            let at = |t: f64| (from + (to - from) * t, inner + (outer - inner) * t);
+            Ink::Radial {
+                from: at(start),
+                to: at(end),
+                matrix,
+                stops,
+            }
+        }
+        GradientKind::Sweep(sweep) => {
+            let turns = f64::from(sweep.end_angle - sweep.start_angle) / std::f64::consts::TAU;
+            let from = f64::from(sweep.start_angle) / std::f64::consts::TAU;
+            Ink::Sweep {
+                center: sweep.center,
+                matrix,
+                stops: turn(
+                    &stops,
+                    (from + turns * start) as f32,
+                    (from + turns * end) as f32,
+                ),
+            }
+        }
+    })
+}
+
+fn pack(color: [f32; 4]) -> u32 {
+    let [r, g, b, a] = color.map(|value| (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u32);
+    a << 24 | r << 16 | g << 8 | b
 }
 
 impl Sink for DrawList {
     fn draw(&mut self, transform: Affine, shape: &Shape, style: &Style) {
-        let clip = self.clips.last().copied().flatten();
-        if clip.is_some_and(|clip| clip.is_zero_area()) {
+        if style.blend.compose == Compose::Dest || transform.determinant() == 0.0 {
             return;
         }
-        let color = match &style.brush {
-            SinkBrush::Solid(color) => *color,
-            SinkBrush::Gradient(_) => return self.refuse("gradient"),
-            SinkBrush::Texture { .. } => return self.refuse("image or effect texture"),
-        };
-        if style.blend != BlendMode::default() {
-            return self.refuse("blend mode");
+        if reads_backdrop(style.blend) {
+            let mut over = style.clone();
+            over.blend = BlendMode::default();
+            self.open_layer(None, style.blend, 1.0, None);
+            self.draw(transform, shape, &over);
+            return self.close_layer();
+        }
+        let (scissor, area) = self.open();
+        // A stroke reaches past its shape by half its width, and a miter further.
+        let reach = style.stroke.as_ref().map_or(0.0, |stroke| {
+            stroke.width * 0.5 * stroke.miter_limit.max(std::f64::consts::SQRT_2)
+        });
+        // And a pixel for the edge between two.
+        let covered = transform
+            .transform_rect_bbox(bounds(shape).inflate(reach, reach))
+            .inflate(1.0, 1.0)
+            .intersect(area);
+        if covered.is_zero_area() {
+            return;
         }
         let mut draw = Draw {
             transform,
             shape: shape.clone(),
-            color,
+            ink: Ink::Solid(0),
+            alpha: 1.0,
             stroke: style.stroke.clone(),
             rule: style.rule,
             anti_alias: style.anti_alias,
-            clip,
+            scissor,
+            blend: style.blend,
+        };
+        let outline = |draw: &mut Draw, stroke: &Stroke| {
+            draw.shape = Shape::Path(draw.shape.stroked(stroke, transform));
+            draw.rule = FillRule::NonZero;
         };
         if let Some(stroke) = draw.stroke.take_if(|_| !scales_evenly(transform)) {
-            draw.shape = Shape::Path(shape.stroked(&stroke, transform));
-            draw.rule = FillRule::NonZero;
+            outline(&mut draw, &stroke);
         }
-        self.draws.push(draw);
+        draw.ink = match &style.brush {
+            SinkBrush::Solid(color) => Ink::Solid(*color),
+            SinkBrush::Gradient(brush) => {
+                let Some(ink) = gradient(brush, style.brush_transform) else {
+                    return;
+                };
+                ink
+            }
+            SinkBrush::Texture {
+                texture,
+                region,
+                extend,
+                quality,
+                alpha,
+            } => {
+                let brush = style.brush_transform;
+                let [a, b, c, d, x, y] = brush.as_coeffs();
+                if a * d - b * c == 0.0 {
+                    return;
+                }
+                draw.alpha = *alpha;
+                let (mut origin, mut scale) = (Point::new(x, y), Vec2::new(a, d));
+                if b != 0.0 || c != 0.0 || a < 0.0 || d < 0.0 {
+                    // Draw in the texture's own space, where nothing is turned.
+                    if let Some(stroke) = draw.stroke.take() {
+                        outline(&mut draw, &stroke);
+                    }
+                    draw.shape = mapped(brush.inverse(), draw.shape);
+                    draw.transform = transform * brush;
+                    (origin, scale) = (Point::ZERO, Vec2::new(1.0, 1.0));
+                }
+                Ink::Texture {
+                    texture: *texture,
+                    region: *region,
+                    repeat: (extend.0 == Extend::Repeat, extend.1 == Extend::Repeat),
+                    nearest: *quality == ImageQuality::Low,
+                    origin,
+                    scale,
+                }
+            }
+        };
+        if let Ink::Linear { from, to, .. } = &mut draw.ink {
+            let length = (*to - *from).hypot();
+            if length < SHORTEST_RAMP {
+                // Draw in a space where the ramp is long enough.
+                let grow = SHORTEST_RAMP / length;
+                *from = (from.to_vec2() * grow).to_point();
+                *to = (to.to_vec2() * grow).to_point();
+                draw.shape = mapped(Affine::scale(grow), draw.shape);
+                draw.transform = transform * Affine::scale(1.0 / grow);
+                if let Some(stroke) = &mut draw.stroke {
+                    stroke.width *= grow;
+                    stroke.dash_offset *= grow;
+                    for dash in &mut stroke.dash_pattern {
+                        *dash *= grow;
+                    }
+                }
+            }
+        }
+        // A rectangle of whole pixels has no edge to smooth, and femtovg copies an image into
+        // one without the work of clipping it.
+        let [_, b, c, _, _, _] = draw.transform.as_coeffs();
+        if draw.stroke.is_none()
+            && (b, c) == (0.0, 0.0)
+            && upright(draw.transform, &draw.shape).is_some_and(whole)
+        {
+            draw.anti_alias = false;
+        }
+        self.mark(covered);
+        self.steps.push(Step::Draw(draw));
     }
 
-    fn blurred(&mut self, _transform: Affine, _shape: &BlurredShape, _blend: BlendMode) {
-        self.refuse("shadow or blurred shape");
+    fn blurred(&mut self, transform: Affine, shape: &BlurredShape, blend: BlendMode) {
+        let deviation = shape.deviation * mean_scale(transform);
+        self.open_layer(None, blend, 1.0, Some((deviation, deviation)));
+        let rounded = RoundedRect::uniform(shape.rect, shape.radius);
+        let outline = if rounded.is_rect() {
+            Shape::Rect(rounded.rect)
+        } else {
+            Shape::Path(rounded.to_path())
+        };
+        self.draw(transform, &outline, &Style::solid(shape.color));
+        self.close_layer();
     }
 
-    fn push_clip(&mut self, transform: Affine, shape: &Shape, _rule: FillRule, _aa: bool) {
-        let outer = self.clips.last().copied().flatten();
-        let area = whole_pixels(transform, shape);
-        if area.is_none() {
-            self.refuse("clip");
+    fn shadow(&mut self, transform: Affine, shadow: &Shadow) {
+        let (scissor, area) = self.open();
+        for ramp in shadow.ramps() {
+            let reach = 0.5 * ramp.feather;
+            let shape = ramp.rect.inflate(reach, reach);
+            // The ramp begins past the middle of a small shadow.
+            if !(shape.x1 > shape.x0 && shape.y1 > shape.y0) {
+                continue;
+            }
+            let covered = transform
+                .transform_rect_bbox(shape)
+                .inflate(1.0, 1.0)
+                .intersect(area);
+            if covered.is_zero_area() {
+                continue;
+            }
+            self.mark(covered);
+            self.steps.push(Step::Draw(Draw {
+                transform,
+                shape: Shape::Rect(shape),
+                ink: Ink::Edge(ramp),
+                alpha: 1.0,
+                stroke: None,
+                rule: FillRule::NonZero,
+                // Its color is nothing at its edge.
+                anti_alias: false,
+                scissor,
+                blend: BlendMode::default(),
+            }));
         }
-        self.clips.push(match (outer, area) {
-            (Some(outer), Some(area)) => Some(outer.intersect(area)),
-            (outer, area) => area.or(outer),
-        });
+    }
+
+    fn push_clip(&mut self, transform: Affine, shape: &Shape, rule: FillRule, anti_alias: bool) {
+        let (scissor, area) = self.open();
+        let clip = match upright(transform, shape) {
+            Some(mut rect) => {
+                if !anti_alias {
+                    // Without smoothing an edge lies between two pixels.
+                    rect = Rect::new(
+                        (rect.x0 + 0.5).floor(),
+                        (rect.y0 + 0.5).floor(),
+                        (rect.x1 + 0.5).floor(),
+                        (rect.y1 + 0.5).floor(),
+                    );
+                }
+                let scissor = scissor.map_or(rect, |outer| outer.intersect(rect));
+                Clip {
+                    scissor: Some(scissor),
+                    area: area.intersect(rect.expand()),
+                    step: false,
+                }
+            }
+            None => {
+                let covers = transform.transform_rect_bbox(bounds(shape)).expand();
+                Clip {
+                    scissor,
+                    area: area.intersect(covers),
+                    step: true,
+                }
+            }
+        };
+        // Inside a clip that leaves nothing no draw is recorded, so it needs no step.
+        let clip = Clip {
+            step: clip.step && !clip.area.is_zero_area(),
+            ..clip
+        };
+        if clip.step {
+            self.steps.push(Step::Clip {
+                transform,
+                shape: shape.clone(),
+                rule,
+            });
+        }
+        self.clips.push(clip);
     }
 
     fn pop_clip(&mut self) {
-        self.clips.pop();
+        if !self.clips.pop().is_some_and(|clip| clip.step) {
+            return;
+        }
+        // Nothing was drawn under it.
+        if matches!(self.steps.last(), Some(Step::Clip { .. })) {
+            self.steps.pop();
+        } else {
+            self.steps.push(Step::Unclip);
+        }
     }
 
     fn push_layer(
         &mut self,
-        _transform: Affine,
-        _clip: Option<&Shape>,
-        _blend: BlendMode,
-        _opacity: f32,
+        transform: Affine,
+        clip: Option<&Shape>,
+        blend: BlendMode,
+        opacity: f32,
     ) {
-        self.refuse("layer");
+        let clip = clip.map(|clip| transform.transform_rect_bbox(bounds(clip)));
+        self.open_layer(clip, blend, opacity, None);
     }
 
-    fn push_blur(&mut self, _transform: Affine, _deviation: f64) {
-        self.refuse("layer blur");
+    fn push_blur(&mut self, transform: Affine, deviation: f64) {
+        let deviation = deviation * mean_scale(transform);
+        self.open_layer(None, BlendMode::default(), 1.0, Some((deviation, deviation)));
     }
 
     fn push_filter(
         &mut self,
-        _transform: Affine,
-        _clip: Option<&Shape>,
-        _blend: BlendMode,
-        _opacity: f32,
-        _sigmas: (f64, f64),
+        transform: Affine,
+        clip: Option<&Shape>,
+        blend: BlendMode,
+        opacity: f32,
+        sigmas: (f64, f64),
     ) {
-        self.refuse("layer blur");
+        let clip = clip.map(|clip| transform.transform_rect_bbox(bounds(clip)));
+        let blur = deviations(transform, sigmas.0, sigmas.1);
+        self.open_layer(clip, blend, opacity, Some(blur));
     }
 
-    fn pop_layer(&mut self) {}
+    fn pop_layer(&mut self) {
+        self.close_layer();
+    }
+}
+
+/// The length on the target of one local unit, as Skia measures the sigma of a mask blur
+/// (`SkMatrix::mapRadius`): the geometric mean over the two axes.
+fn mean_scale(transform: Affine) -> f64 {
+    let [a, b, c, d, _, _] = transform.as_coeffs();
+    (a.hypot(b) * c.hypot(d)).sqrt()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kurbo::Shape as _;
-    use peniko::{Compose, Mix};
 
     const SQUARE: Shape = Shape::Rect(Rect::new(0.0, 0.0, 10.0, 10.0));
+    const RED: u32 = 0xffff_0000;
+
+    fn circle() -> Shape {
+        Shape::Path(kurbo::Circle::new((5.0, 5.0), 5.0).to_path(0.1))
+    }
+
+    fn mixed(mix: Mix, compose: Compose) -> Style {
+        let mut style = Style::solid(RED);
+        style.blend = BlendMode::new(mix, compose);
+        style
+    }
+
+    fn drawn(transform: Affine, style: &Style) -> Draw {
+        let mut list = DrawList::default();
+        list.draw(transform, &SQUARE, style);
+        let [Step::Draw(draw)] = list.steps() else {
+            panic!("expected one draw, got {:?}", list.steps());
+        };
+        draw.clone()
+    }
 
     fn stroked(transform: Affine) -> Draw {
         let mut style = Style::solid(0xff00_0000);
         style.stroke = Some(Stroke::new(2.0));
-        let mut list = DrawList::default();
-        list.draw(transform, &SQUARE, &style);
-        assert!(list.refused().is_empty());
-        list.draws()[0].clone()
+        drawn(transform, &style)
+    }
+
+    /// The steps as words: a draw with its scissor, clips, and layers with their bounds.
+    fn words(list: &DrawList) -> Vec<String> {
+        let rect = |rect: Rect| format!("{}..{} {}..{}", rect.x0, rect.x1, rect.y0, rect.y1);
+        list.steps()
+            .iter()
+            .map(|step| match step {
+                Step::Draw(draw) => match draw.scissor {
+                    Some(cut) => format!("draw in {}", rect(cut)),
+                    None => "draw".to_owned(),
+                },
+                Step::Clip { .. } => "clip".to_owned(),
+                Step::Unclip => "unclip".to_owned(),
+                Step::Layer(layer) => format!("layer {}", rect(layer.bounds)),
+                Step::EndLayer => "end".to_owned(),
+            })
+            .collect()
     }
 
     #[test]
@@ -205,62 +897,315 @@ mod tests {
     }
 
     #[test]
-    fn rectangles_of_whole_pixels_clip_the_draws_inside_them() {
-        let mut list = DrawList::default();
-        let red = Style::solid(0xffff_0000);
-        let push = |list: &mut DrawList, transform, rect| {
-            list.push_clip(transform, &Shape::Rect(rect), FillRule::NonZero, true);
+    fn upright_clips_are_one_scissor_and_the_others_are_steps() {
+        let mut list = DrawList::new(100, 100);
+        let red = Style::solid(RED);
+        let push = |list: &mut DrawList, transform, rect, smooth| {
+            list.push_clip(transform, &Shape::Rect(rect), FillRule::NonZero, smooth);
         };
-        push(&mut list, Affine::scale(2.0), Rect::new(1.5, 0.0, 6.0, 4.0));
+        push(&mut list, Affine::scale(2.0), Rect::new(1.75, 0.0, 6.0, 4.0), true);
         list.draw(Affine::IDENTITY, &SQUARE, &red);
-        // A quarter turn keeps the edges on the pixels.
+        // A quarter turn keeps the edges upright. Without smoothing they lie between pixels.
         push(
             &mut list,
             Affine::new([0.0, 1.0, -1.0, 0.0, 10.0, 0.0]),
-            Rect::new(0.0, 0.0, 5.0, 5.0),
+            Rect::new(0.0, 0.4, 4.6, 5.0),
+            false,
         );
         list.draw(Affine::IDENTITY, &SQUARE, &red);
         // Nothing is left inside a clip beside the one around it.
-        push(&mut list, Affine::IDENTITY, Rect::new(20.0, 0.0, 30.0, 5.0));
+        push(&mut list, Affine::IDENTITY, Rect::new(20.0, 0.0, 30.0, 5.0), true);
         list.draw(Affine::IDENTITY, &SQUARE, &red);
-        for _ in 0..3 {
+        list.push_clip(Affine::IDENTITY, &circle(), FillRule::NonZero, true);
+        list.draw(Affine::IDENTITY, &SQUARE, &red);
+        for _ in 0..4 {
             list.pop_clip();
         }
+        // A clip nothing is drawn under leaves no step.
+        list.push_clip(Affine::IDENTITY, &circle(), FillRule::NonZero, true);
+        list.pop_clip();
+        list.push_clip(Affine::IDENTITY, &circle(), FillRule::NonZero, true);
         list.draw(Affine::IDENTITY, &SQUARE, &red);
-        let clips: Vec<_> = list.draws().iter().map(|draw| draw.clip).collect();
+        list.draw(Affine::translate((40.0, 0.0)), &SQUARE, &red);
+        list.pop_clip();
         assert_eq!(
-            clips,
-            [
-                Some(Rect::new(3.0, 0.0, 12.0, 8.0)),
-                Some(Rect::new(5.0, 0.0, 10.0, 5.0)),
-                None
-            ]
+            words(&list),
+            ["draw in 3.5..12 0..8", "draw in 5..10 0..5", "clip", "draw", "unclip"]
         );
         assert!(list.refused().is_empty());
-
-        for (transform, shape) in [
-            (Affine::translate((0.5, 0.0)), SQUARE),
-            (Affine::IDENTITY, Shape::Path(kurbo::Circle::new((5.0, 5.0), 5.0).to_path(0.1))),
-        ] {
-            let mut list = DrawList::default();
-            list.push_clip(transform, &shape, FillRule::NonZero, true);
-            assert_eq!(list.refused(), ["clip"]);
-        }
     }
 
     #[test]
-    fn what_is_not_drawn_yet_is_named_once_and_never_recorded() {
+    fn a_layer_covers_what_was_drawn_in_it() {
+        let mut list = DrawList::new(100, 100);
+        let red = Style::solid(RED);
+        let over = BlendMode::default();
+        let square = |list: &mut DrawList, x: f64| {
+            list.draw(Affine::translate((x, 20.0)), &SQUARE, &red);
+        };
+        list.push_layer(Affine::IDENTITY, None, over, 0.5);
+        square(&mut list, 10.0);
+        square(&mut list, 15.0);
+        list.pop_layer();
+        // Its own bounds and the clip around it cut it.
+        list.push_clip(Affine::IDENTITY, &Shape::Rect(Rect::new(0., 0., 50., 25.)), FillRule::NonZero, true);
+        let clip = Shape::Rect(Rect::new(12.4, 0.0, 90.0, 90.0));
+        list.push_layer(Affine::IDENTITY, Some(&clip), over, 0.5);
+        square(&mut list, 10.0);
+        square(&mut list, 15.0);
+        list.pop_layer();
+        list.pop_clip();
+        // Nothing drawn, or nothing shown.
+        list.push_layer(Affine::IDENTITY, None, over, 0.5);
+        square(&mut list, 200.0);
+        list.pop_layer();
+        list.push_layer(Affine::IDENTITY, None, over, 0.0);
+        square(&mut list, 10.0);
+        list.pop_layer();
+        assert_eq!(
+            words(&list),
+            [
+                "layer 9..26 19..31",
+                "draw",
+                "draw",
+                "end",
+                "layer 12..26 19..25",
+                "draw",
+                "draw",
+                "end"
+            ]
+        );
+        assert!(!list.reads_target());
+        assert_eq!(list.layer_bytes(), 64.0 * 64.0 * 5.0);
+    }
+
+    #[test]
+    fn a_layer_of_one_draw_is_that_draw() {
+        let mut list = DrawList::new(100, 100);
+        let plus = BlendMode::new(Mix::Normal, Compose::Plus);
+        let clip = Shape::Rect(Rect::new(2.0, 0.0, 90.0, 90.0));
+        list.push_layer(Affine::IDENTITY, Some(&clip), plus, 0.5);
+        list.draw(Affine::IDENTITY, &SQUARE, &Style::solid(RED));
+        list.pop_layer();
+        let [Step::Draw(draw)] = list.steps() else {
+            panic!("expected one draw, got {:?}", list.steps());
+        };
+        assert_eq!((draw.alpha, draw.blend), (0.5, plus));
+        assert_eq!(draw.scissor, Some(Rect::new(2.0, 0.0, 90.0, 90.0)));
+    }
+
+    #[test]
+    fn a_layer_that_changes_nothing_stays_only_around_other_blend_modes() {
+        let over = BlendMode::default();
+        let drawn = |inside: &dyn Fn(&mut DrawList)| {
+            let mut list = DrawList::new(100, 100);
+            let clip = Shape::Rect(Rect::new(2.0, 0.0, 90.0, 90.0));
+            list.push_layer(Affine::IDENTITY, Some(&clip), over, 1.0);
+            list.draw(Affine::IDENTITY, &SQUARE, &Style::solid(RED));
+            inside(&mut list);
+            list.pop_layer();
+            words(&list)
+        };
+        let faded = |list: &mut DrawList| {
+            list.push_layer(Affine::IDENTITY, None, over, 0.5);
+            list.draw(Affine::IDENTITY, &SQUARE, &Style::solid(RED));
+            // It blends with what the inner layer holds, wherever that is drawn.
+            list.draw(Affine::IDENTITY, &SQUARE, &mixed(Mix::Normal, Compose::DestOut));
+            list.pop_layer();
+        };
+        assert_eq!(
+            drawn(&faded),
+            ["draw in 2..90 0..90", "layer 2..11 0..11", "draw", "draw", "end"]
+        );
+        let cut = |list: &mut DrawList| {
+            list.draw(Affine::IDENTITY, &SQUARE, &mixed(Mix::Normal, Compose::DestOut));
+        };
+        assert_eq!(drawn(&cut), ["layer 2..11 0..11", "draw", "draw", "end"]);
+        let mixed_in = |list: &mut DrawList| {
+            list.draw(Affine::IDENTITY, &SQUARE, &mixed(Mix::Multiply, Compose::SrcOver));
+        };
+        assert_eq!(drawn(&mixed_in)[0], "layer 2..11 0..11");
+    }
+
+    #[test]
+    fn a_blurred_layer_reaches_past_its_content_and_takes_in_what_the_clip_hides() {
+        let mut list = DrawList::new(100, 100);
+        list.push_clip(Affine::IDENTITY, &Shape::Rect(Rect::new(0., 0., 20., 100.)), FillRule::NonZero, true);
+        list.push_filter(Affine::scale(2.0), None, BlendMode::default(), 1.0, (2.0, 0.0));
+        // Beside the clip, but near enough to blur into it.
+        list.draw(Affine::translate((25.0, 40.0)), &SQUARE, &Style::solid(RED));
+        list.pop_layer();
+        assert_eq!(words(&list), ["layer 12..20 39..51", "draw", "end"]);
+        let Step::Layer(layer) = &list.steps()[0] else {
+            unreachable!()
+        };
+        assert_eq!(layer.blur, Some((4.0, 0.0)));
+
+        // A quarter turn swaps the axes, and too small a blur is none.
+        let turned = Affine::new([0.0, 1.0, -1.0, 0.0, 50.0, 0.0]);
+        assert_eq!(deviations(turned, 3.0, 1.0), (1.0, 3.0));
+        let mut list = DrawList::new(100, 100);
+        list.push_blur(Affine::IDENTITY, 0.02);
+        list.draw(Affine::IDENTITY, &SQUARE, &Style::solid(RED));
+        list.pop_layer();
+        assert_eq!(words(&list), ["draw"]);
+    }
+
+    #[test]
+    fn modes_that_read_the_content_below_are_layers_and_the_others_draws() {
+        for (mix, compose) in [
+            (Mix::Normal, Compose::Plus),
+            (Mix::Normal, Compose::DestOut),
+            (Mix::Screen, Compose::SrcOver),
+        ] {
+            let draw = drawn(Affine::IDENTITY, &mixed(mix, compose));
+            assert_eq!(draw.blend, BlendMode::new(mix, compose));
+        }
+        let mut list = DrawList::new(100, 100);
+        list.draw(Affine::IDENTITY, &SQUARE, &mixed(Mix::Normal, Compose::Dest));
+        assert!(list.steps().is_empty());
+        list.push_layer(Affine::IDENTITY, None, BlendMode::default(), 0.5);
+        list.draw(Affine::IDENTITY, &SQUARE, &mixed(Mix::Multiply, Compose::SrcOver));
+        list.pop_layer();
+        // The content the draw blends with is the layer's.
+        assert!(!list.reads_target());
+        list.draw(Affine::IDENTITY, &SQUARE, &mixed(Mix::Multiply, Compose::SrcOver));
+        assert!(list.reads_target());
+        assert_eq!(
+            words(&list),
+            ["layer 0..11 0..11", "layer 0..11 0..11", "draw", "end", "end", "layer 0..11 0..11", "draw", "end"]
+        );
+    }
+
+    fn ink(kind: peniko::Gradient, matrix: Affine, stops: &[(f32, u32)]) -> Ink {
+        use peniko::color::{AlphaColor, Srgb};
+        let stops: Vec<_> = stops
+            .iter()
+            .map(|&(at, color)| {
+                let [a, r, g, b] = color.to_be_bytes();
+                (at, AlphaColor::<Srgb>::from_rgba8(r, g, b, a))
+            })
+            .collect();
+        gradient(&kind.with_stops(stops.as_slice()), matrix).unwrap()
+    }
+
+    #[test]
+    fn a_linear_ramp_crosses_its_bands_under_a_matrix() {
+        let ends = [(0.0, RED), (1.0, 0xff00_00ff)];
+        // The bands of a diagonal ramp stretched across turn, so its ends are not mapped.
+        let matrix = Affine::translate((3.0, 0.0)) * Affine::scale_non_uniform(4.0, 1.0);
+        let kind = peniko::Gradient::new_linear((0.0, 0.0), (10.0, 10.0));
+        let Ink::Linear { from, to, stops } = ink(kind.clone(), matrix, &ends) else {
+            panic!("expected a linear ink");
+        };
+        assert_eq!(stops.len(), 2);
+        let along = to - from;
+        for (x, y) in [(0.0, 0.0), (10.0, 10.0), (7.0, -2.0)] {
+            let expected = (x + y) / 20.0;
+            let at = matrix * Point::new(x, y);
+            assert!(((at - from).dot(along) / along.hypot2() - expected).abs() < 1e-9);
+        }
+        // Two stops inside the ramp are the ends of a shorter one.
+        let kind = peniko::Gradient::new_linear((0.0, 0.0), (10.0, 0.0));
+        let inner = ink(kind.clone(), Affine::IDENTITY, &[(0.25, RED), (0.75, 0xff00_00ff)]);
+        let Ink::Linear { from, to, stops } = inner else {
+            panic!("expected a linear ink");
+        };
+        assert_eq!((from.x, to.x), (2.5, 7.5));
+        assert_eq!((stops[0].0, stops[1].0), (0.0, 1.0));
+        // No length: Skia's last color. No area: nothing.
+        let point = peniko::Gradient::new_linear((1.0, 1.0), (1.0, 1.0));
+        assert_eq!(ink(point, Affine::IDENTITY, &ends), Ink::Solid(0xff00_00ff));
+        assert_eq!(gradient(&kind.with_stops([].as_slice() as &[peniko::ColorStop]), Affine::IDENTITY), None);
+    }
+
+    #[test]
+    fn a_short_ramp_is_drawn_in_a_space_where_it_is_long() {
+        let kind = peniko::Gradient::new_linear((0.0, 0.0), (1.0, 0.0)).with_stops([
+            peniko::color::palette::css::RED,
+            peniko::color::palette::css::BLUE,
+        ]);
+        let mut style = Style::solid(0);
+        style.brush = SinkBrush::Gradient(kind);
+        style.stroke = Some(Stroke::new(0.5));
+        let draw = drawn(Affine::scale(100.0), &style);
+        let Ink::Linear { from, to, .. } = draw.ink else {
+            panic!("expected a linear ink");
+        };
+        assert_eq!((to - from).hypot(), SHORTEST_RAMP);
+        assert_eq!(draw.shape, Shape::Rect(Rect::new(0.0, 0.0, 160.0, 160.0)));
+        assert_eq!(draw.stroke.unwrap().width, 8.0);
+        assert_eq!(draw.transform, Affine::scale(100.0 / 16.0));
+    }
+
+    #[test]
+    fn a_sweep_is_told_over_one_turn_from_the_x_axis() {
+        let (white, black) = ([1.0; 4], [0.0, 0.0, 0.0, 1.0]);
+        let grey = |stops: &[Stop]| -> Vec<(f32, f32)> {
+            stops.iter().map(|&(at, color)| (at, color[0])).collect()
+        };
+        let ends = [(0.0, black), (1.0, white)];
+        assert_eq!(grey(&turn(&ends, 0.0, 1.0)), [(0.0, 0.0), (1.0, 1.0)]);
+        assert_eq!(
+            grey(&turn(&ends, 0.25, 0.75)),
+            [(0.0, 0.0), (0.25, 0.0), (0.75, 1.0), (1.0, 1.0)]
+        );
+        // The part before the axis is cut off, at the color it has there.
+        assert_eq!(grey(&turn(&ends, -0.25, 0.75)), [(0.0, 0.25), (0.75, 1.0), (1.0, 1.0)]);
+        assert_eq!(grey(&turn(&ends, 0.5, 1.5)), [(0.0, 0.0), (0.5, 0.0), (1.0, 0.5)]);
+        assert_eq!(
+            grey(&turn(&ends, 0.5, 0.5)),
+            [(0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (1.0, 1.0)]
+        );
+    }
+
+    #[test]
+    fn a_turned_image_is_drawn_in_its_own_space() {
+        let mut style = Style::solid(0);
+        style.brush = SinkBrush::Texture {
+            texture: 7,
+            region: None,
+            extend: (Extend::Repeat, Extend::Pad),
+            quality: ImageQuality::Low,
+            alpha: 0.5,
+        };
+        style.brush_transform = Affine::translate((2.0, 3.0)) * Affine::scale_non_uniform(4.0, 0.5);
+        let draw = drawn(Affine::IDENTITY, &style);
+        assert_eq!((draw.alpha, &draw.shape), (0.5, &SQUARE));
+        // Whole pixels need no smoothing.
+        assert!(!draw.anti_alias);
+        assert_eq!(
+            draw.ink,
+            Ink::Texture {
+                texture: 7,
+                region: None,
+                repeat: (true, false),
+                nearest: true,
+                origin: Point::new(2.0, 3.0),
+                scale: Vec2::new(4.0, 0.5),
+            }
+        );
+        // Bottom-up textures come through a flip, under which a rectangle stays one.
+        let flip = Affine::translate((0.0, 10.0)) * Affine::scale_non_uniform(1.0, -1.0);
+        style.brush_transform = flip;
+        style.stroke = Some(Stroke::new(1.0));
+        let draw = drawn(Affine::scale(3.0), &style);
+        assert_eq!(draw.transform, Affine::scale(3.0) * flip);
+        assert_eq!(draw.stroke, None);
+        style.stroke = None;
+        let draw = drawn(Affine::scale(3.0), &style);
+        assert_eq!(draw.shape, SQUARE);
+        assert!(!draw.anti_alias);
+    }
+
+    #[test]
+    fn text_is_refused_by_name_once() {
         let mut list = DrawList::default();
-        list.draw(Affine::IDENTITY, &SQUARE, &Style::solid(0x80ff_0000));
-        let mut added = Style::solid(0xffff_ffff);
-        added.blend = BlendMode::new(Mix::Normal, Compose::Plus);
+        list.draw(Affine::IDENTITY, &SQUARE, &Style::solid(RED));
         for _ in 0..2 {
-            list.draw(Affine::IDENTITY, &SQUARE, &added);
-            list.push_clip(Affine::rotate(0.1), &SQUARE, FillRule::NonZero, true);
-            list.pop_clip();
             list.glyphs();
         }
-        assert_eq!(list.draws().len(), 1);
-        assert_eq!(list.refused(), ["blend mode", "clip", "text"]);
+        assert_eq!(list.steps().len(), 1);
+        assert_eq!(list.refused(), ["text"]);
     }
 }

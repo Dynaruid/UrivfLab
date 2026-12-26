@@ -1,0 +1,756 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Page half of femtovg-ganesh.browser.mjs: draws frames with Ganesh and with femtovg on both GPU
+// APIs. Publishes how the pixels differ on `window.ganeshResults`.
+import { Canvas } from '@urivf/core/ui/canvas';
+import { freezeFrame, resourceKey } from '@urivf/core/ui/frame';
+import { encodeFrame } from '@urivf/core/ui/frame-wire';
+import { ImageFilter } from '@urivf/core/ui/image-filter';
+import { MaskFilter } from '@urivf/core/ui/mask-filter';
+import { Offset } from '@urivf/core/ui/offset';
+import { blendModes, Paint } from '@urivf/core/ui/paint';
+import { Path } from '@urivf/core/ui/path';
+import { Radius } from '@urivf/core/ui/radius';
+import { RRect } from '@urivf/core/ui/rrect';
+import { Rect } from '@urivf/core/ui/rect';
+import { Gradient, ImageShader } from '@urivf/core/ui/shader';
+import { createRuntimeShaderCache } from '/Urivf/engine/skia-web/dist/paint-effects.js';
+import { WebSkiaReplay } from '/Urivf/engine/skia-web/dist/replay.js';
+import { loadFemtovg } from '@urivf/femtovg-web/loader';
+
+const width = 96,
+  height = 64;
+const owner = Object.freeze({ id: 'femtovg-ganesh', generation: 1 });
+const at = (x, y) => new Offset(x, y);
+const box = (x, y, w, h) => Rect.fromLTWH(x, y, w, h);
+const round = (x, y, w, h, radius) =>
+  RRect.fromRectAndRadius(box(x, y, w, h), Radius.circular(radius));
+const fill = (color, more) => new Paint({ color, ...more });
+const stroke = (color, strokeWidth, more) =>
+  new Paint({ color, style: 'stroke', strokeWidth, ...more });
+const shade = (shader, more) => new Paint({ shader, ...more });
+const red = 0xffe53935,
+  blue = 0xff1e88e5,
+  green = 0xff43a047,
+  amber = 0xffffb300;
+
+/** A column-major 4×4 matrix of a rotation about a point, then a scale of its axes. */
+function turned(radians, x, y, sx = 1, sy = 1) {
+  const cos = Math.cos(radians),
+    sin = Math.sin(radians);
+  const [a, b, c, d] = [cos * sx, sin * sx, -sin * sy, cos * sy];
+  return [a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, x - a * x - c * y, y - b * x - d * y, 0, 1];
+}
+
+function path(draw, fillType) {
+  const result = new Path();
+  if (fillType) result.fillType = fillType;
+  draw(result);
+  return result;
+}
+const star = (x, y, radius, fillType) =>
+  path((p) => {
+    for (let point = 0; point < 5; point++) {
+      const angle = -Math.PI / 2 + (point * 4 * Math.PI) / 5;
+      const [px, py] = [x + radius * Math.cos(angle), y + radius * Math.sin(angle)];
+      if (point) p.lineTo(px, py);
+      else p.moveTo(px, py);
+    }
+    p.close();
+  }, fillType);
+const wave = (x, y, w, h) =>
+  path((p) => {
+    p.moveTo(x, y + h / 2);
+    p.cubicTo(x + w / 3, y - h / 2, x + (2 * w) / 3, y + 1.5 * h, x + w, y + h / 2);
+    p.lineTo(x + w, y + h);
+    p.lineTo(x, y + h);
+    p.close();
+  });
+
+/** Images a frame can name, as premultiplied rows: one of squares and one with soft alpha. */
+const images = {
+  squares: {
+    width: 16,
+    height: 12,
+    pixel(x, y) {
+      if (x === 0 || y === 0 || x === 15 || y === 11) return [20, 20, 20, 255];
+      return (x >> 2) % 2 === (y >> 2) % 2 ? [229, 57, 53, 255] : [x * 16, 200, y * 20, 255];
+    },
+  },
+  soft: {
+    width: 32,
+    height: 32,
+    pixel(x, y) {
+      const alpha = Math.max(0, 1 - Math.hypot(x - 15.5, y - 15.5) / 16);
+      return [30, 136, 229, 255].map((value) => Math.round(value * alpha));
+    },
+  },
+  // Its middle column and row are one pixel: the part a nine-patch stretches.
+  button: {
+    width: 9,
+    height: 9,
+    pixel(x, y) {
+      if (x === 4 && y === 4) return [255, 255, 255, 255];
+      const corner = Math.hypot(Math.abs(x - 4), Math.abs(y - 4));
+      if (corner > 5) return [0, 0, 0, 0];
+      return x === 4 || y === 4 ? [67, 160, 71, 255] : [30, 60, 90, 255];
+    },
+  },
+};
+for (const image of Object.values(images)) {
+  image.pixels = new Uint8Array(image.width * image.height * 4);
+  for (let y = 0; y < image.height; y++)
+    for (let x = 0; x < image.width; x++)
+      image.pixels.set(image.pixel(x, y), (y * image.width + x) * 4);
+}
+const resource = (id) => Object.freeze({ id, generation: 1 });
+const drawImageRect = (c, id, src, dst, paint = new Paint({ filterQuality: 'low' })) =>
+  c.addCommands([
+    { op: 'drawImageRect', resource: resource(id), src, dst, paint: paint.snapshot() },
+  ]);
+const drawImageNine = (c, id, center, dst, paint = new Paint({ filterQuality: 'low' })) =>
+  c.addCommands([
+    { op: 'drawImageNine', resource: resource(id), center, dst, paint: paint.snapshot() },
+  ]);
+const whole = (id) => box(0, 0, images[id].width, images[id].height);
+
+/** Stops at even distances, which the API leaves to the caller past two colors. */
+const even = (colors) => colors.map((_, index) => index / (colors.length - 1));
+const linear = ({ colors = [red, blue], stops = even(colors), matrix = null } = {}) =>
+  Gradient.linear(at(8, 8), at(88, 8), colors, stops, 'clamp', matrix);
+const radial = (center, radius, colors, stops = even(colors), ...more) =>
+  Gradient.radial(center, radius, colors, stops, 'clamp', ...more);
+const sweep = (center, colors, ...more) =>
+  Gradient.sweep(center, colors, even(colors), 'clamp', ...more);
+const layer = (c, bounds, paint, draw) => {
+  c.saveLayer(bounds, paint);
+  draw(c);
+  c.restore();
+};
+const clipped = (c, clip, draw) => {
+  c.save();
+  clip(c);
+  draw(c);
+  c.restore();
+};
+const flood = (color) => (c) => c.drawRect(box(0, 0, width, height), fill(color));
+const over = (c) => {
+  c.drawRect(box(8, 8, 50, 30), fill(0xc0e53935));
+  c.drawCircle(at(58, 38), 18, fill(0xa01e88e5));
+};
+const blurry = (style, sigma) => ({ maskFilter: MaskFilter.blur(style, sigma) });
+const rounded = (rrect) => path((p) => p.addRRect(rrect));
+
+/**
+ * The frames by group. `once` marks the ones made only of shapes, shadows, pad gradients and
+ * clips that are rectangles or rounded rectangles: they take one pass, straight to the canvas.
+ */
+const groups = {
+  shapes: {
+    once: true,
+    frames: {
+      rects(c) {
+        c.drawRect(box(6, 6, 30, 20), fill(red));
+        c.drawRect(box(40.25, 6.25, 30.5, 20.5), fill(blue));
+        c.save();
+        c.translate(30, 46);
+        c.rotate(0.3);
+        c.drawRect(box(-16, -8, 32, 16), fill(green));
+        c.restore();
+        c.drawRect(box(60, 34, 24, 20), stroke(0xff000000, 3));
+      },
+      rounds(c) {
+        for (const [index, radius] of [1, 2, 4, 8, 12].entries())
+          c.drawRRect(round(4 + index * 18, 5, 15, 24, radius), fill(blue));
+        c.drawCircle(at(18, 46), 12, fill(red));
+        c.drawOval(box(36, 36, 30, 18), fill(green));
+        c.drawRRect(round(70, 34, 22, 24, 6), stroke(0xff000000, 1.5));
+      },
+      paths(c) {
+        c.drawPath(star(24, 28, 22), fill(red));
+        c.drawPath(star(70, 28, 22, 'evenOdd'), fill(blue));
+        c.drawPath(wave(4, 40, 88, 20), fill(0x8043a047));
+      },
+      strokes(c) {
+        for (const [index, strokeCap] of ['butt', 'round', 'square'].entries())
+          c.drawLine(at(10, 8 + index * 9), at(40, 12 + index * 9), stroke(blue, 5, { strokeCap }));
+        for (const [index, strokeJoin] of ['miter', 'round', 'bevel'].entries()) {
+          const corner = path((p) => {
+            p.moveTo(50 + index * 14, 28);
+            p.lineTo(56 + index * 14, 8);
+            p.lineTo(62 + index * 14, 28);
+          });
+          c.drawPath(corner, stroke(red, 4, { strokeJoin }));
+        }
+        c.drawPath(wave(6, 38, 84, 20), stroke(0xff000000, 1));
+      },
+      'thinner than a pixel'(c) {
+        // Between pixels, where a shape that thin has no pixel of its own.
+        for (let index = 0; index < 6; index++) {
+          c.drawRect(box(4, 4.2 + index * 4.8, 88, 0.5), fill(0xff000000));
+          c.save();
+          c.translate(12 + index * 14, 34);
+          c.rotate(index * 0.12);
+          c.drawRect(box(0, 0, 0.6, 26), fill(blue));
+          c.restore();
+        }
+      },
+      hairlines(c) {
+        for (let index = 0; index < 8; index++) {
+          c.drawLine(at(4, 4 + index * 4), at(44, 4 + index * 5), stroke(0xff000000, 0.5));
+          c.drawRect(box(50, 4 + index * 4, 42, 0.5), fill(0xff000000));
+        }
+        c.drawPath(wave(4, 42, 88, 18), stroke(red, 0.5));
+      },
+    },
+  },
+  gradients: {
+    once: true,
+    frames: {
+      linear(c) {
+        c.drawRect(box(8, 4, 80, 16), shade(linear()));
+        c.drawRRect(round(8, 24, 80, 16, 6), shade(linear({ colors: [red, amber, green, blue] })));
+        c.drawRect(box(8, 44, 80, 16), shade(linear({ colors: [0xffe53935, 0x001e88e5] })));
+      },
+      stops(c) {
+        const colors = [red, amber, blue];
+        c.drawRect(box(4, 4, 88, 16), shade(linear({ colors, stops: [0.2, 0.3, 0.9] })));
+        c.drawRect(box(4, 24, 88, 16), shade(linear({ stops: [0.25, 0.75] })));
+        const hard = [red, red, blue, blue];
+        c.drawRect(box(4, 44, 88, 16), shade(linear({ colors: hard, stops: [0, 0.5, 0.5, 1] })));
+      },
+      'linear matrix'(c) {
+        const matrix = turned(0.6, 48, 32, 1, 0.5);
+        c.drawRect(box(4, 4, 88, 56), shade(linear({ colors: [red, amber, blue], matrix })));
+      },
+      radial(c) {
+        c.drawRect(box(2, 2, 44, 60), shade(radial(at(24, 32), 24, [amber, red, blue])));
+        const colors = [0xffffffff, 0x00ffffff];
+        c.drawRect(box(50, 2, 44, 60), shade(radial(at(72, 32), 26, colors)));
+      },
+      'radial focal and matrix'(c) {
+        const focal = radial(at(24, 32), 22, [amber, blue], [0, 1], null, at(18, 26), 3);
+        c.drawRect(box(2, 2, 44, 60), shade(focal));
+        const flat = turned(0.5, 72, 32, 1, 0.4);
+        const oval = radial(at(72, 32), 24, [amber, red, blue], [0.1, 0.4, 0.9], flat);
+        c.drawRect(box(50, 2, 44, 60), shade(oval));
+      },
+      sweep(c) {
+        c.drawCircle(at(24, 32), 22, shade(sweep(at(24, 32), [red, amber, blue, red])));
+        const part = sweep(at(72, 32), [red, blue], 0.5, 4);
+        c.drawCircle(at(72, 32), 22, shade(part));
+      },
+      'sweep matrix'(c) {
+        const matrix = turned(1, 48, 32, 1, 0.6);
+        const colors = [red, amber, green, blue];
+        const around = sweep(at(48, 32), colors, 0, Math.PI * 2, matrix);
+        c.drawRect(box(4, 4, 88, 56), shade(around));
+      },
+      'stroke and alpha'(c) {
+        c.drawRRect(
+          round(8, 8, 80, 48, 14),
+          shade(linear({ colors: [red, amber, blue] }), {
+            style: 'stroke',
+            strokeWidth: 8,
+            color: 0x80000000,
+          }),
+        );
+        c.drawLine(at(20, 24), at(76, 40), shade(linear(), { style: 'stroke', strokeWidth: 3 }));
+      },
+    },
+  },
+  images: {
+    frames: {
+      // Nearest samples, at sizes that put no texel's edge on the center of a pixel: there
+      // each GPU API rounds its own way.
+      plain(c) {
+        c.image(resource('squares'), box(4, 4, 42.7, 32));
+        c.image(resource('soft'), box(50, 4, 37.3, 37.3));
+      },
+      nearest(c) {
+        const none = new Paint({ filterQuality: 'none' });
+        drawImageRect(c, 'squares', whole('squares'), box(4, 4, 42.7, 32), none);
+        drawImageRect(c, 'squares', box(4, 4, 6, 5), box(56, 4, 32, 40), none);
+      },
+      part(c) {
+        drawImageRect(c, 'squares', box(4, 4, 4, 4), box(4, 4, 40, 40));
+        drawImageRect(c, 'squares', box(5.5, 3.5, 6, 4), box(50, 4, 42, 28));
+      },
+      smaller(c) {
+        const medium = new Paint({ filterQuality: 'medium' });
+        drawImageRect(c, 'soft', whole('soft'), box(4, 4, 6, 6), medium);
+        drawImageRect(c, 'soft', whole('soft'), box(20, 4, 12, 12), medium);
+        drawImageRect(c, 'soft', whole('soft'), box(40, 4, 50, 50), medium);
+      },
+      'turned and flipped'(c) {
+        c.save();
+        c.translate(24, 30);
+        c.rotate(0.5);
+        drawImageRect(c, 'squares', whole('squares'), box(-16, -12, 32, 24));
+        c.restore();
+        c.save();
+        c.translate(92, 4);
+        c.scale(-1, 1);
+        drawImageRect(c, 'squares', whole('squares'), box(0, 0, 40, 30));
+        c.restore();
+      },
+      alpha(c) {
+        const half = new Paint({ color: 0x80000000, filterQuality: 'low' });
+        drawImageRect(c, 'squares', whole('squares'), box(4, 4, 40, 30), half);
+        drawImageRect(c, 'soft', whole('soft'), box(44, 4, 48, 48), half);
+      },
+      nine(c) {
+        const center = box(4, 4, 1, 1);
+        drawImageNine(c, 'button', center, box(4, 4, 40, 24));
+        drawImageNine(c, 'button', center, box(50.3, 6.3, 40.4, 30.4));
+        const none = new Paint({ filterQuality: 'none' });
+        drawImageNine(c, 'button', center, box(4, 36, 60, 24), none);
+      },
+      shader(c) {
+        const matrix = turned(0, 0, 0, 0.75, 0.75);
+        const tile = new ImageShader(resource('squares'), 'repeated', 'repeated', matrix, {
+          filterQuality: 'low',
+        });
+        c.drawRRect(round(4, 4, 42, 56, 10), shade(tile));
+        const clamp = new ImageShader(
+          resource('squares'),
+          'clamp',
+          'repeated',
+          [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 60, 10, 0, 1],
+          { filterQuality: 'low' },
+        );
+        c.drawRect(box(50, 4, 42, 56), shade(clamp));
+      },
+      'shader turned'(c) {
+        const tile = new ImageShader(
+          resource('squares'),
+          'repeated',
+          'repeated',
+          turned(0.4, 48, 32, 1.5, 1.5),
+          { filterQuality: 'low' },
+        );
+        c.drawCircle(at(48, 32), 28, shade(tile));
+      },
+    },
+  },
+  blends: {
+    frames: Object.fromEntries(
+      blendModes.flatMap((blendMode) => [
+        [
+          blendMode,
+          (c) => {
+            c.drawRect(box(10, 10, 50, 30), fill(0xc0e5a035));
+            c.drawCircle(at(56, 36), 20, fill(0xa01e88e5, { blendMode }));
+          },
+        ],
+        [
+          blendMode + ' in a layer',
+          (c) =>
+            layer(c, null, fill(0xff000000), () => {
+              c.drawRect(box(10, 10, 50, 30), fill(0xc0e5a035));
+              c.drawCircle(at(56, 36), 20, fill(0xa01e88e5, { blendMode }));
+            }),
+        ],
+      ]),
+    ),
+  },
+  'box clips': {
+    once: true,
+    frames: {
+      whole: (c) => clipped(c, () => c.clipRect(box(10, 10, 60, 40)), flood(red)),
+      'between pixels': (c) =>
+        clipped(c, () => c.clipRect(box(10.2, 10.3, 60.15, 40.1)), flood(red)),
+      'between pixels, hard': (c) =>
+        clipped(
+          c,
+          () => c.clipRect(box(10.2, 10.3, 60.15, 40.1), { doAntiAlias: false }),
+          flood(red),
+        ),
+      nested: (c) =>
+        clipped(
+          c,
+          () => {
+            c.clipRect(box(8, 8, 60, 40));
+            c.clipRect(box(30, 20, 60, 40));
+          },
+          flood(blue),
+        ),
+      rounded: (c) => clipped(c, () => c.clipRRect(round(8, 8, 80, 48, 12)), flood(red)),
+      'rounded, two scales'(c) {
+        c.scale(1, 0.6);
+        clipped(c, () => c.clipRRect(round(8, 8, 80, 80, 20)), flood(red));
+      },
+      circle: (c) =>
+        clipped(c, () => c.clipPath(path((p) => p.addOval(box(20, 6, 52, 52)))), flood(green)),
+      'four radii': (c) =>
+        clipped(
+          c,
+          () =>
+            c.clipRRect(
+              RRect.fromRectAndCorners(box(8, 8, 80, 48), {
+                topLeft: Radius.circular(4),
+                topRight: Radius.circular(20),
+                bottomRight: Radius.circular(10),
+                bottomLeft: Radius.circular(0),
+              }),
+            ),
+          flood(red),
+        ),
+      'rounded inside rounded': (c) =>
+        clipped(
+          c,
+          () => {
+            c.clipRRect(round(6, 6, 84, 52, 16));
+            c.clipRRect(round(20, 2, 70, 44, 12));
+          },
+          flood(blue),
+        ),
+      'rounded with content': (c) =>
+        clipped(
+          c,
+          () => c.clipRRect(round(8.3, 8.4, 80, 48, 12)),
+          () => {
+            c.drawRect(box(0, 0, 96, 64), shade(linear({ colors: [amber, red] })));
+            c.drawCircle(at(80, 50), 20, fill(0x80000000));
+          },
+        ),
+      turned(c) {
+        c.translate(48, 32);
+        c.rotate(0.4);
+        clipped(
+          c,
+          () => c.clipRect(box(-30, -16, 60, 32)),
+          () => c.drawRect(box(-60, -60, 120, 120), fill(red)),
+        );
+      },
+    },
+  },
+  'path clips': {
+    frames: {
+      star: (c) => clipped(c, () => c.clipPath(star(48, 34, 30)), flood(red)),
+      'star, even-odd': (c) =>
+        clipped(c, () => c.clipPath(star(48, 34, 30, 'evenOdd')), flood(red)),
+      'two paths': (c) =>
+        clipped(
+          c,
+          () => {
+            c.clipPath(star(40, 34, 30));
+            c.clipPath(path((p) => p.addOval(box(30, 10, 60, 40))));
+          },
+          flood(blue),
+        ),
+      'rect cut out': (c) =>
+        clipped(c, () => c.clipRect(box(20, 16, 40, 30), { clipOp: 'difference' }), flood(green)),
+      'rounded cut out': (c) =>
+        clipped(
+          c,
+          () => c.clipRRect(round(20.5, 16.5, 50, 30, 10), { clipOp: 'difference' }),
+          flood(green),
+        ),
+      'star cut out': (c) =>
+        clipped(c, () => c.clipPath(star(48, 34, 30), { clipOp: 'difference' }), flood(red)),
+    },
+  },
+  layers: {
+    frames: {
+      opacity: (c) => layer(c, null, fill(0x80000000), over),
+      'opacity in bounds': (c) => layer(c, box(12, 12, 60, 36), fill(0x80000000), over),
+      nested: (c) =>
+        layer(c, null, fill(0xb0000000), () => {
+          c.drawRect(box(4, 4, 40, 40), fill(green));
+          layer(c, null, fill(0x80000000), over);
+        }),
+      multiplied(c) {
+        c.drawRect(box(0, 0, 60, 64), fill(amber));
+        layer(c, null, fill(0xff000000, { blendMode: 'multiply' }), over);
+      },
+      'clip and turn'(c) {
+        c.translate(48, 32);
+        c.rotate(0.2);
+        clipped(
+          c,
+          () => c.clipRRect(round(-36, -22, 72, 44, 10)),
+          () =>
+            layer(c, null, fill(0xa0000000), () => {
+              c.drawRect(box(-60, -60, 120, 120), fill(blue));
+              c.drawCircle(at(0, 0), 18, fill(amber));
+            }),
+        );
+      },
+      'one shape': (c) =>
+        layer(c, null, fill(0x80000000), () => c.drawCircle(at(40, 30), 20, fill(red))),
+      dstOut: (c) =>
+        layer(c, null, fill(0xff000000), () => {
+          c.drawRRect(round(8, 8, 80, 48, 8), fill(red));
+          c.drawCircle(at(48, 32), 14, fill(0xff000000, { blendMode: 'dstOut' }));
+        }),
+    },
+  },
+  blurs: {
+    frames: {
+      layer: (c) => {
+        const imageFilter = ImageFilter.blur({ sigmaX: 3, sigmaY: 3 });
+        layer(c, null, new Paint({ imageFilter }), () =>
+          c.drawRect(box(24, 18, 48, 28), fill(red)),
+        );
+      },
+      'layer, one axis': (c) => {
+        const imageFilter = ImageFilter.blur({ sigmaX: 4, sigmaY: 0 });
+        layer(c, null, new Paint({ imageFilter }), over);
+      },
+      rect: (c) => c.drawRect(box(20, 16, 56, 32), fill(0xff000000, blurry('normal', 3))),
+      rounded: (c) => c.drawRRect(round(20, 16, 56, 32, 10), fill(blue, blurry('normal', 4))),
+      circle: (c) => c.drawCircle(at(48, 32), 16, fill(red, blurry('normal', 4))),
+      star: (c) => c.drawPath(star(48, 34, 26), fill(red, blurry('normal', 2))),
+      solid: (c) => c.drawRRect(round(24, 18, 48, 28, 8), fill(blue, blurry('solid', 3))),
+      outer: (c) => c.drawRRect(round(24, 18, 48, 28, 8), fill(blue, blurry('outer', 3))),
+      inner: (c) => c.drawRRect(round(24, 18, 48, 28, 8), fill(blue, blurry('inner', 3))),
+    },
+  },
+  shadows: {
+    once: true,
+    frames: Object.fromEntries(
+      [1, 2, 4, 8, 12, 24].flatMap((elevation) => [
+        [
+          `card at ${elevation}`,
+          (c) => {
+            const card = round(20, 12, 56, 32, 6);
+            c.drawShadow(rounded(card), 0xff000000, elevation, false, 2);
+            c.drawRRect(card, fill(0xffffffff));
+          },
+        ],
+        [
+          `button at ${elevation}`,
+          (c) => {
+            const pill = round(24, 18, 48, 20, 10);
+            c.drawShadow(rounded(pill), 0xff000000, elevation, true, 2);
+          },
+        ],
+      ]),
+    ),
+  },
+};
+Object.assign(groups.shadows.frames, {
+  rect: (c) =>
+    c.drawShadow(
+      path((p) => p.addRect(box(20, 14, 56, 30))),
+      0xff000000,
+      6,
+      true,
+      2,
+    ),
+  circle: (c) =>
+    c.drawShadow(
+      path((p) => p.addOval(box(30, 12, 36, 36))),
+      0xff000000,
+      6,
+      true,
+      2,
+    ),
+  color: (c) => c.drawShadow(rounded(round(20, 14, 56, 30, 8)), 0xff1e88e5, 8, true, 2),
+  star: (c) => c.drawShadow(star(48, 32, 24), 0xff000000, 6, true, 2),
+});
+
+/** Shadows of other shapes than rectangles, circles and rounded rectangles are blurred. */
+const apart = new Set(['star']);
+
+const grounds = { light: 0xffffffff, dark: 0xff141218 };
+let sequence = 0;
+/** One frame at a whole and at a fractional pixel ratio needs a canvas of each size. */
+function sized(scale) {
+  const metrics = Object.freeze({
+    logicalWidth: width,
+    logicalHeight: height,
+    physicalWidth: width * scale,
+    physicalHeight: height * scale,
+    scale,
+    viewportGeneration: 1,
+    rendererGeneration: 1,
+    nativeContextGeneration: null,
+    nativeSurfaceGeneration: null,
+  });
+  const canvas = () =>
+    Object.assign(document.createElement('canvas'), {
+      width: metrics.physicalWidth,
+      height: metrics.physicalHeight,
+    });
+  return { metrics, canvas };
+}
+
+function record(metrics, draw, ground) {
+  const canvas = new Canvas();
+  draw(canvas);
+  return freezeFrame({ owner, sequence: ++sequence, metrics }, [
+    { op: 'clear', color: ground },
+    ...canvas.commands,
+  ]);
+}
+
+const copy = document.createElement('canvas');
+const context = copy.getContext('2d', { willReadFrequently: true });
+function read(canvas) {
+  if (copy.width !== canvas.width || copy.height !== canvas.height)
+    [copy.width, copy.height] = [canvas.width, canvas.height];
+  context.clearRect(0, 0, copy.width, copy.height);
+  context.drawImage(canvas, 0, 0);
+  return context.getImageData(0, 0, copy.width, copy.height);
+}
+
+/** Draws with CanvasKit as the Ganesh profile does: its surface, its replay. */
+function ganesh(ck, canvas) {
+  const handle = ck.GetWebGLContext(canvas, {
+    majorVersion: 2,
+    alpha: 1,
+    antialias: 0,
+    stencil: 8,
+    preserveDrawingBuffer: 1,
+  });
+  const gpu = ck.MakeWebGLContext(handle);
+  const srgb = ck.ColorSpace.SRGB;
+  const surface = ck.MakeOnScreenGLSurface(gpu, canvas.width, canvas.height, srgb);
+  const pictures = new Map();
+  for (const [id, { width, height, pixels }] of Object.entries(images))
+    pictures.set(
+      resourceKey(resource(id)),
+      ck.MakeImage(
+        {
+          width,
+          height,
+          colorType: ck.ColorType.RGBA_8888,
+          alphaType: ck.AlphaType.Premul,
+          colorSpace: srgb,
+        },
+        pixels,
+        width * 4,
+      ),
+    );
+  const replay = new WebSkiaReplay(
+    ck,
+    {
+      image: (key) => pictures.get(key),
+      paragraph: () => undefined,
+      picture() {
+        throw new Error('no pictures');
+      },
+    },
+    createRuntimeShaderCache(ck),
+  );
+  return (frame, scale) => {
+    replay.draw(surface.getCanvas(), frame, scale, undefined, surface);
+    surface.flush();
+    return read(canvas);
+  };
+}
+
+/** Render passes begun on WebGPU since it was last set. */
+let begun = 0;
+const { beginRenderPass } = GPUCommandEncoder.prototype;
+GPUCommandEncoder.prototype.beginRenderPass = function (...parameters) {
+  begun++;
+  return beginRenderPass.apply(this, parameters);
+};
+
+async function femtovg(runtime, api, canvas) {
+  const surface = await runtime.open(canvas, api);
+  const ids = Object.keys(images);
+  for (const [index, { width, height, pixels }] of Object.values(images).entries())
+    surface.registerImage(index + 1, 1, width, height, pixels);
+  const resolve = ({ id }) => ({ id: ids.indexOf(id) + 1, generation: 1 });
+  const { width: right, height: bottom } = canvas;
+  return {
+    surface,
+    draw(frame, scale) {
+      const bytes = encodeFrame(frame, resolve, { format: 'web' });
+      const target = { width: right, height: bottom, scale, left: 0, right, bottom };
+      begun = 0;
+      const { passes } = surface.submit(bytes, target);
+      const rendered = begun;
+      const pixels = read(canvas);
+      surface.poll();
+      return { passes, rendered, pixels };
+    },
+  };
+}
+
+/**
+ * The largest channel difference, the pixels past 8 and 32 of it, and the mean. Colors count as
+ * premultiplied: where little is drawn, straight ones are mostly rounding.
+ */
+function difference(a, b) {
+  let [max, past8, past32, sum] = [0, 0, 0, 0];
+  for (let at = 0; at < a.data.length; at += 4) {
+    const alphas = [a.data[at + 3], b.data[at + 3]];
+    let most = Math.abs(alphas[0] - alphas[1]);
+    sum += most;
+    for (let channel = 0; channel < 3; channel++) {
+      const by =
+        Math.abs(a.data[at + channel] * alphas[0] - b.data[at + channel] * alphas[1]) / 255;
+      if (by > most) most = by;
+      sum += by;
+    }
+    if (most > max) max = most;
+    if (most > 8) past8++;
+    if (most > 32) past32++;
+  }
+  return { max: Math.round(max), past8, past32, mean: sum / a.data.length };
+}
+
+function url({ data, width, height }) {
+  copy.width = width;
+  copy.height = height;
+  context.putImageData(new ImageData(data, width, height), 0, 0);
+  return copy.toDataURL('image/png');
+}
+
+const parameters = new URL(location.href).searchParams;
+const wanted = parameters.get('group');
+const results = { frames: [], images: {} };
+try {
+  const ck = await CanvasKitInit({ locateFile: (file) => '/canvaskit/' + file });
+  const root = new URL('/Urivf/engine/femtovg-web/dist/runtime/', location.href);
+  const manifest = await (await fetch(new URL('manifest.json', root))).json();
+  const runtime = await loadFemtovg(root, manifest);
+  const scales = [2, 1.25];
+  for (const scale of scales) {
+    const { metrics, canvas } = sized(scale);
+    const reference = ganesh(ck, canvas());
+    const webgpu = await femtovg(runtime, 'webgpu', canvas());
+    const webgl2 = await femtovg(runtime, 'webgl2', canvas());
+    for (const [group, { once, frames }] of Object.entries(groups)) {
+      if (wanted && group !== wanted) continue;
+      for (const [name, draw] of Object.entries(frames))
+        for (const [ground, color] of Object.entries(grounds)) {
+          const frame = record(metrics, draw, color);
+          const entry = { group, name, ground, scale, once: Boolean(once) && !apart.has(name) };
+          results.frames.push(entry);
+          try {
+            const expected = reference(frame, scale);
+            const gpu = webgpu.draw(frame, scale);
+            const gl = webgl2.draw(frame, scale);
+            entry.passes = [gpu.passes, gl.passes];
+            // What the browser was asked for, which counts the passes inside femtovg too.
+            entry.rendered = gpu.rendered;
+            entry.webgpu = difference(expected, gpu.pixels);
+            entry.webgl2 = difference(expected, gl.pixels);
+            entry.apis = difference(gpu.pixels, gl.pixels).max;
+            if (parameters.has('images'))
+              results.images[`${group} ${name} ${ground} ${scale}`] = [
+                url(expected),
+                url(gpu.pixels),
+                url(gl.pixels),
+              ];
+          } catch (error) {
+            entry.error = `${error?.stage ?? ''} ${error?.message ?? error}`;
+          }
+        }
+    }
+    for (const { surface } of [webgpu, webgl2]) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      surface.poll();
+      results.fault ??= surface.takeFault();
+      surface.dispose();
+    }
+  }
+} catch (error) {
+  results.error = `${error?.stage ?? ''} ${error?.stack ?? error}`;
+}
+window.ganeshResults = results;

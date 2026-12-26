@@ -4,14 +4,12 @@
 
 `@urivf/femtovg-web` draws Urivf Web frames with [femtovg](https://github.com/femtovg/femtovg) on a browser canvas, through WebGPU or WebGL2; one wgpu executor draws both. The [SDK](../../sdk/README.md) selects it with the `femtovg-webgpu` and `femtovg-webgl2` render profiles. The module decodes images, answers path queries and lays paragraphs out itself. A femtovg view loads no CanvasKit.
 
-**The renderer is under construction and cannot show an app yet.** It draws a clear, save and restore, affine transforms, rectangles, rounded rectangles, ovals, lines, paths and `drawPaint` filled or stroked with one color, nested pictures, and clips to rectangles of whole pixels. Gradients, images, other blend modes and clips, layers, shadows, blurs, text, effects and captures are refused. `ganesh-webgl2` is the profile that draws everything.
+**The renderer is under construction and cannot show an app yet, because it does not draw text.** It draws shapes, gradients, images, blend modes, clips, layers, shadows and blurs, compared with Ganesh pixel by pixel. Effects and captures run, but have not been compared with Ganesh since femtovg replaced the renderer around them. `ganesh-webgl2` is the profile that draws everything.
 
 A frame passes two checks before the GPU receives any of it, so no frame is drawn with parts missing:
 
 - The scene builder reads every command. It takes all the kinds above and refuses what no part of the engine draws, such as an SkSL program without WGSL or a destructive blend with a blur mask. The error names the first such command, the pictures around it, the effect and the opcodes of all of them. The SDK keeps this classification in [`femtovg/support.ts`](../../sdk/src/backends/browser/femtovg/support.ts), and the crate tests check the module against it.
-- The draws of a scene are recorded in a list ([`draws.rs`](rust/draws.rs)) and reach femtovg only when the frame is presented. The list refuses what femtovg is not given yet. The error names it, such as `text` or `gradient`, but not the command.
-
-The sections on images and paragraphs, captures and effects below describe the parts of the engine that run around femtovg's scenes. They are built and tested without a GPU, and a frame that uses them is refused until the scenes beside them can be drawn.
+- The draws of a scene are recorded in a list ([`draws.rs`](rust/draws.rs)) and reach femtovg only when the frame is presented. The list refuses what femtovg is not given yet, which is text. The error names it but not the command.
 
 ## Contents
 
@@ -20,7 +18,7 @@ The sections on images and paragraphs, captures and effects below describe the p
 
 ## Runtime
 
-The package build writes these files to `dist/runtime`. Only an app that lists a femtovg profile in `urivf.renderProfiles` installs this package and serves them from `runtime/femtovg/`; other apps receive none of them. The build checks that femtovg, wgpu's GL backend (glow, naga) and Parley are linked into the module, that no second renderer is, and that the lock file holds one wgpu and one naga, both 31.
+The package build writes these files to `dist/runtime`. Only an app that lists a femtovg profile in `urivf.renderProfiles` installs this package and serves them from `runtime/femtovg/`; other apps receive none of them. The build checks that femtovg, wgpu's GL backend (glow, naga) and Parley are linked into the module and that the lock file holds one wgpu and one naga, both 31.
 
 | File | Content |
 | --- | --- |
@@ -66,6 +64,17 @@ Glyphs are placed where SkParagraph draws them. The baseline is the rounded asce
 
 A surface uploads each bitmap color emoji as a texture of its own, 64 MiB in all. `takeTextureStats` reports the images and their bytes, the paragraphs the surface took, and the glyph textures and their bytes. [work7](../../../history/26/12/20/work7-summary.md#skparagraph와-다른-경우) lists where the layout differs from SkParagraph.
 
+## Shapes, clips and layers
+
+A frame of shapes, clamped gradients, rectangle clips and rounded clips takes one render pass. An offscreen texture is added for each layer that has to stay a group, for a draw with a blend mode femtovg cannot give a single draw, such as `multiply`, and for a blur.
+
+- **Edges** are antialiased by femtovg and differ from Ganesh within the pixel an edge crosses. The inner edges of a self-intersecting `evenOdd` path are up to a pixel wider. Fills narrower than about two pixels are drawn from a coverage mask made on the CPU, which keeps the weight of thin lines.
+- **Gradients** are drawn with the clamp tile mode. `repeat`, `mirror` and `decal` are refused.
+- **Images** repeat in both directions. The mirror and decal tile modes are refused, and cubic sampling is drawn as linear. A part of an image, such as a piece of a nine-patch, is copied into a texture of its own in the first frame that draws it and kept while it is drawn.
+- **Clips** to a rectangle, an oval or a rounded rectangle with one radius are computed in the shader. Any other path, four different radii and nested rounded clips go through a coverage mask made on the CPU. It is kept while the clip stands still or moves by whole pixels, and made again when it moves by part of a pixel or changes shape. A curved clip is antialiased even when the command asks for a hard edge.
+- **Layers** are dropped when nothing in them can tell: opacity 1, `srcOver`, no filter, and only `srcOver` draws inside. A layer around a single draw is folded into it.
+- **Shadows** of rounded rectangles and circles are two box gradients each, fitted to Ganesh's falloff, with no offscreen texture. Other casters draw their shape in a Gaussian blur layer, and so does every `MaskFilter.blur`.
+
 ## Effects
 
 On layers and backdrops, `dilate` and `erode` round scaled radii to device pixels and take per-channel maxima and minima along each nonzero axis. Pixels outside the input are transparent black. `linearToSrgb` and `srgbToLinear` convert straight RGB and premultiply the result. `colorMode` supports the supplied color over the input with `srcOver`. Composition runs the inner filter first. These WGSL passes require a positive uniform scale without rotation.
@@ -99,9 +108,10 @@ A frame lands in part of the backing when the SDK keeps a larger backing across 
 cargo test --locked --manifest-path Urivf/engine/femtovg-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo
 node --test Urivf/tests/femtovg-wire.test.mjs Urivf/tests/femtovg-display.test.mjs Urivf/tests/femtovg-resources.test.mjs Urivf/tests/femtovg-text.test.mjs
 node Urivf/tests/femtovg-surfaces.browser.mjs
+node Urivf/tests/femtovg-ganesh.browser.mjs
 ```
 
-[`femtovg-wire.test.mjs`](../../tests/femtovg-wire.test.mjs) runs the built module in Node and checks that it accepts and refuses the same frames as the TypeScript decoder. [`femtovg-resources.test.mjs`](../../tests/femtovg-resources.test.mjs) decodes the [image fixtures](../../tests/images) with the same module and checks path queries and the references a capture holds. [`femtovg-text.test.mjs`](../../tests/femtovg-text.test.mjs) lays out Korean and English with fixed fonts and checks width changes, the cursor from an offset to a point and back, right-to-left text, emoji, a fallback font registered later, and WOFF and WOFF2 files. [`femtovg-surfaces.browser.mjs`](../../tests/femtovg-surfaces.browser.mjs) needs a GPU that headless Chromium can use: it draws the same frames on WebGPU and WebGL2 and compares their pixels, checks that each surface draws with the wgpu backend of its profile, compares transparent, translucent and opaque areas over a checkered DOM in offscreen pixels and in a screenshot separately, then runs the SDK display through resizes, a GPU process crash or a lost WebGL2 context, and closing with frames in flight. It also compares the pixels of the browser decoder with those of the module codec, and draws and reads captures on the main surface and on a foreground surface. Its checks of images, text, effects and captures are left out, and named on the console, until [`femtovg-draws.mjs`](../../tests/femtovg-draws.mjs) says the renderer draws them; until then it checks that such frames are refused and leave the canvas as it was.
+[`femtovg-wire.test.mjs`](../../tests/femtovg-wire.test.mjs) runs the built module in Node and checks that it accepts and refuses the same frames as the TypeScript decoder. [`femtovg-resources.test.mjs`](../../tests/femtovg-resources.test.mjs) decodes the [image fixtures](../../tests/images) with the same module and checks path queries and the references a capture holds. [`femtovg-text.test.mjs`](../../tests/femtovg-text.test.mjs) lays out Korean and English with fixed fonts and checks width changes, the cursor from an offset to a point and back, right-to-left text, emoji, a fallback font registered later, and WOFF and WOFF2 files. [`femtovg-surfaces.browser.mjs`](../../tests/femtovg-surfaces.browser.mjs) needs a GPU that headless Chromium can use: it draws the same frames on WebGPU and WebGL2 and compares their pixels, checks that each surface draws with the wgpu backend of its profile, compares transparent, translucent and opaque areas over a checkered DOM in offscreen pixels and in a screenshot separately, then runs the SDK display through resizes, a GPU process crash or a lost WebGL2 context, and closing with frames in flight. It also compares the pixels of the browser decoder with those of the module codec, and draws and reads captures on the main surface and on a foreground surface. Its checks of text, effects and captures are left out, and named on the console, until [`femtovg-draws.mjs`](../../tests/femtovg-draws.mjs) turns them on. Until then it checks that a frame with text is refused and leaves the canvas as it was. [`femtovg-ganesh.browser.mjs`](../../tests/femtovg-ganesh.browser.mjs) needs the same GPU: it draws 520 frames of shapes, gradients, images, blend modes, clips, layers, blurs and shadows with Ganesh, WebGPU and WebGL2, holds each group to a limit on its difference from Ganesh, and checks that frames of shapes take one pass. A group name as the argument runs that group alone, and `--save <folder>` writes the pictures.
 
 `node Urivf/tests/femtovg-apps.browser.mjs` compares the built samples with Ganesh. The samples show text, so it cannot run on the femtovg profiles yet.
 

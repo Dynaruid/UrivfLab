@@ -16,18 +16,27 @@
 use std::collections::HashMap;
 
 use femtovg::renderer::{WGPURenderOutput, WGPURenderer};
-use femtovg::{Canvas, Color, FillRule as Rule, LineCap, LineJoin, Paint, Path, Transform2D};
-use kurbo::{Cap, Join, PathEl, Stroke};
+use femtovg::{
+    BlendFactor, Canvas, Color, CompositeOperation, FillRule as Rule, ImageFilter, ImageFlags,
+    ImageId, ImageInfo, LayerEffects, LineCap, LineJoin, Paint, Path, PixelFormat, Transform2D,
+};
+use kurbo::{Affine, Cap, Join, PathEl, Rect, Stroke};
+use peniko::{BlendMode, Compose, Mix};
 use wasm_bindgen::JsValue;
 
-use crate::draws::{Draw, DrawList};
+use crate::draws::{reads_backdrop, Draw, DrawList, Ink, Layer, Step, Stop};
 use crate::effect::{Program, Programs, Wgsl};
 use crate::geometry::FillRule;
-use crate::plan::{Area, Pass, Plan};
+use crate::plan::{Area, Pass, Plan, PLAN_TEXTURES};
 use crate::scene::Shape;
 
 /// Frames a pooled texture stays without being used.
 const KEEP_FRAMES: u64 = 3;
+/// Frames a cut-out part of an image stays without being used.
+const KEEP_REGIONS: u64 = 120;
+/// Bytes of texture the layers of one scene may take at one time. A scene that needs more is
+/// refused: femtovg would draw it without some of its layers.
+pub const LAYER_BYTES: usize = 1 << 30;
 
 fn fail(stage: &str, detail: impl std::fmt::Display) -> JsValue {
     crate::web::fail(stage, detail)
@@ -97,28 +106,308 @@ fn stroked(paint: Paint, stroke: &Stroke) -> Paint {
         .with_line_dash_offset(stroke.dash_offset as f32)
 }
 
-fn replay(canvas: &mut Canvas<WGPURenderer>, draw: &Draw) {
-    // `set_transform` multiplies the transform of the draw before, and the scissor is placed by
-    // the transform set when it is.
-    canvas.reset_transform();
-    canvas.reset_scissor();
-    if let Some(clip) = draw.clip {
-        let [x, y, width, height] =
-            [clip.x0, clip.y0, clip.width(), clip.height()].map(|value| value as f32);
-        canvas.scissor(x, y, width, height);
+fn matrix(transform: Affine) -> Transform2D {
+    Transform2D(transform.as_coeffs().map(|value| value as f32))
+}
+
+fn colors(stops: &[Stop]) -> impl Iterator<Item = (f32, Color)> + '_ {
+    stops
+        .iter()
+        .map(|&(at, [r, g, b, a])| (at, Color::rgbaf(r, g, b, a)))
+}
+
+fn rule(rule: FillRule) -> Rule {
+    match rule {
+        FillRule::NonZero => Rule::NonZero,
+        FillRule::EvenOdd => Rule::EvenOdd,
     }
-    canvas.set_transform(&Transform2D(draw.transform.as_coeffs().map(|value| value as f32)));
-    let paint = Paint::color(color(draw.color)).with_anti_alias(draw.anti_alias);
-    let path = path(&draw.shape);
-    match &draw.stroke {
-        Some(stroke) => canvas.stroke_path(&path, &stroked(paint, stroke)),
-        None => canvas.fill_path(
-            &path,
-            &paint.with_fill_rule(match draw.rule {
-                FillRule::NonZero => Rule::NonZero,
-                FillRule::EvenOdd => Rule::EvenOdd,
-            }),
-        ),
+}
+
+/// Sets how the GPU's blend stage joins the draws that follow with the target. Skia's
+/// Porter-Duff modes scale the source by the coverage of an edge as femtovg does.
+fn join(canvas: &mut Canvas<WGPURenderer>, blend: BlendMode) {
+    if blend.mix == Mix::Screen && blend.compose == Compose::SrcOver {
+        return canvas.global_composite_blend_func(BlendFactor::One, BlendFactor::OneMinusSrcColor);
+    }
+    canvas.global_composite_operation(match blend.compose {
+        Compose::DestOver => CompositeOperation::DestinationOver,
+        Compose::DestOut => CompositeOperation::DestinationOut,
+        Compose::SrcAtop => CompositeOperation::Atop,
+        Compose::Xor => CompositeOperation::Xor,
+        Compose::Plus | Compose::PlusLighter => CompositeOperation::Lighter,
+        // The planner draws the modes that change what a shape leaves transparent, and the
+        // others are source-over here or a layer's own blend mode.
+        _ => CompositeOperation::SourceOver,
+    });
+}
+
+/// The blend mode of a layer that reads the content under it.
+fn layer_blend(mix: Mix) -> femtovg::BlendMode {
+    use femtovg::BlendMode as Mode;
+    match mix {
+        Mix::Normal => Mode::Normal,
+        Mix::Multiply => Mode::Multiply,
+        Mix::Screen => Mode::Screen,
+        Mix::Overlay => Mode::Overlay,
+        Mix::Darken => Mode::Darken,
+        Mix::Lighten => Mode::Lighten,
+        Mix::ColorDodge => Mode::ColorDodge,
+        Mix::ColorBurn => Mode::ColorBurn,
+        Mix::HardLight => Mode::HardLight,
+        Mix::SoftLight => Mode::SoftLight,
+        Mix::Difference => Mode::Difference,
+        Mix::Exclusion => Mode::Exclusion,
+        Mix::Hue => Mode::Hue,
+        Mix::Saturation => Mode::Saturation,
+        Mix::Color => Mode::Color,
+        Mix::Luminosity => Mode::Luminosity,
+    }
+}
+
+/// Puts the steps of a list on the canvas.
+struct Replay<'a> {
+    canvas: &'a mut Canvas<WGPURenderer>,
+    /// The image each textured draw of the list samples, in their order.
+    images: std::vec::IntoIter<Sampled>,
+    /// Maps the list's target pixels to those of the open layers' stores, innermost last:
+    /// femtovg moves a layer so that its store starts at its first pixel.
+    stores: Vec<Affine>,
+    /// Layers femtovg had no room for.
+    lost: u32,
+}
+
+/// A texture registered with femtovg, and its size.
+#[derive(Clone, Copy)]
+struct Sampled {
+    id: ImageId,
+    width: f32,
+    height: f32,
+}
+
+impl Replay<'_> {
+    fn place(&mut self, transform: Affine) {
+        let store = self.stores.last().copied().unwrap_or(Affine::IDENTITY);
+        // `set_transform` multiplies the transform before it.
+        self.canvas.reset_transform();
+        self.canvas.set_transform(&matrix(store * transform));
+    }
+
+    /// Keeps what follows to an upright part of the target. The scissor is placed by the
+    /// transform set when it is.
+    fn cut(&mut self, scissor: Option<Rect>) {
+        self.canvas.reset_scissor();
+        if let Some(cut) = scissor {
+            self.place(Affine::IDENTITY);
+            let [x, y, width, height] =
+                [cut.x0, cut.y0, cut.width(), cut.height()].map(|value| value as f32);
+            self.canvas.scissor(x, y, width, height);
+        }
+    }
+
+    fn run(&mut self, steps: &[Step]) {
+        for step in steps {
+            match step {
+                Step::Draw(draw) => self.draw(draw),
+                Step::Clip {
+                    transform,
+                    shape,
+                    rule: fill,
+                } => {
+                    self.canvas.save();
+                    self.place(*transform);
+                    self.canvas.clip_path(&path(shape), rule(*fill));
+                }
+                Step::Unclip => self.canvas.restore(),
+                Step::Layer(layer) => self.layer(layer),
+                Step::EndLayer => {
+                    self.canvas.end_layer();
+                    self.stores.pop();
+                }
+            }
+        }
+    }
+
+    fn layer(&mut self, layer: &Layer) {
+        // femtovg sizes the store by the scissor, and composites the layer with the scissor,
+        // clips and operation set where it was opened.
+        self.cut(Some(layer.scissor.map_or(layer.bounds, |cut| cut.intersect(layer.bounds))));
+        self.place(Affine::IDENTITY);
+        self.canvas.set_global_alpha(1.0);
+        let mut effects = LayerEffects::new().with_opacity(layer.opacity);
+        if reads_backdrop(layer.blend) {
+            join(self.canvas, BlendMode::default());
+            effects = effects.with_blend(layer_blend(layer.blend.mix));
+        } else {
+            join(self.canvas, layer.blend);
+        }
+        if let Some((x, y)) = layer.blur {
+            effects = effects.with_filters(&[ImageFilter::GaussianBlur {
+                sigma_x: x as f32,
+                sigma_y: y as f32,
+            }]);
+        }
+        self.open(&effects);
+    }
+
+    fn open(&mut self, effects: &LayerEffects) {
+        if !self.canvas.begin_layer(effects) {
+            self.lost += 1;
+        }
+        let store = self.canvas.transform().0.map(f64::from);
+        self.stores.push(Affine::new(store));
+    }
+
+    fn draw(&mut self, draw: &Draw) {
+        self.cut(draw.scissor);
+        self.place(draw.transform);
+        self.canvas.set_global_alpha(draw.alpha);
+        join(self.canvas, draw.blend);
+        let paint = self.paint(&draw.ink).with_anti_alias(draw.anti_alias);
+        let path = path(&draw.shape);
+        match &draw.stroke {
+            Some(stroke) => self.canvas.stroke_path(&path, &stroked(paint, stroke)),
+            None => self
+                .canvas
+                .fill_path(&path, &paint.with_fill_rule(rule(draw.rule))),
+        }
+    }
+
+    fn paint(&mut self, ink: &Ink) -> Paint {
+        match ink {
+            Ink::Solid(argb) => Paint::color(color(*argb)),
+            Ink::Linear { from, to, stops } => Paint::linear_gradient_stops(
+                from.x as f32,
+                from.y as f32,
+                to.x as f32,
+                to.y as f32,
+                colors(stops),
+            ),
+            Ink::Radial {
+                from: (from, inner),
+                to: (to, outer),
+                matrix: space,
+                stops,
+            } => Paint::two_point_radial_gradient_stops(
+                from.x as f32,
+                from.y as f32,
+                *inner as f32,
+                to.x as f32,
+                to.y as f32,
+                *outer as f32,
+                colors(stops),
+            )
+            .with_gradient_transform(matrix(*space)),
+            Ink::Sweep {
+                center,
+                matrix: space,
+                stops,
+            } => Paint::conic_gradient_stops(center.x as f32, center.y as f32, colors(stops))
+                .with_gradient_transform(matrix(*space)),
+            Ink::Edge(ramp) => {
+                let mut inner = color(ramp.color);
+                let mut outer = inner;
+                (inner.a, outer.a) = (ramp.alpha, 0.0);
+                Paint::box_gradient(
+                    ramp.rect.x0 as f32,
+                    ramp.rect.y0 as f32,
+                    ramp.rect.width() as f32,
+                    ramp.rect.height() as f32,
+                    ramp.radius as f32,
+                    ramp.feather as f32,
+                    inner,
+                    outer,
+                )
+            }
+            Ink::Texture { origin, scale, .. } => {
+                let Some(image) = self.images.next() else {
+                    return Paint::color(Color::rgba(0, 0, 0, 0));
+                };
+                Paint::image(
+                    image.id,
+                    origin.x as f32,
+                    origin.y as f32,
+                    image.width * scale.x as f32,
+                    image.height * scale.y as f32,
+                    0.0,
+                    1.0,
+                )
+            }
+        }
+    }
+}
+
+/// Textures registered with femtovg, which a draw names by an identity of its own.
+#[derive(Default)]
+pub struct Images {
+    ids: HashMap<(wgpu::Texture, ImageFlags), ImageId>,
+    regions: HashMap<(wgpu::Texture, [u16; 4]), Region>,
+    frame: u64,
+}
+
+/// A part of an image in a texture of its own. femtovg samples whole textures, so a part drawn
+/// larger than it is would take colors from what is beside it. The texture runs bottom-up.
+struct Region {
+    part: GpuTexture,
+    used: u64,
+}
+
+impl Images {
+    fn sample(
+        &mut self,
+        canvas: &mut Canvas<WGPURenderer>,
+        texture: &wgpu::Texture,
+        flags: ImageFlags,
+    ) -> Result<Sampled, JsValue> {
+        let (width, height) = (texture.width(), texture.height());
+        let key = (texture.clone(), flags | ImageFlags::PREMULTIPLIED);
+        let id = match self.ids.get(&key) {
+            Some(id) => *id,
+            None => {
+                let info =
+                    ImageInfo::new(key.1, width as usize, height as usize, PixelFormat::Rgba8);
+                let id = canvas
+                    .create_image_from_native_texture(texture.clone(), info)
+                    .map_err(|error| fail("frame-render", error))?;
+                self.ids.insert(key, id);
+                id
+            }
+        };
+        Ok(Sampled {
+            id,
+            width: width as f32,
+            height: height as f32,
+        })
+    }
+
+    /// Lets go of a texture that is about to be destroyed, and of the parts cut out of it.
+    pub fn forget(&mut self, canvas: &mut Canvas<WGPURenderer>, texture: &wgpu::Texture) {
+        let parts: Vec<_> = self
+            .regions
+            .extract_if(|(source, _), _| source == texture)
+            .map(|(_, region)| region.part)
+            .collect();
+        for part in parts {
+            self.forget(canvas, &part.texture);
+            part.texture.destroy();
+        }
+        for (_, id) in self.ids.extract_if(|(known, _), _| known == texture) {
+            canvas.delete_image(id);
+        }
+    }
+
+    /// Ends a frame, letting go of the parts no recent frame drew.
+    fn end_frame(&mut self, canvas: &mut Canvas<WGPURenderer>) {
+        self.frame += 1;
+        let frame = self.frame;
+        let idle: Vec<_> = self
+            .regions
+            .extract_if(|_, region| region.used + KEEP_REGIONS < frame)
+            .map(|(_, region)| region.part)
+            .collect();
+        for part in idle {
+            self.forget(canvas, &part.texture);
+            part.texture.destroy();
+        }
     }
 }
 
@@ -248,7 +537,11 @@ pub fn execute(
                         Some(id) => Some(texture(&slots, executor, *id)?),
                         None => None,
                     };
-                    executor.scene(scene, target.as_ref(), color(*clear));
+                    let mut plan = HashMap::with_capacity(reads.len());
+                    for id in &reads {
+                        plan.insert(*id, texture(&slots, executor, *id)?);
+                    }
+                    executor.scene(scene, target.as_ref(), color(*clear), &plan)?;
                 }
                 Pass::Capture {
                     source,
@@ -319,6 +612,7 @@ pub fn execute(
     for texture in executor.pool().end_frame() {
         executor.destroy(texture);
     }
+    executor.passes.images.end_frame(executor.renderer);
     result
 }
 
@@ -412,6 +706,7 @@ struct GpuProgram {
 /// Effect state of a surface.
 pub struct GpuPasses {
     pub pool: Pool,
+    pub images: Images,
     programs: HashMap<u32, GpuProgram>,
     vertex: Option<wgpu::ShaderModule>,
     capture: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
@@ -425,6 +720,7 @@ impl GpuPasses {
     pub fn new(std140_blocks: bool) -> Self {
         Self {
             pool: Pool::new(),
+            images: Images::default(),
             programs: HashMap::new(),
             vertex: None,
             capture: None,
@@ -447,6 +743,8 @@ pub struct GpuFrame<'a> {
     /// Draws the scene passes, one flush each.
     pub renderer: &'a mut Canvas<WGPURenderer>,
     pub passes: &'a mut GpuPasses,
+    /// The surface's images by the identity a scene names them by.
+    pub textures: &'a HashMap<u64, wgpu::Texture>,
     pub format: wgpu::TextureFormat,
     /// The target of the last pass, the canvas texture or the texture of a capture, and its
     /// width and height.
@@ -737,6 +1035,7 @@ impl GpuFrame<'_> {
     }
 
     fn destroy(&mut self, texture: GpuTexture) {
+        self.passes.images.forget(self.renderer, &texture.texture);
         texture.texture.destroy();
     }
 
@@ -747,23 +1046,162 @@ impl GpuFrame<'_> {
         }
     }
 
-    /// Draws a scene into `target`, or the canvas.
-    fn scene(&mut self, scene: &DrawList, target: Option<&GpuTexture>, clear: Color) {
+    /// Draws a scene into `target`, or the canvas. `plan` holds the plan textures it samples.
+    fn scene(
+        &mut self,
+        scene: &DrawList,
+        target: Option<&GpuTexture>,
+        clear: Color,
+        plan: &HashMap<u32, GpuTexture>,
+    ) -> Result<(), JsValue> {
+        let mut images = Vec::new();
+        for step in scene.steps() {
+            if let Step::Draw(Draw { ink, .. }) = step {
+                images.extend(self.sampled(ink, plan)?);
+            }
+        }
         let (view, (width, height)) = match target {
             Some(GpuTexture { texture, view }) => (view, (texture.width(), texture.height())),
             None => (self.canvas, self.size),
         };
-        self.renderer.set_size(width, height, 1.0);
-        self.renderer.clear_rect(0, 0, width, height, clear);
-        for draw in scene.draws() {
-            replay(self.renderer, draw);
+        let canvas = &mut *self.renderer;
+        canvas.set_size(width, height, 1.0);
+        // The content a layer blends with is read from a texture femtovg draws, so such a
+        // scene is drawn in a layer over all of the target.
+        let apart = scene.reads_target();
+        let ground = if apart {
+            Color::rgba(0, 0, 0, 0)
+        } else {
+            clear
+        };
+        canvas.clear_rect(0, 0, width, height, ground);
+        let mut replay = Replay {
+            canvas,
+            images: images.into_iter(),
+            stores: Vec::new(),
+            lost: 0,
+        };
+        if apart {
+            replay.cut(None);
+            replay.place(Affine::IDENTITY);
+            replay.canvas.set_global_alpha(1.0);
+            join(replay.canvas, BlendMode::default());
+            replay.open(&LayerEffects::new());
+            replay.canvas.clear_rect(0, 0, width, height, clear);
         }
+        replay.run(scene.steps());
+        if apart {
+            replay.canvas.end_layer();
+        }
+        let lost = replay.lost;
         self.held.extend(self.renderer.flush_to_output(WGPURenderOutput {
             view: view.clone(),
             width,
             height,
             format: self.format,
         }));
+        if lost > 0 {
+            // The list stays below the budget, so the textures are larger than its count.
+            return Err(fail(
+                "frame-render",
+                format!("{lost} layers did not fit in {LAYER_BYTES} bytes of texture"),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The image a textured ink samples, registered with femtovg.
+    fn sampled(
+        &mut self,
+        ink: &Ink,
+        plan: &HashMap<u32, GpuTexture>,
+    ) -> Result<Option<Sampled>, JsValue> {
+        let Ink::Texture {
+            texture: id,
+            region,
+            repeat,
+            nearest,
+            ..
+        } = ink
+        else {
+            return Ok(None);
+        };
+        let source = if *id >= PLAN_TEXTURES {
+            plan.get(&((*id - PLAN_TEXTURES) as u32))
+                .map(|texture| &texture.texture)
+        } else {
+            self.textures.get(id)
+        };
+        let source = source
+            .ok_or_else(|| fail("frame-render", format!("the surface holds no texture {id}")))?
+            .clone();
+        let mut flags = ImageFlags::empty();
+        flags.set(ImageFlags::REPEAT_X, repeat.0);
+        flags.set(ImageFlags::REPEAT_Y, repeat.1);
+        flags.set(ImageFlags::NEAREST, *nearest);
+        let texture = match *region {
+            Some(part) if part != [0, 0, source.width() as u16, source.height() as u16] => {
+                flags |= ImageFlags::FLIP_Y;
+                self.region(&source, part, *id < PLAN_TEXTURES)?
+            }
+            _ => source,
+        };
+        self.passes
+            .images
+            .sample(self.renderer, &texture, flags)
+            .map(Some)
+    }
+
+    /// The pixels `part` (left, top, right, bottom) of a texture in one of its own, bottom-up.
+    /// An image keeps its parts while they are drawn; a plan texture holds other pixels in the
+    /// next frame.
+    fn region(
+        &mut self,
+        source: &wgpu::Texture,
+        part: [u16; 4],
+        keep: bool,
+    ) -> Result<wgpu::Texture, JsValue> {
+        let [x0, y0, x1, y1] = part.map(i32::from);
+        let area = Area::new(x0, y0, x1, y1);
+        let key = (source.clone(), part);
+        let frame = self.passes.images.frame;
+        if let Some(region) = self.passes.images.regions.get_mut(&key) {
+            region.used = frame;
+            return Ok(region.part.texture.clone());
+        }
+        let copy = if keep {
+            self.create(area.width(), area.height())?
+        } else {
+            let (width, height) = (area.width(), area.height());
+            let slot = match self.pool().find(width, height) {
+                Some(slot) => slot,
+                None => {
+                    let item = self.create(width, height)?;
+                    self.pool().insert(width, height, item)
+                }
+            };
+            self.pool().get(slot)
+        };
+        let view = source.create_view(&wgpu::TextureViewDescriptor::default());
+        self.capture(
+            &GpuTexture {
+                texture: source.clone(),
+                view,
+            },
+            area,
+            &copy,
+        )?;
+        let texture = copy.texture.clone();
+        if keep {
+            self.passes.images.regions.insert(
+                key,
+                Region {
+                    part: copy,
+                    used: frame,
+                },
+            );
+        }
+        Ok(texture)
     }
 
     /// Copies `area` of `source` into `input`, which is its size, bottom-up.

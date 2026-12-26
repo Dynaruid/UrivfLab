@@ -105,7 +105,7 @@ An app installs the renderer packages of the profiles it lists and no other: `@u
 
 Android 13 x64 emulator testing with WebView 109 covered Ganesh. WebGPU was unavailable there. Physical Android devices remain unverified.
 
-**The femtovg profiles are under construction.** They draw shapes of one color and stop a view whose frame has text, images, gradients, layers or effects, so they cannot show an app yet. Use `ganesh-webgl2` to run one.
+**The femtovg profiles are under construction.** They draw shapes, images, gradients and layers, but not text, and stop a view whose frame has any, so they cannot show an app yet. Use `ganesh-webgl2` to run one.
 
 A femtovg view does not use CanvasKit. The femtovg runtime decodes images, answers `Path.contains` and lays out paragraphs. Font assets and fallback fonts may be TrueType, OpenType, WOFF or WOFF2 files of at most 16 MiB, 64 to a view. Line breaks, baselines and cursor positions match Ganesh. The foreground of a native platform view needs pixels within the frame, and femtovg reads back from the GPU later, so a foreground that cannot be sent as shapes is unsupported on the femtovg profiles. A frame a femtovg profile cannot draw is refused before submission. A profile whose API is missing fails at the stage that names it and does not open on the other API. [What femtovg draws](../../../engine/femtovg-web/README.md) · [Command support](../../src/backends/browser/femtovg/support.ts)
 

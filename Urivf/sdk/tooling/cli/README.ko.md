@@ -105,7 +105,7 @@ npx.cmd --no-install urivf run --app . --target web --base /demo/
 
 Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다.
 
-**femtovg 프로필은 아직 만드는 중입니다.** 한 가지 색의 도형만 그리고, 프레임에 글자, 이미지, 그라디언트, 레이어, 효과가 있으면 뷰를 멈춥니다. 그래서 아직 앱 화면을 그리지 못합니다. 앱은 `ganesh-webgl2`로 실행합니다.
+**femtovg 프로필은 아직 만드는 중입니다.** 도형, 이미지, 그라디언트, 레이어는 그리지만 글자는 그리지 않고, 프레임에 글자가 있으면 뷰를 멈춥니다. 그래서 아직 앱 화면을 그리지 못합니다. 앱은 `ganesh-webgl2`로 실행합니다.
 
 femtovg 뷰는 CanvasKit을 사용하지 않습니다. 이미지 디코딩, `Path.contains`와 문단 조판을 femtovg 런타임이 처리합니다. 폰트 자산과 대체 폰트는 TrueType, OpenType, WOFF, WOFF2 파일을 16 MiB까지, 뷰 하나에 64개까지 받습니다. 줄바꿈, 기준선과 커서 위치는 Ganesh와 같은 값을 냅니다. 네이티브 플랫폼 뷰의 전경은 프레임 안에서 픽셀이 필요한데 femtovg는 GPU에서 나중에 읽으므로, 도형으로 보낼 수 없는 전경은 femtovg 프로필에서 지원하지 않습니다. femtovg 프로필이 그리지 못하는 프레임은 제출 전에 거절합니다. 프로필의 API가 없으면 그 단계 이름으로 실패하고 다른 API로 열지 않습니다. [femtovg가 그리는 것](../../../engine/femtovg-web/README.ko.md) · [명령별 지원](../../src/backends/browser/femtovg/support.ts)
 

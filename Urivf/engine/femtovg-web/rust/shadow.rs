@@ -5,10 +5,11 @@
 //! The replay asks for a directional light at (0, -1, 1) with radius 800/600 and Flutter's
 //! tonal colors (`DlSkCanvasDispatcher::DrawShadow`). Ganesh then draws an ambient and a spot
 //! rounded rectangle whose coverage falls off by `exp(-4x²)` over a blur width from their outer
-//! edge (`GrSurfaceDrawContext::drawFastShadow`, `ShadowRRectOp`). A scene names a Gaussian-blurred
-//! rounded rectangle instead; its edge and deviation are fitted to that falloff, which keeps
-//! the 10%, 50% and 90% coverage points within a hundredth of the blur width. The renderer
-//! refuses blurred shapes so far (`draws.rs`).
+//! edge (`GrSurfaceDrawContext::drawFastShadow`, `ShadowRRectOp`). That is a function of the
+//! distance to the edge, as femtovg's box gradient is, and not a Gaussian blur: a small shape
+//! under a wide falloff keeps more of its color. So a shadow is two box gradients over one
+//! another. A caster of another shape is blurred, by the Gaussian closest to the falloff: it
+//! keeps the 10%, 50% and 90% coverage points within a hundredth of the blur width.
 
 use kurbo::{Affine, Rect, Vec2};
 
@@ -19,6 +20,65 @@ const HALF_COVERAGE: f64 = 0.5945;
 /// The Gaussian deviation with the same 10%-90% width, per blur width.
 const DEVIATION: f64 = 0.228;
 const LIGHT_RADIUS: f64 = 800.0 / 600.0;
+
+/// The falloff as two straight ramps: depth from the outer edge per blur width, and the
+/// coverage reached there. They stay within 0.02 of it, a step and a quarter of 255 for the
+/// darkest shadow. A third ramp would gain a tenth of a step.
+const RAMPS: [(f64, f64); 3] = [(0.0474, 0.0), (0.3582, 0.1582), (0.8981, 0.9624)];
+
+/// One shadow of a caster, in the shadow command's local units: a rounded rectangle whose
+/// coverage grows from nothing at its edge to all of it `blur` further in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shadow {
+    pub outer: RoundedRect,
+    pub blur: f64,
+    /// Non-premultiplied ARGB.
+    pub color: u32,
+}
+
+/// A rounded rectangle whose edge is a straight ramp `feather` wide, half of it on either side.
+/// Only the distance to the edge counts, so one shrunk past its middle or its corners keeps
+/// negative sides and a negative radius.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ramp {
+    pub rect: Rect,
+    pub radius: f64,
+    pub feather: f64,
+    /// Non-premultiplied RGB, whose alpha is not read.
+    pub color: u32,
+    /// Inside the ramp. It is nothing outside.
+    pub alpha: f32,
+}
+
+impl Shadow {
+    /// The ramps to draw over one another, source-over.
+    pub fn ramps(&self) -> [Ramp; 2] {
+        let full = f64::from(self.color >> 24) / 255.0;
+        std::array::from_fn(|at| {
+            let ((from, below), (to, above)) = (RAMPS[at], RAMPS[at + 1]);
+            let depth = 0.5 * (from + to) * self.blur;
+            Ramp {
+                rect: self.outer.rect.inset(-depth),
+                radius: self.outer.radii[0].0 - depth,
+                feather: (to - from) * self.blur,
+                color: self.color,
+                // What this ramp adds to the one under it.
+                alpha: (1.0 - (1.0 - full * above) / (1.0 - full * below)) as f32,
+            }
+        })
+    }
+
+    /// The Gaussian blur closest to the falloff, for a caster that is no rounded rectangle.
+    pub fn blurred(&self) -> BlurredShape {
+        let inset = HALF_COVERAGE * self.blur;
+        BlurredShape {
+            rect: self.outer.rect.inset(-inset).abs(),
+            radius: (self.outer.radii[0].0 - inset).max(0.0),
+            deviation: DEVIATION * self.blur,
+            color: self.color,
+        }
+    }
+}
 
 /// One blurred rounded rectangle to fill, in the shadow command's local units.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -87,7 +147,7 @@ pub fn shadows(
     transform: Affine,
     color: u32,
     height: f64,
-) -> Vec<BlurredShape> {
+) -> Vec<Shadow> {
     let mut shapes = Vec::with_capacity(2);
     if !(height > 0.0) || caster.rect.is_zero_area() {
         return shapes;
@@ -104,12 +164,9 @@ pub fn shadows(
         if color >> 24 == 0 || !(blur > 0.0) {
             return;
         }
-        let outer_radius = outer.radii[0].0;
-        let inset = HALF_COVERAGE * blur * to_local;
-        shapes.push(BlurredShape {
-            rect: outer.rect.inset(-inset).abs(),
-            radius: (outer_radius - inset).max(0.0),
-            deviation: DEVIATION * blur * to_local,
+        shapes.push(Shadow {
+            outer,
+            blur: blur * to_local,
             color,
         });
     };
@@ -165,9 +222,39 @@ mod tests {
         assert_eq!(shapes.len(), 2);
         let spot = shapes[1];
         // Height 6 device pixels at scale 2 moves the spot 3 local units down.
-        assert!((spot.rect.center().y - (caster.rect.center().y + 3.0)).abs() < 1e-9);
-        assert!((spot.rect.center().x - caster.rect.center().x).abs() < 1e-9);
-        assert!(spot.deviation > 0.0);
+        let (spot, caster) = (spot.outer.rect.center(), caster.rect.center());
+        assert!((spot.y - (caster.y + 3.0)).abs() < 1e-9);
+        assert!((spot.x - caster.x).abs() < 1e-9);
+    }
+
+    #[test]
+    fn two_ramps_follow_the_falloff() {
+        let shadow = Shadow {
+            outer: RoundedRect::uniform(Rect::new(0.0, 0.0, 400.0, 300.0), 40.0),
+            blur: 100.0,
+            color: 63 << 24,
+        };
+        let full = 63.0 / 255.0;
+        for depth in 0..=150 {
+            let depth = f64::from(depth);
+            // Straight in from the middle of the left side.
+            let left = shadow.ramps().iter().fold(1.0, |left, ramp| {
+                let inside = depth - ramp.rect.x0;
+                let covered = (inside / ramp.feather + 0.5).clamp(0.0, 1.0);
+                left * (1.0 - covered * f64::from(ramp.alpha))
+            });
+            let to_go = 1.0 - (depth / shadow.blur).min(1.0);
+            let falloff = (-4.0 * to_go * to_go).exp() - 0.018;
+            assert!((1.0 - left - full * falloff.max(0.0)).abs() * 255.0 < 1.3, "{depth}");
+        }
+        // Deeper than the corners are round, and than half the height.
+        let small = Shadow {
+            outer: RoundedRect::uniform(Rect::new(0.0, 0.0, 90.0, 60.0), 20.0),
+            ..shadow
+        };
+        let [_, inner] = small.ramps();
+        assert!(inner.rect.height() < 0.0 && inner.radius < 0.0);
+        assert_eq!(inner.rect.center(), small.outer.rect.center());
     }
 
     #[test]

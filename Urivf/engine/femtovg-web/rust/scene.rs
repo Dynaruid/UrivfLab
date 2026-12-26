@@ -4,8 +4,8 @@
 //! Every `PaintCommand` is turned into draws or refused.
 //! `support` lists which, and a test keeps it complete. A frame with a refused command never
 //! reaches the GPU: the error names each command it lacks, why, and the pictures the first sits
-//! in, so a frame is never drawn with parts missing. The renderer draws less than a scene can
-//! ask of it so far; the list a scene is recorded in refuses the rest (`draws.rs`).
+//! in, so a frame is never drawn with parts missing. The renderer draws no text yet; the list a
+//! scene is recorded in refuses it (`draws.rs`).
 //!
 //! A paragraph is drawn as glyphs. The view's resource store lays it out (`text.rs`) and the
 //! surface holds the result by identity and generation; the scene hands each glyph run, with
@@ -23,7 +23,7 @@ use peniko::{BlendMode, Compose, Extend, ImageQuality, Mix};
 use crate::effect::{self, Effect, Filter, Payload, Programs};
 use crate::geometry::{self, FillRule, PathShape, RoundedRect, Simple};
 use crate::paint::{self, BlurStyle, Brush, MaskBlur, Paint};
-use crate::shadow::{self, BlurredShape};
+use crate::shadow::{self, BlurredShape, Shadow};
 use crate::text::{self, Paragraph};
 use crate::wire::{op, Command, Frame, Record, MAX_RECORDS};
 
@@ -144,6 +144,8 @@ impl Style {
 pub trait Sink {
     fn draw(&mut self, transform: Affine, shape: &Shape, style: &Style);
     fn blurred(&mut self, transform: Affine, shape: &BlurredShape, blend: BlendMode);
+    /// Fills the shadow of a rectangle, a circle or a rounded rectangle, source-over.
+    fn shadow(&mut self, transform: Affine, shadow: &Shadow);
     fn push_clip(&mut self, transform: Affine, shape: &Shape, rule: FillRule, anti_alias: bool);
     fn pop_clip(&mut self);
     /// A group composited with `blend` and `opacity`, clipped to `clip` when given.
@@ -857,9 +859,9 @@ impl<S: Composer> Builder<'_, S> {
             let caster = simple
                 .filter(|_| paint.stroke.is_none())
                 .and_then(shadow::caster);
-            // Skia blurs the coverage and shades it with the color. A rectangle, circle or
-            // rounded rectangle is blurred analytically; a blurred layer of another solid
-            // draw is the same picture, composited source-over.
+            // Skia blurs the coverage and shades it with the color. A blurred layer of a solid
+            // draw is the same picture. Only that of a rectangle, circle or rounded rectangle
+            // takes a blend mode.
             if paint.blend.is_destructive()
                 || (paint.blend != BlendMode::default()
                     && (caster.is_none() || kind != BlurStyle::Normal))
@@ -1003,7 +1005,6 @@ impl<S: Composer> Builder<'_, S> {
         self.transform *= Affine::new([m[0], m[1], m[4], m[5], m[12], m[13]]);
     }
 
-    /// The content in the current local space, for draws that cover the whole clip.
     /// The target pixels the open clips and the content leave.
     fn visible(&self) -> Rect {
         let clip = self.clip_bounds.last().copied().unwrap_or(self.content);
@@ -1043,6 +1044,13 @@ impl<S: Composer> Builder<'_, S> {
                 }
                 return;
             }
+            // The part around the shape reaches as far as the clips so far: the pixels it covers
+            // are what such a clip costs.
+            let content = if self.drawing() {
+                self.transform.inverse().transform_rect_bbox(self.visible())
+            } else {
+                content
+            };
             let mut path = BezPath::new();
             geometry::append_rect(&mut path, content.inflate(1.0, 1.0).union(shape.bounds()));
             match shape {
@@ -1309,11 +1317,6 @@ impl<S: Composer> Builder<'_, S> {
             self.save(Layer::Isolated(Box::new(composite)));
             return Ok(());
         }
-        let plain = opacity >= 1.0 && blend == BlendMode::default() && bounds.is_none();
-        if plain {
-            self.save(Layer::None);
-            return Ok(());
-        }
         // Drawing nothing at full transparency still needs the save for its restore.
         self.sink.push_layer(
             self.transform,
@@ -1472,9 +1475,8 @@ impl<S: Composer> Builder<'_, S> {
         let height = f64::from(f(record.values[1]) * f(record.values[0]));
         if let Some(caster) = shape.simple.and_then(shadow::caster) {
             if self.drawing() {
-                for shape in shadow::shadows(caster, self.transform, record.color, height) {
-                    self.sink
-                        .blurred(self.transform, &shape, BlendMode::default());
+                for shadow in shadow::shadows(caster, self.transform, record.color, height) {
+                    self.sink.shadow(self.transform, &shadow);
                 }
             }
             return self.drew();
@@ -1484,7 +1486,8 @@ impl<S: Composer> Builder<'_, S> {
         let bounds = shape.path.bounding_box();
         if self.drawing() && bounds.width() > 0.0 && bounds.height() > 0.0 {
             let caster = RoundedRect::uniform(bounds, 0.0);
-            for blurred in shadow::shadows(caster, self.transform, record.color, height) {
+            for shadow in shadow::shadows(caster, self.transform, record.color, height) {
+                let blurred = shadow.blurred();
                 let fit = Affine::translate(blurred.rect.origin().to_vec2())
                     * Affine::scale_non_uniform(
                         blurred.rect.width() / bounds.width(),
@@ -1549,7 +1552,9 @@ impl<S: Composer> Builder<'_, S> {
             stroke: None,
             rule: FillRule::NonZero,
             blend,
-            anti_alias: true,
+            // Skia draws the pieces of a nine patch without smoothing their edges, so that no
+            // seam shows where two meet between pixels.
+            anti_alias: !strict,
         };
         self.sink.draw(self.transform, &Shape::Rect(dst), &style);
     }
@@ -2240,6 +2245,13 @@ mod tests {
                 shape.color,
             ));
         }
+        fn shadow(&mut self, transform: Affine, shadow: &Shadow) {
+            self.0.push(Call::Blur(
+                transform.as_coeffs(),
+                edges(shadow.outer.rect),
+                shadow.color,
+            ));
+        }
         fn push_clip(&mut self, transform: Affine, shape: &Shape, _rule: FillRule, _aa: bool) {
             self.0
                 .push(Call::Push(transform.as_coeffs(), edges(shape.bounds())));
@@ -2781,7 +2793,7 @@ mod tests {
     }
 
     #[test]
-    fn layers_carry_group_opacity_and_plain_layers_draw_their_contents() {
+    fn layers_carry_group_opacity() {
         let (outcome, calls) = run(
             &[
                 fill_paint(WHITE),
@@ -2792,7 +2804,8 @@ mod tests {
             &Library::default(),
         );
         assert_eq!(outcome.unwrap().drawn, 1);
-        assert_eq!(calls.len(), 1);
+        // The renderer knows whether the content needs the layer.
+        assert_eq!((&calls[0], &calls[2]), (&Call::Layer(1.0), &Call::PopLayer));
         let (outcome, calls) = run(
             &[
                 fill_paint(0x80ff_ffff),

@@ -17,7 +17,7 @@ use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, WebGl2RenderingContext as Gl};
 
 use crate::effect::{Program, Wgsl};
-use crate::passes::{self, GpuFrame, GpuPasses};
+use crate::passes::{self, GpuFrame, GpuPasses, LAYER_BYTES};
 use crate::plan::{Plan, Planner, MAX_PASSES};
 use crate::resources::FemtovgResources;
 use crate::scene::{self, ImageInfo, Library, Placement, SceneError};
@@ -266,6 +266,8 @@ impl FemtovgSurface {
         self.staged = None;
         // The GPU frees the texture once the frames that read it are done.
         if let Some(texture) = self.gpu.textures.remove(&texture) {
+            let gpu = &mut *self.gpu;
+            gpu.passes.images.forget(&mut gpu.renderer, &texture);
             texture.destroy();
         }
     }
@@ -326,6 +328,13 @@ impl FemtovgSurface {
         let refused = plan.refused();
         if !refused.is_empty() {
             return Err(undrawn(&refused));
+        }
+        let layers = plan.layer_bytes();
+        if layers > LAYER_BYTES as f64 {
+            return Err(fail(
+                "frame-size",
+                format!("the frame's layers need {layers} bytes of texture, more than {LAYER_BYTES}"),
+            ));
         }
         // Validate every intermediate before any surface in a split frame can present.
         for &(width, height) in &plan.textures {
@@ -595,8 +604,12 @@ async fn open(canvas: HtmlCanvasElement, api: Api) -> Result<FemtovgSurface, JsV
         max_dimension = max_dimension.min(drawing_buffer_limit(gl));
     }
     target_size(width, height, max_dimension)?;
-    let renderer = Canvas::new(WGPURenderer::new(device.clone(), queue.clone()))
+    let mut renderer = Canvas::new(WGPURenderer::new(device.clone(), queue.clone()))
         .map_err(|error| fail(&api.stage("device"), error))?;
+    // `plan` refuses a frame whose layers need more, before femtovg would leave some out. The
+    // work of a blur is bounded by the same layers.
+    renderer.set_transient_image_budget(2 * LAYER_BYTES);
+    renderer.set_filter_work_budget(u64::MAX);
     // Browsers leave the WebGPU adapter name empty unless the page may see it. GL names its
     // renderer and version.
     let description = ["wgpu", &format!("{:?} {format:?}", info.backend), &info.name, &info.driver_info]
@@ -1169,6 +1182,7 @@ impl Gpu {
             queue: &self.queue,
             renderer: &mut self.renderer,
             passes: &mut self.passes,
+            textures: &self.textures,
             format: self.config.format,
             canvas: &view,
             size: (width, height),
@@ -1178,6 +1192,11 @@ impl Gpu {
         let done = self.done.clone();
         self.queue
             .on_submitted_work_done(move || done.lock().unwrap().push(sequence));
+        // On WebGL2 wgpu 31 copies its frame to the drawing buffer under the scissor of the
+        // last draw, which would leave the rest of the canvas as it was.
+        if let Some(gl) = &self.context {
+            gl.disable(Gl::SCISSOR_TEST);
+        }
         self.queue.present(texture);
         Ok(())
     }
@@ -1216,6 +1235,7 @@ impl Gpu {
             queue: &self.queue,
             renderer: &mut self.renderer,
             passes: &mut self.passes,
+            textures: &self.textures,
             format: self.config.format,
             canvas: &view,
             size: (width, height),

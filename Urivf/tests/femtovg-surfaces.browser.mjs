@@ -158,26 +158,26 @@ try {
       },
       api + ' reads a texture of solid shapes back',
     );
-    if (result.undrawn) {
-      const { reasons, changed, fault } = result.undrawn;
-      assert.equal(fault, undefined, api + ' refusals raise no GPU error');
-      assert.deepEqual(changed, [], api + ' refused frames leave the frame before');
-      const refused = (...names) => ['frame-unsupported', names];
-      const texture = 'image or effect texture';
-      const blurred = 'shadow or blurred shape';
-      for (const [name, need, expected] of [
-        ['gradient', 'brushes', refused('gradient')],
-        ['image', 'brushes', refused(texture)],
-        ['blend', 'brushes', refused('blend mode')],
-        ['clip', 'brushes', refused('clip')],
-        ['layer', 'brushes', refused('layer')],
-        ['blurred layer', 'effects', refused('layer blur')],
-        ['blurred shape', 'brushes', refused(blurred)],
-        ['text', 'text', refused('text')],
-        ['several', 'text', refused('gradient', 'text')],
-      ])
-        if (!femtovgDraws[need]) assert.deepEqual(reasons[name], expected, `${api} ${name}`);
-    }
+    const { reasons, changed, fault } = result.undrawn;
+    assert.equal(fault, undefined, api + ' refusals raise no GPU error');
+    assert.deepEqual(changed, [], api + ' refused frames leave the frame before');
+    // A paint is refused with its command, text by the list the renderer would draw.
+    const drawRect = [11];
+    assert.deepEqual(
+      reasons,
+      {
+        'repeated gradient': ['frame-unsupported', ['repeated gradient'], drawRect],
+        'mirrored gradient': ['frame-unsupported', ['mirrored gradient'], drawRect],
+        'mirrored image': ['frame-unsupported', ['mirrored image'], drawRect],
+        ...(femtovgDraws.text
+          ? {}
+          : {
+              text: ['frame-unsupported', ['text'], []],
+              'text twice': ['frame-unsupported', ['text'], []],
+            }),
+      },
+      api + ' refusals',
+    );
     if (femtovgDraws.effects) {
       const filters = result.filters;
       assert.equal(filters.fault, undefined, api + ' filter GPU error');

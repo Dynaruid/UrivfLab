@@ -15,10 +15,8 @@ import type { PaintCommand } from '@urivf/core/ui/types';
  * - `partial`: it accepts some cases and refuses the others by name.
  * - `refused`: a frame that needs it fails before reaching the GPU, naming it.
  *
- * The renderer behind it draws less so far: a clear, and shapes filled or stroked with one color,
- * source-over, clipped to rectangles of whole pixels. A frame the builder accepts that needs a
- * gradient, an image, another blend mode or clip, a layer, a shadow, a blur or text fails before
- * reaching the GPU as well, naming what it needs but not the command.
+ * The renderer behind it does not draw text yet: a frame with a paragraph the builder accepts
+ * fails before reaching the GPU as well, naming text but not the command.
  *
  * Nothing is dropped silently: a refused case fails the frame with the command, the effect,
  * the picture path and the profile. Each table names every member of its union, so a new
@@ -61,19 +59,20 @@ export const femtovgCommandSupport: { readonly [Op in PaintCommand['op']]: Femto
     clipRect: 'partial',
     clipRRect: 'partial',
     drawPath: 'partial',
-    // Rounded rectangles and circles are blurred analytically, other paths in a blur layer;
-    // under a perspective matrix it is refused.
+    // Rounded rectangles and circles cast box gradients that follow Ganesh's falloff, other
+    // paths draw in a blur layer. Under a perspective matrix it is refused.
     drawShadow: 'partial',
     clipPath: 'partial',
   });
 
 export const femtovgShaderSupport: { readonly [Kind in ShaderSnapshot['kind']]: FemtovgSupport } =
   Object.freeze({
-    // Gradients with the decal tile mode or a perspective matrix are refused.
+    // Only the clamp tile mode is drawn. A perspective matrix is refused.
     linear: 'partial',
     radial: 'partial',
     sweep: 'partial',
-    // Image colors are filtered on the texture before tiling. Perspective is refused.
+    // Image colors are filtered on the texture before tiling. The mirror and decal tile modes
+    // and perspective are refused.
     image: 'partial',
     // Runtime shader paints render WGSL on local axes before the shape samples it.
     // Affine rotations use local coordinates. Missing WGSL, color filters and singular transforms fail.
@@ -138,10 +137,10 @@ export const femtovgImageFilterExecution: {
 });
 
 /**
- * Blurs draw for solid paints: analytically for rectangles, rounded rectangles and circles,
- * in a blur layer for other shapes and strokes. `solid`, `outer` and `inner` keep the shape
+ * Blurs draw for solid paints, each in a blur layer. `solid`, `outer` and `inner` keep the shape
  * with its blur, the blur outside it or the blur inside it. Shader paints are refused, and so
- * is a destructive blend. Only analytic normal blur accepts other non-srcOver modes.
+ * is a destructive blend. Only a normal blur of a filled rectangle, rounded rectangle or circle
+ * accepts other non-srcOver modes.
  */
 export const femtovgMaskFilterSupport: { readonly [Style in BlurStyle]: FemtovgSupport } =
   Object.freeze({

@@ -476,7 +476,12 @@ fn shader(
     match kind {
         1..=3 => {
             let count = head.id as usize;
-            let tile = extend(head.flags & 3)?;
+            // femtovg keeps the end colors past the ends, and tiles no gradient.
+            match extend(head.flags & 3)? {
+                Extend::Pad => {}
+                Extend::Repeat => return Err("repeated gradient"),
+                Extend::Reflect => return Err("mirrored gradient"),
+            }
             let stops = &rows[1..1 + count];
             let matrix = if head.flags & 4 != 0 {
                 plane_matrix(&rows[1 + count..])?
@@ -514,7 +519,6 @@ fn shader(
                 return Err("gradient without colors");
             }
             let gradient = gradient
-                .with_extend(tile)
                 .with_interpolation_alpha_space(InterpolationAlphaSpace::Unpremultiplied)
                 .with_stops(colors.as_slice())
                 .multiply_alpha(f32::from(alpha) / 255.0);
@@ -523,6 +527,9 @@ fn shader(
         4 => {
             let x = extend(head.flags & 3)?;
             let y = extend((head.flags >> 2) & 3)?;
+            if x == Extend::Reflect || y == Extend::Reflect {
+                return Err("mirrored image");
+            }
             let quality = match (head.flags >> 4) & 7 {
                 4 => paint_quality,
                 value => value,
@@ -645,26 +652,28 @@ mod tests {
     }
 
     #[test]
-    fn gradients_read_stops_tiles_and_matrices() {
-        let paint = read(&[
-            fill(0x80ff_ffff),
-            record(op::EFFECTS, 0, &[6.0, 0.0, 0.0, 0.0]),
-            Record {
-                flags: 1 | 4,
-                id: 2,
-                ..record(op::EFFECT_ROW, 1, &[0.0, 0.0, 10.0, 0.0])
-            },
-            record(op::EFFECT_ROW + 1, 0xffff_0000, &[0.0]),
-            record(op::EFFECT_ROW + 1, 0xff00_00ff, &[1.0]),
-            record(op::EFFECT_DATA, 0, &[2.0, 0.0, 0.0, 0.0, 0.0, 2.0]),
-            record(op::EFFECT_DATA, 0, &[0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
-            record(op::EFFECT_DATA, 0, &[5.0, 6.0, 0.0, 1.0]),
-            record(op::DRAW_RECT, 0, &[0.0, 0.0, 1.0, 1.0]),
-        ])
-        .unwrap();
-        match paint.brush {
+    fn gradients_read_stops_and_matrices_and_refuse_to_tile() {
+        // `tile` in the two low bits, a matrix after the stops.
+        let gradient = |tile: u32| {
+            read(&[
+                fill(0x80ff_ffff),
+                record(op::EFFECTS, 0, &[6.0, 0.0, 0.0, 0.0]),
+                Record {
+                    flags: tile | 4,
+                    id: 2,
+                    ..record(op::EFFECT_ROW, 1, &[0.0, 0.0, 10.0, 0.0])
+                },
+                record(op::EFFECT_ROW + 1, 0xffff_0000, &[0.0]),
+                record(op::EFFECT_ROW + 1, 0xff00_00ff, &[1.0]),
+                record(op::EFFECT_DATA, 0, &[2.0, 0.0, 0.0, 0.0, 0.0, 2.0]),
+                record(op::EFFECT_DATA, 0, &[0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+                record(op::EFFECT_DATA, 0, &[5.0, 6.0, 0.0, 1.0]),
+                record(op::DRAW_RECT, 0, &[0.0, 0.0, 1.0, 1.0]),
+            ])
+        };
+        match gradient(0).unwrap().brush {
             Brush::Gradient(gradient, matrix) => {
-                assert_eq!(gradient.extend, Extend::Repeat);
+                assert_eq!(gradient.extend, Extend::Pad);
                 assert_eq!(gradient.stops.len(), 2);
                 assert_eq!(matrix, Affine::new([2.0, 0.0, 0.0, 2.0, 5.0, 6.0]));
                 // The paint's alpha multiplies the stops.
@@ -673,6 +682,9 @@ mod tests {
             }
             other => panic!("expected a gradient, got {other:?}"),
         }
+        assert_eq!(gradient(1).unwrap_err(), "repeated gradient");
+        assert_eq!(gradient(2).unwrap_err(), "mirrored gradient");
+        assert_eq!(gradient(3).unwrap_err(), "decal tile mode");
     }
 
     #[test]

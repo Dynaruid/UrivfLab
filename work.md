@@ -1,6 +1,6 @@
 # work. main의 wgpu 렌더러를 Vello에서 femtovg로 바꾸기
 
-2026-12-26 KST · UrivfLab · **진행 중. w1을 마쳤다([결과](#w1-결과)). 0절은 전환 전에 femtovg 0.29.1과 wgpu 31의 소스와 변경 기록, Vello 엔진 코드를 읽고 썼고, 실행해 확인한 것은 그 자리에 적었다** · 검토 기준 `a303442` · [근거](#0-근거) · [1 브랜치와 프로필](#1-브랜치와-프로필) · [2 구조](#2-구조-엔진-하나-렌더러-하나) · [3 명령 대응](#3-명령-대응) · [4 텍스트](#4-텍스트) · [5 효과](#5-효과와-패스) · [6 공급](#6-공급과-빌드) · [7 한계](#7-예상-한계) · [하지 않을 것](#하지-않을-것) · [순서](#순서와-완료-기준) · [정할 것](#정할-것)
+2026-12-26 KST · UrivfLab · **진행 중. w1과 w2를 마쳤다([w1 결과](#w1-결과), [w2 결과](#w2-결과)). 다음은 w3 텍스트다. 0절은 전환 전에 femtovg 0.29.1과 wgpu 31의 소스와 변경 기록, Vello 엔진 코드를 읽고 썼고, 실행해 확인한 것은 그 자리에 적었다** · 검토 기준 `a303442` · [근거](#0-근거) · [1 브랜치와 프로필](#1-브랜치와-프로필) · [2 구조](#2-구조-엔진-하나-렌더러-하나) · [3 명령 대응](#3-명령-대응) · [4 텍스트](#4-텍스트) · [5 효과](#5-효과와-패스) · [6 공급](#6-공급과-빌드) · [7 한계](#7-예상-한계) · [하지 않을 것](#하지-않을-것) · [순서](#순서와-완료-기준) · [정할 것](#정할-것)
 
 **main의 렌더 프로필을 `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2`로 한다.** Vello가 있는 지금 상태는 브랜치 `vello`에 남긴다. main에서는 Vello 엔진을 [femtovg](https://github.com/femtovg/femtovg) 0.29.1과 wgpu 31로 바꾼다. 프레임 해석, planner, 효과 패스, 문단 조판, 이미지, 캡처의 코드는 그대로 쓰고, 도형과 글리프를 그리는 부분만 바뀐다. 기본 프로필은 `ganesh-webgl2` 그대로다.
 
@@ -44,7 +44,7 @@ crates.io에서 받은 0.29.1(2026-12-05)의 소스와 `CHANGELOG.md`를 읽었�
 | 출력 패스 | `flush_to_output`의 패스는 대상을 지우지 않고 이어 그린다. 대상 전체를 덮는 `clear_rect`만 지우기로 바뀐다. | femtovg의 그리기 사이에 Urivf의 WGSL 그리기를 끼울 수 있다. 끼울 때마다 렌더 패스가 나뉜다. |
 | 텍스처 주고받기 | `create_image_from_native_texture`와 `get_native_texture`가 있다. | 효과 패스의 텍스처를 복사 없이 femtovg의 이미지로 쓴다. |
 | 도형 | 경로 채우기·선, 끝 모양·이음·점선, `nonZero`·`evenOdd`, 안티앨리어싱 끄기 | 지금 Vello가 그리는 도형을 모두 옮길 수 있다. |
-| 얇은 채우기 | 평균 폭이 2픽셀(볼록하면 1픽셀)보다 작은 채우기는 CPU에서 덮임을 계산해 아틀라스에 올리고 사각형으로 그린다. | 가는 선과 작은 아이콘의 농도는 맞는다. 그런 도형이 많은 화면의 CPU 비용은 w2에서 잰다. |
+| 얇은 채우기 | 평균 폭이 2픽셀(볼록하면 1픽셀)보다 작은 채우기는 CPU에서 덮임을 계산해 아틀라스에 올리고 사각형으로 그린다. | 가는 선과 작은 아이콘의 농도는 맞는다. 그런 도형이 많은 화면의 CPU 비용은 [w2](#w2-결과)에서 쟀다. |
 | 그라디언트 | 선형, 2점 방사형, 원뿔형(시작 각), 그라디언트 변환. 끝은 **pad만** 있다. | `repeat`와 `mirror` 타일 모드는 직접 그릴 수 없다. |
 | 이미지 | x·y 반복, nearest, mipmap. mirror와 텍스처 일부만 샘플링하는 기능은 없다. | nine-patch 조각과 mirror 이미지 셰이더에 우회가 필요하다. |
 | 클립 | scissor는 사각형과 반경이 하나인 둥근 사각형이고, 둥근 scissor의 교차를 정확히 표현할 수 없으면 사각형으로 바뀐다. `clip_path`는 경로가 사각형, 둥근 사각형, 한 변의 두 모서리만 둥근 사각형, 타원이면 그리기마다 fragment shader가 덮임을 계산한다. 그 밖의 경로는 **CPU에서 픽셀당 1바이트 마스크를 만들어 올리고**, 경로가 그대로이거나 정수 픽셀만큼만 움직이면 다시 쓴다. 예산을 넘으면 스텐실로 가서 가장자리가 계단이 된다. | 둥근 클립은 scissor가 아니라 `clip_path`로 보내면 중간 텍스처 없이 그려진다. 모양이 매 프레임 바뀌는 경로 클립만 CPU 비용이 든다. |
@@ -108,7 +108,7 @@ femtovg 프로필은 Vello 프로필의 규칙을 그대로 따른다.
 
 ### 전환 중의 main
 
-w1에서 Vello를 지웠으므로 main의 wgpu 프로필은 femtovg가 그릴 수 있는 프레임만 그리고 나머지는 거절한다. w1이 끝난 지금은 단색 도형만 그린다. 글자는 w3, 효과는 w4에 들어온다. 그 사이에 wgpu 렌더러가 필요하면 `vello` 브랜치를 쓴다. `ganesh-webgl2`만 선언한 앱은 영향을 받지 않아야 하고, 이것을 w1의 완료 기준에 넣었다.
+w1에서 Vello를 지웠으므로 main의 wgpu 프로필은 femtovg가 그릴 수 있는 프레임만 그리고 나머지는 거절한다. w2가 끝난 지금은 글자만 빼고 그린다. 글자가 있는 프레임을 거절하므로 샘플 앱은 아직 뜨지 않는다. 글자는 w3에 들어온다. 효과와 캡처는 실행되지만 Ganesh와의 대조는 w4에서 한다. 그 사이에 wgpu 렌더러가 필요하면 `vello` 브랜치를 쓴다. `ganesh-webgl2`만 선언한 앱은 영향을 받지 않아야 하고, 이것을 w1의 완료 기준에 넣었다.
 
 ## 2. 구조: 엔진 하나, 렌더러 하나
 
@@ -146,28 +146,29 @@ wgpu의 device, 텍스처 풀, 패스 순서, 제출은 엔진이 갖는다. fem
 
 | 경로 | 방식 | 대상 |
 | --- | --- | --- |
-| 직접 | femtovg가 대상 텍스처에 바로 그린다. 중간 텍스처가 없다. | 도형, 글자, pad 그라디언트, 사각형과 상자 모양 클립, 바뀌지 않는 경로 클립 |
+| 직접 | femtovg가 대상 텍스처에 바로 그린다. 중간 텍스처가 없다. | 도형, 글자, pad 그라디언트, 사각형과 상자 모양 클립, 경로 클립 |
 | 텍스처 하나 | 엔진의 패스가 텍스처를 만들고 femtovg가 그것을 이미지 붓으로 그린다. | 런타임 셰이더(지금의 `generate`), `repeat`·`mirror` 그라디언트를 넣을 때 |
-| 패스 분할 | planner가 프레임을 나누고 엔진의 패스가 합성한다. | 배경 필터, 효과 레이어, 차집합 클립, w2에서 CPU 마스크가 비싸다고 나온 경로 클립 |
+| 패스 분할 | planner가 프레임을 나누고 엔진의 패스가 합성한다. | 배경 필터, 효과 레이어, 일반 `nonZero` 차집합 클립 |
 
-버튼, 카드, 배경, 글자만 있는 프레임은 직접 경로만 써야 한다. w2의 완료 기준에 넣는다.
+버튼, 카드, 배경, 글자만 있는 프레임은 직접 경로만 써야 한다. 글자를 뺀 나머지는 w2에서 패스 하나로 그려지는 것을 확인했다.
 
 ## 3. 명령 대응
 
-`Sink`와 `Composer`의 각 항목을 femtovg로 그리는 방법이다. 표에 없는 `backdrop`, `resample`, `push_isolated`, `generate`는 planner의 패스이므로 [5절](#5-효과와-패스)대로 엔진이 맡는다.
+`Sink`와 `Composer`의 각 항목을 femtovg로 그리는 방법이다. 글리프와 레이어 blur의 Ganesh 대조를 뺀 나머지는 w2에서 만들고 확인한 대로 적었다. 표에 없는 `backdrop`, `resample`, `push_isolated`, `generate`는 planner의 패스이므로 [5절](#5-효과와-패스)대로 엔진이 맡는다.
 
 | 항목 | femtovg | 차이와 위험 |
 | --- | --- | --- |
-| 도형 채우기·선 | `fill_path`, `stroke_path` | 가장자리가 스텐실과 띠로 만들어져 작은 둥근 모서리의 농도가 다를 수 있다. 얇은 채우기는 femtovg가 CPU 마스크로 바꿔 그린다. |
+| 도형 채우기·선 | `fill_path`, `stroke_path` | Ganesh와의 차이는 가장자리가 지나는 픽셀 안이다. 스스로 교차하는 `evenOdd` 경로만 안쪽 가장자리가 최대 한 픽셀 넓다. 얇은 채우기는 femtovg가 CPU 마스크로 바꿔 그린다. |
 | 단색, 그라디언트 | `Paint::color`, `linear_gradient_stops`, `two_point_radial_gradient_stops`, `conic_gradient_stops_with_angle` | 여러 색 그라디언트는 256칸 색 표를 샘플링한다. `repeat`·`mirror`는 처음에는 거절하고, 넣을 때는 WGSL 그라디언트 프로그램을 `generate` 패스로 돌려 이미지 붓으로 그린다. [정할 것 6](#정할-것) |
-| 이미지 붓 | `Paint::image`와 `REPEAT_X`·`REPEAT_Y`·`NEAREST`·mipmap | 붓 변환은 canvas 변환에 곱하고 경로를 역변환해 맞춘다. 텍스처 일부 영역은 클립으로 자른다. 가장자리 번짐을 w2에서 확인한다. mirror는 거절한다. |
-| 블렌드 | Porter-Duff는 `global_composite_operation`, 나머지는 `LayerEffects::with_blend`로 감싼 레이어 | 블렌드 모드가 붙은 그리기마다 오프스크린 하나가 든다. |
-| 흐린 둥근 사각형(그림자) | `box_gradient` 또는 가우시안 필터 레이어 | `box_gradient`는 가우시안이 아닌 근사다. 레이어는 그림자마다 오프스크린 blur가 든다. w2에서 Ganesh의 감쇠와의 픽셀 차이와 시간을 재서 고르고, 그림자 상수를 다시 맞춘다. |
+| 이미지 붓 | `Paint::image`와 `REPEAT_X`·`REPEAT_Y`·`NEAREST`·mipmap | 붓 변환은 canvas 변환에 곱하고 경로를 역변환해 맞춘다. 텍스처 일부 영역은 클립으로 자른다. 가운데가 1픽셀인 nine-patch에서도 가장자리가 번지지 않는다. mirror는 거절하고 cubic 샘플링은 linear로 그린다. |
+| 블렌드 | Porter-Duff는 `global_composite_operation`, 나머지는 `LayerEffects::with_blend`로 감싼 레이어 | 레이어로 감싼 그리기마다 오프스크린 하나가 든다. |
+| 둥근 사각형·원의 그림자 | `box_gradient` 두 개를 겹친다 | Ganesh의 감쇠는 가우시안이 아니라 가장자리 거리의 함수라서 가우시안 레이어보다 가깝다. 오프스크린이 없다. |
+| 다른 모양의 그림자, `MaskFilter.blur` | 가우시안 필터 레이어 | 하나마다 오프스크린 blur가 든다. |
 | 사각형 클립 | `intersect_scissor` | — |
-| 둥근 사각형·타원 클립 | 그 모양의 경로로 `clip_path` | femtovg가 상자 모양으로 알아보면 shader가 계산한다. `intersect_rounded_scissor`는 조용히 사각형이 될 수 있어 쓰지 않는다. 네 모서리 반경이 제각각인 경우와 둥근 클립이 겹친 경우에 마스크로 가는지는 w2에서 확인한다. |
-| 경로 클립 | `clip_path`, `clip_paths` | CPU 마스크. 경로가 그대로이거나 정수 픽셀만 움직이면 다시 만들지 않는다. 모양이 매 프레임 바뀔 때의 비용을 w2에서 재고, 비싸면 그 클립만 지금의 커버리지 합성 패스로 보낸다. |
+| 둥근 사각형·타원 클립 | 그 모양의 경로로 `clip_path` | femtovg가 상자 모양으로 알아보면 shader가 계산한다. `intersect_rounded_scissor`는 조용히 사각형이 될 수 있어 쓰지 않는다. 네 모서리 반경이 제각각인 경우와 둥근 클립이 겹친 경우는 CPU 마스크로 간다. 패스는 그대로 하나이고, 멈춰 있으면 마스크를 다시 쓴다. |
+| 경로 클립 | `clip_path`, `clip_paths` | CPU 마스크. 경로가 그대로이거나 정수 픽셀만 움직이면 다시 만들지 않는다. 매 프레임 바뀌어도 커버리지 합성 패스보다 싸서 그대로 둔다. 안티앨리어싱을 끈 곡선 클립도 부드럽게 그린다. |
 | 경로 차집합 클립 | 바깥 사각형을 더한 `evenOdd`의 `clip_path`. 일반 `nonZero`는 지금의 커버리지 마스크 패스 | — |
-| 레이어 | `begin_layer`(투명도, 블렌드) | 레이어 풀의 기본 한도는 256 MiB다. Urivf의 표면 한도에 맞춘다. |
+| 레이어 | `begin_layer`(투명도, 블렌드) | 레이어 풀의 한도를 기본 256 MiB에서 1 GiB로 올렸고, 넘는 프레임은 `frame-size`로 거절한다. 결과를 바꾸지 않는 레이어는 열지 않고, 그리기 하나만 감싼 레이어는 그 그리기에 합친다. |
 | 레이어 blur | `LayerEffects::with_filters`의 축별 가우시안 | sigma 8 장치 픽셀을 넘으면 femtovg가 줄인 크기에서 흐린다. Ganesh와의 차이를 w4에서 본다. |
 | 대상 지우기 | `clear_rect` | — |
 | 글리프 | `fill_glyph_run`, `stroke_glyph_run` | [4절](#4-텍스트) |
@@ -211,14 +212,16 @@ wgpu의 device, 텍스처 풀, 패스 순서, 제출은 엔진이 갖는다. fem
 - 매니페스트는 로더 ABI와 고정한 엔진 버전(`femtovg`, `wgpu`, `parley`, `wasmBindgen`)을 적는다.
 - [build-femtovg.mjs](Urivf/eng/build-femtovg.mjs)가 모듈을 만든다. femtovg, wgpu, naga, Parley 같은 필요한 crate가 링크됐는지와 Cargo lock에 wgpu와 naga가 31 한 버전만 있는지를 본다. **다른 렌더러가 섞였는지 보는 검사는 두지 않는다**(2026-12-26에 정했다).
 - SDK와 도구의 `vello` 이름을 `femtovg`로 바꾼다. [프로필 표](Urivf/sdk/src/runtime/render-profiles.ts), [백엔드 import](Urivf/sdk/src/backends/browser/render-backends.ts), [선택](Urivf/sdk/src/backends/browser/render-selection.ts), [공급 계약](Urivf/sdk/tooling/contracts/src/web-runtime.mjs), [Vite 러너](Urivf/sdk/tooling/vite/src/runner.mjs), [릴리스 검사](Urivf/sdk/tooling/vite/src/release.mjs), [provider 생성](Urivf/eng/generate-providers.mjs), [CLI 공급](Urivf/sdk/tooling/cli/src/supply-runner.mjs), [provider 표](Urivf/sdk/providers/web.json)가 대상이다. `urivf create --render-profiles`와 `doctor`의 안내도 포함한다.
-- 테스트는 [공급](Urivf/tests/render-supply.test.mjs), [import 경계](Urivf/tests/render-import-boundary.test.mjs), [프로필](Urivf/tests/render-profiles.test.mjs), [GPU 표면](Urivf/tests/femtovg-surfaces.browser.mjs), [샘플 비교](Urivf/tests/femtovg-apps.browser.mjs)를 femtovg 프로필로 바꾼다. femtovg가 아직 못 그리는 것의 검사는 [femtovg-draws.mjs](Urivf/tests/femtovg-draws.mjs)의 플래그(`brushes`, `text`, `effects`)로 건너뛰고, 그것을 그리는 단계에서 켠다. Vello의 화면에 맞춘 기준 값은 Ganesh와의 비교로 다시 정한다.
+- 테스트는 [공급](Urivf/tests/render-supply.test.mjs), [import 경계](Urivf/tests/render-import-boundary.test.mjs), [프로필](Urivf/tests/render-profiles.test.mjs), [GPU 표면](Urivf/tests/femtovg-surfaces.browser.mjs), [샘플 비교](Urivf/tests/femtovg-apps.browser.mjs)를 femtovg 프로필로 바꾼다. femtovg가 아직 못 그리는 것의 검사는 [femtovg-draws.mjs](Urivf/tests/femtovg-draws.mjs)의 플래그(`text`, `effects`)로 건너뛰고, 그것을 그리는 단계에서 켠다. 도형, 붓, 클립, 레이어, 그림자는 [Ganesh 비교](Urivf/tests/femtovg-ganesh.browser.mjs)가 묶음마다 정한 한도로 지킨다. 글자와 효과의 기준 값은 w3과 w4에서 Ganesh와의 비교로 다시 정한다.
 
 ## 7. 예상 한계
 
 - 기본 프로필이 아니다. 검증을 마치지 않은 선택형 렌더러로 낸다.
 - w1부터 w4까지 main에는 모든 샘플을 그리는 wgpu 프로필이 없다.
-- 글자와 도형의 가장자리가 Ganesh와 다르다. 얼마나 다른지는 w2와 w3에서 잰다.
-- `repeat`·`mirror` 그라디언트와 mirror 이미지 셰이더는 거절한다.
+- 도형의 가장자리가 Ganesh와 최대 한 픽셀 폭 안에서 다르다([잰 값](#ganesh와의-픽셀-차이)). 글자는 w3에서 잰다.
+- `repeat`·`mirror`·`decal` 그라디언트와 `mirror`·`decal` 이미지 셰이더는 거절한다.
+- 안티앨리어싱을 끈 곡선 클립은 부드럽게, cubic 이미지 샘플링은 linear로 그린다. 거절하지 않고 다르게 그리는 것은 이 둘이다.
+- `MaskFilter.blur`가 많은 화면은 Ganesh보다 비싸다. 20개에 1.10 ms(WebGPU), 1.9 ms(WebGL2)이고 Ganesh는 0.33~0.39 ms다.
 - Vello 프로필의 [지원하지 않는 조합](history/26/12/20/work7-summary.md#지원하지-않는-조합)은 그대로 적용된다.
 - Vello와의 비교는 `vello` 브랜치를 따로 빌드해야 한다. 브랜치가 오래될수록 같은 조건으로 재기 어려워진다.
 - 확인 범위는 Windows Chromium과 WebView2다. Android WebView, Chromium 밖의 브라우저, macOS·Linux·iOS는 이 작업에서 다루지 않는다.
@@ -239,7 +242,7 @@ wgpu의 device, 텍스처 풀, 패스 순서, 제출은 엔진이 갖는다. fem
 | 단계 | 내용 | 완료 기준 |
 | --- | --- | --- |
 | w1 브랜치와 전환 (**마침**, [결과](#w1-결과)) | **첫 확인:** 저장소 밖의 작은 페이지에서 femtovg 0.29.1과 wgpu 31로 도형과 글자 몇 개를 WebGPU와 WebGL2 양쪽에 그린다. 그려지면 `vello` 브랜치가 Vello를 지우기 직전의 main을 가리키는지 확인한다. main에서 2절대로 엔진을 옮기고 wgpu 31로 올리고 Vello 의존성을 지운다. planner가 그리기 목록을 담고 femtovg가 단색 도형을 그린다. 프로필 표, 6절의 공급과 도구, 샘플의 선언을 바꾼다. | 프레임 해석, planner, 조판, 효과의 crate 테스트가 통과한다. 단색 사각형 프레임을 두 API에서 그린다. main의 추적 파일(`history/`와 이 문서 제외), Cargo lock, 배포물에 Vello가 없다. Ganesh 전용 앱의 배포물이 바뀌지 않는다. `vello` 브랜치에서 Vello 테스트가 통과한다. |
-| w2 도형 | 붓, 이미지, 클립, 레이어 | 글자와 효과가 없는 프레임을 두 API에서 그린다. 도형, pad 그라디언트, 사각형·둥근 클립만 있는 프레임의 패스 수가 1이다. femtovg 전용 앱의 `node_modules`와 배포물에 Skia와 CanvasKit이 없다. |
+| w2 도형 (**마침**, [결과](#w2-결과)) | 붓, 이미지, 클립, 레이어 | 글자와 효과가 없는 프레임을 두 API에서 그린다. 도형, pad 그라디언트, 사각형·둥근 클립만 있는 프레임의 패스 수가 1이다. femtovg 전용 앱의 `node_modules`와 배포물에 Skia와 CanvasKit이 없다. |
 | w3 텍스트 | 글리프 묶음, 장식, 그림자, 이모지 | Testbed 3과 Cupertino 2의 글자 화면이 나온다. 4절 표의 각 항목에 잰 값이나 확인한 동작을 적는다. |
 | w4 효과와 수명 | 효과 패스 연결, 캡처, 플랫폼 뷰의 앞뒤 표면, 손실 복구 | [Backdrop opacity](sample/urivf-backdrop-opacity-app/README.ko.md) 네 패널이 [work5](history/26/12/19/work5-summary.md)의 Vello 프로필처럼 투명도 25·50·75·100%에서 Ganesh와 채널 차이 32를 넘는 픽셀 0개다. 효과 미리보기도 [work7](history/26/12/20/work7-summary.md)처럼 0픽셀이다. 리사이즈, GPU 손실, 종료 뒤 미반납과 중복 반납이 0건이다. |
 | w5 비교와 문서 | [work6의 방법](history/26/12/20/work6-summary.md#측정-방법)으로 세 장면을 main의 세 프로필로 재고, 같은 날 `vello` 브랜치를 빌드해 Vello의 두 프로필을 잰다. Ganesh와의 화면 비교, README와 엔진·CLI 문서 | 수치와 판정을 요약으로 남긴다. WebView2에서 한 번 실행한다. |
@@ -257,8 +260,96 @@ wgpu의 device, 텍스처 풀, 패스 순서, 제출은 엔진이 갖는다. fem
 | `vello` 브랜치의 테스트 | 브랜치와 코드가 같은 전환 전 main에서 crate 108개, Node, 브라우저 테스트(`vello-surfaces`, `render-backends`, `app-errors`)가 통과했다. 샘플 비교 `vello-apps`는 돌리지 않았다. |
 
 - 샘플 넷은 기본값인 `ganesh-webgl2`로 뜬다. femtovg 프로필을 고르면 `text, clip … is not drawn yet`처럼 못 그리는 것을 알리고 멈춘다.
-- 그림자 상수는 아직 Vello에 맞춘 값이다. 그림자를 그리는 방법을 정하는 w2에서 다시 맞춘다.
+- 그림자 상수는 Vello에 맞춘 값으로 남겨 두었다. w2에서 다시 맞췄다.
 - `femtovg-web.wasm`은 7,281,018 B다. 글리프와 효과를 아직 femtovg에 연결하지 않았으므로 Vello 모듈과의 비교는 w5에서 한다.
+
+### w2 결과
+
+2026-12-26. Windows Chromium에서 확인했다.
+
+| 완료 기준 | 결과 |
+| --- | --- |
+| 글자와 효과가 없는 프레임 | 9묶음 520개 프레임을 두 API에서 그려 Ganesh와 비교했고 모두 정한 한도 안이다. WebGPU와 WebGL2의 차이는 채널당 2 이하다. |
+| 패스 수 1 | 도형, pad 그라디언트, 사각형·둥근 클립 프레임이 모두 패스 1이다. WebGPU에서 실제 `beginRenderPass` 호출도 1번이다. 둥근 사각형과 원의 그림자가 있어도 1이다. |
+| femtovg 전용 앱 | `urivf create`로 새로 만든 웹 앱의 `node_modules`와 배포물(246개 파일)에 Skia·CanvasKit 패키지와 바이너리가 없다. SDK에 든 Ganesh 백엔드의 JS, 프로필 이름 같은 문자열, 라이선스 고지는 남는다. |
+
+crate 테스트 124개, Node 테스트 195개, lint, 브라우저 테스트 넷(`femtovg-surfaces`, `femtovg-ganesh`, `render-backends`, `app-errors`)이 통과했다. 샘플 앱은 글자가 있어 femtovg로 돌려 보지 못했다.
+
+#### 정한 것
+
+- **그림자는 `box_gradient` 두 개를 겹쳐 그린다.** Ganesh의 감쇠는 가장자리까지의 거리로 정해지고 가우시안이 아니다. 그림자 상수를 이 감쇠에 다시 맞췄다. 둥근 사각형과 원이 아닌 그림자만 가우시안 레이어를 쓴다.
+- **모양이 바뀌는 경로 클립도 femtovg의 CPU 마스크에 둔다.** 커버리지 합성 패스는 CPU 시간은 비슷하지만 패스가 5개로 늘고 WebGL2의 전체 시간이 두 배 가까이 된다.
+- **얇은 채우기의 CPU 마스크를 그대로 둔다.** 구분선 100개에 0.25~0.28 ms가 더 들지만, 끄면 화면 배율 1.25에서 농도가 최대 98단계 틀린다. 켜면 10단계다.
+
+#### Ganesh와의 픽셀 차이
+
+묶음마다 가장 나쁜 프레임의 값이다. 프레임 하나는 24,576픽셀이다. 밝은 배경과 어두운 배경, 배율 2와 1.25로 그렸다.
+
+| 묶음 | 프레임 | 최대 채널 차이 | 32를 넘는 픽셀 | 평균 차이 | 최대 패스 수 |
+| --- | --- | --- | --- | --- | --- |
+| 도형 | 24 | 225 | 282 | 1.51 | 1 |
+| 그라디언트 | 32 | 22 | 0 | 0.18 | 1 |
+| 이미지 | 36 | 18 | 0 | 0.04 | 10 |
+| 블렌드 | 232 | 25 | 0 | 0.15 | 7 |
+| 사각형·둥근 클립 | 44 | 52 | 88 | 0.17 | 1 |
+| 경로 클립 | 24 | 151 | 69 | 0.38 | 5 |
+| 레이어 | 28 | 36 | 4 | 0.18 | 7 |
+| blur | 36 | 32 | 0 | 0.59 | 7 |
+| 그림자 | 64 | 12 | 0 | 1.04 | 9 |
+
+- 도형과 클립의 큰 차이는 가장자리가 지나는 픽셀에만 있다. 배율 1.25의 1픽셀 선은 femtovg의 농도가 정확하고 Ganesh가 어긋난다.
+- 스스로 교차하는 `evenOdd` 경로의 안쪽 가장자리는 femtovg가 최대 한 픽셀 넓다.
+- 그림자의 패스 9는 별 모양 그림자다. 이미지의 패스 10은 nine-patch를 처음 그릴 때 조각 아홉 개를 텍스처로 떼어 두는 비용이고, 다음 프레임부터 1이다.
+
+#### 그림자
+
+그림자 프레임 64개를 WebGPU로 그려 Ganesh와 비교했다. 시간은 그림자 20개의 CPU 시간이다.
+
+| 방법 | 최대 채널 차이 | 8을 넘는 픽셀 | 평균 차이 | WebGPU / WebGL2, ms |
+| --- | --- | --- | --- | --- |
+| 가우시안 레이어 | 30 | 30,384 | 0.738 | 2.28 / 3.57 |
+| `box_gradient` 하나 | 14 | 1,376 | 0.367 | 0.40 / 0.45 |
+| **둘** | 12 | 436 | 0.213 | 0.42 / 0.55 |
+| 셋 | 14 | 513 | 0.223 | 0.55 / 0.67 |
+| 다섯 | 12 | 339 | 0.206 | 0.53 / 0.83 |
+
+Ganesh는 같은 그림자에 0.48~0.64 ms를 쓴다.
+
+#### 경로 클립
+
+1600×1200 대상에 약 1000×760픽셀 클립 하나를 걸고 잰 CPU 시간이다(ms).
+
+| 클립 | 마스크 | WebGPU | WebGL2 | Ganesh |
+| --- | --- | --- | --- | --- |
+| 고정 | 다시 쓴다 | 0.42~0.52 | 0.15 | 0.43~0.51 |
+| 정수 픽셀만큼 이동 | 다시 쓴다 | 0.19~0.26 | 0.16 | — |
+| 픽셀의 일부만큼 이동 | 매번 만든다(2.3 MB) | 0.42~0.53 | 0.47 | 0.39~0.42 |
+| 모양이 바뀜 | 매번 만든다(2.1 MB) | 0.41~0.44 | 0.38~0.43 | 0.35~0.37 |
+
+모양이 바뀌는 클립의 WebGL2 전체 시간은 마스크가 0.57~0.68 ms, 커버리지 합성 패스가 1.03~1.44 ms다. 네 모서리 반경이 다른 클립과 겹친 둥근 클립도 마스크로 가지만, 멈춰 있으면 0.13~0.16 ms다.
+
+#### 1픽셀 선 100개와 그 밖의 CPU 시간
+
+| 장면 | WebGPU | WebGL2 | Ganesh |
+| --- | --- | --- | --- |
+| 수평선 100개 | 0.23~0.26 | 0.23~0.24 | 0.51~0.69 |
+| 기울인 선 100개 | 0.38~0.40 | 0.87~1.07 | 0.53~0.55 |
+| 구분선(얇은 사각형) 100개 | 0.45~0.51 | 0.45~0.53 | 0.51 |
+| 가는 호 | 0.58~0.65 | 1.12~1.97 | 1.05~1.13 |
+| 사각형 100개와 둥근 사각형 100개 | 0.84~0.88 | 1.20 | 1.09~1.16 |
+| 그라디언트 100개 | 0.65~0.71 | 0.81 | 0.87 |
+| 반투명 레이어 20개 | 0.49~0.54 | 0.74~0.79 | 0.63~0.67 |
+| `multiply` 20개 | 0.74~0.83 | 1.15~1.21 | 0.33 |
+| `MaskFilter.blur` 20개 | 1.10 | 1.9 | 0.33~0.39 |
+
+**`multiply`와 `MaskFilter.blur`는 Ganesh보다 비싸다.** 둘 다 그리기마다 오프스크린이 들기 때문이다. blur는 흐린 결과를 텍스처로 보관해 다시 쓰는 방법이 있다. 샘플의 장면에서 문제가 되는지는 w5에서 본다.
+
+#### 그 밖에 알게 된 것
+
+- **wgpu 31의 WebGL2 화면 출력 문제를 피했다.** sRGB가 아닌 형식에서 wgpu가 결과를 화면으로 복사할 때 마지막 그리기의 scissor가 남아 그 안쪽만 바뀐다. 표시하기 직전에 scissor를 끈다([web.rs](Urivf/engine/femtovg-web/rust/web.rs)). wgpu를 올릴 때 다시 확인한다.
+- Vello 때부터 `srcOver`이고 불투명한 레이어를 무조건 없앴는데, 안에 `xor`나 `dstOut` 같은 블렌드 모드가 있으면 결과가 달라진다. 안의 그리기가 모두 `srcOver`일 때만 없앤다.
+- 효과 검사를 WebGPU에서 한 번 켜 보니 효과와 이미지 필터 부분은 어긋난 곳이 없었고, 캡처 부분은 글자가 필요해 멈췄다. WebGL2는 돌려 보지 못했다. 정식 확인은 w4에서 한다.
+- `femtovg-web.wasm`은 7,415,363 B다. w1보다 134,345 B 늘었다.
 
 ### 만들면서 잴 것
 
@@ -267,9 +358,9 @@ Vello와의 비교는 w5에서 한 번 한다. 아래는 구현 방법을 고르
 | 단계 | 재는 것 | 정하는 것 |
 | --- | --- | --- |
 | w1 | wgpu의 WebGPU와 GL 백엔드 모두에서 그려지는가 | GL에서 안 되면 main을 바꾸지 않고 멈춘다. main에 wgpu의 WebGL2 프로필이 없어지기 때문이다. **둘 다 그려져서 main을 바꿨다.** |
-| w2 | 그림자 20개를 `box_gradient`와 가우시안 레이어로 그린 픽셀 차이와 시간 | 그림자를 그리는 방법 |
-| w2 | 고정된 클립, 정수가 아닌 거리로 움직이는 클립, 모양이 바뀌는 클립 각각에서 마스크를 다시 만드는지와 그 시간 | 모양이 바뀌는 경로 클립을 커버리지 합성 패스로 보낼지 |
-| w2 | 1픽셀 선 100개의 CPU 시간 | 얇은 채우기를 그대로 둘지 |
+| w2 | 그림자 20개를 `box_gradient`와 가우시안 레이어로 그린 픽셀 차이와 시간 | 그림자를 그리는 방법. **`box_gradient` 두 개로 정했다.** |
+| w2 | 고정된 클립, 정수가 아닌 거리로 움직이는 클립, 모양이 바뀌는 클립 각각에서 마스크를 다시 만드는지와 그 시간 | 모양이 바뀌는 경로 클립을 커버리지 합성 패스로 보낼지. **보내지 않는다.** |
+| w2 | 1픽셀 선 100개의 CPU 시간 | 얇은 채우기를 그대로 둘지. **그대로 둔다.** |
 | w3 | [work7의 24줄 436글리프](history/26/12/20/work7-summary.md#글리프-아틀라스)의 첫 프레임, 반복 프레임, 스크롤 | work7에서 Vello의 반복 프레임은 WebGPU 1.8 ms, WebGL2 1.5 ms였다. 이보다 길면 원인을 적고 [4절](#4-텍스트)의 자체 글리프 렌더러를 다시 본다. |
 | w5 | 모듈 크기 | `vello-web.wasm` 7,863,701 B와 견준다. |
 

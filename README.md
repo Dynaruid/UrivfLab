@@ -36,7 +36,7 @@ Compatible `build()` edits in app-owned TypeScript widgets reload in the current
 
 ### Compare render profiles
 
-**The femtovg profiles are under construction.** They draw shapes of one color and stop a view whose frame has text, images, gradients, layers or effects, so they cannot show an app yet. Use `ganesh-webgl2` to run one.
+**The femtovg profiles are under construction.** They draw shapes, images, gradients and layers, but not text, and stop a view whose frame has any, so they cannot show an app yet. Use `ganesh-webgl2` to run one.
 
 Append `?profile=femtovg-webgpu&renderMode=direct` or `?profile=femtovg-webgl2&renderMode=direct` to the Testbed 3 Web URL. Clear the query and reload to return to Ganesh. In another app, set `urivf.renderProfiles` in package.json and rebuild. The first entry is the default. Omitting the list ships Ganesh alone.
 

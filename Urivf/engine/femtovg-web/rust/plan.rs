@@ -26,7 +26,7 @@ use crate::scene::{
     Backdrop, BackdropMode, Composer, Composite, Generator, ImageInfo, Resample, Shape, Sink,
     SinkBrush, Style,
 };
-use crate::shadow::BlurredShape;
+use crate::shadow::{BlurredShape, Shadow};
 
 /// Plan textures take scene texture identities above every image.
 pub const PLAN_TEXTURES: u64 = 1 << 48;
@@ -179,6 +179,14 @@ impl Plan {
         refused
     }
 
+    /// Bytes of texture the layers of a scene take, the most in one scene.
+    pub fn layer_bytes(&self) -> f64 {
+        self.passes.iter().fold(0.0, |most, pass| match pass {
+            Pass::Scene { scene, .. } => most.max(scene.layer_bytes()),
+            _ => most,
+        })
+    }
+
     /// The index of the last pass that uses each plan texture.
     pub fn last_uses(&self) -> Vec<usize> {
         let mut last = vec![0; self.textures.len()];
@@ -230,7 +238,7 @@ impl Target {
     fn new(area: Area) -> Self {
         Self {
             area,
-            scene: (!area.is_empty()).then(DrawList::default),
+            scene: (!area.is_empty()).then(|| DrawList::new(area.width(), area.height())),
             clips: Vec::new(),
             base: None,
             drew: false,
@@ -348,7 +356,7 @@ impl<'a> Planner<'a> {
     fn resume(&mut self, texture: u32) {
         let target = self.top();
         let area = target.area;
-        let mut next = DrawList::default();
+        let mut next = DrawList::new(area.width(), area.height());
         // The next part starts as this one ended.
         draw_texture(
             &mut next,
@@ -441,8 +449,8 @@ impl<'a> Planner<'a> {
         }
         let origin = [area.x0 - target.area.x0, area.y0 - target.area.y0];
         let offset = Affine::translate((-f64::from(area.x0), -f64::from(area.y0)));
-        let mut source = DrawList::default();
-        let mut mask = DrawList::default();
+        let mut source = DrawList::new(area.width(), area.height());
+        let mut mask = source.clone();
         for clip in target.clips.iter().filter(|c| c.difference.is_none()) {
             for scene in [&mut source, &mut mask] {
                 Sink::push_clip(
@@ -676,6 +684,15 @@ impl Sink for Planner<'_> {
         }
     }
 
+    fn shadow(&mut self, transform: Affine, shadow: &Shadow) {
+        let target = self.top();
+        let offset = target.offset();
+        if let Some(scene) = target.scene.as_mut() {
+            Sink::shadow(scene, offset * transform, shadow);
+            target.drew = true;
+        }
+    }
+
     fn blurred(&mut self, transform: Affine, shape: &BlurredShape, blend: BlendMode) {
         let target = self.top();
         let offset = target.offset();
@@ -798,7 +815,7 @@ impl Composer for Planner<'_> {
         let difference = self.cut().map(|saved| {
             let target = self.top();
             let full = target.area;
-            let mut mask = DrawList::default();
+            let mut mask = DrawList::new(full.width(), full.height());
             let mut style = Style::solid(0xffff_ffff);
             style.rule = rule;
             style.anti_alias = anti_alias;
@@ -823,7 +840,7 @@ impl Composer for Planner<'_> {
     ) -> u64 {
         let (w, h) = (image.width, image.height);
         let area = Area::new(0, 0, w as i32, h as i32);
-        let mut scene = DrawList::default();
+        let mut scene = DrawList::new(w, h);
         let mut style = Style::solid(0);
         style.brush = SinkBrush::Texture {
             texture: image.texture,
@@ -1185,24 +1202,29 @@ mod tests {
     fn a_plan_names_what_its_scenes_cannot_draw_once() {
         let programs = programs();
         let square = Shape::Rect(Rect::new(4., 7., 10., 9.));
-        let mut planner = Planner::new(100, 80, &programs);
-        planner.draw(Affine::IDENTITY, &square, &Style::solid(0xff00_0000));
-        assert!(planner.finish().unwrap().refused().is_empty());
-
-        let mut multiply = Style::solid(0xff00_0000);
-        multiply.blend = BlendMode::new(Mix::Multiply, Compose::SrcOver);
-        let mut copy = multiply.clone();
+        let mut copy = Style::solid(0xff00_0000);
         copy.blend = BlendMode::new(Mix::Normal, Compose::Copy);
         let mut planner = Planner::new(100, 80, &programs);
-        planner.draw(Affine::IDENTITY, &square, &multiply);
-        planner.push_clip(Affine::rotate(0.1), &square, FillRule::NonZero, true);
-        planner.draw(Affine::IDENTITY, &square, &multiply);
-        planner.pop_clip();
-        // A destructive blend splits the frame: the scene after it draws a texture.
+        // A destructive blend splits the frame into a scene before it and one after.
+        planner.top().scene.as_mut().unwrap().glyphs();
         planner.draw(Affine::IDENTITY, &square, &copy);
+        planner.top().scene.as_mut().unwrap().glyphs();
         let plan = planner.finish().unwrap();
         assert!(plan.passes.len() > 1);
-        assert_eq!(plan.refused(), ["blend mode", "clip", "image or effect texture"]);
+        assert_eq!(plan.refused(), ["text"]);
+    }
+
+    #[test]
+    fn a_plan_counts_the_layers_of_its_largest_scene() {
+        let programs = programs();
+        let mut planner = Planner::new(100, 80, &programs);
+        let square = Shape::Rect(Rect::new(4., 7., 10., 9.));
+        planner.push_layer(Affine::IDENTITY, None, BlendMode::default(), 0.5);
+        for _ in 0..2 {
+            planner.draw(Affine::IDENTITY, &square, &Style::solid(0xff00_0000));
+        }
+        planner.pop_layer();
+        assert_eq!(planner.finish().unwrap().layer_bytes(), 64.0 * 64.0 * 5.0);
     }
 
     #[test]

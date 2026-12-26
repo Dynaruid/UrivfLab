@@ -36,7 +36,7 @@ npm run run "--" --target windows
 
 ### 렌더 프로필 비교
 
-**femtovg 프로필은 아직 만드는 중입니다.** 한 가지 색의 도형만 그리고, 프레임에 글자, 이미지, 그라디언트, 레이어, 효과가 있으면 뷰를 멈춥니다. 그래서 아직 앱 화면을 그리지 못합니다. 앱은 `ganesh-webgl2`로 실행합니다.
+**femtovg 프로필은 아직 만드는 중입니다.** 도형, 이미지, 그라디언트, 레이어는 그리지만 글자는 그리지 않고, 프레임에 글자가 있으면 뷰를 멈춥니다. 그래서 아직 앱 화면을 그리지 못합니다. 앱은 `ganesh-webgl2`로 실행합니다.
 
 Testbed 3의 웹 주소에 `?profile=femtovg-webgpu&renderMode=direct` 또는 `?profile=femtovg-webgl2&renderMode=direct`를 붙입니다. 쿼리를 지우고 다시 열면 기본 Ganesh로 돌아갑니다. 다른 앱은 package.json의 `urivf.renderProfiles`를 아래처럼 지정하고 다시 빌드합니다. 첫 항목이 기본값이며 설정을 생략하면 Ganesh만 공급합니다.
 
