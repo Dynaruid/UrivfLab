@@ -12,8 +12,7 @@
 //   lays out Korean and English with the fonts of the build, draws the lines as glyphs, and
 //   breaks them again at another width. Each profile draws with the wgpu backend of its own
 //   API, and with one API taken from the browser the other profile still opens while the
-//   profile that needs it fails at its own stage. What femtovg-draws.mjs says is not drawn yet
-//   is laid out and decoded all the same, and a view that draws it stops with the reason.
+//   profile that needs it fails at its own stage.
 // - A build that supplies both renderers opens a femtovg view with text and asks nothing of
 //   CanvasKit for it, though nothing blocks the request.
 // - A build that supplies CanvasKit alone opens the Ganesh profile without one request for
@@ -23,7 +22,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { femtovgDraws, leftOut } from './femtovg-draws.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const urivf = path.join(root, 'Urivf');
@@ -197,19 +195,6 @@ async function words({ tab }, name, width, label) {
   assert.fail(`${label} draws its lines: ink ${inked}, beyond ${beyond}`);
 }
 
-/** Waits until `view` stops for something the renderer does not draw, and checks its report. */
-async function stops(page, name, label, reasons) {
-  let view;
-  for (let attempt = 0; attempt < 80; attempt++) {
-    view = await state(page, name);
-    if (view.errors.length) break;
-    await delay(100);
-  }
-  assert.match(JSON.stringify(view.errors), /is not drawn yet/, label + ' says why it stops');
-  assert.deepEqual(view.rendering.unsupportedReasons, reasons, label);
-  assert.equal(view.rendering.unsupportedCommands, reasons.length, label);
-}
-
 /** The surface description of each profile names the wgpu backend that draws it. */
 const wgpuBackend = { 'femtovg-webgpu': /^wgpu BrowserWebGpu /, 'femtovg-webgl2': /^wgpu Gl / };
 /** A browser without one of the two APIs. */
@@ -273,66 +258,54 @@ try {
 
     // An image from a file, captures of a picture, their bytes and a path query, then a frame
     // that draws the image and a capture.
-    if (femtovgDraws.effects) {
-      const used = await tab.evaluate(() => window.useResources('first'));
-      const blue = [0, 0, 255, 255],
-        halfWhite = [128, 128, 128, 128];
-      assert.deepEqual(used.image, [8, 6, halfWhite], profile + ' decoded image');
-      assert.deepEqual(used.capture, [40, 50, 40 * 50 * 4], profile + ' capture');
-      // Premultiplied rows, top first: blue, half white, the image's red and its half white.
-      assert.deepEqual(used.pixels, [blue, halfWhite, [255, 0, 0, 255], halfWhite]);
-      assert.deepEqual(used.png, [40, 50, [80, 78, 71]], profile + ' capture as PNG');
-      assert.deepEqual(used.path, [true, false], profile + ' path query');
-      await drawn(page, 'first', profile + ' with an image and a capture');
-      {
-        const { bounds } = await state(page, 'first');
-        let found;
-        for (let attempt = 0; attempt < 80; attempt++) {
-          const image = PNG.sync.read(await tab.screenshot());
-          const pixel = (x, y) => {
-            const at = (Math.round(bounds.y + y) * image.width + Math.round(bounds.x + x)) * 4;
-            return Array.from(image.data.subarray(at, at + 3));
-          };
-          // The capture at (70, 10): blue, then half white over the ground, then the image.
-          found = [pixel(75, 15), pixel(100, 15), pixel(75, 35), pixel(125, 15), pixel(150, 15)];
-          if (JSON.stringify(found[0]) === JSON.stringify([0, 0, 255])) break;
-          await delay(100);
-        }
-        const near = (actual, expected, what) =>
-          assert.ok(
-            actual.every((value, index) => Math.abs(value - expected[index]) <= 2),
-            `${profile} ${what}: ${actual} is not ${expected}`,
-          );
-        near(found[0], [0, 0, 255], 'capture');
-        near(found[1], [136, 144, 160], 'capture with alpha over the view');
-        near(found[2], [255, 0, 0], 'image inside the capture');
-        near(found[3], [255, 0, 0], 'decoded image');
-        near(found[4], [0, 255, 0], 'decoded image, second quarter');
+    const used = await tab.evaluate(() => window.useResources('first'));
+    const blue = [0, 0, 255, 255],
+      halfWhite = [128, 128, 128, 128];
+    assert.deepEqual(used.image, [8, 6, halfWhite], profile + ' decoded image');
+    assert.deepEqual(used.capture, [40, 50, 40 * 50 * 4], profile + ' capture');
+    // Premultiplied rows, top first: blue, half white, the image's red and its half white.
+    assert.deepEqual(used.pixels, [blue, halfWhite, [255, 0, 0, 255], halfWhite]);
+    assert.deepEqual(used.png, [40, 50, [80, 78, 71]], profile + ' capture as PNG');
+    assert.deepEqual(used.path, [true, false], profile + ' path query');
+    await drawn(page, 'first', profile + ' with an image and a capture');
+    {
+      const { bounds } = await state(page, 'first');
+      let found;
+      for (let attempt = 0; attempt < 80; attempt++) {
+        const image = PNG.sync.read(await tab.screenshot());
+        const pixel = (x, y) => {
+          const at = (Math.round(bounds.y + y) * image.width + Math.round(bounds.x + x)) * 4;
+          return Array.from(image.data.subarray(at, at + 3));
+        };
+        // The capture at (70, 10): blue, then half white over the ground, then the image.
+        found = [pixel(75, 15), pixel(100, 15), pixel(75, 35), pixel(125, 15), pixel(150, 15)];
+        if (JSON.stringify(found[0]) === JSON.stringify([0, 0, 255])) break;
+        await delay(100);
       }
-      const after = await state(page, 'first');
-      assert.deepEqual(after.rendering.failures, [], profile + ' after images and captures');
-      assert.deepEqual(after.errors, []);
-      assert.equal(after.rendering.unsupportedCommands, 0);
+      const near = (actual, expected, what) =>
+        assert.ok(
+          actual.every((value, index) => Math.abs(value - expected[index]) <= 2),
+          `${profile} ${what}: ${actual} is not ${expected}`,
+        );
+      near(found[0], [0, 0, 255], 'capture');
+      near(found[1], [136, 144, 160], 'capture with alpha over the view');
+      near(found[2], [255, 0, 0], 'image inside the capture');
+      near(found[3], [255, 0, 0], 'decoded image');
+      near(found[4], [0, 255, 0], 'decoded image, second quarter');
     }
+    const after = await state(page, 'first');
+    assert.deepEqual(after.rendering.failures, [], profile + ' after images and captures');
+    assert.deepEqual(after.errors, []);
+    assert.equal(after.rendering.unsupportedCommands, 0);
     // Korean and English in one line, then the same text broken at a narrower width.
-    if (femtovgDraws.text) {
-      const wide = await words(page, 'first', 300, profile);
-      assert.equal(wide.lines.length, 1, profile + ' one line');
-      const narrow = await words(page, 'first', 90, profile + ' narrow');
-      assert.ok(narrow.lines.length > 1, profile + ' breaks at a narrower width');
-      const written = await state(page, 'first');
-      assert.ok(written.rendering.glyphs > 0 && written.rendering.paragraphRequests > 0);
-      assert.deepEqual(written.rendering.failures, [], profile + ' after text');
-      assert.equal(written.rendering.unsupportedCommands, 0);
-    } else {
-      const laid = await tab.evaluate(() => window.useText('first', 300));
-      assert.equal(laid.lines.length, 1, profile + ' lays the text out');
-      assert.equal(laid.unresolved, 0);
-      await stops(page, 'first', profile + ' with text', ['text']);
-      // The view beside it draws on.
-      await tab.evaluate(() => window.resizeView('second', 200, 150));
-      await drawn(page, 'second', profile + ' beside a view that stopped');
-    }
+    const wide = await words(page, 'first', 300, profile);
+    assert.equal(wide.lines.length, 1, profile + ' one line');
+    const narrow = await words(page, 'first', 90, profile + ' narrow');
+    assert.ok(narrow.lines.length > 1, profile + ' breaks at a narrower width');
+    const written = await state(page, 'first');
+    assert.ok(written.rendering.glyphs > 0 && written.rendering.paragraphRequests > 0);
+    assert.deepEqual(written.rendering.failures, [], profile + ' after text');
+    assert.equal(written.rendering.unsupportedCommands, 0);
 
     await tab.evaluate(() => window.closeViews());
     assert.deepEqual(page.blocked, [], profile + ' asks nothing of CanvasKit');
@@ -400,21 +373,19 @@ try {
       profile + ' opens beside CanvasKit',
     );
     await drawn(page, 'first', profile + ' beside CanvasKit');
-    const laid = femtovgDraws.text
-      ? await words(page, 'first', 300, profile + ' beside CanvasKit')
-      : undefined;
+    const laid = await words(page, 'first', 300, profile + ' beside CanvasKit');
     const first = await state(page, 'first');
     assert.equal(first.rendering.profile, profile);
     assert.deepEqual(first.rendering.borrowedServices, []);
     assert.deepEqual(first.rendering.unavailableServices, []);
     assert.deepEqual(first.rendering.failures, []);
-    if (laid) assert.ok(first.rendering.glyphs > 0);
+    assert.ok(first.rendering.glyphs > 0);
     await tab.evaluate(() => window.closeViews());
     const asked = page.requests.filter((url) => canvasKitRequest.test(url));
     assert.deepEqual(asked, [], profile + ' asks nothing of the CanvasKit its build supplies');
     assert.deepEqual(page.errors, [], profile);
     console.log(profile, 'beside CanvasKit:', {
-      ...(laid ? { lines: laid.lines.length } : {}),
+      lines: laid.lines.length,
       glyphs: first.rendering.glyphs,
       canvasKitRequests: asked.length,
     });
@@ -464,10 +435,6 @@ try {
     });
     await tab.close();
   }
-  leftOut('render backends', {
-    'an image and a capture in a view': 'effects',
-    'the ink of a paragraph': 'text',
-  });
   console.log('Render backends: each build starts with its own renderer alone');
 } finally {
   await browser.close();

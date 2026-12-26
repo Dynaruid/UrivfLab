@@ -23,8 +23,6 @@ Set-Location sample/urivf-backdrop-opacity-app
 npm run run:web "--" --port 5393
 ```
 
-The [femtovg renderer](../../Urivf/engine/femtovg-web/README.md) draws no text, layers or effects yet, so its two profiles stop at the first frame with an error that names what is missing.
-
 | Profile | Address |
 | --- | --- |
 | Ganesh WebGL2 | `http://127.0.0.1:5393/?profile=ganesh-webgl2` |

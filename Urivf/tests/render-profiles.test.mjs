@@ -318,7 +318,7 @@ test('the built femtovg runtime matches its manifest', () => {
   }
 });
 
-test('the femtovg module is compiled with the SIMD its loader asks the browser for', () => {
+test('the femtovg module asks the browser for no SIMD', () => {
   const bytes = fs.readFileSync(
     new URL('../engine/femtovg-web/dist/runtime/femtovg-web.wasm', import.meta.url),
   );
@@ -344,23 +344,22 @@ test('the femtovg module is compiled with the SIMD its loader asks the browser f
         features.push(String.fromCharCode(bytes[at++]) + text());
     at = end;
   }
-  assert.ok(features.includes('+simd128'), 'target features: ' + features.join(' '));
+  assert.ok(features.length > 0, 'the module names its features');
+  assert.deepEqual(
+    features.filter((feature) => /simd/.test(feature)),
+    [],
+  );
 });
 
-test('a browser without WebAssembly SIMD learns so before the femtovg runtime is fetched', async (t) => {
+test('a femtovg runtime whose files cannot be fetched is asked for again', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => {
     throw Error('offline');
   });
-  const validate = t.mock.method(WebAssembly, 'validate', () => false);
-  for (let attempt = 0; attempt < 2; attempt++)
+  for (let attempt = 1; attempt <= 2; attempt++) {
     await assert.rejects(loadFemtovg(femtovgRoot, femtovgManifest), {
       name: 'FemtovgError',
-      stage: 'wasm-simd',
-      message: /WebAssembly SIMD/,
+      stage: 'missing-file',
     });
-  assert.equal(fetch.mock.callCount(), 0);
-  // The probe is a module this runtime accepts, so the load goes on to the files.
-  validate.mock.restore();
-  await assert.rejects(loadFemtovg(femtovgRoot, femtovgManifest), { stage: 'missing-file' });
-  assert.equal(fetch.mock.callCount(), 2);
+    assert.equal(fetch.mock.callCount(), 2 * attempt);
+  }
 });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Draws frames without text and effects with Ganesh and with femtovg on WebGPU and WebGL2, on a
-// light and a dark ground and at two pixel ratios, and compares the pixels. Frames of shapes,
-// shadows, pad gradients and rounded clips must take one pass, straight to the canvas.
+// Draws frames without effects with Ganesh and with femtovg on WebGPU and WebGL2, on a light and a
+// dark ground and at two pixel ratios, and compares the pixels. Frames of shapes, shadows, pad
+// gradients, rounded clips and text must take one pass, straight to the canvas.
 //
 //   node Urivf/tests/femtovg-ganesh.browser.mjs [group] [--verbose] [--save <folder>]
 //
@@ -47,6 +47,13 @@ const allowed = {
   layers: [10, 0.3],
   blurs: [2, 0.7],
   shadows: [0, 1.2],
+  text: [460, 1],
+  // Skia thickens dark text and thins light text, which femtovg does not.
+  'text in ink': [1700, 5.3],
+  'turned text': [12, 0.15],
+  'text layers': [2, 0.6],
+  emoji: [110, 0.5],
+  'color layers': [120, 0.7],
 };
 
 function importMap() {

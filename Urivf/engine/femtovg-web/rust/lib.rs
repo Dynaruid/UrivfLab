@@ -8,13 +8,16 @@
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 mod codec;
+mod colr;
 mod draws;
 mod effect;
 mod geometry;
+mod outline;
 mod paint;
 mod plan;
 mod scene;
 mod shadow;
+mod spares;
 mod store;
 mod text;
 mod wire;

@@ -36,8 +36,6 @@ npm run run "--" --target windows
 
 ### 렌더 프로필 비교
 
-**femtovg 프로필은 아직 만드는 중입니다.** 도형, 이미지, 그라디언트, 레이어는 그리지만 글자는 그리지 않고, 프레임에 글자가 있으면 뷰를 멈춥니다. 그래서 아직 앱 화면을 그리지 못합니다. 앱은 `ganesh-webgl2`로 실행합니다.
-
 Testbed 3의 웹 주소에 `?profile=femtovg-webgpu&renderMode=direct` 또는 `?profile=femtovg-webgl2&renderMode=direct`를 붙입니다. 쿼리를 지우고 다시 열면 기본 Ganesh로 돌아갑니다. 다른 앱은 package.json의 `urivf.renderProfiles`를 아래처럼 지정하고 다시 빌드합니다. 첫 항목이 기본값이며 설정을 생략하면 Ganesh만 공급합니다.
 
 ```json
@@ -47,14 +45,12 @@ Testbed 3의 웹 주소에 `?profile=femtovg-webgpu&renderMode=direct` 또는 `?
 | 프로필 | 실행 방식 | 브라우저 요건 | 확인 범위 |
 | --- | --- | --- | --- |
 | ganesh-webgl2 | direct, auto, worker | WebGL2 | 기존 기본값 |
-| femtovg-webgpu | direct, auto는 direct | WebGPU와 WebAssembly SIMD. WebGPU가 있는 브라우저에는 SIMD도 있음 | Windows Chromium, 보안 컨텍스트와 WebGPU 어댑터 필요 |
-| femtovg-webgl2 | direct, auto는 direct | WebGL2와 WebAssembly SIMD: Chrome 91, Firefox 89, Safari 16.4 이상 | Windows Chromium, 대화상자는 앱 안에서 표시 |
+| femtovg-webgpu | direct, auto는 direct | WebGPU | Windows Chromium·WebView2, 보안 컨텍스트와 WebGPU 어댑터 필요 |
+| femtovg-webgl2 | direct, auto는 direct | WebGL2 | Windows Chromium·WebView2, 대화상자는 앱 안에서 표시 |
 
-femtovg 런타임은 WebAssembly SIMD로 컴파일합니다. SIMD가 없는 브라우저에서 femtovg 프로필은 런타임을 받지 않고 `wasm-simd` 오류로 멈춥니다.
+Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다. femtovg 프로필은 Windows Chromium과 WebView2에서 실행했고 Android에서는 실행해 보지 않았습니다.
 
-Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다. femtovg 프로필은 Windows Chromium에서만 실행해 봤습니다.
-
-femtovg는 선택형입니다. femtovg 뷰는 CanvasKit을 불러오지 않습니다. 이미지 디코딩, 경로 질의와 문단 조판을 femtovg 런타임이 합니다. 폰트는 TrueType, OpenType, WOFF와 WOFF2를 받고, 줄바꿈은 Ganesh와 같습니다. Tauri의 OS 컨트롤 위에 그리는 전경은 femtovg 프로필에서 도형으로 옮길 수 있는 것만 나옵니다. femtovg 프로필만 선언한 앱은 CanvasKit과 Skia 패키지를 설치하지도 배포하지도 않으며, 그래서 Tauri의 OS 컨트롤은 쓸 수 없습니다. 실패 시 자동 전환하지 않으며, WebGPU나 WebGL2 중 하나가 없을 때 다른 API로 바꿔 열지도 않습니다. [설정과 제약](Urivf/sdk/tooling/cli/README.ko.md) · [기기별 확인 결과](history/26/12/19/work5-summary.md#플랫폼별-확인-결과)
+femtovg는 선택형입니다. femtovg 뷰는 CanvasKit을 불러오지 않습니다. 이미지 디코딩, 캡처, 경로 질의와 문단 조판을 femtovg 런타임이 하고 글자는 글리프로 그립니다. 폰트는 TrueType, OpenType, WOFF와 WOFF2를 받습니다. 글자의 위치와 줄바꿈은 Ganesh와 같습니다. 작고 어두운 글자는 Ganesh보다 진하게, 어두운 바탕의 작고 밝은 글자는 옅게 나옵니다. Tauri의 OS 컨트롤 위에 그리는 전경은 femtovg 프로필에서 도형으로 옮길 수 있는 것만 나옵니다. femtovg 프로필만 선언한 앱은 CanvasKit과 Skia 패키지를 설치하지도 배포하지도 않으며, 그래서 Tauri의 OS 컨트롤은 쓸 수 없습니다. WGSL 없이 SkSL이나 GLSL만 있는 효과와 반복·대칭 그라디언트는 거절하고 뷰를 멈춥니다. 실패 시 자동 전환하지 않으며, WebGPU나 WebGL2 중 하나가 없을 때 다른 API로 바꿔 열지도 않습니다. [설정과 제약](Urivf/sdk/tooling/cli/README.ko.md) · [기기별 확인 결과](history/26/12/19/work5-summary.md#플랫폼별-확인-결과)
 
 ### 샘플 배포 헬퍼
 

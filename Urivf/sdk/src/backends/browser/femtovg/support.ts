@@ -15,9 +15,6 @@ import type { PaintCommand } from '@urivf/core/ui/types';
  * - `partial`: it accepts some cases and refuses the others by name.
  * - `refused`: a frame that needs it fails before reaching the GPU, naming it.
  *
- * The renderer behind it does not draw text yet: a frame with a paragraph the builder accepts
- * fails before reaching the GPU as well, naming text but not the command.
- *
  * Nothing is dropped silently: a refused case fails the frame with the command, the effect,
  * the picture path and the profile. Each table names every member of its union, so a new
  * command or effect does not type-check until it is classified here, and the Rust scene

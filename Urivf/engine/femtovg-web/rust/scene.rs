@@ -4,8 +4,7 @@
 //! Every `PaintCommand` is turned into draws or refused.
 //! `support` lists which, and a test keeps it complete. A frame with a refused command never
 //! reaches the GPU: the error names each command it lacks, why, and the pictures the first sits
-//! in, so a frame is never drawn with parts missing. The renderer draws no text yet; the list a
-//! scene is recorded in refuses it (`draws.rs`).
+//! in, so a frame is never drawn with parts missing.
 //!
 //! A paragraph is drawn as glyphs. The view's resource store lays it out (`text.rs`) and the
 //! surface holds the result by identity and generation; the scene hands each glyph run, with
@@ -17,7 +16,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
-use kurbo::{Affine, BezPath, Rect, Shape as _, Stroke};
+use kurbo::{Affine, BezPath, Point, Rect, Shape as _, Stroke};
 use peniko::{BlendMode, Compose, Extend, ImageQuality, Mix};
 
 use crate::effect::{self, Effect, Filter, Payload, Programs};
@@ -174,7 +173,6 @@ pub trait Sink {
 
 /// Glyphs of one font at one size, each `[id, x, y]` in the run's local space.
 #[derive(Debug, Clone, Copy)]
-#[expect(dead_code, reason = "a frame with text is refused before its glyphs are read")]
 pub struct Glyphs<'a> {
     pub font: &'a peniko::FontData,
     pub size: f32,
@@ -463,8 +461,9 @@ pub struct Library {
     pub images: HashMap<u32, ImageInfo>,
     /// Paragraphs the view laid out, each with the generation frames name it by.
     pub paragraphs: HashMap<u32, (f64, Rc<Paragraph>)>,
-    /// The texture of each glyph picture the paragraphs hold, and its pixels across and down.
-    pub glyph_pictures: HashMap<text::PictureKey, (u64, u32, u32)>,
+    /// The textures of each glyph picture the paragraphs hold, each half as large as the one
+    /// before, with their pixels across and down.
+    pub glyph_pictures: HashMap<text::PictureKey, Vec<(u64, u32, u32)>>,
     pub programs: Programs,
 }
 
@@ -1775,8 +1774,8 @@ impl<S: Composer> Builder<'_, S> {
             return;
         }
         for picture in &run.pictures {
-            let Some(&(texture, width, height)) =
-                self.library.glyph_pictures.get(&picture.key(&run.font))
+            let levels = self.library.glyph_pictures.get(&picture.key(run));
+            let Some((levels, &(_, width, height))) = levels.and_then(|all| Some((all, all.first()?)))
             else {
                 self.glyph_fault.get_or_insert((
                     paragraph,
@@ -1788,6 +1787,21 @@ impl<S: Composer> Builder<'_, S> {
             if wide <= 0.0 || high <= 0.0 {
                 continue;
             }
+            let mut origin = Point::new(picture.origin.0.into(), picture.origin.1.into());
+            let [a, b, c, d, ..] = transform.as_coeffs();
+            if a > 0.0 && d > 0.0 && b == 0.0 && c == 0.0 {
+                // Where the glyphs beside it stand: at quarters of a pixel, on whole rows.
+                let at = transform * origin;
+                let onto = Point::new((at.x * 4.0 + 0.5).floor() / 4.0, (at.y + 0.5).floor());
+                origin = transform.inverse() * onto;
+            }
+            let (left, top) = (origin.x + left, origin.y + top);
+            // The smallest level with no fewer pixels than the target shows, as Skia samples.
+            let shown = wide * high * transform.determinant().abs();
+            let halvings = (f64::from(width) * f64::from(height) / shown).log2() / 2.0;
+            let level = (halvings.max(0.0) as usize).min(levels.len() - 1);
+            let texture = levels[level].0;
+            let each = f64::from(1_u32 << level);
             let style = Style {
                 brush: SinkBrush::Texture {
                     texture,
@@ -1797,7 +1811,10 @@ impl<S: Composer> Builder<'_, S> {
                     alpha,
                 },
                 brush_transform: Affine::translate((left, top))
-                    * Affine::scale_non_uniform(wide / f64::from(width), high / f64::from(height)),
+                    * Affine::scale_non_uniform(
+                        wide / f64::from(width) * each,
+                        high / f64::from(height) * each,
+                    ),
                 stroke: None,
                 rule: FillRule::NonZero,
                 blend: BlendMode::default(),
@@ -3120,7 +3137,7 @@ mod tests {
             "{missing:?}"
         );
         let emoji = paragraph.runs.iter().find(|run| !run.pictures.is_empty()).unwrap();
-        library.glyph_pictures.insert(emoji.pictures[0].key(&emoji.font), (9, 136, 128));
+        library.glyph_pictures.insert(emoji.pictures[0].key(emoji), vec![(9, 136, 128), (10, 68, 64)]);
         let (outcome, calls) = run(&[paragraph_at(10.0, 20.0)], &library);
         assert_eq!(outcome.unwrap().glyphs, 2);
         assert_eq!(glyph_calls(&calls).len(), 1);

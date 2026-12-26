@@ -100,14 +100,12 @@ npx.cmd --no-install urivf run --app . --target web --base /demo/
 | 프로필 | Windows에서 확인한 경로 | 제약 |
 | --- | --- | --- |
 | ganesh-webgl2 | Chromium과 WebView2의 direct, 브라우저 worker | worker는 환경 검사 후 결정 |
-| femtovg-webgpu | Chromium의 direct | HTTPS 또는 localhost, WebGPU 어댑터 필요 |
-| femtovg-webgl2 | Chromium의 direct | HTML canvas 필요, 앱 안에서 대화상자 표시 |
+| femtovg-webgpu | Chromium과 WebView2의 direct | HTTPS 또는 localhost, WebGPU 어댑터 필요 |
+| femtovg-webgl2 | Chromium과 WebView2의 direct | HTML canvas 필요, 앱 안에서 대화상자 표시 |
 
-Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다.
+Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다. femtovg 프로필은 Android에서 실행해 보지 않았습니다.
 
-**femtovg 프로필은 아직 만드는 중입니다.** 도형, 이미지, 그라디언트, 레이어는 그리지만 글자는 그리지 않고, 프레임에 글자가 있으면 뷰를 멈춥니다. 그래서 아직 앱 화면을 그리지 못합니다. 앱은 `ganesh-webgl2`로 실행합니다.
-
-femtovg 뷰는 CanvasKit을 사용하지 않습니다. 이미지 디코딩, `Path.contains`와 문단 조판을 femtovg 런타임이 처리합니다. 폰트 자산과 대체 폰트는 TrueType, OpenType, WOFF, WOFF2 파일을 16 MiB까지, 뷰 하나에 64개까지 받습니다. 줄바꿈, 기준선과 커서 위치는 Ganesh와 같은 값을 냅니다. 네이티브 플랫폼 뷰의 전경은 프레임 안에서 픽셀이 필요한데 femtovg는 GPU에서 나중에 읽으므로, 도형으로 보낼 수 없는 전경은 femtovg 프로필에서 지원하지 않습니다. femtovg 프로필이 그리지 못하는 프레임은 제출 전에 거절합니다. 프로필의 API가 없으면 그 단계 이름으로 실패하고 다른 API로 열지 않습니다. [femtovg가 그리는 것](../../../engine/femtovg-web/README.ko.md) · [명령별 지원](../../src/backends/browser/femtovg/support.ts)
+femtovg 뷰는 CanvasKit을 사용하지 않습니다. 이미지 디코딩, `toImage`·`toImageSync` 캡처, `Path.contains`와 문단 조판을 femtovg 런타임이 처리하고 글자는 글리프로 그립니다. 폰트 자산과 대체 폰트는 TrueType, OpenType, WOFF, WOFF2 파일을 16 MiB까지, 뷰 하나에 64개까지 받습니다. 줄바꿈, 기준선과 커서 위치는 Ganesh와 같은 값을 냅니다. 작고 어두운 글자는 더 진하고 작고 밝은 글자는 더 옅습니다. 문단의 전경이나 배경 paint에 셰이더, 필터, 블렌드 모드를 쓰면 제출 전에 거절하고, 밑줄은 descender를 피하지 않습니다. 캡처는 GPU 텍스처로 남고 `toByteData()`를 부를 때만 읽어 오며, 읽기 전에 뷰가 닫히거나 GPU 표면을 잃으면 그 요청은 실패합니다. 네이티브 플랫폼 뷰의 전경은 프레임 안에서 픽셀이 필요한데 femtovg는 GPU에서 나중에 읽으므로, 도형으로 보낼 수 없는 전경은 femtovg 프로필에서 지원하지 않습니다. femtovg만 쓰는 앱은 `ImageFilter.shader({ effect, uniforms }, { bounds })`와 `new RuntimeShader(effect, uniforms)`에 WGSL 자산을 넘길 수 있습니다. Ganesh도 쓰는 앱은 SkSL 소스를 함께 제공합니다. femtovg 프로필은 WGSL이 없는 SkSL·GLSL 효과, `repeated`·`mirror`·`decal` 그라디언트, `mirror`·`decal` 이미지 셰이더, 파괴적 합성과 blur 마스크의 조합, 원근 변환을 제출 전에 거절합니다. 프로필의 API가 없으면 그 단계 이름으로 실패하고 다른 API로 열지 않습니다. [femtovg가 그리는 것](../../../engine/femtovg-web/README.ko.md) · [명령별 지원](../../src/backends/browser/femtovg/support.ts)
 
 
 앱의 `package.json`에서 `urivf.crossOriginIsolated`를 설정합니다. 기본값인 `true`는 웹 개발·미리보기 서버와 Tauri 앱에 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp` 응답 헤더를 추가합니다. 격리를 끄려면 `false`를 지정한 뒤 서버를 다시 시작하거나 Tauri 앱을 다시 빌드합니다. 웹에서 잠시 켜려면 `urivf dev` 또는 `urivf run`에 `--cross-origin-isolated`를 추가합니다. 실행 환경에 따라 격리된 문서에서도 공유 버퍼를 사용할 수 있는지 별도로 검사합니다.

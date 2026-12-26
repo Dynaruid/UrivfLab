@@ -17,6 +17,7 @@ use std::fmt;
 use std::ops::Range;
 use std::rc::Rc;
 
+use kurbo::{Affine, Rect};
 use parley::fontique::{Blob, Collection, CollectionOptions, FontInfoOverride, SourceCache};
 use parley::{
     Alignment, AlignmentOptions, BaseDirection, BreakReason, FontContext, FontData, FontFamily,
@@ -26,9 +27,12 @@ use parley::{
 };
 use skrifa::bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin};
 use skrifa::instance::{LocationRef, Size};
+use skrifa::raw::TableProvider;
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use crate::codec::{self, Pixels};
+use crate::colr;
+use crate::scene::Composer;
 
 /// Fonts a view holds at once, as CanvasKit bounded them.
 pub const MAX_FONTS: usize = 64;
@@ -38,6 +42,10 @@ pub const MAX_FONT_BYTES: usize = 16 * 1024 * 1024;
 const HEADER: usize = 16;
 const STYLE_FIELDS: usize = 24;
 const PLACEHOLDER_FIELDS: usize = 6;
+/// Pixels across or down the picture of a glyph of colored layers takes at most.
+const LAYERED_PIXELS: f32 = 1024.0;
+/// Pixels the longer side of the smallest level of a glyph picture takes at most.
+const SMALLEST_LEVEL: u32 = 16;
 const OBJECT: char = '\u{fffc}';
 const SOFT_HYPHEN: char = '\u{ad}';
 
@@ -517,31 +525,107 @@ pub struct GlyphRun {
     pub line: u32,
 }
 
-/// A glyph its font holds as a picture: one PNG of a bitmap strike, as color emoji fonts keep
-/// them. A surface keeps these as textures of its own and draws them as it draws images.
+/// A glyph drawn as a picture: color emoji, mostly. A surface keeps each as a texture of its
+/// own and draws it as it draws images.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Picture {
     pub glyph: u32,
-    /// The size the strike was chosen for.
-    pub strike: f32,
-    /// `[left, top, width, height]` from the paragraph's origin.
+    pub source: Source,
+    /// Where the glyph stands, from the paragraph's origin.
+    pub origin: (f32, f32),
+    /// `[left, top, width, height]` from there.
     pub place: [f32; 4],
 }
 
-/// What tells one glyph picture from another: the font file, its face, the glyph and the size
-/// its strike was chosen for.
-pub type PictureKey = (u64, u32, u32, u32);
+/// Where the pixels of a glyph picture come from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Source {
+    /// The PNG of the bitmap strike in which an em takes this many pixels.
+    Strike(f32),
+    /// Colored layers of outlines, which the surface draws.
+    Layers {
+        /// Pixels a font unit takes.
+        scale: f32,
+        /// `[left, top, width, height]` in pixels, from the glyph's origin.
+        cell: [i32; 4],
+        /// ARGB, opaque, where a layer takes the color of the text.
+        text_color: Option<u32>,
+    },
+}
+
+/// What tells one glyph picture from another.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PictureKey {
+    /// The font file and its face.
+    font: (u64, u32),
+    coords: Vec<i16>,
+    glyph: u32,
+    /// The bits of the strike's size or of the scale of the layers.
+    size: u32,
+    text_color: Option<u32>,
+}
 
 impl Picture {
-    pub fn key(&self, font: &FontData) -> PictureKey {
-        (font.data.id(), font.index, self.glyph, self.strike.to_bits())
+    pub fn key(&self, run: &GlyphRun) -> PictureKey {
+        let (size, text_color, coords) = match self.source {
+            Source::Strike(size) => (size, None, Vec::new()),
+            Source::Layers {
+                scale, text_color, ..
+            } => (scale, text_color, run.coords.clone()),
+        };
+        PictureKey {
+            font: (run.font.data.id(), run.font.index),
+            coords,
+            glyph: self.glyph,
+            size: size.to_bits(),
+            text_color,
+        }
     }
 
-    /// Decodes the picture into premultiplied sRGB pixels.
-    pub fn pixels(&self, font: &FontData) -> Result<Pixels, TextError> {
+    /// Pixels across and down of a picture the surface draws.
+    pub fn drawn_size(&self) -> Option<(u32, u32)> {
+        match self.source {
+            Source::Strike(_) => None,
+            Source::Layers {
+                cell: [_, _, width, height],
+                ..
+            } => Some((width as u32, height as u32)),
+        }
+    }
+
+    /// Draws the picture into a target of its size.
+    pub fn draw(&self, run: &GlyphRun, sink: &mut impl Composer) {
+        let Source::Layers {
+            scale,
+            cell: [left, top, width, height],
+            text_color,
+        } = self.source
+        else {
+            return;
+        };
+        if let Ok(face) = FontRef::from_index(run.font.data.as_ref(), run.font.index) {
+            let corner = Affine::translate((-f64::from(left), -f64::from(top)));
+            colr::draw(
+                &face,
+                &run.coords,
+                self.glyph,
+                text_color.unwrap_or(0),
+                corner * Affine::scale(scale.into()),
+                Rect::new(0.0, 0.0, width.into(), height.into()),
+                sink,
+            );
+        }
+    }
+
+    /// Decodes the picture of a strike into premultiplied sRGB pixels: as it is, then at half the
+    /// size of the one before.
+    pub fn levels(&self, font: &FontData) -> Result<Vec<Pixels>, TextError> {
         let lost = TextError::Font("a glyph picture cannot be read");
+        let Source::Strike(size) = self.source else {
+            return Err(lost);
+        };
         let face = FontRef::from_index(font.data.as_ref(), font.index).map_err(|_| lost.clone())?;
-        let (_, png) = strike(&face, self.strike, self.glyph).ok_or(lost.clone())?;
+        let (_, png) = strike(&face, size, self.glyph).ok_or(lost.clone())?;
         let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
             .map_err(|_| lost.clone())?
             .into_rgba8();
@@ -549,22 +633,43 @@ impl Picture {
         codec::check_size(width, height).map_err(|_| lost)?;
         let mut data = image.into_raw();
         codec::premultiply(&mut data);
-        Ok(Pixels {
+        let pixels = Pixels {
             width,
             height,
             data,
-        })
+        };
+        // A texture has no smaller levels to sample, and one sample of a pixel would skip most
+        // of a picture drawn far smaller than it is.
+        let mut levels = vec![pixels];
+        while levels.last().is_some_and(|last| last.width.max(last.height) > SMALLEST_LEVEL) {
+            levels.extend(levels.last().map(halved));
+        }
+        Ok(levels)
     }
 }
 
-/// The PNG a font holds for a glyph at a size, unless the glyph has color layers, which are
-/// drawn in its place.
-fn strike<'a>(face: &FontRef<'a>, size: f32, glyph: u32) -> Option<(BitmapGlyph<'a>, &'a [u8])> {
-    let glyph = GlyphId::new(glyph);
-    if face.color_glyphs().get(glyph).is_some() {
-        return None;
+/// A picture at half its size: each pixel the average of four. What the last ones reach past the
+/// picture is transparent.
+fn halved(picture: &Pixels) -> Pixels {
+    let (width, height) = (picture.width.div_ceil(2), picture.height.div_ceil(2));
+    let mut sums = vec![2_u16; (width * height * 4) as usize];
+    for (at, pixel) in (0..).zip(picture.data.chunks_exact(4)) {
+        let (x, y) = (at % picture.width / 2, at / picture.width / 2);
+        let sum = &mut sums[((y * width + x) * 4) as usize..][..4];
+        for (sum, value) in sum.iter_mut().zip(pixel) {
+            *sum += u16::from(*value);
+        }
     }
-    let found = BitmapStrikes::new(face).glyph_for_size(Size::new(size), glyph)?;
+    Pixels {
+        width,
+        height,
+        data: sums.iter().map(|sum| (sum / 4) as u8).collect(),
+    }
+}
+
+/// The PNG a font holds for a glyph at a size.
+fn strike<'a>(face: &FontRef<'a>, size: f32, glyph: u32) -> Option<(BitmapGlyph<'a>, &'a [u8])> {
+    let found = BitmapStrikes::new(face).glyph_for_size(Size::new(size), GlyphId::new(glyph))?;
     match found.data {
         BitmapData::Png(png) => Some((found, png)),
         // Uncompressed strikes are left to the outlines of the font.
@@ -572,20 +677,77 @@ fn strike<'a>(face: &FontRef<'a>, size: f32, glyph: u32) -> Option<(BitmapGlyph<
     }
 }
 
-/// Moves the glyphs a run's font holds as pictures out of the glyphs femtovg draws.
-fn split_pictures(run: &mut GlyphRun) {
-    let Ok(face) = FontRef::from_index(run.font.data.as_ref(), run.font.index) else {
+/// The picture of a glyph of colored layers that stands at `at`, `units` a font unit large, or
+/// `None` where it shows nothing.
+fn layered(glyph: u32, layers: colr::Extent, units: f32, color: u32, at: (f32, f32)) -> Option<Picture> {
+    let bounds = layers.bounds;
+    if bounds.is_zero_area() || !bounds.is_finite() || !(units > 0.0) {
+        return None;
+    }
+    // Two pixels a unit, as strikes are chosen.
+    let longest = bounds.width().max(bounds.height()) as f32;
+    let scale = (units * 2.0).min(LAYERED_PIXELS / longest);
+    // An edge that rounding puts a hair past a pixel takes no more of them.
+    let cell = bounds.scale_from_origin(scale.into()).inflate(-1e-3, -1e-3).expand();
+    let shrink = units / scale;
+    let cell = [cell.x0, cell.y0, cell.width(), cell.height()];
+    Some(Picture {
+        glyph,
+        source: Source::Layers {
+            scale,
+            cell: cell.map(|value| value as i32),
+            text_color: layers.text_colored.then_some(color | 0xff00_0000),
+        },
+        origin: at,
+        place: cell.map(|value| value as f32 * shrink),
+    })
+}
+
+/// The glyphs of a run's spaces that show nothing. femtovg would render each of them once at
+/// every size and place to find that out.
+fn blank_spaces<B: parley::Brush>(run: &parley::Run<'_, B>) -> Vec<u32> {
+    let mut spaces: Vec<u32> = run
+        .clusters()
+        .filter(|cluster| cluster.is_space_or_nbsp())
+        .flat_map(|cluster| cluster.glyphs().map(|glyph| glyph.id).collect::<Vec<_>>())
+        .collect();
+    spaces.sort_unstable();
+    spaces.dedup();
+    let font = run.font();
+    let Ok(face) = FontRef::from_index(font.data.as_ref(), font.index) else {
+        return Vec::new();
+    };
+    let sizes = face.glyph_metrics(Size::unscaled(), LocationRef::default());
+    spaces.retain(|glyph| {
+        sizes.bounds(GlyphId::new(*glyph)).unwrap_or_default() == Default::default()
+    });
+    spaces
+}
+
+/// Moves the glyphs drawn as pictures out of the glyphs femtovg draws. `color` is that of the
+/// run's text.
+fn split_pictures(run: &mut GlyphRun, color: u32) {
+    let font = run.font.clone();
+    let Ok(face) = FontRef::from_index(font.data.as_ref(), font.index) else {
         return;
     };
-    if BitmapStrikes::new(&face).is_empty() {
+    if BitmapStrikes::new(&face).is_empty() && face.colr().is_err() {
         return;
     }
     let units = run.size / f32::from(face.metrics(Size::unscaled(), LocationRef::default()).units_per_em);
-    // A strike drawn larger than it is blurs. Text is seldom shown at more than two device
-    // pixels a unit, so the strike is chosen for twice the size.
+    // A picture drawn larger than it is blurs. Text is seldom shown at more than two device
+    // pixels a unit, so pictures are chosen for twice the size.
     let chosen = run.size * 2.0;
+    let mut covered = HashMap::new();
     let mut kept = Vec::with_capacity(run.glyphs.len());
     for &(glyph, x, y) in &run.glyphs {
+        let layers = covered
+            .entry(glyph)
+            .or_insert_with(|| colr::extent(&face, &run.coords, glyph));
+        if let Some(layers) = layers {
+            run.pictures.extend(layered(glyph, *layers, units, color, (x, y)));
+            continue;
+        }
         let Some((found, _)) = strike(&face, chosen, glyph) else {
             kept.push((glyph, x, y));
             continue;
@@ -600,10 +762,11 @@ fn split_pictures(run: &mut GlyphRun) {
         };
         run.pictures.push(Picture {
             glyph,
-            strike: chosen,
+            source: Source::Strike(found.ppem_y),
+            origin: (x, y),
             place: [
-                x + found.bearing_x * units + across * found.inner_bearing_x,
-                y - found.bearing_y * units + down * (lift - found.inner_bearing_y),
+                found.bearing_x * units + across * found.inner_bearing_x,
+                -found.bearing_y * units + down * (lift - found.inner_bearing_y),
                 found.width as f32 * across,
                 found.height as f32 * down,
             ],
@@ -1012,6 +1175,7 @@ fn row(
     // Half the letter spacing of the run the line starts with: SkParagraph starts a line
     // that far in where the line starts at the left edge.
     let mut lead: Option<f32> = None;
+    let mut blank = Vec::new();
     for item in line.items() {
         match item {
             PositionedLayoutItem::GlyphRun(glyphs) => {
@@ -1025,12 +1189,15 @@ fn row(
                     lead = Some(spec.styles[style as usize].letter_spacing / 2.0);
                 }
                 let mut x = glyphs.offset();
+                if seen != Some(run.index()) {
+                    blank = blank_spaces(run);
+                }
                 let placed = glyphs
                     .glyphs()
-                    .map(|glyph| {
+                    .filter_map(|glyph| {
                         let at = (glyph.id, x + glyph.x, glyph.y);
                         x += glyph.advance;
-                        at
+                        (!blank.contains(&glyph.id)).then_some(at)
                     })
                     .collect();
                 let index = runs.len();
@@ -1978,7 +2145,8 @@ fn arrange(
                 glyph.2 += drawn;
             }
             // Glyph positions are final here.
-            split_pictures(&mut run);
+            let color = spec.styles[run.style as usize].color;
+            split_pictures(&mut run, color);
             paragraph.runs.push(run);
         }
         paragraph.lines.push(Line {
@@ -2420,6 +2588,8 @@ pub mod tests {
             "hebrew" => "Urivf/sdk/tooling/cli/templates/urivf-app/assets/NotoSansHebrew.ttf",
             "arabic" => "Urivf/sdk/tooling/cli/templates/urivf-app/assets/NotoNaskhArabic-Regular.ttf",
             "emoji" => "Urivf/sdk/tooling/cli/templates/urivf-app/assets/NotoColorEmoji.ttf",
+            // Layers of simple shapes, from `color-layers.mjs` beside it.
+            "color" => "Urivf/tests/fonts/ColorLayers.ttf",
             // Roboto with the glyphs of "Urivf abc", packed with fontTools.
             "woff2" => "Urivf/tests/fonts/Roboto-subset.woff2",
             "woff" => "Urivf/tests/fonts/Roboto-subset.woff",
@@ -2778,24 +2948,63 @@ pub mod tests {
         assert!(emoji.iter().all(|run| run.glyphs.is_empty()));
         let (first, second) = (&emoji[0].pictures[0], &emoji[1].pictures[0]);
         // One glyph at one size is one picture, wherever it is drawn.
-        assert_eq!(first.key(&emoji[0].font), second.key(&emoji[1].font));
-        assert!(second.place[0] > first.place[0]);
+        assert_eq!(first.key(emoji[0]), second.key(emoji[1]));
+        assert!(second.origin.0 > first.origin.0);
         // The picture stands inside the grapheme it is drawn for, about as tall as the text.
         let cluster = &laid.clusters[1];
-        assert!(first.place[0] >= cluster.x - 1.0);
-        assert!(first.place[0] + first.place[2] <= cluster.x + cluster.width + 1.0);
+        let (left, top) = (first.origin.0 + first.place[0], first.origin.1 + first.place[1]);
+        assert!(left >= cluster.x - 1.0);
+        assert!(left + first.place[2] <= cluster.x + cluster.width + 1.0);
         assert!(first.place[3] > 20.0 * 0.8 && first.place[3] < 20.0 * 1.5);
         let line = &laid.lines[0];
-        assert!(first.place[1] < line.baseline && first.place[1] + first.place[3] > line.baseline - 20.0);
-        // The strike decodes into pixels with ink in them.
-        let pixels = first.pixels(&emoji[0].font).unwrap();
+        assert!(top < line.baseline && top + first.place[3] > line.baseline - 20.0);
+        // The strike decodes with ink in it, and into halves of it down to the smallest text.
+        let levels = first.levels(&emoji[0].font).unwrap();
+        let sizes: Vec<_> = levels.iter().map(|level| (level.width, level.height)).collect();
+        assert_eq!(sizes, [(136, 128), (68, 64), (34, 32), (17, 16), (9, 8)]);
+        let middle = |level: &Pixels| level.data[((level.height + 1) * level.width / 2 * 4) as usize];
+        assert!(middle(&levels[0]).abs_diff(middle(&levels[2])) < 24);
+        let pixels = &levels[0];
         assert_eq!(pixels.data.len(), (pixels.width * pixels.height * 4) as usize);
-        assert!(pixels.width >= 64 && pixels.height >= 64);
         assert!(pixels.data.chunks(4).filter(|pixel| pixel[3] == 255).count() > 500);
         assert!(pixels.data.chunks(4).all(|pixel| pixel[..3].iter().all(|value| *value <= pixel[3])));
         // A glyph the font holds no picture of cannot be decoded.
         let lost = Picture { glyph: 0xffff, ..first.clone() };
-        assert!(lost.pixels(&emoji[0].font).is_err());
+        assert!(lost.levels(&emoji[0].font).is_err());
+    }
+
+    #[test]
+    fn a_glyph_of_colored_layers_is_a_picture_the_surface_draws() {
+        let mut text = store(&["color"]);
+        let written = |text: &mut Text, color: u32| {
+            let mut input = Input::new("AB", &["Color Layers"]);
+            input.runs = vec![(2.0, 20.0, f64::from(color))];
+            laid(text, &input, 500.0).runs[0].clone()
+        };
+        let run = written(&mut text, 0x8011_2233);
+        assert_eq!((run.glyphs.len(), run.pictures.len()), (0, 2));
+        let [first, second] = &run.pictures[..] else {
+            panic!("two letters, two pictures");
+        };
+        // Two pixels a unit of the size, 20 here, around what the layers cover.
+        assert_eq!(first.drawn_size(), Some((28, 28)));
+        assert_eq!(first.place, [2.0, -14.0, 14.0, 14.0]);
+        assert!((second.origin.0 - first.origin.0 - 18.0).abs() < 0.01);
+        assert!(first.levels(&run.font).is_err());
+        // Only a letter with a layer in the color of the text is another picture in another.
+        let other = written(&mut text, 0xff44_5566);
+        assert_ne!(first.key(&run), other.pictures[0].key(&other));
+        assert_eq!(second.key(&run), other.pictures[1].key(&other));
+        assert_eq!(first.key(&run), written(&mut text, 0xff11_2233).pictures[0].key(&run));
+    }
+
+    #[test]
+    fn spaces_are_left_out_of_the_glyphs_femtovg_draws() {
+        let mut text = store(&["roboto"]);
+        let input = Input::new("a b\u{a0}c", ROBOTO);
+        let laid = laid(&mut text, &input, 500.0);
+        assert_eq!(laid.runs.iter().map(|run| run.glyphs.len()).sum::<usize>(), 3);
+        assert_eq!(laid.clusters.len(), 5);
     }
 
     #[test]

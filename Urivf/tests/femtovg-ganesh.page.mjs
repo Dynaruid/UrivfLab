@@ -13,8 +13,12 @@ import { Radius } from '@urivf/core/ui/radius';
 import { RRect } from '@urivf/core/ui/rrect';
 import { Rect } from '@urivf/core/ui/rect';
 import { Gradient, ImageShader } from '@urivf/core/ui/shader';
+import { ResourceRegistry } from '@urivf/core/hosting/resources';
+import { WebSkiaLibrary } from '/Urivf/engine/skia-web/dist/library.js';
 import { createRuntimeShaderCache } from '/Urivf/engine/skia-web/dist/paint-effects.js';
 import { WebSkiaReplay } from '/Urivf/engine/skia-web/dist/replay.js';
+import { FemtovgViewResources } from '/Urivf/sdk/dist/backends/browser/femtovg/resources.js';
+import { FemtovgTextService } from '/Urivf/sdk/dist/backends/browser/femtovg/text.js';
 import { loadFemtovg } from '@urivf/femtovg-web/loader';
 
 const width = 96,
@@ -497,6 +501,20 @@ const groups = {
         const imageFilter = ImageFilter.blur({ sigmaX: 4, sigmaY: 0 });
         layer(c, null, new Paint({ imageFilter }), over);
       },
+      // Past 8 device pixels both renderers blur a smaller copy.
+      'layer, wide': (c) => {
+        const imageFilter = ImageFilter.blur({ sigmaX: 8, sigmaY: 8 });
+        layer(c, null, new Paint({ imageFilter }), over);
+      },
+      'layer, very wide': (c) => {
+        const imageFilter = ImageFilter.blur({ sigmaX: 20, sigmaY: 20 });
+        layer(c, null, new Paint({ imageFilter }), over);
+      },
+      'layer, wide on one axis': (c) => {
+        const imageFilter = ImageFilter.blur({ sigmaX: 2, sigmaY: 16 });
+        layer(c, null, new Paint({ imageFilter }), over);
+      },
+      'rect, wide': (c) => c.drawRect(box(20, 16, 56, 32), fill(0xff000000, blurry('normal', 12))),
       rect: (c) => c.drawRect(box(20, 16, 56, 32), fill(0xff000000, blurry('normal', 3))),
       rounded: (c) => c.drawRRect(round(20, 16, 56, 32, 10), fill(blue, blurry('normal', 4))),
       circle: (c) => c.drawCircle(at(48, 32), 16, fill(red, blurry('normal', 4))),
@@ -550,6 +568,221 @@ Object.assign(groups.shadows.frames, {
   star: (c) => c.drawShadow(star(48, 32, 24), 0xff000000, 6, true, 2),
 });
 
+/** `words` laid out with these options and drawn at a place: `[words, x, y, options]`. */
+const write = (...parts) => {
+  const draw = (c, text) => {
+    for (const [content, x, y, options] of parts)
+      c.addCommands([{ op: 'paragraph', resource: text(content, options), x, y }]);
+  };
+  return Object.assign(draw, { text: true });
+};
+/** The same words with `change` made to the canvas around them. */
+const inside = (change, words) =>
+  Object.assign(
+    (c, text) => {
+      c.save();
+      change(c);
+      words(c, text);
+      c.restore();
+    },
+    { text: true },
+  );
+/**
+ * Skia thickens dark text and thins light text a little, and femtovg paints the coverage as it
+ * is. A color between the two shows what else differs.
+ */
+const plainInk = { light: 0xff1e88e5, dark: 0xff1e88e5 };
+const styled = (style, more) => ({ ...more, style });
+const korean = { font: 'Noto Sans KR', locale: 'ko' };
+groups.text = {
+  once: true,
+  frames: {
+    label: write(
+      ['Label small 11 0123', 2, 2, { fontSize: 11 }],
+      ['The quick brown fox', 2, 18, { fontSize: 11 }],
+      ['jumps over (it), $4.', 2, 34, { fontSize: 11 }],
+    ),
+    body: write(['Body text 14', 2, 2, { fontSize: 14 }], ['Rhythm, 16', 2, 26, { fontSize: 16 }]),
+    title: write(['Title 22', 2, 14, { fontSize: 22 }]),
+    'moved by parts of a pixel': write(
+      ['Illicit 12', 2.1, 2.2, { fontSize: 12 }],
+      ['Illicit 12', 2.35, 18.45, { fontSize: 12 }],
+      ['Illicit 12', 2.6, 34.7, { fontSize: 12 }],
+    ),
+    Korean: write(
+      ['다람쥐 헌 쳇바퀴', 2, 2, { ...korean, fontSize: 12 }],
+      ['한글과 영문 mix', 2, 24, { ...korean, fontSize: 14 }],
+    ),
+    'Korean, bold': write([
+      '굵은 글자 Bold',
+      2,
+      16,
+      styled({ fontWeight: 700 }, { ...korean, fontSize: 14 }),
+    ]),
+    headline: write(['Rag', 2, 2, { fontSize: 45 }]),
+    display: write(['Rg', 2, -6, { fontSize: 57 }]),
+    'display, larger': write(['Rg', -8, -20, { fontSize: 90 }]),
+    'widened to bold': write(
+      ['Synthetic', 2, 2, styled({ fontWeight: 700 }, { fontSize: 14 })],
+      ['Bold 24', 2, 26, styled({ fontWeight: 700 }, { fontSize: 24 })],
+    ),
+    'leaning to italic': write(
+      ['Synthetic', 2, 2, styled({ fontStyle: 'italic' }, { fontSize: 14 })],
+      ['Italic 24', 2, 26, styled({ fontStyle: 'italic' }, { fontSize: 24 })],
+    ),
+    'bold and italic': write([
+      'Both 24',
+      2,
+      16,
+      styled({ fontWeight: 700, fontStyle: 'italic' }, { fontSize: 24 }),
+    ]),
+    stroked: write(
+      ['Bo', 2, 0, styled({ foreground: stroke(red, 1).snapshot() }, { fontSize: 40 })],
+      ['Bo', 50, 10, styled({ foreground: stroke(blue, 3).snapshot() }, { fontSize: 30 })],
+    ),
+    translucent: write([
+      'Faint words',
+      2,
+      16,
+      styled({ foreground: fill(0x801e88e5).snapshot() }, { fontSize: 16 }),
+    ]),
+    'widened and translucent': write([
+      'Faint 24',
+      2,
+      16,
+      styled({ fontWeight: 700, foreground: fill(0x801e88e5).snapshot() }, { fontSize: 24 }),
+    ]),
+    decorated: write(
+      ['Under', 2, 2, styled({ decoration: 1, decorationColor: red }, { fontSize: 16 })],
+      ['Through', 40, 2, styled({ decoration: 4 }, { fontSize: 14 })],
+      [
+        'Wavy',
+        2,
+        30,
+        styled({ decoration: 1, decorationStyle: 'wavy', decorationColor: blue }, { fontSize: 16 }),
+      ],
+      ['Dots', 50, 30, styled({ decoration: 1, decorationStyle: 'dotted' }, { fontSize: 16 })],
+    ),
+    'sharp shadow': write([
+      'Shade',
+      2,
+      12,
+      styled(
+        { shadows: [{ color: 0xa0e53935, offset: { x: 2, y: 2 }, blurSigma: 0 }] },
+        { fontSize: 28 },
+      ),
+    ]),
+    enlarged: inside((c) => c.scale(1.5, 1.5), write(['Scale', 2, 6, { fontSize: 14 }])),
+    'clipped by a box': inside(
+      (c) => c.clipRect(box(8.5, 8.5, 60, 24)),
+      write(['Clipped', 2, 8, { fontSize: 24 }]),
+    ),
+  },
+};
+groups['text in ink'] = {
+  once: true,
+  ink: { light: 0xff1d1b20, dark: 0xffe6e0e9 },
+  frames: Object.fromEntries(
+    ['label', 'body', 'title', 'Korean', 'headline', 'widened to bold'].map((name) => [
+      name,
+      groups.text.frames[name],
+    ]),
+  ),
+};
+groups['turned text'] = {
+  frames: {
+    turned: inside(
+      (c) => c.transform(turned(0.2, 48, 32)),
+      write(['Turned', 12, 20, { fontSize: 18 }]),
+    ),
+    'a quarter': inside(
+      (c) => c.transform(turned(Math.PI / 2, 48, 32)),
+      write(['Down', 26, 20, { fontSize: 18 }]),
+    ),
+    stretched: inside((c) => c.scale(1.6, 1), write(['Wide', 4, 14, { fontSize: 20 }])),
+    small: inside(
+      (c) => c.transform(turned(-0.1, 48, 32)),
+      write(['Turned small text', 4, 26, { fontSize: 11 }]),
+    ),
+  },
+};
+groups['text layers'] = {
+  frames: {
+    faded: Object.assign(
+      (c, text) =>
+        layer(c, null, fill(0x80000000), () =>
+          write(['Faded', 2, 2, { fontSize: 22 }], ['words', 2, 30, { fontSize: 22 }])(c, text),
+        ),
+      { text: true },
+    ),
+    'soft shadow': write([
+      'Shade',
+      4,
+      12,
+      styled(
+        { shadows: [{ color: 0xffe53935, offset: { x: 1, y: 2 }, blurSigma: 3 }] },
+        { fontSize: 28 },
+      ),
+    ]),
+    'two shadows': write([
+      'Glow',
+      8,
+      14,
+      styled(
+        {
+          shadows: [
+            { color: 0xff1e88e5, offset: { x: 0, y: 0 }, blurSigma: 6 },
+            { color: 0x80000000, offset: { x: 1, y: 1 }, blurSigma: 1 },
+          ],
+        },
+        { fontSize: 26 },
+      ),
+    ]),
+    'clipped round': inside(
+      (c) => c.clipRRect(round(8, 10, 70, 30, 14)),
+      write(['Clipped', 2, 8, { fontSize: 24 }]),
+    ),
+  },
+};
+groups.emoji = {
+  frames: {
+    small: write(['\u{1f600}\u{1f44d}\u{1f3fd}\u{2764}\u{fe0f}', 2, 16, { fontSize: 14 }]),
+    large: write(['\u{1f600}\u{1f680}', 2, 4, { fontSize: 32 }]),
+    'beside words': write(['Hi \u{1f600} there', 2, 16, { fontSize: 14 }]),
+    'at parts of a pixel': write(['\u{1f600}', 4.3, 10.6, { fontSize: 24 }]),
+    turned: inside(
+      (c) => c.transform(turned(0.4, 48, 32)),
+      write(['\u{1f600}', 32, 12, { fontSize: 28 }]),
+    ),
+    faded: write([
+      '\u{1f600}\u{1f680}',
+      2,
+      10,
+      styled({ foreground: fill(0x80000000).snapshot() }, { fontSize: 28 }),
+    ]),
+  },
+};
+/** Letters of colored layers, one for each thing `fonts/color-layers.mjs` asks of a renderer. */
+const layered = { font: 'Color Layers', fontSize: 30, color: 0xff6750a4 };
+groups['color layers'] = {
+  frames: {
+    'flat, in the color of the text': write(['A', 4, 14, layered]),
+    'line and circle gradients': write(['B', 4, 14, layered]),
+    'sweep gradient': write(['C', 4, 14, layered]),
+    'blended, in a clip': write(['D', 4, 14, layered]),
+    'combined with what they cover': write(['E', 4, 14, layered]),
+    'through a shape': write(['F', 4, 14, layered]),
+    small: write(['ABCDEF', 2, 20, { ...layered, fontSize: 14 }]),
+    turned: inside((c) => c.transform(turned(0.4, 48, 32)), write(['BD', 20, 12, layered])),
+    faded: write([
+      'AB',
+      4,
+      12,
+      { ...styled({ foreground: fill(0x806750a4).snapshot() }), ...layered, color: undefined },
+    ]),
+  },
+};
+
 /** Shadows of other shapes than rectangles, circles and rounded rectangles are blurred. */
 const apart = new Set(['star']);
 
@@ -576,9 +809,9 @@ function sized(scale) {
   return { metrics, canvas };
 }
 
-function record(metrics, draw, ground) {
+function record(metrics, draw, ground, text) {
   const canvas = new Canvas();
-  draw(canvas);
+  draw(canvas, text);
   return freezeFrame({ owner, sequence: ++sequence, metrics }, [
     { op: 'clear', color: ground },
     ...canvas.commands,
@@ -595,8 +828,45 @@ function read(canvas) {
   return context.getImageData(0, 0, copy.width, copy.height);
 }
 
+const fontFiles = {
+  Roboto: '/sample/urivf-testbed-app-3/assets/fonts/Roboto-regular.ttf',
+  'Noto Sans KR': '/Urivf/sdk/tooling/cli/templates/urivf-app/assets/NotoSansKR.ttf',
+  'Noto Color Emoji': '/Urivf/sdk/tooling/cli/templates/urivf-app/assets/NotoColorEmoji.ttf',
+  'Color Layers': '/Urivf/tests/fonts/ColorLayers.ttf',
+};
+const fonts = {};
+for (const [family, file] of Object.entries(fontFiles))
+  fonts[family] = new Uint8Array(await (await fetch(file)).arrayBuffer());
+
+/** Lays text out with one renderer's own service, each text once. */
+function layouts(service) {
+  const registry = new ResourceRegistry();
+  service.bind(registry);
+  const ids = Object.fromEntries(
+    Object.entries(fonts).map(([family, bytes]) => [family, service.registerFont(family, bytes)]),
+  );
+  const kept = new Map();
+  return (color) =>
+    (content, { font = 'Roboto', ...options } = {}) => {
+      const input = {
+        text: content,
+        width: 400,
+        font: ids[font],
+        fontSize: 16,
+        color,
+        locale: 'en',
+        direction: 'ltr',
+        scale: 1,
+        ...options,
+      };
+      const key = JSON.stringify(input);
+      if (!kept.has(key)) kept.set(key, service.layout(input).resource);
+      return kept.get(key);
+    };
+}
+
 /** Draws with CanvasKit as the Ganesh profile does: its surface, its replay. */
-function ganesh(ck, canvas) {
+function ganesh(ck, canvas, library) {
   const handle = ck.GetWebGLContext(canvas, {
     majorVersion: 2,
     alpha: 1,
@@ -627,7 +897,7 @@ function ganesh(ck, canvas) {
     ck,
     {
       image: (key) => pictures.get(key),
-      paragraph: () => undefined,
+      paragraph: (key) => library.paragraphs.get(key),
       picture() {
         throw new Error('no pictures');
       },
@@ -649,12 +919,23 @@ GPUCommandEncoder.prototype.beginRenderPass = function (...parameters) {
   return beginRenderPass.apply(this, parameters);
 };
 
-async function femtovg(runtime, api, canvas) {
+async function femtovg(runtime, api, canvas, service) {
   const surface = await runtime.open(canvas, api);
   const ids = Object.keys(images);
   for (const [index, { width, height, pixels }] of Object.values(images).entries())
     surface.registerImage(index + 1, 1, width, height, pixels);
-  const resolve = ({ id }) => ({ id: ids.indexOf(id) + 1, generation: 1 });
+  const paragraphs = new Map();
+  const resolve = (resource) => {
+    const image = ids.indexOf(resource.id) + 1;
+    if (image) return { id: image, generation: 1 };
+    if (!paragraphs.has(resource.id)) {
+      const id = 100 + paragraphs.size;
+      const { resources, stored } = service.source(resource);
+      surface.registerStoredParagraph(id, 1, resources, stored);
+      paragraphs.set(resource.id, id);
+    }
+    return { id: paragraphs.get(resource.id), generation: 1 };
+  };
   const { width: right, height: bottom } = canvas;
   return {
     surface,
@@ -709,21 +990,29 @@ try {
   const root = new URL('/Urivf/engine/femtovg-web/dist/runtime/', location.href);
   const manifest = await (await fetch(new URL('manifest.json', root))).json();
   const runtime = await loadFemtovg(root, manifest);
+  const library = new WebSkiaLibrary(ck, () => document.createElement('canvas'), owner);
+  const viewResources = new FemtovgViewResources(owner, () => runtime.openResources());
+  const service = new FemtovgTextService(owner, viewResources.shared);
+  const texts = { ganesh: layouts(library), femtovg: layouts(service) };
   const scales = [2, 1.25];
   for (const scale of scales) {
     const { metrics, canvas } = sized(scale);
-    const reference = ganesh(ck, canvas());
-    const webgpu = await femtovg(runtime, 'webgpu', canvas());
-    const webgl2 = await femtovg(runtime, 'webgl2', canvas());
-    for (const [group, { once, frames }] of Object.entries(groups)) {
+    const reference = ganesh(ck, canvas(), library);
+    const webgpu = await femtovg(runtime, 'webgpu', canvas(), service);
+    const webgl2 = await femtovg(runtime, 'webgl2', canvas(), service);
+    for (const [group, { once, ink = plainInk, frames }] of Object.entries(groups)) {
       if (wanted && group !== wanted) continue;
       for (const [name, draw] of Object.entries(frames))
         for (const [ground, color] of Object.entries(grounds)) {
-          const frame = record(metrics, draw, color);
           const entry = { group, name, ground, scale, once: Boolean(once) && !apart.has(name) };
           results.frames.push(entry);
           try {
-            const expected = reference(frame, scale);
+            // Each renderer lays text out itself, so its frame names layouts of its own.
+            const expected = reference(
+              record(metrics, draw, color, texts.ganesh(ink[ground])),
+              scale,
+            );
+            const frame = record(metrics, draw, color, texts.femtovg(ink[ground]));
             const gpu = webgpu.draw(frame, scale);
             const gl = webgl2.draw(frame, scale);
             entry.passes = [gpu.passes, gl.passes];

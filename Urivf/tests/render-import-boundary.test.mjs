@@ -198,3 +198,21 @@ test('the Vite entry leaves the runtime manifests to the SDK', () => {
   assert.doesNotMatch(client, /native-manifest\.json|manifest\.json|canvasKitManifest/);
   assert.match(client, /prepareWebGraphics\(render\)/);
 });
+
+test('the femtovg engine reaches the GPU from three files, and femtovg from two', () => {
+  const rust = path.join(urivf, 'engine/femtovg-web/rust');
+  const users = (crate) =>
+    fs
+      .readdirSync(rust)
+      .filter((file) =>
+        fs
+          .readFileSync(path.join(rust, file), 'utf8')
+          .split('\n')
+          // Comments may name either.
+          .some((line) => new RegExp(`\\b${crate}::`).test(line.replace(/\/\/.*/, ''))),
+      )
+      .sort();
+  // What reads frames, plans passes and lays text out builds and runs without a GPU.
+  assert.deepEqual(users('wgpu'), ['effect.rs', 'passes.rs', 'web.rs']);
+  assert.deepEqual(users('femtovg'), ['passes.rs', 'web.rs']);
+});

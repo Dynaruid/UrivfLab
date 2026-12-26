@@ -6,29 +6,35 @@
 //!
 //! Plan textures come from a pool kept by size across frames. A texture goes back to the pool
 //! after the last pass that uses it, so a later pass of the same frame may draw into it: the
-//! passes reach the GPU in their order, and no pass reads the texture it writes.
+//! passes reach the GPU in their order, and no pass reads the texture it writes. The textures
+//! femtovg makes inside a scene pass come back too (`LayerTextures`).
 //!
 //! Effects follow the contract `urivf-wgsl` compiles for: input texture at 0/0, its sampler at
 //! 0/1, the 32-byte frame block at 0/2 and the parameter block at 1/0; `uv` runs bottom-up over
 //! the output, and input and output textures hold the region bottom-up. The WGSL runs with the
 //! parameter block in WGSL layout.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use femtovg::renderer::{WGPURenderOutput, WGPURenderer};
 use femtovg::{
-    BlendFactor, Canvas, Color, CompositeOperation, FillRule as Rule, ImageFilter, ImageFlags,
-    ImageId, ImageInfo, LayerEffects, LineCap, LineJoin, Paint, Path, PixelFormat, Transform2D,
+    BlendFactor, Canvas, Color, CompositeOperation, ErrorKind, FillRule as Rule, FontId,
+    ImageFilter, ImageFlags, ImageId, ImageInfo, LayerEffects, LineCap, LineJoin, Paint, Path,
+    PixelFormat, PositionedGlyph, TextContext, Transform2D,
 };
 use kurbo::{Affine, Cap, Join, PathEl, Rect, Stroke};
-use peniko::{BlendMode, Compose, Mix};
-use wasm_bindgen::JsValue;
+use peniko::{BlendMode, Compose, FontData, Mix, WeakBlob};
+use wasm_bindgen::prelude::{Closure, JsValue};
+use wasm_bindgen::JsCast;
 
-use crate::draws::{reads_backdrop, Draw, DrawList, Ink, Layer, Step, Stop};
+use crate::draws::{reads_backdrop, Draw, DrawList, Ink, Layer, Step, Stop, Text};
 use crate::effect::{Program, Programs, Wgsl};
 use crate::geometry::FillRule;
 use crate::plan::{Area, Pass, Plan, PLAN_TEXTURES};
 use crate::scene::Shape;
+use crate::spares::Spares;
 
 /// Frames a pooled texture stays without being used.
 const KEEP_FRAMES: u64 = 3;
@@ -37,6 +43,15 @@ const KEEP_REGIONS: u64 = 120;
 /// Bytes of texture the layers of one scene may take at one time. A scene that needs more is
 /// refused: femtovg would draw it without some of its layers.
 pub const LAYER_BYTES: usize = 1 << 30;
+/// Pixels to a side of a texture of femtovg's glyph atlas.
+const ATLAS_PAGE: u32 = 512;
+const ATLAS_PAGE_BYTES: usize = (ATLAS_PAGE * ATLAS_PAGE * 4) as usize;
+/// Bytes the glyph atlas may have when a frame begins. femtovg adds a texture when the others
+/// are full and never takes a glyph out, so a surface past this starts it again.
+const ATLAS_BYTES: usize = 64 * 1024 * 1024;
+/// Bytes of fonts nothing else holds any more that femtovg may keep. It has no way to let go of
+/// one.
+const LEFT_FONT_BYTES: usize = 32 * 1024 * 1024;
 
 fn fail(stage: &str, detail: impl std::fmt::Display) -> JsValue {
     crate::web::fail(stage, detail)
@@ -169,6 +184,7 @@ struct Replay<'a> {
     canvas: &'a mut Canvas<WGPURenderer>,
     /// The image each textured draw of the list samples, in their order.
     images: std::vec::IntoIter<Sampled>,
+    fonts: &'a mut Fonts,
     /// Maps the list's target pixels to those of the open layers' stores, innermost last:
     /// femtovg moves a layer so that its store starts at its first pixel.
     stores: Vec<Affine>,
@@ -208,6 +224,7 @@ impl Replay<'_> {
         for step in steps {
             match step {
                 Step::Draw(draw) => self.draw(draw),
+                Step::Text(text) => self.text(text),
                 Step::Clip {
                     transform,
                     shape,
@@ -269,6 +286,26 @@ impl Replay<'_> {
             None => self
                 .canvas
                 .fill_path(&path, &paint.with_fill_rule(rule(draw.rule))),
+        }
+    }
+
+    fn text(&mut self, text: &Text) {
+        self.cut(text.scissor);
+        self.place(Affine::IDENTITY);
+        self.canvas.set_global_alpha(text.alpha);
+        join(self.canvas, text.blend);
+        let paint = Paint::color(color(text.color)).with_font_size(text.size);
+        let glyphs = text
+            .glyphs
+            .iter()
+            .map(|&(glyph_id, x, y)| PositionedGlyph { x, y, glyph_id });
+        let drawn = self
+            .fonts
+            .id(&text.font)
+            .and_then(|font| self.canvas.fill_glyph_run(font, &text.coords, glyphs, &paint));
+        // femtovg draws none of a run with a glyph wider than a texture of its atlas.
+        if drawn.is_err() {
+            self.draw(&text.outlined());
         }
     }
 
@@ -334,6 +371,181 @@ impl Replay<'_> {
             }
         }
     }
+}
+
+type Size = (u32, u32);
+
+/// The textures of femtovg's layers and blurs on WebGPU, which come back for the next ones.
+///
+/// femtovg deletes them at every flush, and a frame flushes it once for each scene pass. A
+/// browser takes the memory of a texture back only when it collects the garbage, so fourteen
+/// small ones made anew in every frame kept the GPU process busy for 14 ms a frame on
+/// Direct3D 12. femtovg has no way to be given textures, so the browser's device is asked in
+/// its place: while a scene pass is recorded, `createTexture` of this one device answers with
+/// a texture an earlier pass is through with. femtovg clears or overwrites the whole of a layer
+/// before it reads it. The passes reach the GPU in their order, so the next pass of the same
+/// frame may already take it.
+pub struct LayerTextures {
+    device: js_sys::Object,
+    state: Rc<RefCell<LayerState>>,
+    /// The function the device has in place of its own.
+    _create: Closure<dyn FnMut(JsValue) -> Result<JsValue, JsValue>>,
+}
+
+#[derive(Default)]
+struct LayerState {
+    recording: bool,
+    /// Textures given to the pass being recorded.
+    used: Vec<(Size, JsValue)>,
+    spares: Spares<Size, JsValue>,
+}
+
+impl LayerTextures {
+    /// `None` on WebGL2, whose driver makes textures without a wait.
+    pub fn new(device: &wgpu::Device) -> Option<Self> {
+        let device: js_sys::Object = device.as_webgpu()?.clone().unchecked_into();
+        let original: js_sys::Function = js_sys::Reflect::get(&device, &"createTexture".into())
+            .ok()?
+            .dyn_into()
+            .ok()?;
+        let state = Rc::new(RefCell::new(LayerState::default()));
+        let create = Closure::new({
+            let (device, state) = (device.clone(), state.clone());
+            move |descriptor: JsValue| {
+                let size = match state.borrow().recording {
+                    true => layer_size(&descriptor),
+                    false => None,
+                };
+                let Some(size) = size else {
+                    return original.call1(&device, &descriptor);
+                };
+                let spare = state.borrow_mut().spares.take(&size);
+                let texture = match spare {
+                    Some(texture) => texture,
+                    None => original.call1(&device, &descriptor)?,
+                };
+                state.borrow_mut().used.push((size, texture.clone()));
+                Ok(texture)
+            }
+        });
+        js_sys::Reflect::set(&device, &"createTexture".into(), create.as_ref()).ok()?;
+        Some(Self {
+            device,
+            state,
+            _create: create,
+        })
+    }
+
+    /// Begins a scene pass: the textures made from here to `flushed` are femtovg's.
+    fn record(&self) {
+        self.state.borrow_mut().recording = true;
+    }
+
+    /// femtovg was flushed and has let its layers go.
+    fn flushed(&self) {
+        let mut state = self.state.borrow_mut();
+        state.recording = false;
+        for (size, texture) in std::mem::take(&mut state.used) {
+            state.spares.give(size, texture);
+        }
+    }
+
+    /// Ends a frame and destroys what the last ones had no use for.
+    fn end_frame(&self) {
+        // A pass that failed may not have been flushed.
+        self.flushed();
+        let idle = self.state.borrow_mut().spares.end_frame(KEEP_FRAMES);
+        destroy_all(idle);
+    }
+}
+
+impl Drop for LayerTextures {
+    fn drop(&mut self) {
+        // The device has its own function again, below the one taken away here.
+        let _ = js_sys::Reflect::delete_property(&self.device, &"createTexture".into());
+        destroy_all(self.state.borrow_mut().spares.clear());
+    }
+}
+
+fn destroy_all(textures: Vec<JsValue>) {
+    for texture in textures {
+        if let Ok(destroy) = js_sys::Reflect::get(&texture, &"destroy".into()) {
+            let _ = destroy
+                .unchecked_into::<js_sys::Function>()
+                .call0(&texture);
+        }
+    }
+}
+
+/// The size of a texture femtovg makes for a layer, a blur or a filter. The others it makes
+/// keep what is in them: glyphs in pages of one size, gradients in one row, and masks in one
+/// channel.
+fn layer_size(descriptor: &JsValue) -> Option<Size> {
+    let get = |of: &JsValue, name: &str| js_sys::Reflect::get(of, &name.into()).ok();
+    let number = |of: &JsValue, name: &str| Some(get(of, name)?.as_f64()? as u32);
+    let label = get(descriptor, "label")?;
+    let named = label.as_string().is_some_and(|label| !label.is_empty());
+    if named || get(descriptor, "format")?.as_string()? != "rgba8unorm" {
+        return None;
+    }
+    let extent = get(descriptor, "size")?;
+    let size = (number(&extent, "width")?, number(&extent, "height")?);
+    let levels = number(descriptor, "mipLevelCount").unwrap_or(1);
+    let drawn = wgpu::TextureUsages::RENDER_ATTACHMENT.bits();
+    let layer = levels == 1
+        && number(descriptor, "usage")? & drawn != 0
+        && size != (ATLAS_PAGE, ATLAS_PAGE)
+        && size.1 > 1;
+    layer.then_some(size)
+}
+
+/// The fonts of a canvas, by the file and the face in it. femtovg shares the bytes with the
+/// layouts that chose them.
+#[derive(Default)]
+pub struct Fonts {
+    context: TextContext,
+    ids: HashMap<(u64, u32), (FontId, WeakBlob<u8>)>,
+}
+
+impl Fonts {
+    /// The name femtovg has for a font, given to it the first time.
+    pub fn id(&mut self, font: &FontData) -> Result<FontId, ErrorKind> {
+        let key = (font.data.id(), font.index);
+        if let Some((id, _)) = self.ids.get(&key) {
+            return Ok(*id);
+        }
+        let id = self
+            .context
+            .add_shared_font_with_index(font.data.clone(), font.index)?;
+        self.ids.insert(key, (id, font.data.downgrade()));
+        Ok(id)
+    }
+
+    /// A canvas that draws with these fonts.
+    pub fn canvas(&self, renderer: WGPURenderer) -> Result<Canvas<WGPURenderer>, ErrorKind> {
+        let mut canvas = Canvas::new_with_text_context(renderer, self.context.clone())?;
+        // `plan` refuses a frame whose layers need more, before femtovg would leave some out.
+        // The work of a blur is bounded by the same layers.
+        canvas.set_transient_image_budget(2 * LAYER_BYTES);
+        canvas.set_filter_work_budget(u64::MAX);
+        Ok(canvas)
+    }
+
+    /// Bytes of the fonts only femtovg still holds.
+    fn left_bytes(&self) -> usize {
+        self.ids
+            .values()
+            .filter_map(|(_, font)| font.upgrade())
+            // One is femtovg's, and one was made to count.
+            .filter(|font| font.strong_count() <= 2)
+            .map(|font| font.len())
+            .sum()
+    }
+}
+
+/// Bytes of the textures femtovg's glyph atlas has.
+pub fn atlas_bytes(canvas: &Canvas<WGPURenderer>) -> usize {
+    canvas.debug_inspector_get_font_textures().len() * ATLAS_PAGE_BYTES
 }
 
 /// Textures registered with femtovg, which a draw names by an identity of its own.
@@ -613,6 +825,9 @@ pub fn execute(
         executor.destroy(texture);
     }
     executor.passes.images.end_frame(executor.renderer);
+    if let Some(layers) = &executor.passes.layers {
+        layers.end_frame();
+    }
     result
 }
 
@@ -706,7 +921,9 @@ struct GpuProgram {
 /// Effect state of a surface.
 pub struct GpuPasses {
     pub pool: Pool,
+    pub fonts: Fonts,
     pub images: Images,
+    layers: Option<LayerTextures>,
     programs: HashMap<u32, GpuProgram>,
     vertex: Option<wgpu::ShaderModule>,
     capture: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
@@ -717,10 +934,12 @@ pub struct GpuPasses {
 }
 
 impl GpuPasses {
-    pub fn new(std140_blocks: bool) -> Self {
+    pub fn new(device: &wgpu::Device, std140_blocks: bool) -> Self {
         Self {
             pool: Pool::new(),
+            fonts: Fonts::default(),
             images: Images::default(),
+            layers: LayerTextures::new(device),
             programs: HashMap::new(),
             vertex: None,
             capture: None,
@@ -728,6 +947,27 @@ impl GpuPasses {
             sampler: None,
             std140_blocks,
         }
+    }
+
+    /// Puts a new canvas in place of one whose glyph atlas or fonts outgrew their bounds. Call
+    /// it between frames, when the old one holds no draws.
+    pub fn renew(
+        &mut self,
+        canvas: &mut Canvas<WGPURenderer>,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<(), JsValue> {
+        if atlas_bytes(canvas) <= ATLAS_BYTES && self.fonts.left_bytes() <= LEFT_FONT_BYTES {
+            return Ok(());
+        }
+        self.fonts = Fonts::default();
+        *canvas = self
+            .fonts
+            .canvas(WGPURenderer::new(device.clone(), queue.clone()))
+            .map_err(|error| fail("frame-render", error))?;
+        // The names were the old canvas's.
+        self.images.ids.clear();
+        Ok(())
     }
 
     /// Forgets the pipeline of a program registered again.
@@ -1064,6 +1304,9 @@ impl GpuFrame<'_> {
             Some(GpuTexture { texture, view }) => (view, (texture.width(), texture.height())),
             None => (self.canvas, self.size),
         };
+        if let Some(layers) = &self.passes.layers {
+            layers.record();
+        }
         let canvas = &mut *self.renderer;
         canvas.set_size(width, height, 1.0);
         // The content a layer blends with is read from a texture femtovg draws, so such a
@@ -1078,6 +1321,7 @@ impl GpuFrame<'_> {
         let mut replay = Replay {
             canvas,
             images: images.into_iter(),
+            fonts: &mut self.passes.fonts,
             stores: Vec::new(),
             lost: 0,
         };
@@ -1100,6 +1344,9 @@ impl GpuFrame<'_> {
             height,
             format: self.format,
         }));
+        if let Some(layers) = &self.passes.layers {
+            layers.flushed();
+        }
         if lost > 0 {
             // The list stays below the budget, so the textures are larger than its count.
             return Err(fail(

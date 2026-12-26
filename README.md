@@ -36,8 +36,6 @@ Compatible `build()` edits in app-owned TypeScript widgets reload in the current
 
 ### Compare render profiles
 
-**The femtovg profiles are under construction.** They draw shapes, images, gradients and layers, but not text, and stop a view whose frame has any, so they cannot show an app yet. Use `ganesh-webgl2` to run one.
-
 Append `?profile=femtovg-webgpu&renderMode=direct` or `?profile=femtovg-webgl2&renderMode=direct` to the Testbed 3 Web URL. Clear the query and reload to return to Ganesh. In another app, set `urivf.renderProfiles` in package.json and rebuild. The first entry is the default. Omitting the list ships Ganesh alone.
 
 ```json
@@ -47,14 +45,12 @@ Append `?profile=femtovg-webgpu&renderMode=direct` or `?profile=femtovg-webgl2&r
 | Profile | Execution | Browser requirement | Tested scope |
 | --- | --- | --- | --- |
 | ganesh-webgl2 | direct, auto, worker | WebGL2 | Existing default |
-| femtovg-webgpu | direct, auto resolves to direct | WebGPU and WebAssembly SIMD. Every browser with WebGPU has SIMD | Windows Chromium. Requires a secure context and adapter |
-| femtovg-webgl2 | direct, auto resolves to direct | WebGL2 and WebAssembly SIMD: Chrome 91, Firefox 89, Safari 16.4 or later | Windows Chromium. Dialogs stay in the app |
+| femtovg-webgpu | direct, auto resolves to direct | WebGPU | Windows Chromium and WebView2. Requires a secure context and adapter |
+| femtovg-webgl2 | direct, auto resolves to direct | WebGL2 | Windows Chromium and WebView2. Dialogs stay in the app |
 
-The femtovg runtime is compiled with WebAssembly SIMD. In a browser without it a femtovg profile fetches no runtime and stops with a `wasm-simd` error.
+Android 13 x64 emulator testing with WebView 109 covered Ganesh. WebGPU was unavailable there. Physical Android devices remain unverified. The femtovg profiles have run in Windows Chromium and in WebView2, not on Android.
 
-Android 13 x64 emulator testing with WebView 109 covered Ganesh. WebGPU was unavailable there. Physical Android devices remain unverified. The femtovg profiles have run in Windows Chromium alone.
-
-A femtovg view loads no CanvasKit. The femtovg runtime decodes images, answers path queries and lays out paragraphs. It reads TrueType, OpenType, WOFF and WOFF2 fonts, and lines break where Ganesh breaks them. Over an OS control in Tauri, a femtovg profile shows only the foreground that can be sent as shapes. An app that lists only femtovg profiles neither installs nor ships CanvasKit or any Skia package, and therefore cannot place OS controls in Tauri. There is no automatic profile switch, and a profile whose API is missing does not open on the other API. [Configuration](Urivf/sdk/tooling/cli/README.md) · [Device results](history/26/12/19/work5-summary.md#플랫폼별-확인-결과)
+A femtovg view loads no CanvasKit. The femtovg runtime decodes images, draws captures, answers path queries and lays out paragraphs, and it draws text as glyphs. It reads TrueType, OpenType, WOFF and WOFF2 fonts. Text stands and breaks where Ganesh puts it. Small dark text comes out heavier than with Ganesh, and small light text on a dark ground thinner. Over an OS control in Tauri, a femtovg profile shows only the foreground that can be sent as shapes. An app that lists only femtovg profiles neither installs nor ships CanvasKit or any Skia package, and therefore cannot place OS controls in Tauri. An effect that has SkSL or GLSL and no WGSL stops the view, and so does a gradient that repeats or mirrors. There is no automatic profile switch, and a profile whose API is missing does not open on the other API. [Configuration](Urivf/sdk/tooling/cli/README.md) · [Device results](history/26/12/19/work5-summary.md#플랫폼별-확인-결과)
 
 ### Sample deployment helper
 

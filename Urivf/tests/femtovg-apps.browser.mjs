@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// node Urivf/tests/femtovg-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier|frames|simd
-// The samples show text, images and effects: a femtovg profile draws none of them until
-// femtovg-draws.mjs says so. Build the corresponding release Web samples first (see history/26/12/19/work5-summary.md).
-// Cupertino must be built with all three profiles for its comparison. Images and counters stay
-// in memory.
+// node Urivf/tests/femtovg-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier|frames
+// Compares the built samples on the femtovg profiles with Ganesh. Build the corresponding
+// release Web samples first (see history/26/12/19/work5-summary.md). Cupertino must be built
+// with all three profiles for its comparison. Images and counters stay in memory.
 // `frames [home|blur|testbed]` prints the cost of a drawn frame (see
 // history/26/12/20/work6-summary.md).
 // `paths ganesh` is for a Testbed built with `renderProfiles: ["ganesh-webgl2"]` alone: it
@@ -843,43 +842,6 @@ async function frames() {
       );
   }
 }
-// A browser without WebAssembly SIMD cannot start the femtovg runtime. The view says why and
-// stops: it fetches no runtime file, tries nothing again and does not draw with Ganesh.
-async function simd() {
-  for (const profile of profiles.slice(1)) {
-    const p = await browser.newPage({ viewport, serviceWorkers: 'block' });
-    try {
-      await p.addInitScript(() => {
-        window.probes = 0;
-        const validate = WebAssembly.validate;
-        // The loader's probe is the one module this small.
-        WebAssembly.validate = (bytes) =>
-          bytes.byteLength < 64 ? (window.probes++, false) : validate(bytes);
-      });
-      await p.goto((await origin('test')) + '?profile=' + profile);
-      const alert = p.locator('[role=alert]');
-      await alert.waitFor({ timeout: 12000 });
-      const text = await alert.textContent();
-      const seen = () =>
-        p.evaluate(() => ({
-          probes: window.probes,
-          runtimeFiles: performance
-            .getEntriesByType('resource')
-            .filter((entry) => /\/femtovg-web\.(mjs|wasm)$/.test(entry.name)).length,
-          canvases: document.querySelectorAll('canvas').length,
-        }));
-      const first = await seen();
-      await delay(1500);
-      console.log(profile, JSON.stringify(text), first);
-      assert.match(text, /WebAssembly SIMD/);
-      assert.deepEqual(await seen(), first);
-      assert.ok(first.probes >= 1 && first.probes <= 4, 'probes ' + first.probes);
-      assert.equal(first.runtimeFiles, 0);
-    } finally {
-      await p.close();
-    }
-  }
-}
 const timer = setTimeout(() => void browser.close(), 1_200_000);
 try {
   const suites = {
@@ -891,7 +853,6 @@ try {
     paths,
     benchmark,
     frames,
-    simd,
   };
   const name = process.argv[2] ?? 'panels';
   assert.ok(Object.hasOwn(suites, name), 'Choose ' + Object.keys(suites).join(', '));

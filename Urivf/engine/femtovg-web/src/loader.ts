@@ -27,14 +27,13 @@ export interface FemtovgRuntimeManifest {
 }
 
 /**
- * The step that failed. The first group is the runtime: what it needs of the browser, then
- * its files. The second is the GPU, where `backend-mismatch` is an adapter of another API than
- * the surface asked for. The third is a frame; every frame stage fails before the GPU receives
- * the frame. The fourth is a view resource: an image that does not decode or fit, a read of
- * pixels the surface cannot give, and path rows no frame carries.
+ * The step that failed. The first group is the files of the runtime. The second is the GPU,
+ * where `backend-mismatch` is an adapter of another API than the surface asked for. The third
+ * is a frame; every frame stage fails before the GPU receives the frame. The fourth is a view
+ * resource: an image that does not decode or fit, a read of pixels the surface cannot give, and
+ * path rows no frame carries.
  */
 export type FemtovgFailureStage =
-  | 'wasm-simd'
   | 'manifest'
   | 'missing-file'
   | 'integrity'
@@ -196,6 +195,8 @@ export interface FemtovgTextureStats {
    */
   readonly glyphPictures: number;
   readonly glyphPictureBytes: number;
+  /** Textures the glyphs of the text drawn so far take. */
+  readonly glyphAtlasBytes: number;
 }
 
 /** A rectangle of a laid-out text and the direction of the text in it. */
@@ -635,14 +636,6 @@ interface WasmModule {
 
 const abi = 8;
 const files = ['femtovg-web.mjs', 'femtovg-web.wasm'] as const;
-/**
- * A module of one function, `i32.const 0; i8x16.splat; i8x16.popcnt`, which validates only
- * where WebAssembly has its fixed-width SIMD. The runtime is compiled with it.
- */
-const simdProbe = new Uint8Array([
-  0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15,
-  253, 98, 11,
-]);
 const maxFileBytes = 16 * 1024 * 1024;
 const hex = /^[a-f0-9]{64}$/;
 const version = /^\d+\.\d+\.\d+$/;
@@ -1057,8 +1050,16 @@ export function bindFemtovgModule(
             paragraphs = 0,
             glyphPictures = 0,
             glyphPictureBytes = 0,
+            glyphAtlasBytes = 0,
           ] = open ? call(() => surface.take_texture_stats()) : [];
-          return { images, imageBytes, paragraphs, glyphPictures, glyphPictureBytes };
+          return {
+            images,
+            imageBytes,
+            paragraphs,
+            glyphPictures,
+            glyphPictureBytes,
+            glyphAtlasBytes,
+          };
         },
         registerProgram(id, program) {
           const { wgsl, std140 } = program;
@@ -1109,16 +1110,6 @@ export function loadFemtovg(root: URL, manifest: FemtovgRuntimeManifest): Promis
   } catch (error) {
     return Promise.reject(error);
   }
-  // Without SIMD the module would fail to compile with an error that names no cause. Nothing
-  // is fetched, and asking again gives the same answer.
-  if (!WebAssembly.validate(simdProbe))
-    return Promise.reject(
-      new FemtovgError(
-        'wasm-simd',
-        'The femtovg runtime needs WebAssembly SIMD, which this browser does not have ' +
-          '(Chrome 91, Firefox 89 and Safari 16.4 are the first with it)',
-      ),
-    );
   const key = root.href + '#' + identity;
   if (cache) {
     if (cache.key !== key)

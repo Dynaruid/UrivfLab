@@ -186,7 +186,8 @@ export function femtovgBackend(
             telemetry.resourceUploadBytes += uploadBytes;
           },
           textures: (stats) => {
-            telemetry.textureBytes = stats.imageBytes + stats.glyphPictureBytes;
+            telemetry.textureBytes =
+              stats.imageBytes + stats.glyphPictureBytes + stats.glyphAtlasBytes;
           },
           recovered,
           lost,

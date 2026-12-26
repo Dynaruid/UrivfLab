@@ -18,15 +18,16 @@
 //!   stretches them, because femtovg places an image with nothing else.
 //! - A shadow is two ramps over the edge of a rounded rectangle (`shadow.rs`), and a blurred
 //!   shape a layer with a Gaussian.
-//!
-//! Text is not drawn yet. A list asked for it notes that, and a frame with such a note is
-//! refused before the GPU receives any of it.
+//! - Upright text comes from femtovg's glyph atlas, placed in pixels of the target. femtovg
+//!   copies the atlas pixel by pixel, so a transform would only move glyphs off their pixels.
+//!   Large, turned, leaning, widened and stroked text is a path (`outline.rs`).
 
-use kurbo::{Affine, Point, Rect, Shape as _, Stroke, Vec2};
-use peniko::{BlendMode, Compose, Extend, GradientKind, ImageQuality, Mix};
+use kurbo::{Affine, Cap, Join, Point, Rect, Shape as _, Stroke, Vec2};
+use peniko::{BlendMode, Compose, Extend, FontData, GradientKind, ImageQuality, Mix};
 
 use crate::geometry::{FillRule, RoundedRect};
-use crate::scene::{Shape, Sink, SinkBrush, Style};
+use crate::outline::{self, Cut};
+use crate::scene::{Glyphs, Shape, Sink, SinkBrush, Style};
 use crate::shadow::{BlurredShape, Ramp, Shadow};
 
 /// More pixels than any target has: where a list without a size may draw.
@@ -41,6 +42,13 @@ const LAYER_STEP: f64 = 64.0;
 const LAYER_PIXEL_BYTES: f64 = 5.0;
 /// femtovg draws a linear ramp no shorter than one unit of the space it is drawn in.
 const SHORTEST_RAMP: f64 = 16.0;
+/// Pixels an em takes at most in femtovg's glyph atlas.
+const ATLAS_EM: f64 = 92.0;
+/// Pixels an em takes from which Skia no longer fits text to the rows of the target
+/// (`kLargeDFFontSize`).
+const LOOSE_EM: f64 = 162.0;
+/// Text this small leaves no mark.
+const SMALLEST_EM: f64 = 0.1;
 
 /// A color at an offset, not premultiplied.
 pub type Stop = (f32, [f32; 4]);
@@ -99,6 +107,51 @@ pub struct Draw {
     pub blend: BlendMode,
 }
 
+/// Upright glyphs of one font, size and color, from femtovg's glyph atlas.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Text {
+    pub font: FontData,
+    /// Normalized variation coordinates of a variable font.
+    pub coords: Vec<i16>,
+    /// Pixels of the target an em takes.
+    pub size: f32,
+    /// `[id, x, y]` of each glyph, in pixels of the target.
+    pub glyphs: Vec<(u16, f32, f32)>,
+    /// Non-premultiplied ARGB.
+    pub color: u32,
+    pub alpha: f32,
+    pub scissor: Option<Rect>,
+    /// Never one that reads the content under it.
+    pub blend: BlendMode,
+}
+
+impl Text {
+    /// The same text as a path, for a glyph the atlas has no room for.
+    pub fn outlined(&self) -> Draw {
+        let cut = Cut {
+            size: self.size,
+            fitted: true,
+            lean: 0.0,
+            bold: 0.0,
+        };
+        let placed = self
+            .glyphs
+            .iter()
+            .map(|&(glyph, x, y)| (glyph, Affine::translate((f64::from(x), f64::from(y)))));
+        Draw {
+            transform: Affine::IDENTITY,
+            shape: Shape::Path(outline::joined(&self.font, &self.coords, cut, placed)),
+            ink: Ink::Solid(self.color),
+            alpha: self.alpha,
+            stroke: None,
+            rule: FillRule::NonZero,
+            anti_alias: true,
+            scissor: self.scissor,
+            blend: self.blend,
+        }
+    }
+}
+
 /// A group drawn apart and composited as one picture.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layer {
@@ -114,6 +167,7 @@ pub struct Layer {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     Draw(Draw),
+    Text(Text),
     /// Keeps the steps up to its `Unclip` to a shape.
     Clip {
         transform: Affine,
@@ -157,7 +211,6 @@ pub struct DrawList {
     steps: Vec<Step>,
     clips: Vec<Clip>,
     layers: Vec<Open>,
-    refused: Vec<&'static str>,
     reads_target: bool,
     layer_bytes: f64,
 }
@@ -169,7 +222,6 @@ impl Default for DrawList {
             steps: Vec::new(),
             clips: Vec::new(),
             layers: Vec::new(),
-            refused: Vec::new(),
             reads_target: false,
             layer_bytes: 0.0,
         }
@@ -189,11 +241,6 @@ impl DrawList {
         &self.steps
     }
 
-    /// What the renderer cannot draw of this list yet, each named once.
-    pub fn refused(&self) -> &[&'static str] {
-        &self.refused
-    }
-
     /// Whether a layer blends with what the target itself holds. femtovg reads only what it
     /// draws into a texture of its own, so such a list is drawn into one.
     pub fn reads_target(&self) -> bool {
@@ -205,14 +252,97 @@ impl DrawList {
         self.layer_bytes
     }
 
-    pub fn glyphs(&mut self) {
-        self.refuse("text");
-    }
-
-    fn refuse(&mut self, reason: &'static str) {
-        if !self.refused.contains(&reason) {
-            self.refused.push(reason);
+    /// Fills glyphs with a color, source-over, or strokes them `stroke` local units wide.
+    pub fn glyphs(
+        &mut self,
+        transform: Affine,
+        glyphs: &Glyphs<'_>,
+        color: u32,
+        stroke: Option<f64>,
+    ) -> Result<(), String> {
+        let [a, b, c, d, ..] = transform.as_coeffs();
+        let em = f64::from(glyphs.size) * mean_scale(transform);
+        if !(em >= SMALLEST_EM) || transform.determinant() == 0.0 {
+            return Ok(());
         }
+        let slack = 1e-6 * mean_scale(transform);
+        let [level, turned] = [[b, c], [a, d]].map(|pair| pair.iter().all(|part| part.abs() <= slack));
+        // Where Skia draws the glyph of a point: up to a size it draws text as pixels, moved by
+        // quarters of a pixel, and only along the line where that follows an axis.
+        let onto = |gx: f32, gy: f32| {
+            let point = transform * Point::new(gx.into(), gy.into());
+            let quarter = |at: f64| (at * 4.0 + 0.5).floor() / 4.0;
+            let whole = |at: f64| (at + 0.5).floor();
+            match (em < LOOSE_EM, b.abs() <= slack, a.abs() <= slack) {
+                (false, ..) => point,
+                (_, true, _) => Point::new(quarter(point.x), whole(point.y)),
+                (_, _, true) => Point::new(whole(point.x), quarter(point.y)),
+                _ => Point::new(quarter(point.x), quarter(point.y)),
+            }
+        };
+        let numbered = |id: u32| u16::try_from(id).map_err(|_| format!("no font has a glyph {id}"));
+        let lean = glyphs.skew.unwrap_or(0.0);
+        let plain = lean == 0.0 && !glyphs.embolden && stroke.is_none();
+        if plain && level && (a - d).abs() <= 1e-4 * a && em <= ATLAS_EM {
+            let (scissor, area) = self.open();
+            let mut placed = Vec::with_capacity(glyphs.placed.len());
+            let mut ink: Option<Rect> = None;
+            for &(id, gx, gy) in glyphs.placed {
+                let at = onto(gx, gy);
+                // Room for what glyphs reach outside their em.
+                let around = Rect::new(at.x - em, at.y - 2.0 * em, at.x + 2.0 * em, at.y + em);
+                if around.intersect(area).is_zero_area() {
+                    continue;
+                }
+                ink = Some(ink.map_or(around, |ink| ink.union(around)));
+                placed.push((numbered(id)?, at.x as f32, at.y as f32));
+            }
+            if let Some(ink) = ink {
+                self.mark(ink.intersect(area));
+                self.steps.push(Step::Text(Text {
+                    font: glyphs.font.clone(),
+                    coords: glyphs.coords.to_vec(),
+                    size: em as f32,
+                    glyphs: placed,
+                    color,
+                    alpha: 1.0,
+                    scissor,
+                    blend: BlendMode::default(),
+                }));
+            }
+            return Ok(());
+        }
+        // Skia fits glyphs to the rows of the target, or to its columns where the line runs down
+        // it, but not where they lean. Fitted, they are cut at the size they get there.
+        let fitted = em < LOOSE_EM && lean == 0.0 && (level || turned);
+        let unit = if fitted { c.hypot(d) } else { 1.0 };
+        let bold = if glyphs.embolden { outline::bold_width(glyphs.size.into()) } else { 0.0 };
+        let cut = Cut {
+            size: (f64::from(glyphs.size) * unit) as f32,
+            fitted,
+            lean,
+            // A stroke is as much wider.
+            bold: if stroke.is_none() { (bold * unit) as f32 } else { 0.0 },
+        };
+        let inverse = transform.inverse();
+        let mut placed = Vec::with_capacity(glyphs.placed.len());
+        for &(id, gx, gy) in glyphs.placed {
+            let at = (inverse * onto(gx, gy)).to_vec2();
+            placed.push((numbered(id)?, Affine::translate(at) * Affine::scale(1.0 / unit)));
+        }
+        let path = outline::joined(glyphs.font, glyphs.coords, cut, placed.into_iter());
+        if path.is_empty() {
+            return Ok(());
+        }
+        let mut style = Style::solid(color);
+        style.stroke = stroke.map(|width| {
+            Stroke::new(width + bold)
+                .with_join(Join::Miter)
+                .with_miter_limit(4.0)
+                .with_caps(Cap::Butt)
+        });
+        self.draw(transform, &Shape::Path(path), &style);
+        Ok(())
     }
 
     /// The scissor and the pixels the open clips and layers leave.
@@ -296,14 +426,19 @@ impl DrawList {
         };
         self.mark(bounds);
         if layer.blur.is_none() && !reads_backdrop(layer.blend) && self.steps.len() == step + 2 {
-            if let Some(Step::Draw(draw)) = self.steps.last_mut() {
-                if draw.blend == BlendMode::default() {
-                    draw.scissor = match (layer.scissor, draw.scissor) {
+            let draw = match self.steps.last_mut() {
+                Some(Step::Draw(draw)) => Some((&mut draw.scissor, &mut draw.alpha, &mut draw.blend)),
+                Some(Step::Text(text)) => Some((&mut text.scissor, &mut text.alpha, &mut text.blend)),
+                _ => None,
+            };
+            if let Some((scissor, alpha, blend)) = draw {
+                if *blend == BlendMode::default() {
+                    *scissor = match (layer.scissor, *scissor) {
                         (Some(outer), Some(inner)) => Some(outer.intersect(inner)),
                         (outer, inner) => outer.or(inner),
                     };
-                    draw.alpha *= layer.opacity;
-                    draw.blend = layer.blend;
+                    *alpha *= layer.opacity;
+                    *blend = layer.blend;
                     self.steps.remove(step);
                     return;
                 }
@@ -351,6 +486,7 @@ impl DrawList {
             let within = depth > 0;
             let (blend, cut) = match inside {
                 Step::Draw(draw) => (draw.blend, &mut draw.scissor),
+                Step::Text(text) => (text.blend, &mut text.scissor),
                 Step::Layer(layer) => {
                     depth += 1;
                     (layer.blend, &mut layer.scissor)
@@ -861,6 +997,7 @@ mod tests {
                     Some(cut) => format!("draw in {}", rect(cut)),
                     None => "draw".to_owned(),
                 },
+                Step::Text(text) => format!("text {}", text.glyphs.len()),
                 Step::Clip { .. } => "clip".to_owned(),
                 Step::Unclip => "unclip".to_owned(),
                 Step::Layer(layer) => format!("layer {}", rect(layer.bounds)),
@@ -932,7 +1069,6 @@ mod tests {
             words(&list),
             ["draw in 3.5..12 0..8", "draw in 5..10 0..5", "clip", "draw", "unclip"]
         );
-        assert!(list.refused().is_empty());
     }
 
     #[test]
@@ -1198,14 +1334,141 @@ mod tests {
         assert!(!draw.anti_alias);
     }
 
-    #[test]
-    fn text_is_refused_by_name_once() {
-        let mut list = DrawList::default();
-        list.draw(Affine::IDENTITY, &SQUARE, &Style::solid(RED));
-        for _ in 0..2 {
-            list.glyphs();
+    fn letters(size: f32, change: impl Fn(&mut Glyphs<'_>)) -> impl Fn(&mut DrawList, Affine, Option<f64>) {
+        let input = crate::text::tests::Input::new("Ho", &["Roboto"]);
+        let paragraph = crate::text::tests::laid(
+            &mut crate::text::tests::store(&["roboto"]),
+            &input,
+            200.0,
+        );
+        move |list, transform, stroke| {
+            let run = &paragraph.runs[0];
+            let placed = [(run.glyphs[0].0, 1.0, 20.0), (run.glyphs[1].0, 12.3, 20.0)];
+            let mut glyphs = Glyphs {
+                font: &run.font,
+                size,
+                coords: &run.coords,
+                skew: None,
+                embolden: false,
+                placed: &placed,
+            };
+            change(&mut glyphs);
+            list.glyphs(transform, &glyphs, RED, stroke).unwrap();
         }
-        assert_eq!(list.steps().len(), 1);
-        assert_eq!(list.refused(), ["text"]);
+    }
+
+    #[test]
+    fn upright_text_comes_from_the_atlas_in_pixels_of_the_target() {
+        let mut list = DrawList::new(400, 400);
+        let write = letters(20.0, |_| {});
+        write(&mut list, Affine::translate((0.1, 0.4)) * Affine::scale(1.5), None);
+        let [Step::Text(text)] = list.steps() else {
+            panic!("expected text, got {:?}", list.steps());
+        };
+        assert_eq!((text.size, text.color, text.alpha), (30.0, RED, 1.0));
+        // Quarters of a pixel across, whole rows down.
+        let places: Vec<_> = text.glyphs.iter().map(|&(_, x, y)| (x, y)).collect();
+        assert_eq!(places, [(1.5, 30.0), (18.5, 30.0)]);
+        // The same text as a path covers the same pixels.
+        let outlined = text.outlined();
+        let covered = bounds(&outlined.shape);
+        assert_eq!(outlined.transform, Affine::IDENTITY);
+        assert!(covered.x0 > 1.5 && covered.x1 < 40.0 && covered.y1 < 31.0 && covered.y0 > 5.0);
+        // Text outside the target is left out, glyph by glyph.
+        let mut list = DrawList::new(400, 400);
+        write(&mut list, Affine::translate((-45.0, 0.0)), None);
+        write(&mut list, Affine::translate((-53.0, 0.0)), None);
+        write(&mut list, Affine::translate((0.0, -60.0)), None);
+        assert_eq!(words(&list), ["text 1"]);
+    }
+
+    #[test]
+    fn a_layer_of_one_text_is_that_text() {
+        let mut list = DrawList::new(400, 400);
+        let write = letters(20.0, |_| {});
+        let clip = Shape::Rect(Rect::new(2.0, 0.0, 90.0, 90.0));
+        list.push_layer(Affine::IDENTITY, Some(&clip), BlendMode::default(), 0.5);
+        write(&mut list, Affine::IDENTITY, None);
+        list.pop_layer();
+        let [Step::Text(text)] = list.steps() else {
+            panic!("expected text, got {:?}", list.steps());
+        };
+        assert_eq!((text.alpha, text.scissor), (0.5, Some(Rect::new(2.0, 0.0, 90.0, 90.0))));
+        // Two of them keep the layer, which covers what the glyphs may.
+        let mut list = DrawList::new(400, 400);
+        list.push_layer(Affine::IDENTITY, None, BlendMode::default(), 0.5);
+        write(&mut list, Affine::translate((40.0, 40.0)), None);
+        write(&mut list, Affine::translate((40.0, 80.0)), None);
+        list.pop_layer();
+        assert_eq!(words(&list), ["layer 21..93 20..120", "text 2", "text 2", "end"]);
+    }
+
+    #[test]
+    fn text_the_atlas_does_not_take_is_a_path() {
+        let path = |write: &dyn Fn(&mut DrawList, Affine, Option<f64>), transform, stroke| {
+            let mut list = DrawList::new(4000, 4000);
+            write(&mut list, transform, stroke);
+            let [Step::Draw(draw)] = list.steps() else {
+                panic!("expected a path, got {:?}", list.steps());
+            };
+            draw.clone()
+        };
+        // What a draw covers on the target.
+        let covered = |draw: &Draw| {
+            let Shape::Path(path) = &draw.shape else {
+                panic!("expected a path, got {:?}", draw.shape);
+            };
+            (draw.transform * path).bounding_box()
+        };
+        let whole = |at: f64| (at - at.round()).abs() < 0.02;
+        let plain = letters(20.0, |_| {});
+        // Large text still stands on whole rows.
+        let large = covered(&path(&plain, Affine::translate((0.0, 0.3)) * Affine::scale(5.0), None));
+        assert!(large.y1 > 99.9 && large.y1 < 101.6, "{large:?}");
+        // Stretched and turned a quarter, text is still fitted to the pixels it covers.
+        let stretched = Affine::scale_non_uniform(1.37, 2.13);
+        let stretched = covered(&path(&plain, stretched, None));
+        assert!(whole(stretched.y0) && stretched.y0 > 5.0, "{stretched:?}");
+        let quarter = Affine::translate((200.3, 0.0)) * Affine::new([0.0, 2.13, -2.13, 0.0, 0.0, 0.0]);
+        let quarter = covered(&path(&plain, quarter, None));
+        assert!(whole(quarter.x1), "{quarter:?}");
+        // Turned otherwise, and larger still, it is not.
+        let turned = Affine::translate((100.0, 0.0)) * Affine::rotate(0.3);
+        let draw = path(&plain, turned, None);
+        assert_eq!(draw.transform, turned);
+        assert!(bounds(&draw.shape).height() < 20.0);
+        let height = |scale| covered(&path(&plain, Affine::scale(scale), None)).height() / scale;
+        assert!((height(8.93) - height(20.0)).abs() < 1e-4);
+        let stroked = path(&plain, Affine::scale(2.0), Some(1.5));
+        assert_eq!(stroked.stroke.unwrap().width, 1.5);
+        // Leaning text moves right above the baseline and not on it.
+        let upright = covered(&path(&plain, Affine::scale(5.0), None));
+        let leaning = letters(20.0, |glyphs| glyphs.skew = Some(0.25));
+        let leaning = covered(&path(&leaning, Affine::scale(5.0), None));
+        assert!((leaning.x0 - upright.x0).abs() < 0.1 && leaning.x1 > upright.x1 + 5.0);
+        let bold = letters(20.0, |glyphs| glyphs.embolden = true);
+        let widened = covered(&path(&bold, Affine::scale(5.0), None));
+        let half = outline::bold_width(20.0) * 5.0 / 2.0;
+        assert!((upright.x0 - widened.x0 - half).abs() < 0.1, "{upright:?} {widened:?}");
+        assert!((widened.y1 - upright.y1 - half).abs() < 0.1, "{upright:?} {widened:?}");
+    }
+
+    #[test]
+    fn a_glyph_no_font_has_is_an_error() {
+        let mut list = DrawList::new(400, 400);
+        let input = crate::text::tests::Input::new("Ho", &["Roboto"]);
+        let mut store = crate::text::tests::store(&["roboto"]);
+        let run = &crate::text::tests::laid(&mut store, &input, 200.0).runs[0];
+        let glyphs = Glyphs {
+            font: &run.font,
+            size: 20.0,
+            coords: &[],
+            skew: None,
+            embolden: false,
+            placed: &[(70_000, 0.0, 20.0)],
+        };
+        let error = list.glyphs(Affine::IDENTITY, &glyphs, RED, None).unwrap_err();
+        assert!(error.contains("70000"), "{error}");
+        assert!(list.steps().is_empty());
     }
 }

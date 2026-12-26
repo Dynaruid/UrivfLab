@@ -3,8 +3,7 @@
 //
 //   node Urivf/tests/app-errors.browser.mjs [profile]
 //
-// Needs `npm run build:sdk` first and a GPU that Chromium can use headless. The app shows text,
-// so the femtovg profiles join once femtovg-draws.mjs says they draw it. One app shows each
+// Needs `npm run build:sdk` first and a GPU that Chromium can use headless. One app shows each
 // case of app-errors.page.mjs in turn. After every case its button must still answer, no error
 // may escape to the page, and what the case draws must be on the screen.
 import assert from 'node:assert/strict';
@@ -14,7 +13,6 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { femtovgDraws, leftOut } from './femtovg-draws.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const load = createRequire(path.join(root, 'package.json'));
@@ -225,7 +223,7 @@ async function check(page, name) {
 
 const profiles = process.argv[2]
   ? [process.argv[2]]
-  : ['ganesh-webgl2', ...(femtovgDraws.text ? ['femtovg-webgpu', 'femtovg-webgl2'] : [])];
+  : ['ganesh-webgl2', 'femtovg-webgpu', 'femtovg-webgl2'];
 let browser;
 try {
   await server.listen();
@@ -275,7 +273,6 @@ try {
     }),
   );
   assert.deepEqual(failures, []);
-  leftOut('app errors', { 'both femtovg profiles': 'text' });
 } finally {
   await browser?.close();
   await server.close();

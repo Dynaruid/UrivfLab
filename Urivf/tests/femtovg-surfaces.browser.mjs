@@ -6,17 +6,15 @@
 // Needs `npm run build:sdk` first and a GPU that Chromium can use headless. It checks which
 // wgpu backend each API opened, pixels, partial targets, refusals before the GPU, paragraphs
 // laid out with fixed fonts and drawn as glyphs, and the display's submission lifetime through
-// continuous frames, resizes, a device or context loss and closing with frames in flight. Parts
-// that need what femtovg-draws.mjs says is not drawn yet are left out. Last it takes a screenshot of canvases on a checkered
-// page, for the alpha the browser composites: transparent, half and opaque pixels drawn
-// straight to the canvas and through textures, a resized backing and a platform-view
-// foreground.
+// continuous frames, resizes, a device or context loss and closing with frames in flight. Last
+// it takes a screenshot of canvases on a checkered page, for the alpha the browser composites:
+// transparent, half and opaque pixels drawn straight to the canvas and through textures, a
+// resized backing and a platform-view foreground.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { femtovgDraws, leftOut } from './femtovg-draws.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const urivf = path.join(root, 'Urivf');
@@ -113,10 +111,8 @@ try {
     assert.equal(offscreen.failure, undefined, api + ' composite');
     for (const name of ['direct', 'resized', 'foreground'])
       assert.deepEqual(offscreen[name], [], `${api} ${name} canvas pixels`);
-    if (femtovgDraws.effects) {
-      assert.deepEqual(offscreen.layers, [], api + ' layers canvas pixels');
-      assert.ok(offscreen.layerPasses > 1, api + ' draws the filtered frame through textures');
-    }
+    assert.deepEqual(offscreen.layers, [], api + ' layers canvas pixels');
+    assert.ok(offscreen.layerPasses > 1, api + ' draws the filtered frame through textures');
     assert.deepEqual(offscreen.resizedBacking, [160, 100]);
     assert.equal(offscreen.foregroundStatus, 'accepted');
     const composited = [];
@@ -127,7 +123,7 @@ try {
         composited.push({ name, x, y, expected, actual });
     }
     assert.deepEqual(composited, [], api + ' pixels the browser composites');
-    assert.equal(samples.length, femtovgDraws.effects ? 31 : 23);
+    assert.equal(samples.length, 31);
     assert.equal(result.pixels.error, undefined, api + ' pixels');
     assert.deepEqual(result.pixels.mismatches, [], api + ' pixels');
     const solid = result.solid;
@@ -169,258 +165,250 @@ try {
         'repeated gradient': ['frame-unsupported', ['repeated gradient'], drawRect],
         'mirrored gradient': ['frame-unsupported', ['mirrored gradient'], drawRect],
         'mirrored image': ['frame-unsupported', ['mirrored image'], drawRect],
-        ...(femtovgDraws.text
-          ? {}
-          : {
-              text: ['frame-unsupported', ['text'], []],
-              'text twice': ['frame-unsupported', ['text'], []],
-            }),
       },
       api + ' refusals',
     );
-    if (femtovgDraws.effects) {
-      const filters = result.filters;
-      assert.equal(filters.fault, undefined, api + ' filter GPU error');
-      assert.deepEqual(filters.mismatches, [], api + ' image filter pixels');
-      assert.equal(filters.readbacks, 0, api + ' filters stay on the GPU');
-      assert.deepEqual(filters.counts, {
-        image: 1,
-        nine: 1,
-        imageShader: 2,
-        rotation: 0,
-        diagonal: 0,
-        imageGamma: 1,
-        nonZero: 0,
-        evenOdd: 0,
-        clear: 0,
-        src: 0,
-        srcIn: 0,
-        dstIn: 0,
-        srcOut: 0,
-        dstATop: 0,
-        modulate: 0,
-        tintedCopy: 0,
-        pathBackdrop: 1,
-        lateClear: 0,
-        stroke: 0,
-        fractional: 0,
-        restore: 0,
-        dilate: 2,
-        erode: 4,
-        identity: 0,
-        edge: 2,
-        channels: 1,
-        bounds: 2,
-        dpr: 2,
-        clipped: 2,
-        backdrop: 2,
-        linearToSrgb: 1,
-        srgbToLinear: 1,
-        compose: 2,
-        wgsl: 0,
-      });
-      assert.deepEqual(filters.invalid, Array(3).fill('program-invalid'));
-      assert.deepEqual(filters.picture, ['frame-unsupported', [2], [15], ['effect without WGSL']]);
-      assert.deepEqual(filters.refused, [
-        ['frame-unsupported', ['image filter colorMode requires srcOver']],
-        ['frame-unsupported', ['runtime filter without a GPU program']],
-        ['frame-unsupported', ['effect without WGSL']],
-      ]);
-      assert.deepEqual(filters.previous, [], api + ' refused stages preserve the previous frame');
-      const effects = result.effects;
-      assert.equal(effects.fault, undefined, api + ' effect passes raise no GPU error');
-      for (const name of ['backdrops', 'opacity', 'layers', 'shaders', 'lens']) {
-        assert.equal(effects[name].error, undefined, api + ' ' + name);
-        assert.deepEqual(effects[name].mismatches, [], api + ' ' + name + ' pixels');
-      }
-      assert.deepEqual(effects.backdrops.effects, {
-        backdrops: 3,
-        filteredLayers: 0,
-        isolatedLayers: 0,
-        appPrograms: 1,
-        counterparts: 0,
-        builtins: 2,
-        femtovgBlurs: 0,
-        shaderPaints: 0,
-      });
-      const [red, green] = effects.backdrops.blurred;
-      assert.ok(red > 30 && red < 225 && green > 30 && green < 225, api + ' blurred edge');
-      assert.equal(effects.opacity.effects.isolatedLayers, 1);
-      assert.equal(effects.layers.effects.filteredLayers, 1);
-      assert.equal(effects.layers.effects.isolatedLayers, 1);
-      // Two generator passes and the canvas scene that fills with them.
-      assert.equal(effects.shaders.effects.shaderPaints, 2);
-      assert.equal(effects.shaders.effects.counterparts, 2);
-      assert.equal(effects.shaders.passes, 3);
-      // The magnifier runs no program; the ramp runs two passes of its full-size level and four
-      // of its quarter-size one.
-      assert.deepEqual(effects.lens.effects, {
-        backdrops: 2,
-        filteredLayers: 0,
-        isolatedLayers: 0,
-        appPrograms: 0,
-        counterparts: 0,
-        builtins: 6,
-        femtovgBlurs: 0,
-        shaderPaints: 0,
-      });
-      const [outer, inner, ramp] = effects.lens.shaded;
-      assert.ok(outer[1] > 100 && outer[1] < 235 && outer[0] === 0, api + ' outer blur');
-      assert.ok(inner[1] < 80 && inner[0] === 0, api + ' inner blur');
-      assert.ok(ramp[0] > 60 && ramp[0] < 200 && ramp[2] > 60 && ramp[2] < 200, api + ' ramp');
+    const filters = result.filters;
+    assert.equal(filters.fault, undefined, api + ' filter GPU error');
+    assert.deepEqual(filters.mismatches, [], api + ' image filter pixels');
+    assert.equal(filters.readbacks, 0, api + ' filters stay on the GPU');
+    assert.deepEqual(filters.counts, {
+      image: 1,
+      nine: 1,
+      imageShader: 2,
+      rotation: 0,
+      diagonal: 0,
+      imageGamma: 1,
+      nonZero: 0,
+      evenOdd: 0,
+      clear: 0,
+      src: 0,
+      srcIn: 0,
+      dstIn: 0,
+      srcOut: 0,
+      dstATop: 0,
+      modulate: 0,
+      tintedCopy: 0,
+      pathBackdrop: 1,
+      lateClear: 0,
+      stroke: 0,
+      fractional: 0,
+      restore: 0,
+      dilate: 2,
+      erode: 4,
+      identity: 0,
+      edge: 2,
+      channels: 1,
+      bounds: 2,
+      dpr: 2,
+      clipped: 2,
+      backdrop: 2,
+      linearToSrgb: 1,
+      srgbToLinear: 1,
+      compose: 2,
+      wgsl: 0,
+    });
+    assert.deepEqual(filters.invalid, Array(3).fill('program-invalid'));
+    assert.deepEqual(filters.picture, ['frame-unsupported', [2], [15], ['effect without WGSL']]);
+    assert.deepEqual(filters.refused, [
+      ['frame-unsupported', ['image filter colorMode requires srcOver']],
+      ['frame-unsupported', ['runtime filter without a GPU program']],
+      ['frame-unsupported', ['effect without WGSL']],
+    ]);
+    assert.deepEqual(filters.previous, [], api + ' refused stages preserve the previous frame');
+    const effects = result.effects;
+    assert.equal(effects.fault, undefined, api + ' effect passes raise no GPU error');
+    for (const name of ['backdrops', 'opacity', 'layers', 'shaders', 'lens']) {
+      assert.equal(effects[name].error, undefined, api + ' ' + name);
+      assert.deepEqual(effects[name].mismatches, [], api + ' ' + name + ' pixels');
     }
+    assert.deepEqual(effects.backdrops.effects, {
+      backdrops: 3,
+      filteredLayers: 0,
+      isolatedLayers: 0,
+      appPrograms: 1,
+      counterparts: 0,
+      builtins: 2,
+      femtovgBlurs: 0,
+      shaderPaints: 0,
+    });
+    const [red, green] = effects.backdrops.blurred;
+    assert.ok(red > 30 && red < 225 && green > 30 && green < 225, api + ' blurred edge');
+    assert.equal(effects.opacity.effects.isolatedLayers, 1);
+    assert.equal(effects.layers.effects.filteredLayers, 1);
+    assert.equal(effects.layers.effects.isolatedLayers, 1);
+    // Two generator passes and the canvas scene that fills with them.
+    assert.equal(effects.shaders.effects.shaderPaints, 2);
+    assert.equal(effects.shaders.effects.counterparts, 2);
+    assert.equal(effects.shaders.passes, 3);
+    // The magnifier runs no program; the ramp runs two passes of its full-size level and four
+    // of its quarter-size one.
+    assert.deepEqual(effects.lens.effects, {
+      backdrops: 2,
+      filteredLayers: 0,
+      isolatedLayers: 0,
+      appPrograms: 0,
+      counterparts: 0,
+      builtins: 6,
+      femtovgBlurs: 0,
+      shaderPaints: 0,
+    });
+    const [outer, inner, ramp] = effects.lens.shaded;
+    assert.ok(outer[1] > 100 && outer[1] < 235 && outer[0] === 0, api + ' outer blur');
+    assert.ok(inner[1] < 80 && inner[0] === 0, api + ' inner blur');
+    assert.ok(ramp[0] > 60 && ramp[0] < 200 && ramp[2] > 60 && ramp[2] < 200, api + ' ramp');
     assert.deepEqual(result.partial.mismatches, [], api + ' partial target');
+    const { made, kept, ink: blurred, ...held } = result.layerTextures;
+    assert.ok(blurred > 500, `${api} ink of blurred shapes: ${blurred}`);
+    // Layers draw into the textures of the frame before and show nothing of it, and a surface
+    // lets them go. WebGL2 leaves its textures to the driver.
+    assert.deepEqual(
+      held,
+      { left: 0, afterClose: 0, repeated: 0, stale: 0, fault: undefined },
+      api + ' textures of layers',
+    );
+    assert.deepEqual(made.slice(1), [0, 0], api + ' textures made again');
+    assert.equal(made[0] > 0, api === 'webgpu', api + ' textures of the first frame');
+    assert.equal(kept, made[0]);
     assert.equal(result.unsupported.stage, 'frame-unsupported');
     assert.deepEqual(result.unsupported.opcodes, [11]);
     assert.deepEqual(result.unsupported.reasons, ['runtime shader without a GPU program']);
     assert.equal(result.unsupported.afterwards, 'drawn');
     assert.deepEqual(result.sizes, ['frame-size', 'frame-size']);
-    if (femtovgDraws.text) {
-      const textures = result.textures;
-      // No surface takes paragraph pixels: a frame names a layout the surface was given.
-      assert.equal(textures.registerParagraph, 'undefined');
-      assert.match(textures.first, /^frame-scene: .*paragraph 2 generation 1 is not registered/);
-      assert.deepEqual(textures.mismatches, [], api + ' image and paragraph pixels');
-      assert.deepEqual([textures.drawn.paragraphs, textures.drawn.glyphs], [1, 1]);
-      assert.deepEqual([textures.stats.images, textures.stats.paragraphs], [1, 1]);
-      // Text adds no texture bytes, and the same frame again registers nothing.
-      assert.equal(textures.stats.imageBytes, 4 * 4 * 4, api + ' texture bytes are the image');
-      assert.deepEqual(textures.again, textures.stats);
-      // The surface keeps the layout after the view's store let it go, until it is released.
-      assert.equal(textures.afterStore, 'accepted');
-      assert.match(textures.released, /^frame-scene: .*is not registered/);
+    const textures = result.textures;
+    // No surface takes paragraph pixels: a frame names a layout the surface was given.
+    assert.equal(textures.registerParagraph, 'undefined');
+    assert.match(textures.first, /^frame-scene: .*paragraph 2 generation 1 is not registered/);
+    assert.deepEqual(textures.mismatches, [], api + ' image and paragraph pixels');
+    assert.deepEqual([textures.drawn.paragraphs, textures.drawn.glyphs], [1, 1]);
+    assert.deepEqual([textures.stats.images, textures.stats.paragraphs], [1, 1]);
+    // Text adds no texture bytes, and the same frame again registers nothing.
+    assert.equal(textures.stats.imageBytes, 4 * 4 * 4, api + ' texture bytes are the image');
+    assert.deepEqual(textures.again, textures.stats);
+    // The surface keeps the layout after the view's store let it go, until it is released.
+    assert.equal(textures.afterStore, 'accepted');
+    assert.match(textures.released, /^frame-scene: .*is not registered/);
 
-      const glyphs = result.glyphs;
-      assert.equal(glyphs.fault, undefined, api + ' glyph passes raise no GPU error');
-      // One paragraph at two places: one layout, the same pixels, ink in every grapheme's box.
-      assert.equal(glyphs.outcome[0], 1);
-      assert.ok(glyphs.outcome[1] >= 26, api + ' draws the glyphs twice');
-      assert.equal(glyphs.lines, 1);
-      assert.ok(glyphs.places <= 2, `${api} the two places differ by ${glyphs.places}`);
-      assert.deepEqual(glyphs.empty, [], api + ' graphemes without ink');
-      assert.ok(glyphs.ink > 300, api + ' glyph ink');
-      assert.equal(glyphs.stray, 0, api + ' ink outside the line boxes');
-      // A narrower width breaks the shaped text again, and each line start takes the cursor.
-      assert.ok(glyphs.narrow.lines >= 3);
-      assert.equal(glyphs.narrow.inked, glyphs.narrow.lines, api + ' lines with ink');
-      assert.equal(glyphs.narrow.beyond, 0, api + ' ink past the width');
-      assert.equal(glyphs.narrow.shaped, 1, api + ' shapes the text once for both widths');
-      assert.deepEqual(glyphs.cursors, Array(glyphs.narrow.lines).fill(0));
-      assert.deepEqual(glyphs.styled.background, [], api + ' text background');
-      assert.equal(glyphs.styled.glyphs, true);
-      // The letters are fitted to the rows of the target and stand on a whole one: half a row
-      // further down the page is the same row or the next, never a blurred edge.
-      const [high, middle, low] = glyphs.rows;
-      for (const rows of glyphs.rows)
-        assert.ok(rows.top > 0.9 && rows.foot > 0.9, api + ' glyph rows ' + JSON.stringify(rows));
-      assert.deepEqual([middle.first, middle.last], [low.first, low.last], api + ' same rows');
-      assert.deepEqual([high.first, high.last], [low.first - 1, low.last - 1], api + ' row above');
-      assert.ok(glyphs.styled.underline > 1, api + ' underline rows ' + glyphs.styled.underline);
-      assert.ok(glyphs.styled.shadow > 50, api + ' shadow ink ' + glyphs.styled.shadow);
-      assert.equal(glyphs.emoji.unresolved, 0);
-      assert.ok(glyphs.emoji.colored > 200, api + ' emoji pixels ' + glyphs.emoji.colored);
-      // Bitmap emoji are textures of the surface, one a glyph, never a paragraph raster.
-      assert.deepEqual(glyphs.emoji.pictures, [2, true], api + ' emoji pictures');
-      assert.ok(glyphs.emoji.glyphs > 2, api + ' emoji and Hebrew glyphs');
-      assert.ok(Math.abs(glyphs.rtl.right - 120) < 0.01, api + ' right-to-left line edge');
-      assert.ok(glyphs.rtl.ink > 0);
-      assert.equal(glyphs.rtl.left, 0, api + ' ink left of a right-to-left line');
-      const [outlined, filled] = glyphs.stroke;
-      assert.ok(outlined > 0 && outlined < filled, `${api} stroked ${outlined} of ${filled}`);
-      assert.deepEqual(glyphs.refused, [
-        'frame-unsupported',
-        ['paragraph paint with a blend mode'],
-      ]);
-      const { ink } = glyphs.page;
-      assert.ok(ink > 5000 && ink < 80000, `${api} page ink ${ink}`);
-      assert.equal(glyphs.textStats.fonts, 4);
-    }
-    if (femtovgDraws.effects) {
-      // A capture is an image at once and is drawn by the surface that first shows it.
-      const captured = result.captures;
-      assert.deepEqual(captured.failures, [], api + ' capture');
-      assert.deepEqual(
-        captured.deferred,
-        {
-          leases: 1,
-          returned: 0,
-          retained: 1,
-          disposed: 0,
-          twice: 0,
-          ids: 2,
-          images: 2,
-          sources: 0,
-        },
-        api + ' capture defers its drawing',
-      );
-      assert.equal(captured.status, 'accepted');
-      assert.deepEqual(captured.shown, [], api + ' capture pixels in the frame');
-      assert.deepEqual(captured.moved, [], api + ' capture texture drawn elsewhere');
-      // The first frame gave the surface the stored image, the picture and the recording; the
-      // frames after it gave nothing. The paragraph of the recording was laid out once and each
-      // of the two surfaces took that layout once.
-      assert.ok(captured.uploads[0] > 8 * 6 * 4, api + ' first upload');
-      assert.deepEqual(captured.uploads.slice(1, 3), [0, 0], api + ' reuses the texture');
-      assert.deepEqual(captured.paragraph, [2, 1, 1], api + ' paragraph of the capture');
-      // Read back: 30x20 pixels in rows the GPU padded, top row first, premultiplied.
-      assert.equal(captured.rawLength, 30 * 20 * 4);
-      assert.deepEqual(captured.raw, [], api + ' capture bytes');
-      assert.deepEqual(captured.straight, [], api + ' capture bytes with straight alpha');
-      assert.deepEqual(captured.pngSignature, [137, 80, 78, 71]);
-      assert.deepEqual(captured.png, [30, 20, 0], api + ' capture as PNG');
-      assert.deepEqual(captured.laterRaw, [], api + ' asynchronous capture');
-      assert.equal(captured.refused, 'frame-unsupported');
-      assert.deepEqual(captured.refusedKept, [0, 0, true], api + ' refused capture keeps nothing');
-      assert.equal(captured.foregroundStatus, 'accepted');
-      assert.deepEqual(captured.foreground, [], api + ' capture on a foreground surface');
-      assert.equal(captured.resizedStatus, 'accepted');
-      assert.deepEqual(captured.resized, [200, 120], api + ' capture after a resize');
-      assert.match(captured.closing, /closed before the capture was read/);
-      assert.match(captured.afterClose, /surface of its view, not open/);
-      assert.deepEqual(
-        captured.held,
-        {
-          leases: 3,
-          returned: 3,
-          retained: 3,
-          disposed: 3,
-          twice: 0,
-          ids: 5,
-          images: 0,
-          bytes: 0,
-          codecBytes: 0,
-        },
-        api + ' capture references go once',
-      );
-    }
+    const glyphs = result.glyphs;
+    assert.equal(glyphs.fault, undefined, api + ' glyph passes raise no GPU error');
+    // One paragraph at two places: one layout, the same pixels, ink in every grapheme's box.
+    assert.equal(glyphs.outcome[0], 1);
+    assert.ok(glyphs.outcome[1] >= 26, api + ' draws the glyphs twice');
+    assert.equal(glyphs.lines, 1);
+    assert.ok(glyphs.places <= 2, `${api} the two places differ by ${glyphs.places}`);
+    assert.deepEqual(glyphs.empty, [], api + ' graphemes without ink');
+    assert.ok(glyphs.ink > 300, api + ' glyph ink');
+    assert.equal(glyphs.stray, 0, api + ' ink outside the line boxes');
+    // A narrower width breaks the shaped text again, and each line start takes the cursor.
+    assert.ok(glyphs.narrow.lines >= 3);
+    assert.equal(glyphs.narrow.inked, glyphs.narrow.lines, api + ' lines with ink');
+    assert.equal(glyphs.narrow.beyond, 0, api + ' ink past the width');
+    assert.equal(glyphs.narrow.shaped, 1, api + ' shapes the text once for both widths');
+    assert.deepEqual(glyphs.cursors, Array(glyphs.narrow.lines).fill(0));
+    assert.deepEqual(glyphs.styled.background, [], api + ' text background');
+    assert.equal(glyphs.styled.glyphs, true);
+    // The letters are fitted to the rows of the target and stand on a whole one: half a row
+    // further down the page is the same row or the next, never a blurred edge.
+    const [high, middle, low] = glyphs.rows;
+    for (const rows of glyphs.rows)
+      assert.ok(rows.top > 0.9 && rows.foot > 0.9, api + ' glyph rows ' + JSON.stringify(rows));
+    assert.deepEqual([middle.first, middle.last], [low.first, low.last], api + ' same rows');
+    assert.deepEqual([high.first, high.last], [low.first - 1, low.last - 1], api + ' row above');
+    assert.ok(glyphs.styled.underline > 1, api + ' underline rows ' + glyphs.styled.underline);
+    assert.ok(glyphs.styled.shadow > 50, api + ' shadow ink ' + glyphs.styled.shadow);
+    assert.equal(glyphs.emoji.unresolved, 0);
+    assert.ok(glyphs.emoji.colored > 200, api + ' emoji pixels ' + glyphs.emoji.colored);
+    // Bitmap emoji are textures of the surface, one a glyph, never a paragraph raster.
+    assert.deepEqual(glyphs.emoji.pictures, [2, true], api + ' emoji pictures');
+    assert.ok(glyphs.emoji.glyphs > 2, api + ' emoji and Hebrew glyphs');
+    assert.ok(Math.abs(glyphs.rtl.right - 120) < 0.01, api + ' right-to-left line edge');
+    assert.ok(glyphs.rtl.ink > 0);
+    assert.equal(glyphs.rtl.left, 0, api + ' ink left of a right-to-left line');
+    const [outlined, filled] = glyphs.stroke;
+    assert.ok(outlined > 0 && outlined < filled, `${api} stroked ${outlined} of ${filled}`);
+    assert.deepEqual(glyphs.refused, ['frame-unsupported', ['paragraph paint with a blend mode']]);
+    const { ink } = glyphs.page;
+    assert.ok(ink > 5000 && ink < 80000, `${api} page ink ${ink}`);
+    assert.equal(glyphs.textStats.fonts, 4);
+    // A capture is an image at once and is drawn by the surface that first shows it.
+    const captured = result.captures;
+    assert.deepEqual(captured.failures, [], api + ' capture');
+    assert.deepEqual(
+      captured.deferred,
+      {
+        leases: 1,
+        returned: 0,
+        retained: 1,
+        disposed: 0,
+        twice: 0,
+        ids: 2,
+        images: 2,
+        sources: 0,
+      },
+      api + ' capture defers its drawing',
+    );
+    assert.equal(captured.status, 'accepted');
+    assert.deepEqual(captured.shown, [], api + ' capture pixels in the frame');
+    assert.deepEqual(captured.moved, [], api + ' capture texture drawn elsewhere');
+    // The first frame gave the surface the stored image, the picture and the recording; the
+    // frames after it gave nothing. The paragraph of the recording was laid out once and each
+    // of the two surfaces took that layout once.
+    assert.ok(captured.uploads[0] > 8 * 6 * 4, api + ' first upload');
+    assert.deepEqual(captured.uploads.slice(1, 3), [0, 0], api + ' reuses the texture');
+    assert.deepEqual(captured.paragraph, [2, 1, 1], api + ' paragraph of the capture');
+    // Read back: 30x20 pixels in rows the GPU padded, top row first, premultiplied.
+    assert.equal(captured.rawLength, 30 * 20 * 4);
+    assert.deepEqual(captured.raw, [], api + ' capture bytes');
+    assert.deepEqual(captured.straight, [], api + ' capture bytes with straight alpha');
+    assert.deepEqual(captured.pngSignature, [137, 80, 78, 71]);
+    assert.deepEqual(captured.png, [30, 20, 0], api + ' capture as PNG');
+    assert.deepEqual(captured.laterRaw, [], api + ' asynchronous capture');
+    assert.equal(captured.refused, 'frame-unsupported');
+    assert.deepEqual(captured.refusedKept, [0, 0, true], api + ' refused capture keeps nothing');
+    assert.equal(captured.foregroundStatus, 'accepted');
+    assert.deepEqual(captured.foreground, [], api + ' capture on a foreground surface');
+    assert.equal(captured.resizedStatus, 'accepted');
+    assert.deepEqual(captured.resized, [200, 120], api + ' capture after a resize');
+    assert.match(captured.closing, /closed before the capture was read/);
+    assert.match(captured.afterClose, /surface of its view, not open/);
+    assert.deepEqual(
+      captured.held,
+      {
+        leases: 3,
+        returned: 3,
+        retained: 3,
+        disposed: 3,
+        twice: 0,
+        ids: 5,
+        images: 0,
+        bytes: 0,
+        codecBytes: 0,
+      },
+      api + ' capture references go once',
+    );
     const life = result.lifetime;
     // A frame may meet the loss before the display hears of it, and nothing else fails.
     for (const failure of life.failures) assert.match(failure, /lost/, api + ' lifetime');
-    if (femtovgDraws.effects) {
-      // The capture every frame draws: read before the loss, drawn and read again after it.
-      assert.equal(life.read, '255,0,255,255', api + ' capture read');
-      assert.match(
-        life.readAtLoss,
-        /^(255,0,255,255|rejected: .*lost before the capture was read)$/,
-      );
-      assert.equal(life.readAfter, '255,0,255,255', api + ' capture read after recovery');
-      assert.match(life.readAtClose, /closed before the capture was read/);
-      assert.deepEqual(
-        life.capture,
-        {
-          leases: 1,
-          returned: 1,
-          retained: 1,
-          disposed: 1,
-          twice: 0,
-          ids: 2,
-          images: 0,
-          bytes: 0,
-          codecBytes: 0,
-        },
-        api + ' capture after closing',
-      );
-    }
+    // The capture every frame draws: read before the loss, drawn and read again after it.
+    assert.equal(life.read, '255,0,255,255', api + ' capture read');
+    assert.match(life.readAtLoss, /^(255,0,255,255|rejected: .*lost before the capture was read)$/);
+    assert.equal(life.readAfter, '255,0,255,255', api + ' capture read after recovery');
+    assert.match(life.readAtClose, /closed before the capture was read/);
+    assert.deepEqual(
+      life.capture,
+      {
+        leases: 1,
+        returned: 1,
+        retained: 1,
+        disposed: 1,
+        twice: 0,
+        ids: 2,
+        images: 0,
+        bytes: 0,
+        codecBytes: 0,
+      },
+      api + ' capture after closing',
+    );
     assert.equal(life.outstanding, 0, api + ' leases outstanding after closing');
     assert.equal(life.returnedTwice, 0);
     // Closing stops the observers before it drains, so only frames in flight then go unseen.
@@ -432,12 +420,10 @@ try {
     assert.equal(life.reopened, life.opened, api + ' recovers on the same backend');
     assert.ok(life.gpuRetired > 100, api + ' frames completed');
     assert.equal(life.lastColor, 'ok', api + ' draws after recovery');
-    if (femtovgDraws.text) {
-      // The surface after the loss drew the paragraph from the layout the view still held.
-      assert.deepEqual(life.lastText, [0, true], api + ' paragraph after recovery');
-      assert.deepEqual(life.text, [1, 1], api + ' lays the paragraph out once');
-      assert.equal(life.paragraphSources, 2, api + ' gives each surface the layout once');
-    }
+    // The surface after the loss drew the paragraph from the layout the view still held.
+    assert.deepEqual(life.lastText, [0, true], api + ' paragraph after recovery');
+    assert.deepEqual(life.text, [1, 1], api + ' lays the paragraph out once');
+    assert.equal(life.paragraphSources, 2, api + ' gives each surface the layout once');
   }
   assert.ok(results.maxDifference <= 2, 'WebGPU and WebGL2 differ by ' + results.maxDifference);
   // The browser's decoders and the module's codec agree on each test image.
@@ -469,13 +455,6 @@ try {
     { images: 0, bytes: 0, codecBytes: 0 },
     { images: 0, bytes: 0, codecBytes: 0 },
   ]);
-  leftOut('femtovg surfaces', {
-    'effect passes': 'effects',
-    'image filters': 'effects',
-    captures: 'effects',
-    'images beside a paragraph': 'text',
-    glyphs: 'text',
-  });
   console.log('femtovg surfaces: both GPU paths agree');
 } finally {
   await browser.close();

@@ -23,8 +23,6 @@ Set-Location sample/urivf-backdrop-opacity-app
 npm run run:web "--" --port 5393
 ```
 
-[femtovg 렌더러](../../Urivf/engine/femtovg-web/README.ko.md)는 아직 글자, 레이어, 효과를 그리지 못합니다. 그래서 두 femtovg 프로필은 첫 프레임에서 멈추고 무엇이 없는지 오류로 알립니다.
-
 | 프로필 | 주소 |
 | --- | --- |
 | Ganesh WebGL2 | `http://127.0.0.1:5393/?profile=ganesh-webgl2` |

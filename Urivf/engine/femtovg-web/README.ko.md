@@ -4,17 +4,17 @@
 
 `@urivf/femtovg-web`은 Urivf Web 프레임을 [femtovg](https://github.com/femtovg/femtovg)로 브라우저 canvas에 그립니다. WebGPU와 WebGL2 두 경로가 있고, 둘 다 wgpu의 같은 실행기로 그립니다. [SDK](../../sdk/README.ko.md)는 렌더 프로필 `femtovg-webgpu`, `femtovg-webgl2`로 이 렌더러를 선택합니다. 이미지 디코딩, 경로 질의와 문단 조판은 이 모듈이 직접 합니다. femtovg 뷰는 CanvasKit을 불러오지 않습니다.
 
-**아직 만드는 중입니다. 글자를 그리지 않아 앱 화면을 보여 주지 못합니다.** 도형, 그라디언트, 이미지, 블렌드 모드, 클립, 레이어, 그림자, blur는 그리고, Ganesh와 픽셀로 비교했습니다. 효과와 캡처는 실행되지만 렌더러를 femtovg로 바꾼 뒤에는 Ganesh와 아직 비교하지 않았습니다. 모든 것을 그리는 프로필은 `ganesh-webgl2`입니다.
+선택해서 쓰는 렌더러이고 기본 프로필은 `ganesh-webgl2`입니다. 도형, 그라디언트, 이미지, 블렌드 모드, 클립, 레이어, 그림자, blur, 글자, 효과, 캡처를 그리며 종류마다 Ganesh와 픽셀로 비교했습니다. 다르게 그리거나 그리지 않는 것은 [글자](#이미지와-문단), [도형](#도형-클립-레이어), [효과](#효과)에 적었습니다.
 
 프레임은 두 단계 검사를 통과해야 GPU로 갑니다. 그래서 일부가 빠진 프레임을 그리지 않습니다.
 
 - 장면 변환기가 모든 명령을 읽습니다. 위에 적은 종류를 모두 받고, WGSL 없는 SkSL 프로그램이나 파괴적 합성과 blur 마스크의 조합처럼 엔진 어디서도 그리지 않는 것을 거절합니다. 오류에 첫 미지원 명령, 그 명령을 감싼 picture, 효과, 미지원 명령 전체의 opcode가 들어갑니다. SDK는 이 분류를 [`femtovg/support.ts`](../../sdk/src/backends/browser/femtovg/support.ts)에 두고, crate 테스트가 모듈을 이 표와 대조합니다.
-- 장면의 그리기는 목록([`draws.rs`](rust/draws.rs))에 담겼다가 프레임을 표시할 때 femtovg로 갑니다. femtovg로 아직 옮기지 않은 것은 이 목록이 거절합니다. 지금은 글자뿐입니다. 오류는 `text`라고 알리지만 어느 명령인지는 알리지 않습니다.
+- 장면의 그리기는 목록([`draws.rs`](rust/draws.rs))에 담겼다가 프레임을 표시할 때 femtovg로 갑니다. femtovg는 한번 받은 그리기를 되돌리지 못하기 때문입니다. 레이어가 femtovg에 허용한 텍스처 메모리보다 많이 필요한 프레임은 이 단계에서 `frame-size`로 거절합니다.
 
 ## 구성
 
-- [`rust/`](rust/lib.rs)는 crate입니다. `wasm32-unknown-unknown` 모듈 하나에 두 GPU 경로가 들어 있습니다. femtovg 0.29.1은 `wgpu`와 `swash` 기능을 켜고, wgpu 31은 `webgpu`와 `webgl` 백엔드를 함께 켭니다. femtovg는 표면이 연 device로, 엔진이 준 텍스처에 그립니다. 텍스처, 패스 순서, 제출은 엔진이 맡습니다. 표면을 열 때 프로필의 백엔드 하나만 가진 `Instance`를 만들고, adapter가 다른 백엔드를 쓰면 `backend-mismatch`로 멈춥니다. 표면의 `backend`가 실제로 그리는 백엔드이고 `api`가 요청한 프로필의 API입니다. 모듈은 `opt-level = 3`과 WebAssembly SIMD(`simd128`)로 컴파일합니다. 이미지 코덱은 `image` 0.25의 PNG, JPEG, GIF, WebP, BMP, ICO 디코더와 색 프로필을 sRGB로 옮기는 `moxcms`입니다. Skia는 링크하지 않습니다.
-- [`src/loader.ts`](src/loader.ts)는 `@urivf/femtovg-web/loader`로 내보내는 로더입니다. 브라우저에 WebAssembly SIMD가 있는지 확인하고, 런타임을 내려받아 파일마다 매니페스트와 대조하고, 페이지당 모듈을 한 번 시작한 뒤 표면과 뷰 자원 저장소를 엽니다.
+- [`rust/`](rust/lib.rs)는 crate입니다. `wasm32-unknown-unknown` 모듈 하나에 두 GPU 경로가 들어 있습니다. femtovg 0.29.1은 `wgpu`와 `swash` 기능을 켜고, wgpu 31은 `webgpu`와 `webgl` 백엔드를 함께 켭니다. femtovg는 표면이 연 device로, 엔진이 준 텍스처에 그립니다. 텍스처, 패스 순서, 제출은 엔진이 맡습니다. 표면을 열 때 프로필의 백엔드 하나만 가진 `Instance`를 만들고, adapter가 다른 백엔드를 쓰면 `backend-mismatch`로 멈춥니다. 표면의 `backend`가 실제로 그리는 백엔드이고 `api`가 요청한 프로필의 API입니다. 모듈은 `opt-level = 3`으로 컴파일합니다. 이미지 코덱은 `image` 0.25의 PNG, JPEG, GIF, WebP, BMP, ICO 디코더와 색 프로필을 sRGB로 옮기는 `moxcms`입니다. Skia는 링크하지 않습니다.
+- [`src/loader.ts`](src/loader.ts)는 `@urivf/femtovg-web/loader`로 내보내는 로더입니다. 런타임을 내려받아 파일마다 매니페스트와 대조하고, 페이지당 모듈을 한 번 시작한 뒤 표면과 뷰 자원 저장소를 엽니다.
 
 ## 런타임
 
@@ -27,9 +27,9 @@
 | `femtovg-web.wasm` | 모듈 |
 | `THIRD_PARTY_LICENSES.txt` | 모듈에 링크된 모든 Rust crate의 라이선스 표기와 라이선스 본문 |
 
-모듈은 WebAssembly SIMD가 있는 브라우저에서만 컴파일됩니다. Chrome 91, Firefox 89, Safari 16.4가 SIMD를 처음 제공한 버전입니다. WebGPU를 제공하는 브라우저에는 모두 SIMD가 있으므로, 대상이 줄어드는 것은 `femtovg-webgl2`입니다. `loadFemtovg`는 파일을 받기 전에 SIMD를 확인하고, 없으면 `wasm-simd`로 실패합니다. 다시 불러도 같은 오류를 내며 아무 파일도 받지 않습니다.
+모듈은 WebAssembly SIMD가 필요 없습니다. SIMD를 켜도 샘플 앱의 프레임 비용 차이가 3% 안이라 끄고 빌드합니다. Rust가 `wasm32-unknown-unknown`에 켜는 기능 가운데 브라우저에 가장 늦게 들어온 것은 참조 형식입니다. 그중 하나라도 없는 브라우저에서는 `module`로 실패합니다.
 
-`loadFemtovg`는 `stage`가 든 `FemtovgError`로 실패합니다. SIMD가 없는 브라우저(`wasm-simd`), 잘못된 매니페스트(`manifest`), 받을 수 없는 파일(`missing-file`), 크기나 해시 불일치(`integrity`), 시작하지 못한 모듈(`module`), 브라우저가 제공하지 않는 GPU(`webgpu-unavailable`, `webgpu-adapter`, `webgpu-device`, `webgpu-surface`, `webgl2-context`, `webgl2-adapter`, `webgl2-device`, `webgl2-surface`)를 구별합니다. 한 API가 없다고 다른 API로 바꿔 열지 않습니다. `femtovg-webgl2`는 `navigator.gpu`가 없는 브라우저에서도 열립니다.
+`loadFemtovg`는 `stage`가 든 `FemtovgError`로 실패합니다. 잘못된 매니페스트(`manifest`), 받을 수 없는 파일(`missing-file`), 크기나 해시 불일치(`integrity`), 시작하지 못한 모듈(`module`), 브라우저가 제공하지 않는 GPU(`webgpu-unavailable`, `webgpu-adapter`, `webgpu-device`, `webgpu-surface`, `webgl2-context`, `webgl2-adapter`, `webgl2-device`, `webgl2-surface`)를 구별합니다. 한 API가 없다고 다른 API로 바꿔 열지 않습니다. `femtovg-webgl2`는 `navigator.gpu`가 없는 브라우저에서도 열립니다.
 
 WebGL2 경로는 런타임을 불러온 창이 만든 canvas가 필요합니다. 다른 창의 canvas는 `canvas-realm`으로 거절합니다. 모듈은 wgpu보다 먼저 `alpha`와 `premultipliedAlpha`를 켠 WebGL2 context를 만들고, wgpu는 같은 context를 받습니다. wgpu의 GL 표면은 합성 방식을 `Opaque`로만 알리지만 RGBA8 텍스처에 그려 alpha째 drawing buffer로 옮기므로, canvas는 WebGPU의 premultiplied 표면과 같이 뒤의 DOM 위에 합성됩니다.
 
@@ -58,22 +58,28 @@ WebGL2 경로는 런타임을 불러온 창이 만든 canvas가 필요합니다.
 
 `registerImage`는 premultiplied RGBA8 픽셀을 표면마다 한 번 올립니다. 표면의 이미지 텍스처는 캡처를 포함해 합쳐서 256 MiB까지입니다.
 
-문단은 픽셀로 받지 않습니다. 프레임의 문단 명령은 표면이 `registerStoredParagraph`로 받은 레이아웃을 ID와 세대로 가리킵니다. 장면은 레이아웃이 고른 폰트, 크기, 가변 좌표와 글리프 위치를 받습니다. 줄마다 배경, 그림자, 글리프, 장식 순서이고 클립과 대상 밖의 줄은 건너뜁니다. 글리프는 아직 femtovg로 보내지 않으므로 글자가 있는 프레임은 `frame-unsupported`로 실패합니다. 없는 문단이나 다른 세대는 GPU에 보내기 전에 `frame-scene`으로 실패합니다. 전경이나 배경 paint에 셰이더, 필터, 블렌드 모드가 있는 문단과 원근 변환 아래의 문단은 `frame-unsupported`입니다.
+문단은 픽셀로 받지 않습니다. 프레임의 문단 명령은 표면이 `registerStoredParagraph`로 받은 레이아웃을 ID와 세대로 가리킵니다. 장면은 레이아웃이 고른 폰트, 크기, 가변 좌표와 글리프 위치를 받습니다. 줄마다 배경, 그림자, 글리프, 장식 순서이고 클립과 대상 밖의 줄은 건너뜁니다. 없는 문단이나 다른 세대는 GPU에 보내기 전에 `frame-scene`으로 실패합니다. 전경이나 배경 paint에 셰이더, 필터, 블렌드 모드가 있는 문단과 원근 변환 아래의 문단은 `frame-unsupported`입니다.
 
-글리프는 SkParagraph가 그리는 자리에 놓습니다. 기준선은 줄 위쪽에서 ascent를 반올림한 만큼 내려온 위치이고, 회전과 기울임이 없는 변환에서는 가장 가까운 장치 행으로 옮깁니다. CanvasKit이 쓰는 FreeType의 light 힌팅처럼 자동 힌터만 쓰도록, 저장소는 폰트 사본에서 힌트 프로그램을 비워 둡니다. 밑줄은 descender를 피하지 않습니다.
+글리프는 SkParagraph가 그리는 자리에 놓습니다. 기준선은 줄 위쪽에서 ascent를 반올림한 만큼 내려온 위치입니다. 줄이 대상의 가로나 세로 축을 따르면 줄에 수직인 방향은 정수 픽셀, 줄 방향은 1/4픽셀에 맞추고, 그 밖에는 두 방향 모두 1/4픽셀에 맞춥니다. CanvasKit이 쓰는 FreeType의 light 힌팅처럼 자동 힌터만 쓰도록, 저장소는 폰트 사본에서 힌트 프로그램을 비워 둡니다. 밑줄은 descender를 피하지 않습니다.
 
-비트맵 색 이모지는 표면이 글리프마다 텍스처로 올려 그리고 합쳐서 64 MiB까지 가집니다. `takeTextureStats`는 이미지 수와 바이트, 표면이 받은 문단 수, 글리프 텍스처 수와 바이트를 알려 줍니다. 조판이 SkParagraph와 다른 경우는 [work7](../../../history/26/12/20/work7-summary.md#skparagraph와-다른-경우)에 있습니다.
+- **똑바로 선 글자**는 글자 크기가 기기 픽셀로 92 이하이면 femtovg의 글리프 아틀라스에서 그립니다. 아틀라스는 1 MiB짜리 장으로 늘고, 64 MiB를 넘으면 새로 만듭니다.
+- **그 밖의 글자**는 경로로 그립니다. 회전하거나 기울어지거나 한쪽으로 늘어난 글자, 외곽선 글자, 더 큰 글자, 합성 굵게와 기울임입니다. [`outline.rs`](rust/outline.rs)가 Skia와 같은 폭과 기울기로 윤곽선을 만듭니다. 축을 따르는 글자는 경로로 그릴 때도 픽셀 행에 맞추고, 합성 기울임과 글자 크기가 162픽셀 이상인 글자는 맞추지 않습니다.
+- **색 글리프**는 표면의 텍스처이고 합쳐서 64 MiB까지 가집니다. 비트맵 이모지는 절반씩 줄인 크기와 함께 올립니다. COLR 버전 0과 1의 글리프는 장면 변환기가 GPU에서 한 번 그립니다([`colr.rs`](rust/colr.rs)). 이때 반복·대칭 그라디언트는 끝 색을 늘여 그립니다.
+
+femtovg는 글리프의 커버리지를 그대로 칠하고, Skia는 글자 색에 맞춰 조정합니다. 그래서 어두운 글자는 Ganesh보다 진하고, 어두운 바탕의 밝은 글자는 옅습니다. 글자가 작을수록 차이가 큽니다. 검은 글자의 잉크는 기기 픽셀 12에서 26%, 40에서 7% 많습니다.
+
+`takeTextureStats`는 이미지 수와 바이트, 표면이 받은 문단 수, 글리프 텍스처 수와 바이트, 글리프 아틀라스의 바이트를 알려 줍니다. 조판이 SkParagraph와 다른 경우는 [work7](../../../history/26/12/20/work7-summary.md#skparagraph와-다른-경우)에 있습니다.
 
 ## 도형, 클립, 레이어
 
-도형, `clamp` 그라디언트, 사각형 클립과 둥근 클립만 있는 프레임은 렌더 패스 하나로 그립니다. 그룹으로 합쳐야 하는 레이어, `multiply`처럼 femtovg가 그리기 하나에 줄 수 없는 블렌드 모드, blur에는 오프스크린 텍스처가 하나씩 더 듭니다.
+도형, `clamp` 그라디언트, 사각형 클립과 둥근 클립만 있는 프레임은 렌더 패스 하나로 그립니다. 그룹으로 합쳐야 하는 레이어, `multiply`처럼 femtovg가 그리기 하나에 줄 수 없는 블렌드 모드, blur에는 오프스크린 텍스처가 하나씩 더 듭니다. WebGPU에서는 이 텍스처를 다음 패스와 프레임이 다시 씁니다. 브라우저는 버린 텍스처를 가비지 컬렉션 때에야 회수하므로, 프레임마다 새로 만들면 그리는 일보다 GPU를 더 오래 붙잡습니다. femtovg는 밖에서 만든 텍스처를 받지 않으므로, 장면 패스를 기록하는 동안 표면이 연 device의 `createTexture`에 [`passes.rs`](rust/passes.rs)가 대신 답합니다.
 
 - **가장자리** — femtovg가 안티앨리어싱하고, Ganesh와는 가장자리가 지나는 픽셀 안에서 다릅니다. 스스로 교차하는 `evenOdd` 경로는 안쪽 가장자리가 최대 한 픽셀 넓습니다. 폭이 약 2픽셀보다 좁은 채우기는 CPU에서 만든 커버리지 마스크로 그려 가는 선의 농도를 지킵니다.
 - **그라디언트** — `clamp` 타일 모드로 그립니다. `repeat`, `mirror`, `decal`은 거절합니다.
 - **이미지** — 두 방향으로 반복할 수 있습니다. `mirror`와 `decal` 타일 모드는 거절하고, cubic 샘플링은 linear로 그립니다. nine-patch 조각처럼 이미지의 일부만 쓰는 그리기는 처음 그리는 프레임에 그 부분을 별도 텍스처로 복사하고, 그리는 동안 다시 씁니다.
-- **클립** — 사각형, 타원, 반경이 하나인 둥근 사각형은 셰이더가 계산합니다. 그 밖의 경로, 네 모서리 반경이 다른 사각형, 겹친 둥근 클립은 CPU에서 만든 커버리지 마스크를 거칩니다. 클립이 멈춰 있거나 정수 픽셀만큼 움직이면 마스크를 다시 쓰고, 픽셀의 일부만큼 움직이거나 모양이 바뀌면 다시 만듭니다. 곡선 클립은 명령이 딱딱한 가장자리를 요청해도 안티앨리어싱합니다.
+- **클립** — 사각형, 타원, 반경이 하나인 둥근 사각형은 셰이더가 계산합니다. 그 밖의 경로, 네 모서리 반경이 다른 사각형, 겹친 둥근 클립은 CPU에서 만든 커버리지 마스크를 거칩니다. 클립이 멈춰 있거나 정수 픽셀만큼 움직이면 마스크를 다시 쓰고, 픽셀의 일부만큼 움직이거나 모양이 바뀌면 텍스처까지 다시 만듭니다. 곡선 클립은 명령이 딱딱한 가장자리를 요청해도 안티앨리어싱합니다.
 - **레이어** — 투명도 1, `srcOver`, 필터 없음이고 안의 그리기가 모두 `srcOver`이면 결과가 같으므로 레이어를 열지 않습니다. 그리기 하나만 감싼 레이어는 그 그리기에 합칩니다.
-- **그림자** — 둥근 사각형과 원의 그림자는 Ganesh의 감쇠에 맞춘 상자 그라디언트 두 개로 그리고 오프스크린 텍스처를 쓰지 않습니다. 다른 모양의 그림자와 모든 `MaskFilter.blur`는 가우시안 blur 레이어에 그립니다.
+- **그림자** — 둥근 사각형과 원의 그림자는 Ganesh의 감쇠에 맞춘 상자 그라디언트 두 개로 그리고 오프스크린 텍스처를 쓰지 않습니다. 다른 모양의 그림자와 모든 `MaskFilter.blur`는 가우시안 blur 레이어에 그립니다. 이런 blur 하나가 메인 스레드 시간 0.05–0.15 ms를 쓰며, Ganesh의 몇 배입니다.
 
 ## 효과
 
@@ -102,7 +108,7 @@ SDK가 크기 변경 동안 더 큰 backing을 유지하면 프레임은 backing
 
 ## 빌드와 테스트
 
-저장소 루트에서 `npm run build:sdk`를 실행하면 잠긴 의존성으로 crate를 컴파일하고, 고정한 wasm-bindgen CLI를 실행하고, 로더를 컴파일합니다. 빌드는 cargo의 `--config`로 `simd128`을 켭니다. 환경 변수 `RUSTFLAGS`나 `CARGO_ENCODED_RUSTFLAGS`가 설정돼 있으면 cargo가 그 값만 쓰므로 빌드를 멈춥니다. crate 단위 테스트는 저장소 루트에서 실행합니다.
+저장소 루트에서 `npm run build:sdk`를 실행하면 잠긴 의존성으로 crate를 컴파일하고, 고정한 wasm-bindgen CLI를 실행하고, 로더를 컴파일합니다. crate 단위 테스트는 저장소 루트에서 실행합니다.
 
 ```powershell
 cargo test --locked --manifest-path Urivf/engine/femtovg-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo
@@ -111,9 +117,9 @@ node Urivf/tests/femtovg-surfaces.browser.mjs
 node Urivf/tests/femtovg-ganesh.browser.mjs
 ```
 
-[`femtovg-wire.test.mjs`](../../tests/femtovg-wire.test.mjs)는 빌드한 모듈을 Node에서 실행해 TypeScript decoder와 같은 프레임을 받고 거절하는지 확인합니다. [`femtovg-resources.test.mjs`](../../tests/femtovg-resources.test.mjs)는 같은 모듈로 [이미지 자료](../../tests/images)를 디코딩하고 경로 질의와 캡처의 참조 수명을 확인합니다. [`femtovg-text.test.mjs`](../../tests/femtovg-text.test.mjs)는 고정 폰트로 한글·영문 조판, 폭 변경, 커서 왕복, 오른쪽에서 왼쪽으로 쓰는 글, 이모지, 나중에 등록한 대체 폰트와 WOFF·WOFF2를 확인합니다. [`femtovg-surfaces.browser.mjs`](../../tests/femtovg-surfaces.browser.mjs)는 headless Chromium이 쓸 수 있는 GPU가 필요합니다. 같은 프레임을 WebGPU와 WebGL2에 그려 픽셀을 비교하고, 각 표면이 프로필의 wgpu 백엔드로 그리는지 확인하고, 체크무늬 DOM 위에서 투명·반투명·불투명 영역을 오프스크린 픽셀과 화면 캡처로 따로 비교한 뒤, SDK display를 크기 변경, GPU 프로세스 충돌이나 WebGL2 context 유실, 진행 중인 프레임이 있는 종료까지 실행합니다. 브라우저 디코더와 모듈 코덱의 픽셀을 비교하고, 캡처를 본 표면과 전경 표면에 그리고 읽는 검사도 여기서 합니다. 글자, 효과, 캡처 검사는 [`femtovg-draws.mjs`](../../tests/femtovg-draws.mjs)에서 켤 때까지 빼고, 뺀 항목을 콘솔에 적습니다. 그때까지는 글자가 있는 프레임이 거절되고 canvas가 그대로인지 확인합니다. [`femtovg-ganesh.browser.mjs`](../../tests/femtovg-ganesh.browser.mjs)도 같은 GPU가 필요합니다. 도형, 그라디언트, 이미지, 블렌드 모드, 클립, 레이어, blur, 그림자 프레임 520개를 Ganesh, WebGPU, WebGL2로 그려 묶음마다 Ganesh와의 차이가 한도 안인지, 도형 프레임이 패스 하나로 그려지는지 확인합니다. 인자로 묶음 이름을 주면 그 묶음만 돌리고, `--save <폴더>`는 그림을 저장합니다.
+[`femtovg-wire.test.mjs`](../../tests/femtovg-wire.test.mjs)는 빌드한 모듈을 Node에서 실행해 TypeScript decoder와 같은 프레임을 받고 거절하는지 확인합니다. [`femtovg-resources.test.mjs`](../../tests/femtovg-resources.test.mjs)는 같은 모듈로 [이미지 자료](../../tests/images)를 디코딩하고 경로 질의와 캡처의 참조 수명을 확인합니다. [`femtovg-text.test.mjs`](../../tests/femtovg-text.test.mjs)는 고정 폰트로 한글·영문 조판, 폭 변경, 커서 왕복, 오른쪽에서 왼쪽으로 쓰는 글, 이모지, 나중에 등록한 대체 폰트와 WOFF·WOFF2를 확인합니다. [`femtovg-surfaces.browser.mjs`](../../tests/femtovg-surfaces.browser.mjs)는 headless Chromium이 쓸 수 있는 GPU가 필요합니다. 같은 프레임을 WebGPU와 WebGL2에 그려 픽셀을 비교하고, 각 표면이 프로필의 wgpu 백엔드로 그리는지 확인하고, 체크무늬 DOM 위에서 투명·반투명·불투명 영역을 오프스크린 픽셀과 화면 캡처로 따로 비교한 뒤, SDK display를 크기 변경, GPU 프로세스 충돌이나 WebGL2 context 유실, 진행 중인 프레임이 있는 종료까지 실행합니다. 브라우저 디코더와 모듈 코덱의 픽셀을 비교하고, 캡처를 본 표면과 전경 표면에 그리고 읽는 검사도 여기서 합니다. 거절된 프레임이 canvas를 그대로 두는지도 확인합니다. [`femtovg-ganesh.browser.mjs`](../../tests/femtovg-ganesh.browser.mjs)도 같은 GPU가 필요합니다. 도형, 그라디언트, 이미지, 블렌드 모드, 클립, 레이어, blur, 그림자, 글자, 이모지 프레임 728개를 Ganesh, WebGPU, WebGL2로 그려 묶음마다 Ganesh와의 차이가 한도 안인지, 도형과 일반 글자 프레임이 패스 하나로 그려지는지 확인합니다. 인자로 묶음 이름을 주면 그 묶음만 돌리고, `--save <폴더>`는 그림을 저장합니다.
 
-`node Urivf/tests/femtovg-apps.browser.mjs`는 빌드한 샘플을 Ganesh와 비교합니다. 샘플에는 글자가 있어서 femtovg 프로필에서는 아직 실행할 수 없습니다.
+`node Urivf/tests/femtovg-apps.browser.mjs <묶음>`은 빌드한 샘플을 Ganesh와 비교합니다. 묶음은 `panels`, `testbed`, `cupertino`, `effects`, `magnifier`, `paths`입니다. `frames`는 그린 프레임 하나에 드는 메인 스레드 시간을 잽니다. 먼저 샘플을 웹으로 빌드하고, 시간을 재는 동안에는 다른 작업을 돌리지 않습니다.
 
 ## 라이선스
 

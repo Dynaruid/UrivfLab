@@ -18,7 +18,6 @@ import { FemtovgDisplay } from '/Urivf/sdk/dist/backends/browser/femtovg/display
 import { openBrowserImage } from '/Urivf/sdk/dist/backends/browser/femtovg/image-decoders.js';
 import { FemtovgViewResources } from '/Urivf/sdk/dist/backends/browser/femtovg/resources.js';
 import { FemtovgTextService } from '/Urivf/sdk/dist/backends/browser/femtovg/text.js';
-import { femtovgDraws } from '/Urivf/tests/femtovg-draws.mjs';
 
 // The module's memory, taken as it is instantiated, for what text keeps in it.
 let wasmMemory;
@@ -345,67 +344,53 @@ async function readBack(runtime, api) {
 }
 
 /** Frames that need what the renderer lacks: each is refused and leaves the canvas as it was. */
-async function undrawn(runtime, api, fonts) {
+async function undrawn(runtime, api) {
   const canvas = canvasOf(80, 40);
   const surface = await runtime.open(canvas, api);
   const metrics = viewMetrics(40, 20);
   const target = { width: 80, height: 40, scale: 2, left: 0, right: 80, bottom: 40 };
-  const resources = new FemtovgViewResources(owner, () => runtime.openResources());
-  const { text, input, close } = textOf(resources, fonts);
-  const words = text.layout(input('Mg', 30));
-  const source = text.source(words.resource);
-  surface.registerStoredParagraph(2, 1, source.resources, source.stored);
   surface.registerImage(3, 1, 2, 2, solid(2, 2, [255, 0, 0, 255]));
-  const identities = { image: 3, [words.resource.id]: 2 };
   const box = Rect.fromLTWH(5, 5, 20, 10);
   const red = fill(0xffff0000);
-  const tiled = (tileMode) => [
-    (c) =>
-      c.drawRect(
-        box,
-        new Paint({
-          shader: Gradient.linear(
-            new Offset(5, 5),
-            new Offset(15, 5),
-            [0xffff0000, 0xff0000ff],
-            null,
-            tileMode,
-          ),
-        }),
-      ),
-  ];
+  const tiled = (tileMode) => (c) =>
+    c.drawRect(
+      box,
+      new Paint({
+        shader: Gradient.linear(
+          new Offset(5, 5),
+          new Offset(15, 5),
+          [0xffff0000, 0xff0000ff],
+          null,
+          tileMode,
+        ),
+      }),
+    );
   const mirrored = new ImageShader(
     { id: 'image', generation: 1 },
     'mirror',
     'clamp',
     [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
   );
-  const paragraph = { op: 'paragraph', resource: words.resource, x: 5, y: 2 };
   const cases = {
     'repeated gradient': tiled('repeated'),
     'mirrored gradient': tiled('mirror'),
-    'mirrored image': [(c) => c.drawRect(box, new Paint({ shader: mirrored }))],
-    ...(femtovgDraws.text
-      ? {}
-      : { text: [() => {}, [paragraph]], 'text twice': [() => {}, [paragraph, paragraph]] }),
+    'mirrored image': (c) => c.drawRect(box, new Paint({ shader: mirrored })),
   };
   const encoded = (frame) =>
-    encodeFrame(frame, (resource) => ({ id: identities[resource.id], generation: 1 }), {
-      format: 'web',
-    });
+    encodeFrame(frame, () => ({ id: 3, generation: 1 }), { format: 'web' });
   const kept = record(metrics, (c) => c.drawRect(box, red), [], 0xff00ff00);
   const expected = [
     [30, 20, [255, 0, 0, 255]],
     [70, 30, [0, 255, 0, 255]],
   ];
   const out = { reasons: {}, changed: [] };
-  for (const [name, [draw, extra]] of Object.entries(cases)) {
+  for (const [name, draw] of Object.entries(cases)) {
     surface.submit(encoded(kept), target);
     await completion(surface);
     // A canvas is empty once its frame is shown, so the frame before is drawn in this task.
     surface.submit(encoded(kept), target);
     try {
-      surface.submit(encoded(record(metrics, draw, extra, 0xff0000ff)), target);
+      surface.submit(encoded(record(metrics, draw, [], 0xff0000ff)), target);
       out.reasons[name] = 'accepted';
     } catch (error) {
       const { count, opcodes, pictures, reasons } = error.unsupported ?? {};
@@ -420,11 +405,105 @@ async function undrawn(runtime, api, fonts) {
     if (done.length !== 1) out.changed.push([name, 'completions', done.length]);
   }
   out.fault = surface.takeFault();
-  close();
-  resources.dispose();
   surface.dispose();
   canvas.remove();
   return out;
+}
+
+/**
+ * What the layers of blurred shapes make on a WebGPU device: textures in the first frame and
+ * none in the next, which must show nothing of what was in them, and none left some frames
+ * after the last blur.
+ */
+async function layerTextures(runtime, api) {
+  const made = [];
+  let destroyed = 0;
+  const device = globalThis.GPUDevice?.prototype;
+  const create = device?.createTexture;
+  if (create)
+    device.createTexture = function (descriptor) {
+      const texture = create.call(this, descriptor);
+      if (!descriptor.label && descriptor.format === 'rgba8unorm') {
+        const destroy = texture.destroy;
+        texture.destroy = function () {
+          destroyed++;
+          return destroy.call(this);
+        };
+        made.push(texture);
+      }
+      return texture;
+    };
+  const metrics = viewMetrics(60, 40);
+  const target = { width: 120, height: 80, scale: 2, left: 0, right: 120, bottom: 80 };
+  const open = async () => {
+    const canvas = canvasOf(120, 80);
+    const surface = await runtime.open(canvas, api);
+    return {
+      draw(frame) {
+        const before = made.length;
+        surface.submit(encode(frame), target);
+        return { data: read(canvas), made: made.length - before };
+      },
+      async close() {
+        await completion(surface);
+        const fault = surface.takeFault();
+        surface.dispose();
+        canvas.remove();
+        return fault;
+      },
+    };
+  };
+  const shadow = (c, left, top, color) =>
+    c.drawRect(
+      Rect.fromLTWH(left, top, 16, 12),
+      new Paint({ color, maskFilter: MaskFilter.blur('normal', 2) }),
+    );
+  const blurs = record(
+    metrics,
+    (c) => {
+      shadow(c, 8, 6, 0xffff0000);
+      shadow(c, 36, 6, 0xff00ff00);
+      shadow(c, 8, 24, 0xff0000ff);
+    },
+    [],
+    0xffffffff,
+  );
+  // The same sizes elsewhere, translucent: what an earlier layer left would show through.
+  const others = record(
+    metrics,
+    (c) => {
+      shadow(c, 36, 24, 0x40000000);
+      shadow(c, 8, 6, 0x40000000);
+    },
+    [],
+    0xffffffff,
+  );
+  try {
+    const surface = await open();
+    const first = surface.draw(blurs);
+    const again = surface.draw(blurs);
+    const reused = surface.draw(others);
+    const kept = made.length - destroyed;
+    for (let frame = 0; frame < 6; frame++) surface.draw(record(metrics, () => {}, [], 0xffffffff));
+    const left = made.length - destroyed;
+    const fault = await surface.close();
+    const fresh = await open();
+    const expected = fresh.draw(others).data;
+    await fresh.close();
+    const differing = (a, b) => a.reduce((n, value, at) => n + (value !== b[at]), 0);
+    return {
+      made: [first.made, again.made, reused.made],
+      kept,
+      left,
+      afterClose: made.length - destroyed,
+      repeated: differing(again.data, first.data),
+      stale: differing(reused.data, expected),
+      ink: count(expected, 120, [0, 0, 120, 80], (r) => r < 250),
+      fault,
+    };
+  } finally {
+    if (create) device.createTexture = create;
+  }
 }
 
 /** The frame covers part of a larger backing; the rest stays transparent. */
@@ -1281,7 +1360,7 @@ async function captures(runtime, api, fonts) {
 
 /**
  * Frames through `FemtovgDisplay`, with a loss part way and closing while frames are pending.
- * They draw a picture, and a capture and a paragraph where the renderer draws those.
+ * They draw a picture, a capture and a paragraph.
  */
 async function lifetime(runtime, api, fonts) {
   const canvas = canvasOf(200, 100);
@@ -1295,21 +1374,19 @@ async function lifetime(runtime, api, fonts) {
   // A paragraph every frame draws: black letters on blue, laid out once. The surface that
   // follows the loss takes the same layout from the store.
   const { text, input, close: closeText } = textOf(resources, fonts);
-  const words =
-    femtovgDraws.text &&
-    text.layout(input('Mg', 60, { fontSize: 20, style: { backgroundColor: 0xff0000ff } }));
-  const kept = femtovgDraws.effects && resources.createRgbaFrame(solid(2, 2, magenta), 2, 2);
-  const capture =
-    kept &&
-    resources.rasterize(
-      captureOf(
-        freezeFrame({ owner, sequence: ++sequence, metrics: viewMetrics(20, 10) }, [
-          { op: 'image', resource: kept.descriptor, rect: { x: 0, y: 0, width: 20, height: 10 } },
-        ]),
-      ),
-      20,
-      10,
-    );
+  const words = text.layout(
+    input('Mg', 60, { fontSize: 20, style: { backgroundColor: 0xff0000ff } }),
+  );
+  const kept = resources.createRgbaFrame(solid(2, 2, magenta), 2, 2);
+  const capture = resources.rasterize(
+    captureOf(
+      freezeFrame({ owner, sequence: ++sequence, metrics: viewMetrics(20, 10) }, [
+        { op: 'image', resource: kept.descriptor, rect: { x: 0, y: 0, width: 20, height: 10 } },
+      ]),
+    ),
+    20,
+    10,
+  );
   const first = (read) =>
     read.then(
       (bytes) => Array.from(bytes.subarray(0, 4)).join(),
@@ -1402,16 +1479,12 @@ async function lifetime(runtime, api, fonts) {
         () => {},
         [
           { op: 'drawPicture', resource: pictureResource },
-          ...(capture
-            ? [
-                {
-                  op: 'image',
-                  resource: capture.descriptor,
-                  rect: { x: 60, y: 30, width: 20, height: 10 },
-                },
-              ]
-            : []),
-          ...(words ? [{ op: 'paragraph', resource: words.resource, x: 10, y: 36 }] : []),
+          {
+            op: 'image',
+            resource: capture.descriptor,
+            rect: { x: 60, y: 30, width: 20, height: 10 },
+          },
+          { op: 'paragraph', resource: words.resource, x: 10, y: 36 },
         ],
         color,
       ),
@@ -1420,18 +1493,18 @@ async function lifetime(runtime, api, fonts) {
     if (result.status === 'rejected' && result.reason === 'busy') counts.busy++;
     return result;
   };
-  for (let frame = 0; frame < 240; frame++) {
+  // A busy computer may take longer than the last frames to give the GPU back.
+  for (let frame = 0; frame < 240 || (!counts.lastColor && frame < 1200); frame++) {
     display.pollCompletedFrames();
     if (frame === 60) {
       metrics = viewMetrics(120, 70);
       display.updateMetrics(metrics);
     }
-    if (frame === 100 && capture)
+    if (frame === 100)
       void first(capture.readBytes('rawRgba')).then((read) => (counts.read = read));
     if (frame === 120) {
       // A read the GPU has not answered when the device goes must still settle.
-      if (capture)
-        void first(capture.readBytes('rawRgba')).then((read) => (counts.readAtLoss = read));
+      void first(capture.readBytes('rawRgba')).then((read) => (counts.readAtLoss = read));
       if (loseContext) loseContext.loseContext();
       // device.destroy() would unmap the buffers femtovg keeps mapped, which no real loss does.
       else await window.crashGpu();
@@ -1446,12 +1519,12 @@ async function lifetime(runtime, api, fonts) {
           counts.lastColor = compare(data, canvas.width, [
             [10, 10, [0, 255, 0, 255]],
             [90, 50, [255, 255, 0, 255]],
-            ...(capture ? [[130, 70, magenta]] : []),
+            [130, 70, magenta],
           ]).length
             ? 'wrong'
             : 'ok';
           // The paragraph after the loss: its blue line box, and black glyphs inside it.
-          if (words) {
+          {
             const { x, y, width, height } = words.lines[0].bounds;
             const box = [(10 + x) * 2, (36 + y) * 2, (10 + x + width) * 2, (36 + y + height) * 2];
             counts.lastText = [
@@ -1466,18 +1539,16 @@ async function lifetime(runtime, api, fonts) {
     }
     await new Promise(requestAnimationFrame);
   }
-  if (capture) counts.readAfter = await first(capture.readBytes('rawRgba'));
+  counts.readAfter = await first(capture.readBytes('rawRgba'));
   // Close with a frame the GPU has not finished, and a capture read it has not answered.
   submit(0xff0000ff);
   counts.pendingAtClose = counts.submitted - counts.retired;
   counts.reopened = display.description;
-  const closing = capture && first(capture.readBytes('rawRgba'));
+  const closing = first(capture.readBytes('rawRgba'));
   display.dispose();
-  if (capture) {
-    counts.readAtClose = await closing;
-    capture.retire();
-    kept.retire();
-  }
+  counts.readAtClose = await closing;
+  capture.retire();
+  kept.retire();
   counts.capture = { ...held, ...resources.stats };
   // One layout served both surfaces: the text was shaped and broken into lines once.
   counts.text = [text.stats.shaping.builds, text.stats.paragraphs];
@@ -2350,7 +2421,7 @@ async function composite(runtime, api, row, stage) {
     offscreen.direct = compare(read(canvas), cell.width, points(green));
     for (const [x, y, color] of points(green)) expect(x, y, color);
   }
-  if (femtovgDraws.effects) {
+  {
     const { layer, expect } = place('layers');
     const canvas = layer();
     const surface = await runtime.open(canvas, api);
@@ -2501,19 +2572,16 @@ try {
     const result = (results[api] = {});
     result.solid = await solidShapes(runtime, api);
     result.readBack = await readBack(runtime, api);
-    result.undrawn = await undrawn(runtime, api, fonts);
-    if (femtovgDraws.effects) {
-      result.effects = await effects(runtime, api, probe, quadrants);
-      result.filters = await filterPixels(runtime, api, probe, quadrants);
-      result.captures = await captures(runtime, api, fonts);
-    }
+    result.undrawn = await undrawn(runtime, api);
+    result.effects = await effects(runtime, api, probe, quadrants);
+    result.filters = await filterPixels(runtime, api, probe, quadrants);
+    result.captures = await captures(runtime, api, fonts);
     result.pixels = await pixels(runtime, api);
     result.partial = await partial(runtime, api);
+    result.layerTextures = await layerTextures(runtime, api);
     Object.assign(result, await refusals(runtime, api));
-    if (femtovgDraws.text) {
-      result.textures = await textures(runtime, api, fonts);
-      result.glyphs = await glyphs(runtime, api, fonts);
-    }
+    result.textures = await textures(runtime, api, fonts);
+    result.glyphs = await glyphs(runtime, api, fonts);
     result.lifetime = await lifetime(runtime, api, fonts);
   }
   const [a, b] = [results.webgpu.solid.data, results.webgl2.solid.data];

@@ -130,6 +130,7 @@ class Surface {
       paragraphs: this.paragraphs.size,
       glyphPictures: 0,
       glyphPictureBytes: 0,
+      glyphAtlasBytes: 0,
     };
   }
   submit(bytes, target) {

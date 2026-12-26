@@ -163,22 +163,6 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// What the renderer cannot draw of this plan yet, each named once.
-    pub fn refused(&self) -> Vec<&'static str> {
-        let mut refused = Vec::new();
-        for pass in &self.passes {
-            let Pass::Scene { scene, .. } = pass else {
-                continue;
-            };
-            for reason in scene.refused() {
-                if !refused.contains(reason) {
-                    refused.push(*reason);
-                }
-            }
-        }
-        refused
-    }
-
     /// Bytes of texture the layers of a scene take, the most in one scene.
     pub fn layer_bytes(&self) -> f64 {
         self.passes.iter().fold(0.0, |most, pass| match pass {
@@ -793,15 +777,16 @@ fn shape_bounds(shape: &Shape) -> Rect {
 impl Composer for Planner<'_> {
     fn glyphs(
         &mut self,
-        _transform: Affine,
-        _glyphs: &crate::scene::Glyphs<'_>,
-        _color: u32,
-        _stroke: Option<f64>,
+        transform: Affine,
+        glyphs: &crate::scene::Glyphs<'_>,
+        color: u32,
+        stroke: Option<f64>,
     ) -> Result<(), String> {
         let target = self.top();
+        let offset = target.offset();
         if let Some(scene) = target.scene.as_mut() {
-            scene.glyphs();
             target.drew = true;
+            return scene.glyphs(offset * transform, glyphs, color, stroke);
         }
         Ok(())
     }
@@ -1196,22 +1181,6 @@ mod tests {
             },
         );
         programs
-    }
-
-    #[test]
-    fn a_plan_names_what_its_scenes_cannot_draw_once() {
-        let programs = programs();
-        let square = Shape::Rect(Rect::new(4., 7., 10., 9.));
-        let mut copy = Style::solid(0xff00_0000);
-        copy.blend = BlendMode::new(Mix::Normal, Compose::Copy);
-        let mut planner = Planner::new(100, 80, &programs);
-        // A destructive blend splits the frame into a scene before it and one after.
-        planner.top().scene.as_mut().unwrap().glyphs();
-        planner.draw(Affine::IDENTITY, &square, &copy);
-        planner.top().scene.as_mut().unwrap().glyphs();
-        let plan = planner.finish().unwrap();
-        assert!(plan.passes.len() > 1);
-        assert_eq!(plan.refused(), ["text"]);
     }
 
     #[test]

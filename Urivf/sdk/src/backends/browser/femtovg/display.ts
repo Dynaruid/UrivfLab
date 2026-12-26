@@ -79,7 +79,7 @@ function combined(results: readonly FemtovgFrameResult[]): FemtovgFrameResult {
   }
   return { sequence: first!.sequence, drawn, paragraphs, glyphs, passes, effects };
 }
-const runtimeStages = ['wasm-simd', 'manifest', 'missing-file', 'integrity', 'module'];
+const runtimeStages = ['manifest', 'missing-file', 'integrity', 'module'];
 /** Stages after which the GPU may hold the frame, so its lease cannot return yet. */
 const uncertainStages = ['panic'];
 /** A frame the GPU reports no completion of for this long has failed. */

@@ -96,19 +96,6 @@ fn scene_failure(error: SceneError) -> JsValue {
     value
 }
 
-/// Refuses a frame whose commands were all read, for what the renderer cannot draw yet. Which
-/// commands asked for it is not kept.
-fn undrawn(reasons: &[&'static str]) -> JsValue {
-    let value = fail(
-        "frame-unsupported",
-        format!("femtovg: {} is not drawn yet", reasons.join(", ")),
-    );
-    let _ = js_sys::Reflect::set(&value, &"count".into(), &(reasons.len() as u32).into());
-    let reasons: js_sys::Array = reasons.iter().map(|reason| JsValue::from_str(reason)).collect();
-    let _ = js_sys::Reflect::set(&value, &"reasons".into(), &reasons);
-    value
-}
-
 fn decode(bytes: &[u8]) -> Result<wire::Frame, JsValue> {
     wire::decode(bytes).map_err(|error| fail("frame-decode", error))
 }
@@ -243,6 +230,53 @@ impl FemtovgSurface {
         }
     }
 
+    /// Makes the textures of a glyph picture. Returns their identities and sizes.
+    fn add_glyph_picture(
+        &mut self,
+        run: &text::GlyphRun,
+        picture: &text::Picture,
+    ) -> Result<Vec<(u64, u32, u32)>, JsValue> {
+        let decoded = match picture.drawn_size() {
+            Some(_) => Vec::new(),
+            None => {
+                let levels = picture.levels(&run.font);
+                levels.map_err(|error| fail(error.stage(), error))?
+            }
+        };
+        let sizes: Vec<_> = match picture.drawn_size() {
+            Some(size) => vec![size],
+            None => decoded.iter().map(|level| (level.width, level.height)).collect(),
+        };
+        let texture = GLYPH_TEXTURES + self.next_glyph_texture + 1;
+        let textures: Vec<_> = (texture..)
+            .zip(sizes)
+            .map(|(texture, (width, height))| (texture, width, height))
+            .collect();
+        let bytes = self.glyph_bytes + picture_bytes(&textures);
+        if bytes > GLYPH_PICTURE_BYTES {
+            return Err(fail(
+                "image-budget",
+                format!("glyph pictures would hold {bytes} bytes, more than {GLYPH_PICTURE_BYTES}"),
+            ));
+        }
+        self.next_glyph_texture += textures.len() as u64;
+        for (level, &(texture, width, height)) in decoded.iter().zip(&textures) {
+            self.upload(texture, width, height, &level.data)?;
+        }
+        if let Some((width, height)) = picture.drawn_size() {
+            if let Some(reason) = self.lost() {
+                return Err(fail("surface-lost", reason));
+            }
+            let mut planner = Planner::new(width, height, &self.library.programs);
+            picture.draw(run, &mut planner);
+            let plan = self.finished(planner)?;
+            self.gpu
+                .render_image(texture, &plan, &self.library.programs, width, height)?;
+        }
+        self.glyph_bytes = bytes;
+        Ok(textures)
+    }
+
     /// One paragraph fewer shows each of these glyph pictures; one no paragraph shows goes.
     fn drop_glyph_pictures(&mut self, keys: &[text::PictureKey]) {
         for key in keys {
@@ -254,9 +288,11 @@ impl FemtovgSurface {
                 continue;
             }
             self.glyph_users.remove(key);
-            if let Some((texture, width, height)) = self.library.glyph_pictures.remove(key) {
-                self.glyph_bytes -= width as usize * height as usize * 4;
-                self.free_texture(texture);
+            if let Some(textures) = self.library.glyph_pictures.remove(key) {
+                self.glyph_bytes -= picture_bytes(&textures);
+                for (texture, ..) in textures {
+                    self.free_texture(texture);
+                }
             }
         }
     }
@@ -319,27 +355,7 @@ impl FemtovgSurface {
         let mut planner = Planner::new(width, height, &self.library.programs);
         let outcome =
             scene::build(frame, &self.library, placement, &mut planner).map_err(scene_failure)?;
-        let plan = planner.finish().ok_or_else(|| {
-            fail(
-                "frame-scene",
-                format!("the frame's effects need more than {MAX_PASSES} passes"),
-            )
-        })?;
-        let refused = plan.refused();
-        if !refused.is_empty() {
-            return Err(undrawn(&refused));
-        }
-        let layers = plan.layer_bytes();
-        if layers > LAYER_BYTES as f64 {
-            return Err(fail(
-                "frame-size",
-                format!("the frame's layers need {layers} bytes of texture, more than {LAYER_BYTES}"),
-            ));
-        }
-        // Validate every intermediate before any surface in a split frame can present.
-        for &(width, height) in &plan.textures {
-            target_size(width, height, self.max_dimension)?;
-        }
+        let plan = self.finished(planner)?;
         let effects = outcome.effects;
         let result = vec![
             frame.header.sequence,
@@ -357,6 +373,28 @@ impl FemtovgSurface {
             f64::from(outcome.glyphs),
         ];
         Ok((plan, result))
+    }
+
+    /// The passes of what a planner was given, unless they need more than the surface gives.
+    fn finished(&self, planner: Planner<'_>) -> Result<Plan, JsValue> {
+        let plan = planner.finish().ok_or_else(|| {
+            fail(
+                "frame-scene",
+                format!("the frame's effects need more than {MAX_PASSES} passes"),
+            )
+        })?;
+        let layers = plan.layer_bytes();
+        if layers > LAYER_BYTES as f64 {
+            return Err(fail(
+                "frame-size",
+                format!("the frame's layers need {layers} bytes of texture, more than {LAYER_BYTES}"),
+            ));
+        }
+        // Validate every intermediate before any surface in a split frame can present.
+        for &(width, height) in &plan.textures {
+            target_size(width, height, self.max_dimension)?;
+        }
+        Ok(plan)
     }
 
     fn image_fits(&self, id: u32, width: u32, height: u32) -> Result<usize, JsValue> {
@@ -604,12 +642,11 @@ async fn open(canvas: HtmlCanvasElement, api: Api) -> Result<FemtovgSurface, JsV
         max_dimension = max_dimension.min(drawing_buffer_limit(gl));
     }
     target_size(width, height, max_dimension)?;
-    let mut renderer = Canvas::new(WGPURenderer::new(device.clone(), queue.clone()))
+    let passes = GpuPasses::new(&device, info.backend == wgpu::Backend::Gl);
+    let renderer = passes
+        .fonts
+        .canvas(WGPURenderer::new(device.clone(), queue.clone()))
         .map_err(|error| fail(&api.stage("device"), error))?;
-    // `plan` refuses a frame whose layers need more, before femtovg would leave some out. The
-    // work of a blur is bounded by the same layers.
-    renderer.set_transient_image_budget(2 * LAYER_BYTES);
-    renderer.set_filter_work_budget(u64::MAX);
     // Browsers leave the WebGPU adapter name empty unless the page may see it. GL names its
     // renderer and version.
     let description = ["wgpu", &format!("{:?} {format:?}", info.backend), &info.name, &info.driver_info]
@@ -626,7 +663,7 @@ async fn open(canvas: HtmlCanvasElement, api: Api) -> Result<FemtovgSurface, JsV
             config,
             renderer,
             textures: HashMap::new(),
-            passes: GpuPasses::new(info.backend == wgpu::Backend::Gl),
+            passes,
             done: Shared::default(),
             lost,
             fault,
@@ -636,6 +673,12 @@ async fn open(canvas: HtmlCanvasElement, api: Api) -> Result<FemtovgSurface, JsV
         },
         max_dimension,
     ))
+}
+
+/// Bytes of the textures of one glyph picture.
+fn picture_bytes(textures: &[(u64, u32, u32)]) -> usize {
+    let bytes = |&(_, width, height): &(u64, u32, u32)| width as usize * height as usize * 4;
+    textures.iter().map(bytes).sum()
 }
 
 fn target_size(width: u32, height: u32, max: u32) -> Result<(), JsValue> {
@@ -809,13 +852,19 @@ impl FemtovgSurface {
         stored: u32,
     ) -> Result<(), JsValue> {
         let paragraph = resources.paragraph(stored)?;
+        // femtovg reads a font before a frame needs it, which a font it cannot read then never
+        // stops.
+        for run in &paragraph.runs {
+            let font = self.gpu.passes.fonts.id(&run.font);
+            font.map_err(|error| fail("font-data", format!("femtovg reads no font here: {error}")))?;
+        }
         self.release_paragraph(id);
         // Color emoji a font holds as pictures become textures here, one for each picture
         // however many paragraphs show it. Every other glyph is drawn from its font.
         let mut held = Vec::new();
         for run in &paragraph.runs {
             for picture in &run.pictures {
-                let key = picture.key(&run.font);
+                let key = picture.key(run);
                 if held.contains(&key) {
                     continue;
                 }
@@ -824,33 +873,15 @@ impl FemtovgSurface {
                     held.push(key);
                     continue;
                 }
-                let added = picture
-                    .pixels(&run.font)
-                    .map_err(|error| fail(error.stage(), error))
-                    .and_then(|pixels| {
-                        let bytes = pixels.data.len();
-                        if self.glyph_bytes + bytes > GLYPH_PICTURE_BYTES {
-                            return Err(fail(
-                                "image-budget",
-                                format!(
-                                    "glyph pictures would hold {} bytes, more than {GLYPH_PICTURE_BYTES}",
-                                    self.glyph_bytes + bytes
-                                ),
-                            ));
-                        }
-                        self.next_glyph_texture += 1;
-                        let texture = GLYPH_TEXTURES + self.next_glyph_texture;
-                        self.upload(texture, pixels.width, pixels.height, &pixels.data)?;
-                        self.glyph_bytes += bytes;
-                        self.library
-                            .glyph_pictures
-                            .insert(key, (texture, pixels.width, pixels.height));
-                        self.glyph_users.insert(key, 1);
-                        Ok(())
-                    });
-                if let Err(error) = added {
-                    self.drop_glyph_pictures(&held);
-                    return Err(error);
+                match self.add_glyph_picture(run, picture) {
+                    Ok(textures) => {
+                        self.library.glyph_pictures.insert(key.clone(), textures);
+                        self.glyph_users.insert(key.clone(), 1);
+                    }
+                    Err(error) => {
+                        self.drop_glyph_pictures(&held);
+                        return Err(error);
+                    }
                 }
                 held.push(key);
             }
@@ -868,7 +899,8 @@ impl FemtovgSurface {
         self.library.paragraphs.remove(&id).is_some()
     }
 
-    /// `[image textures, image bytes, paragraphs, glyph pictures, glyph picture bytes]`.
+    /// `[image textures, image bytes, paragraphs, glyph pictures, glyph picture bytes, bytes of
+    /// the glyph atlas]`.
     pub fn take_texture_stats(&mut self) -> Vec<f64> {
         vec![
             self.library.images.len() as f64,
@@ -876,6 +908,7 @@ impl FemtovgSurface {
             self.library.paragraphs.len() as f64,
             self.library.glyph_pictures.len() as f64,
             self.glyph_bytes as f64,
+            passes::atlas_bytes(&self.gpu.renderer) as f64,
         ]
     }
 
@@ -1173,6 +1206,8 @@ impl Gpu {
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
         }
+        self.passes
+            .renew(&mut self.renderer, &self.device, &self.queue)?;
         let texture = self.acquire()?;
         let view = texture
             .texture
@@ -1212,6 +1247,8 @@ impl Gpu {
         width: u32,
         height: u32,
     ) -> Result<(), JsValue> {
+        self.passes
+            .renew(&mut self.renderer, &self.device, &self.queue)?;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Urivf femtovg capture"),
             size: wgpu::Extent3d {

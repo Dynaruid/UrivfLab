@@ -13,8 +13,6 @@ import { expectedBindgen, findWasmBindgen } from './wasm-bindgen.mjs';
 
 const engine = path.resolve(import.meta.dirname, '../engine/femtovg-web');
 const target = path.resolve(engine, '../../platform/.cache/cargo');
-/** WebAssembly features the module is compiled with, which the loader requires of the browser. */
-const targetFeatures = '+simd128';
 const cargo = [
   'build',
   '--locked',
@@ -24,9 +22,6 @@ const cargo = [
   wasmTarget,
   '--target-dir',
   target,
-  // The compiler uses the features in every crate linked in, the image codecs included.
-  '--config',
-  `target.${wasmTarget}.rustflags=["-C","target-feature=${targetFeatures}"]`,
 ];
 const bindgen = [
   '--target',
@@ -145,11 +140,6 @@ export function buildWebFemtovg(directory) {
   // layer in the module, whose devices and textures the first cannot take.
   for (const name of ['wgpu', 'naga'])
     if (!locked(name).startsWith('31.')) throw Error('femtovg module needs ' + name + ' 31');
-  // Cargo takes compiler flags from these variables instead of the configuration, which
-  // would build the module without the features above.
-  for (const name of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS'])
-    if (process.env[name])
-      throw Error(name + ' replaces the compiler flags of the femtovg build; unset it');
   capture('cargo', cargo, { cwd: engine, timeout: 1_200_000 });
   const output = path.join(directory, femtovgOutput);
   fs.rmSync(output, { recursive: true, force: true });
