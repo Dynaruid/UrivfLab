@@ -50,6 +50,7 @@
     "./windows-webview": "./dist/windows-webview.js",
     "./app": "./dist/app.js",
     "./devices": "./dist/devices.js",
+    "./fetch": "./dist/fetch.js",
     "./os-drop": "./dist/os-drop.js",
     "./runtime/app-localizations": "./dist/runtime/app-localizations.js",
     "./version": "./dist/version.js",
@@ -75,6 +76,7 @@
     "./frontend/dom/environment": "./dist/frontend/dom/environment.js",
     "./backends/web-wasm": "./dist/backends/web-wasm.js",
     "./backends/tauri": "./dist/backends/tauri.js",
+    "./backends/tauri-fetch": "./dist/backends/tauri-fetch.js",
     "./backends/backend-contract": "./dist/backends/backend-contract.js",
     "./testing/vello-backend": "./dist/backends/browser/vello/backend.js",
     "./bindings": {

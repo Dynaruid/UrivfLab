@@ -59,17 +59,13 @@ export async function readImageUrl(
   headers: Readonly<Record<string, string>>,
   signal: ImageCancellation,
   onProgress?: ImageReadProgressListener,
-  redirect: RequestRedirect = 'follow',
+  send: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<Uint8Array> {
   signal.throwIfCanceled();
   const controller = new AbortController(),
     binding = signal.addListener(() => controller.abort());
   try {
-    const response = await fetch(url, {
-      headers: { ...headers },
-      signal: controller.signal,
-      redirect,
-    });
+    const response = await send(url, { headers: { ...headers }, signal: controller.signal });
     if (!response.ok)
       throw new NetworkImageLoadException({ statusCode: response.status, uri: url });
     const bytes = await readBoundedAssetResponse(

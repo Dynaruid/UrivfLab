@@ -1,6 +1,6 @@
 # work8. 오류에 견디는 앱과 가벼운 웹 시작
 
-2026-12-22 KST · UrivfLab · **구현과 로컬 검증 완료(미커밋). GitHub에서 CI를 돌려 보는 일과 Cloudflare 배포 확인이 남았다** · 검토 기준 `c01e62a` · [결과](#결과) · [근거](#0-근거) · [1 결함](#1-먼저-고칠-결함) · [2 비용](#2-작은-변경으로-줄이는-비용) · [3 웹 시작](#3-웹-시작과-전송량) · [4 시험과 CI](#4-시험과-ci) · [하지 않을 것](#하지-않을-것) · [순서](#순서와-완료-기준)
+2026-12-22 KST · UrivfLab · **구현과 로컬 검증 완료(미커밋). Cloudflare 배포 확인이 남았다** · 검토 기준 `c01e62a` · [결과](#결과) · [근거](#0-근거) · [1 결함](#1-먼저-고칠-결함) · [2 비용](#2-작은-변경으로-줄이는-비용) · [3 웹 시작](#3-웹-시작과-전송량) · [4 시험과 CI](#4-시험과-ci) · [하지 않을 것](#하지-않을-것) · [순서](#순서와-완료-기준)
 
 **가장 급한 문제는 작은 오류 하나가 앱 전체를 닫는 것이다.** 당겨서 새로고침이 네트워크 오류로 실패하거나, 입력란에 130줄을 붙여 넣거나, 표에 글자 칸이 많으면 앱이 사라지거나 입력에 반응하지 않는다. 일부는 한 줄을 바꾸면 해결되는 것을 확인했다. 그다음으로 효과가 큰 것은 압축 없이 보내는 첫 전송량이다.
 
@@ -13,7 +13,7 @@ work5~7에서 렌더러의 GPU 비용을 다뤘으므로, 이 문서는 프레�
 | 순서 | 결과 | 확인한 방법 |
 | --- | --- | --- |
 | 1 | 복구한 오류는 `reportError`로만 알리고 앱은 계속 동작한다. 바인딩 빌드도 `wasm-bindgen`을 도구 캐시에서 찾는다. | [recovered-errors](packages/material/test/recovered-errors.test.mjs), [app-errors](Urivf/tests/app-errors.browser.mjs) |
-| 2 | `npm test`가 Node 시험 349개, Taffy의 Rust 시험, 바인딩 검사를 약 1분에 돌린다. [CI](.github/workflows/ci.yml)는 작성했지만 GitHub에서 돌려 보지 않았다. | 로컬 실행 |
+| 2 | `npm test`가 Node 시험 349개, Taffy의 Rust 시험, 바인딩 검사를 약 1분에 돌린다. CI는 쓰지 않기로 해 2026-12-26에 지웠다. | 로컬 실행 |
 | 3 | 1-2 표의 모든 경우를 세 렌더 프로필의 브라우저에서 열어도 앱이 닫히지 않는다. 16열 표와 130줄 입력은 정상으로 그려진다. | app-errors: 프로필마다 19가지, 57개 모두 통과 |
 | 4 | 객체 값 Radio를 고를 수 있다. 내용이 다 들어간 2차원 뷰포트에는 clip 레이어가 없다. | [radio-values](packages/material/test/radio-values.test.mjs), [two-dimensional-clip](packages/material/test/two-dimensional-clip.test.mjs) |
 | 5 | 20 Mbps·지연 50 ms의 첫 방문이 9.6초에서 3.4~3.8초로, 받는 양이 49 MB에서 8.5 MB로 줄었다. | [3절의 표](#3-웹-시작과-전송량) |
@@ -21,7 +21,6 @@ work5~7에서 렌더러의 GPU 비용을 다뤘으므로, 이 문서는 프레�
 
 **남은 일**
 
-- GitHub에 올려 CI가 실제로 도는지 본다.
 - Cloudflare를 거친 뒤에도 `Content-Encoding: gzip`이 남는지 실제 배포에서 본다. 로컬 Docker의 nginx에서는 압축, `Vary`, `immutable`, 404 응답, 하위 경로가 모두 맞았다.
 
 **알아 둘 점**
@@ -192,7 +191,7 @@ Testbed 3의 `ganesh-webgl2`를 새 브라우저에서 열었다. 내용이 보�
   - 언어를 `en-US`로 알리지만 날짜 선택 화면은 PC 언어인 한국어로 나왔다. 시험 결과가 컴퓨터에 따라 달라질 수 있다.
 
 - [x] `npm test`를 만들고 Node 시험, `test:taffy`, `check:backend-bindings`를 묶는다. 변환 도구 시험은 bun이 있을 때만 돌린다.
-- [ ] GitHub Actions에서 SDK 빌드, `npm test`, oxlint와 oxfmt 검사를 돌린다. GPU가 필요한 브라우저 시험은 로컬에 둔다. [ci.yml](.github/workflows/ci.yml)을 썼고 같은 명령이 로컬에서 통과했다. GitHub에서 한 번 통과하면 체크한다.
+- CI는 쓰지 않는다. `ci.yml`을 작성했다가 2026-12-26에 지웠다. SDK 빌드, `npm test`, oxlint와 oxfmt 검사는 로컬에서 돌린다.
 - [x] `widget-test`의 네 문제를 고치고, 1절의 결함마다 시험을 하나씩 추가한다. 네 문제의 시험은 [widget-test.test.mjs](packages/material/test/widget-test.test.mjs)에 있다.
   - 날짜 선택이 한국어로 나온 원인은 PC 언어가 아니었다. `MaterialApp`의 `supportedLocales` 기본값이 `['ko-KR']`이어서 어느 컴퓨터에서나 한국어다. 기본값은 그대로 두고 [README](packages/widget-test/README.md)에 적었다. 시험 기기의 언어는 `locales`로 바꾼다.
 - [x] 메뉴, 드롭다운, 대화상자, 시트, 서랍, 날짜·기간·시간 선택을 열고 고르는 [시험](packages/material/test/open-and-select.test.mjs)을 추가한다. 이번에 한 번씩 조작했을 때는 모두 정상이었다.
@@ -217,7 +216,7 @@ Testbed 3의 `ganesh-webgl2`를 새 브라우저에서 열었다. 내용이 보�
 | 순서 | 작업 | 끝났다고 보는 조건 |
 | --- | --- | --- |
 | 1 | 1-1 오류 통로 분리, 1-6 | 새로고침 실패, build 예외, `LayoutBuilder` 예외 뒤에도 버튼이 동작한다. 정리한 저장소에서 `build:sdk`가 끝난다. |
-| 2 | 4의 `npm test`, `widget-test` 수정, CI | 새 커밋마다 CI가 돌고, 1의 시험이 고치기 전 코드에서 실패한다. |
+| 2 | 4의 `npm test`, `widget-test` 수정 | 1의 시험이 고치기 전 코드에서 실패한다. |
 | 3 | 1-3 배치·그리기 예외, 1-2 한도 | 1-2 표의 모든 경우를 두 렌더러의 브라우저에서 열어도 앱이 닫히지 않는다. 16열 표와 130줄 입력은 정상으로 그려진다. |
 | 4 | 1-4, 1-5 | 객체 값 Radio를 고를 수 있다. 내용이 다 들어간 2차원 뷰포트에 clip 레이어가 없다. |
 | 5 | 3-1 → 3-2 → 3-3, 다시 재고 3-4 | 첫 방문의 전송량과 시작 시간을 같은 조건에서 비교한다. 오프라인 재방문이 계속 된다. |

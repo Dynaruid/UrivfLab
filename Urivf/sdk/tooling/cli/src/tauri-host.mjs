@@ -53,6 +53,9 @@ const basePermissions = [
   plugin + 'describe',
   plugin + 'clipboard-policy',
   plugin + 'restoration-checkpoint',
+  plugin + 'fetch-send',
+  plugin + 'fetch-read',
+  plugin + 'fetch-cancel',
 ];
 const windowsViewCommands = ['windows_platform_view', 'windows_platform_view_frame'];
 const androidViewCommands = ['android_platform_view', 'android_platform_view_frame'];

@@ -23,7 +23,7 @@ import { appLocalizationsPlugin } from './localizations.mjs';
 const retired =
   /^(?:react-native(?:-web|-windows|-macos|-linux)?|@react-native\/[^/]+|metro(?:-[^/]+)?|@urivf\/(?:metro|static-aot|skia-(?:rn|native)))(?:\/|$)/;
 const native =
-  /(?:^|\/)@tauri-apps\/|@urivf\/sdk\/backends\/tauri(?:$|[./?])|\/backends\/tauri\.[jt]s(?:\?|$)/;
+  /(?:^|\/)@tauri-apps\/|@urivf\/sdk\/backends\/tauri(?:$|[-./?])|\/backends\/tauri(?:-[a-z-]+)?\.[jt]s(?:\?|$)/;
 const nativeGlobal = /\b(?:__TAURI__|__TAURI_INTERNALS__)\b|\b(?:window|globalThis)\.isTauri\b/;
 const within = (directory, file) => {
   const relative = path.relative(directory, file);
@@ -154,7 +154,8 @@ function renderBackends(value) {
   };
 }
 
-function verifyModules(value, target) {
+/** Keeps each target to its own modules, and gives a native app the `fetch` of its host. */
+export function verifyModules(value, target) {
   const { app, roots } = value;
   const packages = Object.keys(roots).filter((name) => name !== 'vite');
   return {
@@ -169,7 +170,11 @@ function verifyModules(value, target) {
         (candidate) => specifier === candidate || specifier.startsWith(candidate + '/'),
       );
       if (!name) return;
-      const result = await this.resolve(specifier, importer, { ...options, skipSelf: true });
+      const module =
+        target === 'native' && specifier === '@urivf/sdk/fetch'
+          ? '@urivf/sdk/backends/tauri-fetch'
+          : specifier;
+      const result = await this.resolve(module, importer, { ...options, skipSelf: true });
       if (
         result &&
         !result.external &&

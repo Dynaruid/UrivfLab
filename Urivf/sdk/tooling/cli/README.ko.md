@@ -4,7 +4,7 @@
 
 ## 앱 생성과 공급
 
-고정된 CanvasKit과 Rust Wasm 도구를 준비한 뒤 Urivf 저장소에서 실행합니다.
+Rust 1.97 이상이 필요합니다. 고정된 CanvasKit과 Rust Wasm 도구를 준비한 뒤 Urivf 저장소에서 실행합니다.
 
 ```powershell
 npm install
@@ -111,6 +111,8 @@ Vello 뷰는 CanvasKit을 사용하지 않습니다. 이미지 디코딩, `toIma
 앱의 `package.json`에서 `urivf.crossOriginIsolated`를 설정합니다. 기본값인 `true`는 웹 개발·미리보기 서버와 Tauri 앱에 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp` 응답 헤더를 추가합니다. 격리를 끄려면 `false`를 지정한 뒤 서버를 다시 시작하거나 Tauri 앱을 다시 빌드합니다. 웹에서 잠시 켜려면 `urivf dev` 또는 `urivf run`에 `--cross-origin-isolated`를 추가합니다. 실행 환경에 따라 격리된 문서에서도 공유 버퍼를 사용할 수 있는지 별도로 검사합니다.
 
 Android WebView는 이 두 헤더만으로 페이지를 격리하지 않습니다. 그래서 `urivf.crossOriginIsolated`가 켜져 있으면 Android Tauri 호스트는 앱 응답에 `Document-Isolation-Policy: isolate-and-require-corp`도 추가하고, 지원되는 WebView 프로필에서 번들 앱의 `https://tauri.localhost` 출처에 격리 API를 허용합니다. Android WebView는 렌더러 프로세스를 다른 출처와 공유할 수 있습니다. Android에서만 격리를 끄려면 `urivf.targets.native.androidCrossOriginIsolated`를 `false`로 설정하고 다시 빌드합니다. [Android WebView 프로필 API](https://developer.android.com/reference/androidx/webkit/Profile#setCrossOriginIsolatedAllowlist(java.util.Set))
+
+네이티브 앱에서 `@urivf/sdk/fetch`와 `NetworkImage`는 격리와 CSP의 영향을 받지 않으며 따로 설정할 것이 없습니다. [외부 서버와 통신](../../README.ko.md#외부-서버와-통신)
 
 `platformViews`의 iframe이 격리나 CSP 때문에 막히면 그 자리에 주소와 이유를 적은 HTML 안내가 나타납니다. 앱의 나머지 부분은 계속 동작하고, 앱이 iframe에 다른 주소를 넣으면 안내가 사라집니다. `openUrl` 기기 서비스를 사용할 수 있으면 **Open in browser** 버튼도 표시합니다. 네이티브 창에서는 `deviceServices`에 `openUrl`을 추가해야 합니다. 문구나 디자인을 바꾸려면 뷰 팩토리의 `createBlockedNotice({ document, resource, openUrl })`에서 요소를 반환합니다. 막힌 외부 리소스는 모두 앱의 `reportError`에 `BlockedResourceError` 예외로 한 번씩 전달되며, 디버그 빌드는 안내가 없는 리소스를 페이지 아래쪽에 목록으로 보여 줍니다. `platformViews` 밖의 리소스는 `urivf`로 실행한 앱처럼 앱이 문서를 소유할 때만 해당합니다. Firefox는 격리로 막힌 iframe을 알려 주지 않으며, 사이트가 `X-Frame-Options`나 `frame-ancestors`로 삽입을 거부한 경우는 어떤 브라우저도 알려 주지 않습니다. Chromium에서는 iframe에 `credentialless` 속성을 붙이면 쿠키 없이 이런 페이지를 열 수 있습니다.
 

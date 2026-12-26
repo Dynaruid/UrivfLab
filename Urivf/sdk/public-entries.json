@@ -5,6 +5,7 @@
     "windows-webview.ts",
     "app.ts",
     "devices.ts",
+    "fetch.ts",
     "os-drop.ts",
     "runtime/app-localizations.ts",
     "version.ts",
@@ -30,6 +31,7 @@
     "frontend/dom/environment.ts",
     "backends/web-wasm.ts",
     "backends/tauri.ts",
+    "backends/tauri-fetch.ts",
     "backends/backend-contract.ts",
     { "./testing/vello-backend": "backends/browser/vello/backend.ts" }
   ],

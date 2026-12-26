@@ -4,7 +4,7 @@
 
 ## Create and supply an app
 
-Build the SDK with the pinned CanvasKit and Wasm toolchains, then run these commands from the Urivf checkout.
+Rust 1.97 or later is required. Build the SDK with the pinned CanvasKit and Wasm toolchains, then run these commands from the Urivf checkout.
 
 ```powershell
 npm install
@@ -111,6 +111,8 @@ A Vello view does not use CanvasKit. The Vello runtime decodes images, draws `to
 Set `urivf.crossOriginIsolated` in the app's `package.json`. The default, `true`, adds `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` to web development and preview responses and to the Tauri app. Set it to `false` and restart the server or rebuild Tauri to disable the policy. With the setting disabled, pass `--cross-origin-isolated` to `urivf dev` or `urivf run` for a web session to enable it. The renderer checks shared-memory support separately at runtime.
 
 Android WebView does not isolate a page from those two headers. With `urivf.crossOriginIsolated` enabled, the Android Tauri host therefore also sends `Document-Isolation-Policy: isolate-and-require-corp` on app responses and, on supported WebView profiles, allows isolated APIs for the bundled `https://tauri.localhost` origin. Android WebView can still share a renderer process with other origins. To turn isolation off on Android alone, set `urivf.targets.native.androidCrossOriginIsolated` to `false` and rebuild. [Android WebView profile API](https://developer.android.com/reference/androidx/webkit/Profile#setCrossOriginIsolatedAllowlist(java.util.Set))
+
+In a native app, isolation and the CSP do not affect `@urivf/sdk/fetch` and `NetworkImage`, which need no configuration. [Calling other servers](../../README.md#calling-other-servers)
 
 An iframe in `platformViews` whose page isolation or the CSP blocks is covered with an HTML notice that shows the address and the reason. The rest of the app keeps running, and the notice goes away when the app gives the iframe another address. The notice has an **Open in browser** button when the `openUrl` device service is available, which a native window enables with `deviceServices`. To use your own text or design, return an element from `createBlockedNotice({ document, resource, openUrl })` in the view factory. Every blocked external resource also reaches the app's `reportError` once, with a `BlockedResourceError` as the exception, and a debug build lists the ones without a notice at the bottom of the page. For resources outside `platformViews` this applies when the app owns the document, as apps started by `urivf` do. Firefox gives no signal for an iframe that isolation blocks, and no browser gives one for a site that refuses embedding with `X-Frame-Options` or `frame-ancestors`. In Chromium, an iframe with the `credentialless` attribute loads such a page without its cookies.
 

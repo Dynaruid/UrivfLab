@@ -66,6 +66,42 @@ pub fn clipboard_policy(input: ClipboardInput) -> Result<ClipboardPolicy, Backen
 
 Tauri에서는 `urivf.targets.native.webFontOrigins`에 스타일시트와 폰트 파일을 제공하는 HTTPS 출처를 적습니다. 생성되는 스타일·폰트·연결 정책에 해당 출처가 추가됩니다. [Cupertino App 2 예시](../../sample/urivf-cupertino-app-2/README.ko.md)
 
+## 외부 서버와 통신
+
+`@urivf/sdk/fetch`의 `fetch`는 표준 `fetch`와 똑같이 씁니다. 웹 빌드에서는 브라우저의 `fetch`를 부르고, 네이티브 앱에서는 Rust가 요청을 보내 표준 `Response`로 돌려줍니다. 그래서 네이티브 앱은 CSP나 주소 목록을 설정하지 않아도 CORS를 허용하지 않는 서버의 응답을 읽을 수 있습니다. `NetworkImage`도 네이티브 앱에서는 같은 경로로 이미지를 받습니다.
+
+```ts
+import { fetch } from '@urivf/sdk/fetch';
+
+const response = await fetch('https://api.example.com/items', { signal });
+const items = await response.json();
+```
+
+**웹에서는 서버의 CORS 허용이 여전히 필요합니다.** 네이티브에서만 시험하면 웹에서 막히는 것을 놓칠 수 있습니다. 네이티브 앱에서 웹과 다른 점은 다음과 같습니다.
+
+- **HTTPS.** 릴리스 앱은 HTTPS 주소만 부르며, HTTPS 서버가 HTTP로 리다이렉트해도 거부합니다. 개발 실행에서는 HTTP도 허용합니다. 인증서 검사는 끌 수 없습니다.
+- **쿠키.** 프레임워크는 쿠키를 저장하거나 자동으로 보내지 않습니다. `response.headers.getSetCookie()`로 읽어 다음 요청의 `Cookie` 헤더에 적습니다. 로그인 뒤 다른 페이지로 옮겨 가는 서버에서는 `redirect: 'manual'`로 중간 응답을 받습니다. 웹에서는 브라우저가 쿠키를 관리하므로 `credentials: 'include'`를 쓰며, 이 옵션은 네이티브에서 오류입니다.
+- **헤더.** `Cookie`, `Referer`, `User-Agent`도 적은 그대로 보냅니다. `User-Agent`를 적지 않으면 WebView의 값을 보내고, `Origin`은 적을 때만 보냅니다. `Host`와 `Content-Length`처럼 연결이 정하는 헤더는 오류입니다.
+- **옵션.** `integrity`, `keepalive`, `referrer`는 오류입니다. `mode`와 `cache`는 영향이 없습니다.
+- **오류.** 네트워크 실패는 `TypeError`이고 `error.cause.code`는 `insecure-url`, `tls`, `network` 중 하나입니다.
+- **동시 요청.** 창 하나가 32개까지 동시에 보내고 나머지는 차례를 기다립니다. 읽지 않을 응답은 `response.body.cancel()`이나 `signal`로 닫아 자리를 돌려주세요.
+
+`deviceServices`의 `files`로 고른 파일은 `body`에 그대로 넣습니다. 네이티브 앱에서는 Rust가 파일을 읽으면서 보내므로 큰 파일도 메모리에 올리지 않습니다. 이때 `Content-Type`은 자동으로 정해지지 않으니 필요하면 직접 적습니다. 서버가 307이나 308로 다른 주소를 알려 주면 실패합니다. 고른 파일은 `body`에 직접 넣을 때만 보낼 수 있고 `FormData`에는 넣을 수 없습니다.
+
+```ts
+const [file] = await devices.files.pick();
+await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': 'video/mp4' } });
+```
+
+Android에서는 파일이 아닌 본문을 16 MiB까지 보낼 수 있습니다. 다음은 이 API로 해결되지 않습니다.
+
+- iframe과 HTML의 `<img>`, `<video>`, `<script>`는 WebView가 직접 받으므로 CORS, CSP, 격리의 제한을 그대로 받습니다.
+- WebView와 쿠키나 캐시를 공유하지 않으며, 개발자 도구의 네트워크 탭에 나오지 않습니다.
+- 워커에서는 외부 서버를 부를 수 없습니다.
+- Android에서는 사용자가 직접 설치한 인증서를 믿지 않고, 인증서가 폐기됐는지 확인하지 않습니다. 중간 인증서를 빠뜨린 서버도 거부합니다.
+
+Windows와 Android 에뮬레이터에서 확인했습니다. iOS, macOS, Linux에서는 아직 실행해 보지 않았습니다. [네이티브 구현](src/backends/tauri-fetch.ts) · [Rust 구현](../platform/tauri/fetch.rs)
+
 ## 오류 처리
 
 `ApplicationSurface`와 `openApplication`은 오류 콜백을 두 개 받습니다.

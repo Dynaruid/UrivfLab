@@ -254,6 +254,7 @@ function nativeFiles(scope: DeviceScope, os: string): NonNullable<DeviceServices
                   );
                   return Array.isArray(bytes) ? Uint8Array.from(bytes) : new Uint8Array(bytes);
                 },
+                path,
               );
             }),
           ),

@@ -52,6 +52,8 @@ export interface BackendConnection {
     | Promise<import('@urivf/core/hosting/taffy').TaffySession>;
   readonly host: FrontendHost;
   invoke(command: string, input?: unknown): Promise<unknown>;
+  /** Reaches other servers without the page's CORS and content security policy. */
+  readonly fetch?: (url: string, init: RequestInit) => Promise<Response>;
   invokeNative?(owner: Window, command: string, input: Record<string, unknown>): Promise<unknown>;
   clipboard(view: Window): ClipboardBinding;
   haptics?(view: Window): ((request: HapticRequest) => Promise<void> | void) | undefined;

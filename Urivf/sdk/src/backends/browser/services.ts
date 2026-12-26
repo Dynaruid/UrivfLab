@@ -628,13 +628,21 @@ export function createWebServices(
                 if (!asset) throw new Error('Unknown image asset: ' + key);
                 const url = new URL(asset.path, root);
                 if (!isAppUrl(url, root)) throw new Error('Image asset escaped app root');
-                const bytes = await readImageUrl(url.href, {}, signal, progress, 'error');
+                const bytes = await readImageUrl(url.href, {}, signal, progress, (url, init) =>
+                  fetch(url, { ...init, redirect: 'error' }),
+                );
                 if ((await sha256(bytes)) !== asset.sha256)
                   throw new Error('Image asset content hash mismatch: ' + key);
                 return bytes;
               },
               loadNetwork: (url, headers, signal, progress) =>
-                readImageUrl(new URL(url, root).href, headers, signal, progress),
+                readImageUrl(
+                  new URL(url, root).href,
+                  headers,
+                  signal,
+                  progress,
+                  options?.backend?.fetch,
+                ),
             },
             clock,
             time,

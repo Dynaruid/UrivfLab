@@ -18,14 +18,32 @@ export function boundedFileRange(size: number | null, offset: number, length: nu
   return size === null ? length : Math.max(0, Math.min(length, size - offset));
 }
 
+/** The file behind a DeviceFile: what the browser gave, or a path that the native host opens. */
+const origins = new WeakMap<DeviceFile, Blob | string>();
+
+export function isDeviceFile(value: unknown): value is DeviceFile {
+  return typeof value === 'object' && value !== null && 'readRange' in value;
+}
+
+export function nativePath(file: DeviceFile): string | undefined {
+  const origin = origins.get(file);
+  return typeof origin === 'string' ? origin : undefined;
+}
+
+export async function browserBody(file: DeviceFile): Promise<Blob | Uint8Array<ArrayBuffer>> {
+  const origin = origins.get(file);
+  return origin instanceof Blob ? origin : new Uint8Array(await file.read());
+}
+
 export function pickedFile(
   scope: DeviceScope,
   name: string,
   size: number | null,
   read: () => Promise<Uint8Array>,
   range: (offset: number, length: number) => Promise<Uint8Array>,
+  origin: Blob | string,
 ): DeviceFile {
-  return Object.freeze({
+  const file = Object.freeze({
     name,
     size,
     read: () => scope.run(read),
@@ -35,4 +53,6 @@ export function pickedFile(
         return count === 0 ? new Uint8Array() : abortable(range(offset, count), signal);
       }),
   });
+  origins.set(file, origin);
+  return file;
 }

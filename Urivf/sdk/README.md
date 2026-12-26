@@ -66,6 +66,42 @@ Add a stylesheet `<link>` in `index.html` and use its `@font-face` family in a w
 
 For Tauri, list the HTTPS origins serving the stylesheets and font files in `urivf.targets.native.webFontOrigins`. This adds those origins to the generated style, font, and connection policies. [Cupertino App 2 example](../../sample/urivf-cupertino-app-2)
 
+## Calling other servers
+
+`fetch` from `@urivf/sdk/fetch` is used exactly like the standard `fetch`. A web build calls the browser's `fetch`. In a native app Rust sends the request and returns a standard `Response`, so the app can read servers that do not allow CORS without configuring a CSP or a list of addresses. `NetworkImage` loads its images the same way in a native app.
+
+```ts
+import { fetch } from '@urivf/sdk/fetch';
+
+const response = await fetch('https://api.example.com/items', { signal });
+const items = await response.json();
+```
+
+**On the web the server must still allow CORS.** Testing only the native app can hide a request that fails on the web. A native app differs from the web as follows.
+
+- **HTTPS.** A release app calls only HTTPS addresses, and refuses an HTTPS server that redirects to HTTP. Development runs also allow HTTP. Certificate checks cannot be turned off.
+- **Cookies.** The framework neither stores cookies nor sends them by itself. Read them with `response.headers.getSetCookie()` and set the `Cookie` header of the next request. If a server redirects after a login, use `redirect: 'manual'` to receive the response in between. On the web the browser manages cookies, so use `credentials: 'include'` there. That option is an error in a native app.
+- **Headers.** `Cookie`, `Referer` and `User-Agent` are sent as written. Without a `User-Agent` the request carries the WebView's, and `Origin` is sent only when the app sets it. Headers that belong to the connection, such as `Host` and `Content-Length`, are an error.
+- **Options.** `integrity`, `keepalive` and `referrer` are errors. `mode` and `cache` have no effect.
+- **Errors.** A network failure is a `TypeError` whose `error.cause.code` is `insecure-url`, `tls` or `network`.
+- **Concurrency.** One window sends up to 32 requests at a time, and the rest wait. Close a response you will not read with `response.body.cancel()` or its `signal` to free its place.
+
+Pass a file picked with the `files` device service directly as the `body`. In a native app Rust reads the file while it sends it, so a large file is never held in memory. `Content-Type` is not chosen automatically here, so set it when the server needs it. The upload fails if the server redirects it with status 307 or 308. A picked file can only be sent as the `body` itself, not inside a `FormData`.
+
+```ts
+const [file] = await devices.files.pick();
+await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': 'video/mp4' } });
+```
+
+On Android a body that is not a picked file can be up to 16 MiB. This API does not solve the following.
+
+- The WebView itself loads iframes and HTML `<img>`, `<video>` and `<script>` elements, so CORS, the CSP and isolation still apply to them.
+- Requests do not share cookies or a cache with the WebView, and the Network tab of the developer tools does not show them.
+- A worker cannot call other servers.
+- On Android, certificates that the user installed are not trusted and revocation is not checked. A server that leaves out its intermediate certificate is refused.
+
+This was checked on Windows and on Android emulators. It has not been run on iOS, macOS or Linux yet. [Native implementation](src/backends/tauri-fetch.ts) · [Rust implementation](../platform/tauri/fetch.rs)
+
 ## Error handling
 
 `ApplicationSurface` and `openApplication` take two error callbacks.

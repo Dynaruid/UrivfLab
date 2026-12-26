@@ -10,7 +10,7 @@ Urivf는 Flutter의 위젯과 렌더링 모델을 TypeScript로 구현한 SDK입
 
 ## Testbed 3 실행
 
-Node.js 24.3 이상 24.x와 npm 11을 사용합니다. `npm install`이 고정된 CanvasKit 런타임을 설치합니다. 소스에서 SDK를 빌드하려면 Rust Wasm 타깃을 설치합니다. Wasm 바인딩을 다시 생성할 때는 도구 캐시나 PATH의 wasm-bindgen-cli 0.2.130을 사용하며, 필요한 경우 저장소 도구 캐시에 설치합니다. [CanvasKit 런타임](Urivf/engine/skia-web/README.ko.md)
+Node.js 24.3 이상 24.x, npm 11, Rust 1.97 이상을 사용합니다. `npm install`이 고정된 CanvasKit 런타임을 설치합니다. 소스에서 SDK를 빌드하려면 Rust Wasm 타깃을 설치합니다. Wasm 바인딩을 다시 생성할 때는 도구 캐시나 PATH의 wasm-bindgen-cli 0.2.130을 사용하며, 필요한 경우 저장소 도구 캐시에 설치합니다. [CanvasKit 런타임](Urivf/engine/skia-web/README.ko.md)
 
 저장소 루트에서 PowerShell로 실행합니다. `--app`으로 샘플 경로를, `--target`으로 플랫폼을 선택합니다. 필수 워크스페이스 패키지가 없으면 루트에서 `npm ci`를 실행합니다. 이어서 SDK를 공급하고, 앱 의존성을 설치하거나 갱신해야 할 때는 앱 디렉터리에서 `npm install`을 실행합니다.
 

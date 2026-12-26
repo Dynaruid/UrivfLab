@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 use tauri::{
     plugin::{Builder, TauriPlugin},
-    Manager, Runtime, State, Url, Webview,
+    webview::PageLoadEvent,
+    Manager, RunEvent, Runtime, State, Url, Webview, WindowEvent,
 };
 use urivf_platform_core::{
     BackendError, BackendResult, ClipboardGrants, ClipboardInput, ClipboardPolicy, Description,
@@ -9,8 +10,13 @@ use urivf_platform_core::{
 };
 #[path = "../android/commands.rs"]
 mod android;
+#[cfg(target_os = "android")]
+#[path = "../android/certificates.rs"]
+mod certificates;
 mod desktop_windows;
 mod device_store;
+mod exchange;
+mod fetch;
 mod file_drops;
 #[cfg(target_os = "ios")]
 #[path = "../ios/viewport.rs"]
@@ -332,6 +338,7 @@ pub fn init<R: Runtime>(
     windows: &'static [WindowFeatures],
     frontend_build_id: Option<&'static str>,
 ) -> TauriPlugin<R, serde_json::Value> {
+    exchange::install_tls();
     let builder = Builder::new("urivf-platform");
     #[cfg(target_os = "ios")]
     let builder = builder.on_webview_ready(move |webview| {
@@ -353,6 +360,7 @@ pub fn init<R: Runtime>(
                 windows,
                 frontend_build_id,
             });
+            app.manage(fetch::Fetches::default());
             app.manage(file_drops::DropSessions::default());
             app.manage(desktop_windows::DesktopWindows::default());
             app.manage(restoration::RestorationLock::default());
@@ -360,7 +368,20 @@ pub fn init<R: Runtime>(
             app.manage(_api.register_android_plugin("dev.urivf.platform", "SafeAreaPlugin")?);
             Ok(())
         })
+        .on_page_load(|webview, payload| {
+            if payload.event() == PageLoadEvent::Started {
+                webview.state::<fetch::Fetches>().retire(webview.label());
+            }
+        })
         .on_event(|app, event| {
+            if let RunEvent::WindowEvent {
+                label,
+                event: WindowEvent::Destroyed,
+                ..
+            } = event
+            {
+                app.state::<fetch::Fetches>().retire(label);
+            }
             file_drops::on_event(app, event);
             desktop_windows::on_event(app, event);
             #[cfg(target_os = "macos")]
@@ -384,6 +405,9 @@ pub fn init<R: Runtime>(
             device_store::device_store,
             picked_files::device_file_name,
             picked_files::read_picked_file_range,
+            fetch::fetch_send,
+            fetch::fetch_read,
+            fetch::fetch_cancel,
             file_drops::watch_file_drops,
             file_drops::unwatch_file_drops,
             file_drops::read_dropped_file,

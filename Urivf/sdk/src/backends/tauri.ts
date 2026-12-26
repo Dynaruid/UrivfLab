@@ -14,6 +14,7 @@ import { appleTextSelection } from './tauri-apple-selection.ts';
 import { androidTextSelection } from './tauri-text-selection.ts';
 import { createAndroidBack } from './tauri-android-back.ts';
 import { tauriDeviceServices } from './tauri-devices.ts';
+import { fetch as nativeFetch } from './tauri-fetch.ts';
 import { tauriBuiltins } from './generated/builtins.ts';
 import { commands } from './generated/tauri.ts';
 import { loadWebViewTaffy } from '@urivf/core/hosting/taffy-web';
@@ -204,6 +205,7 @@ export async function openTauriBackend(
     preferredLocales: { initial: initialLocales, read: readPreferredLocales },
     invoke: (command, input = null) =>
       request(() => invoke('plugin:urivf-platform|invoke', { command, input })),
+    fetch: nativeFetch,
     invokeNative(owner, command, input) {
       if (owner !== view || !/^plugin:[a-z][a-z0-9-]*\|[a-z][a-z0-9_]*$/.test(command))
         return Promise.reject(

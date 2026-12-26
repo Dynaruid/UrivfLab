@@ -202,6 +202,7 @@ function filePicker(view: Window, scope: DeviceScope): NonNullable<DeviceService
                   async () => new Uint8Array(await file.arrayBuffer()),
                   async (offset, length) =>
                     new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()),
+                  file,
                 ),
               ),
             );
