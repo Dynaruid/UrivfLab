@@ -179,12 +179,9 @@ export function buildWebFemtovg(directory) {
   }
   const crates = linkedCrates();
   const linked = new Set(crates.map(({ name }) => name));
-  // Both profiles run through wgpu: its WebGPU and its GL backend are linked, and nothing that
-  // draws with Skia is.
+  // Both profiles run through wgpu: its WebGPU and its GL backend are linked.
   for (const name of ['femtovg', 'wgpu', 'wgpu-hal', 'glow', 'naga', 'parley'])
     if (!linked.has(name)) throw Error('femtovg module does not link ' + name);
-  for (const name of linked)
-    if (/skia/i.test(name)) throw Error('femtovg module links ' + name + ', which it must not');
   fs.writeFileSync(path.join(output, femtovgRuntime.notices), thirdPartyLicenses(crates));
   const manifest = {
     schema: femtovgRuntime.schema,

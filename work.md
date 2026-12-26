@@ -1,6 +1,6 @@
 # work. main의 wgpu 렌더러를 Vello에서 femtovg로 바꾸기
 
-2026-12-26 KST · UrivfLab · **설계안. femtovg 0.29.1의 소스와 변경 기록, wgpu 31의 변경 기록, 지금의 Vello 엔진 코드를 읽고 썼다. 빌드하거나 실행한 것은 없다** · 검토 기준 `a303442` · [근거](#0-근거) · [1 브랜치와 프로필](#1-브랜치와-프로필) · [2 구조](#2-구조-엔진-하나-렌더러-하나) · [3 명령 대응](#3-명령-대응) · [4 텍스트](#4-텍스트) · [5 효과](#5-효과와-패스) · [6 공급](#6-공급과-빌드) · [7 한계](#7-예상-한계) · [하지 않을 것](#하지-않을-것) · [순서](#순서와-완료-기준) · [정할 것](#정할-것)
+2026-12-26 KST · UrivfLab · **진행 중. w1을 마쳤다([결과](#w1-결과)). 0절은 전환 전에 femtovg 0.29.1과 wgpu 31의 소스와 변경 기록, Vello 엔진 코드를 읽고 썼고, 실행해 확인한 것은 그 자리에 적었다** · 검토 기준 `a303442` · [근거](#0-근거) · [1 브랜치와 프로필](#1-브랜치와-프로필) · [2 구조](#2-구조-엔진-하나-렌더러-하나) · [3 명령 대응](#3-명령-대응) · [4 텍스트](#4-텍스트) · [5 효과](#5-효과와-패스) · [6 공급](#6-공급과-빌드) · [7 한계](#7-예상-한계) · [하지 않을 것](#하지-않을-것) · [순서](#순서와-완료-기준) · [정할 것](#정할-것)
 
 **main의 렌더 프로필을 `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2`로 한다.** Vello가 있는 지금 상태는 브랜치 `vello`에 남긴다. main에서는 Vello 엔진을 [femtovg](https://github.com/femtovg/femtovg) 0.29.1과 wgpu 31로 바꾼다. 프레임 해석, planner, 효과 패스, 문단 조판, 이미지, 캡처의 코드는 그대로 쓰고, 도형과 글리프를 그리는 부분만 바뀐다. 기본 프로필은 `ganesh-webgl2` 그대로다.
 
@@ -55,34 +55,36 @@ crates.io에서 받은 0.29.1(2026-12-05)의 소스와 `CHANGELOG.md`를 읽었�
 | 지원하지 않는 것 | README가 custom shader와 3D 변환을 든다. | 런타임 셰이더는 지금처럼 Urivf의 WGSL 패스가 맡는다. 원근 변환은 지금처럼 거절한다. |
 | 대상 텍스처 | 대상마다 `Stencil8`을 붙인다. | 중간 텍스처마다 픽셀당 1바이트가 는다. |
 | 라이선스·MSRV | MIT OR Apache-2.0, Rust 1.92 | 저장소 요구(1.97)에 맞는다. crate의 `rust-version`을 1.89에서 1.92로 올린다. |
-| wgpu의 WebGL2 | wasm용 개발 의존성에 wgpu의 `webgl` 기능이 있다. | 예제가 그 경로로 도는 것으로 보인다. **직접 확인하지 않았고 w1의 첫 항목이다.** |
+| wgpu의 WebGL2 | wasm용 개발 의존성에 wgpu의 `webgl` 기능이 있다. | 예제가 그 경로로 도는 것으로 보였고, w1에서 도형과 글자가 그려지는 것을 확인했다. |
 
 ### wgpu 31에서 확인한 것
 
-wgpu 31.0.0의 변경 기록(2026-12-04)을 지금 코드와 대조했다. 닿는 자리는 읽어서 센 것으로 약 10곳이고, 컴파일로 확인한 것은 아니다. 요구는 Rust 1.87, wasm-bindgen 0.2.127 이상, js-sys·web-sys 0.3.104 이상이라 지금 고정한 wasm-bindgen 0.2.130과 web-sys 0.3.107을 그대로 쓴다. `naga-ir`, `webgl`, `webgpu`, `wgsl` 기능도 그대로 있다.
+wgpu 31.0.0의 변경 기록(2026-12-04)을 지금 코드와 대조했다. 닿는 자리는 읽어서 센 것으로 약 10곳이었다. w1에서 31.0.1로 올렸다. 요구는 Rust 1.87, wasm-bindgen 0.2.127 이상, js-sys·web-sys 0.3.104 이상이라 지금 고정한 wasm-bindgen 0.2.130과 web-sys 0.3.107을 그대로 쓴다. `naga-ir`, `webgl`, `webgpu`, `wgsl` 기능도 그대로 있다.
 
 | wgpu 31의 변경 | 지금 코드에서 닿는 곳 |
 | --- | --- |
 | `Queue::submit`이 `Option<SubmissionIndex>`를 돌려준다. WebGPU에서는 항상 `None`이다. | 제출 2곳 |
 | `DeviceDescriptor`에 `default_queue`, `TextureDescriptor`에 `texture_binding_view_dimension`, `TextureViewDescriptor`에 `swizzle` 필드가 생겼다. | device 1곳, 텍스처 3곳. 뷰는 모두 기본값으로 만들어 닿지 않는다. |
-| WebGPU에서 `PollType::Wait`가 항상 `CantWait`로 끝난다. | `poll` 1곳. 캡처의 읽기 경로를 w1에서 확인한다. |
+| WebGPU에서 `PollType::Wait`가 항상 `CantWait`로 끝난다. | `poll` 1곳. 캡처의 읽기 경로는 w1에서 두 API 모두 맞는 픽셀을 돌려주었다. |
 | `BufferView`가 살아 있는 동안 버퍼와 device를 없애면 panic이다. `get_mapped_range`는 읽기 매핑에서만 된다. | 캡처 1곳 |
-| naga의 검증 오류가 boxed로 바뀌고 IR의 `Expression::As`가 바뀌었다. | 효과 WGSL을 검증하고 std140으로 고치는 [effect.rs](Urivf/engine/vello-web/rust/effect.rs#L64)와 [passes.rs](Urivf/engine/vello-web/rust/passes.rs#L393). `Expression::As`는 쓰지 않는다. |
+| naga의 검증 오류가 boxed로 바뀌고 IR의 `Expression::As`가 바뀌었다. | 효과 WGSL을 검증하고 std140으로 고치는 [effect.rs](Urivf/engine/femtovg-web/rust/effect.rs#L64)와 [passes.rs](Urivf/engine/femtovg-web/rust/passes.rs#L470). `Expression::As`는 쓰지 않는다. |
 
-### 지금 코드에서 확인한 것
+### 전환 전 코드에서 확인한 것
 
-- 장면 변환기는 이미 [`Sink`](Urivf/engine/vello-web/rust/scene.rs#L131)와 [`Composer`](Urivf/engine/vello-web/rust/scene.rs#L175) trait에 그린다. Vello API를 직접 부르는 곳은 [`impl Sink for vello_gpu::Scene`](Urivf/engine/vello-web/rust/scene.rs#L2204)과 [`draw_glyphs`](Urivf/engine/vello-web/rust/scene.rs#L2349)를 합쳐 약 200줄이다. crate 전체는 약 15,300줄이다.
-- 그 밖에 Vello에 묶인 곳은 셋이다. planner가 패스에 [`vello_gpu::Scene`](Urivf/engine/vello-web/rust/plan.rs#L21)을 직접 담고, 실행기가 [`vello_gpu::Renderer`](Urivf/engine/vello-web/rust/passes.rs#L18)로 그리며, `kurbo`와 `peniko`를 9개 파일이 `vello_gpu`의 재수출로 쓴다. [그림자](Urivf/engine/vello-web/rust/shadow.rs)의 상수는 Vello의 흐린 둥근 사각형에 맞춘 값이다.
-- 렌더러가 직접 못 그리는 것을 패스로 보내는 길이 이미 둘 있다. 런타임 셰이더는 [`generate`](Urivf/engine/vello-web/rust/scene.rs#L203)가 WGSL 프로그램을 텍스처에 돌린 뒤 그 텍스처를 붓으로 돌려준다. 차집합 클립은 planner가 마스크 장면을 따로 그리고 [커버리지 합성 패스](Urivf/engine/vello-web/rust/passes.rs#L779)가 합친다.
-- 프레임 해석([wire.rs](Urivf/engine/vello-web/rust/wire.rs)), 이미지 코덱([codec.rs](Urivf/engine/vello-web/rust/codec.rs))에는 Vello 참조가 없다. `wgpu::`를 쓰는 파일은 [passes.rs](Urivf/engine/vello-web/rust/passes.rs), [web.rs](Urivf/engine/vello-web/rust/web.rs), [effect.rs](Urivf/engine/vello-web/rust/effect.rs)뿐이다.
-- SDK의 [`vello/`](Urivf/sdk/src/backends/browser/vello/) 폴더(약 3,000줄)와 [로더](Urivf/engine/vello-web/src/loader.ts)(1,137줄)는 Vello가 아니라 모듈의 로더 API에 의존한다. 모듈이 같은 API를 내면 내용은 그대로 쓴다.
+`a303442`, 곧 `vello` 브랜치의 코드를 읽은 것이다. 링크는 옮긴 뒤의 파일을 가리키고, 없어진 코드에는 링크가 없다.
+
+- 장면 변환기는 이미 [`Sink`](Urivf/engine/femtovg-web/rust/scene.rs#L144)와 [`Composer`](Urivf/engine/femtovg-web/rust/scene.rs#L189) trait에 그린다. Vello API를 직접 부르는 곳은 `impl Sink for vello_gpu::Scene`과 `draw_glyphs`를 합쳐 약 200줄이다. crate 전체는 약 15,300줄이다.
+- 그 밖에 Vello에 묶인 곳은 셋이다. planner가 패스에 `vello_gpu::Scene`을 직접 담고, 실행기가 `vello_gpu::Renderer`로 그리며, `kurbo`와 `peniko`를 9개 파일이 `vello_gpu`의 재수출로 쓴다. [그림자](Urivf/engine/femtovg-web/rust/shadow.rs)의 상수는 Vello의 흐린 둥근 사각형에 맞춘 값이다.
+- 렌더러가 직접 못 그리는 것을 패스로 보내는 길이 이미 둘 있다. 런타임 셰이더는 [`generate`](Urivf/engine/femtovg-web/rust/scene.rs#L217)가 WGSL 프로그램을 텍스처에 돌린 뒤 그 텍스처를 붓으로 돌려준다. 차집합 클립은 planner가 마스크 장면을 따로 그리고 [커버리지 합성 패스](Urivf/engine/femtovg-web/rust/passes.rs#L824)가 합친다.
+- 프레임 해석([wire.rs](Urivf/engine/femtovg-web/rust/wire.rs)), 이미지 코덱([codec.rs](Urivf/engine/femtovg-web/rust/codec.rs))에는 Vello 참조가 없다. `wgpu::`를 쓰는 파일은 [passes.rs](Urivf/engine/femtovg-web/rust/passes.rs), [web.rs](Urivf/engine/femtovg-web/rust/web.rs), [effect.rs](Urivf/engine/femtovg-web/rust/effect.rs)뿐이다.
+- SDK의 `vello/` 폴더(지금은 [`femtovg/`](Urivf/sdk/src/backends/browser/femtovg/), 약 3,000줄)와 [로더](Urivf/engine/femtovg-web/src/loader.ts)(1,137줄)는 Vello가 아니라 모듈의 로더 API에 의존한다. 모듈이 같은 API를 내면 내용은 그대로 쓴다.
 - 이름으로 Vello를 든 추적 파일은 `history/`를 빼고 106개다. 엔진 패키지 18개, SDK 소스 16개, SDK 도구 13개가 대부분이다. Vello 프로필을 선언한 곳은 샘플 넷([Testbed 3](sample/urivf-testbed-app-3/package.json), [Cupertino 2](sample/urivf-cupertino-app-2/package.json), [Backdrop opacity](sample/urivf-backdrop-opacity-app/package.json), [Shallow water](sample/urivf-shallow-water-app/package.json))과 [widget-test](packages/widget-test/package.json)다.
 
 ## 1. 브랜치와 프로필
 
 ### 브랜치
 
-- 브랜치 `vello`를 2026-12-26에 `a303442`에서 만들었다. origin에도 올렸다. w1에서 Vello를 지우기 전에 main에 다른 변경이 들어가면 브랜치를 그 커밋으로 앞당긴다. Vello 엔진, 두 Vello 프로필, 그 테스트와 문서가 그대로 남는다.
+- 브랜치 `vello`를 2026-12-26에 `a303442`에서 만들었다. origin에도 올렸다. w1에서 Vello를 지울 때까지 main에서는 이 문서만 바뀌어 브랜치를 옮기지 않았다. Vello 엔진, 두 Vello 프로필, 그 테스트와 문서가 그대로 남는다.
 - **`vello` 브랜치는 그 시점에서 멈춘다.** main의 변경을 따라가지 않는다. Rust 약 15,000줄과 SDK 약 3,000줄이 두 브랜치에 같이 있고 main 쪽만 바뀐다. 나중에 Vello를 다시 들이는 일은 병합이 아니라, 그때의 main에 `Sink` 구현을 새로 맞추는 일이 된다.
 - Vello 프로필의 측정과 화면이 필요하면 브랜치를 체크아웃해 빌드한다. w5의 비교가 그렇게 한다.
 
@@ -94,7 +96,7 @@ wgpu 31.0.0의 변경 기록(2026-12-04)을 지금 코드와 대조했다. 닿�
 | `femtovg-webgpu` | `femtovg-wgpu` | WebGPU | direct |
 | `femtovg-webgl2` | `femtovg-wgpu` | WebGL2 | direct |
 
-`vello-webgpu`와 `vello-webgl2`는 main에서 없어진다. 선언한 앱은 프로필 검사에서 멈춘다. 샘플 넷과 widget-test의 선언을 femtovg 프로필로 바꾼다.
+`vello-webgpu`와 `vello-webgl2`는 w1에서 없어졌다. 선언한 앱은 프로필 검사에서 멈춘다. 샘플 넷과 widget-test의 선언은 femtovg 프로필로 바꿨다.
 
 femtovg 프로필은 Vello 프로필의 규칙을 그대로 따른다.
 
@@ -106,7 +108,7 @@ femtovg 프로필은 Vello 프로필의 규칙을 그대로 따른다.
 
 ### 전환 중의 main
 
-w1에서 Vello를 지우면 main의 wgpu 프로필은 femtovg가 그릴 수 있는 프레임만 그리고 나머지는 거절한다. 글자는 w3, 효과는 w4에 들어온다. 그 사이에 wgpu 렌더러가 필요하면 `vello` 브랜치를 쓴다. `ganesh-webgl2`만 선언한 앱은 영향을 받지 않아야 하고, 이것을 w1의 완료 기준에 넣는다.
+w1에서 Vello를 지웠으므로 main의 wgpu 프로필은 femtovg가 그릴 수 있는 프레임만 그리고 나머지는 거절한다. w1이 끝난 지금은 단색 도형만 그린다. 글자는 w3, 효과는 w4에 들어온다. 그 사이에 wgpu 렌더러가 필요하면 `vello` 브랜치를 쓴다. `ganesh-webgl2`만 선언한 앱은 영향을 받지 않아야 하고, 이것을 w1의 완료 기준에 넣었다.
 
 ## 2. 구조: 엔진 하나, 렌더러 하나
 
@@ -170,7 +172,7 @@ wgpu의 device, 텍스처 풀, 패스 순서, 제출은 엔진이 갖는다. fem
 | 대상 지우기 | `clear_rect` | — |
 | 글리프 | `fill_glyph_run`, `stroke_glyph_run` | [4절](#4-텍스트) |
 
-지금 거절하는 것은 그대로 거절한다. 원근 변환, WGSL이 없는 SkSL·GLSL 효과, 파괴적 합성과 blur 마스크의 조합이 그렇다. 지원 표 [`support.ts`](Urivf/sdk/src/backends/browser/vello/support.ts)를 femtovg의 것으로 고치고 crate 테스트가 지금처럼 대조한다.
+지금 거절하는 것은 그대로 거절한다. 원근 변환, WGSL이 없는 SkSL·GLSL 효과, 파괴적 합성과 blur 마스크의 조합이 그렇다. 지원 표 [`support.ts`](Urivf/sdk/src/backends/browser/femtovg/support.ts)를 femtovg의 것으로 고치고 crate 테스트가 지금처럼 대조한다.
 
 ## 4. 텍스트
 
@@ -207,9 +209,9 @@ wgpu의 device, 텍스처 풀, 패스 순서, 제출은 엔진이 갖는다. fem
 
 - `@urivf/femtovg-web`이 `femtovg-web.mjs`, `femtovg-web.wasm`, 매니페스트, 라이선스 고지를 내고 앱은 `runtime/femtovg/`에서 제공한다. femtovg 프로필을 선언한 앱에만 들어간다.
 - 매니페스트는 로더 ABI와 고정한 엔진 버전(`femtovg`, `wgpu`, `parley`, `wasmBindgen`)을 적는다.
-- [build-vello.mjs](Urivf/eng/build-vello.mjs)를 femtovg 모듈을 만드는 스크립트로 바꾼다. 링크 검사는 모듈에 `vello_*`와 Skia가 없고, Cargo lock에 wgpu와 naga가 31 한 버전만 있음을 본다.
+- [build-femtovg.mjs](Urivf/eng/build-femtovg.mjs)가 모듈을 만든다. femtovg, wgpu, naga, Parley 같은 필요한 crate가 링크됐는지와 Cargo lock에 wgpu와 naga가 31 한 버전만 있는지를 본다. **다른 렌더러가 섞였는지 보는 검사는 두지 않는다**(2026-12-26에 정했다).
 - SDK와 도구의 `vello` 이름을 `femtovg`로 바꾼다. [프로필 표](Urivf/sdk/src/runtime/render-profiles.ts), [백엔드 import](Urivf/sdk/src/backends/browser/render-backends.ts), [선택](Urivf/sdk/src/backends/browser/render-selection.ts), [공급 계약](Urivf/sdk/tooling/contracts/src/web-runtime.mjs), [Vite 러너](Urivf/sdk/tooling/vite/src/runner.mjs), [릴리스 검사](Urivf/sdk/tooling/vite/src/release.mjs), [provider 생성](Urivf/eng/generate-providers.mjs), [CLI 공급](Urivf/sdk/tooling/cli/src/supply-runner.mjs), [provider 표](Urivf/sdk/providers/web.json)가 대상이다. `urivf create --render-profiles`와 `doctor`의 안내도 포함한다.
-- 테스트는 [공급](Urivf/tests/render-supply.test.mjs), [import 경계](Urivf/tests/render-import-boundary.test.mjs), [프로필](Urivf/tests/render-profiles.test.mjs), [GPU 표면](Urivf/tests/vello-surfaces.browser.mjs), [샘플 비교](Urivf/tests/vello-apps.browser.mjs)를 femtovg 프로필로 바꾼다. Vello의 화면에 맞춘 기준 값은 Ganesh와의 비교로 다시 정한다.
+- 테스트는 [공급](Urivf/tests/render-supply.test.mjs), [import 경계](Urivf/tests/render-import-boundary.test.mjs), [프로필](Urivf/tests/render-profiles.test.mjs), [GPU 표면](Urivf/tests/femtovg-surfaces.browser.mjs), [샘플 비교](Urivf/tests/femtovg-apps.browser.mjs)를 femtovg 프로필로 바꾼다. femtovg가 아직 못 그리는 것의 검사는 [femtovg-draws.mjs](Urivf/tests/femtovg-draws.mjs)의 플래그(`brushes`, `text`, `effects`)로 건너뛰고, 그것을 그리는 단계에서 켠다. Vello의 화면에 맞춘 기준 값은 Ganesh와의 비교로 다시 정한다.
 
 ## 7. 예상 한계
 
@@ -236,11 +238,27 @@ wgpu의 device, 텍스처 풀, 패스 순서, 제출은 엔진이 갖는다. fem
 
 | 단계 | 내용 | 완료 기준 |
 | --- | --- | --- |
-| w1 브랜치와 전환 | **첫 확인:** 저장소 밖의 작은 페이지에서 femtovg 0.29.1과 wgpu 31로 도형과 글자 몇 개를 WebGPU와 WebGL2 양쪽에 그린다. 그려지면 `vello` 브랜치가 Vello를 지우기 직전의 main을 가리키는지 확인한다. main에서 2절대로 엔진을 옮기고 wgpu 31로 올리고 Vello 의존성을 지운다. planner가 그리기 목록을 담고 femtovg가 단색 도형을 그린다. 프로필 표, 6절의 공급과 도구, 샘플의 선언을 바꾼다. | 프레임 해석, planner, 조판, 효과의 crate 테스트가 통과한다. 단색 사각형 프레임을 두 API에서 그린다. main의 추적 파일(`history/`와 이 문서 제외), Cargo lock, 배포물에 Vello가 없다. Ganesh 전용 앱의 배포물이 바뀌지 않는다. `vello` 브랜치에서 Vello 테스트가 통과한다. |
+| w1 브랜치와 전환 (**마침**, [결과](#w1-결과)) | **첫 확인:** 저장소 밖의 작은 페이지에서 femtovg 0.29.1과 wgpu 31로 도형과 글자 몇 개를 WebGPU와 WebGL2 양쪽에 그린다. 그려지면 `vello` 브랜치가 Vello를 지우기 직전의 main을 가리키는지 확인한다. main에서 2절대로 엔진을 옮기고 wgpu 31로 올리고 Vello 의존성을 지운다. planner가 그리기 목록을 담고 femtovg가 단색 도형을 그린다. 프로필 표, 6절의 공급과 도구, 샘플의 선언을 바꾼다. | 프레임 해석, planner, 조판, 효과의 crate 테스트가 통과한다. 단색 사각형 프레임을 두 API에서 그린다. main의 추적 파일(`history/`와 이 문서 제외), Cargo lock, 배포물에 Vello가 없다. Ganesh 전용 앱의 배포물이 바뀌지 않는다. `vello` 브랜치에서 Vello 테스트가 통과한다. |
 | w2 도형 | 붓, 이미지, 클립, 레이어 | 글자와 효과가 없는 프레임을 두 API에서 그린다. 도형, pad 그라디언트, 사각형·둥근 클립만 있는 프레임의 패스 수가 1이다. femtovg 전용 앱의 `node_modules`와 배포물에 Skia와 CanvasKit이 없다. |
 | w3 텍스트 | 글리프 묶음, 장식, 그림자, 이모지 | Testbed 3과 Cupertino 2의 글자 화면이 나온다. 4절 표의 각 항목에 잰 값이나 확인한 동작을 적는다. |
 | w4 효과와 수명 | 효과 패스 연결, 캡처, 플랫폼 뷰의 앞뒤 표면, 손실 복구 | [Backdrop opacity](sample/urivf-backdrop-opacity-app/README.ko.md) 네 패널이 [work5](history/26/12/19/work5-summary.md)의 Vello 프로필처럼 투명도 25·50·75·100%에서 Ganesh와 채널 차이 32를 넘는 픽셀 0개다. 효과 미리보기도 [work7](history/26/12/20/work7-summary.md)처럼 0픽셀이다. 리사이즈, GPU 손실, 종료 뒤 미반납과 중복 반납이 0건이다. |
 | w5 비교와 문서 | [work6의 방법](history/26/12/20/work6-summary.md#측정-방법)으로 세 장면을 main의 세 프로필로 재고, 같은 날 `vello` 브랜치를 빌드해 Vello의 두 프로필을 잰다. Ganesh와의 화면 비교, README와 엔진·CLI 문서 | 수치와 판정을 요약으로 남긴다. WebView2에서 한 번 실행한다. |
+
+### w1 결과
+
+2026-12-26, 커밋 `efe2939`. Windows Chromium에서 확인했다.
+
+| 완료 기준 | 결과 |
+| --- | --- |
+| crate 테스트 | 113개가 통과했다. |
+| 단색 사각형 프레임 | WebGPU와 WebGL2에서 그려지고 두 결과의 픽셀이 같다. 단색 채우기와 선, 정수 픽셀 사각형 클립을 그린다. |
+| main에 Vello 없음 | 추적 파일(`history/`와 이 문서 제외), Cargo lock, 샘플 넷의 웹 배포물에 없다. |
+| Ganesh 전용 앱의 배포물 | **바이트까지 같지는 않다.** 파일 244개 가운데 234개가 같고 모두 합쳐 92바이트 늘었다. 공용 청크의 렌더러 이름, 오류 문구, ABI 번호(7→8)와 그에 따른 파일 이름만 다르다. |
+| `vello` 브랜치의 테스트 | 브랜치와 코드가 같은 전환 전 main에서 crate 108개, Node, 브라우저 테스트(`vello-surfaces`, `render-backends`, `app-errors`)가 통과했다. 샘플 비교 `vello-apps`는 돌리지 않았다. |
+
+- 샘플 넷은 기본값인 `ganesh-webgl2`로 뜬다. femtovg 프로필을 고르면 `text, clip … is not drawn yet`처럼 못 그리는 것을 알리고 멈춘다.
+- 그림자 상수는 아직 Vello에 맞춘 값이다. 그림자를 그리는 방법을 정하는 w2에서 다시 맞춘다.
+- `femtovg-web.wasm`은 7,281,018 B다. 글리프와 효과를 아직 femtovg에 연결하지 않았으므로 Vello 모듈과의 비교는 w5에서 한다.
 
 ### 만들면서 잴 것
 
@@ -248,7 +266,7 @@ Vello와의 비교는 w5에서 한 번 한다. 아래는 구현 방법을 고르
 
 | 단계 | 재는 것 | 정하는 것 |
 | --- | --- | --- |
-| w1 | wgpu의 WebGPU와 GL 백엔드 모두에서 그려지는가 | GL에서 안 되면 main을 바꾸지 않고 멈춘다. main에 wgpu의 WebGL2 프로필이 없어지기 때문이다. |
+| w1 | wgpu의 WebGPU와 GL 백엔드 모두에서 그려지는가 | GL에서 안 되면 main을 바꾸지 않고 멈춘다. main에 wgpu의 WebGL2 프로필이 없어지기 때문이다. **둘 다 그려져서 main을 바꿨다.** |
 | w2 | 그림자 20개를 `box_gradient`와 가우시안 레이어로 그린 픽셀 차이와 시간 | 그림자를 그리는 방법 |
 | w2 | 고정된 클립, 정수가 아닌 거리로 움직이는 클립, 모양이 바뀌는 클립 각각에서 마스크를 다시 만드는지와 그 시간 | 모양이 바뀌는 경로 클립을 커버리지 합성 패스로 보낼지 |
 | w2 | 1픽셀 선 100개의 CPU 시간 | 얇은 채우기를 그대로 둘지 |
