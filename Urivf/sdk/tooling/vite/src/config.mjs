@@ -380,6 +380,8 @@ startLazyFrontend(async () => {
     },
     configureServer(instance) {
       server = instance;
+      // Vite adds these, with the isolation headers among them, only to what it serves itself.
+      const { headers } = instance.config.server;
       if (value.config.platforms) {
         instance.middlewares.use(async (req, res, next) => {
           const url = new URL(req.url ?? '/', 'http://localhost');
@@ -398,6 +400,7 @@ startLazyFrontend(async () => {
               );
             const html = await instance.transformIndexHtml(entry, source, req.url);
             res.writeHead(200, {
+              ...headers,
               'Content-Type': 'text/html; charset=utf-8',
               'Cache-Control': 'no-store',
             });
@@ -452,6 +455,7 @@ startLazyFrontend(async () => {
         if (!bytes) return res.writeHead(404).end();
         res
           .writeHead(200, {
+            ...headers,
             'Content-Type': mediaType(name),
             'Content-Length': bytes.length,
             'Cache-Control': 'no-store',
