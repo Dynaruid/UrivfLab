@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// What the Vello profiles take from CanvasKit without any WebGL2: captures, image pixels and
+// What the femtovg profiles take from CanvasKit without any WebGL2: captures, image pixels and
 // paragraph rasters, all drawn on CPU surfaces.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -64,7 +64,7 @@ test('a capture draws on the CPU without opening a WebGL2 context', async (t) =>
   assert.deepEqual(pixel(bytes, 40, 5, 5), [255, 0, 0, 255]);
   // Premultiplied half-transparent blue.
   assert.deepEqual(pixel(bytes, 40, 30, 10), [0, 0, 128, 128]);
-  // The capture is an image resource whose pixels Vello can upload.
+  // The capture is an image resource whose pixels femtovg can upload.
   const pixels = library.imagePixels(image.descriptor);
   assert.equal(pixels.width, 40);
   assert.deepEqual(pixel(pixels.pixels, 40, 30, 10), [0, 0, 128, 128]);

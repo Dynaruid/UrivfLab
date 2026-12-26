@@ -39,9 +39,9 @@ const options = {
     new AbortController().signal,
   ),
   profile: new URL(location.href).searchParams.get('profile'),
-  renderProfiles: ['ganesh-webgl2', 'vello-webgpu', 'vello-webgl2'],
+  renderProfiles: ['ganesh-webgl2', 'femtovg-webgpu', 'femtovg-webgl2'],
   canvasKitRoot: new URL('/canvaskit/', location.href),
-  velloRoot: new URL('/vello/', location.href),
+  femtovgRoot: new URL('/femtovg/', location.href),
   assetsRoot: new URL('/', location.href),
   manifest: [
     {

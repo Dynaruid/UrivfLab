@@ -18,18 +18,18 @@ const names = {
   core: 'urivf-core-',
   sdk: 'urivf-sdk-',
   web: 'urivf-skia-web-',
-  vello: 'urivf-vello-web-',
+  femtovg: 'urivf-femtovg-web-',
   vite: 'urivf-vite-',
   cli: 'urivf-cli-',
   'tooling-contracts': 'urivf-tooling-contracts-',
 };
 // Supply names whose package name differs: the renderer packages, which an app installs only
 // for the render profiles it declares.
-const renderers = { web: 'skia-web', vello: 'vello-web' };
+const renderers = { web: 'skia-web', femtovg: 'femtovg-web' };
 /** The supply names of the renderers an app's profiles draw with, and of those they do not. */
 function rendererSupply(config) {
-  const { ganesh, vello } = suppliedRenderers(config);
-  const used = { web: ganesh, vello };
+  const { ganesh, femtovg } = suppliedRenderers(config);
+  const used = { web: ganesh, femtovg };
   return {
     required: Object.keys(names).filter((name) => !Object.hasOwn(renderers, name) || used[name]),
     excluded: Object.keys(renderers)
@@ -161,7 +161,7 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
     '@urivf/core': refs.core,
     '@urivf/sdk': refs.sdk,
     ...(refs.web ? { '@urivf/skia-web': refs.web } : {}),
-    ...(refs.vello ? { '@urivf/vello-web': refs.vello } : {}),
+    ...(refs.femtovg ? { '@urivf/femtovg-web': refs.femtovg } : {}),
     '@urivf/vite': refs.vite,
     '@urivf/cli': refs.cli,
     '@urivf/tooling-contracts': refs['tooling-contracts'],

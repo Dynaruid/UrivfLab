@@ -11,9 +11,9 @@ import {
 } from '@urivf/tooling-contracts/backend-supply';
 import { createProviderRegistry, webRenderProfiles } from '@urivf/sdk/runtime/providers';
 import {
-  checkVelloRuntimeManifest,
+  checkFemtovgRuntimeManifest,
   checkWebRuntimeManifest,
-  velloRuntime,
+  femtovgRuntime,
 } from '@urivf/tooling-contracts/web-runtime';
 import {
   fileTree,
@@ -28,7 +28,7 @@ import {
   inspectRunner,
   readJson,
   renderSupply,
-  velloDirectory,
+  femtovgDirectory,
   writeJson,
 } from './runner.mjs';
 import { serviceWorker } from './service-worker.mjs';
@@ -54,12 +54,12 @@ const canvasKitFiles = [
 /** The license folders `writeLicenses` gives each renderer package it bundles. */
 const rendererLicenses = {
   ganesh: /^licenses\/(?:urivf-skia-web|canvaskit-wasm)-/,
-  vello: /^licenses\/urivf-vello-web-/,
+  femtovg: /^licenses\/urivf-femtovg-web-/,
 };
-const velloFiles = [
-  velloDirectory + velloRuntime.manifest,
-  ...velloRuntime.files.map((name) => velloDirectory + name),
-  'licenses/vello-web-' + velloRuntime.notices,
+const femtovgFiles = [
+  femtovgDirectory + femtovgRuntime.manifest,
+  ...femtovgRuntime.files.map((name) => femtovgDirectory + name),
+  'licenses/femtovg-web-' + femtovgRuntime.notices,
 ];
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 function identity(data) {
@@ -68,7 +68,7 @@ function identity(data) {
     profile,
     gpuBackend,
     renderProfiles,
-    vello,
+    femtovg,
     target,
     format,
     mode,
@@ -104,7 +104,7 @@ function identity(data) {
     sdkVersion,
     ...(rendererWorker ? { rendererWorker } : {}),
     ...(canvasKit ? { canvasKit } : {}),
-    ...(vello ? { vello } : {}),
+    ...(femtovg ? { femtovg } : {}),
     backend,
     ...(toolchain ? { toolchain } : {}),
     files,
@@ -119,7 +119,7 @@ function rendererIdentity(runtime) {
   };
 }
 
-function velloIdentity(manifest) {
+function femtovgIdentity(manifest) {
   return {
     abi: manifest.abi,
     version: manifest.version,
@@ -137,9 +137,9 @@ function inventory(directory) {
 
 /** Finds the runtime files of the renderer that an app with this default profile starts without. */
 export function optionalRuntime(profile) {
-  return webRenderProfiles[profile].renderer === 'vello-gpu'
+  return webRenderProfiles[profile].renderer === 'femtovg-wgpu'
     ? (name) => name.startsWith(canvasKitDirectory) && canvasKitFiles.includes(name)
-    : (name) => name.startsWith(velloDirectory);
+    : (name) => name.startsWith(femtovgDirectory);
 }
 
 /** Text, Wasm and plain font files. Images and WOFF fonts are compressed already. */
@@ -330,9 +330,9 @@ export async function buildFrontend(
       (!supplied.ganesh &&
         (/\/node_modules\/(?:@urivf\/skia-web|canvaskit-wasm)\//.test(file) ||
           file.startsWith(sdkBrowser + '/ganesh/'))) ||
-      (!supplied.vello &&
-        (/\/node_modules\/@urivf\/vello-web\//.test(file) ||
-          file.startsWith(sdkBrowser + '/vello/')))
+      (!supplied.femtovg &&
+        (/\/node_modules\/@urivf\/femtovg-web\//.test(file) ||
+          file.startsWith(sdkBrowser + '/femtovg/')))
     );
   });
   if (foreign.length)
@@ -370,7 +370,7 @@ export async function buildFrontend(
   if (target === 'web' && !debug) await compressFiles(output);
   const data = identity({
     ...profileValues(config),
-    ...(value.vello ? { vello: velloIdentity(value.vello.manifest) } : {}),
+    ...(value.femtovg ? { femtovg: femtovgIdentity(value.femtovg.manifest) } : {}),
     target,
     mode,
     format: pwa ? 'pwa' : target,
@@ -419,7 +419,7 @@ function checkInstallManifest(directory, data, pwa) {
 
 export function verifyFrontend(
   directory,
-  { config, name, version, roots, runtime: expectedRuntime, vello: expectedVello },
+  { config, name, version, roots, runtime: expectedRuntime, femtovg: expectedFemtovg },
   target,
   backend,
 ) {
@@ -475,8 +475,8 @@ export function verifyFrontend(
     !/^(?:chunks\/[\w.-]+\.m?js)$/.test(data.entry) ||
     !names.includes(data.entry) ||
     !names.includes('index.html') ||
-    // A build ships CanvasKit exactly when its app lists a Ganesh profile, and the Vello
-    // runtime exactly when it lists a Vello profile. Neither leaves its license behind.
+    // A build ships CanvasKit exactly when its app lists a Ganesh profile, and the femtovg
+    // runtime exactly when it lists a femtovg profile. Neither leaves its license behind.
     (supplied.ganesh
       ? canvasKitFiles.some((name) => !names.includes(name))
       : data.canvasKit !== undefined ||
@@ -487,11 +487,11 @@ export function verifyFrontend(
             name.startsWith('runtime/canvaskit.') ||
             rendererLicenses.ganesh.test(name),
         )) ||
-    (supplied.vello
-      ? velloFiles.some((name) => !names.includes(name))
-      : data.vello !== undefined ||
+    (supplied.femtovg
+      ? femtovgFiles.some((name) => !names.includes(name))
+      : data.femtovg !== undefined ||
         names.some(
-          (name) => name.startsWith(velloDirectory) || rendererLicenses.vello.test(name),
+          (name) => name.startsWith(femtovgDirectory) || rendererLicenses.femtovg.test(name),
         )) ||
     (data.rendererWorker !== undefined &&
       (!rendererWorkerPath.test(data.rendererWorker) || !names.includes(data.rendererWorker))) ||
@@ -529,21 +529,22 @@ export function verifyFrontend(
     )
       throw new Error('Frontend CanvasKit runtime identity mismatch');
   }
-  if (supplied.vello) {
-    const vello = readJson(localFile(directory, velloDirectory + velloRuntime.manifest));
-    checkVelloRuntimeManifest(vello);
+  if (supplied.femtovg) {
+    const femtovg = readJson(localFile(directory, femtovgDirectory + femtovgRuntime.manifest));
+    checkFemtovgRuntimeManifest(femtovg);
     if (
-      vello.files.some(
+      femtovg.files.some(
         (file) =>
           !data.files.some(
-            (record) => record.path === velloDirectory + file.path && record.sha256 === file.sha256,
+            (record) =>
+              record.path === femtovgDirectory + file.path && record.sha256 === file.sha256,
           ),
       ) ||
-      backendHash(data.vello) !== backendHash(velloIdentity(vello)) ||
-      (expectedVello &&
-        backendHash(data.vello) !== backendHash(velloIdentity(expectedVello.manifest)))
+      backendHash(data.femtovg) !== backendHash(femtovgIdentity(femtovg)) ||
+      (expectedFemtovg &&
+        backendHash(data.femtovg) !== backendHash(femtovgIdentity(expectedFemtovg.manifest)))
     )
-      throw new Error('Frontend Vello runtime identity mismatch');
+      throw new Error('Frontend femtovg runtime identity mismatch');
   }
   return { ...data, directory, fileCount: files, bytes };
 }

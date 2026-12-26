@@ -22,7 +22,7 @@
     "@urivf/core": "0.17.0",
     "@urivf/sdk": "0.21.0",
     "@urivf/skia-web": "0.6.0",
-    "@urivf/vello-web": "0.1.0",
+    "@urivf/femtovg-web": "0.1.0",
     "@urivf/material": "0.2.0",
     "@urivf/cupertino": "0.2.0",
     "@urivf/platform-core": "0.1.0",

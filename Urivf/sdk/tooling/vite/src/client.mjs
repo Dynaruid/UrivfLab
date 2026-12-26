@@ -71,7 +71,7 @@ function start(loadComponent, prepareGraphics) {
       ...(frontend.canvasKitRuntime
         ? { canvasKitRoot: new URL(frontend.canvasKitRuntime, root) }
         : {}),
-      ...(frontend.velloRuntime ? { velloRoot: new URL(frontend.velloRuntime, root) } : {}),
+      ...(frontend.femtovgRuntime ? { femtovgRoot: new URL(frontend.femtovgRuntime, root) } : {}),
       ...(profile ? { profile } : {}),
       ...(renderMode ? { renderMode } : {}),
     };

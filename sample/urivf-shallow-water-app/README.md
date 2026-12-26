@@ -44,7 +44,7 @@ A drag moves a small patch of pressure across the surface. Its pressure gradient
 
 Each wave face brightens as it tilts to reflect the sun toward the viewer. The same surface height and slope refract incoming sunlight. The sand pass gathers the rays landing at each point on the bed, so the light shifts with passing swells and float wakes. [Shared surface and sand lighting shader](assets/shaders/shallow-water.wgsl)
 
-The sand, float and seabed paints are SkSL runtime shaders for Ganesh. Their WGSL counterparts draw the same colors on Vello. [Sand](assets/shaders/sand.wgsl) · [Floats](assets/shaders/float.wgsl) · [Seabed](assets/shaders/seabed.wgsl)
+The sand, float and seabed paints are SkSL runtime shaders for Ganesh. Their WGSL counterparts are for the femtovg profiles, which do not draw this app yet. [Sand](assets/shaders/sand.wgsl) · [Floats](assets/shaders/float.wgsl) · [Seabed](assets/shaders/seabed.wgsl)
 
 After editing the WGSL, regenerate the WebGL2 shaders and bindings from the repository root. [Water shader](assets/shaders/shallow-water.wgsl) · [Scene widget](src/shallow-water.ts)
 

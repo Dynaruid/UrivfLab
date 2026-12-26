@@ -8,20 +8,20 @@ import { localFile } from './node-files.mjs';
 /** The renderer of each Web render profile, as the SDK's profile table names it. */
 export const webProfileRenderers = Object.freeze({
   'ganesh-webgl2': 'skia-ganesh',
-  'vello-webgpu': 'vello-gpu',
-  'vello-webgl2': 'vello-gpu',
+  'femtovg-webgpu': 'femtovg-wgpu',
+  'femtovg-webgl2': 'femtovg-wgpu',
 });
 /** The profile of an app that does not list `urivf.renderProfiles`. */
 export const defaultWebProfile = 'ganesh-webgl2';
 /** The npm package each renderer draws with. An app installs only those of its profiles. */
 export const rendererPackages = Object.freeze({
   'skia-ganesh': '@urivf/skia-web',
-  'vello-gpu': '@urivf/vello-web',
+  'femtovg-wgpu': '@urivf/femtovg-web',
 });
 
 /**
  * The renderers an app's build supplies, from the profiles it declares: whether it ships
- * CanvasKit for Ganesh and the Vello runtime, and the renderer packages it installs.
+ * CanvasKit for Ganesh and the femtovg runtime, and the renderer packages it installs.
  */
 export function suppliedRenderers(config) {
   const profiles = config?.renderProfiles ?? [defaultWebProfile];
@@ -34,7 +34,7 @@ export function suppliedRenderers(config) {
   return {
     profiles,
     ganesh: renderers.has('skia-ganesh'),
-    vello: renderers.has('vello-gpu'),
+    femtovg: renderers.has('femtovg-wgpu'),
     packages: Object.entries(rendererPackages)
       .filter(([renderer]) => renderers.has(renderer))
       .map(([, name]) => name),
@@ -97,47 +97,47 @@ export function readWebRuntime(runnerRoot) {
   return { manifest, runtime, license };
 }
 
-/** What `@urivf/vello-web` ships under `dist/runtime` and an app serves from `runtime/vello`. */
-export const velloRuntime = Object.freeze({
-  schema: 'urivf.vello/v1',
-  abi: 7,
+/** What `@urivf/femtovg-web` ships under `dist/runtime` and an app serves from `runtime/femtovg`. */
+export const femtovgRuntime = Object.freeze({
+  schema: 'urivf.femtovg/v1',
+  abi: 8,
   manifest: 'manifest.json',
-  files: Object.freeze(['vello-web.mjs', 'vello-web.wasm']),
+  files: Object.freeze(['femtovg-web.mjs', 'femtovg-web.wasm']),
   notices: 'THIRD_PARTY_LICENSES.txt',
 });
 
-export function checkVelloRuntimeManifest(manifest) {
+export function checkFemtovgRuntimeManifest(manifest) {
   if (
-    manifest?.schema !== velloRuntime.schema ||
-    manifest.abi !== velloRuntime.abi ||
+    manifest?.schema !== femtovgRuntime.schema ||
+    manifest.abi !== femtovgRuntime.abi ||
     !/^\d+\.\d+\.\d+$/.test(manifest.version ?? '') ||
-    !['velloGpu', 'wgpu', 'parley', 'wasmBindgen'].every((name) =>
+    !['femtovg', 'wgpu', 'parley', 'wasmBindgen'].every((name) =>
       /^\d+\.\d+\.\d+$/.test(manifest.engine?.[name] ?? ''),
     ) ||
     !Array.isArray(manifest.files) ||
-    manifest.files.length !== velloRuntime.files.length ||
-    velloRuntime.files.some((id, index) => {
+    manifest.files.length !== femtovgRuntime.files.length ||
+    femtovgRuntime.files.some((id, index) => {
       const file = manifest.files[index];
       return file?.id !== id || file.path !== id || !/^[a-f0-9]{64}$/.test(file.sha256);
     })
   )
-    throw new Error('Invalid Vello runtime manifest');
+    throw new Error('Invalid femtovg runtime manifest');
 }
 
-/** Read the Vello binaries of the installed renderer package and check them against its manifest. */
-export function readVelloRuntime(runnerRoot) {
+/** Read the femtovg binaries of the installed renderer package and check them against its manifest. */
+export function readFemtovgRuntime(runnerRoot) {
   const load = createRequire(path.resolve(runnerRoot, 'package.json'));
   let manifestPath;
   try {
-    manifestPath = load.resolve('@urivf/vello-web/runtime/manifest.json');
+    manifestPath = load.resolve('@urivf/femtovg-web/runtime/manifest.json');
   } catch (error) {
     throw new Error(
-      '@urivf/vello-web is not installed with its runtime; run npm run build:sdk and supply the app again',
+      '@urivf/femtovg-web is not installed with its runtime; run npm run build:sdk and supply the app again',
       { cause: error },
     );
   }
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  checkVelloRuntimeManifest(manifest);
+  checkFemtovgRuntimeManifest(manifest);
   const runtimeRoot = path.dirname(manifestPath);
   const runtime = manifest.files.map((file) => ({
     file,
@@ -145,13 +145,13 @@ export function readVelloRuntime(runnerRoot) {
   }));
   for (const { file, bytes } of runtime)
     if (createHash('sha256').update(bytes).digest('hex') !== file.sha256)
-      throw new Error('Vello build artifact hash mismatch: ' + file.id);
-  const notices = localFile(runtimeRoot, velloRuntime.notices);
-  if (!fs.readFileSync(notices).length) throw new Error('Missing Vello third-party licenses');
+      throw new Error('femtovg build artifact hash mismatch: ' + file.id);
+  const notices = localFile(runtimeRoot, femtovgRuntime.notices);
+  if (!fs.readFileSync(notices).length) throw new Error('Missing femtovg third-party licenses');
   const packageRoot = path.dirname(
-    createRequire(manifestPath).resolve('@urivf/vello-web/package.json'),
+    createRequire(manifestPath).resolve('@urivf/femtovg-web/package.json'),
   );
   const license = localFile(packageRoot, 'LICENSE.md');
-  if (!fs.readFileSync(license).length) throw new Error('Missing Vello renderer license');
+  if (!fs.readFileSync(license).length) throw new Error('Missing femtovg renderer license');
   return { manifest, runtime, licenses: { package: license, notices } };
 }

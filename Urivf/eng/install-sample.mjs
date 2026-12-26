@@ -154,6 +154,12 @@ export async function installSample(app, npm) {
         !Object.hasOwn(expected.packages, key),
     )
     .map(([key]) => key.slice('node_modules/'.length));
+  // Moving a package makes npm distrust its receipt of the installation and read the
+  // updated lock in its place, so npm would keep the old files of changed archives.
+  const replaced =
+    repairs.length || removed.length
+      ? Object.keys(supply).filter((name) => !Object.hasOwn(unchanged, name))
+      : [];
   let calls = 0;
   let stage;
   const moved = [];
@@ -161,7 +167,7 @@ export async function installSample(app, npm) {
     if (repairs.length || removed.length) {
       const parent = ensureDirectory(path.join(app, '.urivf'));
       stage = fs.mkdtempSync(path.join(parent, '.npm-repair-'));
-      for (const name of [...repairs, ...removed]) {
+      for (const name of [...repairs, ...removed, ...replaced]) {
         const packageDir = path.join(app, 'node_modules', name);
         if (!fs.lstatSync(packageDir, { throwIfNoEntry: false })) continue;
         ownedDirectory(packageDir);

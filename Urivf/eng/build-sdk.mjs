@@ -35,7 +35,7 @@ export async function buildSdk(signal) {
           '@urivf/sdk',
           '@urivf/tooling-contracts',
           '@urivf/skia-web',
-          '@urivf/vello-web',
+          '@urivf/femtovg-web',
         ].includes(pkg.manifest.name)),
   );
   const typescript = new Set(inputs.map(([name]) => name));

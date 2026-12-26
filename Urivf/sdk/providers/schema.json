@@ -60,7 +60,7 @@
     "renderer": {
       "enum": [
         "skia-ganesh",
-        "vello-gpu"
+        "femtovg-wgpu"
       ]
     },
     "entry": {
@@ -294,7 +294,7 @@
                 "identity": {
                   "properties": {
                     "renderer": {
-                      "const": "vello-gpu"
+                      "const": "femtovg-wgpu"
                     }
                   }
                 }
@@ -304,7 +304,7 @@
               "properties": {
                 "nativeAbi": {
                   "required": [
-                    "vello"
+                    "femtovg"
                   ]
                 }
               }
@@ -494,7 +494,7 @@
         "renderer": {
           "enum": [
             "skia-ganesh",
-            "vello-gpu"
+            "femtovg-wgpu"
           ]
         },
         "gpuBackend": {
@@ -512,8 +512,8 @@
         "profile": {
           "enum": [
             "ganesh-webgl2",
-            "vello-webgpu",
-            "vello-webgl2"
+            "femtovg-webgpu",
+            "femtovg-webgl2"
           ]
         }
       }
@@ -539,8 +539,8 @@
         "skia": {
           "const": 1
         },
-        "vello": {
-          "const": 7
+        "femtovg": {
+          "const": 8
         }
       },
       "oneOf": [
@@ -551,7 +551,7 @@
         },
         {
           "required": [
-            "vello"
+            "femtovg"
           ]
         }
       ]
@@ -569,7 +569,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^@urivf/(sdk|skia-web|vello-web)/[A-Za-z0-9_./-]+\\.json$"
+              "pattern": "^@urivf/(sdk|skia-web|femtovg-web)/[A-Za-z0-9_./-]+\\.json$"
             },
             {
               "type": "null"

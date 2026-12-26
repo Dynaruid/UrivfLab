@@ -9,7 +9,7 @@ export interface FrontendProps {
 }
 export function startFrontend(component: ComponentType<FrontendProps>): void;
 /**
- * Load the app module and prepare CanvasKit concurrently at startup, with the Vello runtime
+ * Load the app module and prepare CanvasKit concurrently at startup, with the femtovg runtime
  * when the selected render profile uses it.
  */
 export function startLazyFrontend(loadComponent: () => Promise<ComponentType<FrontendProps>>): void;

@@ -8,7 +8,7 @@ import type { WebRenderChoice } from './render-selection.ts';
  * the code nor the runtime of a renderer its profile does not use.
  */
 export function importWebBackend(choice: WebRenderChoice): Promise<WebBackendModule> {
-  return choice.profile.identity.renderer === 'vello-gpu'
-    ? import('./vello/backend.ts')
+  return choice.profile.identity.renderer === 'femtovg-wgpu'
+    ? import('./femtovg/backend.ts')
     : import('./ganesh/backend.ts');
 }

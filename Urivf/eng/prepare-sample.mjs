@@ -4,7 +4,7 @@ import path from 'node:path';
 import { capture } from '../sdk/tooling/cli/src/commands.mjs';
 import { withPublicationLock, removeDirectory } from '../sdk/tooling/cli/src/publication.mjs';
 import {
-  readVelloRuntime,
+  readFemtovgRuntime,
   readWebRuntime,
   suppliedRenderers,
 } from '../sdk/tooling/contracts/src/web-runtime.mjs';
@@ -39,7 +39,7 @@ const supply = [
   'core',
   'sdk',
   'skia-web',
-  'vello-web',
+  'femtovg-web',
   'widget-test',
   ...featureWorkspaces,
   'vite',
@@ -87,15 +87,15 @@ function pack(directory, names = supply) {
 }
 
 /** The renderer packages among the supply names, by the renderer each draws with. */
-const rendererNames = { 'skia-web': 'ganesh', 'vello-web': 'vello' };
+const rendererNames = { 'skia-web': 'ganesh', 'femtovg-web': 'femtovg' };
 
 function verifySource(names) {
   if (!bindingParserCurrent())
     throw new Error('Run npm run build:sdk to build the Rust binding parser');
   sdkBindings(true);
-  // Only the runtimes the packed renderers ship: a Vello-only app needs no CanvasKit.
+  // Only the runtimes the packed renderers ship: a femtovg-only app needs no CanvasKit.
   if (names.includes('skia-web')) readWebRuntime(root);
-  if (names.includes('vello-web')) readVelloRuntime(root);
+  if (names.includes('femtovg-web')) readFemtovgRuntime(root);
   checkRustPackages();
   for (const name of names.filter((name) => !Object.hasOwn(backendCrates, name))) {
     const workspace = workspacePackages.get(fullName(name));

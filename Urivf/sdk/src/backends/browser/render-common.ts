@@ -17,11 +17,11 @@ export type RenderFailureStage =
   | 'worker-frame'
   | 'worker-context-loss'
   | 'main-webgl2'
-  // Vello: its runtime files and module, each GPU API, and a submitted frame.
-  | 'vello-runtime'
-  | 'vello-webgpu'
-  | 'vello-webgl2'
-  | 'vello-frame';
+  // femtovg: its runtime files and module, each GPU API, and a submitted frame.
+  | 'femtovg-runtime'
+  | 'femtovg-webgpu'
+  | 'femtovg-webgl2'
+  | 'femtovg-frame';
 
 /** Memory one view's backing store may take, and the pixels that buys at 12 bytes each. */
 export const viewBackingBytes = 112 * 1024 * 1024;

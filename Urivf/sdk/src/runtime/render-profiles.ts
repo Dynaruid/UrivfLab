@@ -8,13 +8,13 @@ export const webRenderProfiles = Object.freeze({
     gpuBackend: 'webgl2',
     gpuImplementation: 'browser-webgl2',
   },
-  'vello-webgpu': {
-    renderer: 'vello-gpu',
+  'femtovg-webgpu': {
+    renderer: 'femtovg-wgpu',
     gpuBackend: 'webgpu',
     gpuImplementation: 'browser-webgpu',
   },
-  'vello-webgl2': {
-    renderer: 'vello-gpu',
+  'femtovg-webgl2': {
+    renderer: 'femtovg-wgpu',
     gpuBackend: 'webgl2',
     gpuImplementation: 'browser-webgl2',
   },

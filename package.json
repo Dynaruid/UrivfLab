@@ -9,7 +9,7 @@
     "Urivf/sdk/tooling/vite",
     "Urivf/sdk/tooling/cli",
     "Urivf/engine/skia-web",
-    "Urivf/engine/vello-web",
+    "Urivf/engine/femtovg-web",
     "packages/material",
     "packages/cupertino",
     "packages/example-counter",

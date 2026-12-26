@@ -95,16 +95,19 @@ function profile() {
   };
 }
 const app = { 'chunks/app.js': 'app', 'index.html': 'page', 'runtime/skia.wasm': 'skia' };
-const vello = { 'runtime/vello/manifest.json': '{}', 'runtime/vello/vello.wasm': 'vello' };
+const femtovg = {
+  'runtime/femtovg/manifest.json': '{}',
+  'runtime/femtovg/femtovg.wasm': 'femtovg',
+};
 const inventory = [
   ...Object.entries(app).map(([path, body]) => record(path, body)),
-  ...Object.entries(vello).map(([path, body]) => record(path, body, { optional: true })),
+  ...Object.entries(femtovg).map(([path, body]) => record(path, body, { optional: true })),
 ];
-const everything = [...Object.keys(app), ...Object.keys(vello)].sort();
+const everything = [...Object.keys(app), ...Object.keys(femtovg)].sort();
 
 test('an install takes what the page has loaded from the HTTP cache', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...vello });
+  browser.publish({ ...app, ...femtovg });
   browser.http.set(scope + 'chunks/app.js', 'app');
   browser.http.set(scope + 'runtime/skia.wasm', 'skia');
   const answer = await browser.start(inventory);
@@ -116,7 +119,7 @@ test('an install takes what the page has loaded from the HTTP cache', { timeout 
 
 test('a stale copy in the HTTP cache is loaded again', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...vello });
+  browser.publish({ ...app, ...femtovg });
   browser.http.set(scope + 'runtime/skia.wasm', 'an earlier release');
   const answer = await browser.start(inventory);
   assert.ok(browser.loads().includes('runtime/skia.wasm'));
@@ -125,49 +128,49 @@ test('a stale copy in the HTTP cache is loaded again', { timeout }, async () => 
 
 test('an install rejects a file whose bytes are wrong', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...vello, 'runtime/skia.wasm': 'broken' });
+  browser.publish({ ...app, ...femtovg, 'runtime/skia.wasm': 'broken' });
   await assert.rejects(browser.start(inventory), /integrity mismatch: runtime\/skia\.wasm/);
   assert.deepEqual(browser.saved(), []);
 });
 
 test('another renderer is saved at its first use', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...vello });
+  browser.publish({ ...app, ...femtovg });
   const answer = await browser.start(inventory);
   assert.deepEqual(browser.saved(), Object.keys(app).sort());
   browser.loads();
-  for (const [path, body] of Object.entries(vello)) assert.equal(await answer(path), body);
-  assert.deepEqual(browser.loads(), Object.keys(vello).sort());
+  for (const [path, body] of Object.entries(femtovg)) assert.equal(await answer(path), body);
+  assert.deepEqual(browser.loads(), Object.keys(femtovg).sort());
   assert.deepEqual(browser.saved(), everything);
   browser.network.clear();
   browser.http.clear();
-  for (const [path, body] of Object.entries(vello)) assert.equal(await answer(path), body);
+  for (const [path, body] of Object.entries(femtovg)) assert.equal(await answer(path), body);
 });
 
 test('an optional file that cannot be loaded is a network error', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...vello });
+  browser.publish({ ...app, ...femtovg });
   const answer = await browser.start(inventory);
-  browser.network.set(scope + 'runtime/vello/vello.wasm', 'broken');
-  assert.equal(await answer('runtime/vello/vello.wasm'), null);
+  browser.network.set(scope + 'runtime/femtovg/femtovg.wasm', 'broken');
+  assert.equal(await answer('runtime/femtovg/femtovg.wasm'), null);
   assert.deepEqual(browser.saved(), Object.keys(app).sort());
 });
 
 test('a renderer the first visit opened is ready offline', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...vello });
-  for (const [path, body] of Object.entries(vello)) browser.http.set(scope + path, body);
+  browser.publish({ ...app, ...femtovg });
+  for (const [path, body] of Object.entries(femtovg)) browser.http.set(scope + path, body);
   await browser.start(inventory);
   assert.deepEqual(browser.saved(), everything);
 });
 
 test('a new release keeps the renderer an earlier one saved', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...vello });
+  browser.publish({ ...app, ...femtovg });
   const answer = await browser.start(inventory);
-  for (const path of Object.keys(vello)) await answer(path);
+  for (const path of Object.keys(femtovg)) await answer(path);
   browser.http.clear();
-  const next = { 'runtime/vello/vello.wasm': 'vello 2' };
+  const next = { 'runtime/femtovg/femtovg.wasm': 'femtovg 2' };
   browser.publish(next);
   const updated = await browser.start(
     inventory.map((file) =>
@@ -177,7 +180,7 @@ test('a new release keeps the renderer an earlier one saved', { timeout }, async
   assert.deepEqual(browser.saved(), everything);
   browser.network.clear();
   browser.http.clear();
-  assert.equal(await updated('runtime/vello/vello.wasm'), 'vello 2');
+  assert.equal(await updated('runtime/femtovg/femtovg.wasm'), 'femtovg 2');
 });
 
 test('the runtime of the renderer an app does not start with is optional', () => {
@@ -189,11 +192,11 @@ test('the runtime of the renderer an app does not start with is optional', () =>
     'runtime/canvaskit.wasm',
     'runtime/native-manifest.json',
     'runtime/taffy.wasm',
-    'runtime/vello/manifest.json',
-    'runtime/vello/vello-web.wasm',
+    'runtime/femtovg/manifest.json',
+    'runtime/femtovg/femtovg-web.wasm',
   ];
   assert.deepEqual(files.filter(optionalRuntime('ganesh-webgl2')), files.slice(7));
-  for (const profile of ['vello-webgpu', 'vello-webgl2'])
+  for (const profile of ['femtovg-webgpu', 'femtovg-webgl2'])
     assert.deepEqual(files.filter(optionalRuntime(profile)), files.slice(3, 6));
 });
 

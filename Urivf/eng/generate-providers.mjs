@@ -61,14 +61,14 @@ const definitions = {
     properties: {
       host: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] },
       skia: { const: abiOf('skia') },
-      vello: { const: abiOf('vello') },
+      femtovg: { const: abiOf('femtovg') },
     },
-    oneOf: [{ required: ['skia'] }, { required: ['vello'] }],
+    oneOf: [{ required: ['skia'] }, { required: ['femtovg'] }],
   },
   artifact: object({
     entry: {
       anyOf: [
-        { type: 'string', pattern: '^@urivf/(sdk|skia-web|vello-web)/[A-Za-z0-9_./-]+\\.json$' },
+        { type: 'string', pattern: '^@urivf/(sdk|skia-web|femtovg-web)/[A-Za-z0-9_./-]+\\.json$' },
         { type: 'null' },
       ],
     },
@@ -133,9 +133,9 @@ const profile = object({
 profile.allOf = [
   {
     if: {
-      properties: { identity: { properties: { renderer: { const: 'vello-gpu' } } } },
+      properties: { identity: { properties: { renderer: { const: 'femtovg-wgpu' } } } },
     },
-    then: { properties: { nativeAbi: { required: ['vello'] } } },
+    then: { properties: { nativeAbi: { required: ['femtovg'] } } },
     else: { properties: { nativeAbi: { required: ['skia'] } } },
   },
   {

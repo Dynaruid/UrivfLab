@@ -21,7 +21,7 @@ const packages = Object.fromEntries(
     { root, exports: JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).exports },
   ]),
 );
-const renderers = ['@urivf/skia-web', 'canvaskit-wasm', '@urivf/vello-web'];
+const renderers = ['@urivf/skia-web', 'canvaskit-wasm', '@urivf/femtovg-web'];
 
 const staticImport =
   /(?:^|[\n;])\s*(?:import|export)\s*(?:[\w*${}\s,]+?\s*from\s*)?(['"])([^'"\n]+)\1/g;
@@ -75,14 +75,14 @@ const reaches = ({ files, externals }, { folders = [], modules = [] }) => [
   ),
 ];
 const ganesh = path.join(browser, 'ganesh');
-const vello = path.join(browser, 'vello');
+const femtovg = path.join(browser, 'femtovg');
 const skia = ['@urivf/skia-web', 'canvaskit-wasm'];
 
 test('the import scanner sees static and dynamic imports', () => {
   const application = specifiers(path.join(sdk, 'frontend/dom/application.js'));
   assert.ok(application.fixed.includes('../../backends/browser/renderer.js'));
   const backend = specifiers(path.join(browser, 'render-backends.js'));
-  assert.deepEqual(backend.dynamic.sort(), ['./ganesh/backend.js', './vello/backend.js']);
+  assert.deepEqual(backend.dynamic.sort(), ['./femtovg/backend.js', './ganesh/backend.js']);
   const worker = specifiers(path.join(ganesh, 'render-worker-port.js'));
   assert.deepEqual(worker.dynamic, ['./renderer-worker.js?worker&url']);
 });
@@ -90,12 +90,12 @@ test('the import scanner sees static and dynamic imports', () => {
 test('app start loads no renderer before a profile is selected', () => {
   const start = closure(path.join(sdk, 'frontend/dom/application.js'));
   assert.ok(start.files.size > 50, 'the closure follows the SDK');
-  assert.deepEqual(reaches(start, { folders: [ganesh, vello], modules: renderers }), []);
+  assert.deepEqual(reaches(start, { folders: [ganesh, femtovg], modules: renderers }), []);
   // The two backend modules are all it may import later for rendering.
   const later = [...start.dynamic.values()]
     .filter((target) => target.file && inFolder(browser)(target.file))
     .map((target) => path.relative(browser, target.file).replaceAll('\\', '/'));
-  assert.deepEqual(later.sort(), ['ganesh/backend.js', 'vello/backend.js']);
+  assert.deepEqual(later.sort(), ['femtovg/backend.js', 'ganesh/backend.js']);
 });
 
 test('the common renderer modules name no renderer', () => {
@@ -112,31 +112,31 @@ test('the common renderer modules name no renderer', () => {
   ]) {
     const module = closure(path.join(browser, name));
     assert.deepEqual(
-      reaches(module, { folders: [ganesh, vello], modules: renderers }),
+      reaches(module, { folders: [ganesh, femtovg], modules: renderers }),
       [],
       name + ' reaches a renderer',
     );
   }
 });
 
-test('the Ganesh backend loads nothing of Vello', () => {
+test('the Ganesh backend loads nothing of femtovg', () => {
   const backend = closure(path.join(ganesh, 'backend.js'));
-  assert.deepEqual(reaches(backend, { folders: [vello], modules: ['@urivf/vello-web'] }), []);
+  assert.deepEqual(reaches(backend, { folders: [femtovg], modules: ['@urivf/femtovg-web'] }), []);
   // Its one later import is its own render worker.
   assert.deepEqual([...backend.dynamic.keys()], ['./renderer-worker.js?worker&url']);
   const worker = closure(path.join(ganesh, 'renderer-worker.js'));
-  assert.deepEqual(reaches(worker, { folders: [vello], modules: ['@urivf/vello-web'] }), []);
+  assert.deepEqual(reaches(worker, { folders: [femtovg], modules: ['@urivf/femtovg-web'] }), []);
   assert.ok(backend.externals.has('@urivf/skia-web/library'));
 });
 
-test('the Vello backend reaches nothing of Skia, now or later', () => {
-  const backend = closure(path.join(vello, 'backend.js'));
+test('the femtovg backend reaches nothing of Skia, now or later', () => {
+  const backend = closure(path.join(femtovg, 'backend.js'));
   assert.deepEqual(reaches(backend, { folders: [ganesh], modules: skia }), []);
   // Its one later import is the loader of its own runtime.
-  assert.deepEqual([...backend.dynamic.keys()], ['@urivf/vello-web/loader']);
+  assert.deepEqual([...backend.dynamic.keys()], ['@urivf/femtovg-web/loader']);
   // No module of the folder borrows from Skia, statically or dynamically.
-  for (const name of fs.readdirSync(vello).filter((name) => name.endsWith('.js'))) {
-    const module = closure(path.join(vello, name));
+  for (const name of fs.readdirSync(femtovg).filter((name) => name.endsWith('.js'))) {
+    const module = closure(path.join(femtovg, name));
     assert.deepEqual(
       reaches(module, { folders: [ganesh], modules: skia }),
       [],
@@ -153,23 +153,23 @@ test('the Vello backend reaches nothing of Skia, now or later', () => {
   }
 });
 
-test('the Vello backend sources name no Skia package, not even for types', () => {
-  // The module that lent CanvasKit services to Vello views is gone, with its build output.
-  const sources = path.join(urivf, 'sdk/src/backends/browser/vello');
+test('the femtovg backend sources name no Skia package, not even for types', () => {
+  // The module that lent CanvasKit services to femtovg views is gone, with its build output.
+  const sources = path.join(urivf, 'sdk/src/backends/browser/femtovg');
   assert.equal(fs.existsSync(path.join(sources, 'borrowed.ts')), false);
-  assert.equal(fs.existsSync(path.join(vello, 'borrowed.js')), false);
+  assert.equal(fs.existsSync(path.join(femtovg, 'borrowed.js')), false);
   const named =
     /(?:from\s*|import\(\s*|import\s+)['"](?:@urivf\/skia-web|canvaskit-wasm)(?:\/|['"])/;
   for (const name of fs.readdirSync(sources).filter((name) => name.endsWith('.ts')))
     assert.doesNotMatch(fs.readFileSync(path.join(sources, name), 'utf8'), named, name);
-  for (const name of fs.readdirSync(vello).filter((name) => /\.(?:js|d\.ts)$/.test(name)))
-    assert.doesNotMatch(fs.readFileSync(path.join(vello, name), 'utf8'), named, name);
+  for (const name of fs.readdirSync(femtovg).filter((name) => /\.(?:js|d\.ts)$/.test(name)))
+    assert.doesNotMatch(fs.readFileSync(path.join(femtovg, name), 'utf8'), named, name);
 });
 
 test('the SDK depends on no renderer, and declares both as optional peers', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(urivf, 'sdk/package.json'), 'utf8'));
   assert.equal(manifest.dependencies['canvaskit-wasm'], undefined);
-  for (const name of ['@urivf/skia-web', '@urivf/vello-web']) {
+  for (const name of ['@urivf/skia-web', '@urivf/femtovg-web']) {
     assert.equal(manifest.dependencies[name], undefined);
     assert.equal(typeof manifest.peerDependencies[name], 'string');
     assert.equal(manifest.peerDependenciesMeta[name]?.optional, true);

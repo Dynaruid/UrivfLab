@@ -20,13 +20,13 @@
     "@urivf/core": "0.17.0",
     "@urivf/sdk": "0.21.0",
     "@urivf/skia-web": "0.6.0",
-    "@urivf/vello-web": "0.1.0"
+    "@urivf/femtovg-web": "0.1.0"
   },
   "peerDependenciesMeta": {
     "@urivf/skia-web": {
       "optional": true
     },
-    "@urivf/vello-web": {
+    "@urivf/femtovg-web": {
       "optional": true
     }
   }

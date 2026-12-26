@@ -14,10 +14,10 @@ import { resolveAppAssetManifest, verifyAppAssets } from '@urivf/tooling-contrac
 import { assertInstalledSupply } from '@urivf/tooling-contracts/installed-supply';
 import { featureNames } from '@urivf/tooling-contracts/feature-packages';
 import {
-  readVelloRuntime,
+  readFemtovgRuntime,
   readWebRuntime,
   rendererPackages,
-  velloRuntime,
+  femtovgRuntime,
 } from '@urivf/tooling-contracts/web-runtime';
 import { supplyVersions } from '@urivf/tooling-contracts/supply-versions';
 import { fileTree, localFile } from '@urivf/tooling-contracts/node-files';
@@ -28,12 +28,12 @@ export { generateAppLocalizations };
 export const viteVersion = supplyVersions.vite;
 /** Where a build serves the CanvasKit runtime and its manifest, under the app root. */
 export const canvasKitDirectory = 'runtime/';
-/** Where a build that supplies a Vello profile serves the Vello runtime, under the app root. */
-export const velloDirectory = 'runtime/vello/';
+/** Where a build that supplies a femtovg profile serves the femtovg runtime, under the app root. */
+export const femtovgDirectory = 'runtime/femtovg/';
 
 /**
  * The render profiles a build supplies, the app default first; whether one draws with Ganesh
- * (the build ships CanvasKit) and whether one draws with Vello (it ships the Vello runtime);
+ * (the build ships CanvasKit) and whether one draws with femtovg (it ships the femtovg runtime);
  * and the renderer packages the app installs for them, which are the only ones it resolves.
  */
 export function renderSupply(config) {
@@ -43,7 +43,7 @@ export function renderSupply(config) {
     profile: profiles[0],
     profiles,
     ganesh: renderers.has('skia-ganesh'),
-    vello: renderers.has('vello-gpu'),
+    femtovg: renderers.has('femtovg-wgpu'),
     packages: Object.entries(rendererPackages)
       .filter(([renderer]) => renderers.has(renderer))
       .map(([, name]) => name),
@@ -100,7 +100,7 @@ export function inspectRunner(app) {
     '@urivf/core',
     '@urivf/sdk',
     // Only the renderers of the declared profiles. The build leaves out the SDK backend of
-    // any other, so an app that lists only Vello profiles installs no Skia package.
+    // any other, so an app that lists only femtovg profiles installs no Skia package.
     ...render.packages,
     '@urivf/tooling-contracts',
     ...(value.config.targets.native ? ['@tauri-apps/api'] : []),
@@ -164,7 +164,7 @@ export function inspectRunner(app) {
     roots,
     cohort,
     ...(render.ganesh ? { runtime: readWebRuntime(runner) } : {}),
-    ...(render.vello ? { vello: readVelloRuntime(runner) } : {}),
+    ...(render.femtovg ? { femtovg: readFemtovgRuntime(runner) } : {}),
     vite: () => import(pathToFileURL(load.resolve('vite')).href),
   };
 }
@@ -207,10 +207,10 @@ export function readIcons(app, pwa) {
 }
 
 export function appFiles(value, prepare, target) {
-  const { app, config, runtime, vello } = value;
+  const { app, config, runtime, femtovg } = value;
   const render = renderSupply(config);
-  if (render.vello !== !!vello)
-    throw new Error('Vello runtime does not match urivf.renderProfiles');
+  if (render.femtovg !== !!femtovg)
+    throw new Error('femtovg runtime does not match urivf.renderProfiles');
   if (render.ganesh !== !!runtime)
     throw new Error('CanvasKit runtime does not match urivf.renderProfiles');
   const verified = prepare
@@ -278,13 +278,16 @@ export function appFiles(value, prepare, target) {
     );
     publish('licenses/canvaskit-BSD-3-Clause.txt', fs.readFileSync(runtime.license));
   }
-  if (vello) {
-    for (const { file, bytes } of vello.runtime) publish(velloDirectory + file.path, bytes);
+  if (femtovg) {
+    for (const { file, bytes } of femtovg.runtime) publish(femtovgDirectory + file.path, bytes);
     publish(
-      velloDirectory + velloRuntime.manifest,
-      Buffer.from(JSON.stringify(vello.manifest) + '\n'),
+      femtovgDirectory + femtovgRuntime.manifest,
+      Buffer.from(JSON.stringify(femtovg.manifest) + '\n'),
     );
-    publish('licenses/vello-web-' + velloRuntime.notices, fs.readFileSync(vello.licenses.notices));
+    publish(
+      'licenses/femtovg-web-' + femtovgRuntime.notices,
+      fs.readFileSync(femtovg.licenses.notices),
+    );
   }
   const metadata = {
     name: config.name,
@@ -319,8 +322,8 @@ export function prepareRunnerFiles(value, target) {
     renderProfiles: readonly import('@urivf/sdk/runtime/config').WebRenderProfileId[];
     /** Directory of the CanvasKit runtime under the app root, when the build supplies it. */
     canvasKitRuntime?: string;
-    /** Directory of the Vello runtime under the app root, when a Vello profile is supplied. */
-    velloRuntime?: string;
+    /** Directory of the femtovg runtime under the app root, when a femtovg profile is supplied. */
+    femtovgRuntime?: string;
     assets: readonly import('@urivf/sdk/runtime/config').ResolvedAppAsset[];
   };
   export const featurePlugins: readonly import('@urivf/sdk/platform-plugin').AppPlugin[];

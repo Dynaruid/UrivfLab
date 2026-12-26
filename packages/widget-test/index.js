@@ -40,11 +40,11 @@ const installed = (specifier) => {
 
 /**
  * The text and path services of the renderer the app installs, without a display. An app that
- * lists a Ganesh profile, or none, has CanvasKit; one that lists only Vello profiles has the
- * Vello module, which lays out text with Parley and answers path queries the same way.
+ * lists a Ganesh profile, or none, has CanvasKit; one that lists only femtovg profiles has the
+ * femtovg module, which lays out text with Parley and answers path queries the same way.
  */
 function openRenderer() {
-  return (renderer ??= installed('@urivf/skia-web/library') ? openSkia() : openVello());
+  return (renderer ??= installed('@urivf/skia-web/library') ? openSkia() : openFemtovg());
 }
 
 async function openSkia() {
@@ -68,22 +68,22 @@ async function openSkia() {
   };
 }
 
-async function openVello() {
-  if (!installed('@urivf/vello-web/loader'))
+async function openFemtovg() {
+  if (!installed('@urivf/femtovg-web/loader'))
     throw new Error(
-      'Widget tests need the renderer of the app: @urivf/skia-web or @urivf/vello-web',
+      'Widget tests need the renderer of the app: @urivf/skia-web or @urivf/femtovg-web',
     );
-  const [{ bindVelloModule }, { velloBackend }] = await Promise.all([
-    import('@urivf/vello-web/loader'),
-    import('@urivf/sdk/testing/vello-backend'),
+  const [{ bindFemtovgModule }, { femtovgBackend }] = await Promise.all([
+    import('@urivf/femtovg-web/loader'),
+    import('@urivf/sdk/testing/femtovg-backend'),
   ]);
-  const manifestUrl = new URL(import.meta.resolve('@urivf/vello-web/runtime/manifest.json'));
+  const manifestUrl = new URL(import.meta.resolve('@urivf/femtovg-web/runtime/manifest.json'));
   const manifest = JSON.parse(await readFile(manifestUrl, 'utf8'));
-  const glue = await import(new URL('vello-web.mjs', manifestUrl).href);
-  await glue.default({ module_or_path: await readFile(new URL('vello-web.wasm', manifestUrl)) });
-  const runtime = bindVelloModule(glue, manifest, 'widget-test');
+  const glue = await import(new URL('femtovg-web.mjs', manifestUrl).href);
+  await glue.default({ module_or_path: await readFile(new URL('femtovg-web.wasm', manifestUrl)) });
+  const runtime = bindFemtovgModule(glue, manifest, 'widget-test');
   return (owner) => {
-    const backend = velloBackend('vello-webgpu', 'webgpu', async () => noDisplay(), {
+    const backend = femtovgBackend('femtovg-webgpu', 'webgpu', async () => noDisplay(), {
       runtime,
       browserDecoders: false,
     })({ owner, createCanvas: noDisplay });

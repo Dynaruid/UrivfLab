@@ -1,0 +1,2558 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Page half of femtovg-surfaces.browser.mjs. Publishes its findings on `window.femtovgResults`.
+import { builtinEffectPrograms } from '@urivf/core/internal/ui/builtin-effects';
+import { Canvas } from '@urivf/core/ui/canvas';
+import { ColorFilter } from '@urivf/core/ui/color-filter';
+import { freezeFrame } from '@urivf/core/ui/frame';
+import { ResourceRegistry } from '@urivf/core/hosting/resources';
+import { encodeFrame } from '@urivf/core/ui/frame-wire';
+import { ImageFilter } from '@urivf/core/ui/image-filter';
+import { MaskFilter } from '@urivf/core/ui/mask-filter';
+import { Offset } from '@urivf/core/ui/offset';
+import { Paint } from '@urivf/core/ui/paint';
+import { Rect } from '@urivf/core/ui/rect';
+import { Path } from '@urivf/core/ui/path';
+import { Gradient, ImageShader, RuntimeShader } from '@urivf/core/ui/shader';
+import { loadFemtovg } from '@urivf/femtovg-web/loader';
+import { FemtovgDisplay } from '/Urivf/sdk/dist/backends/browser/femtovg/display.js';
+import { openBrowserImage } from '/Urivf/sdk/dist/backends/browser/femtovg/image-decoders.js';
+import { FemtovgViewResources } from '/Urivf/sdk/dist/backends/browser/femtovg/resources.js';
+import { FemtovgTextService } from '/Urivf/sdk/dist/backends/browser/femtovg/text.js';
+import { femtovgDraws } from '/Urivf/tests/femtovg-draws.mjs';
+
+// The module's memory, taken as it is instantiated, for what text keeps in it.
+let wasmMemory;
+for (const name of ['instantiate', 'instantiateStreaming']) {
+  const original = WebAssembly[name];
+  WebAssembly[name] = async (...parameters) => {
+    const result = await original.apply(WebAssembly, parameters);
+    const memory = (result.instance ?? result).exports?.memory;
+    if (memory instanceof WebAssembly.Memory) wasmMemory = memory;
+    return result;
+  };
+}
+
+const owner = Object.freeze({ id: 'femtovg-surfaces', generation: 1 });
+let sequence = 0;
+
+function viewMetrics(width, height) {
+  return Object.freeze({
+    logicalWidth: width,
+    logicalHeight: height,
+    physicalWidth: width * 2,
+    physicalHeight: height * 2,
+    scale: 2,
+    viewportGeneration: 1,
+    rendererGeneration: 1,
+    nativeContextGeneration: null,
+    nativeSurfaceGeneration: null,
+  });
+}
+
+/** A frame that clears to `background`, draws with `draw` and ends with `extra`. */
+function record(metrics, draw, extra = [], background) {
+  const canvas = new Canvas();
+  draw(canvas);
+  const first = background === undefined ? [] : [{ op: 'clear', color: background }];
+  return freezeFrame({ owner, sequence: ++sequence, metrics }, [
+    ...first,
+    ...canvas.commands,
+    ...extra,
+  ]);
+}
+
+const pictureResource = Object.freeze({ id: 'picture', generation: 1 });
+const resolve = () => ({ id: 1, generation: 1 });
+const encode = (frame) => encodeFrame(frame, resolve, { format: 'web' });
+const fill = (color) => new Paint({ color });
+
+function read(canvas) {
+  const copy = document.createElement('canvas');
+  copy.width = canvas.width;
+  copy.height = canvas.height;
+  const context = copy.getContext('2d');
+  context.drawImage(canvas, 0, 0);
+  return context.getImageData(0, 0, copy.width, copy.height).data;
+}
+
+function compare(data, width, samples) {
+  const mismatches = [];
+  for (const [x, y, expected] of samples) {
+    const at = (y * width + x) * 4;
+    const actual = Array.from(data.subarray(at, at + 4));
+    if (actual.some((value, index) => Math.abs(value - expected[index]) > 2))
+      mismatches.push({ x, y, expected, actual });
+  }
+  return mismatches;
+}
+
+function canvasOf(width, height) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  document.body.append(canvas);
+  return canvas;
+}
+
+const picture = record(viewMetrics(60, 40), (c) =>
+  c.drawRect(Rect.fromLTWH(40, 20, 10, 10), fill(0xffffff00)),
+);
+const scene = (metrics) =>
+  record(
+    metrics,
+    (c) => {
+      c.drawRect(Rect.fromLTWH(0, 0, 20, 10), fill(0xffff0000));
+      c.save();
+      c.translate(30, 0);
+      c.clipRect(Rect.fromLTWH(0, 0, 10, 10));
+      c.drawRect(Rect.fromLTWH(0, 0, 30, 30), fill(0xff00ff00));
+      c.restore();
+      c.drawRect(Rect.fromLTWH(0, 20, 20, 20), fill(0x800000ff));
+    },
+    [{ op: 'drawPicture', resource: pictureResource }],
+    0xffffffff,
+  );
+
+async function pixels(runtime, api) {
+  const canvas = canvasOf(120, 80);
+  const surface = await runtime.open(canvas, api);
+  surface.registerPicture(1, 1, encode(picture));
+  const target = { width: 120, height: 80, scale: 2, left: 0, right: 120, bottom: 80 };
+  let error;
+  try {
+    surface.submit(encode(scene(viewMetrics(60, 40))), target);
+  } catch (caught) {
+    error = caught;
+  }
+  const data = read(canvas);
+  const done = await completion(surface);
+  // What the surface says it opened: the API asked for and the one wgpu's adapter draws with.
+  const adapter = { api: surface.api, backend: surface.backend, description: surface.description };
+  surface.dispose();
+  canvas.remove();
+  return {
+    error: error && `${error.stage}: ${error.message}`,
+    adapter,
+    done,
+    data,
+    mismatches: compare(data, 120, [
+      [10, 10, [255, 0, 0, 255]],
+      [70, 10, [0, 255, 0, 255]],
+      [90, 10, [255, 255, 255, 255]],
+      [20, 60, [127, 127, 255, 255]],
+      [90, 50, [255, 255, 0, 255]],
+      [110, 70, [255, 255, 255, 255]],
+    ]),
+  };
+}
+
+async function completion(surface) {
+  for (let frame = 0; frame < 120; frame++) {
+    const done = surface.poll();
+    if (done.length) return done;
+    await new Promise(requestAnimationFrame);
+  }
+  return [];
+}
+
+/** Shapes of one color: fills, strokes, holes, thin lines and edges, whole-pixel clips. */
+const solidScene = (metrics) =>
+  record(
+    metrics,
+    (c) => {
+      const path = (paint, points, options = {}) => {
+        const outline = new Path();
+        if (options.fillType) outline.fillType = options.fillType;
+        for (const polygon of points) {
+          polygon.forEach(([x, y], index) => (index ? outline.lineTo(x, y) : outline.moveTo(x, y)));
+          outline.close();
+        }
+        c.drawPath(outline, paint);
+      };
+      const box = (left, top, right, bottom) => [
+        [left, top],
+        [right, top],
+        [right, bottom],
+        [left, bottom],
+      ];
+      c.drawRect(Rect.fromLTWH(0, 0, 20, 10), fill(0xffff0000));
+      c.save();
+      c.translate(30, 0);
+      c.drawRect(Rect.fromLTWH(0, 0, 10, 10), fill(0xff00ff00));
+      c.restore();
+      c.drawRect(Rect.fromLTWH(0, 20, 20, 20), fill(0x800000ff));
+      // One device pixel high, and an edge in the middle of one.
+      c.drawRect(Rect.fromLTWH(0, 12, 20, 0.5), fill(0xff000000));
+      c.drawRect(Rect.fromLTWH(0, 14.25, 20, 2), fill(0xff000000));
+      c.save();
+      c.clipRect(Rect.fromLTWH(24, 14, 6, 20));
+      c.drawRect(Rect.fromLTWH(20, 14, 20, 4), fill(0xff000000));
+      c.restore();
+      path(fill(0xffff00ff), [box(22, 20, 36, 34), box(26, 24, 32, 30)], { fillType: 'evenOdd' });
+      c.drawRect(
+        Rect.fromLTWH(52, 2, 6, 6),
+        new Paint({ color: 0xff000000, style: 'stroke', strokeWidth: 2 }),
+      );
+      // Half a unit wide and eight times as wide across: four units, not the mean of both scales.
+      c.save();
+      c.translate(52, 12);
+      c.scale(8, 1);
+      c.drawLine(
+        new Offset(0.5, 0),
+        new Offset(0.5, 6),
+        new Paint({ color: 0xff000000, style: 'stroke', strokeWidth: 0.5 }),
+      );
+      c.restore();
+      c.drawCircle(new Offset(44, 12), 3, fill(0xff0000ff));
+      const slope = (x, y) => [
+        [x, y],
+        [x + 14, y],
+        [x, y + 5],
+      ];
+      path(new Paint({ color: 0xff000000, isAntiAlias: false }), [slope(22, 35)]);
+      path(fill(0xff000000), [slope(40, 33)]);
+    },
+    [{ op: 'drawPicture', resource: pictureResource }],
+    0xffffffff,
+  );
+
+async function solidShapes(runtime, api) {
+  const canvas = canvasOf(120, 80);
+  const surface = await runtime.open(canvas, api);
+  surface.registerPicture(1, 1, encode(picture));
+  const metrics = viewMetrics(60, 40);
+  const target = { width: 120, height: 80, scale: 2, left: 0, right: 120, bottom: 80 };
+  const draw = (frame) => {
+    const result = surface.submit(encode(frame), target);
+    return { result, data: read(canvas) };
+  };
+  const white = [255, 255, 255, 255],
+    black = [0, 0, 0, 255];
+  const first = draw(solidScene(metrics));
+  const differing = (data) => data.reduce((n, value, at) => n + (value !== first.data[at]), 0);
+  /** Pixels of a device rectangle that are neither white nor black. */
+  const between = ([left, top, right, bottom]) => {
+    let found = 0;
+    for (let y = top; y < bottom; y++)
+      for (let x = left; x < right; x++) {
+        const value = first.data[(y * 120 + x) * 4];
+        if (value > 2 && value < 253) found++;
+      }
+    return found;
+  };
+  const out = {
+    adapter: { api: surface.api, backend: surface.backend, description: surface.description },
+    drawn: first.result.drawn,
+    passes: first.result.passes,
+    data: first.data,
+    mismatches: compare(first.data, 120, [
+      [10, 10, [255, 0, 0, 255]],
+      [70, 10, [0, 255, 0, 255]],
+      [90, 10, white],
+      [20, 60, [127, 127, 255, 255]],
+      [90, 50, [255, 255, 0, 255]],
+      [110, 70, white],
+      // The thin line, and nothing above or below it.
+      [10, 24, black],
+      [10, 23, white],
+      [10, 25, white],
+      // The clip holds on both sides.
+      [50, 30, black],
+      [46, 30, white],
+      [62, 30, white],
+      // The ring and its hole.
+      [48, 44, [255, 0, 255, 255]],
+      [58, 54, white],
+      // The stroked square and what it surrounds.
+      [104, 10, black],
+      [110, 10, white],
+      // The stretched line is four units wide.
+      [108, 30, black],
+      [115, 30, black],
+      [106, 30, white],
+      [117, 30, white],
+      [88, 24, [0, 0, 255, 255]],
+      [82, 18, white],
+    ]),
+    /** An edge in the middle of a pixel row, and the full row beside it. */
+    edge: [28, 30, 32].map((y) => first.data[(y * 120 + 10) * 4]),
+    /** Pixels between the colors along a slope drawn without and with anti-aliasing. */
+    slopes: [between([44, 70, 74, 80]), between([80, 66, 110, 80])],
+  };
+  // Nothing of one frame is left in the next: the same frame twice, a clear alone, a clear
+  // with alpha, and a frame that draws nothing.
+  out.repeated = differing(draw(solidScene(metrics)).data);
+  out.plain = {};
+  for (const [name, color, expected] of [
+    ['clear', 0xff102030, [16, 32, 48, 255]],
+    ['translucent', 0x80ff0000, [255, 0, 0, 128]],
+    ['nothing', undefined, [0, 0, 0, 0]],
+  ]) {
+    const { result, data } = draw(record(metrics, () => {}, [], color));
+    out.plain[name] = [
+      result.passes,
+      compare(data, 120, [
+        [0, 0, expected],
+        [60, 40, expected],
+        [119, 79, expected],
+      ]),
+    ];
+  }
+  out.after = differing(draw(solidScene(metrics)).data);
+  await completion(surface);
+  out.fault = surface.takeFault();
+  surface.dispose();
+  canvas.remove();
+  return out;
+}
+
+/** A recording of solid shapes drawn into a texture of its own and read back from the GPU. */
+async function readBack(runtime, api) {
+  const canvas = canvasOf(40, 40);
+  const surface = await runtime.open(canvas, api);
+  // 30 pixels are 120 bytes, which the GPU pads to 256 a row.
+  const frame = record(viewMetrics(30, 20), (c) => {
+    c.drawRect(Rect.fromLTWH(0, 0, 10, 10), fill(0xffff0000));
+    c.drawRect(Rect.fromLTWH(20, 10, 10, 10), fill(0x800000ff));
+  });
+  const { drawn, passes } = surface.renderImage(9, 1, encode(frame), 30, 20);
+  const out = { drawn, passes, images: surface.takeTextureStats().images };
+  const read = surface.readImage(9);
+  let bytes;
+  const settled = read.then((value) => (bytes = value));
+  // WebGL2 settles the read from a poll.
+  for (let turn = 0; turn < 300 && !bytes; turn++) {
+    surface.poll();
+    await new Promise(requestAnimationFrame);
+  }
+  if (bytes) {
+    await settled;
+    out.length = bytes.length;
+    out.mismatches = compare(bytes, 30, [
+      [5, 5, [255, 0, 0, 255]],
+      [5, 15, [0, 0, 0, 0]],
+      [25, 5, [0, 0, 0, 0]],
+      // Premultiplied.
+      [25, 15, [0, 0, 128, 128]],
+    ]);
+  }
+  surface.releaseImage(9);
+  out.released = surface.takeTextureStats().images;
+  out.fault = surface.takeFault();
+  surface.dispose();
+  canvas.remove();
+  return out;
+}
+
+/** Frames that need what the renderer lacks: each is refused and leaves the canvas as it was. */
+async function undrawn(runtime, api, fonts) {
+  const canvas = canvasOf(80, 40);
+  const surface = await runtime.open(canvas, api);
+  const metrics = viewMetrics(40, 20);
+  const target = { width: 80, height: 40, scale: 2, left: 0, right: 80, bottom: 40 };
+  const resources = new FemtovgViewResources(owner, () => runtime.openResources());
+  const { text, input, close } = textOf(resources, fonts);
+  const words = text.layout(input('Mg', 30));
+  const source = text.source(words.resource);
+  surface.registerStoredParagraph(2, 1, source.resources, source.stored);
+  surface.registerImage(3, 1, 2, 2, solid(2, 2, [255, 0, 0, 255]));
+  const identities = { image: 3, [words.resource.id]: 2 };
+  const box = Rect.fromLTWH(5, 5, 20, 10);
+  const oval = new Path();
+  oval.addOval(box);
+  const red = fill(0xffff0000);
+  const gradient = new Paint({
+    shader: Gradient.linear(new Offset(5, 5), new Offset(25, 5), [0xffff0000, 0xff0000ff]),
+  });
+  const paragraph = { op: 'paragraph', resource: words.resource, x: 5, y: 2 };
+  const cases = {
+    gradient: [(c) => c.drawRect(box, gradient)],
+    image: [
+      () => {},
+      [
+        {
+          op: 'image',
+          resource: { id: 'image', generation: 1 },
+          rect: { x: 5, y: 5, width: 20, height: 10 },
+        },
+      ],
+    ],
+    blend: [(c) => c.drawRect(box, new Paint({ color: 0xffff0000, blendMode: 'plus' }))],
+    clip: [
+      (c) => {
+        c.save();
+        c.clipPath(oval);
+        c.drawRect(box, red);
+        c.restore();
+      },
+    ],
+    layer: [
+      (c) => {
+        c.saveLayer(box, new Paint({ color: 0x80000000 }));
+        c.drawRect(box, red);
+        c.restore();
+      },
+    ],
+    'blurred layer': [
+      (c) => {
+        c.saveLayer(box, new Paint({ imageFilter: ImageFilter.blur({ sigmaX: 2, sigmaY: 2 }) }));
+        c.drawRect(box, red);
+        c.restore();
+      },
+    ],
+    'blurred shape': [
+      (c) =>
+        c.drawRect(box, new Paint({ color: 0xffff0000, maskFilter: MaskFilter.blur('normal', 2) })),
+    ],
+    text: [() => {}, [paragraph]],
+    several: [(c) => c.drawRect(box, gradient), [paragraph, paragraph]],
+  };
+  const encoded = (frame) =>
+    encodeFrame(frame, (resource) => ({ id: identities[resource.id], generation: 1 }), {
+      format: 'web',
+    });
+  const kept = record(metrics, (c) => c.drawRect(box, red), [], 0xff00ff00);
+  const expected = [
+    [30, 20, [255, 0, 0, 255]],
+    [70, 30, [0, 255, 0, 255]],
+  ];
+  const out = { reasons: {}, changed: [] };
+  for (const [name, [draw, extra]] of Object.entries(cases)) {
+    surface.submit(encoded(kept), target);
+    await completion(surface);
+    // A canvas is empty once its frame is shown, so the frame before is drawn in this task.
+    surface.submit(encoded(kept), target);
+    try {
+      surface.submit(encoded(record(metrics, draw, extra, 0xff0000ff)), target);
+      out.reasons[name] = 'accepted';
+    } catch (error) {
+      const { count, opcodes, pictures, reasons } = error.unsupported ?? {};
+      out.reasons[name] = [error.stage, reasons];
+      if (count !== reasons?.length || opcodes.length || pictures.length)
+        out.changed.push([name, count, opcodes, pictures]);
+    }
+    const pixels = compare(read(canvas), 80, expected);
+    if (pixels.length) out.changed.push([name, pixels]);
+    // Only the frame before the refused one completes.
+    const done = await completion(surface);
+    if (done.length !== 1) out.changed.push([name, 'completions', done.length]);
+  }
+  out.fault = surface.takeFault();
+  close();
+  resources.dispose();
+  surface.dispose();
+  canvas.remove();
+  return out;
+}
+
+/** The frame covers part of a larger backing; the rest stays transparent. */
+async function partial(runtime, api) {
+  const canvas = canvasOf(150, 90);
+  const surface = await runtime.open(canvas, api);
+  const frame = record(
+    viewMetrics(60, 40),
+    (c) => c.drawRect(Rect.fromLTWH(0, 0, 10, 10), fill(0xff0000ff)),
+    [],
+    0x80ff0000,
+  );
+  surface.submit(encode(frame), {
+    width: 150,
+    height: 90,
+    scale: 2,
+    left: 10,
+    right: 130,
+    bottom: 80,
+  });
+  const data = read(canvas);
+  await completion(surface);
+  surface.dispose();
+  canvas.remove();
+  return {
+    mismatches: compare(data, 150, [
+      [5, 5, [0, 0, 0, 0]],
+      [135, 40, [0, 0, 0, 0]],
+      [60, 85, [0, 0, 0, 0]],
+      [20, 10, [0, 0, 255, 255]],
+      // Below the blue square, so the frame is not upside down.
+      [20, 70, [255, 0, 0, 128]],
+      [100, 50, [255, 0, 0, 128]],
+    ]),
+  };
+}
+
+async function refusals(runtime, api) {
+  const canvas = canvasOf(40, 40);
+  const surface = await runtime.open(canvas, api);
+  const target = { width: 40, height: 40, scale: 2, left: 0, right: 40, bottom: 40 };
+  const unsupported = {};
+  try {
+    // A shader without WGSL must still fail before submission.
+    const unsupportedPaint = new Paint({
+      shader: new RuntimeShader('half4 main(float2 p) { return half4(1); }', []),
+    });
+    surface.submit(
+      encode(
+        record(viewMetrics(20, 20), (c) => c.drawRect(Rect.fromLTWH(0, 0, 5, 5), unsupportedPaint)),
+      ),
+      target,
+    );
+    unsupported.stage = 'accepted';
+  } catch (error) {
+    unsupported.stage = error.stage;
+    unsupported.opcodes = error.unsupported?.opcodes;
+    unsupported.reasons = error.unsupported?.reasons;
+    unsupported.message = error.message;
+  }
+  const green = record(viewMetrics(20, 20), () => {}, [], 0xff00ff00);
+  surface.submit(encode(green), target);
+  unsupported.afterwards = compare(read(canvas), 40, [[20, 20, [0, 255, 0, 255]]]).length
+    ? 'missing'
+    : 'drawn';
+  const sizes = [];
+  for (const size of [
+    { width: surface.maxDimension + 1, height: 10, scale: 1, left: 0, right: 10, bottom: 10 },
+    { width: 10, height: 10, scale: 1, left: 0, right: 0, bottom: 10 },
+  ])
+    try {
+      surface.submit(encode(green), size);
+      sizes.push('accepted');
+    } catch (error) {
+      sizes.push(error.stage);
+    }
+  await completion(surface);
+  surface.dispose();
+  canvas.remove();
+  return { unsupported, sizes, maxDimension: surface.maxDimension };
+}
+
+/** Quadrants of `colors` (RGBA, straight alpha 255), each `half` pixels square. */
+function quadrants(half, colors) {
+  const size = half * 2;
+  const pixels = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++)
+      pixels.set(colors[(y >= half ? 2 : 0) + (x >= half ? 1 : 0)], (y * size + x) * 4);
+  return pixels;
+}
+
+const solid = (width, height, color) =>
+  new Uint8Array(width * height * 4).map((_, index) => color[index % 4]);
+
+const fontFiles = {
+  Roboto: '/sample/urivf-testbed-app-3/assets/fonts/Roboto-regular.ttf',
+  'Noto Sans KR': '/Urivf/sdk/tooling/cli/templates/urivf-app/assets/NotoSansKR.ttf',
+  'Noto Sans Hebrew': '/Urivf/sdk/tooling/cli/templates/urivf-app/assets/NotoSansHebrew.ttf',
+  'Noto Color Emoji': '/Urivf/sdk/tooling/cli/templates/urivf-app/assets/NotoColorEmoji.ttf',
+};
+
+/** The fixed fonts every text of this page is laid out with. */
+async function loadFonts() {
+  const fonts = {};
+  for (const [family, url] of Object.entries(fontFiles))
+    fonts[family] = new Uint8Array(await (await fetch(url)).arrayBuffer());
+  return fonts;
+}
+
+/**
+ * The text of a view on `resources`, as the femtovg backend opens it: Parley lays paragraphs
+ * out in the view's store with the fixed fonts, Roboto first.
+ */
+function textOf(resources, fonts) {
+  const registry = new ResourceRegistry();
+  const text = new FemtovgTextService(owner, resources.shared);
+  text.bind(registry);
+  const [font] = Object.entries(fonts).map(([family, bytes]) => text.registerFont(family, bytes));
+  return {
+    text,
+    input: (content, width, options = {}) => ({
+      text: content,
+      width,
+      font,
+      fontSize: 16,
+      color: 0xff000000,
+      locale: 'en',
+      direction: 'ltr',
+      scale: 1,
+      ...options,
+    }),
+    close() {
+      registry.dispose();
+      text.dispose();
+    },
+  };
+}
+
+/** An image texture and a paragraph layout, each given to the surface once and kept there. */
+async function textures(runtime, api, fonts) {
+  const canvas = canvasOf(80, 40);
+  const surface = await runtime.open(canvas, api);
+  const target = { width: 80, height: 40, scale: 2, left: 0, right: 80, bottom: 40 };
+  const red = [255, 0, 0, 255],
+    green = [0, 255, 0, 255],
+    blue = [0, 0, 255, 255],
+    white = [255, 255, 255, 255];
+  surface.registerImage(1, 1, 4, 4, quadrants(2, [red, green, blue, white]));
+  const resources = new FemtovgViewResources(owner, () => runtime.openResources());
+  const { text, input, close } = textOf(resources, fonts);
+  // A green letter on its own green background: the line box, whatever the glyph covers.
+  const layout = text.layout(
+    input('M', 20, { fontSize: 8, color: 0xff00ff00, style: { backgroundColor: 0xff00ff00 } }),
+  );
+  const image = { id: 'image', generation: 1 };
+  const frame = freezeFrame({ owner, sequence: ++sequence, metrics: viewMetrics(40, 20) }, [
+    { op: 'clear', color: 0xff000000 },
+    { op: 'image', resource: image, rect: { x: 0, y: 0, width: 20, height: 20 } },
+    { op: 'paragraph', resource: layout.resource, x: 24, y: 4 },
+  ]);
+  const bytes = encodeFrame(
+    frame,
+    (resource) => ({ id: resource.id === image.id ? 1 : 2, generation: 1 }),
+    { format: 'web' },
+  );
+  const result = { registerParagraph: typeof surface.registerParagraph };
+  const attempt = () => {
+    try {
+      surface.submit(bytes, target);
+      return 'accepted';
+    } catch (error) {
+      return `${error.stage}: ${error.message}`;
+    }
+  };
+  // A frame names the paragraph by identity; the surface has to hold its layout first.
+  result.first = attempt();
+  const source = text.source(layout.resource);
+  surface.registerStoredParagraph(2, 1, source.resources, source.stored);
+  result.drawn = surface.submit(bytes, target);
+  const data = read(canvas);
+  result.stats = surface.takeTextureStats();
+  // The same frame again draws from what the surface keeps.
+  surface.submit(bytes, target);
+  result.again = surface.takeTextureStats();
+  // The layout leaves the view's store; the surface draws on from its own reference.
+  close();
+  resources.dispose();
+  result.afterStore = attempt();
+  surface.releaseParagraph(2);
+  result.released = attempt();
+  await completion(surface);
+  surface.dispose();
+  canvas.remove();
+  const { x, y, width, height } = layout.lines[0].bounds;
+  result.box = [width, layout.lines[0].height];
+  const left = (24 + x) * 2,
+    top = (4 + y) * 2;
+  result.mismatches = compare(data, 80, [
+    [10, 10, red],
+    [30, 10, green],
+    [10, 30, blue],
+    [30, 30, white],
+    // The line box in device pixels: green inside its corners, the clear color around it.
+    [Math.ceil(left) + 1, Math.ceil(top) + 1, green],
+    [Math.floor(left + width * 2) - 2, Math.floor(top + height * 2) - 2, green],
+    [Math.floor(left) - 2, Math.ceil(top) + 1, [0, 0, 0, 255]],
+    [Math.ceil(left + width * 2) + 1, Math.ceil(top) + 1, [0, 0, 0, 255]],
+    [Math.ceil(left) + 1, Math.ceil(top + height * 2) + 1, [0, 0, 0, 255]],
+  ]);
+  return result;
+}
+
+/** Pixels of `data` inside a device rectangle that `test` accepts. */
+function count(data, stride, [left, top, right, bottom], test) {
+  let found = 0;
+  const height = data.length / 4 / stride;
+  for (let y = Math.max(0, Math.floor(top)); y < Math.min(height, Math.ceil(bottom)); y++)
+    for (let x = Math.max(0, Math.floor(left)); x < Math.min(stride, Math.ceil(right)); x++) {
+      const at = (y * stride + x) * 4;
+      if (test(data[at], data[at + 1], data[at + 2])) found++;
+    }
+  return found;
+}
+const dark = (r, g, b) => r + g + b < 384;
+const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
+
+/**
+ * Paragraphs laid out with fixed fonts and drawn as glyphs: the same layout at two places and
+ * at another width, ink where the layout says each grapheme is, Korean, English, right to
+ * left and color emoji, backgrounds, decorations and shadows, and what a page of text costs.
+ */
+async function glyphs(runtime, api, fonts) {
+  const result = {};
+  const width = 480,
+    height = 360;
+  const canvas = canvasOf(width, height);
+  const surface = await runtime.open(canvas, api);
+  const target = { width, height, scale: 2, left: 0, right: width, bottom: height };
+  const metrics = viewMetrics(width / 2, height / 2);
+  const resources = new FemtovgViewResources(owner, () => runtime.openResources());
+  const { text, input, close } = textOf(resources, fonts);
+  const identities = new Map();
+  const wire = (resource) => {
+    if (!identities.has(resource.id)) identities.set(resource.id, identities.size + 1);
+    return { id: identities.get(resource.id), generation: 1 };
+  };
+  const give = (layout) => {
+    const { resources: store, stored } = text.source(layout.resource);
+    surface.registerStoredParagraph(wire(layout.resource).id, 1, store, stored);
+    return layout;
+  };
+  const encoded = (commands) =>
+    encodeFrame(
+      freezeFrame({ owner, sequence: ++sequence, metrics }, [
+        { op: 'clear', color: 0xffffffff },
+        ...commands,
+      ]),
+      wire,
+      { format: 'web' },
+    );
+  const draw = (commands) => {
+    const outcome = surface.submit(encoded(commands), target);
+    return { outcome, data: read(canvas) };
+  };
+  const at = (layout, x, y) => ({ op: 'paragraph', resource: layout.resource, x, y });
+  /** The device rectangle of a paragraph-local box of a paragraph drawn at (x, y). */
+  const device = (x, y, box, pad = 0) => [
+    (x + box.x) * 2 - pad,
+    (y + box.y) * 2 - pad,
+    (x + box.x + box.width) * 2 + pad,
+    (y + box.y + box.height) * 2 + pad,
+  ];
+  const everywhere = [0, 0, width, height];
+
+  // The same layout at two places of one frame: the same pixels, a whole number of device
+  // pixels apart, and ink in the box of every grapheme the layout reports.
+  const content = '한글과 femtovg glyph';
+  const wide = give(text.layout(input(content, 200)));
+  const twice = draw([at(wide, 10, 8), at(wide, 10, 68)]);
+  result.outcome = [twice.outcome.paragraphs, twice.outcome.glyphs];
+  result.lines = wide.lines.length;
+  let difference = 0;
+  for (let y = 0; y < 120; y++)
+    for (let x = 0; x < width * 4; x++)
+      difference = Math.max(
+        difference,
+        Math.abs(twice.data[y * width * 4 + x] - twice.data[(y + 120) * width * 4 + x]),
+      );
+  result.places = difference;
+  result.empty = [];
+  let inside = 0;
+  for (let offset = 0; offset < content.length; offset++) {
+    if (content[offset] === ' ') continue;
+    const glyph = text.glyphAt(wide, offset);
+    const ink = count(twice.data, width, device(10, 8, glyph.bounds, 1), dark);
+    if (!ink) result.empty.push(offset);
+    inside += ink;
+  }
+  result.ink = inside;
+  // Nothing is drawn outside the two line boxes and their half-em margin.
+  const box = wide.lines[0].bounds;
+  result.stray =
+    count(twice.data, width, everywhere, dark) -
+    count(twice.data, width, device(10, 8, box, 16), dark) -
+    count(twice.data, width, device(10, 68, box, 16), dark);
+
+  // Another width breaks the same shaped text again: every line has ink, within the width.
+  const narrow = give(text.layout(input(content, 64)));
+  const broken = draw([at(narrow, 10, 8)]);
+  result.narrow = {
+    lines: narrow.lines.length,
+    inked: narrow.lines.filter(
+      (line) => count(broken.data, width, device(10, 8, line.bounds, 1), dark) > 0,
+    ).length,
+    beyond: count(broken.data, width, [(10 + 64) * 2 + 16, 0, width, height], dark),
+    shaped: text.stats.shaping.builds,
+  };
+  // The cursor of each line start sits at the left edge of the ink of that line.
+  result.cursors = narrow.lines.map((line) => {
+    const hit = text.hit(narrow, line.bounds.x + 0.25, line.baseline - 1);
+    return hit.position - line.start;
+  });
+
+  // Upright text stands on whole rows of the target, as Skia draws it: wherever the paragraph
+  // is put, the flat top and foot of a letter fill their rows.
+  const flat = give(text.layout(input('EHEH', 200, { fontSize: 24 })));
+  result.rows = [8.1, 8.3, 8.4].map((y) => {
+    const { data } = draw([at(flat, 10, y)]);
+    const sums = [];
+    for (let row = 0; row < height; row++) {
+      let sum = 0;
+      for (let x = 0; x < width; x++) sum += 255 - data[(row * width + x) * 4 + 1];
+      sums.push(sum);
+    }
+    const first = sums.findIndex((sum) => sum > 0),
+      last = sums.findLastIndex((sum) => sum > 0);
+    return { first, last, top: sums[first] / sums[first + 1], foot: sums[last] / sums[last - 1] };
+  });
+
+  // A background, an underline and a shadow of colors of their own, around black glyphs.
+  const styled = give(
+    text.layout(
+      input('Hg Hg', 200, {
+        fontSize: 24,
+        style: {
+          backgroundColor: 0xff00ff00,
+          decoration: 1,
+          decorationColor: 0xffff0000,
+          decorationThickness: 2,
+          shadows: [{ color: 0xff0000ff, offset: { x: 0, y: 60 }, blurSigma: 0 }],
+        },
+      }),
+    ),
+  );
+  const decorated = draw([at(styled, 10, 8)]);
+  const line = styled.lines[0].bounds;
+  const lineBox = device(10, 8, line);
+  result.styled = {
+    // Green fills the corners of the line box.
+    background: compare(decorated.data, width, [
+      [Math.ceil(lineBox[0]) + 1, Math.ceil(lineBox[1]) + 1, [0, 255, 0, 255]],
+      [Math.floor(lineBox[2]) - 2, Math.ceil(lineBox[1]) + 1, [0, 255, 0, 255]],
+      [Math.ceil(lineBox[0]) - 3, Math.ceil(lineBox[1]) + 1, [255, 255, 255, 255]],
+    ]),
+    glyphs: count(decorated.data, width, lineBox, dark) > 0,
+    // The underline runs the width of the line, in its own color.
+    underline:
+      count(decorated.data, width, lineBox, (r, g, b) => r > 200 && g < 80 && b < 80) /
+      (line.width * 2),
+    // The shadow is the glyphs again, 60 units lower, in blue on the white page.
+    shadow: count(
+      decorated.data,
+      width,
+      device(10, 68, line),
+      (r, g, b) => b > 200 && r < 80 && g < 80,
+    ),
+  };
+
+  // Color emoji come from the bitmaps of the fallback font, and Hebrew from the right edge.
+  const emoji = give(text.layout(input('\u{1f600}\u{1f44d}\u{1f3fd}', 200, { fontSize: 32 })));
+  const hebrew = give(text.layout(input('שלום עולם', 120, { direction: 'rtl' })));
+  const scripts = draw([at(emoji, 10, 8), at(hebrew, 10, 80)]);
+  const pictures = surface.takeTextureStats();
+  result.emoji = {
+    unresolved: emoji.unresolvedGlyphs,
+    // Each emoji is one picture the surface holds as a texture, drawn as one glyph.
+    pictures: [pictures.glyphPictures, pictures.glyphPictureBytes > 0],
+    glyphs: scripts.outcome.glyphs,
+    colored: count(
+      scripts.data,
+      width,
+      device(10, 8, emoji.lines[0].bounds),
+      (r, g, b) => Math.max(r, g, b) - Math.min(r, g, b) > 60,
+    ),
+  };
+  const hebrewLine = hebrew.lines[0].bounds;
+  result.rtl = {
+    right: hebrewLine.x + hebrewLine.width,
+    ink: count(scripts.data, width, device(10, 80, hebrewLine, 1), dark),
+    left: count(scripts.data, width, [0, 150, (10 + hebrewLine.x) * 2 - 8, 220], dark),
+  };
+
+  // Stroked glyphs are outlines: ink, and less of it than the filled glyphs.
+  const big = { fontSize: 48 };
+  const filled = give(text.layout(input('Bo', 200, big)));
+  const stroke = new Paint({ color: 0xff000000, style: 'stroke', strokeWidth: 1 }).snapshot();
+  const outlined = give(text.layout(input('Bo', 200, { ...big, style: { foreground: stroke } })));
+  const strokes = draw([at(filled, 10, 8), at(outlined, 10, 90)]);
+  result.stroke = [
+    count(strokes.data, width, device(10, 90, outlined.lines[0].bounds, 2), dark),
+    count(strokes.data, width, device(10, 8, filled.lines[0].bounds, 2), dark),
+  ];
+
+  // A paint glyphs cannot take is refused by name before the GPU, and the next frame draws.
+  const blended = give(
+    text.layout(
+      input('refused', 200, {
+        style: { foreground: new Paint({ blendMode: 'multiply' }).snapshot() },
+      }),
+    ),
+  );
+  try {
+    surface.submit(encoded([at(blended, 10, 8)]), target);
+    result.refused = ['accepted'];
+  } catch (error) {
+    result.refused = [error.stage, error.unsupported?.reasons];
+  }
+
+  // A page of small text, first drawn, drawn again, then scrolled by parts of a pixel.
+  const page = give(
+    text.layout(
+      input(
+        Array(12)
+          .fill(
+            '다람쥐 헌 쳇바퀴에 타고파. The quick brown fox jumps over the lazy dog 0123456789.',
+          )
+          .join(' '),
+        220,
+        { fontSize: 11 },
+      ),
+    ),
+  );
+  const wait = async () => {
+    for (let turn = 0; turn < 2000; turn++) {
+      if (surface.poll().length) return;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  };
+  // Other letters at another size: what a text new to a surface that drew others costs.
+  const fresh = give(
+    text.layout(
+      input(
+        Array(12)
+          .fill('키스의 고유조건은 입술끼리 만나야 한다. Sphinx of black quartz, judge my vow!')
+          .join(' '),
+        220,
+        { fontSize: 12 },
+      ),
+    ),
+  );
+  const timed = async (y, layout = page) => {
+    const bytes = encoded([at(layout, 10, y)]);
+    const start = performance.now();
+    const outcome = surface.submit(bytes, target);
+    const submitted = performance.now() - start;
+    await wait();
+    return { outcome, submitted, finished: performance.now() - start };
+  };
+  {
+    const memory = wasmMemory?.buffer.byteLength;
+    const first = await timed(4);
+    const repeats = [],
+      scrolls = [];
+    for (let frame = 0; frame < 40; frame++) repeats.push(await timed(4));
+    for (let frame = 0; frame < 40; frame++) scrolls.push(await timed(4 - frame * 0.3));
+    const second = await timed(4, fresh);
+    // Read in the task that drew it: a canvas is empty once its frame is shown.
+    const { data } = draw([at(page, 10, 4)]);
+    await wait();
+    result.page = {
+      lines: page.lines.length,
+      ink: count(data, width, everywhere, dark),
+      glyphs: first.outcome.glyphs,
+      first: [first.submitted, first.finished],
+      fresh: [second.outcome.glyphs, second.submitted, second.finished],
+      repeat: [
+        median(repeats.map((each) => each.submitted)),
+        median(repeats.map((each) => each.finished)),
+      ],
+      scroll: [
+        median(scrolls.map((each) => each.submitted)),
+        median(scrolls.map((each) => each.finished)),
+      ],
+      memory,
+      grown: wasmMemory ? wasmMemory.buffer.byteLength - memory : undefined,
+    };
+  }
+  result.fault = surface.takeFault();
+  result.textStats = resources.shared().textStats();
+  close();
+  resources.dispose();
+  surface.dispose();
+  canvas.remove();
+  return result;
+}
+
+/** A registry and recordings that count what captures keep of them. */
+function captureOwners() {
+  const held = { leases: 0, returned: 0, retained: 0, disposed: 0, twice: 0, ids: 0 };
+  const registry = {
+    allocateId: (prefix) => ({ id: `${prefix}:${++held.ids}`, generation: 1 }),
+    isRetained: () => false,
+    acquire() {
+      held.leases++;
+      let returned = false;
+      return {
+        returnBy() {
+          if (returned) held.twice++;
+          else held.returned++;
+          returned = true;
+        },
+      };
+    },
+  };
+  const captureOf = (frame) => ({
+    frame,
+    retain() {
+      held.retained++;
+      let disposed = false;
+      return {
+        frame,
+        dispose() {
+          if (disposed) held.twice++;
+          else held.disposed++;
+          disposed = true;
+        },
+      };
+    },
+    dispose() {},
+  });
+  return { held, registry, captureOf };
+}
+
+const fetched = async (name) =>
+  new Uint8Array(await (await fetch('/Urivf/tests/images/' + name)).arrayBuffer());
+
+/**
+ * Each test image through the browser's decoder and through the module's codec: the two must
+ * agree on everything the header says and, within what two JPEG decoders differ by, on pixels.
+ */
+async function codecs(runtime) {
+  const browser = new FemtovgViewResources(owner, () => runtime.openResources());
+  const module = new FemtovgViewResources(owner, () => runtime.openResources(), {
+    browserDecoders: false,
+  });
+  const store = runtime.openResources();
+  const result = {};
+  for (const name of [
+    'quad.png',
+    'quad.jpg',
+    'quad.webp',
+    'frames.gif',
+    'once.gif',
+    'frames.webp',
+    'turned.jpg',
+    'cut.png',
+  ]) {
+    const bytes = await fetched(name);
+    const entry = (result[name] = {});
+    const header = store.openCodec(bytes);
+    const frames = await openBrowserImage(bytes, header);
+    entry.browser = frames !== undefined;
+    frames?.close();
+    header.dispose();
+    const decode = async (resources) => {
+      const codec = await resources.instantiateCodec(bytes, { targetWidth: 4, targetHeight: 3 });
+      const decoded = { frames: [codec.frameCount, codec.repetitionCount], durations: [] };
+      const pixels = [];
+      try {
+        // One frame more than the animation holds: the first follows the last.
+        for (let index = 0; index <= codec.frameCount; index++) {
+          const frame = await codec.getNextFrame();
+          decoded.size = [frame.width, frame.height];
+          decoded.durations.push(frame.duration);
+          pixels.push(...resources.imagePixels(frame.descriptor).pixels);
+          frame.retire();
+        }
+      } catch (error) {
+        decoded.error = error.stage ?? error.message;
+      }
+      codec.dispose();
+      return { decoded, pixels };
+    };
+    const [a, b] = [await decode(browser), await decode(module)];
+    entry.decoded = a.decoded;
+    entry.same = JSON.stringify(a.decoded) === JSON.stringify(b.decoded);
+    entry.difference = a.pixels.reduce(
+      (max, value, index) => Math.max(max, Math.abs(value - b.pixels[index])),
+      a.pixels.length === b.pixels.length ? 0 : 255,
+    );
+  }
+  // Cancelled while the browser decodes: the request rejects and nothing is kept.
+  const codec = await browser.instantiateCodec(await fetched('frames.gif'));
+  const cancelled = codec.getNextFrame();
+  codec.dispose();
+  result.cancelled = await cancelled.then(
+    () => 'resolved',
+    () => 'rejected',
+  );
+  result.held = [browser.stats, module.stats];
+  for (const each of [browser, module, store]) each.dispose();
+  return result;
+}
+
+/**
+ * A capture through `FemtovgDisplay`: drawn by the surface that first shows it, kept as a
+ * texture, read back only when its bytes are asked for, and drawn again on the surface of a
+ * platform-view foreground.
+ */
+async function captures(runtime, api, fonts) {
+  const result = { failures: [], uploads: [], sources: 0 };
+  const { held, registry, captureOf } = captureOwners();
+  const resources = new FemtovgViewResources(owner, () => runtime.openResources());
+  resources.bind(registry);
+  const red = [255, 0, 0, 255],
+    green = [0, 255, 0, 255],
+    blue = [0, 0, 255, 255],
+    yellow = [255, 255, 0, 255],
+    white = [255, 255, 255, 255],
+    nothing = [0, 0, 0, 0];
+  const nested = record(viewMetrics(30, 20), (c) =>
+    c.drawRect(Rect.fromLTWH(20, 12, 6, 6), fill(0xffffff00)),
+  );
+  // A 6-unit green letter on its own green background, laid out once in the view's store.
+  const { text, input, close: closeText } = textOf(resources, fonts);
+  const paragraph = text.layout(
+    input('M', 20, { fontSize: 6, color: 0xff00ff00, style: { backgroundColor: 0xff00ff00 } }),
+  ).resource;
+  const display = new FemtovgDisplay(
+    {
+      kindOf: (resource) =>
+        resources.has(resource)
+          ? 'image'
+          : resource.id === pictureResource.id
+            ? 'picture'
+            : text.kindOf(resource),
+      pictures: { frame: () => nested },
+      images: {
+        source: (resource) => resources.source(resource),
+        setCaptureTarget: (target) => resources.setCaptureTarget(target),
+      },
+      paragraphs: {
+        source(resource) {
+          result.sources++;
+          return text.source(resource);
+        },
+      },
+      setRetirementListener: (listener) => resources.setRetirementListener(listener),
+    },
+    owner,
+    api,
+    async () => runtime,
+    {},
+    {
+      failure: (stage, error) => result.failures.push(`${stage}: ${error?.message ?? error}`),
+      frame() {},
+      refused() {},
+      resources: (bytes, uploaded) => result.uploads.push(uploaded),
+      textures() {},
+      recovered() {},
+      lost: (reason) => result.failures.push('lost: ' + reason),
+    },
+  );
+  const canvas = canvasOf(160, 100);
+  await display.open(canvas);
+  let metrics = viewMetrics(80, 50);
+  display.updateMetrics(metrics);
+  const lease = { transfer() {}, returnBy() {} };
+  const submit = async (commands, composition) => {
+    let status;
+    for (let attempt = 0; attempt < 120 && status !== 'accepted'; attempt++) {
+      display.pollCompletedFrames();
+      if (display.canBuildFrame())
+        ({ status } = display.submit(
+          freezeFrame({ owner, sequence: ++sequence, metrics }, commands),
+          lease,
+          undefined,
+          composition,
+        ));
+      if (status !== 'accepted') await new Promise(requestAnimationFrame);
+    }
+    return status;
+  };
+
+  // An image decoded from a file, kept in the view's store and drawn by the recording.
+  const codec = await resources.instantiateCodec(await fetched('quad.png'));
+  const stored = await codec.getNextFrame();
+  codec.dispose();
+  // 30 pixels a row are 120 bytes, which the GPU pads to 256 when it copies them back.
+  const recording = record(
+    viewMetrics(30, 20),
+    (c) => {
+      c.drawRect(Rect.fromLTWH(0, 0, 15, 10), fill(0xffff0000));
+      c.drawRect(Rect.fromLTWH(15, 0, 15, 5), fill(0x800000ff));
+      c.saveLayer(null, new Paint({ imageFilter: ImageFilter.dilate({ radiusX: 2, radiusY: 1 }) }));
+      c.drawRect(Rect.fromLTWH(24, 8, 1, 1), fill(0xff00ffff));
+      c.restore();
+    },
+    [
+      { op: 'image', resource: stored.descriptor, rect: { x: 0, y: 10, width: 8, height: 6 } },
+      { op: 'drawPicture', resource: pictureResource },
+      { op: 'paragraph', resource: paragraph, x: 10, y: 12 },
+    ],
+  );
+  // Premultiplied RGBA of the capture, top row first.
+  const expected = [
+    [5, 5, red],
+    [20, 2, [0, 0, 128, 128]],
+    [20, 8, nothing],
+    [22, 7, [0, 255, 255, 255]],
+    [26, 9, [0, 255, 255, 255]],
+    [27, 9, nothing],
+    [1, 11, red],
+    [6, 11, green],
+    [1, 14, blue],
+    [6, 14, [128, 128, 128, 128]],
+    [22, 14, yellow],
+    [12, 14, green],
+    [28, 18, nothing],
+    [29, 0, [0, 0, 128, 128]],
+    [0, 19, nothing],
+  ];
+  // The capture at (10, 5) of a white view, two device pixels a unit.
+  const shown = (left, top) =>
+    expected.map(([x, y, [r, g, b, a]]) => [
+      (left + x) * 2 + 1,
+      (top + y) * 2 + 1,
+      [r + 255 - a, g + 255 - a, b + 255 - a, 255],
+    ]);
+  const drawing = (image, x = 10, y = 5) => [
+    { op: 'clear', color: 0xffffffff },
+    { op: 'image', resource: image.descriptor, rect: { x, y, width: 30, height: 20 } },
+  ];
+
+  // The handle exists at once: nothing was drawn, and the recording is held.
+  const image = resources.rasterize(captureOf(recording), 30, 20);
+  result.deferred = { ...held, images: resources.stats.images, sources: result.sources };
+  result.status = await submit(drawing(image));
+  result.shown = compare(read(canvas), 160, shown(10, 5));
+  // Later frames draw the texture the surface kept: nothing is uploaded or drawn again.
+  await submit(drawing(image));
+  await submit(drawing(image, 12, 6));
+  result.moved = compare(read(canvas), 160, shown(12, 6));
+
+  // Bytes are read back when asked for, and only then.
+  const raw = await image.readBytes('rawRgba');
+  result.rawLength = raw.length;
+  result.raw = compare(raw, 30, expected);
+  const straight = await image.readBytes('rawStraightRgba');
+  result.straight = compare(straight, 30, [
+    [20, 2, [0, 0, 255, 128]],
+    [6, 14, [255, 255, 255, 128]],
+    [20, 8, nothing],
+  ]);
+  const png = await image.readBytes('png');
+  result.pngSignature = Array.from(png.subarray(0, 4));
+  const reader = await resources.instantiateCodec(png);
+  const decoded = await reader.getNextFrame();
+  reader.dispose();
+  const again = resources.imagePixels(decoded.descriptor);
+  result.png = [
+    again.width,
+    again.height,
+    again.pixels.reduce((max, value, index) => Math.max(max, Math.abs(value - raw[index])), 0),
+  ];
+  decoded.retire();
+
+  // The asynchronous API draws before it resolves, so a recording that cannot be drawn
+  // rejects there; the view goes on and the request keeps nothing.
+  const later = await resources.rasterizeAsync(captureOf(recording), 30, 20);
+  result.laterRaw = compare(await later.readBytes('rawRgba'), 30, expected);
+  const unsupported = record(viewMetrics(30, 20), (c) =>
+    c.drawRect(
+      Rect.fromLTWH(0, 0, 4, 4),
+      new Paint({
+        shader: new RuntimeShader('half4 main(float2 p) { return half4(1); }', []),
+      }),
+    ),
+  );
+  const before = { ...held };
+  result.refused = await resources.rasterizeAsync(captureOf(unsupported), 30, 20).then(
+    () => 'resolved',
+    (error) => error.stage,
+  );
+  result.refusedKept = [
+    held.leases - before.leases - (held.returned - before.returned),
+    held.retained - before.retained - (held.disposed - before.disposed),
+    display.canBuildFrame(),
+  ];
+
+  // A platform-view foreground has a device of its own, so its surface draws the recording
+  // again; the display's own surface keeps its texture.
+  const foreground = canvasOf(160, 100);
+  const part = (start) => ({ start, end: start + 1, prefix: [], restoreCount: 0 });
+  result.foregroundStatus = await submit(drawing(image), {
+    background: part(0),
+    layers: [{ canvas: foreground, range: part(1) }],
+  });
+  result.foreground = [
+    ...compare(
+      read(foreground),
+      160,
+      // A canvas reads back with straight alpha.
+      expected.map(([x, y, [r, g, b, a]]) => [
+        (10 + x) * 2 + 1,
+        (5 + y) * 2 + 1,
+        a ? [(r * 255) / a, (g * 255) / a, (b * 255) / a, a] : nothing,
+      ]),
+    ),
+    ...compare(read(canvas), 160, [[41, 21, white]]),
+  ];
+  display.releaseCanvas(foreground);
+
+  // A resized view draws the same texture into its new backing.
+  metrics = viewMetrics(100, 60);
+  display.updateMetrics(metrics);
+  result.resizedStatus = await submit(drawing(image));
+  result.resized = [canvas.width, canvas.height, ...compare(read(canvas), 200, shown(10, 5))];
+  result.paragraph = [result.sources, text.stats.shaping.builds, text.stats.paragraphs];
+
+  // Closing with a read in flight rejects it; every reference then goes once.
+  const closing = image.readBytes('rawRgba');
+  display.dispose();
+  result.closing = await closing.then(
+    () => 'resolved',
+    (error) => error.message,
+  );
+  result.afterClose = await image.readBytes('rawRgba').then(
+    () => 'resolved',
+    (error) => error.message,
+  );
+  for (const each of [image, later, stored]) {
+    each.retire();
+    each.retire();
+  }
+  result.held = { ...held, ...resources.stats };
+  closeText();
+  resources.dispose();
+  canvas.remove();
+  foreground.remove();
+  return result;
+}
+
+/**
+ * Frames through `FemtovgDisplay`, with a loss part way and closing while frames are pending.
+ * They draw a picture, and a capture and a paragraph where the renderer draws those.
+ */
+async function lifetime(runtime, api, fonts) {
+  const canvas = canvasOf(200, 100);
+  // A capture drawn by every frame, whose recording draws an image the view's store holds:
+  // the surface that follows the loss takes the pixels from the store and draws the
+  // recording again.
+  const { held, registry, captureOf } = captureOwners();
+  const resources = new FemtovgViewResources(owner, () => runtime.openResources());
+  resources.bind(registry);
+  const magenta = [255, 0, 255, 255];
+  // A paragraph every frame draws: black letters on blue, laid out once. The surface that
+  // follows the loss takes the same layout from the store.
+  const { text, input, close: closeText } = textOf(resources, fonts);
+  const words =
+    femtovgDraws.text &&
+    text.layout(input('Mg', 60, { fontSize: 20, style: { backgroundColor: 0xff0000ff } }));
+  const kept = femtovgDraws.effects && resources.createRgbaFrame(solid(2, 2, magenta), 2, 2);
+  const capture =
+    kept &&
+    resources.rasterize(
+      captureOf(
+        freezeFrame({ owner, sequence: ++sequence, metrics: viewMetrics(20, 10) }, [
+          { op: 'image', resource: kept.descriptor, rect: { x: 0, y: 0, width: 20, height: 10 } },
+        ]),
+      ),
+      20,
+      10,
+    );
+  const first = (read) =>
+    read.then(
+      (bytes) => Array.from(bytes.subarray(0, 4)).join(),
+      (error) => 'rejected: ' + error.message,
+    );
+  const counts = {
+    submitted: 0,
+    retired: 0,
+    gpuRetired: 0,
+    discarded: 0,
+    drained: 0,
+    recovered: 0,
+    returnedTwice: 0,
+    busy: 0,
+    failures: [],
+  };
+  const outstanding = new Set();
+  class Lease {
+    returned = false;
+    transfer() {
+      outstanding.add(this);
+    }
+    returnBy() {
+      if (this.returned) counts.returnedTwice++;
+      this.returned = true;
+      outstanding.delete(this);
+    }
+  }
+  const display = new FemtovgDisplay(
+    {
+      kindOf: (resource) =>
+        resources.has(resource)
+          ? 'image'
+          : resource.id === pictureResource.id
+            ? 'picture'
+            : text.kindOf(resource),
+      pictures: { frame: () => picture },
+      images: {
+        source: (resource) => resources.source(resource),
+        setCaptureTarget: (target) => resources.setCaptureTarget(target),
+      },
+      paragraphs: {
+        source(resource) {
+          counts.paragraphSources = (counts.paragraphSources ?? 0) + 1;
+          return text.source(resource);
+        },
+      },
+      setRetirementListener: (listener) => resources.setRetirementListener(listener),
+    },
+    owner,
+    api,
+    async () => runtime,
+    {},
+    {
+      failure: (stage, error) => counts.failures.push(`${stage}: ${error?.message ?? error}`),
+      frame() {},
+      refused() {},
+      resources() {},
+      textures() {},
+      recovered: () => counts.recovered++,
+      lost: (reason) => (counts.lost = reason),
+    },
+  );
+  display.observe((event) => {
+    if (event.kind === 'submitted') {
+      counts.submitted++;
+      // The backend that draws the first surface, to compare with the one after the loss.
+      counts.opened ??= display.description;
+    }
+    if (event.kind !== 'retired') return;
+    counts.retired++;
+    if (event.result === 'gpu-retired') counts.gpuRetired++;
+    else counts[event.result]++;
+  });
+  await display.open(canvas);
+  let metrics = viewMetrics(100, 50);
+  display.updateMetrics(metrics);
+  const loseContext =
+    api === 'webgl2' && canvas.getContext('webgl2').getExtension('WEBGL_lose_context');
+  canvas.addEventListener('webglcontextlost', (event) => {
+    event.preventDefault();
+    display.lose();
+    setTimeout(() => loseContext.restoreContext(), 50);
+  });
+  canvas.addEventListener('webglcontextrestored', () => display.restore());
+  const submit = (color) => {
+    const result = display.submit(
+      record(
+        metrics,
+        () => {},
+        [
+          { op: 'drawPicture', resource: pictureResource },
+          ...(capture
+            ? [
+                {
+                  op: 'image',
+                  resource: capture.descriptor,
+                  rect: { x: 60, y: 30, width: 20, height: 10 },
+                },
+              ]
+            : []),
+          ...(words ? [{ op: 'paragraph', resource: words.resource, x: 10, y: 36 }] : []),
+        ],
+        color,
+      ),
+      new Lease(),
+    );
+    if (result.status === 'rejected' && result.reason === 'busy') counts.busy++;
+    return result;
+  };
+  for (let frame = 0; frame < 240; frame++) {
+    display.pollCompletedFrames();
+    if (frame === 60) {
+      metrics = viewMetrics(120, 70);
+      display.updateMetrics(metrics);
+    }
+    if (frame === 100 && capture)
+      void first(capture.readBytes('rawRgba')).then((read) => (counts.read = read));
+    if (frame === 120) {
+      // A read the GPU has not answered when the device goes must still settle.
+      if (capture)
+        void first(capture.readBytes('rawRgba')).then((read) => (counts.readAtLoss = read));
+      if (loseContext) loseContext.loseContext();
+      // device.destroy() would unmap the buffers femtovg keeps mapped, which no real loss does.
+      else await window.crashGpu();
+    }
+    if (display.canBuildFrame()) {
+      const result = submit((0xff000000 | (frame * 997)) >>> 0);
+      if (result.status === 'accepted' && frame > 200 && !counts.lastColor) {
+        // The display draws right after a recovery: check one frame in its own task.
+        const check = submit(0xff00ff00);
+        if (check.status === 'accepted') {
+          const data = read(canvas);
+          counts.lastColor = compare(data, canvas.width, [
+            [10, 10, [0, 255, 0, 255]],
+            [90, 50, [255, 255, 0, 255]],
+            ...(capture ? [[130, 70, magenta]] : []),
+          ]).length
+            ? 'wrong'
+            : 'ok';
+          // The paragraph after the loss: its blue line box, and black glyphs inside it.
+          if (words) {
+            const { x, y, width, height } = words.lines[0].bounds;
+            const box = [(10 + x) * 2, (36 + y) * 2, (10 + x + width) * 2, (36 + y + height) * 2];
+            counts.lastText = [
+              compare(data, canvas.width, [
+                [Math.ceil(box[0]) + 1, Math.ceil(box[1]) + 1, [0, 0, 255, 255]],
+              ]).length,
+              count(data, canvas.width, box, (r, g, b) => r + g + b < 120) > 0,
+            ];
+          }
+        }
+      }
+    }
+    await new Promise(requestAnimationFrame);
+  }
+  if (capture) counts.readAfter = await first(capture.readBytes('rawRgba'));
+  // Close with a frame the GPU has not finished, and a capture read it has not answered.
+  submit(0xff0000ff);
+  counts.pendingAtClose = counts.submitted - counts.retired;
+  counts.reopened = display.description;
+  const closing = capture && first(capture.readBytes('rawRgba'));
+  display.dispose();
+  if (capture) {
+    counts.readAtClose = await closing;
+    capture.retire();
+    kept.retire();
+  }
+  counts.capture = { ...held, ...resources.stats };
+  // One layout served both surfaces: the text was shaped and broken into lines once.
+  counts.text = [text.stats.shaping.builds, text.stats.paragraphs];
+  closeText();
+  resources.dispose();
+  canvas.remove();
+  return { ...counts, outstanding: outstanding.size, generation: display.surfaceGeneration };
+}
+
+// Exercise the effect path with no GLSL and no SkSL.
+function wgslOnly({ webgl2, ...asset }) {
+  return { ...asset, bindings: webgl2.bindings };
+}
+
+async function filterPixels(runtime, api, probe, quadrants) {
+  const canvas = canvasOf(7, 7);
+  const surface = await runtime.open(canvas, api);
+  const programs = programTable(surface);
+  const metrics = { ...viewMetrics(7, 7), physicalWidth: 7, physicalHeight: 7, scale: 1 };
+  const target = { width: 7, height: 7, scale: 1, left: 0, right: 7, bottom: 7 };
+  const bounds = Rect.fromLTWH(0, 0, 7, 7);
+  const center = Rect.fromLTWH(3, 3, 1, 1);
+  const radii = { radiusX: 2, radiusY: 1 };
+  const grow = ImageFilter.dilate(radii);
+  const shrink = ImageFilter.erode(radii);
+  const red = [255, 0, 0, 255];
+  const clear = [0, 0, 0, 0];
+  const dot = new Uint8Array(7 * 7 * 4);
+  dot.set(red, 24 * 4);
+  surface.registerImage(1, 1, 7, 7, dot);
+  const image = (c) => c.image({ id: 'dot', generation: 1 }, bounds);
+  const layer =
+    (imageFilter, draw, area = null, color = 0xff000000) =>
+    (c) => {
+      c.saveLayer(area, new Paint({ imageFilter, color }));
+      draw(c);
+      c.restore();
+    };
+  const encodeDraw = (draw) =>
+    encodeFrame(
+      record(metrics, draw),
+      (resource) => (resource.id === 'top' ? { id: 3, generation: 1 } : resolve()),
+      { format: 'web', programs },
+    );
+  const out = { mismatches: [], counts: {}, refused: [], readbacks: 0 };
+  const grid = (pixel) =>
+    Array.from({ length: 49 }, (_, n) => {
+      const x = n % 7,
+        y = Math.floor(n / 7);
+      return [x, y, pixel(x, y)];
+    });
+  const original = grid((x, y) => (x === 3 && y === 3 ? red : clear));
+  const expanded = grid((x, y) => (Math.abs(x - 3) <= 2 && Math.abs(y - 3) <= 1 ? red : clear));
+  // Count GPU readbacks only in ordinary frame submission, excluding the test's canvas copy.
+  const [prototype, method] =
+    api === 'webgpu'
+      ? [GPUCommandEncoder.prototype, 'copyTextureToBuffer']
+      : [WebGL2RenderingContext.prototype, 'readPixels'];
+  const originalRead = prototype[method];
+  function check(name, draw, samples, placement = target) {
+    const bytes = encodeDraw(draw);
+    prototype[method] = function (...args) {
+      out.readbacks++;
+      return originalRead.apply(this, args);
+    };
+    try {
+      out.counts[name] = surface.submit(bytes, placement).effects.builtins;
+    } finally {
+      prototype[method] = originalRead;
+    }
+    const mismatches = compare(read(canvas), 7, samples);
+    if (mismatches.length) out.mismatches.push({ name, mismatches });
+  }
+  try {
+    const green = [0, 255, 0, 255];
+    const blue = [0, 0, 255, 255];
+    const resource = { id: 'dot', generation: 1 };
+    const matrix = ColorFilter.matrix(swapRedGreen);
+    const top = new Uint8Array(7 * 7 * 4);
+    top.set([64, 32, 16, 128], (7 + 2) * 4);
+    surface.registerImage(3, 1, 7, 7, top);
+    check(
+      'imageGamma',
+      (c) =>
+        c.addCommands([
+          {
+            op: 'drawImageRect',
+            resource: { id: 'top', generation: 1 },
+            src: bounds,
+            dst: bounds,
+            paint: new Paint({ colorFilter: ColorFilter.linearToSrgbGamma() }).snapshot(),
+          },
+        ]),
+      [
+        [2, 1, [188, 137, 99, 128]],
+        [2, 5, clear],
+        [0, 0, clear],
+      ],
+    );
+    // The matrix leaves the default black paint unchanged. It must operate on texels.
+    check(
+      'image',
+      (c) =>
+        c.addCommands([
+          {
+            op: 'drawImageRect',
+            resource,
+            src: bounds,
+            dst: bounds,
+            paint: new Paint({ colorFilter: matrix }).snapshot(),
+          },
+        ]),
+      [
+        [3, 3, green],
+        [0, 0, clear],
+      ],
+    );
+    check(
+      'nine',
+      (c) =>
+        c.addCommands([
+          {
+            op: 'drawImageNine',
+            resource,
+            center,
+            dst: bounds,
+            paint: new Paint({
+              color: 0x80000000,
+              colorFilter: ColorFilter.mode(0xff0000ff, 'srcIn'),
+            }).snapshot(),
+          },
+        ]),
+      [
+        [3, 3, [0, 0, 255, 128]],
+        [2, 3, clear],
+        [0, 0, clear],
+      ],
+    );
+    check(
+      'imageShader',
+      (c) => {
+        const shader = new ImageShader(
+          resource,
+          'clamp',
+          'clamp',
+          [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        );
+        c.drawRect(bounds, new Paint({ shader, colorFilter: matrix, invertColors: true }));
+      },
+      [
+        [3, 3, [255, 0, 255, 255]],
+        [1, 2, clear],
+      ],
+    );
+    check(
+      'tintedCopy',
+      (c) => {
+        c.drawRect(bounds, fill(0xff0000ff));
+        c.addCommands([
+          {
+            op: 'drawImageRect',
+            resource,
+            src: bounds,
+            dst: bounds,
+            paint: new Paint({
+              blendMode: 'src',
+              colorFilter: ColorFilter.mode(0xff00ff00, 'screen'),
+            }).snapshot(),
+          },
+        ]);
+      },
+      [
+        [3, 3, [255, 255, 0, 255]],
+        [0, 0, green],
+      ],
+    );
+    check(
+      'rotation',
+      (c) => {
+        c.save();
+        c.translate(7, 0);
+        c.rotate(Math.PI / 2);
+        c.drawRect(bounds, new Paint({ shader: new RuntimeShader(wgslOnly(quadrants), [3, 3]) }));
+        c.restore();
+      },
+      [
+        [5, 1, red],
+        [5, 5, [255, 255, 0, 255]],
+        [1, 1, blue],
+        [1, 5, [0, 255, 255, 255]],
+      ],
+    );
+    check(
+      'diagonal',
+      (c) => {
+        c.save();
+        c.translate(3.5, 3.5);
+        c.rotate(Math.PI / 4);
+        c.translate(-3.5, -3.5);
+        c.drawRect(
+          bounds,
+          new Paint({ shader: new RuntimeShader(wgslOnly(quadrants), [3.5, 3.5]) }),
+        );
+        c.restore();
+      },
+      [
+        [3, 1, red],
+        [5, 3, [255, 255, 0, 255]],
+        [1, 3, blue],
+        [3, 5, [0, 255, 255, 255]],
+        [0, 0, clear],
+      ],
+    );
+    for (const fillType of ['nonZero', 'evenOdd']) {
+      check(
+        fillType,
+        (c) => {
+          c.drawRect(bounds, fill(0xffff0000));
+          const path = new Path();
+          path.fillType = fillType;
+          path.addRect(Rect.fromLTWH(1, 1, 3, 4));
+          path.addRect(Rect.fromLTWH(3, 1, 3, 4));
+          c.save();
+          c.clipPath(path, { clipOp: 'difference' });
+          c.drawRect(bounds, fill(0xff0000ff));
+          c.restore();
+          c.drawRect(Rect.fromLTWH(2, 2, 1, 1), fill(0xff00ff00));
+        },
+        [
+          [0, 0, blue],
+          [1, 3, red],
+          [2, 2, green],
+          [3, 3, fillType === 'nonZero' ? red : blue],
+          [5, 2, red],
+          [5, 6, blue],
+        ],
+      );
+    }
+    const quarterRed = [255, 0, 0, 64];
+    for (const [blendMode, expected] of [
+      ['clear', clear],
+      ['src', clear],
+      ['srcIn', [0, 0, 255, 32]],
+      ['dstIn', [255, 0, 0, 32]],
+      ['srcOut', [0, 0, 255, 96]],
+      ['dstATop', [64, 0, 191, 128]],
+      ['modulate', [255, 0, 0, 32]],
+    ]) {
+      check(
+        blendMode,
+        (c) => {
+          c.drawRect(bounds, fill(0x40ff0000));
+          const color =
+            blendMode === 'src' ? 0 : blendMode === 'modulate' ? 0x80ff00ff : 0x800000ff;
+          c.drawRect(Rect.fromLTWH(1, 2, 4, 3), new Paint({ blendMode, color }));
+        },
+        grid((x, y) => (x >= 1 && x < 5 && y >= 2 && y < 5 ? expected : quarterRed)),
+      );
+    }
+    check(
+      'lateClear',
+      (c) => {
+        c.drawRect(bounds, fill(0xffff0000));
+        c.save();
+        c.clipRect(Rect.fromLTWH(0, 2, 4, 2));
+        c.addCommands([{ op: 'clear', color: 0x800000ff }]);
+        c.restore();
+      },
+      [
+        [1, 1, red],
+        [1, 2, [0, 0, 255, 128]],
+        [5, 2, red],
+      ],
+    );
+    check(
+      'pathBackdrop',
+      (c) => {
+        c.saveLayer(null, new Paint({ color: 0x80000000 }));
+        c.drawRect(bounds, fill(0xffff0000));
+        c.save();
+        const cut = new Path();
+        cut.moveTo(0, 0);
+        cut.lineTo(6, 0);
+        cut.lineTo(0, 6);
+        cut.close();
+        c.clipPath(cut, { clipOp: 'difference' });
+        c.drawRect(bounds, new Paint({ blendMode: 'clear' }));
+        c.saveBackdropFilter(new Paint({ imageFilter: ImageFilter.dilate({ radiusX: 2 }) }));
+        c.restore();
+        c.restore();
+        c.restore();
+      },
+      [
+        [1, 1, [255, 0, 0, 128]],
+        [5, 1, [255, 0, 0, 128]],
+        [6, 6, clear],
+      ],
+    );
+    check(
+      'stroke',
+      (c) => {
+        c.drawRect(bounds, fill(0xffff0000));
+        c.drawRect(
+          Rect.fromLTWH(1.5, 1.5, 4, 4),
+          new Paint({ style: 'stroke', strokeWidth: 1, blendMode: 'src', color: 0 }),
+        );
+      },
+      [
+        [0, 0, red],
+        [1, 3, clear],
+        [3, 3, red],
+        [5, 4, clear],
+      ],
+    );
+    check(
+      'fractional',
+      (c) => {
+        c.drawRect(bounds, fill(0xffff0000));
+        c.save();
+        c.clipRect(Rect.fromLTWH(0, 0, 4, 7));
+        c.drawRect(Rect.fromLTWH(1.5, 1, 5, 4), new Paint({ blendMode: 'src', color: 0x800000ff }));
+        c.restore();
+      },
+      [
+        [0, 2, red],
+        [1, 2, [170, 0, 85, 192]],
+        [2, 2, [0, 0, 255, 128]],
+        [4, 2, red],
+      ],
+    );
+    check(
+      'restore',
+      (c) => {
+        c.drawRect(bounds, fill(0xffff0000));
+        c.saveLayer(Rect.fromLTWH(2, 2, 3, 3), new Paint({ blendMode: 'src' }));
+        c.drawRect(center, fill(0xff0000ff));
+        c.restore();
+      },
+      [
+        [1, 1, red],
+        [2, 2, clear],
+        [3, 3, blue],
+        [4, 4, clear],
+        [5, 5, red],
+      ],
+    );
+    check('dilate', layer(grow, image), expanded);
+    check('erode', layer(ImageFilter.compose({ outer: shrink, inner: grow }), image), original);
+    check('identity', layer(ImageFilter.erode(), image), original);
+    check(
+      'edge',
+      layer(shrink, (c) => c.drawRect(bounds, fill(0xffff0000))),
+      grid((x, y) => (x >= 2 && x <= 4 && y >= 1 && y <= 5 ? red : clear)),
+    );
+    check(
+      'channels',
+      layer(ImageFilter.dilate({ radiusX: 1 }), (c) => {
+        c.drawRect(center, fill(0x80ff0000));
+        c.drawRect(Rect.fromLTWH(4, 3, 1, 1), fill(0xff0000ff));
+      }),
+      [
+        [2, 3, [255, 0, 0, 128]],
+        [3, 3, [128, 0, 255, 255]],
+        [5, 3, [0, 0, 255, 255]],
+      ],
+    );
+    check(
+      'bounds',
+      layer(grow, (c) => c.drawRect(center, fill(0xffff0000)), center),
+      expanded,
+    );
+    check(
+      'dpr',
+      layer(ImageFilter.dilate({ radiusX: 1, radiusY: 0.5 }), (c) =>
+        c.drawRect(Rect.fromLTWH(1.5, 1.5, 0.5, 0.5), fill(0xffff0000)),
+      ),
+      expanded,
+      { ...target, scale: 2 },
+    );
+    // The sample is outside the clip. Only the output inside the clip is composited.
+    for (const backdrop of [false, true]) {
+      check(
+        backdrop ? 'backdrop' : 'clipped',
+        (c) => {
+          const draw = (c) => c.drawRect(center, fill(0x80ff0000));
+          if (backdrop) draw(c);
+          c.save();
+          c.clipRect(Rect.fromLTWH(5, 3, 1, 1));
+          if (backdrop) {
+            c.saveBackdropFilter(new Paint({ imageFilter: grow }));
+            c.restore();
+          } else layer(grow, draw, null, 0x80000000)(c);
+          c.restore();
+        },
+        grid((x, y) =>
+          y === 3 && ((backdrop && x === 3) || x === 5) ? [255, 0, 0, backdrop ? 128 : 64] : clear,
+        ),
+      );
+    }
+    const half = (c) => c.drawRect(center, fill(0x80804020));
+    check('linearToSrgb', layer(ColorFilter.linearToSrgbGamma(), half), [
+      [3, 3, [188, 137, 99, 128]],
+      [0, 0, clear],
+    ]);
+    check('srgbToLinear', layer(ColorFilter.srgbToLinearGamma(), half), [
+      [3, 3, [55, 14, 4, 128]],
+      [0, 0, clear],
+    ]);
+    check(
+      'compose',
+      layer(
+        ImageFilter.compose({
+          outer: ColorFilter.matrix(swapRedGreen),
+          inner: ColorFilter.mode(0x80ff0000, 'srcOver'),
+        }),
+        (c) => c.drawRect(center, fill(0x800000ff)),
+      ),
+      [
+        [3, 3, [0, 170, 85, 192]],
+        [0, 0, [0, 255, 0, 128]],
+      ],
+    );
+    check(
+      'wgsl',
+      layer(
+        ImageFilter.shader({ effect: wgslOnly(probe), uniforms: [0, 1, 1, 0, 1] }, { bounds }),
+        image,
+      ),
+      [
+        [3, 3, [0, 0, 255, 255]],
+        [0, 0, clear],
+      ],
+    );
+
+    const builtin = JSON.parse(builtinEffectPrograms.find(([id]) => id === 6)[1]);
+    out.invalid = [];
+    for (const change of [{ sampler: true }, { parameters: 16 }, { entryPoint: 'missing' }]) {
+      try {
+        surface.registerProgram(100, { ...builtin, wgsl: { ...builtin.wgsl, ...change } });
+        out.invalid.push('accepted');
+      } catch (error) {
+        out.invalid.push(error.stage);
+      }
+    }
+    for (const filter of [
+      ColorFilter.mode(0xff00ff00, 'src'),
+      ImageFilter.shader(
+        {
+          source: 'uniform shader child; half4 main(float2 p) { return child.eval(p); }',
+          uniforms: [],
+        },
+        { bounds },
+      ),
+      ImageFilter.webGL2Backdrop(probe.webgl2, { bounds, parameters: new Uint8Array(48) }),
+    ]) {
+      surface.stage(encodeDraw(image), target);
+      try {
+        surface.stage(encodeDraw(layer(filter, image)), target);
+        out.refused.push('accepted');
+      } catch (error) {
+        out.refused.push([error.stage, error.unsupported?.reasons]);
+      }
+      try {
+        surface.present();
+        out.refused.push('stale present');
+      } catch (error) {
+        if (error.stage !== 'frame-scene') throw error;
+      }
+    }
+    // The picture path must survive the rejection of a nested legacy program.
+    surface.registerPicture(
+      2,
+      1,
+      encodeDraw(
+        layer(
+          ImageFilter.webGL2Backdrop(probe.webgl2, { bounds, parameters: new Uint8Array(48) }),
+          image,
+        ),
+      ),
+    );
+    try {
+      surface.stage(
+        encodeFrame(
+          record(metrics, () => {}, [{ op: 'drawPicture', resource: pictureResource }]),
+          () => ({ id: 2, generation: 1 }),
+          { format: 'web', programs },
+        ),
+        target,
+      );
+    } catch (error) {
+      out.picture = [
+        error.stage,
+        error.unsupported?.pictures,
+        error.unsupported?.opcodes,
+        error.unsupported?.reasons,
+      ];
+    }
+    out.previous = compare(read(canvas), 7, [[3, 3, [0, 0, 255, 255]]]);
+    await completion(surface);
+    out.fault = surface.takeFault();
+    return out;
+  } finally {
+    surface.dispose();
+    canvas.remove();
+  }
+}
+
+/** Gives the surface the SDK's effects, and app effects as frames name them. */
+function programTable(surface) {
+  for (const [id, program] of builtinEffectPrograms)
+    surface.registerProgram(id, JSON.parse(program));
+  const ids = new Map();
+  return (gpu) => {
+    let id = ids.get(gpu);
+    if (id === undefined) {
+      id = 16 + ids.size;
+      ids.set(gpu, id);
+      surface.registerProgram(id, JSON.parse(gpu));
+    }
+    return id;
+  };
+}
+
+// Swaps red and green.
+const swapRedGreen = [0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+
+/**
+ * Backdrop effects one after another, a blurred strip, a filtered layer and a translucent
+ * layer holding a backdrop. Every region is asymmetric top to bottom, so a flipped input or
+ * output shows. Then runtime shader paints, which run their WGSL counterpart as a generator,
+ * and what a text magnifier and a variable blur need.
+ */
+async function effects(runtime, api, probe, quadrants) {
+  const canvas = canvasOf(120, 80);
+  const surface = await runtime.open(canvas, api);
+  const programs = programTable(surface);
+  const swap = (bounds) =>
+    new Paint({
+      imageFilter: ImageFilter.webGL2Backdrop(probe, {
+        bounds,
+        // std140: the two columns of `channels`, which trade red and blue, then `gain`.
+        parameters: new Uint8Array(new Float32Array([0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]).buffer),
+      }),
+    });
+  const backdrops = record(
+    viewMetrics(60, 40),
+    (c) => {
+      c.drawRect(Rect.fromLTWH(0, 0, 30, 20), fill(0xffff0000));
+      c.drawRect(Rect.fromLTWH(0, 20, 30, 20), fill(0xff0000ff));
+      c.drawRect(Rect.fromLTWH(30, 0, 30, 40), fill(0xff00ff00));
+      // Red and blue trade places over the left half; the children draw after it.
+      c.saveBackdropFilter(swap(Rect.fromLTWH(0, 0, 30, 40)));
+      c.drawRect(Rect.fromLTWH(2, 2, 4, 4), fill(0xffffff00));
+      c.restore();
+      // Then red and green over the top right, which must not undo the first.
+      c.save();
+      c.clipRect(Rect.fromLTWH(30, 0, 30, 20));
+      c.saveBackdropFilter(new Paint({ imageFilter: ColorFilter.matrix(swapRedGreen) }));
+      c.restore();
+      c.restore();
+      // A bounded blur across the bottom edge between red and green.
+      c.saveBackdropFilter(
+        new Paint({
+          imageFilter: ImageFilter.blur({
+            sigmaX: 2,
+            sigmaY: 2,
+            bounds: Rect.fromLTWH(20, 30, 20, 10),
+          }),
+        }),
+      );
+      c.restore();
+    },
+    [],
+    0xffffffff,
+  );
+  const opacity = record(
+    viewMetrics(60, 40),
+    (c) => {
+      for (const left of [0, 30]) {
+        c.save();
+        c.clipRect(Rect.fromLTWH(left, 0, 30, 40));
+        c.saveBackdropFilter(
+          new Paint({
+            color: 0x80000000,
+            imageFilter:
+              left === 0
+                ? ImageFilter.blur({ sigmaX: 1, sigmaY: 1 })
+                : ColorFilter.matrix(swapRedGreen),
+          }),
+        );
+        if (left) {
+          // The inner filter must read the green result of the outer matrix.
+          c.saveBackdropFilter(swap(Rect.fromLTWH(left, 0, 30, 40)));
+          c.restore();
+        }
+        c.drawRect(Rect.fromLTWH(left + 5, 5, 20, 10), fill(0xffffffff));
+        c.restore();
+        c.restore();
+      }
+    },
+    [],
+    0xffff0000,
+  );
+  const layers = record(
+    viewMetrics(60, 40),
+    (c) => {
+      c.saveLayer(null, new Paint({ imageFilter: ColorFilter.matrix(swapRedGreen) }));
+      c.drawRect(Rect.fromLTWH(0, 0, 20, 10), fill(0xffff0000));
+      c.drawRect(Rect.fromLTWH(0, 10, 20, 10), fill(0xff0000ff));
+      c.restore();
+      c.saveLayer(null, fill(0x80000000));
+      c.drawRect(Rect.fromLTWH(20, 0, 20, 20), fill(0xff0000ff));
+      c.saveBackdropFilter(swap(Rect.fromLTWH(20, 0, 20, 10)));
+      c.restore();
+      c.restore();
+    },
+    [],
+    0xffffffff,
+  );
+  // Paint the quadrants from WGSL and binding metadata alone.
+  const shaderPaint = (color) =>
+    new Paint({
+      color,
+      shader: new RuntimeShader(wgslOnly(quadrants), [30, 20]),
+    });
+  const shaders = record(
+    viewMetrics(60, 40),
+    (c) => {
+      c.save();
+      c.clipRect(Rect.fromLTWH(0, 0, 60, 30));
+      c.translate(2, 0);
+      c.drawRect(Rect.fromLTWH(8, 5, 40, 30), shaderPaint(0xff000000));
+      c.restore();
+      c.drawRect(Rect.fromLTWH(52, 5, 6, 30), shaderPaint(0x80000000));
+    },
+    [],
+    0xffffffff,
+  );
+  const masked = (style, sigma, color = 0xff000000) =>
+    new Paint({ color, maskFilter: MaskFilter.blur(style, sigma) });
+  const lens = record(
+    viewMetrics(60, 40),
+    (c) => {
+      c.drawRect(Rect.fromLTWH(0, 0, 30, 20), fill(0xffff0000));
+      c.drawRect(Rect.fromLTWH(0, 20, 30, 20), fill(0xff0000ff));
+      c.drawRect(Rect.fromLTWH(30, 0, 30, 40), fill(0xff00ff00));
+      // A magnifier over the green: twice the size, its middle at the red and blue edge.
+      c.save();
+      c.clipRect(Rect.fromLTWH(40, 10, 10, 10));
+      c.saveBackdropFilter(
+        new Paint({
+          imageFilter: ImageFilter.matrix([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 15, -25, 0, 1], {
+            filterQuality: 'high',
+          }),
+        }),
+      );
+      c.drawRect(Rect.fromLTWH(41, 11, 2, 2), fill(0xffffff00));
+      c.restore();
+      c.restore();
+      // Blur styles: outside the shape only, inside it only, and the shape with its blur.
+      c.drawRect(Rect.fromLTWH(34, 28, 8, 8), masked('outer', 2));
+      c.drawRect(Rect.fromLTWH(50, 28, 8, 8), masked('inner', 2));
+      c.drawRect(Rect.fromLTWH(52, 1, 6, 6), masked('solid', 1, 0x80000000));
+      // A ramp from sigma 3 to none whose two levels meet over flat red. It reads 80 by 73
+      // pixels, so the quarter-size level is 20 by 19, stretched by a twenty-fifth along y
+      // only: the shares of the two levels still add up to one at every pixel.
+      c.saveBackdropFilter(
+        new Paint({
+          imageFilter: ImageFilter.variableBlur({
+            bounds: Rect.fromLTWH(0, 4, 31, 23.5),
+            startSigma: 3,
+            endSigma: 0,
+            quality: 'adaptive',
+          }),
+        }),
+      );
+      c.restore();
+    },
+    [],
+    0xffffffff,
+  );
+  const target = { width: 120, height: 80, scale: 2, left: 0, right: 120, bottom: 80 };
+  const out = {};
+  for (const [name, frame, samples] of [
+    [
+      'backdrops',
+      backdrops,
+      [
+        [30, 20, [0, 0, 255, 255]],
+        [30, 60, [255, 0, 0, 255]],
+        [6, 6, [255, 255, 0, 255]],
+        [90, 20, [255, 0, 0, 255]],
+        [90, 50, [0, 255, 0, 255]],
+        // Outside the blur's bounds the edge stays sharp.
+        [58, 50, [255, 0, 0, 255]],
+        [62, 50, [0, 255, 0, 255]],
+      ],
+    ],
+    [
+      'opacity',
+      opacity,
+      [
+        [30, 20, [255, 128, 128, 255]],
+        [30, 60, [255, 0, 0, 255]],
+        [90, 20, [255, 128, 128, 255]],
+        [90, 60, [127, 128, 0, 255]],
+      ],
+    ],
+    [
+      'layers',
+      layers,
+      [
+        [20, 10, [0, 255, 0, 255]],
+        [20, 30, [0, 0, 255, 255]],
+        // Half of the swapped red over white, then half of the untouched blue.
+        [60, 10, [255, 127, 127, 255]],
+        [60, 30, [127, 127, 255, 255]],
+        [100, 10, [255, 255, 255, 255]],
+      ],
+    ],
+    [
+      'shaders',
+      shaders,
+      [
+        // The quadrants split at local (30, 20), which the translation puts at canvas 32.
+        [40, 20, [255, 0, 0, 255]],
+        [62, 20, [255, 0, 0, 255]],
+        [66, 20, [255, 255, 0, 255]],
+        [40, 50, [0, 0, 255, 255]],
+        [90, 50, [0, 255, 255, 255]],
+        // Clipped away.
+        [40, 66, [255, 255, 255, 255]],
+        // Half of yellow over white.
+        [110, 20, [255, 255, 128, 255]],
+        [110, 60, [128, 255, 255, 255]],
+      ],
+    ],
+    [
+      'lens',
+      lens,
+      [
+        // The lens shows red above blue, its child, and green around it.
+        [90, 24, [255, 0, 0, 255]],
+        [90, 36, [0, 0, 255, 255]],
+        [83, 23, [255, 255, 0, 255]],
+        [104, 30, [0, 255, 0, 255]],
+        // Nothing of an outer blur inside its shape, nothing of an inner one outside.
+        [76, 64, [0, 255, 0, 255]],
+        [98, 64, [0, 255, 0, 255]],
+        // Half of black over green, not darker where shape and blur overlap.
+        [110, 8, [0, 128, 0, 255]],
+        // Both levels of the ramp together leave flat red as it was, and its clear end sharp.
+        [30, 16, [255, 0, 0, 255]],
+        [30, 54, [0, 0, 255, 255]],
+      ],
+    ],
+  ])
+    try {
+      const result = surface.submit(
+        encodeFrame(frame, resolve, { format: 'web', programs }),
+        target,
+      );
+      const data = read(canvas);
+      out[name] = {
+        passes: result.passes,
+        effects: result.effects,
+        mismatches: compare(data, 120, samples),
+        // Across the blurred edge: neither pure red nor pure green.
+        blurred: Array.from(data.subarray((70 * 120 + 60) * 4, (70 * 120 + 60) * 4 + 4)),
+        // Beside the outer blur's shape, in the middle of the inner one, on the ramp's edge.
+        shaded: [
+          [66, 64],
+          [108, 64],
+          [30, 39],
+        ].map(([x, y]) => Array.from(data.subarray((y * 120 + x) * 4, (y * 120 + x) * 4 + 4))),
+      };
+    } catch (error) {
+      out[name] = { error: `${error.stage}: ${error.message}` };
+    }
+  await completion(surface);
+  out.fault = surface.takeFault();
+  surface.dispose();
+  canvas.remove();
+  return out;
+}
+
+// Squares of the page behind the canvases of `composite`, 20 pixels a side.
+const checker = { light: [255, 255, 255], dark: [64, 64, 64], square: 20 };
+const cell = { width: 160, height: 100 };
+const behind = (x, y) =>
+  (Math.floor(x / checker.square) + Math.floor(y / checker.square)) % 2
+    ? checker.dark
+    : checker.light;
+/** What the page shows where premultiplied `color` (RGBA bytes, straight alpha) lies on `under`. */
+const over = ([red, green, blue, alpha], under) =>
+  [red, green, blue].map((value, index) =>
+    Math.round((value * alpha) / 255 + (under[index] * (255 - alpha)) / 255),
+  );
+
+/**
+ * Canvases left on a checkered page for the driver's screenshot: what the browser composites
+ * of a frame's alpha, beside what the canvas itself holds. `column` places the API's cells.
+ *
+ * - `direct`: a frame drawn straight to the canvas: nothing, half a blue and an opaque green.
+ * - `layers`: the same frame through textures of the plan, which a backdrop filter over the
+ *   whole canvas needs. The filter swaps red and green.
+ * - `resized`: a small opaque frame, then a larger backing the next frame covers in part: the
+ *   margin holds nothing of the first.
+ * - `foreground`: a platform view between the display's canvas and the canvas of its
+ *   foreground, which draws its part of the frame and nothing elsewhere.
+ */
+async function composite(runtime, api, row, stage) {
+  const samples = [];
+  const offscreen = {};
+  const scaled = { width: cell.width, height: cell.height, scale: 2 };
+  const whole = { ...scaled, left: 0, right: cell.width, bottom: cell.height };
+  const metrics = viewMetrics(cell.width / 2, cell.height / 2);
+  let column = 0;
+  const place = (name) => {
+    const origin = { x: column++ * cell.width, y: row * cell.height };
+    const box = document.createElement('div');
+    box.style.cssText =
+      `position:absolute;left:${origin.x}px;top:${origin.y}px;width:${cell.width}px;` +
+      `height:${cell.height}px;overflow:hidden;background:repeating-conic-gradient(` +
+      `rgb(${checker.dark}) 0 25%,rgb(${checker.light}) 0 50%) 0 0/${checker.square * 2}px ` +
+      `${checker.square * 2}px`;
+    stage.append(box);
+    const layer = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = cell.width;
+      canvas.height = cell.height;
+      canvas.style.cssText = `position:absolute;left:0;top:0;width:${cell.width}px;height:${cell.height}px`;
+      box.append(canvas);
+      return canvas;
+    };
+    /** `color` is what lies on the page there, as RGBA bytes with straight alpha. */
+    const expect = (x, y, color, under = behind(x, y)) =>
+      samples.push({
+        case: `${api} ${name}`,
+        x: origin.x + x,
+        y: origin.y + y,
+        expected: over(color, under),
+      });
+    return { box, layer, expect };
+  };
+  const nothing = [0, 0, 0, 0],
+    halfBlue = [0, 0, 255, 128],
+    green = [0, 255, 0, 255];
+  // Each color over a light square and a dark one.
+  const shapes = (c) => {
+    c.drawRect(Rect.fromLTWH(0, 0, 40, 10), fill(0x800000ff));
+    c.drawRect(Rect.fromLTWH(0, 10, 40, 10), fill(0xff00ff00));
+  };
+  const points = (opaque) => [
+    [10, 10, halfBlue],
+    [30, 10, halfBlue],
+    [10, 30, opaque],
+    [30, 30, opaque],
+    [10, 50, nothing],
+    [30, 50, nothing],
+    [130, 10, nothing],
+    [150, 10, nothing],
+  ];
+
+  {
+    const { layer, expect } = place('direct');
+    const canvas = layer();
+    const surface = await runtime.open(canvas, api);
+    surface.submit(encode(record(metrics, shapes)), whole);
+    offscreen.direct = compare(read(canvas), cell.width, points(green));
+    for (const [x, y, color] of points(green)) expect(x, y, color);
+  }
+  if (femtovgDraws.effects) {
+    const { layer, expect } = place('layers');
+    const canvas = layer();
+    const surface = await runtime.open(canvas, api);
+    const programs = programTable(surface);
+    const frame = record(metrics, (c) => {
+      shapes(c);
+      c.saveBackdropFilter(new Paint({ imageFilter: ColorFilter.matrix(swapRedGreen) }));
+      c.restore();
+    });
+    const result = surface.submit(encodeFrame(frame, resolve, { format: 'web', programs }), whole);
+    const red = [255, 0, 0, 255];
+    offscreen.layers = compare(read(canvas), cell.width, points(red));
+    offscreen.layerPasses = result.passes;
+    for (const [x, y, color] of points(red)) expect(x, y, color);
+  }
+  {
+    const { layer, expect } = place('resized');
+    const canvas = layer();
+    const surface = await runtime.open(canvas, api);
+    surface.submit(encode(record(viewMetrics(50, 30), () => {}, [], 0xffff0000)), {
+      width: 100,
+      height: 60,
+      scale: 2,
+      left: 0,
+      right: 100,
+      bottom: 60,
+    });
+    const frame = record(
+      viewMetrics(60, 40),
+      (c) => c.drawRect(Rect.fromLTWH(0, 0, 10, 10), fill(0xff0000ff)),
+      [],
+      0x80ff0000,
+    );
+    surface.submit(encode(frame), { ...scaled, left: 10, right: 130, bottom: 80 });
+    const halfRed = [255, 0, 0, 128];
+    const expected = [
+      [5, 50, nothing],
+      [135, 10, nothing],
+      [150, 50, nothing],
+      [50, 90, nothing],
+      [30, 90, nothing],
+      [20, 10, [0, 0, 255, 255]],
+      [50, 50, halfRed],
+      [70, 50, halfRed],
+    ];
+    offscreen.resized = compare(read(canvas), cell.width, expected);
+    offscreen.resizedBacking = [canvas.width, canvas.height];
+    for (const [x, y, color] of expected) expect(x, y, color);
+  }
+  {
+    const { box, layer, expect } = place('foreground');
+    const main = layer();
+    const magenta = [255, 0, 255];
+    const view = document.createElement('div');
+    view.style.cssText = `position:absolute;left:40px;top:0;width:80px;height:80px;background:rgb(${magenta})`;
+    box.append(view);
+    const foreground = layer();
+    const display = new FemtovgDisplay(
+      {
+        kindOf() {
+          throw new Error('no resources');
+        },
+        pictures: {},
+        images: { setCaptureTarget() {} },
+        paragraphs: {
+          source() {
+            throw new Error('no paragraphs');
+          },
+        },
+        setRetirementListener() {},
+      },
+      owner,
+      api,
+      async () => runtime,
+      {},
+      {
+        failure: (stage, error) => (offscreen.failure ??= `${stage}: ${error?.message ?? error}`),
+        frame() {},
+        refused() {},
+        resources() {},
+        textures() {},
+        recovered() {},
+        lost: (reason) => (offscreen.failure ??= 'lost: ' + reason),
+      },
+    );
+    await display.open(main);
+    display.updateMetrics(metrics);
+    const rect = (x, y, width, height, color) => ({
+      op: 'rect',
+      rect: { x, y, width, height },
+      color,
+    });
+    const commands = [rect(0, 0, 20, 50, 0xffffff00), rect(30, 10, 20, 20, 0x80000000)];
+    const part = (start) => ({ start, end: start + 1, prefix: [], restoreCount: 0 });
+    const lease = { transfer() {}, returnBy() {} };
+    let status;
+    // The foreground's surface opens on first use; the frame waits for it.
+    for (let attempt = 0; attempt < 120 && status !== 'accepted'; attempt++) {
+      display.pollCompletedFrames();
+      ({ status } = display.submit(
+        freezeFrame({ owner, sequence: ++sequence, metrics }, commands),
+        lease,
+        undefined,
+        { background: part(0), layers: [{ canvas: foreground, range: part(1) }] },
+      ));
+      if (status !== 'accepted') await new Promise(requestAnimationFrame);
+    }
+    offscreen.foregroundStatus = status;
+    const yellow = [255, 255, 0, 255],
+      halfBlack = [0, 0, 0, 128];
+    offscreen.foreground = [
+      ...compare(read(main), cell.width, [
+        [10, 10, yellow],
+        [70, 30, nothing],
+        [130, 10, nothing],
+      ]),
+      ...compare(read(foreground), cell.width, [
+        [10, 10, nothing],
+        [50, 10, nothing],
+        [70, 30, halfBlack],
+      ]),
+    ];
+    expect(10, 10, yellow);
+    // The view shows where its foreground holds nothing, and through half a black.
+    expect(50, 10, nothing, magenta);
+    expect(70, 30, halfBlack, magenta);
+    for (const [x, y] of [
+      [130, 10],
+      [150, 10],
+      [50, 90],
+      [70, 90],
+    ])
+      expect(x, y, nothing);
+  }
+  return { samples, offscreen };
+}
+
+const results = {};
+try {
+  const root = new URL('/Urivf/engine/femtovg-web/dist/runtime/', location.href);
+  const manifest = await (await fetch(new URL('manifest.json', root))).json();
+  const runtime = await loadFemtovg(root, manifest);
+  results.codecs = await codecs(runtime);
+  const probe = await (await fetch('/Urivf/tests/effects/probe/effect.json')).json();
+  const quadrants = await (await fetch('/Urivf/tests/effects/quadrants/effect.json')).json();
+  const fonts = await loadFonts();
+  for (const api of ['webgpu', 'webgl2']) {
+    const result = (results[api] = {});
+    result.solid = await solidShapes(runtime, api);
+    result.readBack = await readBack(runtime, api);
+    if (!Object.values(femtovgDraws).every(Boolean))
+      result.undrawn = await undrawn(runtime, api, fonts);
+    if (femtovgDraws.effects) {
+      result.effects = await effects(runtime, api, probe, quadrants);
+      result.filters = await filterPixels(runtime, api, probe, quadrants);
+      result.captures = await captures(runtime, api, fonts);
+    }
+    result.pixels = await pixels(runtime, api);
+    result.partial = await partial(runtime, api);
+    Object.assign(result, await refusals(runtime, api));
+    if (femtovgDraws.text) {
+      result.textures = await textures(runtime, api, fonts);
+      result.glyphs = await glyphs(runtime, api, fonts);
+    }
+    result.lifetime = await lifetime(runtime, api, fonts);
+  }
+  const [a, b] = [results.webgpu.solid.data, results.webgl2.solid.data];
+  results.maxDifference = a.reduce(
+    (max, value, index) => Math.max(max, Math.abs(value - b[index])),
+    0,
+  );
+  for (const api of ['webgpu', 'webgl2'])
+    for (const name of ['solid', 'pixels']) delete results[api][name].data;
+  // Last, and never disposed: the driver takes its screenshot of these canvases.
+  document.body.style.margin = '0';
+  const stage = document.createElement('div');
+  stage.style.cssText =
+    `position:fixed;left:0;top:0;width:${cell.width * 4}px;height:${cell.height * 2}px;` +
+    'z-index:10;background:#808080';
+  document.body.append(stage);
+  for (const [row, api] of ['webgpu', 'webgl2'].entries())
+    results[api].composite = await composite(runtime, api, row, stage);
+  results.stage = { width: cell.width * 4, height: cell.height * 2 };
+} catch (error) {
+  results.error = `${error?.stage ?? ''} ${error?.stack ?? error}`;
+}
+window.femtovgResults = results;

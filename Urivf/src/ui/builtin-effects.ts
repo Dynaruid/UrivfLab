@@ -10,7 +10,7 @@ import { encodeGpuEffect } from './webgl2-effect.ts';
 
 /**
  * The SDK's own effects as renderers without SkSL run them: identity and encoded
- * `GpuEffectProgram`. The Vello scene builder runs bounded blurs, Gaussian blur passes, color
+ * `GpuEffectProgram`. The femtovg scene builder runs bounded blurs, Gaussian blur passes, color
  * matrices, variable blur, morphology and color filters by these identities. Float counts are the
  * values it passes each.
  */

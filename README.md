@@ -36,23 +36,25 @@ Compatible `build()` edits in app-owned TypeScript widgets reload in the current
 
 ### Compare render profiles
 
-Append `?profile=vello-webgpu&renderMode=direct` or `?profile=vello-webgl2&renderMode=direct` to the Testbed 3 Web URL. Clear the query and reload to return to Ganesh. In another app, set `urivf.renderProfiles` in package.json and rebuild. The first entry is the default. Omitting the list ships Ganesh alone.
+**The femtovg profiles are under construction.** They draw shapes of one color and stop a view whose frame has text, images, gradients, layers or effects, so they cannot show an app yet. Use `ganesh-webgl2` to run one.
+
+Append `?profile=femtovg-webgpu&renderMode=direct` or `?profile=femtovg-webgl2&renderMode=direct` to the Testbed 3 Web URL. Clear the query and reload to return to Ganesh. In another app, set `urivf.renderProfiles` in package.json and rebuild. The first entry is the default. Omitting the list ships Ganesh alone.
 
 ```json
-{ "renderProfiles": ["ganesh-webgl2", "vello-webgpu", "vello-webgl2"] }
+{ "renderProfiles": ["ganesh-webgl2", "femtovg-webgpu", "femtovg-webgl2"] }
 ```
 
 | Profile | Execution | Browser requirement | Tested scope |
 | --- | --- | --- | --- |
 | ganesh-webgl2 | direct, auto, worker | WebGL2 | Existing default |
-| vello-webgpu | direct, auto resolves to direct | WebGPU and WebAssembly SIMD. Every browser with WebGPU has SIMD | Windows Chromium and WebView2. Requires a secure context and adapter |
-| vello-webgl2 | direct, auto resolves to direct | WebGL2 and WebAssembly SIMD: Chrome 91, Firefox 89, Safari 16.4 or later | Windows Chromium and WebView2. Dialogs stay in the app |
+| femtovg-webgpu | direct, auto resolves to direct | WebGPU and WebAssembly SIMD. Every browser with WebGPU has SIMD | Windows Chromium. Requires a secure context and adapter |
+| femtovg-webgl2 | direct, auto resolves to direct | WebGL2 and WebAssembly SIMD: Chrome 91, Firefox 89, Safari 16.4 or later | Windows Chromium. Dialogs stay in the app |
 
-The Vello runtime is compiled with WebAssembly SIMD. In a browser without it a Vello profile fetches no runtime and stops with a `wasm-simd` error.
+The femtovg runtime is compiled with WebAssembly SIMD. In a browser without it a femtovg profile fetches no runtime and stops with a `wasm-simd` error.
 
-Android 13 x64 emulator testing with WebView 109 covered Ganesh and Vello WebGL2. WebGPU was unavailable. Physical Android devices remain unverified. Both Vello profiles now draw through one wgpu executor. The Vello results on WebView2 and Android WebView come from the dedicated WebGL2 renderer before that change; since then only Windows Chromium has been checked again.
+Android 13 x64 emulator testing with WebView 109 covered Ganesh. WebGPU was unavailable there. Physical Android devices remain unverified. The femtovg profiles have run in Windows Chromium alone.
 
-A Vello view loads no CanvasKit. The Vello runtime decodes images, draws captures, answers path queries and lays out paragraphs, and it draws text as glyphs. It reads TrueType, OpenType, WOFF and WOFF2 fonts. Text stands and breaks where Ganesh puts it; its edges are shaded slightly differently. Over an OS control in Tauri, a Vello profile shows only the foreground that can be sent as shapes. An app that lists only Vello profiles neither installs nor ships CanvasKit or any Skia package, and therefore cannot place OS controls in Tauri. Both Vello profiles use shared WGSL passes for dilation, erosion, sRGB conversion and constant-color `srcOver` on layers and backdrops. Both profiles also support image color filters, rotated runtime shader paints, path difference clips and destructive blending. Unsupported effects such as SkSL or GLSL without a WGSL counterpart stop the view. There is no automatic profile switch, and a profile whose API is missing does not open on the other API. [Configuration](Urivf/sdk/tooling/cli/README.md) · [Device results](history/26/12/19/work5-summary.md#플랫폼별-확인-결과)
+A femtovg view loads no CanvasKit. The femtovg runtime decodes images, answers path queries and lays out paragraphs. It reads TrueType, OpenType, WOFF and WOFF2 fonts, and lines break where Ganesh breaks them. Over an OS control in Tauri, a femtovg profile shows only the foreground that can be sent as shapes. An app that lists only femtovg profiles neither installs nor ships CanvasKit or any Skia package, and therefore cannot place OS controls in Tauri. There is no automatic profile switch, and a profile whose API is missing does not open on the other API. [Configuration](Urivf/sdk/tooling/cli/README.md) · [Device results](history/26/12/19/work5-summary.md#플랫폼별-확인-결과)
 
 ### Sample deployment helper
 
@@ -85,7 +87,7 @@ For SDK workspaces with a `public-entries.json`, add each public TypeScript file
 | [Urivf/platform](Urivf/platform/) | [Shared Rust API](Urivf/platform/core/), [Web adapter](Urivf/platform/web/), [default SDK Wasm](Urivf/platform/web/default/) and [shared Tauri host](Urivf/platform/tauri/). Windows, Android, Linux, macOS and iOS implementations live in `Urivf/platform/<os>/`, with shared Apple code in `Urivf/platform/apple/`. |
 | [Urivf/engine](Urivf/engine/) and [Urivf/eng](Urivf/eng/)                                                                                                                                               | Shared CanvasKit renderer for browsers and Tauri WebViews, and SDK and sample build scripts |
 | [Urivf/engine/skia-web](Urivf/engine/skia-web/README.md)                                                                                                                                                 | Pinned CanvasKit supply and rendering          |
-| [Urivf/engine/vello-web](Urivf/engine/vello-web/README.md)                                                                                                                                               | Optional Vello WebGPU and WebGL2 rendering     |
+| [Urivf/engine/femtovg-web](Urivf/engine/femtovg-web/README.md)                                                                                                                                               | Optional femtovg WebGPU and WebGL2 rendering     |
 | [CLI](Urivf/sdk/tooling/cli/README.md)                                                                                                                                                                   | Starter, supply and platform commands          |
 | [Material](packages/material/README.md) and [Cupertino](packages/cupertino/README.md)                                                                                                                    | Design packages                                |
 | [Testbed 3](sample/urivf-testbed-app-3/README.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.md), [Shallow water](sample/urivf-shallow-water-app/README.md), [Backdrop opacity](sample/urivf-backdrop-opacity-app/README.md) | Sample applications                            |

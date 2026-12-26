@@ -1,0 +1,1310 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//! The surface the browser loader drives: one canvas, one wgpu backend, frames in and their
+//! completions out.
+//!
+//! A surface is opened for one browser API, WebGPU or WebGL2, and wgpu is told to use that one
+//! and no other. Everything after the device exists is the same code for both.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Display;
+use std::sync::{Arc, Mutex};
+
+use femtovg::renderer::WGPURenderer;
+use femtovg::Canvas;
+use kurbo::{Affine, Rect};
+use wasm_bindgen::prelude::*;
+use web_sys::{HtmlCanvasElement, WebGl2RenderingContext as Gl};
+
+use crate::effect::{Program, Wgsl};
+use crate::passes::{self, GpuFrame, GpuPasses};
+use crate::plan::{Plan, Planner, MAX_PASSES};
+use crate::resources::FemtovgResources;
+use crate::scene::{self, ImageInfo, Library, Placement, SceneError};
+use crate::text;
+use crate::wire;
+
+/// Changes whenever the exported functions or their arguments change.
+const ABI_VERSION: u32 = 8;
+/// Effect programs a surface holds, the SDK's own included.
+const MAX_PROGRAMS: usize = 256;
+/// Image textures, captures included, as much as CanvasKit keeps for decoded images
+/// (`webImageByteBudget`).
+const IMAGE_BYTES: usize = 256 * 1024 * 1024;
+/// Bytes of the glyph pictures one surface keeps as textures: color emoji of the paragraphs
+/// it holds, about 70 KiB each in the usual strike.
+const GLYPH_PICTURE_BYTES: usize = 64 * 1024 * 1024;
+/// Texture identities of glyph pictures, above those of images and below a plan's own.
+const GLYPH_TEXTURES: u64 = 1 << 40;
+
+thread_local! {
+    static LAST_PANIC: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+#[wasm_bindgen(start)]
+fn start() {
+    // A panic leaves JavaScript with a bare `unreachable` trap. Keep the message for the loader.
+    std::panic::set_hook(Box::new(|info| {
+        LAST_PANIC.with(|slot| *slot.borrow_mut() = Some(info.to_string()));
+    }));
+}
+
+#[wasm_bindgen]
+pub fn abi_version() -> u32 {
+    ABI_VERSION
+}
+
+/// The message of the panic that trapped the module, if one did.
+#[wasm_bindgen]
+pub fn take_panic() -> Option<String> {
+    LAST_PANIC.with(|slot| slot.borrow_mut().take())
+}
+
+/// A JavaScript `Error` whose `stage` names the step that failed.
+pub(crate) fn fail(stage: &str, detail: impl Display) -> JsValue {
+    let error = js_sys::Error::new(&detail.to_string());
+    let _ = js_sys::Reflect::set(&error, &"stage".into(), &stage.into());
+    error.into()
+}
+
+fn numbers(values: impl IntoIterator<Item = u32>) -> js_sys::Array {
+    values.into_iter().map(JsValue::from).collect()
+}
+
+fn scene_failure(error: SceneError) -> JsValue {
+    if let SceneError::Glyphs { .. } = &error {
+        return fail("frame-glyphs", error);
+    }
+    let SceneError::Unsupported(unsupported) = &error else {
+        return fail("frame-scene", error);
+    };
+    // The SDK reports the refused opcodes and where the first one sits.
+    let value = fail("frame-unsupported", &error);
+    let _ = js_sys::Reflect::set(&value, &"opcodes".into(), &numbers(unsupported.opcodes()));
+    let _ = js_sys::Reflect::set(
+        &value,
+        &"pictures".into(),
+        &numbers(unsupported.pictures.iter().copied()),
+    );
+    let _ = js_sys::Reflect::set(&value, &"count".into(), &unsupported.count.into());
+    let reasons: js_sys::Array = unsupported
+        .reasons
+        .iter()
+        .map(|reason| JsValue::from_str(reason))
+        .collect();
+    let _ = js_sys::Reflect::set(&value, &"reasons".into(), &reasons);
+    value
+}
+
+/// Refuses a frame whose commands were all read, for what the renderer cannot draw yet. Which
+/// commands asked for it is not kept.
+fn undrawn(reasons: &[&'static str]) -> JsValue {
+    let value = fail(
+        "frame-unsupported",
+        format!("femtovg: {} is not drawn yet", reasons.join(", ")),
+    );
+    let _ = js_sys::Reflect::set(&value, &"count".into(), &(reasons.len() as u32).into());
+    let reasons: js_sys::Array = reasons.iter().map(|reason| JsValue::from_str(reason)).collect();
+    let _ = js_sys::Reflect::set(&value, &"reasons".into(), &reasons);
+    value
+}
+
+fn decode(bytes: &[u8]) -> Result<wire::Frame, JsValue> {
+    wire::decode(bytes).map_err(|error| fail("frame-decode", error))
+}
+
+/// Checks a Web frame the way a submit does and describes it:
+/// `[records, commands, first opcode of each command...]`.
+#[wasm_bindgen]
+pub fn inspect_frame(bytes: &[u8]) -> Result<Vec<f64>, JsValue> {
+    let frame = decode(bytes)?;
+    let mut summary = vec![frame.records.len() as f64, frame.commands.len() as f64];
+    summary.extend(
+        frame
+            .commands
+            .iter()
+            .map(|command| f64::from(frame.records[command.head].op)),
+    );
+    Ok(summary)
+}
+
+fn global(name: &str) -> JsValue {
+    js_sys::Reflect::get(&js_sys::global(), &name.into()).unwrap_or(JsValue::UNDEFINED)
+}
+
+type Shared<T> = Arc<Mutex<T>>;
+
+/// The browser API a profile draws with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Api {
+    WebGpu,
+    WebGl2,
+}
+
+impl Api {
+    fn name(self) -> &'static str {
+        match self {
+            Self::WebGpu => "webgpu",
+            Self::WebGl2 => "webgl2",
+        }
+    }
+
+    /// The one wgpu backend an instance of this profile may use.
+    fn backends(self) -> wgpu::Backends {
+        match self {
+            Self::WebGpu => wgpu::Backends::BROWSER_WEBGPU,
+            Self::WebGl2 => wgpu::Backends::GL,
+        }
+    }
+
+    fn backend(self) -> wgpu::Backend {
+        match self {
+            Self::WebGpu => wgpu::Backend::BrowserWebGpu,
+            Self::WebGl2 => wgpu::Backend::Gl,
+        }
+    }
+
+    /// The failure stage of a step of opening, such as `webgl2-adapter`.
+    fn stage(self, step: &str) -> String {
+        format!("{}-{step}", self.name())
+    }
+}
+
+/// The name a profile gives the browser API a wgpu backend draws with.
+fn backend_name(backend: wgpu::Backend) -> String {
+    match backend {
+        wgpu::Backend::BrowserWebGpu => "webgpu".to_owned(),
+        wgpu::Backend::Gl => "webgl2".to_owned(),
+        other => format!("{other:?}").to_lowercase(),
+    }
+}
+
+/// One canvas and the wgpu device that draws on it.
+struct Gpu {
+    api: Api,
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    renderer: Canvas<WGPURenderer>,
+    textures: HashMap<u64, wgpu::Texture>,
+    passes: GpuPasses,
+    /// Sequences of the frames whose last submit the GPU has finished.
+    done: Shared<Vec<f64>>,
+    lost: Shared<Option<String>>,
+    fault: Shared<Option<String>>,
+    /// The WebGL2 context wgpu draws with. Nothing but this tells that it is lost.
+    context: Option<Gl>,
+    /// The backend of the adapter wgpu chose, which opening checked against `api`.
+    backend: wgpu::Backend,
+    description: String,
+}
+
+#[wasm_bindgen]
+pub struct FemtovgSurface {
+    gpu: Box<Gpu>,
+    library: Library,
+    /// The largest target width or height this GPU accepts.
+    max_dimension: u32,
+    image_bytes: usize,
+    /// Bytes of the glyph picture textures, the last identity given to one, how many of the
+    /// paragraphs held show each, and the pictures each paragraph shows.
+    glyph_bytes: usize,
+    next_glyph_texture: u64,
+    glyph_users: HashMap<text::PictureKey, u32>,
+    paragraph_pictures: HashMap<u32, Vec<text::PictureKey>>,
+    /// Images drawn on this surface, which alone can be read back from it.
+    rendered: HashSet<u32>,
+    /// A frame built by `stage` that `present` draws.
+    staged: Option<Staged>,
+}
+
+/// A frame built and checked, which only the GPU passes remain to draw.
+struct Staged {
+    plan: crate::plan::Plan,
+    sequence: f64,
+    width: u32,
+    height: u32,
+}
+
+impl FemtovgSurface {
+    fn new(gpu: Gpu, max_dimension: u32) -> Self {
+        Self {
+            gpu: Box::new(gpu),
+            library: Library::default(),
+            max_dimension,
+            image_bytes: 0,
+            glyph_bytes: 0,
+            next_glyph_texture: 0,
+            glyph_users: HashMap::new(),
+            paragraph_pictures: HashMap::new(),
+            rendered: HashSet::new(),
+            staged: None,
+        }
+    }
+
+    /// One paragraph fewer shows each of these glyph pictures; one no paragraph shows goes.
+    fn drop_glyph_pictures(&mut self, keys: &[text::PictureKey]) {
+        for key in keys {
+            let Some(users) = self.glyph_users.get_mut(key) else {
+                continue;
+            };
+            *users -= 1;
+            if *users > 0 {
+                continue;
+            }
+            self.glyph_users.remove(key);
+            if let Some((texture, width, height)) = self.library.glyph_pictures.remove(key) {
+                self.glyph_bytes -= width as usize * height as usize * 4;
+                self.free_texture(texture);
+            }
+        }
+    }
+
+    fn free_texture(&mut self, texture: u64) {
+        // A staged frame may sample the texture.
+        self.staged = None;
+        // The GPU frees the texture once the frames that read it are done.
+        if let Some(texture) = self.gpu.textures.remove(&texture) {
+            texture.destroy();
+        }
+    }
+
+    /// Uploads premultiplied RGBA pixels as a texture the scene samples by `texture`.
+    fn upload(
+        &mut self,
+        texture: u64,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<(), JsValue> {
+        if width == 0 || height == 0 || width > self.max_dimension || height > self.max_dimension {
+            return Err(fail(
+                "image-size",
+                format!(
+                    "a {width}x{height} texture is outside 1..={} pixels",
+                    self.max_dimension
+                ),
+            ));
+        }
+        if pixels.len() != width as usize * height as usize * 4 {
+            return Err(fail(
+                "image-size",
+                format!(
+                    "{width}x{height} pixels need {} bytes, not {}",
+                    width as usize * height as usize * 4,
+                    pixels.len()
+                ),
+            ));
+        }
+        // wgpu's GL backend expects every call on a lost context to succeed.
+        if let Some(reason) = self.lost() {
+            return Err(fail("surface-lost", reason));
+        }
+        self.gpu.upload(texture, width, height, pixels);
+        Ok(())
+    }
+
+    /// Builds the passes of a frame placed in a `width` by `height` target. Returns the plan
+    /// and what `stage` reports of the frame.
+    fn plan(
+        &self,
+        frame: &wire::Frame,
+        width: u32,
+        height: u32,
+        placement: Placement,
+    ) -> Result<(Plan, Vec<f64>), JsValue> {
+        let mut planner = Planner::new(width, height, &self.library.programs);
+        let outcome =
+            scene::build(frame, &self.library, placement, &mut planner).map_err(scene_failure)?;
+        let plan = planner.finish().ok_or_else(|| {
+            fail(
+                "frame-scene",
+                format!("the frame's effects need more than {MAX_PASSES} passes"),
+            )
+        })?;
+        let refused = plan.refused();
+        if !refused.is_empty() {
+            return Err(undrawn(&refused));
+        }
+        // Validate every intermediate before any surface in a split frame can present.
+        for &(width, height) in &plan.textures {
+            target_size(width, height, self.max_dimension)?;
+        }
+        let effects = outcome.effects;
+        let result = vec![
+            frame.header.sequence,
+            f64::from(outcome.drawn),
+            outcome.paragraphs.len() as f64,
+            plan.passes.len() as f64,
+            f64::from(effects.backdrops),
+            f64::from(effects.filtered_layers),
+            f64::from(effects.isolated_layers),
+            f64::from(effects.app_programs),
+            f64::from(effects.counterparts),
+            f64::from(effects.builtins),
+            f64::from(effects.femtovg_blurs),
+            f64::from(effects.shader_paints),
+            f64::from(outcome.glyphs),
+        ];
+        Ok((plan, result))
+    }
+
+    fn image_fits(&self, id: u32, width: u32, height: u32) -> Result<usize, JsValue> {
+        if self.library.images.contains_key(&id) {
+            return Err(fail("image-budget", "image identity is already registered"));
+        }
+        if width == 0 || height == 0 || width > self.max_dimension || height > self.max_dimension {
+            return Err(fail(
+                "image-size",
+                format!(
+                    "a {width}x{height} texture is outside 1..={} pixels",
+                    self.max_dimension
+                ),
+            ));
+        }
+        let bytes = width as usize * height as usize * 4;
+        if self.image_bytes + bytes > IMAGE_BYTES {
+            return Err(fail(
+                "image-budget",
+                format!(
+                    "image textures would hold {} bytes, more than {IMAGE_BYTES}",
+                    self.image_bytes + bytes
+                ),
+            ));
+        }
+        Ok(bytes)
+    }
+}
+
+/// Opens the canvas with the browser's WebGPU. The canvas must not have another context.
+#[wasm_bindgen]
+pub async fn open_webgpu(canvas: HtmlCanvasElement) -> Result<FemtovgSurface, JsValue> {
+    open(canvas, Api::WebGpu).await
+}
+
+/// Opens the canvas with WebGL2, whether the browser has WebGPU or not. The canvas must not
+/// have a context of another kind.
+#[wasm_bindgen]
+pub async fn open_webgl2(canvas: HtmlCanvasElement) -> Result<FemtovgSurface, JsValue> {
+    open(canvas, Api::WebGl2).await
+}
+
+fn webgpu_available() -> Result<(), JsValue> {
+    if global("isSecureContext").as_bool() == Some(false) {
+        return Err(fail(
+            "webgpu-unavailable",
+            "WebGPU needs a secure context (HTTPS or localhost)",
+        ));
+    }
+    let navigator = global("navigator");
+    let has_gpu = js_sys::Reflect::get(&navigator, &"gpu".into())
+        .map(|gpu| !gpu.is_undefined() && !gpu.is_null())
+        .unwrap_or(false);
+    if !has_gpu {
+        return Err(fail(
+            "webgpu-unavailable",
+            "this browser does not expose navigator.gpu",
+        ));
+    }
+    Ok(())
+}
+
+/// The WebGL2 context of `canvas`, created with the attributes the surface relies on.
+///
+/// wgpu asks the canvas for its `webgl2` context afterwards and receives this one. It draws a
+/// frame into an RGBA texture of its own and copies all four channels to the drawing buffer,
+/// so a drawing buffer with premultiplied alpha is composited as a WebGPU canvas is, although
+/// wgpu names the surface opaque. femtovg draws without multisampling and gives each target a
+/// stencil texture of its own, so the drawing buffer holds color alone.
+fn webgl2_context(canvas: &HtmlCanvasElement) -> Result<Gl, JsValue> {
+    let attributes = js_sys::Object::new();
+    for (name, value) in [
+        ("alpha", true),
+        ("premultipliedAlpha", true),
+        ("antialias", false),
+        ("depth", false),
+        ("stencil", false),
+        ("preserveDrawingBuffer", false),
+    ] {
+        let _ = js_sys::Reflect::set(&attributes, &name.into(), &value.into());
+    }
+    let context = canvas
+        .get_context_with_context_options("webgl2", &attributes)
+        .map_err(|error| fail("webgl2-context", format!("canvas.getContext threw {error:?}")))?
+        .ok_or_else(|| {
+            fail(
+                "webgl2-context",
+                "the canvas gives no WebGL2 context: the browser has none to give, or the \
+                 canvas holds a context of another kind",
+            )
+        })?;
+    // wgpu traps on a context of another window, which is not an instance of this window's
+    // `WebGL2RenderingContext`.
+    let context: Gl = context.dyn_into().map_err(|_| {
+        fail(
+            "canvas-realm",
+            "WebGL2 needs a canvas created by the window that loaded the runtime",
+        )
+    })?;
+    if context.is_context_lost() {
+        return Err(fail("webgl2-context", "the WebGL2 context of the canvas is lost"));
+    }
+    Ok(context)
+}
+
+/// The largest drawing buffer side WebGL2 keeps: a larger one shrinks without notice.
+fn drawing_buffer_limit(gl: &Gl) -> u32 {
+    let renderbuffer = gl
+        .get_parameter(Gl::MAX_RENDERBUFFER_SIZE)
+        .ok()
+        .and_then(|value| value.as_f64())
+        .unwrap_or(0.0) as u32;
+    let viewport = gl
+        .get_parameter(Gl::MAX_VIEWPORT_DIMS)
+        .ok()
+        .map(|value| js_sys::Int32Array::from(value).to_vec())
+        .unwrap_or_default();
+    [
+        renderbuffer,
+        viewport.first().copied().unwrap_or(0).max(0) as u32,
+        viewport.get(1).copied().unwrap_or(0).max(0) as u32,
+    ]
+    .into_iter()
+    .min()
+    .unwrap_or(0)
+}
+
+async fn open(canvas: HtmlCanvasElement, api: Api) -> Result<FemtovgSurface, JsValue> {
+    let context = match api {
+        Api::WebGpu => {
+            webgpu_available()?;
+            None
+        }
+        Api::WebGl2 => Some(webgl2_context(&canvas)?),
+    };
+    let width = canvas.width().max(1);
+    let height = canvas.height().max(1);
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    // The module holds both of wgpu's browser backends. Naming one keeps a WebGPU profile from
+    // drawing through GL where the browser has no adapter, and a WebGL2 profile from WebGPU.
+    descriptor.backends = api.backends();
+    let instance = wgpu::Instance::new(descriptor);
+    let surface = instance
+        .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
+        .map_err(|error| fail(&api.stage("surface"), error))?;
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        })
+        .await
+        .map_err(|error| fail(&api.stage("adapter"), error))?;
+    let info = adapter.get_info();
+    if info.backend != api.backend() {
+        return Err(fail(
+            "backend-mismatch",
+            format!(
+                "a {} surface needs wgpu's {:?} backend, and the adapter draws with {:?}",
+                api.name(),
+                api.backend(),
+                info.backend
+            ),
+        ));
+    }
+    let offered = adapter.limits();
+    let required_limits = match api {
+        // The default texture size limit is 8192; take what the adapter offers.
+        Api::WebGpu => wgpu::Limits::default().using_resolution(offered),
+        // WebGL2 has no compute shaders and no storage buffers or textures. Texture and buffer
+        // sizes are the context's own.
+        Api::WebGl2 => wgpu::Limits {
+            max_buffer_size: offered.max_buffer_size,
+            ..wgpu::Limits::downlevel_webgl2_defaults().using_resolution(offered)
+        },
+    };
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            label: Some("Urivf femtovg"),
+            required_limits,
+            ..Default::default()
+        })
+        .await
+        .map_err(|error| fail(&api.stage("device"), error))?;
+    // Before anything else uses the device: without a handler wgpu panics on a GPU error.
+    let lost = Shared::<Option<String>>::default();
+    let fault = Shared::<Option<String>>::default();
+    let slot = lost.clone();
+    device.set_device_lost_callback(move |reason, message| {
+        *slot.lock().unwrap() = Some(format!("{reason:?}: {message}"));
+    });
+    let slot = fault.clone();
+    device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+        slot.lock().unwrap().get_or_insert(error.to_string());
+    }));
+
+    let capabilities = surface.get_capabilities(&adapter);
+    // femtovg writes sRGB-encoded values, as CanvasKit does, into a plain 8-bit target.
+    let format = capabilities
+        .formats
+        .iter()
+        .copied()
+        .find(|format| {
+            matches!(
+                format,
+                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+            )
+        })
+        .ok_or_else(|| {
+            fail(
+                &api.stage("surface"),
+                format!(
+                    "the canvas offers no 8-bit unorm format: {:?}",
+                    capabilities.formats
+                ),
+            )
+        })?;
+    // The mode each backend shows a premultiplied frame with: see `webgl2_context` for GL.
+    let alpha_mode = match api {
+        Api::WebGpu => wgpu::CompositeAlphaMode::PreMultiplied,
+        Api::WebGl2 => wgpu::CompositeAlphaMode::Opaque,
+    };
+    if !capabilities.alpha_modes.contains(&alpha_mode) {
+        return Err(fail(
+            &api.stage("surface"),
+            format!(
+                "the canvas composites {:?}, not {alpha_mode:?}",
+                capabilities.alpha_modes
+            ),
+        ));
+    }
+    let mut config = surface
+        .get_default_config(&adapter, width, height)
+        .ok_or_else(|| {
+            fail(
+                &api.stage("surface"),
+                "the adapter cannot present to the canvas",
+            )
+        })?;
+    config.format = format;
+    config.alpha_mode = alpha_mode;
+    surface.configure(&device, &config);
+
+    let mut max_dimension = device.limits().max_texture_dimension_2d;
+    if let Some(gl) = &context {
+        max_dimension = max_dimension.min(drawing_buffer_limit(gl));
+    }
+    target_size(width, height, max_dimension)?;
+    let renderer = Canvas::new(WGPURenderer::new(device.clone(), queue.clone()))
+        .map_err(|error| fail(&api.stage("device"), error))?;
+    // Browsers leave the WebGPU adapter name empty unless the page may see it. GL names its
+    // renderer and version.
+    let description = ["wgpu", &format!("{:?} {format:?}", info.backend), &info.name, &info.driver_info]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    Ok(FemtovgSurface::new(
+        Gpu {
+            api,
+            surface,
+            device,
+            queue,
+            config,
+            renderer,
+            textures: HashMap::new(),
+            passes: GpuPasses::new(info.backend == wgpu::Backend::Gl),
+            done: Shared::default(),
+            lost,
+            fault,
+            context,
+            backend: info.backend,
+            description,
+        },
+        max_dimension,
+    ))
+}
+
+fn target_size(width: u32, height: u32, max: u32) -> Result<(), JsValue> {
+    if width == 0 || height == 0 || width > max || height > max {
+        return Err(fail(
+            "frame-size",
+            format!("a {width}x{height} target is outside 1..={max} pixels"),
+        ));
+    }
+    Ok(())
+}
+
+#[wasm_bindgen]
+impl FemtovgSurface {
+    /// The browser API the surface was opened for: `webgpu` or `webgl2`.
+    pub fn api(&self) -> String {
+        self.gpu.api.name().to_owned()
+    }
+
+    /// The browser API of the adapter wgpu draws with, which opening checked against `api`.
+    pub fn backend(&self) -> String {
+        backend_name(self.gpu.backend)
+    }
+
+    pub fn describe(&self) -> String {
+        self.gpu.description.clone()
+    }
+
+    pub fn max_dimension(&self) -> u32 {
+        self.max_dimension
+    }
+
+    /// Keeps the commands of a picture so later frames can draw it by identity.
+    pub fn register_picture(
+        &mut self,
+        id: u32,
+        generation: f64,
+        bytes: &[u8],
+    ) -> Result<(), JsValue> {
+        let frame = decode(bytes)?;
+        self.library
+            .pictures
+            .insert(id, generation, frame)
+            .map_err(|error| fail("picture-budget", error))
+    }
+
+    pub fn release_picture(&mut self, id: u32) -> bool {
+        self.library.pictures.remove(id)
+    }
+
+    pub fn picture_count(&self) -> usize {
+        self.library.pictures.len()
+    }
+
+    /// Keeps an image as a texture: `pixels` are premultiplied sRGB RGBA rows.
+    pub fn register_image(
+        &mut self,
+        id: u32,
+        generation: f64,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<(), JsValue> {
+        let bytes = self.image_fits(id, width, height)?;
+        self.upload(u64::from(id), width, height, pixels)?;
+        self.image_bytes += bytes;
+        self.library.images.insert(
+            id,
+            ImageInfo {
+                generation,
+                width,
+                height,
+                texture: u64::from(id),
+            },
+        );
+        Ok(())
+    }
+
+    /// Keeps image `stored` of the view's resource store as the texture of image `id`. The
+    /// pixels stay in the store, which gives them again to the surface that follows a loss.
+    pub fn register_stored_image(
+        &mut self,
+        id: u32,
+        generation: f64,
+        resources: &FemtovgResources,
+        stored: u32,
+    ) -> Result<(), JsValue> {
+        let pixels = resources.held(stored)?;
+        self.register_image(id, generation, pixels.width, pixels.height, &pixels.data)
+    }
+
+    /// Draws a recording into a `width` by `height` texture of its own, one pixel a frame unit,
+    /// and keeps the texture as image `id`. Frames then draw the image by identity, and
+    /// nothing is read back. The recording runs through the same planner as a frame, with
+    /// the pictures, images, paragraphs and programs this surface holds; it fails as `stage`
+    /// does. Returns what `stage` returns.
+    pub fn render_image(
+        &mut self,
+        id: u32,
+        generation: f64,
+        bytes: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<f64>, JsValue> {
+        if let Some(reason) = self.lost() {
+            return Err(fail("surface-lost", reason));
+        }
+        let size = self.image_fits(id, width, height)?;
+        let frame = decode(bytes)?;
+        let whole = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+        let (plan, result) = self.plan(
+            &frame,
+            width,
+            height,
+            Placement {
+                transform: Affine::IDENTITY,
+                content: whole,
+                whole: true,
+            },
+        )?;
+        self.gpu
+            .render_image(u64::from(id), &plan, &self.library.programs, width, height)?;
+        self.image_bytes += size;
+        self.rendered.insert(id);
+        self.library.images.insert(
+            id,
+            ImageInfo {
+                generation,
+                width,
+                height,
+                texture: u64::from(id),
+            },
+        );
+        Ok(result)
+    }
+
+    /// Reads back an image `render_image` drew. Resolves with its premultiplied RGBA rows, top
+    /// row first, once the GPU has copied them: WebGPU settles the promise itself, and WebGL2
+    /// when `poll` finds the copy done. Only a request for bytes reaches this.
+    pub fn read_image(&mut self, id: u32) -> Result<js_sys::Promise, JsValue> {
+        if let Some(reason) = self.lost() {
+            return Err(fail("surface-lost", reason));
+        }
+        let image = self
+            .library
+            .images
+            .get(&id)
+            .filter(|_| self.rendered.contains(&id))
+            .ok_or_else(|| fail("image-read", format!("the surface drew no image {id}")))?;
+        Ok(self.gpu.read(image.texture, image.width, image.height))
+    }
+
+    pub fn release_image(&mut self, id: u32) -> bool {
+        let Some(image) = self.library.images.remove(&id) else {
+            return false;
+        };
+        self.rendered.remove(&id);
+        self.image_bytes -= image.width as usize * image.height as usize * 4;
+        self.free_texture(image.texture);
+        true
+    }
+
+    /// Holds paragraph `stored` of the view's resource store as paragraph `id`, which frames
+    /// name with `generation`. Nothing is copied or uploaded: the surface shares the layout,
+    /// and draws its glyphs from the fonts the layout chose.
+    pub fn register_stored_paragraph(
+        &mut self,
+        id: u32,
+        generation: f64,
+        resources: &FemtovgResources,
+        stored: u32,
+    ) -> Result<(), JsValue> {
+        let paragraph = resources.paragraph(stored)?;
+        self.release_paragraph(id);
+        // Color emoji a font holds as pictures become textures here, one for each picture
+        // however many paragraphs show it. Every other glyph is drawn from its font.
+        let mut held = Vec::new();
+        for run in &paragraph.runs {
+            for picture in &run.pictures {
+                let key = picture.key(&run.font);
+                if held.contains(&key) {
+                    continue;
+                }
+                if let Some(users) = self.glyph_users.get_mut(&key) {
+                    *users += 1;
+                    held.push(key);
+                    continue;
+                }
+                let added = picture
+                    .pixels(&run.font)
+                    .map_err(|error| fail(error.stage(), error))
+                    .and_then(|pixels| {
+                        let bytes = pixels.data.len();
+                        if self.glyph_bytes + bytes > GLYPH_PICTURE_BYTES {
+                            return Err(fail(
+                                "image-budget",
+                                format!(
+                                    "glyph pictures would hold {} bytes, more than {GLYPH_PICTURE_BYTES}",
+                                    self.glyph_bytes + bytes
+                                ),
+                            ));
+                        }
+                        self.next_glyph_texture += 1;
+                        let texture = GLYPH_TEXTURES + self.next_glyph_texture;
+                        self.upload(texture, pixels.width, pixels.height, &pixels.data)?;
+                        self.glyph_bytes += bytes;
+                        self.library
+                            .glyph_pictures
+                            .insert(key, (texture, pixels.width, pixels.height));
+                        self.glyph_users.insert(key, 1);
+                        Ok(())
+                    });
+                if let Err(error) = added {
+                    self.drop_glyph_pictures(&held);
+                    return Err(error);
+                }
+                held.push(key);
+            }
+        }
+        // A staged frame holds what it draws already.
+        self.library.paragraphs.insert(id, (generation, paragraph));
+        self.paragraph_pictures.insert(id, held);
+        Ok(())
+    }
+
+    pub fn release_paragraph(&mut self, id: u32) -> bool {
+        if let Some(held) = self.paragraph_pictures.remove(&id) {
+            self.drop_glyph_pictures(&held);
+        }
+        self.library.paragraphs.remove(&id).is_some()
+    }
+
+    /// `[image textures, image bytes, paragraphs, glyph pictures, glyph picture bytes]`.
+    pub fn take_texture_stats(&mut self) -> Vec<f64> {
+        vec![
+            self.library.images.len() as f64,
+            self.image_bytes as f64,
+            self.library.paragraphs.len() as f64,
+            self.library.glyph_pictures.len() as f64,
+            self.glyph_bytes as f64,
+        ]
+    }
+
+    /// Draws one frame into a `width` by `height` pixel target.
+    ///
+    /// The frame covers `left..right` and `0..bottom` of the target, `scale` pixels per frame
+    /// unit; the rest of the target stays transparent. Returns `[sequence, drawn]`.
+    ///
+    /// Every error has its own stage, and each happens before the GPU receives the frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit(
+        &mut self,
+        bytes: &[u8],
+        width: u32,
+        height: u32,
+        left: u32,
+        right: u32,
+        bottom: u32,
+        scale: f64,
+    ) -> Result<Vec<f64>, JsValue> {
+        let result = self.stage(bytes, width, height, left, right, bottom, scale)?;
+        self.present()?;
+        Ok(result)
+    }
+
+    /// Builds and checks a frame as `submit` does, without drawing it: `present` draws it,
+    /// `discard` drops it. A display drawing one frame on several surfaces stages it on each
+    /// before any draws, so a frame one surface refuses reaches none. The next `stage`
+    /// replaces a frame not yet drawn.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stage(
+        &mut self,
+        bytes: &[u8],
+        width: u32,
+        height: u32,
+        left: u32,
+        right: u32,
+        bottom: u32,
+        scale: f64,
+    ) -> Result<Vec<f64>, JsValue> {
+        // A failed replacement must never leave the previous plan available to present.
+        self.staged = None;
+        if let Some(reason) = self.lost() {
+            return Err(fail("surface-lost", reason));
+        }
+        let frame = decode(bytes)?;
+        target_size(width, height, self.max_dimension)?;
+        if !(scale.is_finite() && scale > 0.0) || left >= right || right > width || bottom > height
+        {
+            return Err(fail(
+                "frame-size",
+                format!(
+                    "content {left}..{right} x 0..{bottom} at scale {scale} does not fit {width}x{height}"
+                ),
+            ));
+        }
+        let content = Rect::new(f64::from(left), 0.0, f64::from(right), f64::from(bottom));
+        let (plan, result) = self.plan(
+            &frame,
+            width,
+            height,
+            Placement {
+                transform: Affine::translate((f64::from(left), 0.0)) * Affine::scale(scale),
+                content,
+                whole: content == Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+            },
+        )?;
+        let sequence = frame.header.sequence;
+        self.staged = Some(Staged {
+            plan,
+            sequence,
+            width,
+            height,
+        });
+        Ok(result)
+    }
+
+    /// Draws the frame `stage` built. Resources the frame names must still be registered.
+    pub fn present(&mut self) -> Result<(), JsValue> {
+        let Some(staged) = self.staged.take() else {
+            return Err(fail("frame-scene", "no staged frame to present"));
+        };
+        if let Some(reason) = self.lost() {
+            return Err(fail("surface-lost", reason));
+        }
+        let Staged {
+            plan,
+            sequence,
+            width,
+            height,
+        } = staged;
+        self.gpu
+            .render(&plan, &self.library.programs, width, height, sequence)
+
+    }
+
+    /// Drops a staged frame without drawing it.
+    pub fn discard(&mut self) {
+        self.staged = None;
+    }
+
+    /// Keeps an effect program frames name by `id`, replacing the one before. `wgsl` is
+    /// `None` for an effect with only a WebGL2 artifact, which a frame is refused for.
+    /// `wgsl_inputs` holds bits for the input texture (1), its sampler (2) and the frame block
+    /// (4). A frame carries `parameter_bytes` of std140 parameters for the program; `spans`
+    /// holds `[std140 offset, WGSL offset, length]` triples, and `floats` the std140 offset of
+    /// each float an SkSL counterpart takes, or nothing for parameter bytes.
+    ///
+    /// Check the shader contract here, before staging a frame. Device-specific pipeline
+    /// errors during first use are reported by `take_fault`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_program(
+        &mut self,
+        id: u32,
+        wgsl: Option<String>,
+        entry_point: String,
+        wgsl_inputs: u32,
+        wgsl_parameters: u32,
+        parameter_bytes: u32,
+        spans: Vec<u32>,
+        floats: Option<Vec<u32>>,
+    ) -> Result<(), JsValue> {
+        let invalid = |detail: &str| fail("program-invalid", format!("effect program {id}: {detail}"));
+        if id == 0 {
+            return Err(invalid("identity 0 names no program"));
+        }
+        if self.library.programs.get(id).is_none() && self.library.programs.len() >= MAX_PROGRAMS {
+            return Err(fail(
+                "program-budget",
+                format!("a surface holds at most {MAX_PROGRAMS} effect programs"),
+            ));
+        }
+        if !spans.len().is_multiple_of(3) {
+            return Err(invalid("parameter spans are not triples"));
+        }
+        let std140 = parameter_bytes;
+        if wgsl_inputs & !7 != 0 || wgsl_inputs & 3 == 2 {
+            return Err(invalid("invalid effect input bindings"));
+        }
+        if wgsl.is_some() {
+            let limit = self.gpu.device.limits().max_uniform_buffer_binding_size;
+            if u64::from(std140.max(wgsl_parameters)) > u64::from(limit)
+                || !std140.is_multiple_of(16)
+                || !wgsl_parameters.is_multiple_of(4)
+                || (std140 == 0) != (wgsl_parameters == 0)
+                || (std140 == 0) != spans.is_empty()
+            {
+                return Err(invalid("invalid effect uniform block sizes or spans"));
+            }
+        }
+        let spans: Vec<[u32; 3]> = spans
+            .chunks_exact(3)
+            .map(|span| [span[0], span[1], span[2]])
+            .collect();
+        if spans.iter().any(|&[from, to, length]| {
+            u64::from(from) + u64::from(length) > u64::from(std140)
+                || u64::from(to) + u64::from(length) > u64::from(wgsl_parameters)
+        }) {
+            return Err(invalid("a parameter span lies outside its block"));
+        }
+        if floats
+            .as_ref()
+            .is_some_and(|slots| slots.iter().any(|&slot| u64::from(slot) + 4 > u64::from(std140)))
+        {
+            return Err(invalid("a float lies outside the parameter block"));
+        }
+        let program = Program {
+            wgsl: wgsl.map(|source| Wgsl {
+                source,
+                entry_point,
+                texture: wgsl_inputs & 1 != 0,
+                sampler: wgsl_inputs & 2 != 0,
+                frame: wgsl_inputs & 4 != 0,
+                parameters: wgsl_parameters,
+            }),
+            std140,
+            spans,
+            floats,
+        };
+        if let Some(wgsl) = &program.wgsl {
+            wgsl.validate_bindings().map_err(invalid)?;
+        }
+        // The pipeline of a program registered again is of the program before.
+        self.gpu.passes.forget(id);
+        self.library.programs.insert(id, program);
+        Ok(())
+    }
+
+    pub fn program_count(&self) -> usize {
+        self.library.programs.len()
+    }
+
+    /// `[plan textures kept, their bytes]`.
+    pub fn pass_texture_stats(&self) -> Vec<f64> {
+        let pool = &self.gpu.passes.pool;
+        vec![pool.len() as f64, pool.bytes() as f64]
+    }
+
+    /// Sequences of the frames the GPU has finished since the last call. A frame is finished
+    /// once the last commands submitted for it are: wgpu tells through
+    /// `Queue::on_submitted_work_done`.
+    pub fn poll(&mut self) -> Vec<f64> {
+        if self.lost().is_some() {
+            // Its frames were discarded, not completed, whatever a lost context says of them.
+            self.gpu.done.lock().unwrap().clear();
+            return Vec::new();
+        }
+        // WebGPU calls back by itself. wgpu's GL backend looks at its fences only when asked,
+        // so a view that draws nothing more still learns that its last frame is done.
+        let _ = self.gpu.device.poll(wgpu::PollType::Poll);
+        std::mem::take(&mut *self.gpu.done.lock().unwrap())
+    }
+
+    /// Why the surface can no longer draw, once the GPU device or context is gone.
+    pub fn lost(&self) -> Option<String> {
+        if let Some(reason) = self.gpu.lost.lock().unwrap().clone() {
+            return Some(reason);
+        }
+        self.gpu
+            .context
+            .as_ref()
+            .filter(|context| context.is_context_lost())
+            .map(|_| "the WebGL2 context was lost".to_owned())
+    }
+
+    /// The first GPU error reported since the last call. WebGPU reports them after the submit.
+    pub fn take_fault(&mut self) -> Option<String> {
+        self.gpu.fault.lock().unwrap().take()
+    }
+}
+
+impl Gpu {
+    fn upload(&mut self, id: u64, width: u32, height: u32, pixels: &[u8]) {
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Urivf femtovg image"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            // The scene samples sRGB-encoded values without conversion, as it draws them.
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            size,
+        );
+        self.textures.insert(id, texture);
+    }
+
+    fn acquire(&mut self) -> Result<wgpu::SurfaceTexture, JsValue> {
+        // A canvas resized behind wgpu's back reports an outdated configuration once.
+        for _ in 0..2 {
+            match self.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(texture)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => return Ok(texture),
+                wgpu::CurrentSurfaceTexture::Outdated => {
+                    self.surface.configure(&self.device, &self.config)
+                }
+                other => return Err(fail("surface-lost", format!("canvas texture: {other:?}"))),
+            }
+        }
+        Err(fail("surface-lost", "canvas texture stays outdated"))
+    }
+
+    fn render(
+        &mut self,
+        plan: &Plan,
+        programs: &crate::effect::Programs,
+        width: u32,
+        height: u32,
+        sequence: f64,
+    ) -> Result<(), JsValue> {
+        if (self.config.width, self.config.height) != (width, height) {
+            // Configuring also sizes the canvas backing store.
+            self.config.width = width;
+            self.config.height = height;
+            self.surface.configure(&self.device, &self.config);
+        }
+        let texture = self.acquire()?;
+        let view = texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut frame = GpuFrame {
+            device: &self.device,
+            queue: &self.queue,
+            renderer: &mut self.renderer,
+            passes: &mut self.passes,
+            format: self.config.format,
+            canvas: &view,
+            size: (width, height),
+            held: Vec::new(),
+        };
+        passes::execute(&mut frame, plan, programs)?;
+        let done = self.done.clone();
+        self.queue
+            .on_submitted_work_done(move || done.lock().unwrap().push(sequence));
+        self.queue.present(texture);
+        Ok(())
+    }
+
+    /// Runs a plan whose last pass draws a new texture instead of the canvas, and binds the
+    /// texture as `id` for scenes to sample. The texture has the format every pass of the
+    /// surface draws, so a later frame samples it as it samples a plan texture.
+    fn render_image(
+        &mut self,
+        id: u64,
+        plan: &Plan,
+        programs: &crate::effect::Programs,
+        width: u32,
+        height: u32,
+    ) -> Result<(), JsValue> {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Urivf femtovg capture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut frame = GpuFrame {
+            device: &self.device,
+            queue: &self.queue,
+            renderer: &mut self.renderer,
+            passes: &mut self.passes,
+            format: self.config.format,
+            canvas: &view,
+            size: (width, height),
+            held: Vec::new(),
+        };
+        if let Err(error) = passes::execute(&mut frame, plan, programs) {
+            texture.destroy();
+            return Err(error);
+        }
+        self.textures.insert(id, texture);
+        Ok(())
+    }
+
+    /// Copies a texture this surface drew into a buffer and maps it. The promise resolves with
+    /// RGBA rows without the padding a buffer copy puts after each row.
+    fn read(&self, id: u64, width: u32, height: u32) -> js_sys::Promise {
+        let Some(texture) = self.textures.get(&id) else {
+            return js_sys::Promise::reject(&fail("image-read", "the image has no texture"));
+        };
+        let row = width * 4;
+        let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Urivf femtovg readback"),
+            size: u64::from(padded) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Urivf femtovg readback"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit([encoder.finish()]);
+        // A WebGPU canvas draws BGRA; the rows leave as RGBA either way.
+        let swap = self.config.format == wgpu::TextureFormat::Bgra8Unorm;
+        js_sys::Promise::new(&mut |resolve, reject| {
+            let mapped = buffer.clone();
+            buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| match result {
+                    Ok(()) => {
+                        let mut rows = Vec::with_capacity(row as usize * height as usize);
+                        let read = mapped.slice(..).get_mapped_range().map(|view| {
+                            for line in view.chunks_exact(padded as usize) {
+                                rows.extend_from_slice(&line[..row as usize]);
+                            }
+                        });
+                        mapped.unmap();
+                        mapped.destroy();
+                        if let Err(error) = read {
+                            let _ = reject.call1(&JsValue::NULL, &fail("image-read", error));
+                            return;
+                        }
+                        if swap {
+                            for pixel in rows.chunks_exact_mut(4) {
+                                pixel.swap(0, 2);
+                            }
+                        }
+                        let _ = resolve.call1(
+                            &JsValue::NULL,
+                            &js_sys::Uint8Array::from(rows.as_slice()),
+                        );
+                    }
+                    Err(error) => {
+                        mapped.destroy();
+                        let _ = reject.call1(&JsValue::NULL, &fail("image-read", error));
+                    }
+                });
+        })
+    }
+}

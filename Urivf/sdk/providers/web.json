@@ -201,7 +201,7 @@
       }
     },
     {
-      "id": "vello-webgpu",
+      "id": "femtovg-webgpu",
       "cohorts": [
         "web-react-dom-19.3.1"
       ],
@@ -209,13 +209,13 @@
         "target": "web",
         "runtime": "browser",
         "host": "react-dom",
-        "renderer": "vello-gpu",
+        "renderer": "femtovg-wgpu",
         "gpuBackend": "webgpu",
         "gpuImplementation": "browser-webgpu",
-        "profile": "vello-webgpu"
+        "profile": "femtovg-webgpu"
       },
       "status": "implemented",
-      "reason": "React DOM and Vello GPU WebGPU implementation",
+      "reason": "React DOM and femtovg WebGPU implementation",
       "executionOperatingSystems": [
         "browser"
       ],
@@ -223,16 +223,16 @@
         "wasm32"
       ],
       "artifactManifest": {
-        "entry": "@urivf/vello-web/runtime/manifest.json",
+        "entry": "@urivf/femtovg-web/runtime/manifest.json",
         "kind": "binary",
         "required": [
-          "vello-web.mjs",
-          "vello-web.wasm"
+          "femtovg-web.mjs",
+          "femtovg-web.wasm"
         ]
       },
       "nativeAbi": {
         "host": null,
-        "vello": 7
+        "femtovg": 8
       },
       "wireAbi": 10,
       "capabilities": {
@@ -254,7 +254,7 @@
       },
       "qualification": {
         "status": "notVerified",
-        "scope": "Browser Vello GPU/WebGPU implementation",
+        "scope": "Browser femtovg/WebGPU implementation",
         "architectures": [],
         "evidence": [],
         "limitations": [
@@ -264,7 +264,7 @@
       }
     },
     {
-      "id": "vello-webgl2",
+      "id": "femtovg-webgl2",
       "cohorts": [
         "web-react-dom-19.3.1"
       ],
@@ -272,13 +272,13 @@
         "target": "web",
         "runtime": "browser",
         "host": "react-dom",
-        "renderer": "vello-gpu",
+        "renderer": "femtovg-wgpu",
         "gpuBackend": "webgl2",
         "gpuImplementation": "browser-webgl2",
-        "profile": "vello-webgl2"
+        "profile": "femtovg-webgl2"
       },
       "status": "implemented",
-      "reason": "React DOM and Vello GPU WebGL2 implementation",
+      "reason": "React DOM and femtovg WebGL2 implementation",
       "executionOperatingSystems": [
         "browser"
       ],
@@ -286,16 +286,16 @@
         "wasm32"
       ],
       "artifactManifest": {
-        "entry": "@urivf/vello-web/runtime/manifest.json",
+        "entry": "@urivf/femtovg-web/runtime/manifest.json",
         "kind": "binary",
         "required": [
-          "vello-web.mjs",
-          "vello-web.wasm"
+          "femtovg-web.mjs",
+          "femtovg-web.wasm"
         ]
       },
       "nativeAbi": {
         "host": null,
-        "vello": 7
+        "femtovg": 8
       },
       "wireAbi": 10,
       "capabilities": {
@@ -317,7 +317,7 @@
       },
       "qualification": {
         "status": "notVerified",
-        "scope": "Browser Vello GPU/WebGL2 implementation",
+        "scope": "Browser femtovg/WebGL2 implementation",
         "architectures": [],
         "evidence": [],
         "limitations": [

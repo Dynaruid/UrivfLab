@@ -5,8 +5,8 @@ import type { RenderFailureStage, WebRenderMode, WebRenderPath } from './render-
 type Timing =
   | 'mainSubmit'
   | 'encode'
-  | 'velloStage'
-  | 'velloPresent'
+  | 'femtovgStage'
+  | 'femtovgPresent'
   | 'workerDecode'
   | 'workerRegistration'
   | 'workerReplay'
@@ -43,16 +43,16 @@ export class WebRenderTelemetry {
   private readonly unsupportedOpcodes = new Set<number>();
   /** What the renderer refused about those commands, such as `blend mode clear`. */
   private readonly unsupportedReasons = new Set<string>();
-  /** Image texture bytes a Vello surface holds. Text is glyphs and holds none. */
+  /** Image texture bytes a femtovg surface holds. Text is glyphs and holds none. */
   textureBytes = 0;
   /** Distinct visible paragraphs summed over accepted frames and surfaces. */
   paragraphRequests = 0;
-  /** Glyphs a Vello surface drew from paragraph layouts, summed the same way. */
+  /** Glyphs a femtovg surface drew from paragraph layouts, summed the same way. */
   glyphs = 0;
   /**
-   * Effects a Vello surface ran, summed over frames. `appPrograms` are an app's own WGSL
+   * Effects a femtovg surface ran, summed over frames. `appPrograms` are an app's own WGSL
    * effects, `counterparts` the WGSL counterparts SkSL effects carry, `builtins` the SDK's
-   * blurs and color matrices; `velloBlurs` are layer blurs Vello draws itself.
+   * blurs and color matrices; `femtovgBlurs` are layer blurs femtovg draws itself.
    * `shaderPaints` are draws that filled with what an SkSL paint's counterpart generated.
    */
   readonly effects = {
@@ -62,10 +62,10 @@ export class WebRenderTelemetry {
     appPrograms: 0,
     counterparts: 0,
     builtins: 0,
-    velloBlurs: 0,
+    femtovgBlurs: 0,
     shaderPaints: 0,
   };
-  /** GPU passes the last Vello frame took: scenes, region copies and effect programs. */
+  /** GPU passes the last femtovg frame took: scenes, region copies and effect programs. */
   framePasses = 0;
   path: WebRenderPath | undefined;
   workerIsolated: boolean | undefined;

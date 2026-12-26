@@ -26,8 +26,8 @@ export interface ProviderAbi {
   readonly host: number | null;
   /** CanvasKit adapter ABI of a profile that draws with Skia. */
   readonly skia?: number;
-  /** Loader ABI of a profile that draws with Vello. */
-  readonly vello?: number;
+  /** Loader ABI of a profile that draws with femtovg. */
+  readonly femtovg?: number;
 }
 export interface ProviderCapabilities {
   readonly rendering: Readonly<{
@@ -111,7 +111,7 @@ export interface ProviderCompatibility {
   readonly sdkVersion: string;
   readonly protocolVersion: number;
   readonly skiaAbi: number;
-  readonly velloAbi: number;
+  readonly femtovgAbi: number;
   readonly wireAbi: number;
 }
 const targets: readonly PlatformId[] = ['web'];
@@ -124,7 +124,7 @@ const compatibility: ProviderCompatibility = {
   sdkVersion,
   protocolVersion: 1,
   skiaAbi: 1,
-  velloAbi: 7,
+  femtovgAbi: 8,
   wireAbi: 10,
 };
 function record(value: unknown, label: string): Record<string, unknown> {
@@ -186,15 +186,15 @@ function equal(left: unknown, right: unknown): boolean {
 function abi(
   value: unknown,
   renderer: unknown,
-  expected: Pick<ProviderCompatibility, 'skiaAbi' | 'velloAbi'>,
+  expected: Pick<ProviderCompatibility, 'skiaAbi' | 'femtovgAbi'>,
 ): ProviderAbi {
   const input = record(value, 'nativeAbi');
-  const vello = renderer === 'vello-gpu';
-  const name = vello ? 'vello' : 'skia';
+  const femtovg = renderer === 'femtovg-wgpu';
+  const name = femtovg ? 'femtovg' : 'skia';
   keys(input, ['host', name], 'nativeAbi');
-  const declared = integer(input[name], vello ? 'Vello loader ABI' : 'Skia ABI');
-  if (declared !== (vello ? expected.velloAbi : expected.skiaAbi))
-    throw new Error(`Incompatible provider ${vello ? 'Vello loader' : 'Skia'} ABI`);
+  const declared = integer(input[name], femtovg ? 'femtovg loader ABI' : 'Skia ABI');
+  if (declared !== (femtovg ? expected.femtovgAbi : expected.skiaAbi))
+    throw new Error(`Incompatible provider ${femtovg ? 'femtovg loader' : 'Skia'} ABI`);
   return Object.freeze({
     host: input.host === null ? null : integer(input.host, 'host ABI'),
     [name]: declared,
@@ -207,7 +207,7 @@ function artifact(value: unknown): ProviderArtifactReference {
     !['binary', 'recipe'].includes(input.kind as string) ||
     (input.entry !== null &&
       (typeof input.entry !== 'string' ||
-        !/^@urivf\/(sdk|skia-web|vello-web)\/[A-Za-z0-9_./-]+\.json$/.test(input.entry) ||
+        !/^@urivf\/(sdk|skia-web|femtovg-web)\/[A-Za-z0-9_./-]+\.json$/.test(input.entry) ||
         input.entry.includes('..')))
   )
     throw new Error('Invalid artifact manifest entry/kind');
@@ -758,25 +758,25 @@ export function createProviderRegistry(): ProviderRegistry {
     },
     qualification,
   };
-  // Vello draws the frame, lays out text, decodes images and captures pictures with its own
+  // femtovg draws the frame, lays out text, decodes images and captures pictures with its own
   // runtime, so the profile requires no CanvasKit file.
-  const vello = (profile: 'vello-webgpu' | 'vello-webgl2', api: string) => ({
+  const femtovg = (profile: 'femtovg-webgpu' | 'femtovg-webgl2', api: string) => ({
     id: profile,
     cohorts: [cohort.id],
     identity: identify(profile),
     status: 'implemented',
-    reason: 'React DOM and Vello GPU ' + api + ' implementation',
+    reason: 'React DOM and femtovg ' + api + ' implementation',
     executionOperatingSystems: ['browser'],
     ...resources,
     artifactManifest: {
-      entry: '@urivf/vello-web/runtime/manifest.json',
+      entry: '@urivf/femtovg-web/runtime/manifest.json',
       kind: 'binary',
-      required: ['vello-web.mjs', 'vello-web.wasm'],
+      required: ['femtovg-web.mjs', 'femtovg-web.wasm'],
     },
-    nativeAbi: { host: null, vello: compatibility.velloAbi },
+    nativeAbi: { host: null, femtovg: compatibility.femtovgAbi },
     qualification: {
       ...qualification,
-      scope: 'Browser Vello GPU/' + api + ' implementation',
+      scope: 'Browser femtovg/' + api + ' implementation',
       limitations: [
         'Draws clear, affine transforms, rectangle clips, solid rectangles and nested pictures; other commands are skipped and reported',
         'Direct presentation only; worker rendering, platform-view layers and device-loss recovery are not implemented',
@@ -827,8 +827,8 @@ export function createProviderRegistry(): ProviderRegistry {
           executionOperatingSystems: ['browser'],
           ...resources,
         },
-        vello('vello-webgpu', 'WebGPU'),
-        vello('vello-webgl2', 'WebGL2'),
+        femtovg('femtovg-webgpu', 'WebGPU'),
+        femtovg('femtovg-webgl2', 'WebGL2'),
       ],
     },
   ]);

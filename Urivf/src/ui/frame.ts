@@ -149,7 +149,7 @@ function resource(value: ResourceId): ResourceId {
 }
 export const paintFrameLimits = Object.freeze({ commands: 4096, bytes: 512 * 1024, layers: 32 });
 /** What one scene may hold before it is divided into frames and pictures. These stop a runaway
- * recording; `commands` is also what the Vello interpreter expands from one frame. */
+ * recording; `commands` is also what the femtovg interpreter expands from one frame. */
 export const sceneLimits = Object.freeze({ commands: 1 << 20, layers: 1 << 16 });
 /** Expanded wire records, shared by picture batching and final frame admission. */
 export function paintCommandRecordCount(command: PaintCommand): number {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The renderer backend contract: the same cases against the Ganesh backend and the Vello
+// The renderer backend contract: the same cases against the Ganesh backend and the femtovg
 // backend, which has every service of its own and starts no CanvasKit.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,8 +9,8 @@ import { WebSkiaLibrary } from '@urivf/skia-web/library';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { freezeFrame } from '@urivf/core/ui/frame';
 import { ganeshBackend } from '../sdk/dist/backends/browser/ganesh/backend.js';
-import { velloBackend } from '../sdk/dist/backends/browser/vello/backend.js';
-import { testImage, velloRuntime } from './vello-node-runtime.mjs';
+import { femtovgBackend } from '../sdk/dist/backends/browser/femtovg/backend.js';
+import { testImage, femtovgRuntime } from './femtovg-node-runtime.mjs';
 
 const asset = (name) =>
   fs.readFileSync(
@@ -29,7 +29,7 @@ const metrics = Object.freeze({
   nativeSurfaceGeneration: null,
 });
 const root = new URL('https://app.example/runtime/');
-const noVelloRuntime = async () => assert.fail('no display opens here');
+const noFemtovgRuntime = async () => assert.fail('no display opens here');
 
 /** A started CanvasKit, as the loader of a build hands it to a backend. */
 async function canvasKitRuntime() {
@@ -45,8 +45,10 @@ async function canvasKitRuntime() {
 
 const backends = {
   'ganesh-webgl2': async () => ganeshBackend(await canvasKitRuntime(), root),
-  'vello-webgpu': async () =>
-    velloBackend('vello-webgpu', 'webgpu', noVelloRuntime, { runtime: await velloRuntime() }),
+  'femtovg-webgpu': async () =>
+    femtovgBackend('femtovg-webgpu', 'webgpu', noFemtovgRuntime, {
+      runtime: await femtovgRuntime(),
+    }),
 };
 
 /** Opens a backend and binds the registry of a view, as app start does. */
@@ -163,8 +165,8 @@ test('Ganesh has a worker route and draws captures on its own context', async (t
   assert.equal(counts.canvases, 1);
 });
 
-test('Vello has every service of its own and asks for no canvas', async (t) => {
-  const { backend, counts } = await open(t, backends['vello-webgpu']);
+test('femtovg has every service of its own and asks for no canvas', async (t) => {
+  const { backend, counts } = await open(t, backends['femtovg-webgpu']);
   assert.equal(backend.workerRoute, undefined);
   assert.equal(backend.dialogWindows, true);
   assert.deepEqual(backend.borrowedServices, []);
@@ -188,7 +190,7 @@ test('Vello has every service of its own and asks for no canvas', async (t) => {
   picture.retire();
   backend.pictures.retirePictures();
 
-  // A font asset and an image asset both go to the store of the Vello module. A font named
+  // A font asset and an image asset both go to the store of the femtovg module. A font named
   // by no family takes the name its file gives, and a fallback family is kept once.
   const font = backend.images.decode(
     { id: 'font', kind: 'font', sha256: '', fontFamily: 'Noto Sans KR' },
@@ -209,7 +211,7 @@ test('Vello has every service of its own and asks for no canvas', async (t) => {
   assert.deepEqual([width, height], [8, 6]);
   assert.throws(
     () => backend.images.decode({ id: 'bad', kind: 'font', sha256: '' }, new Uint8Array(64)),
-    (error) => error.name === 'VelloError' && error.stage === 'text-font',
+    (error) => error.name === 'FemtovgError' && error.stage === 'text-font',
   );
   const codec = await backend.images.instantiateCodec(testImage('frames.gif'));
   assert.deepEqual([codec.frameCount, codec.repetitionCount], [3, 2]);
@@ -222,27 +224,27 @@ test('Vello has every service of its own and asks for no canvas', async (t) => {
   // that is read back later cannot give.
   assert.throws(
     () => backend.pictures.rasterPlatformView(red(), { start: 0, end: 1 }, { x: 0, y: 0 }),
-    /vello-webgpu has no pixels for the foreground of a native platform view/,
+    /femtovg-webgpu has no pixels for the foreground of a native platform view/,
   );
   assert.equal(counts.canvases, 0);
 
-  // WebGL2 Vello cannot draw into the canvas of another window.
-  const webgl2 = velloBackend('vello-webgl2', 'webgl2', noVelloRuntime, {
-    runtime: await velloRuntime(),
+  // WebGL2 femtovg cannot draw into the canvas of another window.
+  const webgl2 = femtovgBackend('femtovg-webgl2', 'webgl2', noFemtovgRuntime, {
+    runtime: await femtovgRuntime(),
   });
   const { backend: inView } = await open(t, async () => webgl2);
   assert.equal(inView.dialogWindows, false);
 });
 
-test('a Vello view whose runtime did not start says so in each service', async (t) => {
+test('a femtovg view whose runtime did not start says so in each service', async (t) => {
   const { backend, counts } = await open(t, async () =>
-    velloBackend('vello-webgpu', 'webgpu', noVelloRuntime),
+    femtovgBackend('femtovg-webgpu', 'webgpu', noFemtovgRuntime),
   );
   // Nothing is borrowed and nothing waits for CanvasKit: the display reports the runtime.
   assert.deepEqual(backend.borrowedServices, []);
   assert.deepEqual(backend.unavailableServices, []);
   assert.equal(backend.diagnostics.text.paragraphs, 0);
-  const fails = (call) => assert.throws(call, /The Vello runtime did not start/);
+  const fails = (call) => assert.throws(call, /The femtovg runtime did not start/);
   fails(() => backend.fonts.registerFont('Family', asset('NotoSansKR.ttf')));
   fails(() => backend.fonts.registerFallbackFont(undefined, asset('NotoSansKR.ttf')));
   fails(() =>

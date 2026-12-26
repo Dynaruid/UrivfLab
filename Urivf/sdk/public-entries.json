@@ -33,7 +33,7 @@
     "backends/tauri.ts",
     "backends/tauri-fetch.ts",
     "backends/backend-contract.ts",
-    { "./testing/vello-backend": "backends/browser/vello/backend.ts" }
+    { "./testing/femtovg-backend": "backends/browser/femtovg/backend.ts" }
   ],
   "exports": {
     "./bindings": { "types": "./bindings/client.d.ts", "default": "./bindings/client.js" },

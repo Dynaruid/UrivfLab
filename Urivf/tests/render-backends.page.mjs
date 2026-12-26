@@ -11,20 +11,24 @@ import { openApplication } from '/Urivf/sdk/dist/frontend/dom/application.js';
 
 const query = new URL(location.href).searchParams;
 const build = query.get('build');
-const vello = {
-  renderProfiles: ['vello-webgpu', 'vello-webgl2'],
-  velloRoot: new URL('/Urivf/engine/vello-web/dist/runtime/', location.href),
+const femtovg = {
+  renderProfiles: ['femtovg-webgpu', 'femtovg-webgl2'],
+  femtovgRoot: new URL('/Urivf/engine/femtovg-web/dist/runtime/', location.href),
 };
 const ganesh = {
   renderProfiles: ['ganesh-webgl2'],
   canvasKitRoot: new URL('/canvaskit/', location.href),
 };
-/** What the build supplies: the Vello runtime alone, CanvasKit alone, or both. */
+/** What the build supplies: the femtovg runtime alone, CanvasKit alone, or both. */
 const supply =
-  build === 'vello'
-    ? vello
+  build === 'femtovg'
+    ? femtovg
     : build === 'both'
-      ? { ...ganesh, ...vello, renderProfiles: [...ganesh.renderProfiles, ...vello.renderProfiles] }
+      ? {
+          ...ganesh,
+          ...femtovg,
+          renderProfiles: [...ganesh.renderProfiles, ...femtovg.renderProfiles],
+        }
       : ganesh;
 /**
  * The fonts of a build that shows text: fixed files, Latin first and Korean after it, each

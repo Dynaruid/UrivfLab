@@ -24,7 +24,7 @@
     "@urivf/platform-web": "file:.urivf/supply/urivf-platform-web-0.1.0.tgz",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "@urivf/vello-web": "file:.urivf/supply/urivf-vello-web-0.1.0.tgz",
+    "@urivf/femtovg-web": "file:.urivf/supply/urivf-femtovg-web-0.1.0.tgz",
     "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0.tgz"
   },
   "devDependencies": {
@@ -82,8 +82,8 @@
     "crossOriginIsolated": true,
     "renderProfiles": [
       "ganesh-webgl2",
-      "vello-webgpu",
-      "vello-webgl2"
+      "femtovg-webgpu",
+      "femtovg-webgl2"
     ],
     "targets": {
       "web": {}

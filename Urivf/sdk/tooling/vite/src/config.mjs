@@ -14,7 +14,7 @@ import {
   readApp,
   canvasKitDirectory,
   renderSupply,
-  velloDirectory,
+  femtovgDirectory,
 } from './runner.mjs';
 import { mediaType } from './content.mjs';
 import { createDevUpdates } from './dev-updates.mjs';
@@ -97,7 +97,7 @@ export function defineAppConfig(directory, overrides = {}) {
 /** The SDK backend module of each renderer, as `render-backends.js` imports it. */
 const backendModules = {
   '@urivf/skia-web': { folder: 'ganesh', profiles: 'a Ganesh profile' },
-  '@urivf/vello-web': { folder: 'vello', profiles: 'a Vello profile' },
+  '@urivf/femtovg-web': { folder: 'femtovg', profiles: 'a femtovg profile' },
 };
 
 /**
@@ -290,7 +290,7 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
       pwa: pwa(),
       renderProfiles: deployment.metadata.renderProfiles,
       ...(value.runtime ? { canvasKitRuntime: canvasKitDirectory } : {}),
-      ...(value.vello ? { velloRuntime: velloDirectory } : {}),
+      ...(value.femtovg ? { femtovgRuntime: femtovgDirectory } : {}),
       assets: deployment.metadata.assets,
     });
     const adapters = readFeatures(value, target).filter((feature) => feature.adapter);

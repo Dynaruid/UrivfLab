@@ -36,23 +36,25 @@ npm run run "--" --target windows
 
 ### 렌더 프로필 비교
 
-Testbed 3의 웹 주소에 `?profile=vello-webgpu&renderMode=direct` 또는 `?profile=vello-webgl2&renderMode=direct`를 붙입니다. 쿼리를 지우고 다시 열면 기본 Ganesh로 돌아갑니다. 다른 앱은 package.json의 `urivf.renderProfiles`를 아래처럼 지정하고 다시 빌드합니다. 첫 항목이 기본값이며 설정을 생략하면 Ganesh만 공급합니다.
+**femtovg 프로필은 아직 만드는 중입니다.** 한 가지 색의 도형만 그리고, 프레임에 글자, 이미지, 그라디언트, 레이어, 효과가 있으면 뷰를 멈춥니다. 그래서 아직 앱 화면을 그리지 못합니다. 앱은 `ganesh-webgl2`로 실행합니다.
+
+Testbed 3의 웹 주소에 `?profile=femtovg-webgpu&renderMode=direct` 또는 `?profile=femtovg-webgl2&renderMode=direct`를 붙입니다. 쿼리를 지우고 다시 열면 기본 Ganesh로 돌아갑니다. 다른 앱은 package.json의 `urivf.renderProfiles`를 아래처럼 지정하고 다시 빌드합니다. 첫 항목이 기본값이며 설정을 생략하면 Ganesh만 공급합니다.
 
 ```json
-{ "renderProfiles": ["ganesh-webgl2", "vello-webgpu", "vello-webgl2"] }
+{ "renderProfiles": ["ganesh-webgl2", "femtovg-webgpu", "femtovg-webgl2"] }
 ```
 
 | 프로필 | 실행 방식 | 브라우저 요건 | 확인 범위 |
 | --- | --- | --- | --- |
 | ganesh-webgl2 | direct, auto, worker | WebGL2 | 기존 기본값 |
-| vello-webgpu | direct, auto는 direct | WebGPU와 WebAssembly SIMD. WebGPU가 있는 브라우저에는 SIMD도 있음 | Windows Chromium·WebView2, 보안 컨텍스트와 WebGPU 어댑터 필요 |
-| vello-webgl2 | direct, auto는 direct | WebGL2와 WebAssembly SIMD: Chrome 91, Firefox 89, Safari 16.4 이상 | Windows Chromium·WebView2, 대화상자는 앱 안에서 표시 |
+| femtovg-webgpu | direct, auto는 direct | WebGPU와 WebAssembly SIMD. WebGPU가 있는 브라우저에는 SIMD도 있음 | Windows Chromium, 보안 컨텍스트와 WebGPU 어댑터 필요 |
+| femtovg-webgl2 | direct, auto는 direct | WebGL2와 WebAssembly SIMD: Chrome 91, Firefox 89, Safari 16.4 이상 | Windows Chromium, 대화상자는 앱 안에서 표시 |
 
-Vello 런타임은 WebAssembly SIMD로 컴파일합니다. SIMD가 없는 브라우저에서 Vello 프로필은 런타임을 받지 않고 `wasm-simd` 오류로 멈춥니다.
+femtovg 런타임은 WebAssembly SIMD로 컴파일합니다. SIMD가 없는 브라우저에서 femtovg 프로필은 런타임을 받지 않고 `wasm-simd` 오류로 멈춥니다.
 
-Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh와 Vello WebGL2가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다. 두 Vello 프로필은 이제 wgpu의 같은 실행기로 그립니다. WebView2와 Android WebView의 Vello 결과는 그 전의 전용 WebGL2 렌더러로 얻은 것이고, 통합 뒤에는 Windows Chromium에서만 다시 확인했습니다.
+Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다. femtovg 프로필은 Windows Chromium에서만 실행해 봤습니다.
 
-Vello는 선택형입니다. Vello 뷰는 CanvasKit을 불러오지 않습니다. 이미지 디코딩, 캡처, 경로 질의와 문단 조판을 Vello 런타임이 하고 글자는 글리프로 그립니다. 폰트는 TrueType, OpenType, WOFF와 WOFF2를 받습니다. 글자의 위치와 줄바꿈은 Ganesh와 같고 가장자리 농도는 조금 다릅니다. Tauri의 OS 컨트롤 위에 그리는 전경은 Vello 프로필에서 도형으로 옮길 수 있는 것만 나옵니다. Vello 프로필만 선언한 앱은 CanvasKit과 Skia 패키지를 설치하지도 배포하지도 않으며, 그래서 Tauri의 OS 컨트롤은 쓸 수 없습니다. 두 Vello 프로필은 공통 WGSL 패스로 레이어와 배경에 팽창·침식, sRGB 변환과 지정색 합성(`srcOver`)을 적용합니다. 이미지 색 필터, 회전한 런타임 셰이더, 경로 차집합 클립과 투명 픽셀까지 덮어쓰는 합성도 지원합니다. WGSL 대응이 없는 SkSL이나 GLSL 전용 효과 등은 거절합니다. 실패 시 자동 전환하지 않으며, WebGPU나 WebGL2 중 하나가 없을 때 다른 API로 바꿔 열지도 않습니다. [설정과 제약](Urivf/sdk/tooling/cli/README.ko.md) · [기기별 확인 결과](history/26/12/19/work5-summary.md#플랫폼별-확인-결과)
+femtovg는 선택형입니다. femtovg 뷰는 CanvasKit을 불러오지 않습니다. 이미지 디코딩, 경로 질의와 문단 조판을 femtovg 런타임이 합니다. 폰트는 TrueType, OpenType, WOFF와 WOFF2를 받고, 줄바꿈은 Ganesh와 같습니다. Tauri의 OS 컨트롤 위에 그리는 전경은 femtovg 프로필에서 도형으로 옮길 수 있는 것만 나옵니다. femtovg 프로필만 선언한 앱은 CanvasKit과 Skia 패키지를 설치하지도 배포하지도 않으며, 그래서 Tauri의 OS 컨트롤은 쓸 수 없습니다. 실패 시 자동 전환하지 않으며, WebGPU나 WebGL2 중 하나가 없을 때 다른 API로 바꿔 열지도 않습니다. [설정과 제약](Urivf/sdk/tooling/cli/README.ko.md) · [기기별 확인 결과](history/26/12/19/work5-summary.md#플랫폼별-확인-결과)
 
 ### 샘플 배포 헬퍼
 
@@ -85,7 +87,7 @@ npx.cmd --no-install urivf create-package packages/greetings --name @demo/greeti
 | [플랫폼](Urivf/platform/) | [공통 Rust API](Urivf/platform/core/), [Web 어댑터](Urivf/platform/web/), [SDK 기본 Wasm](Urivf/platform/web/default/), [공통 Tauri 호스트](Urivf/platform/tauri/). Windows·Android·Linux·macOS·iOS 구현은 `Urivf/platform/<os>/`에, Apple 공용 코드는 `Urivf/platform/apple/`에 있습니다. |
 | [렌더링 엔진](Urivf/engine/) · [빌드 도구](Urivf/eng/) | Web·Tauri WebView 공용 CanvasKit 렌더러와 SDK·샘플 빌드 스크립트 |
 | [Skia](Urivf/engine/skia-web/README.ko.md) | CanvasKit 공급과 렌더링 |
-| [Vello](Urivf/engine/vello-web/README.ko.md) | 선택형 Vello WebGPU·WebGL2 렌더링 |
+| [femtovg](Urivf/engine/femtovg-web/README.ko.md) | 선택형 femtovg WebGPU·WebGL2 렌더링 |
 | [CLI](Urivf/sdk/tooling/cli/README.ko.md) | 앱 생성, SDK 공급과 타깃별 명령 |
 | [Testbed 3](sample/urivf-testbed-app-3/README.ko.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.ko.md), [Shallow water](sample/urivf-shallow-water-app/README.ko.md), [Backdrop opacity](sample/urivf-backdrop-opacity-app/README.ko.md) | 샘플 앱 |
 | [Web·Tauri 빌드 개편](history/26/11/23/work-summary.md) | 빌드 개편과 플랫폼 결과 |

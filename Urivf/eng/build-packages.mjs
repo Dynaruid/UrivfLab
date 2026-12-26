@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { shaderAssetImports } from './shader-assets.mjs';
 import { buildWebTaffy, taffyBuildInputs, taffyOutput } from './build-taffy.mjs';
-import { buildWebVello, velloBuildInputs } from './build-vello.mjs';
+import { buildWebFemtovg, femtovgBuildInputs } from './build-femtovg.mjs';
 import { buildBindingParser, sdkBindings } from './build-bindings.mjs';
 import { buildModeReads } from './build-mode-reads.mjs';
 import { runTypeScriptCompiler } from '../sdk/tooling/contracts/src/typescript-compiler.cjs';
@@ -32,12 +32,12 @@ const engines = new Map([
     },
   ],
   [
-    '@urivf/vello-web',
+    '@urivf/femtovg-web',
     {
-      name: 'Vello',
-      stage: 'vello-wasm',
-      inputs: velloBuildInputs,
-      install: buildWebVello,
+      name: 'femtovg',
+      stage: 'femtovg-wasm',
+      inputs: femtovgBuildInputs,
+      install: buildWebFemtovg,
       tools: wasmBindgenCommand,
     },
   ],

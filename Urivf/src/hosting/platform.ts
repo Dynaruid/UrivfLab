@@ -15,7 +15,7 @@ export type PlatformId = 'web' | 'ios' | 'android' | 'windows' | 'macos' | 'linu
 export type RuntimeId = 'browser' | 'hermes' | 'v8' | 'jsc';
 export type HostKind = 'react-dom' | 'fabric' | 'native-hermes' | 'native-jsc';
 export type ReactNativePlatform = Exclude<PlatformId, 'web'>;
-export type RendererKind = 'skia-graphite' | 'skia-ganesh' | 'vello-gpu';
+export type RendererKind = 'skia-graphite' | 'skia-ganesh' | 'femtovg-wgpu';
 export type GpuBackend = 'webgl2' | 'webgpu' | 'vulkan' | 'metal' | 'd3d12' | 'opengl';
 export interface BackendIdentity {
   readonly target: PlatformId;

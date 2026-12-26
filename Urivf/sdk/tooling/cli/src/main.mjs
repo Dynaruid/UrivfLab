@@ -14,7 +14,7 @@ import { platforms } from './tauri-platforms.mjs';
 const usage = [
   'Usage: urivf create <directory> [--name AppName] [--platforms web,android,ios,windows,macos,linux | --target both|web|<os>]',
   '              [--designs none|material|cupertino|material,cupertino] [--packages <directory>]',
-  '              [--static] [--no-backend] [--render-profiles ganesh-webgl2,vello-webgpu,vello-webgl2]',
+  '              [--static] [--no-backend] [--render-profiles ganesh-webgl2,femtovg-webgpu,femtovg-webgl2]',
   '       urivf create-package <directory> [--name <npm-name>]',
   '       urivf bindings <crate-directory>',
   '       urivf platform add <os> --app <app> [--packages <directory>]',

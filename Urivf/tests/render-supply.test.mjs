@@ -25,7 +25,7 @@ import { createApp } from '../sdk/tooling/cli/src/create-app.mjs';
 
 const urivf = fileURLToPath(new URL('..', import.meta.url));
 const ganesh = ['ganesh-webgl2'];
-const vello = ['vello-webgpu', 'vello-webgl2'];
+const femtovg = ['femtovg-webgpu', 'femtovg-webgl2'];
 
 test("the tooling's profile table is the SDK's", () => {
   assert.deepEqual(
@@ -33,26 +33,26 @@ test("the tooling's profile table is the SDK's", () => {
     Object.fromEntries(Object.entries(webRenderProfiles).map(([id, p]) => [id, p.renderer])),
   );
   assert.equal(defaultWebProfile, 'ganesh-webgl2');
-  assert.deepEqual(Object.keys(rendererPackages).sort(), ['skia-ganesh', 'vello-gpu']);
+  assert.deepEqual(Object.keys(rendererPackages).sort(), ['femtovg-wgpu', 'skia-ganesh']);
 });
 
 test('an app installs the renderer packages of its profiles and no other', () => {
   for (const [profiles, packages] of [
     [undefined, ['@urivf/skia-web']],
     [ganesh, ['@urivf/skia-web']],
-    [['vello-webgpu'], ['@urivf/vello-web']],
-    [['vello-webgl2'], ['@urivf/vello-web']],
-    [vello, ['@urivf/vello-web']],
+    [['femtovg-webgpu'], ['@urivf/femtovg-web']],
+    [['femtovg-webgl2'], ['@urivf/femtovg-web']],
+    [femtovg, ['@urivf/femtovg-web']],
     [
-      ['vello-webgl2', 'ganesh-webgl2'],
-      ['@urivf/skia-web', '@urivf/vello-web'],
+      ['femtovg-webgl2', 'ganesh-webgl2'],
+      ['@urivf/skia-web', '@urivf/femtovg-web'],
     ],
   ]) {
     const config = profiles ? { renderProfiles: profiles } : {};
     const supplied = suppliedRenderers(config);
     assert.deepEqual(supplied.packages, packages, String(profiles));
     assert.equal(supplied.ganesh, packages.includes('@urivf/skia-web'));
-    assert.equal(supplied.vello, packages.includes('@urivf/vello-web'));
+    assert.equal(supplied.femtovg, packages.includes('@urivf/femtovg-web'));
     const build = renderSupply(config);
     assert.deepEqual(build.packages, packages);
     assert.deepEqual(
@@ -61,7 +61,7 @@ test('an app installs the renderer packages of its profiles and no other', () =>
     );
     assert.equal(build.profile, (profiles ?? ganesh)[0]);
   }
-  assert.throws(() => suppliedRenderers({ renderProfiles: ['vello-metal'] }), /vello-metal/);
+  assert.throws(() => suppliedRenderers({ renderProfiles: ['femtovg-metal'] }), /femtovg-metal/);
 });
 
 const viewApp = (renderProfiles, windows, platforms) => ({
@@ -70,9 +70,9 @@ const viewApp = (renderProfiles, windows, platforms) => ({
   targets: { native: { windows } },
 });
 
-test('a Vello-only app gets no Skia foreground, and its native build says why', () => {
+test('a femtovg-only app gets no Skia foreground, and its native build says why', () => {
   const windows = [{ label: 'main', windowsPlatformViews: ['urivf.win32.edit'] }];
-  const both = viewApp([...vello, ...ganesh], windows);
+  const both = viewApp([...femtovg, ...ganesh], windows);
   assert.deepEqual(platformViewSystems(both), ['windows']);
   assert.ok(featureNames(both).includes(foregroundName));
   assert.ok(!featureNames(both, 'web').includes(foregroundName));
@@ -80,23 +80,23 @@ test('a Vello-only app gets no Skia foreground, and its native build says why', 
   // The default profile is Ganesh.
   assert.ok(featureNames(viewApp(undefined, windows)).includes(foregroundName));
 
-  const alone = viewApp(vello, [
+  const alone = viewApp(femtovg, [
     { label: 'main', androidPlatformViews: true, applePlatformViews: true },
   ]);
   assert.deepEqual(platformViewSystems(alone), ['android', 'macos', 'ios']);
   assert.ok(!featureNames(alone).includes(foregroundName));
   const reason = nativeForegroundRefusal(alone);
-  assert.match(reason, /only Vello profiles/);
+  assert.match(reason, /only femtovg profiles/);
   assert.match(reason, /android, macos, ios/);
   assert.match(reason, /@urivf\/skia-foreground/);
   assert.match(reason, /ganesh-webgl2/);
 
   // Views on a platform the app does not build for are no reason to refuse.
-  assert.equal(nativeForegroundRefusal(viewApp(vello, windows, ['web', 'android'])), undefined);
-  assert.equal(nativeForegroundRefusal(viewApp(vello, [{ label: 'main' }])), undefined);
+  assert.equal(nativeForegroundRefusal(viewApp(femtovg, windows, ['web', 'android'])), undefined);
+  assert.equal(nativeForegroundRefusal(viewApp(femtovg, [{ label: 'main' }])), undefined);
 });
 
-test('the Tauri host refuses a Vello-only app with OS controls before it builds anything', () => {
+test('the Tauri host refuses a femtovg-only app with OS controls before it builds anything', () => {
   const host = fs.readFileSync(path.join(urivf, 'sdk/tooling/cli/src/tauri-host.mjs'), 'utf8');
   const start = host.indexOf('export function inspectTauriBackend(');
   assert.ok(start > 0);
@@ -128,10 +128,10 @@ test('urivf create installs the renderer of the profiles it is given', (t) => {
   const plain = created('Default');
   assert.equal(plain.urivf.renderProfiles, undefined);
   assert.deepEqual(renderers(plain), ['@urivf/skia-web']);
-  const gpu = created('Vello', vello);
-  assert.deepEqual(gpu.urivf.renderProfiles, vello);
-  assert.deepEqual(renderers(gpu), ['@urivf/vello-web']);
-  const mixed = created('Mixed', ['vello-webgpu', 'ganesh-webgl2']);
-  assert.deepEqual(renderers(mixed), ['@urivf/skia-web', '@urivf/vello-web']);
-  assert.throws(() => created('Unknown', ['vello-metal']));
+  const gpu = created('femtovg', femtovg);
+  assert.deepEqual(gpu.urivf.renderProfiles, femtovg);
+  assert.deepEqual(renderers(gpu), ['@urivf/femtovg-web']);
+  const mixed = created('Mixed', ['femtovg-webgpu', 'ganesh-webgl2']);
+  assert.deepEqual(renderers(mixed), ['@urivf/skia-web', '@urivf/femtovg-web']);
+  assert.throws(() => created('Unknown', ['femtovg-metal']));
 });

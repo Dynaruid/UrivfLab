@@ -262,7 +262,7 @@ export interface WebApplicationOptions extends Omit<
   readonly assetsRoot: URL;
   /**
    * Directory of the CanvasKit runtime, when the build supplies it: a Ganesh profile draws
-   * with it, and a Vello profile takes text, images, captures and path queries from it.
+   * with it, and a femtovg profile takes text, images, captures and path queries from it.
    */
   readonly canvasKitRoot?: NonNullable<WebRenderSupply['canvasKitRoot']>;
   /** The manifest in that directory. The view that needs CanvasKit fetches it when omitted. */
@@ -271,9 +271,9 @@ export interface WebApplicationOptions extends Omit<
    * Render profiles the build supplies, the app default first. Omit for `ganesh-webgl2` alone.
    */
   readonly renderProfiles?: NonNullable<WebRenderSupply['renderProfiles']>;
-  /** Directory of the Vello runtime, when the build supplies a Vello profile. */
-  readonly velloRoot?: NonNullable<WebRenderSupply['velloRoot']>;
-  readonly velloManifest?: NonNullable<WebRenderSupply['velloManifest']>;
+  /** Directory of the femtovg runtime, when the build supplies a femtovg profile. */
+  readonly femtovgRoot?: NonNullable<WebRenderSupply['femtovgRoot']>;
+  readonly femtovgManifest?: NonNullable<WebRenderSupply['femtovgManifest']>;
   /** Use this supplied profile instead of the app default. An unsupplied profile is an error. */
   readonly profile?: string;
   /** Opt into capability-based worker selection or select a route for comparison. */
@@ -319,8 +319,8 @@ export async function prepareWebGraphics(
     | 'renderMode'
     | 'canvasKitRoot'
     | 'canvasKitManifest'
-    | 'velloRoot'
-    | 'velloManifest'
+    | 'femtovgRoot'
+    | 'femtovgManifest'
   >,
 ): Promise<void> {
   let choice;

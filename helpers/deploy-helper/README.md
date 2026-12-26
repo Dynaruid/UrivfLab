@@ -53,14 +53,14 @@ After choosing an app, select **Debug** or **Release**. Pass `--mode debug` or `
 
 ## Render profile
 
-When the sample lists more than one profile in `urivf.renderProfiles`, the helper shows a **Render profiles** menu after the sample on every platform. Pass `--profile ganesh-webgl2`, `--profile vello-webgpu`, or `--profile vello-webgl2` to skip it. The first entry is the app default. A sample with one profile and a non-interactive terminal without `--profile` use the app default. `--list` shows each sample's profiles.
+When the sample lists more than one profile in `urivf.renderProfiles`, the helper shows a **Render profiles** menu after the sample on every platform. Pass `--profile ganesh-webgl2`, `--profile femtovg-webgpu`, or `--profile femtovg-webgl2` to skip it. The first entry is the app default. A sample with one profile and a non-interactive terminal without `--profile` use the app default. `--list` shows each sample's profiles.
 
 - **Web.** The helper opens and prints the preview URL with `?profile=<id>`. The page uses the app default when the URL has no `profile`. Build only does not take a profile, because the published build is the same for every profile.
 - **Tauri.** The build opens every app window at `index.html?profile=<id>` and records the profile in the package's `package.json`. `urivf run` refuses a package built with a different profile, so changing the profile rebuilds the native package. On Linux from Windows, the profile is passed to the build in WSL.
 
 ```powershell
-npm run deploy "--" --target windows --app Cupertino2 --profile vello-webgpu
-npm run deploy "--" --target android --app Testbed3 --mode debug --profile vello-webgl2
+npm run deploy "--" --target windows --app Cupertino2 --profile femtovg-webgpu
+npm run deploy "--" --target android --app Testbed3 --mode debug --profile femtovg-webgl2
 ```
 
 [Render profiles](../../Urivf/sdk/tooling/cli/README.md#web-rendering-and-cross-origin-isolation)
@@ -74,7 +74,7 @@ npm run deploy "--" web
 npm run deploy "--" web --app Testbed3 --mode release
 npm run deploy "--" web --app Testbed3 --mode debug --port 4173 --base /demo/ --no-launch
 npm run deploy "--" web --app Testbed3 --mode release --build-only
-npm run deploy "--" web --app Testbed3 --mode release --profile vello-webgpu
+npm run deploy "--" web --app Testbed3 --mode release --profile femtovg-webgpu
 ```
 
 **Build only** (`--build-only`) writes the app's `.urivf/web/` for Release or `.urivf/web-debug/` for Debug, then exits. The default local preview port is `0`, which chooses a free port. The default path is `/`. Use `web --list` to see the samples and actions, and `web --dry-run` to print the plan for a selected sample. You can also pass `web` to `node helpers/deploy-helper/deploy.mjs`.
@@ -85,7 +85,7 @@ Choose **Cloudflare Quick Tunnel** in the menu or pass `--tunnel`. The tunnel to
 
 ```powershell
 npm run deploy "--" web --app Testbed3 --tunnel
-npm run deploy "--" web --app Testbed3 --tunnel --profile vello-webgl2
+npm run deploy "--" web --app Testbed3 --tunnel --profile femtovg-webgl2
 ```
 
 The helper stays in the terminal while the tunnel runs. Press Ctrl+C in that terminal to remove the containers, network, and URL file. Anyone with the HTTPS URL can access the sample while the tunnel runs. Use `--port` to set the Nginx port on `127.0.0.1`.

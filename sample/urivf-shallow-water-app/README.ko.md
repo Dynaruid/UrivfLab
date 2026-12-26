@@ -44,7 +44,7 @@ Linux는 Linux 호스트나 Windows의 WSLg에서 실행합니다. macOS와 iOS�
 
 햇빛을 관찰자 쪽으로 반사하는 파도 비탈이 밝게 보입니다. 같은 수면의 높이와 기울기로 햇빛의 굴절 방향을 계산한 뒤, 수심을 따라 모래에 도달하는 광선의 양을 합산합니다. 파도나 부표의 항적이 지나가면 모래의 밝은 부분도 함께 움직입니다. [수면과 모래 조명 셰이더](assets/shaders/shallow-water.wgsl)
 
-모래, 부표, 해저 페인트는 Ganesh용 SkSL 런타임 셰이더입니다. 같은 색을 Vello에서 그리는 WGSL 대응 셰이더가 함께 있습니다. [모래](assets/shaders/sand.wgsl) · [부표](assets/shaders/float.wgsl) · [해저](assets/shaders/seabed.wgsl)
+모래, 부표, 해저 페인트는 Ganesh용 SkSL 런타임 셰이더입니다. femtovg 프로필이 쓸 WGSL 대응 셰이더가 함께 있습니다. femtovg 프로필은 아직 이 앱을 그리지 못합니다. [모래](assets/shaders/sand.wgsl) · [부표](assets/shaders/float.wgsl) · [해저](assets/shaders/seabed.wgsl)
 
 WGSL을 수정한 뒤 저장소 루트에서 WebGL2 셰이더와 바인딩을 갱신합니다. [수면 셰이더](assets/shaders/shallow-water.wgsl) · [장면 위젯](src/shallow-water.ts)
 

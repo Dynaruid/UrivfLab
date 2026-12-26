@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import type { VelloApi, VelloRuntimeManifest } from '@urivf/vello-web/loader';
+import type { FemtovgApi, FemtovgRuntimeManifest } from '@urivf/femtovg-web/loader';
 import { createProviderRegistry } from '../../runtime/providers.ts';
 import type { ProviderProfile } from '../../runtime/providers.ts';
 import {
@@ -47,10 +47,10 @@ export interface WebRenderSupply {
   readonly canvasKitRoot?: URL;
   /** The manifest in that directory. The SDK fetches it when a view needs CanvasKit. */
   readonly canvasKitManifest?: CanvasKitManifest;
-  /** Directory of the Vello runtime, when the build ships a Vello profile. */
-  readonly velloRoot?: URL;
-  /** The manifest in that directory. The SDK fetches it when a Vello profile is selected. */
-  readonly velloManifest?: VelloRuntimeManifest;
+  /** Directory of the femtovg runtime, when the build ships a femtovg profile. */
+  readonly femtovgRoot?: URL;
+  /** The manifest in that directory. The SDK fetches it when a femtovg profile is selected. */
+  readonly femtovgManifest?: FemtovgRuntimeManifest;
 }
 
 /** Where a build serves CanvasKit, and the manifest that pins its files once it is known. */
@@ -59,10 +59,10 @@ export interface CanvasKitSupply {
   readonly manifest?: CanvasKitManifest;
 }
 
-/** Where a build serves the Vello runtime and the manifest that pins its files. */
-export interface VelloSupply {
+/** Where a build serves the femtovg runtime and the manifest that pins its files. */
+export interface FemtovgSupply {
   readonly root: URL;
-  readonly manifest: VelloRuntimeManifest;
+  readonly manifest: FemtovgRuntimeManifest;
 }
 
 const manifests = new Map<string, Promise<unknown>>();
@@ -82,9 +82,9 @@ function readManifest<T>(url: string, label: string): Promise<T> {
   return manifest as Promise<T>;
 }
 
-/** The manifest a build serves next to its Vello runtime. */
-export function readVelloManifest(root: URL): Promise<VelloRuntimeManifest> {
-  return readManifest(new URL('manifest.json', root).href, 'Vello runtime');
+/** The manifest a build serves next to its femtovg runtime. */
+export function readFemtovgManifest(root: URL): Promise<FemtovgRuntimeManifest> {
+  return readManifest(new URL('manifest.json', root).href, 'femtovg runtime');
 }
 
 /** The manifest a build serves next to its CanvasKit runtime. */
@@ -102,16 +102,16 @@ export interface WebRenderChoice {
   /** The requested mode, with `auto` resolved where the profile has one route. */
   readonly renderMode: WebRenderMode;
   /**
-   * The CanvasKit runtime of a Ganesh profile, with its manifest already read. A Vello choice
+   * The CanvasKit runtime of a Ganesh profile, with its manifest already read. A femtovg choice
    * has none, even where the build also ships CanvasKit for another profile.
    */
   readonly canvasKit?: CanvasKitSupply;
-  readonly vello?: { readonly api: VelloApi; readonly supply: VelloSupply };
+  readonly femtovg?: { readonly api: FemtovgApi; readonly supply: FemtovgSupply };
 }
 
 const modes: readonly WebRenderMode[] = ['direct', 'auto', 'worker-transfer', 'worker-shared'];
 
-/** The profile a view would use, and whether it needs the Vello runtime. */
+/** The profile a view would use, and whether it needs the femtovg runtime. */
 function requestedWebRenderProfile(
   supply: Pick<WebRenderSupply, 'renderProfiles'>,
   requestedProfile: string | undefined,
@@ -123,7 +123,7 @@ function requestedWebRenderProfile(
   return {
     id,
     supplied,
-    vello: isWebRenderProfile(id) && webRenderProfiles[id].renderer === 'vello-gpu',
+    femtovg: isWebRenderProfile(id) && webRenderProfiles[id].renderer === 'femtovg-wgpu',
   };
 }
 
@@ -138,7 +138,7 @@ export async function selectWebRender(
   requestedProfile: string | undefined,
   requestedMode: WebRenderMode | undefined,
 ): Promise<WebRenderChoice> {
-  const { id, supplied, vello } = requestedWebRenderProfile(supply, requestedProfile);
+  const { id, supplied, femtovg } = requestedWebRenderProfile(supply, requestedProfile);
   const alternatives = supplied.filter((profile) => profile !== id);
   const fail = (stage: string, detail: string, cause?: unknown) =>
     new WebRenderProfileError(
@@ -159,28 +159,28 @@ export async function selectWebRender(
   const mode = requestedMode ?? 'direct';
   if (!modes.includes(mode)) throw new Error('Unknown Web render mode');
   const canvasKitRoot = supply.canvasKitRoot;
-  let velloSupply: VelloSupply | undefined;
+  let femtovgSupply: FemtovgSupply | undefined;
   let canvasKit: CanvasKitSupply | undefined;
   // What the runtime of the selected profile ships.
   let artifacts: readonly unknown[] | undefined;
-  if (vello) {
-    if (!supply.velloRoot)
-      throw fail('selection', 'this build does not say where its Vello runtime is');
+  if (femtovg) {
+    if (!supply.femtovgRoot)
+      throw fail('selection', 'this build does not say where its femtovg runtime is');
     if (mode === 'worker-transfer' || mode === 'worker-shared')
       throw fail(
         'selection',
-        `render mode ${mode} runs the Ganesh render worker and Vello draws on the main thread; ` +
+        `render mode ${mode} runs the Ganesh render worker and femtovg draws on the main thread; ` +
           'use direct or auto',
       );
     try {
-      velloSupply = {
-        root: supply.velloRoot,
-        manifest: supply.velloManifest ?? (await readVelloManifest(supply.velloRoot)),
+      femtovgSupply = {
+        root: supply.femtovgRoot,
+        manifest: supply.femtovgManifest ?? (await readFemtovgManifest(supply.femtovgRoot)),
       };
     } catch (error) {
       throw fail('missing-file', detail(error), error);
     }
-    artifacts = velloSupply.manifest?.files;
+    artifacts = femtovgSupply.manifest?.files;
   } else {
     if (!canvasKitRoot)
       throw fail('selection', 'this build does not say where its CanvasKit runtime is');
@@ -216,14 +216,14 @@ export async function selectWebRender(
     requestedMode: mode,
     ...(canvasKit ? { canvasKit } : {}),
   };
-  return velloSupply
+  return femtovgSupply
     ? {
         ...choice,
         // `auto` has one route here.
         renderMode: 'direct',
-        vello: {
+        femtovg: {
           api: profile.identity.gpuBackend === 'webgpu' ? 'webgpu' : 'webgl2',
-          supply: velloSupply,
+          supply: femtovgSupply,
         },
       }
     : { ...choice, renderMode: mode };

@@ -66,7 +66,7 @@ export interface WebGL2EffectAssets {
   };
 }
 
-/** Both Vello profiles use the WGSL source and the compiler's layout metadata. */
+/** Both femtovg profiles use the WGSL source and the compiler's layout metadata. */
 interface FragmentAsset {
   readonly schema: 1;
   readonly profile: 'urivf-effect';

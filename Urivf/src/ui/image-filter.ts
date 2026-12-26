@@ -67,8 +67,8 @@ export abstract class ImageFilter {
     return true;
   }
   /**
-   * A runtime layer filter with float uniforms. Vello uses `effect` and Ganesh uses
-   * the optional SkSL `source`. A Vello-only filter needs no SkSL.
+   * A runtime layer filter with float uniforms. femtovg uses `effect` and Ganesh uses
+   * the optional SkSL `source`. A femtovg-only filter needs no SkSL.
    */
   static shader(
     program: { readonly uniforms: readonly number[] } & (
@@ -107,7 +107,7 @@ export abstract class ImageFilter {
   /**
    * Run a compiled WGSL fragment over a display backdrop. Provide SkSL for isolated layers.
    *
-   * Pass the compiler's `effect.json` for both Vello profiles. The WebGL2 files alone
+   * Pass the compiler's `effect.json` for both femtovg profiles. The WebGL2 files alone
    * serve Ganesh only.
    */
   static webGL2Backdrop(

@@ -3,7 +3,8 @@
 //
 //   node Urivf/tests/app-errors.browser.mjs [profile]
 //
-// Needs `npm run build:sdk` first and a GPU that Chromium can use headless. One app shows each
+// Needs `npm run build:sdk` first and a GPU that Chromium can use headless. The app shows text,
+// so the femtovg profiles join once femtovg-draws.mjs says they draw it. One app shows each
 // case of app-errors.page.mjs in turn. After every case its button must still answer, no error
 // may escape to the page, and what the case draws must be on the screen.
 import assert from 'node:assert/strict';
@@ -13,6 +14,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { femtovgDraws, leftOut } from './femtovg-draws.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const load = createRequire(path.join(root, 'package.json'));
@@ -32,9 +34,9 @@ const files = {
   '/canvaskit/canvaskit.js': path.join(canvasKit, '../bin/canvaskit.js'),
   '/canvaskit/canvaskit.wasm': path.join(canvasKit, '../bin/canvaskit.wasm'),
 };
-// Vite would rewrite the script of the Vello runtime, whose bytes the SDK verifies.
-const vello = path.join(root, 'Urivf/engine/vello-web/dist/runtime');
-for (const name of fs.readdirSync(vello)) files['/vello/' + name] = path.join(vello, name);
+// Vite would rewrite the script of the femtovg runtime, whose bytes the SDK verifies.
+const femtovg = path.join(root, 'Urivf/engine/femtovg-web/dist/runtime');
+for (const name of fs.readdirSync(femtovg)) files['/femtovg/' + name] = path.join(femtovg, name);
 const types = {
   '.js': 'text/javascript',
   '.mjs': 'text/javascript',
@@ -223,7 +225,7 @@ async function check(page, name) {
 
 const profiles = process.argv[2]
   ? [process.argv[2]]
-  : ['ganesh-webgl2', 'vello-webgpu', 'vello-webgl2'];
+  : ['ganesh-webgl2', ...(femtovgDraws.text ? ['femtovg-webgpu', 'femtovg-webgl2'] : [])];
 let browser;
 try {
   await server.listen();
@@ -273,6 +275,7 @@ try {
     }),
   );
   assert.deepEqual(failures, []);
+  leftOut('app errors', { 'both femtovg profiles': 'text' });
 } finally {
   await browser?.close();
   await server.close();
