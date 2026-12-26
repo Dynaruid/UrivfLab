@@ -57,7 +57,7 @@ WebGL2 경로는 런타임을 불러온 창이 만든 canvas가 필요합니다.
 
 글리프는 SkParagraph가 그리는 자리에 놓습니다. 기준선은 줄 위쪽에서 ascent를 반올림한 만큼 내려온 위치이고, 회전과 기울임이 없는 변환에서는 가장 가까운 장치 행으로 옮깁니다. 글리프 높이는 장치 행에 맞춰 힌팅하고 폭은 조판한 값 그대로입니다. CanvasKit이 쓰는 FreeType의 light 힌팅처럼 자동 힌터만 쓰도록, 저장소는 폰트 사본에서 힌트 프로그램을 비워 둡니다. Skia의 글자 감마 보정은 하지 않아서 밝은 배경의 어두운 글자가 Ganesh보다 조금 진합니다. 밑줄은 descender를 피하지 않습니다.
 
-비트맵 색 이모지는 표면이 글리프마다 텍스처로 올려 그리고 합쳐서 64 MiB까지 가집니다. `setGlyphAtlas(true)`는 글리프를 Vello의 글리프 아틀라스에서 그립니다. 기본은 매 프레임 경로로 그리는 쪽입니다. 아틀라스는 반복 프레임의 준비 시간을 줄이지만 한 장이 64 MiB이고 글리프를 처음 올리는 프레임이 깁니다. 패스가 32개를 넘는 프레임은 아틀라스를 켜도 경로로 그립니다. `takeTextureStats`는 이미지 수와 바이트, 표면이 받은 문단 수, 글리프 텍스처 수와 바이트를 알려 줍니다. 측정값과 SkParagraph와 다른 경우는 [work7](../../../work7.md#w74-결과)에 있습니다.
+비트맵 색 이모지는 표면이 글리프마다 텍스처로 올려 그리고 합쳐서 64 MiB까지 가집니다. `setGlyphAtlas(true)`는 글리프를 Vello의 글리프 아틀라스에서 그립니다. 기본은 매 프레임 경로로 그리는 쪽입니다. 아틀라스는 반복 프레임의 준비 시간을 줄이지만 한 장이 64 MiB이고 글리프를 처음 올리는 프레임이 깁니다. 패스가 32개를 넘는 프레임은 아틀라스를 켜도 경로로 그립니다. `takeTextureStats`는 이미지 수와 바이트, 표면이 받은 문단 수, 글리프 텍스처 수와 바이트를 알려 줍니다. 측정값과 SkParagraph와 다른 경우는 [work7](../../../history/26/12/20/work7-summary.md#w74-텍스트-결과)에 있습니다.
 
 ## 효과
 
@@ -96,7 +96,7 @@ node Urivf/tests/vello-surfaces.browser.mjs
 
 [`vello-wire.test.mjs`](../../tests/vello-wire.test.mjs)는 빌드한 모듈을 Node에서 실행해 TypeScript decoder와 같은 프레임을 받고 거절하는지 확인합니다. [`vello-resources.test.mjs`](../../tests/vello-resources.test.mjs)는 같은 모듈로 [이미지 자료](../../tests/images)를 디코딩하고 경로 질의와 캡처의 참조 수명을 확인합니다. [`vello-text.test.mjs`](../../tests/vello-text.test.mjs)는 고정 폰트로 한글·영문 조판, 폭 변경, 커서 왕복, 오른쪽에서 왼쪽으로 쓰는 글, 이모지, 나중에 등록한 대체 폰트와 WOFF·WOFF2를 확인합니다. [`vello-surfaces.browser.mjs`](../../tests/vello-surfaces.browser.mjs)는 headless Chromium이 쓸 수 있는 GPU가 필요합니다. 같은 프레임을 WebGPU와 WebGL2에 그려 픽셀을 비교하고, 각 표면이 프로필의 wgpu 백엔드로 그리는지 확인하고, 체크무늬 DOM 위에서 투명·반투명·불투명 영역을 오프스크린 픽셀과 화면 캡처로 따로 비교한 뒤, SDK display를 크기 변경, GPU 프로세스 충돌이나 WebGL2 context 유실, 진행 중인 프레임이 있는 종료까지 실행합니다. 브라우저 디코더와 모듈 코덱의 픽셀을 비교하고, 캡처를 본 표면과 전경 표면에 그리고 읽는 검사도 여기서 합니다. 문단은 글리프 아틀라스를 켠 경우와 끈 경우로 그려 잉크의 위치, 장치 행, 첫 프레임과 반복 프레임의 시간을 봅니다.
 
-빌드한 샘플에서 프레임 하나의 메인 스레드 비용을 Ganesh와 비교하려면 `node Urivf/tests/vello-apps.browser.mjs frames`를 실행합니다. 측정 방법과 값은 [work6](../../../work6.md)에 있습니다.
+빌드한 샘플에서 프레임 하나의 메인 스레드 비용을 Ganesh와 비교하려면 `node Urivf/tests/vello-apps.browser.mjs frames`를 실행합니다. 측정 방법과 값은 [work6](../../../history/26/12/20/work6-summary.md)에 있습니다.
 
 ## 라이선스
 

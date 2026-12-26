@@ -22,7 +22,7 @@ Set `urivf.renderProfiles` to `["ganesh-webgl2", "vello-webgpu", "vello-webgl2"]
 
 Android 13 x64 emulator testing with WebView 109 covered Ganesh and Vello WebGL2. WebGPU was unavailable. Physical Android devices remain unverified.
 
-Vello resolves auto to direct. It rejects explicit worker requests, missing WGSL counterparts and unsupported effects. No automatic renderer switching occurs. Native control overlays still use the Skia foreground package, which consumes the shape subset of Web wire v2. See [platform results](../../work5.md#w55-비교와-인수) and the [support table](../sdk/src/backends/browser/vello/support.ts).
+Vello resolves auto to direct. It rejects explicit worker requests, missing WGSL counterparts and unsupported effects. No automatic renderer switching occurs. Native control overlays still use the Skia foreground package, which consumes the shape subset of Web wire v2. See [platform results](../../history/26/12/19/work5-summary.md#플랫폼별-확인-결과) and the [support table](../sdk/src/backends/browser/vello/support.ts).
 
 ## Taffy layout
 

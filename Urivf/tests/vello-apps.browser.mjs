@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // node Urivf/tests/vello-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier|frames|simd
-// Build the corresponding release Web samples first (see work5.md). Cupertino must be
-// built with all three profiles for its comparison. Images and counters stay in memory.
-// `frames [home|blur|testbed]` prints the cost of a drawn frame (see work6.md).
+// Build the corresponding release Web samples first (see history/26/12/19/work5-summary.md).
+// Cupertino must be built with all three profiles for its comparison. Images and counters stay
+// in memory.
+// `frames [home|blur|testbed]` prints the cost of a drawn frame (see
+// history/26/12/20/work6-summary.md).
 // `paths ganesh` is for a Testbed built with `renderProfiles: ["ganesh-webgl2"]` alone: it
 // runs the four render modes and sees that no view asks for anything of Vello.
 import assert from 'node:assert/strict';

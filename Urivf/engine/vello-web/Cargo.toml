@@ -48,8 +48,8 @@ js-sys = "=0.3.107"
 web-sys = { version = "=0.3.107", features = ["HtmlCanvasElement", "WebGl2RenderingContext"] }
 
 [profile.release]
-# Speed over size: a frame's strips are built on the CPU (see work6.md). The module grows by
-# under a tenth.
+# Speed over size: a frame's strips are built on the CPU (see
+# history/26/12/20/work6-summary.md). The module grows by under a tenth.
 opt-level = 3
 lto = true
 # wasm-bindgen reads the target feature section, which a full strip removes.

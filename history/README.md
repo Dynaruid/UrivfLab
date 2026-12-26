@@ -4,6 +4,18 @@
 
 이력의 PASS·PARTIAL·NO_ADOPTION·notVerified·공급 식별은 **당시 범위**이며 현재 제품의 재검증 결과가 아니다. 같은 `workN.md` 이름을 재사용한 문서도 날짜와 주제로 구분한다.
 
+## 2026-12-26 보관한 Vello 렌더러·오류 처리·네이티브 fetch 작업
+
+12월 19~26일에 작성한 작업 문서 다섯 개를 작성일 폴더에 보관했다. 원문은 Git 리비전 `7d79d95`에서 조회할 수 있다.
+
+| 원문 | 작성·갱신 (KST) | 요약 | 당시 판정 |
+| --- | --- | --- | --- |
+| `work5.md` | 12-19 작성 / 12-20 완료 | [Vello WebGPU·WebGL2 렌더링 백엔드 추가](26/12/19/work5-summary.md) | 완료. Windows Web·WebView2와 Android 에뮬레이터 확인, Android 실기기 미확인 |
+| `work6.md` | 12-20 작성·완료 | [Vello 프레임 비용 줄이기](26/12/20/work6-summary.md) | 완료. 시간 목표 통과, WebGPU의 rAF 95% 기준은 경계선 |
+| `work7.md` | 12-20 작성 / 12-21 완료 | [Parley·vello_gpu·wgpu로 Vello를 CanvasKit에서 독립](26/12/20/work7-summary.md) | 완료. Vello 전용 앱에서 CanvasKit 제거, 모듈 크기와 WebGL2 비용 증가, Android WebView 미확인 |
+| `work8.md` | 12-22 작성·구현 / 12-26 갱신 | [오류에 견디는 앱과 가벼운 웹 시작](26/12/22/work8-summary.md) | 완료. 느린 회선의 첫 방문 9.6초 → 3.4~3.8초, Cloudflare 배포 미확인 |
+| `work9.md` | 12-26 작성·구현 | [네이티브 앱의 fetch](26/12/26/work9-summary.md) | 완료. Windows·Android 에뮬레이터 확인, Apple·Linux·실제 휴대폰 미실행 |
+
 ## 2026-12-19 보관한 다음 버전 계획과 Taffy 엔진 위치 작업
 
 12월 9~11일에 작성·진행한 작업 문서 네 개를 작성일 폴더에 보관했다. 원문은 Git 리비전 `9ee14bd`에서 조회할 수 있다.

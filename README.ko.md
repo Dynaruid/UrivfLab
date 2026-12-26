@@ -52,7 +52,7 @@ Vello 런타임은 WebAssembly SIMD로 컴파일합니다. SIMD가 없는 브라
 
 Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh와 Vello WebGL2가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다. 두 Vello 프로필은 이제 wgpu의 같은 실행기로 그립니다. WebView2와 Android WebView의 Vello 결과는 그 전의 전용 WebGL2 렌더러로 얻은 것이고, 통합 뒤에는 Windows Chromium에서만 다시 확인했습니다.
 
-Vello는 선택형입니다. Vello 뷰는 CanvasKit을 불러오지 않습니다. 이미지 디코딩, 캡처, 경로 질의와 문단 조판을 Vello 런타임이 하고 글자는 글리프로 그립니다. 폰트는 TrueType, OpenType, WOFF와 WOFF2를 받습니다. 글자의 위치와 줄바꿈은 Ganesh와 같고 가장자리 농도는 조금 다릅니다. Tauri의 OS 컨트롤 위에 그리는 전경은 Vello 프로필에서 도형으로 옮길 수 있는 것만 나옵니다. Vello 프로필만 선언한 앱은 CanvasKit과 Skia 패키지를 설치하지도 배포하지도 않으며, 그래서 Tauri의 OS 컨트롤은 쓸 수 없습니다. 두 Vello 프로필은 공통 WGSL 패스로 레이어와 배경에 팽창·침식, sRGB 변환과 지정색 합성(`srcOver`)을 적용합니다. 이미지 색 필터, 회전한 런타임 셰이더, 경로 차집합 클립과 투명 픽셀까지 덮어쓰는 합성도 지원합니다. WGSL 대응이 없는 SkSL이나 GLSL 전용 효과 등은 거절합니다. 실패 시 자동 전환하지 않으며, WebGPU나 WebGL2 중 하나가 없을 때 다른 API로 바꿔 열지도 않습니다. [설정과 제약](Urivf/sdk/tooling/cli/README.ko.md) · [기기별 확인 결과](work5.md#w55-비교와-인수)
+Vello는 선택형입니다. Vello 뷰는 CanvasKit을 불러오지 않습니다. 이미지 디코딩, 캡처, 경로 질의와 문단 조판을 Vello 런타임이 하고 글자는 글리프로 그립니다. 폰트는 TrueType, OpenType, WOFF와 WOFF2를 받습니다. 글자의 위치와 줄바꿈은 Ganesh와 같고 가장자리 농도는 조금 다릅니다. Tauri의 OS 컨트롤 위에 그리는 전경은 Vello 프로필에서 도형으로 옮길 수 있는 것만 나옵니다. Vello 프로필만 선언한 앱은 CanvasKit과 Skia 패키지를 설치하지도 배포하지도 않으며, 그래서 Tauri의 OS 컨트롤은 쓸 수 없습니다. 두 Vello 프로필은 공통 WGSL 패스로 레이어와 배경에 팽창·침식, sRGB 변환과 지정색 합성(`srcOver`)을 적용합니다. 이미지 색 필터, 회전한 런타임 셰이더, 경로 차집합 클립과 투명 픽셀까지 덮어쓰는 합성도 지원합니다. WGSL 대응이 없는 SkSL이나 GLSL 전용 효과 등은 거절합니다. 실패 시 자동 전환하지 않으며, WebGPU나 WebGL2 중 하나가 없을 때 다른 API로 바꿔 열지도 않습니다. [설정과 제약](Urivf/sdk/tooling/cli/README.ko.md) · [기기별 확인 결과](history/26/12/19/work5-summary.md#플랫폼별-확인-결과)
 
 ### 샘플 배포 헬퍼
 
