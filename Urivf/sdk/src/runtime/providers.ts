@@ -124,7 +124,7 @@ const compatibility: ProviderCompatibility = {
   sdkVersion,
   protocolVersion: 1,
   skiaAbi: 1,
-  femtovgAbi: 8,
+  femtovgAbi: 9,
   wireAbi: 10,
 };
 function record(value: unknown, label: string): Record<string, unknown> {

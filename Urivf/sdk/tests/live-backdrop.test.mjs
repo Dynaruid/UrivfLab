@@ -257,7 +257,7 @@ for (const [platform, renderNode] of [
         renderNode
           ? [
               ['backdrop', 1],
-              ['fills', 1],
+              ['shapes', 1],
             ]
           : [
               ['draw', 0],
@@ -268,7 +268,12 @@ for (const [platform, renderNode] of [
       assert.ok(ordered.rasterBounds[3] > bounds.y + bounds.height);
       if (renderNode) {
         assert.equal(ordered.payloadBytes, 0);
-        assert.deepEqual(ordered.layers[1].fills, [{ bounds, color: 0x38ff5500 }]);
+        // The tint is clipped to the host's region and drawn by the host's own canvas.
+        const [left, top, right, bottom] = ordered.rasterBounds;
+        assert.deepEqual(ordered.layers[1].shapes, [
+          ['c', left, top, right - left, bottom - top, 0],
+          ['r', bounds.x, bounds.y, bounds.width, bounds.height, 0x38ff5500, 32, 0, 0],
+        ]);
         assert.equal(ordered.browserScene.parts.length, 1);
         const { continuations, ...background } = ordered.browserScene.parts[0].draw;
         assert.deepEqual(background, draw(0).draw);

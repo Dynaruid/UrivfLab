@@ -1270,6 +1270,7 @@ name = "urivf-femtovg-web"
 version = "0.1.0"
 dependencies = [
  "femtovg",
+ "glow",
  "image",
  "js-sys",
  "kurbo",

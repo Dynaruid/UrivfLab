@@ -356,24 +356,6 @@ impl ForegroundFrame {
         self.size == (width, height) && self.scale == scale as f32
     }
 
-    #[cfg(target_os = "android")]
-    pub fn android_pixels(
-        &self,
-        width: i32,
-        height: i32,
-        scale: f64,
-    ) -> Result<Vec<u8>, FrameError> {
-        if !self.matches_dimensions(width, height, scale) {
-            return Err(FrameError::Dimensions);
-        }
-        let mut surface = self.rasterize_as(ColorType::RGBA8888, (0, 0), self.size)?;
-        let pixels = surface.peek_pixels().ok_or(FrameError::Surface)?;
-        if pixels.row_bytes() != width as usize * 4 {
-            return Err(FrameError::Surface);
-        }
-        Ok(pixels.bytes().ok_or(FrameError::Surface)?.to_vec())
-    }
-
     fn rasterize_as(
         &self,
         color_type: ColorType,

@@ -343,6 +343,7 @@ impl<S: Composer> Painter<'_, S> {
             Open::Layer => self.sink.pop_layer(),
             Open::Isolated(blend) => self.sink.pop_isolated(Composite {
                 effect: None,
+                matrix: None,
                 transform: Affine::IDENTITY,
                 opacity: 1.0,
                 blend,

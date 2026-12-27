@@ -100,7 +100,7 @@ export function readWebRuntime(runnerRoot) {
 /** What `@urivf/femtovg-web` ships under `dist/runtime` and an app serves from `runtime/femtovg`. */
 export const femtovgRuntime = Object.freeze({
   schema: 'urivf.femtovg/v1',
-  abi: 8,
+  abi: 9,
   manifest: 'manifest.json',
   files: Object.freeze(['femtovg-web.mjs', 'femtovg-web.wasm']),
   notices: 'THIRD_PARTY_LICENSES.txt',

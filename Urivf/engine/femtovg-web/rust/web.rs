@@ -14,7 +14,10 @@ use femtovg::renderer::WGPURenderer;
 use femtovg::Canvas;
 use kurbo::{Affine, Rect};
 use wasm_bindgen::prelude::*;
-use web_sys::{HtmlCanvasElement, WebGl2RenderingContext as Gl};
+use web_sys::{
+    HtmlCanvasElement, OffscreenCanvas, OffscreenCanvasRenderingContext2d,
+    WebGl2RenderingContext as Gl,
+};
 
 use crate::effect::{Program, Wgsl};
 use crate::passes::{self, GpuFrame, GpuPasses, LAYER_BYTES};
@@ -25,7 +28,7 @@ use crate::text;
 use crate::wire;
 
 /// Changes whenever the exported functions or their arguments change.
-const ABI_VERSION: u32 = 8;
+const ABI_VERSION: u32 = 9;
 /// Effect programs a surface holds, the SDK's own included.
 const MAX_PROGRAMS: usize = 256;
 /// Image textures, captures included, as much as CanvasKit keeps for decoded images
@@ -166,9 +169,24 @@ fn backend_name(backend: wgpu::Backend) -> String {
     }
 }
 
+/// A canvas of the surface's own WebGPU device, and a 2D canvas that takes its pixels.
+///
+/// WebGPU maps a buffer in a later task and has no call that waits for one. A 2D canvas takes
+/// the picture of a WebGPU canvas with all the work submitted to it, and gives its pixels at
+/// once.
+struct Reader {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    canvas: OffscreenCanvas,
+    copy: OffscreenCanvasRenderingContext2d,
+}
+
 /// One canvas and the wgpu device that draws on it.
 struct Gpu {
     api: Api,
+    instance: wgpu::Instance,
+    /// Made by the first `draw_now` on WebGPU.
+    reader: Option<Reader>,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -657,6 +675,8 @@ async fn open(canvas: HtmlCanvasElement, api: Api) -> Result<FemtovgSurface, JsV
     Ok(FemtovgSurface::new(
         Gpu {
             api,
+            instance,
+            reader: None,
             surface,
             device,
             queue,
@@ -797,6 +817,7 @@ impl FemtovgSurface {
                 transform: Affine::IDENTITY,
                 content: whole,
                 whole: true,
+                largest: self.max_dimension,
             },
         )?;
         self.gpu
@@ -829,6 +850,45 @@ impl FemtovgSurface {
             .filter(|_| self.rendered.contains(&id))
             .ok_or_else(|| fail("image-read", format!("the surface drew no image {id}")))?;
         Ok(self.gpu.read(image.texture, image.width, image.height))
+    }
+
+    /// Draws the `width` by `height` target pixels of a frame from `left`, `top` on, and
+    /// returns them before it returns: premultiplied RGBA rows, top row first. `scale` is
+    /// pixels per frame unit. The frame's canvas is not touched. It fails as `stage` does.
+    ///
+    /// This waits for the GPU. It is for a host that shows part of a frame itself and needs the
+    /// pixels with the frame; anything else reads an image with `read_image`.
+    pub fn draw_now(
+        &mut self,
+        bytes: &[u8],
+        left: u32,
+        top: u32,
+        width: u32,
+        height: u32,
+        scale: f64,
+    ) -> Result<Vec<u8>, JsValue> {
+        if let Some(reason) = self.lost() {
+            return Err(fail("surface-lost", reason));
+        }
+        let frame = decode(bytes)?;
+        target_size(width, height, self.max_dimension)?;
+        if !(scale.is_finite() && scale > 0.0) {
+            return Err(fail("frame-size", format!("a frame at scale {scale}")));
+        }
+        let (plan, _) = self.plan(
+            &frame,
+            width,
+            height,
+            Placement {
+                transform: Affine::translate((-f64::from(left), -f64::from(top)))
+                    * Affine::scale(scale),
+                content: Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+                whole: true,
+                largest: self.max_dimension,
+            },
+        )?;
+        self.gpu
+            .draw_now(&plan, &self.library.programs, width, height)
     }
 
     pub fn release_image(&mut self, id: u32) -> bool {
@@ -976,6 +1036,7 @@ impl FemtovgSurface {
                 transform: Affine::translate((f64::from(left), 0.0)) * Affine::scale(scale),
                 content,
                 whole: content == Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+                largest: self.max_dimension,
             },
         )?;
         let sequence = frame.header.sequence;
@@ -1226,6 +1287,7 @@ impl Gpu {
             canvas: &view,
             size: (width, height),
             held: Vec::new(),
+            scene_held: false,
         };
         passes::execute(&mut frame, plan, programs)?;
         let done = self.done.clone();
@@ -1251,6 +1313,41 @@ impl Gpu {
         width: u32,
         height: u32,
     ) -> Result<(), JsValue> {
+        let texture = self.draw_texture(plan, programs, width, height)?;
+        self.textures.insert(id, texture);
+        Ok(())
+    }
+
+    /// Runs a plan whose last pass draws `view`, a target other than the canvas.
+    fn draw_apart(
+        &mut self,
+        plan: &Plan,
+        programs: &crate::effect::Programs,
+        view: &wgpu::TextureView,
+        size: (u32, u32),
+    ) -> Result<(), JsValue> {
+        let mut frame = GpuFrame {
+            device: &self.device,
+            queue: &self.queue,
+            renderer: &mut self.renderer,
+            passes: &mut self.passes,
+            textures: &self.textures,
+            format: self.config.format,
+            canvas: view,
+            size,
+            held: Vec::new(),
+            scene_held: false,
+        };
+        passes::execute(&mut frame, plan, programs)
+    }
+
+    fn draw_texture(
+        &mut self,
+        plan: &Plan,
+        programs: &crate::effect::Programs,
+        width: u32,
+        height: u32,
+    ) -> Result<wgpu::Texture, JsValue> {
         self.passes
             .renew(&mut self.renderer, &self.device, &self.queue)?;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -1271,23 +1368,152 @@ impl Gpu {
             texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut frame = GpuFrame {
-            device: &self.device,
-            queue: &self.queue,
-            renderer: &mut self.renderer,
-            passes: &mut self.passes,
-            textures: &self.textures,
-            format: self.config.format,
-            canvas: &view,
-            size: (width, height),
-            held: Vec::new(),
-        };
-        if let Err(error) = passes::execute(&mut frame, plan, programs) {
+        if let Err(error) = self.draw_apart(plan, programs, &view, (width, height)) {
             texture.destroy();
             return Err(error);
         }
-        self.textures.insert(id, texture);
-        Ok(())
+        Ok(texture)
+    }
+
+    /// Runs a plan apart from the canvas and returns the pixels, waiting for the GPU.
+    fn draw_now(
+        &mut self,
+        plan: &Plan,
+        programs: &crate::effect::Programs,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, JsValue> {
+        if self.context.is_some() {
+            let texture = self.draw_texture(plan, programs, width, height)?;
+            let rows = self.read_gl(&texture, width, height);
+            texture.destroy();
+            return rows;
+        }
+        self.passes
+            .renew(&mut self.renderer, &self.device, &self.queue)?;
+        // Out of `self` while the plan runs; after a failure the next call makes another.
+        let mut reader = match self.reader.take() {
+            Some(reader) => reader,
+            None => self.reader()?,
+        };
+        if (reader.config.width, reader.config.height) != (width, height) {
+            reader.config.width = width;
+            reader.config.height = height;
+            reader.surface.configure(&self.device, &reader.config);
+            let copied = reader.copy.canvas();
+            copied.set_width(width);
+            copied.set_height(height);
+        }
+        let texture = match reader.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
+            other => return Err(fail("image-read", format!("canvas texture: {other:?}"))),
+        };
+        let view = texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        self.draw_apart(plan, programs, &view, (width, height))?;
+        self.queue.present(texture);
+        let read = |error| fail("image-read", format!("{error:?}"));
+        let copy = &reader.copy;
+        // The picture replaces what the canvas held, its transparent pixels too.
+        copy.set_global_composite_operation("copy").map_err(read)?;
+        copy.draw_image_with_offscreen_canvas(&reader.canvas, 0.0, 0.0)
+            .map_err(read)?;
+        let mut rows = copy
+            .get_image_data(0.0, 0.0, f64::from(width), f64::from(height))
+            .map_err(read)?
+            .data()
+            .0;
+        // Image data has straight alpha. Its rounding is finer than that of the premultiplied
+        // pixels it came from, so these come out as they were.
+        for pixel in rows.chunks_exact_mut(4) {
+            let alpha = u32::from(pixel[3]);
+            for channel in &mut pixel[..3] {
+                *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;
+            }
+        }
+        self.reader = Some(reader);
+        Ok(rows)
+    }
+
+    fn reader(&self) -> Result<Reader, JsValue> {
+        let read = |error| fail("image-read", format!("{error:?}"));
+        let canvas = OffscreenCanvas::new(1, 1).map_err(read)?;
+        let surface = self
+            .instance
+            .create_surface(wgpu::SurfaceTarget::OffscreenCanvas(canvas.clone()))
+            .map_err(|error| fail("image-read", error))?;
+        let options = js_sys::Object::new();
+        // The pixels are read each time, so the copy is kept where the CPU reads it.
+        js_sys::Reflect::set(&options, &"willReadFrequently".into(), &true.into())?;
+        let copy = OffscreenCanvas::new(1, 1)
+            .and_then(|canvas| canvas.get_context_with_context_options("2d", &options))
+            .map_err(read)?
+            .and_then(|context| context.dyn_into().ok())
+            .ok_or_else(|| fail("image-read", "no 2D canvas to read with"))?;
+        Ok(Reader {
+            surface,
+            // The next read configures the canvas with its size.
+            config: wgpu::SurfaceConfiguration {
+                width: 0,
+                height: 0,
+                ..self.config.clone()
+            },
+            canvas,
+            copy,
+        })
+    }
+
+    /// The pixels of a texture this WebGL2 surface drew, once the GPU has drawn it.
+    fn read_gl(
+        &self,
+        texture: &wgpu::Texture,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, JsValue> {
+        use glow::HasContext;
+        type Gles = wgpu::hal::api::Gles;
+        // SAFETY: both handles are only read here, and wgpu keeps the objects behind them.
+        let (Some(device), Some(texture)) = (unsafe { self.device.as_hal::<Gles>() }, unsafe {
+            texture.as_hal::<Gles>()
+        }) else {
+            return Err(fail("image-read", "the surface does not draw with WebGL2"));
+        };
+        let wgpu::hal::gles::TextureInner::Texture { raw, .. } = texture.inner else {
+            return Err(fail("image-read", "the drawing is not a texture"));
+        };
+        let gl = device.context().lock();
+        let mut rows = vec![0; width as usize * height as usize * 4];
+        // SAFETY: the calls name live objects of this context and a buffer of the size read.
+        // wgpu sets the framebuffer and the packing it needs before each use of its own.
+        unsafe {
+            let framebuffer = gl
+                .create_framebuffer()
+                .map_err(|error| fail("image-read", error))?;
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(framebuffer));
+            gl.framebuffer_texture_2d(
+                glow::READ_FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(raw),
+                0,
+            );
+            gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+            gl.pixel_store_i32(glow::PACK_ROW_LENGTH, 0);
+            gl.read_pixels(
+                0,
+                0,
+                width as i32,
+                height as i32,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut rows)),
+            );
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+            gl.delete_framebuffer(framebuffer);
+        }
+        Ok(rows)
     }
 
     /// Copies a texture this surface drew into a buffer and maps it. The promise resolves with

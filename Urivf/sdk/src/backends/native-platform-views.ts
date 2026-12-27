@@ -89,6 +89,7 @@ export async function openNativePlatformViewSession(
     nativeBackdrop?: boolean;
     backdropScene?: boolean;
     renderNodeBackdrop?: boolean;
+    shapeForeground?: boolean;
     geometryPort?: boolean;
   } | null;
   try {
@@ -105,6 +106,7 @@ export async function openNativePlatformViewSession(
     nativeBackdrop: opened?.nativeBackdrop === true,
     backdropScene: opened?.backdropScene === true,
     renderNodeBackdrop: opened?.renderNodeBackdrop === true,
+    shapeForeground: opened?.shapeForeground === true,
     create: (instanceId, viewType, text) =>
       command({ action: 'create', instanceId, viewType, text }),
     update: (instanceId, text) => command({ action: 'update', instanceId, text }),

@@ -10,7 +10,7 @@ export type FemtovgApi = 'webgpu' | 'webgl2';
 /** Written by the package build next to the files it describes. */
 export interface FemtovgRuntimeManifest {
   readonly schema: 'urivf.femtovg/v1';
-  readonly abi: 8;
+  readonly abi: 9;
   readonly version: string;
   readonly engine: {
     readonly femtovg: string;
@@ -395,6 +395,15 @@ export interface FemtovgResources {
   dispose(): void;
 }
 
+/** A part of a frame in target pixels, at `scale` pixels per frame unit. */
+export interface FemtovgRegion {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly scale: number;
+}
+
 export interface FemtovgSurface {
   /** The API the surface was opened for. */
   readonly api: FemtovgApi;
@@ -443,6 +452,13 @@ export interface FemtovgSurface {
    * promise settles from a later `poll`.
    */
   readImage(id: number): Promise<Uint8Array>;
+  /**
+   * Draw a region of a frame, in target pixels, and return it before this returns:
+   * premultiplied RGBA rows, top row first. The surface's canvas keeps what it shows. It fails
+   * as `stage` does, and it waits for the GPU: read an image with `readImage` instead where the
+   * pixels may come later.
+   */
+  drawNow(frame: Uint8Array, region: FemtovgRegion): Uint8Array;
   releaseImage(id: number): void;
   /**
    * Hold paragraph `stored` of a view's resource store as paragraph `id`, which frames name
@@ -592,6 +608,14 @@ interface WasmSurface {
     height: number,
   ): Float64Array;
   read_image(id: number): Promise<Uint8Array>;
+  draw_now(
+    frame: Uint8Array,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+    scale: number,
+  ): Uint8Array;
   release_image(id: number): boolean;
   register_stored_paragraph(
     id: number,
@@ -647,7 +671,7 @@ interface WasmModule {
   encode_png(width: number, height: number, pixels: Uint8Array): Uint8Array;
 }
 
-const abi = 8;
+const abi = 9;
 const files = ['femtovg-web.mjs', 'femtovg-web.wasm'] as const;
 const maxFileBytes = 16 * 1024 * 1024;
 const hex = /^[a-f0-9]{64}$/;
@@ -1045,6 +1069,8 @@ export function bindFemtovgModule(
             throw failure(error);
           }
         },
+        drawNow: (frame, { x, y, width, height, scale }) =>
+          call(() => surface.draw_now(frame, x, y, width, height, scale)),
         releaseImage(id) {
           if (open) call(() => surface.release_image(id));
         },

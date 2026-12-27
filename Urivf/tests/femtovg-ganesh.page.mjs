@@ -19,6 +19,7 @@ import { createRuntimeShaderCache } from '/Urivf/engine/skia-web/dist/paint-effe
 import { WebSkiaReplay } from '/Urivf/engine/skia-web/dist/replay.js';
 import { FemtovgViewResources } from '/Urivf/sdk/dist/backends/browser/femtovg/resources.js';
 import { FemtovgTextService } from '/Urivf/sdk/dist/backends/browser/femtovg/text.js';
+import { builtinEffectPrograms } from '@urivf/core/internal/ui/builtin-effects';
 import { loadFemtovg } from '@urivf/femtovg-web/loader';
 
 const width = 96,
@@ -130,6 +131,23 @@ const layer = (c, bounds, paint, draw) => {
   draw(c);
   c.restore();
 };
+/** Draws through a layer that a matrix filter draws back. `bounds` and the paint are the layer's. */
+const matrixed = (
+  c,
+  matrix,
+  draw,
+  { bounds = null, color = 0xff000000, quality = 'medium', ...more } = {},
+) =>
+  layer(
+    c,
+    bounds,
+    new Paint({
+      color,
+      ...more,
+      imageFilter: ImageFilter.matrix(matrix, { filterQuality: quality }),
+    }),
+    draw,
+  );
 const clipped = (c, clip, draw) => {
   c.save();
   clip(c);
@@ -141,6 +159,26 @@ const over = (c) => {
   c.drawRect(box(8, 8, 50, 30), fill(0xc0e53935));
   c.drawCircle(at(58, 38), 18, fill(0xa01e88e5));
 };
+/** Squares past every side of the canvas. */
+const squares = (c, side, reach) => {
+  for (let y = -reach; y < reach; y++)
+    for (let x = -reach; x < reach; x++)
+      c.drawRect(
+        box(48 + x * side, 32 + y * side, side, side),
+        fill([red, blue, green, amber][(x & 1) + 2 * (y & 1)]),
+      );
+};
+const tiles = (c) => squares(c, 16, 8);
+const wideTiles = (c) => squares(c, 100, 5);
+const blurredBackdrop = (c, bounds) =>
+  clipped(
+    c,
+    () => c.clipRect(bounds),
+    () => {
+      c.saveBackdropFilter(new Paint({ imageFilter: ImageFilter.blur({ sigmaX: 3, sigmaY: 3 }) }));
+      c.restore();
+    },
+  );
 const blurry = (style, sigma) => ({ maskFilter: MaskFilter.blur(style, sigma) });
 const rounded = (rrect) => path((p) => p.addRRect(rrect));
 
@@ -486,6 +524,79 @@ const groups = {
         layer(c, null, fill(0xff000000), () => {
           c.drawRRect(round(8, 8, 80, 48, 8), fill(red));
           c.drawCircle(at(48, 32), 14, fill(0xff000000, { blendMode: 'dstOut' }));
+        }),
+    },
+  },
+  'matrix layers': {
+    frames: {
+      larger: (c) => matrixed(c, turned(0, 48, 32, 1.6, 1.6), over),
+      'stretched, as an overscroll': (c) =>
+        clipped(
+          c,
+          () => c.clipRect(box(8, 6, 80, 52)),
+          () => matrixed(c, turned(0, 0, 6, 1, 1.08), tiles),
+        ),
+      // What lies outside the canvas and the clip comes into view.
+      smaller: (c) => matrixed(c, turned(0, 48, 32, 0.6, 0.6), tiles),
+      'far smaller': (c) => matrixed(c, turned(0, 48, 32, 0.12, 0.12), wideTiles),
+      'smaller in a clip': (c) =>
+        clipped(
+          c,
+          () => c.clipRRect(round(20, 12, 56, 40, 10)),
+          () => matrixed(c, turned(0, 48, 32, 0.5, 0.5), tiles),
+        ),
+      turned: (c) => matrixed(c, turned(0.4, 48, 32), over),
+      'turned and flipped': (c) => matrixed(c, turned(0.3, 48, 32, -0.8, 0.8), over),
+      nearest: (c) => matrixed(c, turned(0, 0, 0, 2, 2), over, { quality: 'none' }),
+      'on a turned canvas'(c) {
+        c.translate(48, 32);
+        c.rotate(0.2);
+        c.translate(-48, -32);
+        matrixed(c, turned(0, 48, 32, 0.7, 1.2), over);
+      },
+      translucent: (c) => matrixed(c, turned(0, 48, 32, 0.8, 0.8), over, { color: 0x80000000 }),
+      'in a translucent layer': (c) =>
+        layer(c, null, fill(0x80000000), () => {
+          c.drawRect(box(4, 4, 60, 40), fill(green));
+          matrixed(c, turned(0, 48, 32, 0.7, 0.7), tiles);
+        }),
+      multiplied(c) {
+        c.drawRect(box(0, 0, 60, 64), fill(amber));
+        matrixed(c, turned(0, 48, 32, 0.8, 0.8), over, { blendMode: 'multiply' });
+      },
+      'in bounds': (c) =>
+        matrixed(c, turned(0, 48, 32, 0.8, 0.8), tiles, { bounds: box(16, 10, 60, 40) }),
+      // Only the pixels of the layer are cleared outside its content, up to the clip.
+      'in bounds, destructive'(c) {
+        c.drawRect(box(0, 0, 96, 64), fill(amber));
+        clipped(
+          c,
+          () => c.clipRect(box(8, 6, 80, 52)),
+          () =>
+            matrixed(c, turned(0, 48, 32, 0.8, 0.8), tiles, {
+              bounds: box(16, 10, 60, 40),
+              blendMode: 'srcIn',
+            }),
+        );
+      },
+      'one in another': (c) =>
+        matrixed(c, turned(0, 48, 32, 0.5, 0.5), () => {
+          tiles(c);
+          matrixed(c, turned(0, 48, 32, 1.5, 1.5), over);
+        }),
+      // The content of the inner layer lies outside the canvas too.
+      'a translucent layer a backdrop reads inside': (c) =>
+        matrixed(c, turned(0, 48, 32, 0.5, 0.5), () => {
+          tiles(c);
+          layer(c, null, fill(0xa0000000), () => {
+            c.drawRect(box(-40, -24, 100, 60), fill(green));
+            blurredBackdrop(c, box(-30, -14, 70, 40));
+          });
+        }),
+      'a backdrop inside': (c) =>
+        matrixed(c, turned(0, 48, 32, 0.8, 0.8), () => {
+          tiles(c);
+          blurredBackdrop(c, box(24, 16, 48, 32));
         }),
     },
   },
@@ -921,6 +1032,8 @@ GPUCommandEncoder.prototype.beginRenderPass = function (...parameters) {
 
 async function femtovg(runtime, api, canvas, service) {
   const surface = await runtime.open(canvas, api);
+  for (const [id, program] of builtinEffectPrograms)
+    surface.registerProgram(id, JSON.parse(program));
   const ids = Object.keys(images);
   for (const [index, { width, height, pixels }] of Object.values(images).entries())
     surface.registerImage(index + 1, 1, width, height, pixels);

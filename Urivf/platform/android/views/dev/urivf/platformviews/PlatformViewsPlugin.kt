@@ -2,26 +2,26 @@
 package dev.urivf.platformviews
 
 import android.app.Activity
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
-import android.graphics.PorterDuff
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Region
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
-import android.graphics.SurfaceTexture
 import android.os.Build
 import android.net.Uri
 import android.util.Base64
 import android.view.KeyEvent
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -47,7 +47,7 @@ import java.io.DataInputStream
 import java.util.zip.GZIPInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.Executors
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
@@ -76,12 +76,134 @@ class NativeViewFrameArgs {
     var size: Int? = null
 }
 
+// One row of the app's drawing above a native view, in the app's logical pixels.
+private sealed interface Shape {
+    // Replaces the clip of the rows after it.
+    class Clip(val rect: RectF, val antialias: Boolean) : Shape
+    // `flags` uses the bits of the Web frame wire: 1 stroke, cap shl 1, join shl 3, 32 antialias.
+    class Rectangle(val rect: RectF, val radii: FloatArray?, val color: Int, val flags: Int,
+        val stroke: Float, val miter: Float) : Shape
+    class Line(val fromX: Float, val fromY: Float, val toX: Float, val toY: Float, val color: Int,
+        val flags: Int, val stroke: Float, val miter: Float) : Shape
+}
+
+// Replays shapes on the canvas it is given. On a hardware-accelerated view that is the GPU.
+private class ShapePainter {
+    private val paint = Paint()
+    private val path = Path()
+
+    private fun style(color: Int, flags: Int, stroke: Float, miter: Float) {
+        paint.color = color
+        paint.isAntiAlias = flags and 32 != 0
+        paint.style = if (flags and 1 != 0) Paint.Style.STROKE else Paint.Style.FILL
+        paint.strokeCap = CAPS[(flags shr 1) and 3]
+        paint.strokeJoin = JOINS[(flags shr 3) and 3]
+        paint.strokeWidth = stroke
+        paint.strokeMiter = miter
+    }
+
+    fun draw(canvas: Canvas, shapes: List<Shape>, x: Float, y: Float, scale: Float) {
+        val outer = canvas.save()
+        canvas.translate(x, y)
+        canvas.scale(scale, scale)
+        var clipped = false
+        for (shape in shapes) when (shape) {
+            is Shape.Clip -> {
+                if (clipped) canvas.restore()
+                canvas.save()
+                clipped = true
+                if (shape.antialias) {
+                    path.rewind()
+                    path.addRect(shape.rect, Path.Direction.CW)
+                    canvas.clipPath(path)
+                } else canvas.clipRect(shape.rect)
+            }
+            is Shape.Rectangle -> {
+                style(shape.color, shape.flags, shape.stroke, shape.miter)
+                if (shape.radii == null) canvas.drawRect(shape.rect, paint) else {
+                    path.rewind()
+                    path.addRoundRect(shape.rect, shape.radii, Path.Direction.CW)
+                    canvas.drawPath(path, paint)
+                }
+            }
+            is Shape.Line -> {
+                style(shape.color, shape.flags, shape.stroke, shape.miter)
+                canvas.drawLine(shape.fromX, shape.fromY, shape.toX, shape.toY, paint)
+            }
+        }
+        canvas.restoreToCount(outer)
+    }
+
+    companion object {
+        private val CAPS = arrayOf(Paint.Cap.BUTT, Paint.Cap.ROUND, Paint.Cap.SQUARE, Paint.Cap.BUTT)
+        private val JOINS = arrayOf(Paint.Join.MITER, Paint.Join.ROUND, Paint.Join.BEVEL, Paint.Join.MITER)
+    }
+}
+
+private fun clipOut(canvas: Canvas, rect: Rect) {
+    if (Build.VERSION.SDK_INT >= 26) canvas.clipOutRect(rect)
+    else @Suppress("DEPRECATION") canvas.clipRect(rect, Region.Op.DIFFERENCE)
+}
+
 // Device-pixel slices of the same scene, including the real interactive view.
 private sealed interface SceneLayer {
-    data class Draw(val bitmap: Bitmap) : SceneLayer
-    data class Fill(val bounds: RectF, val color: Int) : SceneLayer
+    class Draw(val bitmap: Bitmap) : SceneLayer
+    class Shapes(val shapes: List<Shape>, val x: Float, val y: Float, val scale: Float) : SceneLayer
     object Controls : SceneLayer
     data class Filter(val bounds: Rect, val sigma: Float, val saturation: Float) : SceneLayer
+}
+
+// The app's drawing above the native views when no backdrop host composes the scene.
+private class ForegroundView(context: Context) : View(context) {
+    private val painter = ShapePainter()
+    private var shapes = emptyList<Shape>()
+    private var originX = 0f
+    private var originY = 0f
+    private var scale = 1f
+
+    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+
+    fun show(next: List<Shape>, x: Int = 0, y: Int = 0, logicalScale: Double = 1.0) {
+        if (shapes.isEmpty() && next.isEmpty()) return
+        shapes = next
+        originX = x.toFloat()
+        originY = y.toFloat()
+        scale = logicalScale.toFloat()
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (shapes.isNotEmpty()) painter.draw(canvas, shapes, originX, originY, scale)
+    }
+}
+
+// Clips one native view. The WebView shows through `holes`, where the app paints an opaque
+// rectangle above the view.
+private class ControlFrame(context: Context) : FrameLayout(context) {
+    var holes: List<Rect> = emptyList()
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        if (holes.isEmpty()) {
+            super.dispatchDraw(canvas)
+            return
+        }
+        val saved = canvas.save()
+        for (hole in holes) clipOut(canvas, hole)
+        super.dispatchDraw(canvas)
+        canvas.restoreToCount(saved)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // A touch that begins in a hole belongs to the app's drawing in the WebView.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN &&
+            holes.any { it.contains(event.x.toInt(), event.y.toInt()) }) return false
+        return super.dispatchTouchEvent(event)
+    }
 }
 
 @RequiresApi(31)
@@ -113,14 +235,16 @@ private class BackdropHost(activity: Activity, val web: WebView) : FrameLayout(a
     private var passes = emptyList<Pass>()
     private var layers = emptyList<SceneLayer>()
     private var crop = Rect()
+    private var holes = emptyList<Rect>()
     private var live = false
     // HWUI retains the common input while both the clipped output and blur sample it.
     private val base = RenderNode("Urivf WebView and controls").apply {
         setUseCompositingLayer(true, null)
     }
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val painter = ShapePainter()
 
-    fun present(bounds: Rect?, next: List<SceneLayer>, renderNode: Boolean = false) {
+    fun present(bounds: Rect?, next: List<SceneLayer>, renderNode: Boolean = false,
+        uncovered: List<Rect> = emptyList()) {
         if (layers.isEmpty() && next.isEmpty()) return
         val filters = next.filterIsInstance<SceneLayer.Filter>()
         if (filters.map { it.sigma to it.saturation } !=
@@ -134,6 +258,7 @@ private class BackdropHost(activity: Activity, val web: WebView) : FrameLayout(a
         if (live && !renderNode) base.discardDisplayList()
         live = renderNode
         crop = bounds ?: Rect()
+        holes = if (renderNode) uncovered else emptyList()
         layers = next
         invalidate()
     }
@@ -152,10 +277,7 @@ private class BackdropHost(activity: Activity, val web: WebView) : FrameLayout(a
         for (i in start until end) {
             when (val layer = layers[i]) {
                 is SceneLayer.Draw -> canvas.drawBitmap(layer.bitmap, 0f, 0f, null)
-                is SceneLayer.Fill -> {
-                    fillPaint.color = layer.color
-                    canvas.drawRect(layer.bounds, fillPaint)
-                }
+                is SceneLayer.Shapes -> painter.draw(canvas, layer.shapes, layer.x, layer.y, layer.scale)
                 SceneLayer.Controls -> {
                     val saved = canvas.save()
                     canvas.translate(-crop.left.toFloat(), -crop.top.toFloat())
@@ -183,6 +305,13 @@ private class BackdropHost(activity: Activity, val web: WebView) : FrameLayout(a
             canvas.clipOutRect(crop)
             canvas.drawRenderNode(base)
             canvas.restoreToCount(saved)
+            // The WebView alone shows in a hole. The control's own frame leaves it empty.
+            for (hole in holes) {
+                canvas.save()
+                canvas.clipRect(hole)
+                canvas.drawRenderNode(base)
+                canvas.restoreToCount(saved)
+            }
         } else drawChild(canvas, web, drawingTime)
         var start = 0
         var previous: RenderNode? = null
@@ -210,6 +339,7 @@ private class BackdropHost(activity: Activity, val web: WebView) : FrameLayout(a
         }
         val saved = canvas.save()
         canvas.clipRect(crop)
+        for (hole in holes) canvas.clipOutRect(hole)
         canvas.translate(crop.left.toFloat(), crop.top.toFloat())
         previous?.let { canvas.drawRenderNode(it) }
         drawRange(canvas, start, layers.size)
@@ -220,7 +350,7 @@ private class BackdropHost(activity: Activity, val web: WebView) : FrameLayout(a
 @TauriPlugin
 class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
     private data class Owner(val id: String, val generation: Long)
-    private data class Control(val frame: FrameLayout, val editor: EditText)
+    private data class Control(val frame: ControlFrame, val editor: EditText)
     private data class Placement(val id: Long, val bounds: Rect, val clip: Rect)
     private data class Geometry(val width: Int, val height: Int, val scale: Double, val x: Int, val y: Int)
     private data class Input(val id: Long, val bounds: Rect)
@@ -237,18 +367,18 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         val layers: List<WireLayer>,
         val crop: Rect?,
         val renderNode: Boolean,
+        // Drawn above the views by ForegroundView when there is no crop.
+        val foreground: List<Shape>,
+        val holes: List<Rect>,
     ) {
         val sequence get() = token[1]
         val viewport get() = token[2]
     }
 
-    private class Pending(val scene: Scene, val bitmap: Bitmap, val invoke: Invoke)
-
     private class Session(val owner: Owner, val window: String, val events: Channel, val overlay: FrameLayout) {
         val controls = mutableMapOf<Long, Control>()
         val hitRegions = mutableListOf<HitRegion>()
-        var foreground: TextureView? = null
-        var pending: Pending? = null
+        var foreground: ForegroundView? = null
         var submitted: LongArray? = null
         var through: Long = 0
         var geometryPort: WebMessagePort? = null
@@ -265,7 +395,6 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
     private var webView: WebView? = null
     private var active: Session? = null
     private var paused = false
-    private val skia = Executors.newSingleThreadExecutor()
 
     override fun load(webView: WebView) {
         if (this.webView !== webView) close()
@@ -286,7 +415,6 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         if (activity !== this.activity) return
         close()
         webView = null
-        skia.shutdownNow()
     }
 
     @Command
@@ -305,6 +433,7 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
                     put("nativeBackdrop", backdrop)
                     put("backdropScene", backdrop)
                     put("renderNodeBackdrop", backdrop)
+                    put("shapeForeground", true)
                     put("geometryPort", active?.geometryPort != null)
                 })
                 else invoke.resolve()
@@ -381,7 +510,7 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
                         }
                     }
                 }
-                val clip = FrameLayout(activity).apply {
+                val clip = ControlFrame(activity).apply {
                     clipChildren = true
                     visibility = View.INVISIBLE
                     addView(editor, FrameLayout.LayoutParams(-1, -1))
@@ -435,10 +564,9 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
                         require(view.url?.substringBefore('#')?.substringBefore('?') == document &&
                             data != null && data.length in 1..65_528)
                         val scene = decodeScene(session, JSONObject(data), ByteArray(0), 0)
-                        when {
-                            paused || stale(session, scene) -> "stale"
-                            applyReady(session, scene) -> "applied"
-                            else -> "fallback"
+                        if (paused || stale(session, scene)) "stale" else {
+                            place(session, scene)
+                            "applied"
                         }
                     } catch (_: Exception) { "fallback" }
                     port.postMessage(WebMessage(receipt))
@@ -451,14 +579,6 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             ports[0].close()
             ports[1].close()
         }
-    }
-
-    private fun applyReady(session: Session, scene: Scene): Boolean {
-        if (!(scene.wire.isEmpty() && scene.layers.isEmpty()) &&
-            !(scene.renderNode && scene.layers.all { it is WireLayer.Ready })) return false
-        retireForeground(session)
-        place(session, scene, scene.layers.map { (it as WireLayer.Ready).layer })
-        return true
     }
 
     @Command
@@ -482,12 +602,9 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 val session = active ?: error("Native view session is closed")
                 val scene = decode(session, packet)
-                if (paused || stale(session, scene)) {
-                    acknowledge(invoke, false)
-                } else if (applyReady(session, scene)) {
+                if (paused || stale(session, scene)) acknowledge(invoke, false) else {
+                    place(session, scene)
                     acknowledge(invoke, true)
-                } else {
-                    skia.execute { render(session, scene, invoke) }
                 }
             } catch (error: Exception) {
                 invoke.reject(error.message ?: "Android native frame failed")
@@ -542,10 +659,22 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             val clip = placements.firstOrNull { it.id == id }?.clip ?: error("Unknown Android hit target")
             Input(id, clipping(rectangle(row.getJSONObject("rect"), geometry), clip))
         }.filter { !it.bounds.isEmpty }.distinct()
+        val holeJson = meta.optJSONArray("holes")
+        require(holeJson == null || holeJson.length() <= 16) { "Android native holes exceed their limit" }
+        val holes = List(holeJson?.length() ?: 0) { rectangle(holeJson!!.getJSONObject(it), geometry) }
+            .filter { !it.isEmpty }
         val raster = meta.optJSONArray("rasterBounds")
         if (raster == null) {
-            require(!meta.has("layers") && packet.size <= 384 * 1024)
-            return Scene(key, geometry, placements, input, packet.copyOfRange(payloadStart, packet.size), emptyList(), null, renderNode = false)
+            // The app's drawing above the views arrives as shapes in this header, without bytes.
+            require(payloadStart == packet.size) { "Android foreground bytes are not accepted" }
+            val rows = meta.optJSONArray("layers")
+            require(rows == null || rows.length() == 1)
+            val foreground = if (rows == null) emptyList() else rows.getJSONObject(0).let { row ->
+                require(row.getString("kind") == "shapes" && row.getInt("after") == placements.size)
+                shapes(row.getJSONArray("shapes"))
+            }
+            return Scene(key, geometry, placements, input, packet, emptyList(), null, renderNode = false,
+                foreground, holes)
         }
         require(supportsBackdrop() && raster.length() == 4 && placements.size == 1)
         val crop = Rect(raster.getInt(0), raster.getInt(1), raster.getInt(2), raster.getInt(3))
@@ -582,29 +711,49 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
                     require(sigma in 0.0..16.0 && saturation in 0.0..2.0)
                     layers.add(WireLayer.Ready(SceneLayer.Filter(bounds, (sigma * scale).toFloat(), saturation.toFloat())))
                 }
-                "fills" -> {
-                    val fills = row.getJSONArray("fills")
-                    require(live && fills.length() in 1..128)
-                    for (i in 0 until fills.length()) {
-                        val fill = fills.getJSONObject(i)
-                        val rect = fill.getJSONObject("bounds")
-                        val x = rect.getDouble("x") * scale + geometry.x - crop.left
-                        val y = rect.getDouble("y") * scale + geometry.y - crop.top
-                        val w = rect.getDouble("width") * scale
-                        val h = rect.getDouble("height") * scale
-                        require(x.isFinite() && y.isFinite() && w >= 0 && h >= 0 &&
-                            x >= -1 && y >= -1 && x + w <= crop.width() + 1 && y + h <= crop.height() + 1)
-                        val color = fill.getLong("color")
-                        require(color in 0..0xffffffffL)
-                        layers.add(WireLayer.Ready(SceneLayer.Fill(RectF(x.toFloat(), y.toFloat(),
-                            (x + w).toFloat(), (y + h).toFloat()), color.toInt())))
-                    }
+                "shapes" -> {
+                    require(live)
+                    // The host clips this layer to the crop, so the rows need no bounds check.
+                    layers.add(WireLayer.Ready(SceneLayer.Shapes(shapes(row.getJSONArray("shapes")),
+                        (geometry.x - crop.left).toFloat(), (geometry.y - crop.top).toFloat(), scale.toFloat())))
                 }
                 else -> error("Unknown Android backdrop layer")
             }
         }
         require(filters > 0 && after == 1 && offset == packet.size)
-        return Scene(key, geometry, placements, input, packet, layers, crop, renderNode = live)
+        return Scene(key, geometry, placements, input, packet, layers, crop, renderNode = live,
+            emptyList(), if (live) holes.map { clipping(it, crop) }.filter { !it.isEmpty } else emptyList())
+    }
+
+    private fun shapes(rows: JSONArray): List<Shape> {
+        require(rows.length() in 1..2 * MAX_SHAPES) { "Android foreground shapes exceed their limit" }
+        var drawn = 0
+        return List(rows.length()) { index ->
+            val row = rows.getJSONArray(index)
+            fun number(at: Int): Float {
+                val value = row.getDouble(at)
+                require(value.isFinite() && value in -16_777_216.0..16_777_216.0) { "Invalid Android shape coordinate" }
+                return value.toFloat()
+            }
+            fun size(at: Int) = number(at).also { require(it >= 0f) { "Invalid Android shape size" } }
+            when (val kind = row.getString(0)) {
+                "c" -> {
+                    require(row.length() == 6)
+                    Shape.Clip(RectF(number(1), number(2), number(1) + size(3), number(2) + size(4)), row.getInt(5) != 0)
+                }
+                "r", "o", "l" -> {
+                    require(++drawn <= MAX_SHAPES && row.length() == if (kind == "o") 17 else 9)
+                    val color = row.getLong(5)
+                    val flags = row.getInt(6)
+                    require(color in 0..0xffffffffL && flags in 0..63 &&
+                        (flags shr 1) and 3 != 3 && (flags shr 3) and 3 != 3) { "Invalid Android shape paint" }
+                    if (kind == "l") Shape.Line(number(1), number(2), number(3), number(4), color.toInt(), flags, size(7), size(8))
+                    else Shape.Rectangle(RectF(number(1), number(2), number(1) + size(3), number(2) + size(4)),
+                        if (kind == "o") FloatArray(8) { size(9 + it) } else null, color.toInt(), flags, size(7), size(8))
+                }
+                else -> error("Unknown Android foreground shape")
+            }
+        }
     }
 
     private fun pixel(value: Double): Int {
@@ -630,108 +779,20 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
             (scene.sequence <= last[1] || (2..5).any { scene.token[it] < last[it] }))
     }
 
-    private fun render(session: Session, scene: Scene, invoke: Invoke) {
-        val (width, height, scale) = scene.geometry
-        fun makeBitmap(w: Int, h: Int, pixels: ByteBuffer) =
-            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
-                density = Bitmap.DENSITY_NONE
-                copyPixelsFromBuffer(pixels)
-            }
-        val bitmap: Bitmap?
-        val layers: List<SceneLayer>
-        try {
-            val crop = scene.crop
-            if (crop == null) {
-                val pixels = rasterize(scene.wire, scene.token, width, height, scale) ?: error("Unsupported Android Skia foreground")
-                bitmap = makeBitmap(width, height, ByteBuffer.wrap(pixels))
-                layers = emptyList()
-            } else {
-                bitmap = null
-                layers = scene.layers.map { layer ->
-                    when (layer) {
-                        is WireLayer.Draw -> SceneLayer.Draw(makeBitmap(crop.width(), crop.height(),
-                            ByteBuffer.wrap(scene.wire, layer.offset, layer.bytes).slice()))
-                        is WireLayer.Ready -> layer.layer
-                    }
-                }
-            }
-        } catch (error: Exception) {
-            activity.runOnUiThread {
-                if (active === session && !stale(session, scene)) hide(session, "Android Skia foreground failed")
-                invoke.reject(error.message ?: "Android Skia foreground failed")
-            }
-            return
-        }
-        activity.runOnUiThread {
-            if (active !== session || paused || stale(session, scene)) {
-                bitmap?.recycle()
-                for (layer in layers) if (layer is SceneLayer.Draw) layer.bitmap.recycle()
-                acknowledge(invoke, false)
-            } else if (bitmap == null) {
-                retireForeground(session)
-                place(session, scene, layers)
-                acknowledge(invoke, true)
-            } else {
-                val pending = Pending(scene, bitmap, invoke)
-                session.pending = pending
-                val surface = session.foreground ?: createForeground(session)
-                if (surface.isAvailable) commit(session, surface)
-                else surface.postDelayed({
-                    if (session.pending === pending) hide(session, "Android texture did not become available")
-                }, 800)
+    private fun place(session: Session, scene: Scene) {
+        val crop = scene.crop
+        // Pixel slices come with frames whose drawing the shapes cannot express.
+        val layers = scene.layers.map { layer ->
+            when (layer) {
+                is WireLayer.Ready -> layer.layer
+                is WireLayer.Draw -> SceneLayer.Draw(Bitmap.createBitmap(crop!!.width(), crop.height(), Bitmap.Config.ARGB_8888).apply {
+                    density = Bitmap.DENSITY_NONE
+                    copyPixelsFromBuffer(ByteBuffer.wrap(scene.wire, layer.offset, layer.bytes).slice())
+                })
             }
         }
-    }
-
-    private fun createForeground(session: Session): TextureView {
-        val surface = TextureView(activity).apply {
-            isOpaque = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-                    if (active === session) commit(session, this@apply)
-                }
-                override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {}
-                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {}
-                override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-                    if (session.foreground === this@apply) {
-                        retirePending(session, "Android texture was destroyed")
-                        clearHits(session)
-                        for (control in session.controls.values) hideControl(control)
-                    }
-                    return true
-                }
-            }
-        }
-        session.foreground = surface
-        session.overlay.addView(surface, FrameLayout.LayoutParams(-1, -1))
-        return surface
-    }
-
-    private fun commit(session: Session, surface: TextureView) {
-        val pending = session.pending ?: return
-        session.pending = null
-        if (paused || stale(session, pending.scene)) {
-            pending.bitmap.recycle()
-            acknowledge(pending.invoke, false)
-            return
-        }
-        try {
-            val canvas = surface.lockCanvas() ?: error("Android texture canvas was unavailable")
-            try {
-                canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-                canvas.drawBitmap(pending.bitmap, pending.scene.geometry.x.toFloat(), pending.scene.geometry.y.toFloat(), null)
-            } finally { surface.unlockCanvasAndPost(canvas) }
-            place(session, pending.scene)
-            acknowledge(pending.invoke, true)
-        } catch (error: Exception) {
-            hide(session, "Android foreground submission failed")
-            pending.invoke.reject(error.message ?: "Android foreground submission failed")
-        } finally { pending.bitmap.recycle() }
-    }
-
-    private fun place(session: Session, scene: Scene, layers: List<SceneLayer> = emptyList()) {
-        if (Build.VERSION.SDK_INT >= 31) (session.overlay.parent as? BackdropHost)?.present(scene.crop, layers, scene.renderNode)
+        if (Build.VERSION.SDK_INT >= 31)
+            (session.overlay.parent as? BackdropHost)?.present(crop, layers, scene.renderNode, scene.holes)
         val front = mutableListOf<View>()
         for ((id, control) in session.controls) {
             val placement = scene.placements.firstOrNull { it.id == id }
@@ -741,12 +802,23 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
                 val bounds = placement.bounds
                 position(control.frame, placement.clip)
                 position(control.editor, bounds, placement.clip.left, placement.clip.top)
+                control.frame.holes = scene.holes.mapNotNull { hole ->
+                    clipping(hole, placement.clip).takeUnless { it.isEmpty }
+                        ?.apply { offset(-placement.clip.left, -placement.clip.top) }
+                }
                 // The clip may crop the visible edges while the editor keeps its original layout.
                 control.frame.visibility = View.VISIBLE
                 front.add(control.frame)
             }
         }
-        session.foreground?.let { front.add(it) }
+        if (scene.foreground.isNotEmpty() && session.foreground == null)
+            session.foreground = ForegroundView(activity).also {
+                session.overlay.addView(it, FrameLayout.LayoutParams(-1, -1))
+            }
+        session.foreground?.let {
+            it.show(scene.foreground, scene.geometry.x, scene.geometry.y, scene.geometry.scale)
+            front.add(it)
+        }
         if (session.hitRegions.size != scene.input.size || session.hitRegions.indices.any {
                 session.hitRegions[it].input.id != scene.input[it].id || session.hitRegions[it].scene.viewport != scene.viewport
             }) {
@@ -787,20 +859,6 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         session.hitRegions.clear()
     }
 
-    private fun retirePending(session: Session, reason: String?) {
-        val pending = session.pending ?: return
-        session.pending = null
-        pending.bitmap.recycle()
-        if (reason == null) acknowledge(pending.invoke, false) else pending.invoke.reject(reason)
-    }
-
-    private fun retireForeground(session: Session, reason: String? = null) {
-        retirePending(session, reason)
-        val surface = session.foreground ?: return
-        session.foreground = null
-        session.overlay.removeView(surface)
-    }
-
     private fun hideControl(control: Control) {
         if (control.frame.visibility != View.VISIBLE) return
         val editor = control.editor
@@ -812,11 +870,11 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         control.frame.visibility = View.INVISIBLE
     }
 
-    private fun hide(session: Session, reason: String? = null) {
+    private fun hide(session: Session) {
         if (Build.VERSION.SDK_INT >= 31) (session.overlay.parent as? BackdropHost)?.present(null, emptyList())
         clearHits(session)
         for (control in session.controls.values) hideControl(control)
-        retireForeground(session, reason)
+        session.foreground?.show(emptyList())
     }
 
     private fun close() {
@@ -878,11 +936,10 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    private external fun rasterize(packet: ByteArray, token: LongArray, width: Int, height: Int, scale: Double): ByteArray?
-
     companion object {
         private const val MAX_ID = 9_007_199_254_740_991L
         private const val MAX_FRAME_BYTES = 8 * 1024 * 1024
+        private const val MAX_SHAPES = 128
         private const val MAX_ENCODED_FRAME = ((MAX_FRAME_BYTES + 2) / 3) * 4
     }
 }

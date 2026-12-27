@@ -418,15 +418,6 @@ ${
     ? `#[cfg(target_os = "android")]
 use urivf_platform_views::android_platform_views;
 #[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "system" fn Java_dev_urivf_platformviews_PlatformViewsPlugin_rasterize(
-    env: urivf_platform_views::jni::JNIEnv, object: urivf_platform_views::jni::objects::JObject,
-    packet: urivf_platform_views::jni::objects::JByteArray, expected: urivf_platform_views::jni::objects::JLongArray,
-    width: i32, height: i32, scale: f64,
-) -> urivf_platform_views::jni::sys::jbyteArray {
-    android_platform_views::rasterize(env, object, packet, expected, width, height, scale)
-}
-#[cfg(target_os = "android")]
 const ANDROID_PLATFORM_VIEWS: &[&str] = &${JSON.stringify(androidViews)};`
     : ''
 }

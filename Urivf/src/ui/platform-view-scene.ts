@@ -467,7 +467,16 @@ export function platformViewForegroundCommands(
   picture: (resource: ResourceId) => readonly PaintCommand[] | undefined,
 ): readonly PaintCommand[] {
   const values: PaintCommand[] = [];
+  const { scale } = frame.token.metrics;
   type ClipState = { x: number; y: number; clip?: Rect };
+  // The clips tracked here have hard edges, which draw the pixels whose centers they hold.
+  // A sliver between two pixel centers, such as the float error where a clip meets the
+  // native plane's edge, draws nothing.
+  const drawsNothing = ({ x, y, width, height }: Rect) =>
+    width <= 0 ||
+    height <= 0 ||
+    Math.round((x + width) * scale) <= Math.round(x * scale) ||
+    Math.round((y + height) * scale) <= Math.round(y * scale);
   const append = (commands: readonly PaintCommand[], depth: number, initial: ClipState): void => {
     if (depth > paintFrameLimits.layers) throw new Error('Platform view picture nesting exceeded');
     const stack = [{ ...initial }];
@@ -475,7 +484,7 @@ export function platformViewForegroundCommands(
       if (values.length >= paintFrameLimits.commands)
         throw new Error('Platform view drawing exceeds the command budget');
       const state = stack.at(-1)!;
-      const clipped = state.clip !== undefined && (state.clip.width <= 0 || state.clip.height <= 0);
+      const clipped = state.clip !== undefined && drawsNothing(state.clip);
       if (
         command.op === 'save' ||
         command.op === 'saveLayer' ||

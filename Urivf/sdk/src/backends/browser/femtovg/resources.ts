@@ -6,6 +6,7 @@ import type {
   NativeImageCodec,
   NativeImageFrame,
 } from '@urivf/core/hosting/images';
+import type { PlatformViewDrawRange } from '@urivf/core/hosting/platform-views';
 import type { ResourceLease, ResourceRegistry } from '@urivf/core/hosting/resources';
 import type { ResolvedAsset } from '@urivf/core/hosting/services';
 import { resourceKey } from '@urivf/core/ui/frame';
@@ -13,7 +14,7 @@ import type { ImageByteFormat } from '@urivf/core/ui/image';
 import { pathOperationNames } from '@urivf/core/ui/path';
 import type { PathQueryService, PathSnapshot } from '@urivf/core/ui/path';
 import type { PictureCapture } from '@urivf/core/ui/picture';
-import type { PaintFrame, ResourceId, ViewOwner } from '@urivf/core/ui/types';
+import type { PaintFrame, Rect, ResourceId, ViewOwner } from '@urivf/core/ui/types';
 import type { FemtovgResources } from '@urivf/femtovg-web/loader';
 import type { WebImagePixels } from '../render-backend.ts';
 import { openBrowserImage } from './image-decoders.ts';
@@ -45,6 +46,11 @@ export interface FemtovgCaptureTarget {
   draw(resource: ResourceId): void;
   /** Premultiplied RGBA rows of a capture, top row first, drawn first where it must be. */
   read(resource: ResourceId): Promise<Uint8Array>;
+  /**
+   * Premultiplied RGBA rows of `bounds`, in physical pixels, of one range of a frame. Waits for
+   * the GPU, and throws while the display has no surface to draw on.
+   */
+  drawNow(frame: PaintFrame, range: PlatformViewDrawRange, bounds: Rect): Uint8Array;
 }
 
 /** Images one view may hold, and the bytes of their pixels and of its open codecs. */
@@ -485,6 +491,16 @@ export class FemtovgViewResources {
       throw error;
     }
     return frame;
+  }
+
+  /**
+   * The foreground of a native platform view, which its host shows with the frame it belongs to.
+   */
+  rasterPlatformView(frame: PaintFrame, range: PlatformViewDrawRange, bounds: Rect): Uint8Array {
+    const target = this.target;
+    if (!target)
+      throw new Error('femtovg draws a native foreground on the GPU surface of its view, not open');
+    return target.drawNow(frame, range, bounds);
   }
 
   readonly paths: PathQueryService = {

@@ -95,8 +95,8 @@ export const femtovgImageFilterSupport: {
   blur: 'partial',
   dilate: 'partial',
   erode: 'partial',
-  // A backdrop is drawn again through an affine matrix, as a magnifier does. A matrix with
-  // perspective, one on a layer's own content and one inside `compose` are refused.
+  // A backdrop or a layer is drawn again through an affine matrix, as a magnifier and a
+  // stretched list do. A matrix with perspective and one inside `compose` are refused.
   matrix: 'partial',
   // Chains of unbounded blurs, morphology and color filters, inner first.
   compose: 'partial',

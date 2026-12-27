@@ -46,7 +46,7 @@ async function canvasKitRuntime() {
 const backends = {
   'ganesh-webgl2': async () => ganeshBackend(await canvasKitRuntime(), root),
   'femtovg-webgpu': async () =>
-    femtovgBackend('femtovg-webgpu', 'webgpu', noFemtovgRuntime, {
+    femtovgBackend('webgpu', noFemtovgRuntime, {
       runtime: await femtovgRuntime(),
     }),
 };
@@ -220,16 +220,16 @@ test('femtovg has every service of its own and asks for no canvas', async (t) =>
   codec.dispose();
   for (const each of [animated, decoded, unnamed, font]) each.retire();
 
-  // The foreground of a native platform view needs pixels within its frame, which a GPU
-  // that is read back later cannot give.
+  // The foreground of a native platform view is drawn by the surface of the view's display,
+  // and none is open here.
   assert.throws(
     () => backend.pictures.rasterPlatformView(red(), { start: 0, end: 1 }, { x: 0, y: 0 }),
-    /femtovg-webgpu has no pixels for the foreground of a native platform view/,
+    /draws a native foreground on the GPU surface of its view, not open/,
   );
   assert.equal(counts.canvases, 0);
 
   // WebGL2 femtovg cannot draw into the canvas of another window.
-  const webgl2 = femtovgBackend('femtovg-webgl2', 'webgl2', noFemtovgRuntime, {
+  const webgl2 = femtovgBackend('webgl2', noFemtovgRuntime, {
     runtime: await femtovgRuntime(),
   });
   const { backend: inView } = await open(t, async () => webgl2);
@@ -237,9 +237,7 @@ test('femtovg has every service of its own and asks for no canvas', async (t) =>
 });
 
 test('a femtovg view whose runtime did not start says so in each service', async (t) => {
-  const { backend, counts } = await open(t, async () =>
-    femtovgBackend('femtovg-webgpu', 'webgpu', noFemtovgRuntime),
-  );
+  const { backend, counts } = await open(t, async () => femtovgBackend('webgpu', noFemtovgRuntime));
   // Nothing is borrowed and nothing waits for CanvasKit: the display reports the runtime.
   assert.deepEqual(backend.borrowedServices, []);
   assert.deepEqual(backend.unavailableServices, []);

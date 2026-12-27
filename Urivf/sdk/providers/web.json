@@ -232,7 +232,7 @@
       },
       "nativeAbi": {
         "host": null,
-        "femtovg": 8
+        "femtovg": 9
       },
       "wireAbi": 10,
       "capabilities": {
@@ -295,7 +295,7 @@
       },
       "nativeAbi": {
         "host": null,
-        "femtovg": 8
+        "femtovg": 9
       },
       "wireAbi": 10,
       "capabilities": {

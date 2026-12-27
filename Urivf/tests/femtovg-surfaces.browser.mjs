@@ -154,6 +154,23 @@ try {
       },
       api + ' reads a texture of solid shapes back',
     );
+    // Pixels in the task that asks for them are the pixels a later read gives.
+    const now = result.drawnNow;
+    // femtovg places a glyph at a tenth of a pixel and rounds a half away from zero, so one that
+    // starts left of the region can be a tenth off, as one left of the canvas can.
+    const { 'across a glyph': across, ...exact } = now.differ;
+    for (const [name, differ] of Object.entries(exact))
+      assert.equal(differ, 0, `${api} region drawn at once, ${name}: ${differ}`);
+    assert.ok(across <= 26, `${api} region drawn at once, across a glyph: ${across}`);
+    for (const [name, ink] of Object.entries(now.ink))
+      assert.ok(ink > 0, `${api} region with ink, ${name}`);
+    assert.deepEqual(now.canvas, [], api + ' canvas beside a region drawn at once');
+    assert.deepEqual(now.scaled, [], api + ' region at the scale of its frame');
+    assert.equal(now.empty, true, api + ' empty region');
+    assert.deepEqual(now.refused, { size: 'frame-size', scale: 'frame-size' });
+    assert.deepEqual(now.after, [], api + ' canvas after a region drawn at once');
+    assert.equal(now.images, 0, api + ' region keeps no image');
+    assert.equal(now.fault, undefined, api + ' region raises no GPU error');
     const { reasons, changed, fault } = result.undrawn;
     assert.equal(fault, undefined, api + ' refusals raise no GPU error');
     assert.deepEqual(changed, [], api + ' refused frames leave the frame before');
@@ -444,6 +461,9 @@ try {
     assert.deepEqual(captured.refusedKept, [0, 0, true], api + ' refused capture keeps nothing');
     assert.equal(captured.foregroundStatus, 'accepted');
     assert.deepEqual(captured.foreground, [], api + ' capture on a foreground surface');
+    assert.deepEqual(captured.native, [64 * 44 * 4], api + ' foreground of a native view');
+    assert.equal(captured.nativeStatus, 'accepted');
+    assert.deepEqual(captured.nativeShown, [], api + ' frame after its native foreground');
     assert.equal(captured.resizedStatus, 'accepted');
     assert.deepEqual(captured.resized, [200, 120], api + ' capture after a resize');
     assert.match(captured.closing, /closed before the capture was read/);
@@ -451,12 +471,12 @@ try {
     assert.deepEqual(
       captured.held,
       {
-        leases: 3,
-        returned: 3,
-        retained: 3,
-        disposed: 3,
+        leases: 4,
+        returned: 4,
+        retained: 4,
+        disposed: 4,
         twice: 0,
-        ids: 5,
+        ids: 6,
         images: 0,
         bytes: 0,
         codecBytes: 0,

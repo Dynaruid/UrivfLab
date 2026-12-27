@@ -343,6 +343,133 @@ async function readBack(runtime, api) {
   return out;
 }
 
+/**
+ * Regions of a frame drawn and returned in one task, as the host of a native view needs them.
+ * Each must be the pixels `readImage` gives for the same recording, wherever it lies in the
+ * frame, and the canvas must keep the frame it shows.
+ */
+async function drawnNow(runtime, api, fonts) {
+  const canvas = canvasOf(80, 40);
+  const surface = await runtime.open(canvas, api);
+  const resources = new FemtovgViewResources(owner, () => runtime.openResources());
+  const { text, input, close } = textOf(resources, fonts);
+  const layout = text.layout(input('한글 glyph', 80));
+  const source = text.source(layout.resource);
+  surface.registerStoredParagraph(2, 1, source.resources, source.stored);
+  const out = { differ: {}, ink: {} };
+  // Shapes with every alpha, a layer with a blur of its own and glyphs: one pass and several.
+  const draw = (c) => {
+    for (let step = 0; step < 16; step++)
+      c.drawRect(
+        Rect.fromLTWH(step * 5, 0, 5, 30),
+        fill(step * 17 * 0x1000000 + (250 - step * 9) * 0x10000 + step * 13),
+      );
+    c.drawRect(
+      Rect.fromLTWH(20, 34, 30, 12),
+      new Paint({ color: 0xff00aa55, maskFilter: MaskFilter.blur('normal', 3) }),
+    );
+  };
+  const metrics = viewMetrics(90, 80);
+  const whole = encodeFrame(
+    record(metrics, draw, [{ op: 'paragraph', resource: layout.resource, x: 4, y: 50 }]),
+    () => ({ id: 2, generation: 1 }),
+    { format: 'web' },
+  );
+  surface.renderImage(9, 1, whole, 90, 80);
+  const settled = async (id) => {
+    let bytes;
+    surface.readImage(id).then((value) => (bytes = value));
+    for (let turn = 0; turn < 300 && !bytes; turn++) {
+      surface.poll();
+      await new Promise(requestAnimationFrame);
+    }
+    return bytes;
+  };
+  const expected = await settled(9);
+  surface.releaseImage(9);
+
+  const target = { width: 80, height: 40, scale: 2, left: 0, right: 80, bottom: 40 };
+  const kept = encode(
+    record(
+      viewMetrics(40, 20),
+      (c) => c.drawRect(Rect.fromLTWH(5, 5, 20, 10), fill(0xffff0000)),
+      [],
+      0xff00ff00,
+    ),
+  );
+  surface.submit(kept, target);
+  await completion(surface);
+  surface.submit(kept, target);
+  // Row lengths that a GPU copy pads, a size that changes and one that stays.
+  const regions = {
+    whole: [0, 0, 90, 80],
+    offset: [7, 20, 61, 43],
+    'the same size elsewhere': [2, 35, 61, 43],
+    'across a glyph': [20, 30, 61, 43],
+    pixel: [40, 10, 1, 1],
+    'whole again': [0, 0, 90, 80],
+  };
+  for (const [name, [x, y, width, height]] of Object.entries(regions)) {
+    const bytes = surface.drawNow(whole, { x, y, width, height, scale: 1 });
+    let differ = bytes.length === width * height * 4 ? 0 : 255;
+    let ink = 0;
+    for (let row = 0; row < height; row++)
+      for (let at = 0; at < width * 4; at++) {
+        const value = bytes[row * width * 4 + at];
+        differ = Math.max(differ, Math.abs(value - expected[((y + row) * 90 + x) * 4 + at]));
+        if (at % 4 === 3 && value) ink++;
+      }
+    out.differ[name] = differ;
+    out.ink[name] = ink;
+  }
+  out.canvas = compare(read(canvas), 80, [
+    [30, 20, [255, 0, 0, 255]],
+    [70, 30, [0, 255, 0, 255]],
+  ]);
+  // At the scale of the frame: a unit is two pixels, the region still counts pixels.
+  const scaled = surface.drawNow(
+    encode(record(metrics, (c) => c.drawRect(Rect.fromLTWH(10, 10, 5, 5), fill(0x800000ff)))),
+    { x: 18, y: 18, width: 14, height: 14, scale: 2 },
+  );
+  out.scaled = compare(scaled, 14, [
+    [1, 1, [0, 0, 0, 0]],
+    [2, 2, [0, 0, 128, 128]],
+    [11, 11, [0, 0, 128, 128]],
+    [12, 12, [0, 0, 0, 0]],
+  ]);
+  // An empty range is clear, with nothing of the drawing before it.
+  const empty = surface.drawNow(encode(record(metrics, () => {})), {
+    x: 18,
+    y: 18,
+    width: 14,
+    height: 14,
+    scale: 2,
+  });
+  out.empty = empty.every((value) => value === 0);
+  out.refused = {};
+  for (const [name, region] of Object.entries({
+    size: { x: 0, y: 0, width: 0, height: 4, scale: 1 },
+    scale: { x: 0, y: 0, width: 4, height: 4, scale: 0 },
+  }))
+    try {
+      surface.drawNow(whole, region);
+      out.refused[name] = 'accepted';
+    } catch (error) {
+      out.refused[name] = error.stage;
+    }
+  // The canvas draws on after it.
+  surface.submit(kept, target);
+  out.after = compare(read(canvas), 80, [[30, 20, [255, 0, 0, 255]]]);
+  await completion(surface);
+  out.images = surface.takeTextureStats().images;
+  out.fault = surface.takeFault();
+  close();
+  resources.dispose();
+  surface.dispose();
+  canvas.remove();
+  return out;
+}
+
 /** Frames that need what the renderer lacks: each is refused and leaves the canvas as it was. */
 async function undrawn(runtime, api) {
   const canvas = canvasOf(80, 40);
@@ -1328,6 +1455,25 @@ async function captures(runtime, api, fonts) {
   ];
   display.releaseCanvas(foreground);
 
+  // The foreground of a native view goes to its host before the frame is submitted, so a
+  // resource only that frame names reaches the surface here.
+  const fresh = resources.rasterize(captureOf(recording), 30, 20);
+  const native = resources.rasterPlatformView(
+    freezeFrame({ owner, sequence: ++sequence, metrics }, drawing(fresh)),
+    part(1),
+    { x: 18, y: 8, width: 64, height: 44 },
+  );
+  result.native = [
+    native.length,
+    ...compare(native, 64, [
+      ...expected.map(([x, y, color]) => [2 + x * 2 + 1, 2 + y * 2 + 1, color]),
+      [0, 0, nothing],
+      [63, 43, nothing],
+    ]),
+  ];
+  result.nativeStatus = await submit(drawing(fresh));
+  result.nativeShown = compare(read(canvas), 160, shown(10, 5));
+
   // A resized view draws the same texture into its new backing.
   metrics = viewMetrics(100, 60);
   display.updateMetrics(metrics);
@@ -1346,7 +1492,7 @@ async function captures(runtime, api, fonts) {
     () => 'resolved',
     (error) => error.message,
   );
-  for (const each of [image, later, stored]) {
+  for (const each of [image, later, fresh, stored]) {
     each.retire();
     each.retire();
   }
@@ -2865,6 +3011,7 @@ try {
     const result = (results[api] = {});
     result.solid = await solidShapes(runtime, api);
     result.readBack = await readBack(runtime, api);
+    result.drawnNow = await drawnNow(runtime, api, fonts);
     result.undrawn = await undrawn(runtime, api);
     result.effects = await effects(runtime, api, probe, quadrants);
     result.bars = await bars(runtime, api);

@@ -348,6 +348,21 @@ export class FemtovgDisplay implements DirectDisplay {
         this.schedule();
       });
     },
+    drawNow: (frame, range, { x, y, width, height }) => {
+      const surface = this.drawable();
+      if (!surface)
+        throw new Error(`${this.failureStage} has no surface to draw a native foreground on`);
+      const { scale } = frame.token.metrics;
+      try {
+        this.register(frame.resources, surface);
+        const bytes = this.encodePart(frame, range, this.programs, { encode: 0 });
+        return surface.drawNow(bytes, { x, y, width, height, scale });
+      } catch (error) {
+        // The host keeps the foreground it can draw from shapes, and the frame goes on.
+        this.lostBy(error);
+        throw error;
+      }
+    },
   };
 
   /** No surface answers the capture reads in flight any more. */

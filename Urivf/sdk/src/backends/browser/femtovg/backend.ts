@@ -41,12 +41,7 @@ const capabilities: RendererCapabilities = Object.freeze({
 export async function load(choice: WebRenderChoice): Promise<WebBackendFactory> {
   const { api, supply } = femtovgOf(choice);
   const runtime = await loadFemtovgRuntime(supply).catch(() => undefined);
-  return femtovgBackend(
-    choice.profile.id,
-    api,
-    () => loadFemtovgRuntime(supply),
-    runtime ? { runtime } : {},
-  );
+  return femtovgBackend(api, () => loadFemtovgRuntime(supply), runtime ? { runtime } : {});
 }
 
 export interface FemtovgBackendOptions {
@@ -57,12 +52,11 @@ export interface FemtovgBackendOptions {
 }
 
 /**
- * The femtovg backend of `profile`. Every service is femtovg's own: the display, pictures, images,
+ * The femtovg backend of a profile. Every service is femtovg's own: the display, pictures, images,
  * captures, path queries, and text, which Parley lays out in the module and the surface draws
  * as glyphs. Nothing of it reaches CanvasKit.
  */
 export function femtovgBackend(
-  profile: string,
   api: FemtovgApi,
   loadRuntime: () => Promise<Pick<FemtovgRuntime, 'open'>>,
   { runtime, browserDecoders }: FemtovgBackendOptions = {},
@@ -139,15 +133,8 @@ export function femtovgBackend(
         rasterizeAsync: (capture, width, height) =>
           resources.rasterizeAsync(capture, width, height),
         retirePictures() {},
-        // The foreground of a native platform view goes to its host as pixels within the
-        // frame that shows it. femtovg draws on the GPU and reads back later, and no CPU
-        // renderer stands in, so the host keeps the foreground it can draw from shapes.
-        rasterPlatformView() {
-          throw new Error(
-            `Urivf render profile ${profile} has no pixels for the foreground of a native ` +
-              'platform view within the frame: it draws on the GPU and reads back later',
-          );
-        },
+        rasterPlatformView: (frame, range, bounds) =>
+          resources.rasterPlatformView(frame, range, bounds),
       },
       paths: resources.paths,
       wasmMemory: 'compatible',

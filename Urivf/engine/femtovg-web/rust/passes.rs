@@ -1016,12 +1016,13 @@ pub struct GpuPasses {
     capture: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
     composite: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
     sampler: Option<wgpu::Sampler>,
-    /// The device runs programs as GLSL, whose uniform blocks std140 lays out.
-    std140_blocks: bool,
+    /// The device draws through GL: it runs programs as GLSL, whose uniform blocks std140 lays
+    /// out.
+    gl: bool,
 }
 
 impl GpuPasses {
-    pub fn new(device: &wgpu::Device, std140_blocks: bool) -> Self {
+    pub fn new(device: &wgpu::Device, gl: bool) -> Self {
         Self {
             pool: Pool::new(),
             fonts: Fonts::default(),
@@ -1033,7 +1034,7 @@ impl GpuPasses {
             capture: None,
             composite: None,
             sampler: None,
-            std140_blocks,
+            gl,
         }
     }
 
@@ -1101,9 +1102,16 @@ pub struct GpuFrame<'a> {
     pub size: (u32, u32),
     /// Passes not yet submitted. They go to the queue together and in order: a submit of its
     /// own for each pass costs the GPU process more than the pass, and a frame with one
-    /// backdrop blur has five of them. femtovg writes what a flush draws with in the commands
-    /// it returns, so a later flush changes nothing an earlier one holds.
+    /// backdrop blur has five of them. On WebGPU at most one of them is a scene; see
+    /// `scene_held`.
     pub held: Vec<wgpu::CommandBuffer>,
+    /// Whether `held` has a scene, which WebGPU then submits before the next one is added.
+    /// femtovg copies what each flush draws into the same vertex, index and uniform buffers,
+    /// in the commands it returns, so scenes submitted together should draw alike. On the
+    /// WebGPU of an Adreno 8xx (Android 17, WebView 159) they lose triangles of glyphs and
+    /// shapes, and every scene submitted apart, or given buffers of its own, is whole. WebGL2
+    /// draws them whole there as they are.
+    pub scene_held: bool,
 }
 
 /// `source` for a device that runs it as GLSL, or `None` when its blocks need no change or it
@@ -1261,7 +1269,7 @@ impl GpuFrame<'_> {
         let vertex = self.vertex();
         let sized = self
             .passes
-            .std140_blocks
+            .gl
             .then(|| std140_blocks(&wgsl.source, std140))
             .flatten();
         let module = self
@@ -1393,6 +1401,7 @@ impl GpuFrame<'_> {
         if !self.held.is_empty() {
             self.queue.submit(self.held.drain(..));
         }
+        self.scene_held = false;
     }
 
     /// Draws a scene into `target`, or the canvas. `plan` holds the plan textures it samples.
@@ -1454,6 +1463,10 @@ impl GpuFrame<'_> {
             replay.canvas.end_layer();
         }
         let lost = replay.lost;
+        if self.scene_held && !self.passes.gl {
+            self.flush();
+        }
+        self.scene_held = true;
         self.held.extend(self.renderer.flush_to_output(WGPURenderOutput {
             view: view.clone(),
             width,
@@ -1785,7 +1798,7 @@ impl GpuFrame<'_> {
         let frame_buffer = wgsl.frame.then(|| self.uniform(frame));
         // `parameters` is the std140 block, which a GLSL program reads as it is.
         let parameter_buffer = (wgsl.parameters > 0).then(|| {
-            if self.passes.std140_blocks {
+            if self.passes.gl {
                 self.uniform(parameters)
             } else {
                 self.uniform(&program.wgsl_block(parameters))

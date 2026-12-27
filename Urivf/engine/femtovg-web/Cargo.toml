@@ -46,10 +46,19 @@ swash = "=0.2.11"
 # Unpacks WOFF and WOFF2 font files, the formats web fonts are served in. Parley and femtovg read
 # TrueType and OpenType files only.
 wuff = "=0.2.10"
+# Reads pixels back from a WebGL2 texture at once, which wgpu does only with a buffer it maps
+# later. The version wgpu names its GL objects with.
+glow = "0.18.0"
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "=0.3.107"
-web-sys = { version = "=0.3.107", features = ["HtmlCanvasElement", "WebGl2RenderingContext"] }
+web-sys = { version = "=0.3.107", features = [
+  "HtmlCanvasElement",
+  "ImageData",
+  "OffscreenCanvas",
+  "OffscreenCanvasRenderingContext2d",
+  "WebGl2RenderingContext",
+] }
 
 [profile.release]
 # Speed over size: a frame's paths are cut into triangles on the CPU.

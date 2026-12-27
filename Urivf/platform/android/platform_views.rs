@@ -4,18 +4,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use jni::{
-    objects::{JByteArray, JLongArray, JObject},
-    sys::{jbyteArray, jdouble, jint},
-    JNIEnv,
-};
 use serde_json::{json, Value};
 use tauri::{
     ipc::Channel,
     plugin::{self, PluginHandle},
     Builder, Emitter, EventTarget, Manager, Webview, Wry,
 };
-use urivf_skia_foreground::{ForegroundFrame, FrameKey, SUPPLY_MANIFEST};
+use urivf_skia_foreground::SUPPLY_MANIFEST;
 
 struct PlatformViews {
     plugin: PluginHandle<Wry>,
@@ -166,49 +161,4 @@ pub fn register(builder: Builder<Wry>, grants: &'static [&'static str]) -> Build
                 });
             }
         })
-}
-
-/// Kotlin owns the TextureView. JNI translates one validated shape packet to RGBA pixels.
-pub fn rasterize(
-    env: JNIEnv<'_>,
-    _self: JObject<'_>,
-    packet: JByteArray<'_>,
-    expected: JLongArray<'_>,
-    width: jint,
-    height: jint,
-    scale: jdouble,
-) -> jbyteArray {
-    let render = || {
-        if env.get_array_length(&packet).ok()? > 300_000
-            || env.get_array_length(&expected).ok()? != 6
-        {
-            return None;
-        }
-        let mut key = [0; 6];
-        env.get_long_array_region(&expected, 0, &mut key).ok()?;
-        if key
-            .iter()
-            .any(|number| *number < 0 || *number > (1 << 53) - 1)
-        {
-            return None;
-        }
-        let [owner_generation, sequence, viewport_generation, renderer_generation, context_generation, surface_generation] =
-            key.map(|value| value as u64);
-        let bytes = env.convert_byte_array(packet).ok()?;
-        let foreground = ForegroundFrame::decode(
-            &bytes,
-            FrameKey {
-                owner_generation,
-                sequence,
-                viewport_generation,
-                renderer_generation,
-                context_generation,
-                surface_generation,
-            },
-        )
-        .ok()?;
-        let pixels = foreground.android_pixels(width, height, scale).ok()?;
-        Some(env.byte_array_from_slice(&pixels).ok()?.into_raw())
-    };
-    render().unwrap_or(std::ptr::null_mut())
 }

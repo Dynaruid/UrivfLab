@@ -688,6 +688,34 @@ test('an asynchronous capture is drawn at once where a surface is open', async (
   assert.deepEqual(resources.stats, empty);
 });
 
+test('the foreground of a native view comes from the open surface, with its frame', (t) => {
+  const { resources } = open(t);
+  const range = { start: 1, end: 2 };
+  const bounds = { x: 3, y: 4, width: 2, height: 1 };
+  const frame = {};
+  const absent = /on the GPU surface of its view, not open/;
+  assert.throws(() => resources.rasterPlatformView(frame, range, bounds), absent);
+
+  const asked = [];
+  const pixels = new Uint8Array(8);
+  resources.setCaptureTarget({
+    drawNow(...request) {
+      asked.push(request);
+      return pixels;
+    },
+  });
+  assert.equal(resources.rasterPlatformView(frame, range, bounds), pixels);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(
+    [frame, range, bounds].map((each, index) => asked[0][index] === each),
+    [true, true, true],
+  );
+
+  // A display that closes takes its surface with it.
+  resources.setCaptureTarget(undefined);
+  assert.throws(() => resources.rasterPlatformView(frame, range, bounds), absent);
+});
+
 test('a view whose module did not start says so when it needs the store', () => {
   const resources = new FemtovgViewResources(owner, undefined);
   assert.throws(

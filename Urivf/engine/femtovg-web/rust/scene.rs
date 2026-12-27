@@ -28,6 +28,11 @@ use crate::wire::{op, Command, Frame, Record, MAX_RECORDS};
 
 /// Flutter's `saveLayer` depth limit, also `paintFrameLimits.layers`.
 const MAX_PICTURE_DEPTH: usize = 32;
+/// Pixels a layer drawn back through a matrix keeps around those its clip shows, for sampling.
+const MATRIX_LAYER_MARGIN: f64 = 2.0;
+/// Such a layer holds this many pixels a side, or twice the longer side of what it is drawn on,
+/// before its content is drawn smaller. Skia keeps layers to the same.
+const MATRIX_LAYER_SIDE: f64 = 2048.0;
 /// Stops a picture that draws itself many times from stalling the page.
 const MAX_EXPANDED_RECORDS: usize = 1 << 20;
 /// Records all registered pictures may hold: `workerResourceBytes` of wire records.
@@ -210,6 +215,10 @@ pub trait Composer: Sink {
     /// `pop_isolated`. Limit the target to `region` and, when given, the current clip
     /// expanded by `clip_padding` device pixels for reads before final compositing.
     fn push_isolated(&mut self, region: Option<Rect>, clip_padding: Option<(f64, f64)>);
+    /// Draws what follows into a layer of its own over `region`, in pixels of the layer: what
+    /// `pop_isolated` draws back through a matrix. The region may leave the target, whose
+    /// clips do not reach into it. An empty one takes no drawing.
+    fn push_space(&mut self, region: Rect);
     fn pop_isolated(&mut self, composite: Composite);
     /// Runs a runtime shader's program over the target pixels its draw may cover within the
     /// current clip. Returns the texture holding the shader's colors and the transform from
@@ -276,6 +285,8 @@ pub struct Resample {
 pub struct Composite {
     /// An effect over the layer, whose result is drawn in its bounds.
     pub effect: Option<Effect>,
+    /// Maps the pixels of a layer `push_space` opened to those it is drawn at.
+    pub matrix: Option<(Affine, ImageQuality)>,
     pub transform: Affine,
     pub opacity: f32,
     pub blend: BlendMode,
@@ -484,7 +495,7 @@ pub struct Outcome {
 pub struct EffectCounts {
     /// Backdrop effects.
     pub backdrops: u32,
-    /// Layers drawn apart and run through an effect.
+    /// Layers drawn apart and run through an effect, or drawn back through a matrix.
     pub filtered_layers: u32,
     /// Layers drawn apart because a backdrop inside them reads their content.
     pub isolated_layers: u32,
@@ -518,6 +529,16 @@ pub struct Placement {
     pub content: Rect,
     /// The content covers the whole target, so a first clear can clear the target.
     pub whole: bool,
+    /// The most pixels a texture of the surface may have on a side.
+    pub largest: u32,
+}
+
+/// The pixels draws land on: those of the target, or of a layer drawn back through a matrix.
+#[derive(Clone)]
+struct Space {
+    content: Rect,
+    /// Bounds of the content each open clip leaves, innermost last.
+    clip_bounds: Vec<Rect>,
 }
 
 #[derive(Clone)]
@@ -527,17 +548,18 @@ struct Saved {
     blocked: bool,
     /// A layer opened by this save, closed when it is restored.
     layer: Layer,
+    /// What draws landed on before the layer, when it has pixels of its own.
+    around: Option<Space>,
 }
 
 struct Builder<'a, S: Composer> {
     sink: &'a mut S,
     library: &'a Library,
-    content: Rect,
+    space: Space,
     whole: bool,
+    largest: f64,
     transform: Affine,
     clips: usize,
-    /// Target-pixel bounds of the content each open clip leaves, innermost last.
-    clip_bounds: Vec<Rect>,
     /// Clips the builder opened itself, below which a clear is the frame's first draw.
     root_clips: usize,
     /// Set while the current transform has perspective, which these draws cannot follow.
@@ -563,11 +585,14 @@ pub fn build<S: Composer>(
     let mut builder = Builder {
         sink,
         library,
-        content: placement.content,
+        space: Space {
+            content: placement.content,
+            clip_bounds: Vec::new(),
+        },
         whole: placement.whole,
+        largest: f64::from(placement.largest),
         transform: placement.transform,
         clips: 0,
-        clip_bounds: Vec::new(),
         root_clips: 0,
         blocked: false,
         saves: Vec::new(),
@@ -586,7 +611,7 @@ pub fn build<S: Composer>(
             true,
         );
         builder.clips = 1;
-        builder.clip_bounds.push(placement.content);
+        builder.space.clip_bounds.push(placement.content);
         builder.root_clips = 1;
     }
     let result = builder.run(frame, 0);
@@ -667,6 +692,7 @@ impl<S: Composer> Builder<'_, S> {
             clips: self.clips,
             blocked: self.blocked,
             layer,
+            around: None,
         });
     }
 
@@ -680,6 +706,9 @@ impl<S: Composer> Builder<'_, S> {
             }
             self.transform = saved.transform;
             self.blocked = saved.blocked;
+            if let Some(around) = saved.around {
+                self.space = around;
+            }
         }
     }
 
@@ -687,7 +716,7 @@ impl<S: Composer> Builder<'_, S> {
         while self.clips > depth {
             self.sink.pop_clip();
             self.clips -= 1;
-            self.clip_bounds.pop();
+            self.space.clip_bounds.pop();
         }
     }
 
@@ -975,7 +1004,7 @@ impl<S: Composer> Builder<'_, S> {
             if color >> 24 != 0 && self.drawing() {
                 self.sink.draw(
                     Affine::IDENTITY,
-                    &Shape::Rect(self.content),
+                    &Shape::Rect(self.space.content),
                     &Style::solid(color),
                 );
             }
@@ -985,7 +1014,7 @@ impl<S: Composer> Builder<'_, S> {
                 let mut style = Style::solid(color);
                 style.blend = BlendMode::new(Mix::Normal, Compose::Copy);
                 self.sink
-                    .draw(Affine::IDENTITY, &Shape::Rect(self.content), &style);
+                    .draw(Affine::IDENTITY, &Shape::Rect(self.space.content), &style);
             }
             self.drew();
         }
@@ -1006,13 +1035,14 @@ impl<S: Composer> Builder<'_, S> {
 
     /// The target pixels the open clips and the content leave.
     fn visible(&self) -> Rect {
-        let clip = self.clip_bounds.last().copied().unwrap_or(self.content);
-        clip.intersect(self.content)
+        let content = self.space.content;
+        let clip = self.space.clip_bounds.last().copied().unwrap_or(content);
+        clip.intersect(content)
     }
 
     fn local_content(&self) -> Option<Rect> {
         (self.transform.determinant() != 0.0)
-            .then(|| self.transform.inverse().transform_rect_bbox(self.content))
+            .then(|| self.transform.inverse().transform_rect_bbox(self.space.content))
     }
 
     fn clip(
@@ -1039,7 +1069,7 @@ impl<S: Composer> Builder<'_, S> {
                     self.sink
                         .difference(self.transform, &shape, rule, anti_alias);
                     self.clips += 1;
-                    self.clip_bounds.push(self.visible());
+                    self.space.clip_bounds.push(self.visible());
                 }
                 return;
             }
@@ -1064,7 +1094,7 @@ impl<S: Composer> Builder<'_, S> {
                     anti_alias,
                 );
                 self.clips += 1;
-                self.clip_bounds.push(self.visible());
+                self.space.clip_bounds.push(self.visible());
             }
             return;
         } else {
@@ -1075,7 +1105,7 @@ impl<S: Composer> Builder<'_, S> {
                 .push_clip(self.transform, &shape, rule, anti_alias);
             self.clips += 1;
             let bounds = self.transform.transform_rect_bbox(shape.bounds());
-            self.clip_bounds.push(self.visible().intersect(bounds));
+            self.space.clip_bounds.push(self.visible().intersect(bounds));
         }
     }
 
@@ -1229,9 +1259,8 @@ impl<S: Composer> Builder<'_, S> {
         let reads = blend.is_destructive() || self.span_needs_target(frame, index);
         let effect = match filter {
             Some(Filter::Effect(effect)) => Some(effect),
-            Some(Filter::Matrix(..)) => {
-                self.refuse(op::SAVE_LAYER, "image filter matrix on a layer");
-                self.save(Layer::None);
+            Some(Filter::Matrix(matrix, quality)) => {
+                self.matrix_layer(matrix, quality, opacity, blend, bounds);
                 return Ok(());
             }
             // The layer returns as one texture, so the blur has one level.
@@ -1292,6 +1321,7 @@ impl<S: Composer> Builder<'_, S> {
             self.outcome.effects.filtered_layers += 1;
             let composite = Composite {
                 effect: Some(effect),
+                matrix: None,
                 transform: self.transform,
                 opacity,
                 blend,
@@ -1308,6 +1338,7 @@ impl<S: Composer> Builder<'_, S> {
             self.outcome.effects.isolated_layers += 1;
             let composite = Composite {
                 effect: None,
+                matrix: None,
                 transform: self.transform,
                 opacity,
                 blend,
@@ -1325,6 +1356,88 @@ impl<S: Composer> Builder<'_, S> {
         );
         self.save(Layer::Femtovg);
         Ok(())
+    }
+
+    /// Opens a layer that is drawn back through a matrix of the local space. Its content has
+    /// pixels of its own: a matrix that makes it smaller shows what lies outside the target
+    /// and the clip, so neither may cut it.
+    fn matrix_layer(
+        &mut self,
+        matrix: Affine,
+        quality: ImageQuality,
+        opacity: f32,
+        blend: BlendMode,
+        bounds: Option<Rect>,
+    ) {
+        let shown = self.visible();
+        let shows = shown.width() > 0.0 && shown.height() > 0.0;
+        let device = if self.transform.determinant() != 0.0 {
+            self.transform * matrix * self.transform.inverse()
+        } else {
+            Affine::scale(0.0)
+        };
+        // A destructive blend also changes what shows around the bounds, so there they cut the
+        // content and not the layer.
+        let cuts = blend.is_destructive();
+        let kept = bounds
+            .filter(|_| !cuts)
+            .map(|bounds| self.transform.transform_rect_bbox(bounds));
+        let mut region = Rect::ZERO;
+        let mut shrink = 1.0;
+        if shows && device.determinant() != 0.0 {
+            let mut needed = device.inverse().transform_rect_bbox(shown);
+            if let Some(kept) = kept {
+                needed = needed.intersect(kept);
+            }
+            // A strong reduction shows more content than a texture holds, at a detail nobody
+            // sees: draw that content smaller to begin with.
+            let content = self.space.content;
+            let side = (2.0 * content.width().max(content.height()))
+                .max(MATRIX_LAYER_SIDE)
+                .min(self.largest)
+                - 2.0 * (MATRIX_LAYER_MARGIN + 1.0);
+            let scale = (side / needed.width().max(needed.height())).min(1.0);
+            if !needed.is_zero_area() && scale.is_finite() && scale > 0.0 {
+                shrink = scale;
+                region = needed
+                    .scale_from_origin(shrink)
+                    .inflate(MATRIX_LAYER_MARGIN, MATRIX_LAYER_MARGIN);
+                if let Some(kept) = kept {
+                    // Whole pixels: Skia rounds the edges of a layer out.
+                    region = region.intersect(kept.scale_from_origin(shrink).expand());
+                }
+                region = region.expand();
+            }
+        }
+        self.sink.push_space(region);
+        self.outcome.effects.filtered_layers += 1;
+        self.save(Layer::Isolated(Box::new(Composite {
+            effect: None,
+            matrix: Some((device * Affine::scale(1.0 / shrink), quality)),
+            transform: self.transform,
+            opacity,
+            blend,
+            bounds: None,
+        })));
+        let inner = Space {
+            content: region,
+            clip_bounds: Vec::new(),
+        };
+        let around = std::mem::replace(&mut self.space, inner);
+        self.saves.last_mut().unwrap().around = Some(around);
+        self.transform = Affine::scale(shrink) * self.transform;
+        if let Some(bounds) = bounds.filter(|_| cuts && !region.is_zero_area()) {
+            // Whole pixels, as the edge of a layer is.
+            let bounds = self.transform.transform_rect_bbox(bounds).expand();
+            self.sink.push_clip(
+                Affine::IDENTITY,
+                &Shape::Rect(bounds),
+                FillRule::NonZero,
+                false,
+            );
+            self.clips += 1;
+            self.space.clip_bounds.push(self.visible().intersect(bounds));
+        }
     }
 
     /// Whether a femtovg layer is open in the content a backdrop would read.
@@ -1432,6 +1545,7 @@ impl<S: Composer> Builder<'_, S> {
                             self.outcome.effects.isolated_layers += 1;
                             layer = Layer::Isolated(Box::new(Composite {
                                 effect: None,
+                                matrix: None,
                                 transform: self.transform,
                                 opacity,
                                 blend,
@@ -2229,6 +2343,7 @@ mod tests {
         Backdrop(Backdrop),
         Resample(Resample),
         Isolated(Option<[f64; 4]>, bool),
+        Space([f64; 4]),
         PopIsolated(Composite),
         Generate(Generator),
         /// Transform, glyph count, color, font size and stroke width.
@@ -2336,6 +2451,9 @@ mod tests {
             self.0
                 .push(Call::Isolated(region.map(edges), clip_padding.is_some()));
         }
+        fn push_space(&mut self, region: Rect) {
+            self.0.push(Call::Space(edges(region)));
+        }
         fn pop_isolated(&mut self, composite: Composite) {
             self.0.push(Call::PopIsolated(composite));
         }
@@ -2359,6 +2477,7 @@ mod tests {
             transform: Affine::scale(2.0),
             content: VIEW,
             whole: true,
+            largest: 8192,
         }
     }
 
@@ -2567,6 +2686,7 @@ mod tests {
             transform: Affine::translate((10.0, 0.0)) * Affine::scale(2.0),
             content,
             whole: false,
+            largest: 8192,
         };
         let (outcome, calls) = run_at(
             &[
@@ -3330,15 +3450,95 @@ mod tests {
         assert_eq!(calls[0], Call::Layer(128.0 / 255.0));
         assert!(matches!(calls[1], Call::Resample(_)));
         assert_eq!(calls[3], Call::PopLayer);
+    }
 
-        // As a layer's own filter it is not drawn yet.
-        let mut records = magnifier(0xff);
-        records.last_mut().unwrap().op = op::SAVE_LAYER;
+    /// A layer drawn back scaled by `scale` about the origin and moved by `by`, in bounds.
+    fn matrix_layer(scale: f64, by: f64, bounds: Option<[f64; 4]>) -> Vec<Record> {
+        vec![
+            fill_paint(0x80ff_ffff),
+            record(op::EFFECTS, 0, &[0.0, 0.0, 4.0, 0.0]),
+            Record {
+                flags: 1,
+                ..record(op::EFFECT_ROW, 23, &[])
+            },
+            record(op::EFFECT_DATA, 0, &[scale, 0.0, 0.0, 0.0, 0.0, scale]),
+            record(op::EFFECT_DATA, 0, &[0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+            record(op::EFFECT_DATA, 0, &[by, by, 0.0, 1.0]),
+            Record {
+                flags: u32::from(bounds.is_some()),
+                ..record(op::SAVE_LAYER, 0, &bounds.unwrap_or_default())
+            },
+        ]
+    }
+
+    #[test]
+    fn matrix_layers_draw_what_the_matrix_brings_into_view_then_return_through_it() {
+        // Half as large, moved: the 200 by 100 pixels show 400 by 200 of the layer.
+        let mut records = vec![record(op::CLIP, 0, &[10.0, 10.0, 50.0, 30.0])];
+        records.extend(matrix_layer(0.5, 5.0, None));
+        records.push(record(op::RECT, RED, &[0.0, 0.0, 50.0, 50.0]));
         records.push(record(op::RESTORE, 0, &[]));
-        assert_eq!(
-            refused(run(&records, &Library::default()).0).reasons,
-            ["image filter matrix on a layer"]
-        );
+        records.push(record(op::RECT, WHITE, &[0.0, 0.0, 1.0, 1.0]));
+        let (outcome, calls) = run(&records, &Library::default());
+        let effects = outcome.unwrap().effects;
+        assert_eq!((effects.filtered_layers, effects.builtins), (1, 0));
+        // The clip is 20..120 by 20..80 pixels, which the inverse maps to 20..220 by 20..140,
+        // and sampling takes two more pixels around.
+        assert_eq!(calls[1], Call::Space([18.0, 18.0, 222.0, 142.0]));
+        assert_eq!(calls[2], Call::Fill(SCALE, [0.0, 0.0, 50.0, 50.0], RED));
+        let Call::PopIsolated(composite) = &calls[3] else {
+            panic!("expected the layer to close, not {:?}", calls[3]);
+        };
+        // The local matrix under the frame's scale of two: local (5, 5) is pixel (10, 10).
+        let (matrix, quality) = composite.matrix.unwrap();
+        assert_eq!(matrix.as_coeffs(), [0.5, 0.0, 0.0, 0.5, 10.0, 10.0]);
+        assert_eq!(quality, ImageQuality::Medium);
+        assert_eq!(composite.opacity, 128.0 / 255.0);
+        // What follows draws on the target again.
+        assert_eq!(calls[4], Call::Fill(SCALE, [0.0, 0.0, 1.0, 1.0], WHITE));
+
+        // Bounds cut the content, at whole pixels, before the matrix.
+        let mut records = matrix_layer(1.0, 0.0, Some([10.25, 10.25, 20.0, 20.0]));
+        records.push(record(op::RESTORE, 0, &[]));
+        let (outcome, calls) = run(&records, &Library::default());
+        assert!(outcome.is_ok());
+        assert_eq!(calls[0], Call::Space([20.0, 20.0, 61.0, 61.0]));
+    }
+
+    #[test]
+    fn a_matrix_layer_that_reduces_its_content_far_draws_it_smaller() {
+        let mut records = matrix_layer(0.01, 0.0, None);
+        records.push(record(op::RECT, RED, &[0.0, 0.0, 9.0, 9.0]));
+        records.push(record(op::RESTORE, 0, &[]));
+        let (outcome, calls) = run(&records, &Library::default());
+        assert!(outcome.is_ok());
+        let Call::Space([x0, y0, x1, y1]) = calls[0] else {
+            panic!("expected a layer, not {:?}", calls[0]);
+        };
+        // 20,000 by 10,000 pixels would show.
+        assert!(x1 - x0 <= MATRIX_LAYER_SIDE && x1 - x0 > 2000.0 && y1 - y0 > 1000.0);
+        let Call::Fill(inner, _, RED) = calls[1] else {
+            panic!("expected the content, not {:?}", calls[1]);
+        };
+        let Call::PopIsolated(composite) = &calls[2] else {
+            panic!("expected the layer to close, not {:?}", calls[2]);
+        };
+        // Together they are the matrix under the frame's scale of two.
+        let both = composite.matrix.unwrap().0 * Affine::new(inner);
+        for (value, expected) in both.as_coeffs().iter().zip([0.02, 0.0, 0.0, 0.02, 0.0, 0.0]) {
+            assert!((value - expected).abs() < 1e-9, "{both:?}");
+        }
+    }
+
+    #[test]
+    fn a_matrix_layer_without_an_inverse_takes_no_drawing() {
+        let mut records = matrix_layer(0.0, 5.0, None);
+        records.push(record(op::RECT, RED, &[0.0, 0.0, 9.0, 9.0]));
+        records.push(record(op::RESTORE, 0, &[]));
+        let (outcome, calls) = run(&records, &Library::default());
+        assert!(outcome.is_ok());
+        assert_eq!(calls[0], Call::Space([0.0; 4]));
+        assert!(matches!(calls.last(), Some(Call::PopIsolated(_))));
     }
 
     fn with_variable_blur() -> Library {

@@ -8,6 +8,8 @@
 //! content it replaced. A backdrop drawn again through a matrix needs no program: the next
 //! part draws the texture of the first through it. A layer whose content an effect filters, or
 //! a backdrop inside reads, is drawn into a texture of its own and drawn back where it closes.
+//! So is one a matrix draws back, whose texture holds what the matrix brings into view, also
+//! from outside the canvas.
 //!
 //! No pass reads the texture it writes. Textures are named by plan identities; the surface
 //! gives each a GPU texture for the frame. Coordinates are target pixels, with y down.
@@ -216,6 +218,9 @@ struct Pending {
 struct Target {
     /// The target pixels it covers. Nothing is drawn into an empty one.
     area: Area,
+    /// The pixels a layer in it may cover: the canvas, or those of the layer a matrix draws
+    /// back that it is in.
+    space: Area,
     scene: Option<DrawList>,
     clips: Vec<Clip>,
     /// The texture holding what was drawn before the open part, drawn first.
@@ -232,9 +237,10 @@ struct Target {
 }
 
 impl Target {
-    fn new(area: Area) -> Self {
+    fn new(area: Area, space: Area) -> Self {
         Self {
             area,
+            space,
             scene: (!area.is_empty()).then(|| DrawList::new(area.width(), area.height())),
             clips: Vec::new(),
             base: None,
@@ -278,7 +284,6 @@ impl Target {
 /// Records a frame into passes. The bottom target is the canvas.
 pub struct Planner<'a> {
     programs: &'a Programs,
-    canvas: Area,
     targets: Vec<Target>,
     plan: Plan,
     overflow: bool,
@@ -294,8 +299,7 @@ impl<'a> Planner<'a> {
         let canvas = Area::new(0, 0, width as i32, height as i32);
         Self {
             programs,
-            canvas,
-            targets: vec![Target::new(canvas)],
+            targets: vec![Target::new(canvas, canvas)],
             plan: Plan::default(),
             overflow: false,
         }
@@ -1050,8 +1054,8 @@ impl Composer for Planner<'_> {
     }
 
     fn push_isolated(&mut self, region: Option<Rect>, clip_padding: Option<(f64, f64)>) {
-        let canvas = self.canvas;
-        let mut area = region.map_or(canvas, Area::around);
+        let space = self.top().space;
+        let mut area = region.map_or(space, Area::around);
         if let Some((x, y)) = clip_padding {
             let clip = self.top().clip_area();
             area = if clip.is_empty() {
@@ -1060,9 +1064,15 @@ impl Composer for Planner<'_> {
                 area.intersect(Area::around(clip.rect().inflate(x, y)))
             };
         }
-        let area = area.intersect(canvas);
+        let area = area.intersect(space);
         let area = if area.is_empty() { Area::EMPTY } else { area };
-        self.targets.push(Target::new(area));
+        self.targets.push(Target::new(area, space));
+    }
+
+    fn push_space(&mut self, region: Rect) {
+        let area = Area::around(region);
+        let area = if area.is_empty() { Area::EMPTY } else { area };
+        self.targets.push(Target::new(area, area));
     }
 
     fn pop_isolated(&mut self, composite: Composite) {
@@ -1094,8 +1104,13 @@ impl Composer for Planner<'_> {
             Some(size) => flipped(brush_area, size),
             None => Affine::translate((f64::from(area.x0), f64::from(area.y0))),
         };
-        let quality = size.map_or(ImageQuality::Low, |size| quality(brush_area, size));
+        let whole = Shape::Rect(Rect::new(0.0, 0.0, area.width().into(), area.height().into()));
+        let (matrix, quality) = composite.matrix.unwrap_or_else(|| {
+            let quality = size.map_or(ImageQuality::Low, |size| quality(brush_area, size));
+            (Affine::IDENTITY, quality)
+        });
         let (transform, shape, brush_transform) = match composite.bounds {
+            _ if composite.matrix.is_some() => (matrix * device, whole, Affine::IDENTITY),
             Some(bounds) if composite.transform.determinant() != 0.0 => (
                 composite.transform,
                 Shape::Rect(bounds),
@@ -1631,6 +1646,7 @@ mod tests {
             solid(planner, Rect::new(0.0, 20.0, 20.0, 40.0));
             planner.pop_isolated(Composite {
                 effect: None,
+                matrix: None,
                 transform: Affine::IDENTITY,
                 opacity: 1.0,
                 blend: BlendMode::default(),
@@ -1791,6 +1807,7 @@ mod tests {
         resample(&mut planner, BackdropMode::Isolated);
         planner.pop_isolated(Composite {
             effect: None,
+            matrix: None,
             transform: Affine::IDENTITY,
             opacity: 0.5,
             blend: BlendMode::default(),
@@ -1870,6 +1887,7 @@ mod tests {
         });
         planner.pop_isolated(Composite {
             effect: None,
+            matrix: None,
             transform: Affine::IDENTITY,
             opacity: 0.5,
             blend: BlendMode::default(),
@@ -1881,6 +1899,7 @@ mod tests {
         solid(&mut planner, Rect::new(0.0, 50.0, 20.0, 70.0));
         planner.pop_isolated(Composite {
             effect: Some(effect(Rect::new(2.0, 52.0, 18.0, 68.0), 2.0)),
+            matrix: None,
             transform: Affine::IDENTITY,
             opacity: 1.0,
             blend: BlendMode::default(),
@@ -1904,6 +1923,66 @@ mod tests {
         assert_eq!(plan.textures[4], (20, 20));
     }
 
+    fn drawn_back(matrix: Affine) -> Composite {
+        Composite {
+            effect: None,
+            matrix: Some((matrix, ImageQuality::Medium)),
+            transform: Affine::IDENTITY,
+            opacity: 0.5,
+            blend: BlendMode::default(),
+            bounds: None,
+        }
+    }
+
+    #[test]
+    fn a_layer_drawn_back_through_a_matrix_holds_what_lies_outside_the_canvas() {
+        let programs = programs();
+        let mut planner = Planner::new(100, 80, &programs);
+        solid(&mut planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+        let clip = Shape::Rect(Rect::new(10.0, 10.0, 60.0, 40.0));
+        Sink::push_clip(&mut planner, Affine::IDENTITY, &clip, FillRule::NonZero, true);
+        // Half as large around the middle: the canvas shows twice as much of the layer.
+        planner.push_space(Rect::new(-50.0, -40.0, 150.0, 120.0));
+        solid(&mut planner, Rect::new(-50.0, -40.0, 150.0, 120.0));
+        // A layer in it that a backdrop reads covers those pixels too, not the canvas.
+        planner.push_isolated(None, Some((0.0, 0.0)));
+        solid(&mut planner, Rect::new(-40.0, -30.0, 0.0, 0.0));
+        planner.pop_isolated(Composite {
+            matrix: None,
+            ..drawn_back(Affine::IDENTITY)
+        });
+        planner.pop_isolated(drawn_back(
+            Affine::translate((25.0, 20.0)) * Affine::scale(0.5),
+        ));
+        Sink::pop_clip(&mut planner);
+        let plan = planner.finish().unwrap();
+        assert_eq!(
+            kinds(&plan),
+            ["scene Some(0) []", "scene Some(1) [0]", "scene None [1]"]
+        );
+        assert_eq!(plan.textures, [(200, 160), (200, 160)]);
+        let Pass::Scene { scene, .. } = plan.passes.last().unwrap() else {
+            unreachable!()
+        };
+        let Some(crate::draws::Step::Draw(draw)) = scene.steps().last() else {
+            panic!("expected the layer last, not {:?}", scene.steps());
+        };
+        // The texture starts at (-50, -40) of the layer, which the matrix puts at (0, 0).
+        assert_eq!(draw.transform.as_coeffs(), [0.5, 0.0, 0.0, 0.5, 0.0, 0.0]);
+        assert_eq!(draw.alpha, 0.5);
+        assert!(draw.scissor.is_some());
+    }
+
+    #[test]
+    fn a_layer_a_matrix_shows_nothing_of_takes_no_pass() {
+        let programs = programs();
+        let mut planner = Planner::new(100, 80, &programs);
+        planner.push_space(Rect::ZERO);
+        solid(&mut planner, Rect::new(0.0, 0.0, 30.0, 30.0));
+        planner.pop_isolated(drawn_back(Affine::scale(0.0)));
+        assert_eq!(kinds(&planner.finish().unwrap()), ["scene None []"]);
+    }
+
     #[test]
     fn empty_layers_draw_nothing() {
         let programs = programs();
@@ -1919,6 +1998,7 @@ mod tests {
         solid(&mut planner, Rect::new(0.0, 0.0, 30.0, 30.0));
         planner.pop_isolated(Composite {
             effect: None,
+            matrix: None,
             transform: Affine::IDENTITY,
             opacity: 1.0,
             blend: BlendMode::default(),

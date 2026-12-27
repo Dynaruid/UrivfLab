@@ -45,6 +45,7 @@ const allowed = {
   'box clips': [100, 0.3],
   'path clips': [100, 0.5],
   layers: [10, 0.3],
+  'matrix layers': [10, 0.3],
   blurs: [2, 0.7],
   shadows: [0, 1.2],
   text: [460, 1],

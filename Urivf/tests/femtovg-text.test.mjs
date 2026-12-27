@@ -28,12 +28,9 @@ let views = 0;
 /** A femtovg backend with `families` registered in turn; the first is the primary font. */
 async function open(t, families = ['Roboto', 'Noto Sans KR']) {
   const owner = { id: 'femtovg-text-' + ++views, generation: 1 };
-  const backend = femtovgBackend(
-    'femtovg-webgpu',
-    'webgpu',
-    async () => assert.fail('no display opens here'),
-    { runtime: await femtovgRuntime() },
-  )({
+  const backend = femtovgBackend('webgpu', async () => assert.fail('no display opens here'), {
+    runtime: await femtovgRuntime(),
+  })({
     owner,
     createCanvas: () => assert.fail('no canvas is asked for'),
   });
@@ -73,12 +70,9 @@ const ranges = (layout) => layout.lines.map((line) => [line.start, line.end]);
 const mixed = '한글과 English를 섞은 문단은 폭이 바뀌면 줄을 다시 나눈다. The same fonts draw it.';
 
 test('font assets an app resolves before its view binds a registry lay its text out', async (t) => {
-  const backend = femtovgBackend(
-    'femtovg-webgl2',
-    'webgl2',
-    async () => assert.fail('no display opens here'),
-    { runtime: await femtovgRuntime() },
-  )({
+  const backend = femtovgBackend('webgl2', async () => assert.fail('no display opens here'), {
+    runtime: await femtovgRuntime(),
+  })({
     owner: { id: 'femtovg-text-assets', generation: 1 },
     createCanvas: () => assert.fail('no canvas is asked for'),
   });

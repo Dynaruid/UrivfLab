@@ -12,6 +12,7 @@ import { maxPlatformViewForegrounds } from '@urivf/core/hosting/platform-views';
 import type { ViewRuntime } from '@urivf/core/hosting/runtime';
 import {
   encodePlatformViewForegrounds,
+  platformViewDrawCommands,
   platformViewForegroundCommands,
 } from '@urivf/core/ui/platform-view-scene';
 import { intersect } from '@urivf/core/ui/geometry';
@@ -25,6 +26,17 @@ import type {
 } from '@urivf/core/ui/types';
 import type { TauriWindowConfig } from '../../runtime/config.ts';
 import type { WindowsWebViewEvent } from '../../windows-webview.ts';
+import {
+  around,
+  foregroundShapes,
+  holesIn,
+  opaqueCovers,
+  outerPixels,
+  scaleRect,
+  subtractRect as subtract,
+  uncovered,
+} from './native-foreground-shapes.ts';
+import type { NativeShape } from './native-foreground-shapes.ts';
 
 export type WindowsPlatformViewType = NonNullable<
   TauriWindowConfig['windowsPlatformViews']
@@ -58,6 +70,9 @@ export interface NativePlatformViewSession {
   readonly nativeBackdrop?: boolean;
   readonly backdropScene?: boolean;
   readonly renderNodeBackdrop?: boolean;
+  /** The host draws the foreground from a shape list in the frame's header. It takes no
+   *  shape wire, and it can leave out the parts of a control that an opaque rectangle covers. */
+  readonly shapeForeground?: boolean;
   create(instanceId: number, viewType: NativePlatformViewType, text: string): Promise<void>;
   update(instanceId: number, text: string): Promise<void>;
   remove(instanceId: number): Promise<void>;
@@ -85,7 +100,7 @@ export interface NativeViewFrame {
 
 type NativeDraw = { range: PlatformViewDrawRange; clips: readonly Rect[] };
 type NativeLayer =
-  | { kind: 'fills'; after: number; fills: { bounds: Rect; color: number }[] }
+  | { kind: 'shapes'; after: number; shapes: NativeShape[] }
   | {
       kind: 'draw';
       after: number;
@@ -98,25 +113,16 @@ type NativePlane = {
   layers: NativeLayer[];
   rasterBounds?: readonly [number, number, number, number];
   renderNode?: boolean;
+  /** Rectangles inside the controls that the WebView shows instead of the native plane. */
+  holes?: readonly Rect[];
+  /** Control clips cut to the part the native plane still draws. */
+  clips?: ReadonlyMap<number, Rect>;
 };
 export type RasterPlatformView = (range: PlatformViewDrawRange, bounds: Rect) => Uint8Array;
 type NativePlanePart = { after: number } & (
   | { range: PlatformViewDrawRange }
   | { effect: PlatformBackdrop }
 );
-
-function subtract(rect: Rect, cut: Rect): readonly Rect[] {
-  const middle = intersect(rect, cut);
-  if (middle.width <= 0 || middle.height <= 0) return [rect];
-  const right = middle.x + middle.width,
-    bottom = middle.y + middle.height;
-  return [
-    { x: rect.x, y: rect.y, width: rect.width, height: middle.y - rect.y },
-    { x: rect.x, y: bottom, width: rect.width, height: rect.y + rect.height - bottom },
-    { x: rect.x, y: middle.y, width: middle.x - rect.x, height: middle.height },
-    { x: right, y: middle.y, width: rect.x + rect.width - right, height: middle.height },
-  ].filter(({ width, height }) => width > 0 && height > 0);
-}
 
 function coverage(
   earlier: readonly PlatformViewPlacement[],
@@ -155,45 +161,6 @@ function backdropInput({ bounds, sigma }: PlatformBackdrop): Rect {
   };
 }
 
-/** Solid tints above the blur can be replayed directly on Android's hardware canvas. */
-function foregroundFills(commands: readonly PaintCommand[], clip: Rect) {
-  const fills: { bounds: Rect; color: number }[] = [];
-  const stack = [{ x: 0, y: 0, clip }];
-  for (const cmd of commands.slice(1)) {
-    // The leading transparent clear belongs to the isolated range.
-    const state = stack.at(-1)!;
-    if (cmd.op === 'save') stack.push({ ...state });
-    else if (cmd.op === 'restore') stack.pop();
-    else if (cmd.op === 'transform') {
-      // platformViewForegroundCommands normalizes translation-only matrices.
-      state.x += cmd.matrix[4]!;
-      state.y += cmd.matrix[5]!;
-    } else if (
-      cmd.op === 'clip' ||
-      (cmd.op === 'clipRect' && cmd.clipOp === 'intersect' && !cmd.doAntiAlias) ||
-      cmd.op === 'rect' ||
-      (cmd.op === 'drawRect' &&
-        cmd.paint.style === 'fill' &&
-        !cmd.paint.imageFilter &&
-        !cmd.paint.maskFilter)
-    ) {
-      const bounds = intersect(state.clip, {
-        ...cmd.rect,
-        x: cmd.rect.x + state.x,
-        y: cmd.rect.y + state.y,
-      });
-      if (cmd.op === 'clip' || cmd.op === 'clipRect') state.clip = bounds;
-      else if (bounds.width > 0 && bounds.height > 0) {
-        if (cmd.op === 'drawRect') return; // Keep the original Skia paint for overlapping styled rectangles.
-        if (!(cmd.color >>> 24)) continue;
-        if (fills.length >= 128) return;
-        fills.push({ bounds, color: cmd.color });
-      }
-    } else return;
-  }
-  return fills;
-}
-
 export class NativePlatformViews {
   private readonly instances = new Map<
     number,
@@ -206,6 +173,7 @@ export class NativePlatformViews {
   private keyboardEditor: number | undefined;
   private backdropScene = false;
   private renderNodeBackdrop = false;
+  private shapeForeground = false;
   private queued: NativeViewFrame | undefined;
   private submitted: NativeViewFrame | undefined;
   private readonly inFlight = new Map<NativeViewFrame, Promise<void>>();
@@ -237,6 +205,7 @@ export class NativePlatformViews {
           this.nativeBackdrop = session.nativeBackdrop === true;
           this.backdropScene = this.nativeBackdrop && session.backdropScene === true;
           this.renderNodeBackdrop = this.backdropScene && session.renderNodeBackdrop === true;
+          this.shapeForeground = session.shapeForeground === true;
           this.instances.set(id, {
             emit: request.emit,
             projected:
@@ -392,13 +361,29 @@ export class NativePlatformViews {
         placements: placed.map(({ instanceId, bounds, clip }) => ({ instanceId, bounds, clip })),
         input,
       };
-      const packetFor = ({ wires, layers, rasterBounds, renderNode }: NativePlane) => {
+      const packetFor = ({
+        wires,
+        layers,
+        rasterBounds,
+        renderNode,
+        holes,
+        clips,
+      }: NativePlane) => {
         const headerBytes = new TextEncoder().encode(
           JSON.stringify({
             ...metadata,
+            ...(clips
+              ? {
+                  placements: metadata.placements.map((slot) => ({
+                    ...slot,
+                    clip: clips.get(slot.instanceId) ?? slot.clip,
+                  })),
+                }
+              : {}),
             ...(layers.length ? { layers } : {}),
             ...(rasterBounds ? { rasterBounds } : {}),
             ...(renderNode ? { renderNode } : {}),
+            ...(holes?.length ? { holes } : {}),
           }),
         );
         const prefixBytes = 8 + headerBytes.length;
@@ -451,16 +436,22 @@ export class NativePlatformViews {
           // Preserve the projection and shape foreground if the GPU copy is unavailable.
         }
       }
-      try {
-        packet = packetFor(
-          this.encodePlane(frame, shown, parts, this.windowsComposition && backdrops > 0),
-        );
-      } catch (error) {
-        if (!backdrops) throw error;
-        // A staged draw can reveal resources hidden by a later control. Preserve the
-        // existing foreground when the native shape wire cannot carry that backdrop.
-        packet = packetFor(this.encodePlane(frame, shown, parts, false));
-      }
+      if (this.shapeForeground) {
+        const plane = this.shapePlane(frame, shown, parts, afterSlot);
+        // Opaque drawing hides every control. The WebView already shows that drawing.
+        if (!plane) return blank;
+        packet = packetFor(plane);
+      } else
+        try {
+          packet = packetFor(
+            this.encodePlane(frame, shown, parts, this.windowsComposition && backdrops > 0),
+          );
+        } catch (error) {
+          if (!backdrops) throw error;
+          // A staged draw can reveal resources hidden by a later control. Preserve the
+          // existing foreground when the native shape wire cannot carry that backdrop.
+          packet = packetFor(this.encodePlane(frame, shown, parts, false));
+        }
       return { token: frame.token, placements: shown, input: scene.input, packet };
     } catch (error) {
       this.reject(shown, String(error));
@@ -591,27 +582,44 @@ export class NativePlatformViews {
       physicalHeight,
       Math.ceil(Math.max(...inputs.map((rect) => rect.y + rect.height)) * scale),
     );
-    const width = right - left;
-    const height = bottom - top;
-    const bytes = width * height * 4;
     const firstView = scene.parts.findIndex((part) => 'view' in part && views.includes(part.view));
     const renderNode =
       this.renderNodeBackdrop &&
       views.length === 1 &&
       draws.length <= maxPlatformViewForegrounds + 1 &&
       !scene.parts.slice(0, firstView).some((part) => 'effect' in part);
+    let region = { x: left, y: top, width: right - left, height: bottom - top };
+    let holes: Rect[] = [];
+    if (renderNode && region.width > 0 && region.height > 0) {
+      // An opaque rectangle painted after every effect decides its own pixels, and the WebView
+      // paints them. Keep the native region clear of it, so that what is drawn on such a
+      // rectangle (an app bar's title) need not be drawn again here. Next to the rectangle the
+      // blur then repeats the region's edge pixels where it used to read below the rectangle.
+      const last = Math.max(...scene.parts.map((part, at) => ('effect' in part ? at : -1)));
+      const covers = this.covers(frame, scene.parts.slice(Math.max(last, firstView) + 1), region);
+      region = uncovered(
+        region,
+        covers,
+        views.map((view) => outerPixels(view.clip, scale)),
+      );
+      // A hole shows the WebView inside the region. The blur must not read those pixels.
+      const sampled = effects.map((effect) => outerPixels(backdropInput(effect), scale));
+      holes = holesIn(
+        region,
+        covers.filter((cover) => !sampled.some((input) => overlaps(input, cover))),
+      );
+    }
+    const { x: cropLeft, y: cropTop, width, height } = region;
+    const bytes = width * height * 4;
     if (
       width < 1 ||
       height < 1 ||
       (!renderNode && bytes * draws.length > rasterPacketBytes - 64 * 1024)
     )
       return;
-    const logical = {
-      x: left / scale,
-      y: top / scale,
-      width: width / scale,
-      height: height / scale,
-    };
+    const logical = scaleRect(region, 1 / scale);
+    const logicalHoles = holes.map((hole) => scaleRect(hole, 1 / scale));
+    const native = around(logical, logicalHoles);
     const visible = new Set(views);
     if (
       scene.parts.some(
@@ -642,28 +650,29 @@ export class NativePlatformViews {
             webDraws.push(part.draw);
             continue;
           }
-          webDraws.push({ ...part.draw, exclude: [logical] });
-          let fills;
+          webDraws.push({ ...part.draw, exclude: native });
+          let shapes;
           try {
-            fills = foregroundFills(
+            shapes = foregroundShapes(
               platformViewForegroundCommands(
                 frame,
-                [{ range: part.draw, clips: [logical] }],
+                [{ range: part.draw, clips: native }],
                 this.picture,
               ),
               logical,
+              scale,
             );
           } catch {
             /* A complex foreground can still use a bounded raster slice. */
           }
-          if (fills) {
-            if (fills.length) layers.push({ kind: 'fills', after, fills });
+          if (shapes) {
+            if (shapes.length) layers.push({ kind: 'shapes', after, shapes });
             continue;
           }
         }
         rasterBytes += bytes;
         if (rasterBytes > rasterPacketBytes - 64 * 1024) return;
-        const pixels = rasterize(part.draw, { x: left, y: top, width, height });
+        const pixels = rasterize(part.draw, { x: cropLeft, y: cropTop, width, height });
         if (!renderNode && !wires.length) {
           // A complete backdrop replaces the browser pixels beneath its clip.
           if (after !== 0) return;
@@ -680,8 +689,78 @@ export class NativePlatformViews {
     if (renderNode)
       browser.unshift({ draw: { ...webDraws[0]!, continuations: webDraws.slice(1) } });
     return {
-      plane: { wires, layers, rasterBounds: [left, top, right, bottom], renderNode },
+      plane: {
+        wires,
+        layers,
+        rasterBounds: [cropLeft, cropTop, cropLeft + width, cropTop + height],
+        renderNode,
+        ...(renderNode
+          ? {
+              holes: logicalHoles,
+              clips: new Map(views.map((view) => [view.instanceId, intersect(view.clip, logical)])),
+            }
+          : {}),
+      },
       ...(renderNode ? { browserScene: { ...scene, parts: browser } } : {}),
+    };
+  }
+
+  /** Opaque rectangles painted by these parts, in device pixels inside `within`. */
+  private covers(frame: PaintFrame, parts: readonly PlatformViewScenePart[], within: Rect): Rect[] {
+    return parts.flatMap((part) => {
+      if (!('draw' in part)) return [];
+      try {
+        return opaqueCovers(
+          platformViewDrawCommands(frame.commands, part.draw),
+          this.picture,
+          frame.token.metrics.scale,
+          within,
+        );
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  /** The foreground of a host that draws shapes itself. An opaque rectangle above a control
+   *  becomes a hole in it: the WebView shows the rectangle and what is drawn on it. Returns
+   *  undefined when nothing of the controls is left to see. */
+  private shapePlane(
+    frame: PaintFrame,
+    views: readonly PlatformViewPlacement[],
+    parts: readonly NativePlanePart[],
+    afterSlot: readonly PlatformViewScenePart[],
+  ): NativePlane | undefined {
+    const { scale, logicalWidth, logicalHeight } = frame.token.metrics;
+    const holes = views.flatMap((view) => {
+      const within = outerPixels(view.clip, scale);
+      return holesIn(within, this.covers(frame, afterSlot, within));
+    });
+    const logicalHoles = holes.map((hole) => scaleRect(hole, 1 / scale));
+    if (!views.some((view) => around(view.clip, logicalHoles).length)) return;
+    const ranges: NativeDraw[] = [];
+    for (const part of parts) {
+      if ('effect' in part) continue;
+      const clips = coverage(views.slice(0, part.after), views.slice(part.after)).flatMap((clip) =>
+        around(clip, logicalHoles),
+      );
+      if (clips.length) ranges.push({ range: part.range, clips });
+    }
+    const shapes = ranges.length
+      ? foregroundShapes(
+          platformViewForegroundCommands(frame, ranges, this.picture),
+          { x: 0, y: 0, width: logicalWidth, height: logicalHeight },
+          scale,
+        )
+      : [];
+    if (!shapes)
+      throw new Error(
+        'The native foreground draws up to 128 solid rectangles, rounded rectangles and lines',
+      );
+    return {
+      wires: [],
+      layers: shapes.length ? [{ kind: 'shapes', after: views.length, shapes }] : [],
+      holes: logicalHoles,
     };
   }
 

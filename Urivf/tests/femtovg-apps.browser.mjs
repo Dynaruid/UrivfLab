@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// node Urivf/tests/femtovg-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier|frames|gpu
+// node Urivf/tests/femtovg-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier|overscroll|frames|gpu
 // Compares the built samples on the femtovg profiles with Ganesh. Build the corresponding
 // release Web samples first (see history/26/12/19/work5-summary.md). Cupertino must be built
 // with all three profiles for its comparison. Images and counters stay in memory.
@@ -376,22 +376,25 @@ async function cupertino() {
     }
   }
 }
+/** A page the apps take for a phone with Android. */
+const phone = {
+  viewport: { width: 412, height: 800 },
+  hasTouch: true,
+  isMobile: true,
+  userAgent:
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36',
+};
+async function toucher(p) {
+  const cdp = await p.context().newCDPSession(p);
+  return (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+}
 // A long press on an Android text field shows the Cupertino magnifier: the backdrop through a
 // matrix, inside an outer blur.
 async function magnifier() {
-  const device = {
-    viewport: { width: 412, height: 800 },
-    hasTouch: true,
-    isMobile: true,
-    userAgent:
-      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36',
-  };
   let reference;
   for (const profile of profiles) {
-    const p = await open('cupertino', profile, 2, '', undefined, device);
-    const cdp = await p.context().newCDPSession(p);
-    const touch = (type, touchPoints) =>
-      cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    const p = await open('cupertino', profile, 2, '', undefined, phone);
+    const touch = await toucher(p);
     const fonts = (await labels(p)).find((x) => x[0] === 'Fonts');
     await touch('touchStart', [{ x: fonts[1], y: fonts[2] }]);
     await delay(60);
@@ -425,6 +428,57 @@ async function magnifier() {
       (await labels(p)).some((label) => label[0] === 'Select All'),
       profile + ' toolbar',
     );
+    await p.close();
+  }
+}
+// Pulled past either end, a Material list on Android stretches: a layer drawn through a matrix.
+async function overscroll() {
+  const refs = new Map();
+  for (const profile of profiles) {
+    const p = await open('test', profile, 2, '', undefined, phone);
+    const touch = await toucher(p);
+    // Beside the cards: some of them hold a list of their own, which would take the drag.
+    const x = 2;
+    /** Drags from one height to another, and lets go unless the finger is to stay. */
+    async function drag(from, to, hold = false) {
+      await touch('touchStart', [{ x, y: from }]);
+      for (let step = 1; step <= 10; step++) {
+        await touch('touchMove', [{ x, y: from + ((to - from) * step) / 10 }]);
+        await delay(20);
+      }
+      if (hold) return void (await delay(500));
+      await touch('touchEnd', []);
+      await delay(700);
+    }
+    /** The list between the bars, which nothing but the pull moves. */
+    const list = { x: 0, y: 160, width: 824, height: 1200 };
+    async function pull(end, from, to) {
+      const before = await shot(p);
+      await drag(from, to, true);
+      const held = await shot(p);
+      const moved = diff(before, held, list).percent;
+      assert.ok(moved > 1, profile + ' ' + end + ' did not stretch: ' + moved);
+      if (!refs.has(end)) refs.set(end, held);
+      const delta = diff(refs.get(end), held, list);
+      const strokes = diff(refs.get(end), held, list, 128).percent;
+      await touch('touchEnd', []);
+      await delay(1200);
+      // A frame the renderer refused would have stopped the display as it was.
+      const left = diff(before, await shot(p), list).changed;
+      console.log(profile, end, { moved, ...delta, strokes, left });
+      // The edges of the glyphs differ, and no stroke is in one and missing from the other.
+      assert.ok(delta.percent < 0.5 && strokes === 0, profile + ' ' + end + ' differs');
+      assert.equal(left, 0, profile + ' ' + end + ' went back');
+      assert.deepEqual((await state(p)).failures, [], profile + ' ' + end);
+    }
+    await pull('top', 250, 600);
+    for (let i = 0; i < 40; i++) {
+      const before = await shot(p);
+      for (let k = 0; k < 4; k++) await drag(650, 150);
+      if (diff(before, await shot(p), list).changed === 0) break;
+      assert.ok(i < 39, 'The list has no end');
+    }
+    await pull('bottom', 600, 250);
     await p.close();
   }
 }
@@ -952,12 +1006,13 @@ async function frames() {
 // What a frame asks of the GPU on the WebGPU profile: `gpu [scene]`.
 //
 // The wrappers cost time, so these counts are kept apart from the times of `frames`. A frame is
-// one `GPUQueue.submit` holding a command buffer femtovg recorded, one for each scene pass; the
-// passes Urivf encodes itself carry its label. Counted with it are the render passes begun since
-// the submit before, and the single-channel textures wider than 1000 pixels (femtovg's clip
-// masks of the Cupertino cards) made anew and written. `done` is how long the surface's own
-// `onSubmittedWorkDone` took to settle, queueing in the browser included, and `waiting` the most
-// of them open at once. Nothing is asked of the queue that the surface did not ask.
+// what was submitted since the `onSubmittedWorkDone` before, which the surface asks for once a
+// frame, and holds a command buffer femtovg recorded for each scene pass; the passes Urivf
+// encodes itself carry its label. Counted with it are its submits, one for each scene, its
+// render passes, and the single-channel textures wider than 1000 pixels (femtovg's clip masks
+// of the Cupertino cards) made anew and written. `done` is how long that `onSubmittedWorkDone`
+// took to settle, queueing in the browser included, and `waiting` the most of them open at
+// once. Nothing is asked of the queue that the surface did not ask.
 const gpuScenes = {
   ...frameScenes,
   // Both bars of the Cupertino home blur what scrolled under them, and only the activity
@@ -991,6 +1046,8 @@ function countGpu() {
   let made = 0;
   let written = 0;
   let drew = false;
+  // The scenes, command buffers and submits of the frame so far.
+  let sent = { scenes: 0, buffers: 0, submits: 0 };
   const scenes = new WeakSet();
   const masks = new WeakSet();
   // The size and label of the texture behind each view, and the targets of a frame's passes
@@ -1060,14 +1117,17 @@ function countGpu() {
   GPUQueue.prototype.submit = function (buffers) {
     drew = true;
     const list = Array.from(buffers);
-    const scene = list.filter((buffer) => scenes.has(buffer)).length;
-    if (counts.on && scene)
-      counts.frames.push([scene, list.length, passes, made, written, targets.join(', ')]);
-    passes = made = written = 0;
-    targets = [];
+    sent.scenes += list.filter((buffer) => scenes.has(buffer)).length;
+    sent.buffers += list.length;
+    sent.submits++;
     return submit.call(this, list);
   };
   wrap(GPUQueue, 'onSubmittedWorkDone', (settled) => {
+    if (counts.on && sent.scenes)
+      counts.frames.push({ ...sent, passes, made, written, targets: targets.join(', ') });
+    sent = { scenes: 0, buffers: 0, submits: 0 };
+    passes = made = written = 0;
+    targets = [];
     const from = performance.now();
     counts.open++;
     if (counts.on) counts.waiting = Math.max(counts.waiting, counts.open);
@@ -1116,24 +1176,24 @@ async function gpu() {
         // Frames by how many scene passes they have, and the median of each count.
         const kinds = new Map();
         for (const frame of counts.frames)
-          kinds.set(frame[0], [...(kinds.get(frame[0]) ?? []), frame]);
+          kinds.set(frame.scenes, [...(kinds.get(frame.scenes) ?? []), frame]);
         for (const [scenes, frames] of [...kinds].sort((a, b) => a[0] - b[0])) {
-          const [, buffers, passes, made, written] = frames[0].slice(0, 5).map((_, column) =>
+          const middle = (name) =>
             at(
-              frames.map((frame) => frame[column]),
+              frames.map((frame) => frame[name]),
               0.5,
-            ),
-          );
+            );
           console.log(
             scene,
             JSON.stringify({
               scenes,
               frames: frames.length,
-              buffers,
-              passes,
-              masksMade: made,
-              masksWritten: written,
-              framesMakingMasks: frames.filter((frame) => frame[3] > 0).length,
+              submits: middle('submits'),
+              buffers: middle('buffers'),
+              passes: middle('passes'),
+              masksMade: middle('made'),
+              masksWritten: middle('written'),
+              framesMakingMasks: frames.filter((frame) => frame.made > 0).length,
             }),
           );
         }
@@ -1141,10 +1201,14 @@ async function gpu() {
         // picture leaves out the passes of its blur.
         const byPasses = new Map();
         for (const frame of counts.frames)
-          byPasses.set(frame[2], (byPasses.get(frame[2]) ?? 0) + 1);
+          byPasses.set(frame.passes, (byPasses.get(frame.passes) ?? 0) + 1);
         if (process.argv.includes('--targets'))
           for (const count of byPasses.keys())
-            console.log(scene, count, counts.frames.find((frame) => frame[2] === count)[5]);
+            console.log(
+              scene,
+              count,
+              counts.frames.find((frame) => frame.passes === count).targets,
+            );
         console.log(
           scene,
           JSON.stringify({
@@ -1173,6 +1237,7 @@ try {
     testbed,
     cupertino,
     magnifier,
+    overscroll,
     effects,
     paths,
     benchmark,
