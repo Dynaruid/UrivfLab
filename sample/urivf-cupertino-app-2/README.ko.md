@@ -9,7 +9,7 @@
 - **Variable Blur**는 60행 목록 위에 높이 180의 가변 블러를 적용합니다. 스크롤하면서 강도를 조절하고 Full quality, Adaptive, Fast adaptive, Fixed 1/4, Dual Kawase를 비교할 수 있습니다.
 - **Fonts**는 SUITE Variable, Roboto, Galmuri11을 비교하고 연속 굵기 조절과 여러 줄 입력을 지원합니다. Urivf는 `web/index.html`의 jsDelivr 스타일시트에서 SUITE Variable을 불러옵니다. CDN에 연결할 수 없으면 번들된 Roboto를 기본 글꼴로 사용합니다. Galmuri11은 레퍼런스 WOFF2의 압축을 푼 TrueType 파일을 포함합니다.
 - **Upload**는 선택하거나 놓은 파일을 최대 8개까지 미리 봅니다. 이미지 한 개당 10 MiB, UTF-8 또는 BOM이 있는 UTF-16 텍스트 한 개당 1 MiB를 허용합니다. 파일 드롭을 지원하는 데스크톱에서는 Upload 탭에 파일을 놓을 수 있습니다. 목록은 앱 세션 동안 유지됩니다.
-- **Settings**에서 시스템·라이트·다크 테마를 선택하고 현재 실행 환경을 확인합니다. 교차 출처 격리, 보안 컨텍스트, `SharedArrayBuffer`, CanvasKit 메모리, 요청한 모드, 실제 렌더러, 워커 격리 상태를 표시합니다.
+- **Settings**에서 시스템·라이트·다크 테마를 선택하고 현재 실행 환경을 확인합니다. 런타임 정보로 호스트, 운영체제, 웹 엔진, 아키텍처, Urivf 백엔드를, 격리 정보로 교차 출처 격리, 보안 컨텍스트, `SharedArrayBuffer`를 표시합니다. 렌더링 정보로는 요청한 렌더러와 실제 렌더러, 요청한 모드와 실제 모드, 렌더러가 알려 주는 GPU, 워커 격리 상태, CanvasKit 메모리를 표시합니다.
 
 하단 탭바는 탭 사이에 간격을 둔 가로 스크롤 Row입니다. 폭이 충분하면 가운데에 모이고, 좁으면 밀어서 넘길 수 있으며 선택한 탭이 보이는 위치로 스크롤됩니다. [탭바 코드](src/scrollable-tab-bar.ts)
 
