@@ -9,6 +9,11 @@
 //! passes reach the GPU in their order, and no pass reads the texture it writes. The textures
 //! femtovg makes inside a scene pass come back too (`LayerTextures`).
 //!
+//! A small blurred shape that shows again in a later frame is blurred once more, into a
+//! texture the surface keeps, and from then on a frame only puts that picture in place
+//! (`stamps.rs`). The picture is what femtovg would have composited: the same layer, drawn at
+//! the same place among its pixels.
+//!
 //! Effects follow the contract `urivf-wgsl` compiles for: input texture at 0/0, its sampler at
 //! 0/1, the 32-byte frame block at 0/2 and the parameter block at 1/0; `uv` runs bottom-up over
 //! the output, and input and output textures hold the region bottom-up. The WGSL runs with the
@@ -22,24 +27,33 @@ use femtovg::renderer::{WGPURenderOutput, WGPURenderer};
 use femtovg::{
     BlendFactor, Canvas, Color, CompositeOperation, ErrorKind, FillRule as Rule, FontId,
     ImageFilter, ImageFlags, ImageId, ImageInfo, LayerEffects, LineCap, LineJoin, Paint, Path,
-    PixelFormat, PositionedGlyph, TextContext, Transform2D,
+    PixelFormat, PositionedGlyph, RenderTarget, TextContext, Transform2D,
 };
 use kurbo::{Affine, Cap, Join, PathEl, Rect, Stroke};
 use peniko::{BlendMode, Compose, FontData, Mix, WeakBlob};
 use wasm_bindgen::prelude::{Closure, JsValue};
 use wasm_bindgen::JsCast;
 
-use crate::draws::{reads_backdrop, Draw, DrawList, Ink, Layer, Step, Stop, Text};
+use crate::draws::{reads_backdrop, Draw, DrawList, Ink, Layer, Stamp, Step, Stop, Text};
 use crate::effect::{Program, Programs, Wgsl};
 use crate::geometry::FillRule;
 use crate::plan::{Area, Pass, Plan, PLAN_TEXTURES};
 use crate::scene::Shape;
 use crate::spares::Spares;
+use crate::stamps::Stamps;
 
 /// Frames a pooled texture stays without being used.
 const KEEP_FRAMES: u64 = 3;
 /// Frames a cut-out part of an image stays without being used.
 const KEEP_REGIONS: u64 = 120;
+/// Pictures of blurred shapes a surface keeps, and the bytes they may take together.
+const STAMPS: usize = 32;
+const STAMP_BYTES: usize = 4 * 1024 * 1024;
+/// Bytes a pixel of such a picture counts: four of color, and one for the stencil femtovg adds
+/// to a texture when a draw into it needs one.
+const STAMP_PIXEL_BYTES: usize = 5;
+/// Frames such a picture stays without being drawn.
+const KEEP_STAMPS: u64 = 120;
 /// Bytes of texture the layers of one scene may take at one time. A scene that needs more is
 /// refused: femtovg would draw it without some of its layers.
 pub const LAYER_BYTES: usize = 1 << 30;
@@ -190,6 +204,8 @@ struct Replay<'a> {
     stores: Vec<Affine>,
     /// Layers femtovg had no room for.
     lost: u32,
+    /// The picture each blurred shape that has one is drawn from, by the step of its layer.
+    kept: HashMap<usize, ImageId>,
 }
 
 /// A texture registered with femtovg, and its size.
@@ -221,7 +237,9 @@ impl Replay<'_> {
     }
 
     fn run(&mut self, steps: &[Step]) {
-        for step in steps {
+        let mut next = 0;
+        while let Some(step) = steps.get(next) {
+            next += 1;
             match step {
                 Step::Draw(draw) => self.draw(draw),
                 Step::Text(text) => self.text(text),
@@ -235,7 +253,14 @@ impl Replay<'_> {
                     self.canvas.clip_path(&path(shape), rule(*fill));
                 }
                 Step::Unclip => self.canvas.restore(),
-                Step::Layer(layer) => self.layer(layer),
+                Step::Layer(layer) => match self.kept.get(&(next - 1)) {
+                    Some(&picture) => {
+                        self.stamp(layer, picture);
+                        // The shape and the end of its layer.
+                        next += 2;
+                    }
+                    None => self.layer(layer),
+                },
                 Step::EndLayer => {
                     self.canvas.end_layer();
                     self.stores.pop();
@@ -264,6 +289,47 @@ impl Replay<'_> {
             }]);
         }
         self.open(&effects);
+    }
+
+    /// Blurs a shape into its picture, which is as large as the shape's layer, and goes back
+    /// to the target of the scene. The list has no layer open.
+    ///
+    /// femtovg puts the store of a layer its blur's reach before the layer, at whole pixels,
+    /// so the shape lies in this store where it lies in the store of its layer in the scene.
+    fn fill(&mut self, layer: &Layer, draw: &Draw, picture: ImageId) {
+        let bounds = layer.bounds;
+        let (width, height) = (bounds.width(), bounds.height());
+        self.canvas.set_render_target(RenderTarget::Image(picture));
+        self.canvas
+            .clear_rect(0, 0, width as u32, height as u32, Color::rgba(0, 0, 0, 0));
+        self.layer(&Layer {
+            bounds: Rect::new(0.0, 0.0, width, height),
+            scissor: None,
+            ..layer.clone()
+        });
+        self.draw(&Draw {
+            transform: Affine::translate((-bounds.x0, -bounds.y0)) * draw.transform,
+            ..draw.clone()
+        });
+        self.canvas.end_layer();
+        self.stores.pop();
+        self.canvas.set_render_target(RenderTarget::Screen);
+    }
+
+    /// Puts the picture of a blurred shape where femtovg would have composited its layer, as
+    /// femtovg would have: pixel for pixel, under the layer's cut and the clips around it.
+    fn stamp(&mut self, layer: &Layer, picture: ImageId) {
+        let bounds = layer.bounds;
+        self.cut(Some(layer.scissor.map_or(bounds, |cut| cut.intersect(bounds))));
+        self.place(Affine::IDENTITY);
+        self.canvas.set_global_alpha(1.0);
+        join(self.canvas, layer.blend);
+        let [x, y, width, height] =
+            [bounds.x0, bounds.y0, bounds.width(), bounds.height()].map(|value| value as f32);
+        let paint = Paint::image(picture, x, y, width, height, 0.0, layer.opacity);
+        let mut path = Path::new();
+        path.rect(x, y, width, height);
+        self.canvas.fill_path(&path, &paint.with_anti_alias(false));
     }
 
     fn open(&mut self, effects: &LayerEffects) {
@@ -824,6 +890,9 @@ pub fn execute(
     for texture in executor.pool().end_frame() {
         executor.destroy(texture);
     }
+    // A picture made in a frame that failed may hold only a part of its shape.
+    let gone = executor.passes.stamps.end_frame(result.is_ok());
+    destroy_pictures(gone, Some(executor.renderer));
     executor.passes.images.end_frame(executor.renderer);
     if let Some(layers) = &executor.passes.layers {
         layers.end_frame();
@@ -912,6 +981,23 @@ pub struct GpuTexture {
     view: wgpu::TextureView,
 }
 
+/// The picture of a blurred shape: a texture of the surface's, and femtovg's name for it.
+struct Picture {
+    texture: wgpu::Texture,
+    image: ImageId,
+}
+
+/// Destroys pictures nothing submitted or held draws with, and lets `canvas` forget them when
+/// it is the one that named them.
+fn destroy_pictures(pictures: Vec<Picture>, mut canvas: Option<&mut Canvas<WGPURenderer>>) {
+    for picture in pictures {
+        if let Some(canvas) = canvas.as_deref_mut() {
+            canvas.delete_image(picture.image);
+        }
+        picture.texture.destroy();
+    }
+}
+
 struct GpuProgram {
     pipeline: wgpu::RenderPipeline,
     group0: wgpu::BindGroupLayout,
@@ -924,6 +1010,7 @@ pub struct GpuPasses {
     pub fonts: Fonts,
     pub images: Images,
     layers: Option<LayerTextures>,
+    stamps: Stamps<Stamp, Picture>,
     programs: HashMap<u32, GpuProgram>,
     vertex: Option<wgpu::ShaderModule>,
     capture: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
@@ -940,6 +1027,7 @@ impl GpuPasses {
             fonts: Fonts::default(),
             images: Images::default(),
             layers: LayerTextures::new(device),
+            stamps: Stamps::new(STAMPS, STAMP_BYTES, KEEP_STAMPS),
             programs: HashMap::new(),
             vertex: None,
             capture: None,
@@ -967,12 +1055,33 @@ impl GpuPasses {
             .map_err(|error| fail("frame-render", error))?;
         // The names were the old canvas's.
         self.images.ids.clear();
+        destroy_pictures(self.stamps.clear(), None);
         Ok(())
+    }
+
+    /// Lets go of the pictures of blurred shapes: the target they were made for is another.
+    /// Call it between frames.
+    pub fn drop_stamps(&mut self, canvas: &mut Canvas<WGPURenderer>) {
+        destroy_pictures(self.stamps.clear(), Some(canvas));
+    }
+
+    /// `[pictures of blurred shapes kept, their bytes, shapes drawn from a picture, pictures
+    /// made, shapes blurred anew]`, the last three counted since the surface was opened.
+    pub fn stamp_stats(&self) -> [f64; 5] {
+        let [drawn, made, blurred] = self.stamps.counts.map(|count| count as f64);
+        [self.stamps.len() as f64, self.stamps.bytes() as f64, drawn, made, blurred]
     }
 
     /// Forgets the pipeline of a program registered again.
     pub fn forget(&mut self, id: u32) {
         self.programs.remove(&id);
+    }
+}
+
+impl Drop for GpuPasses {
+    fn drop(&mut self) {
+        // The canvas goes with the surface.
+        destroy_pictures(self.stamps.clear(), None);
     }
 }
 
@@ -1304,6 +1413,7 @@ impl GpuFrame<'_> {
             Some(GpuTexture { texture, view }) => (view, (texture.width(), texture.height())),
             None => (self.canvas, self.size),
         };
+        let (kept, made) = self.stamps(scene, width, height)?;
         if let Some(layers) = &self.passes.layers {
             layers.record();
         }
@@ -1324,7 +1434,13 @@ impl GpuFrame<'_> {
             fonts: &mut self.passes.fonts,
             stores: Vec::new(),
             lost: 0,
+            kept,
         };
+        for step in made {
+            if let [Step::Layer(layer), Step::Draw(draw), ..] = &scene.steps()[step..] {
+                replay.fill(layer, draw, replay.kept[&step]);
+            }
+        }
         if apart {
             replay.cut(None);
             replay.place(Affine::IDENTITY);
@@ -1355,6 +1471,81 @@ impl GpuFrame<'_> {
             ));
         }
         Ok(())
+    }
+
+    /// The pictures the blurred shapes of a scene are drawn from, by the step of each one's
+    /// layer, and the steps whose picture is new and still to be drawn. The others are blurred
+    /// as the list says.
+    fn stamps(
+        &mut self,
+        scene: &DrawList,
+        width: u32,
+        height: u32,
+    ) -> Result<(HashMap<usize, ImageId>, Vec<usize>), JsValue> {
+        let steps = scene.steps();
+        let target = Rect::new(0.0, 0.0, width.into(), height.into());
+        let (mut kept, mut made) = (HashMap::new(), Vec::new());
+        for (index, step) in steps.iter().enumerate() {
+            let Step::Layer(Layer {
+                stamp: Some(stamp),
+                bounds,
+                ..
+            }) = step
+            else {
+                continue;
+            };
+            // femtovg puts the store of a layer that reaches past the target elsewhere.
+            let after = steps.get(index + 1..index + 3);
+            let placed = matches!(after, Some([Step::Draw(_), Step::EndLayer]))
+                && target.contains_rect(*bounds);
+            if !placed {
+                continue;
+            }
+            if let Some(picture) = self.passes.stamps.find(stamp) {
+                kept.insert(index, picture.image);
+                continue;
+            }
+            let size = (bounds.width() as u32, bounds.height() as u32);
+            let bytes = size.0 as usize * size.1 as usize * STAMP_PIXEL_BYTES;
+            if !self.passes.stamps.admit(*stamp, bytes) {
+                continue;
+            }
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                // A name keeps it apart from the textures femtovg makes for its layers.
+                label: Some("Urivf femtovg blurred shape"),
+                size: wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            // femtovg draws into a texture bottom-up, and a pixel of the picture is a pixel of
+            // the target.
+            let flags = ImageFlags::PREMULTIPLIED | ImageFlags::FLIP_Y | ImageFlags::NEAREST;
+            let info = ImageInfo::new(flags, size.0 as usize, size.1 as usize, PixelFormat::Rgba8);
+            let named = self
+                .renderer
+                .create_image_from_native_texture(texture.clone(), info);
+            let image = match named {
+                Ok(image) => image,
+                Err(error) => {
+                    texture.destroy();
+                    return Err(fail("frame-render", error));
+                }
+            };
+            self.passes.stamps.keep(*stamp, Picture { texture, image }, bytes);
+            kept.insert(index, image);
+            made.push(index);
+        }
+        Ok((kept, made))
     }
 
     /// The image a textured ink samples, registered with femtovg.

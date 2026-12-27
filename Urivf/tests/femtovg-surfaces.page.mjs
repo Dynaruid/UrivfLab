@@ -2335,6 +2335,299 @@ async function effects(runtime, api, probe, quadrants) {
   return out;
 }
 
+/**
+ * Bars that blur what lies under them, as a Cupertino page has at its top and bottom, and a
+ * translucent strip between them. Each draws its color and a title in a clip of its own, so
+ * the later ones read the part of the frame the first read. `cut` is the same frame with an
+ * empty group before the strip and the second bar: the planner follows no group's reach, so
+ * it cuts the frame again for each. The pixels must be the same either way.
+ */
+async function bars(runtime, api) {
+  const canvas = canvasOf(120, 80);
+  const surface = await runtime.open(canvas, api);
+  const programs = programTable(surface);
+  const target = { width: 120, height: 80, scale: 2, left: 0, right: 120, bottom: 80 };
+  const blur = (bounds) => ImageFilter.blur({ sigmaX: 1.5, sigmaY: 1.5, bounds });
+  const bar = (c, top) => {
+    c.save();
+    // The second bar is placed by a translation.
+    c.translate(0, top);
+    c.clipRect(Rect.fromLTWH(0, 0, 60, 8));
+    c.saveBackdropFilter(new Paint({ imageFilter: blur() }));
+    c.drawRect(Rect.fromLTWH(0, 0, 60, 8), fill(0x40ffffff));
+    // A title in a clip inside the bar's, which is no rectangle.
+    const title = new Path();
+    for (const [x, y] of [
+      [22, 2],
+      [38, 2],
+      [38, 6],
+      [26, 6],
+    ])
+      title.lineTo(x, y);
+    title.close();
+    c.save();
+    c.clipPath(title);
+    c.drawPaint(fill(0xff000000));
+    c.restore();
+    c.restore();
+    c.restore();
+  };
+  const frame = (between) =>
+    record(
+      viewMetrics(60, 40),
+      (c) => {
+        c.drawRect(Rect.fromLTWH(0, 0, 30, 20), fill(0xffff0000));
+        c.drawRect(Rect.fromLTWH(30, 0, 30, 20), fill(0xff00ff00));
+        c.drawRect(Rect.fromLTWH(0, 20, 30, 20), fill(0xff0000ff));
+        c.drawRect(Rect.fromLTWH(30, 20, 30, 20), fill(0xffffff00));
+        bar(c, 0);
+        between(c);
+        // Half of a blur over the edge between the upper and the lower colors.
+        c.saveBackdropFilter(
+          new Paint({ color: 0x80000000, imageFilter: blur(Rect.fromLTWH(0, 17, 60, 6)) }),
+        );
+        c.restore();
+        between(c);
+        bar(c, 32);
+      },
+      [],
+      0xffffffff,
+    );
+  const out = { passes: [] };
+  try {
+    const draw = (between) => {
+      const bytes = encodeFrame(frame(between), resolve, { format: 'web', programs });
+      out.passes.push(surface.submit(bytes, target).passes);
+      return read(canvas);
+    };
+    const shared = draw(() => {});
+    const cut = draw((c) => {
+      c.saveLayer(null, fill(0x80000000));
+      c.restore();
+    });
+    out.differing = shared.reduce((count, value, at) => count + (value !== cut[at]), 0);
+    out.mismatches = compare(shared, 120, [
+      // A quarter of white over the blurred colors, away from their edges.
+      [20, 8, [255, 64, 64, 255]],
+      [100, 8, [64, 255, 64, 255]],
+      [20, 72, [64, 64, 255, 255]],
+      [100, 72, [255, 255, 64, 255]],
+      [60, 8, [0, 0, 0, 255]],
+      [60, 72, [0, 0, 0, 255]],
+      // Between the bars and outside the strip nothing changed.
+      [20, 24, [255, 0, 0, 255]],
+      [100, 56, [255, 255, 0, 255]],
+    ]);
+    // In the strip, across the edge between red and blue, and in a bar across that between
+    // blue and yellow.
+    out.blurred = [
+      [20, 39],
+      [60, 78],
+    ].map(([x, y]) => Array.from(shared.subarray((y * 120 + x) * 4, (y * 120 + x) * 4 + 4)));
+  } catch (error) {
+    out.error = `${error.stage}: ${error.message}`;
+  }
+  await completion(surface);
+  out.fault = surface.takeFault();
+  surface.dispose();
+  canvas.remove();
+  return out;
+}
+
+/**
+ * Small blurred shapes, such as the shadows of thumbs and knobs. A surface blurs one the first
+ * time, makes a picture of it when a later frame draws the same shape, and from then on puts the
+ * picture in place. Every frame is also drawn by a surface that has kept nothing, and the two
+ * must agree in every pixel.
+ */
+async function shadows(runtime, api) {
+  // The textures of the pictures, which only WebGPU names.
+  const textures = [];
+  const device = api === 'webgpu' ? globalThis.GPUDevice?.prototype : undefined;
+  const create = device?.createTexture;
+  if (create)
+    device.createTexture = function (descriptor) {
+      const texture = create.call(this, descriptor);
+      if (descriptor.label === 'Urivf femtovg blurred shape') {
+        const entry = { destroyed: 0, pixels: descriptor.size.width * descriptor.size.height };
+        const destroy = texture.destroy;
+        texture.destroy = function () {
+          entry.destroyed++;
+          return destroy.call(this);
+        };
+        textures.push(entry);
+      }
+      return texture;
+    };
+  const metrics = viewMetrics(200, 150);
+  const sized = (width) => ({ width, height: 300, scale: 2, left: 0, right: 400, bottom: 300 });
+  const soft = (color, sigma) => new Paint({ color, maskFilter: MaskFilter.blur('normal', sigma) });
+  const ground = (c) => {
+    c.drawRect(Rect.fromLTWH(0, 0, 100, 150), fill(0xffd0e0ff));
+    c.drawRect(Rect.fromLTWH(100, 0, 100, 75), fill(0xffffe0c0));
+  };
+  // Six shapes, moved together by (dx, dy). `cut` narrows the clip around the last one, and
+  // `blend` draws a mode that reads the target, for which femtovg draws the scene in a layer.
+  const knobs = ({
+    dx = 0,
+    dy = 0,
+    cut = 0,
+    grow = 0,
+    color = 0x0f000000,
+    sigma = 1.5,
+    blend = false,
+  } = {}) =>
+    record(
+      metrics,
+      (c) => {
+        ground(c);
+        if (blend)
+          c.drawRect(
+            Rect.fromLTWH(20, 15, 150, 30),
+            new Paint({ color: 0xff80c0ff, blendMode: 'multiply' }),
+          );
+        c.translate(dx, dy);
+        // A thumb that begins a quarter of a unit past a pixel.
+        c.drawCircle(new Offset(30.25, 30), 10 + grow, soft(0x40000000, 1.5));
+        // The two shadows of a knob. The wide one is blurred at half and quarter its size.
+        c.drawRRect(Rect.fromLTWH(60, 20.5, 31, 27), 13.5, soft(0x26000000, 4.5));
+        c.drawRRect(Rect.fromLTWH(60, 23.5, 31, 27), 13.5, soft(color, 0.5));
+        // On whole pixels.
+        c.drawRect(Rect.fromLTWH(120, 20, 24, 16), soft(0x80ff0000, 2));
+        // The round corner of a clip cuts the picture where it is put.
+        c.save();
+        c.clipRRect(Rect.fromLTWH(8, 70, 70, 70), 30);
+        c.drawRect(Rect.fromLTWH(16, 78, 20, 20), soft(0xc0000080, 1.5));
+        c.restore();
+        c.save();
+        c.clipRect(Rect.fromLTWH(100 + cut, 80, 90 - cut, 60));
+        c.drawCircle(new Offset(150, 110), 9, soft(0x60000000, sigma));
+        c.restore();
+      },
+      [],
+      0xffffffff,
+    );
+  // `count` shapes of `side` units, each of its own color, eight to a row `step` units apart.
+  const many = (count, side, step, sigma, from = 8) =>
+    record(
+      metrics,
+      (c) => {
+        ground(c);
+        for (let index = 0; index < count; index++) {
+          const [column, row] = [index % 8, Math.floor(index / 8)];
+          c.drawRect(
+            Rect.fromLTWH(from + column * step, from + row * step, side, side),
+            soft(0x40000000 + index * 0x050301, sigma),
+          );
+        }
+      },
+      [],
+      0xffffffff,
+    );
+  const counts = (surface) => {
+    const stats = surface.takeTextureStats();
+    return [stats.shapePicturesDrawn, stats.shapePicturesMade, stats.shapesBlurred];
+  };
+  const differing = (a, b) => a.reduce((count, value, at) => count + (value !== b[at]), 0);
+  /** What a surface that has kept nothing draws. */
+  const fresh = async (bytes, target) => {
+    const canvas = canvasOf(target.width, 300);
+    const surface = await runtime.open(canvas, api);
+    try {
+      surface.submit(bytes, target);
+      const data = read(canvas);
+      const [drawn, made] = counts(surface);
+      await completion(surface);
+      if (drawn || made) throw Error('a new surface drew from a picture');
+      return data;
+    } finally {
+      surface.dispose();
+      canvas.remove();
+    }
+  };
+  const out = { steps: {}, differing: {} };
+  const canvas = canvasOf(400, 300);
+  let surface;
+  try {
+    surface = await runtime.open(canvas, api);
+    let target = sized(400);
+    const draw = async (name, frame) => {
+      const bytes = encode(frame);
+      const before = counts(surface);
+      surface.submit(bytes, target);
+      const data = read(canvas);
+      out.steps[name] = counts(surface).map((count, index) => count - before[index]);
+      const unlike = differing(data, await fresh(bytes, target));
+      if (unlike) out.differing[name] = unlike;
+      return data;
+    };
+    const first = await draw('first', knobs());
+    await draw('second', knobs());
+    await draw('third', knobs());
+    // The blurs are there, and the corner of the clip took the corner of one.
+    const at = (x, y) => Array.from(first.subarray((y * 400 + x) * 4, (y * 400 + x) * 4 + 4));
+    out.ink = [at(60, 60), at(151, 68), at(52, 176), at(33, 157), at(300, 220)];
+    await draw('whole pixels away', knobs({ dx: 3, dy: -2 }));
+    await draw('part of a pixel away', knobs({ dx: 0.25, dy: 0.75 }));
+    await draw('part of a pixel away again', knobs({ dx: 0.25, dy: 0.75 }));
+    // What the target or a clip cuts is another picture, of the part that is left.
+    await draw('past the edge', knobs({ dx: -16 }));
+    await draw('past the edge again', knobs({ dx: -16 }));
+    await draw('past the edge once more', knobs({ dx: -16 }));
+    await draw('cut by a clip', knobs({ cut: 45 }));
+    const changed = { grow: 0.5, color: 0x18000000, sigma: 2 };
+    await draw('changed', knobs(changed));
+    await draw('changed again', knobs(changed));
+    // In a scene drawn in a layer of its own, from pictures and into new ones.
+    await draw('in a layer', knobs({ blend: true }));
+    await draw('in a layer elsewhere', knobs({ blend: true, dx: 0.4 }));
+    await draw('in a layer elsewhere again', knobs({ blend: true, dx: 0.4 }));
+    const kept = surface.takeTextureStats();
+    out.kept = [kept.shapePictures, kept.shapePictureBytes];
+    out.textures = [textures.length, textures.reduce((sum, { pixels }) => sum + pixels * 5, 0)];
+    // A frame that is staged and dropped draws nothing and keeps nothing.
+    const before = counts(surface);
+    surface.stage(encode(knobs()), target);
+    surface.discard();
+    out.staged = counts(surface).map((count, index) => count - before[index]);
+    // More shapes than a surface keeps pictures of, then more bytes.
+    await draw('many', many(40, 10, 24, 1));
+    await draw('many again', many(40, 10, 24, 1));
+    await draw('many once more', many(40, 10, 24, 1));
+    const most = surface.takeTextureStats();
+    out.most = [most.shapePictures, textures.filter((texture) => texture.destroyed).length];
+    await draw('large', many(16, 100, 1, 3, 10));
+    await draw('large again', many(16, 100, 1, 3, 10));
+    const heavy = surface.takeTextureStats();
+    out.heavy = [heavy.shapePictures, heavy.shapePictureBytes];
+    // A canvas of another size starts over.
+    target = sized(404);
+    await draw('resized', knobs());
+    const resized = surface.takeTextureStats();
+    out.resized = [
+      resized.shapePictures,
+      textures.filter((texture) => texture.destroyed !== 1).length,
+    ];
+    await draw('resized again', knobs());
+    await draw('resized once more', knobs());
+  } catch (error) {
+    out.error = `${error.stage}: ${error.message}`;
+  }
+  try {
+    if (surface) {
+      await completion(surface);
+      out.fault = surface.takeFault();
+      surface.dispose();
+    }
+  } finally {
+    canvas.remove();
+    if (create) device.createTexture = create;
+  }
+  // Each picture was destroyed, and only once.
+  out.left = [textures.length, textures.filter((texture) => texture.destroyed !== 1).length];
+  return out;
+}
+
 // Squares of the page behind the canvases of `composite`, 20 pixels a side.
 const checker = { light: [255, 255, 255], dark: [64, 64, 64], square: 20 };
 const cell = { width: 160, height: 100 };
@@ -2574,6 +2867,8 @@ try {
     result.readBack = await readBack(runtime, api);
     result.undrawn = await undrawn(runtime, api);
     result.effects = await effects(runtime, api, probe, quadrants);
+    result.bars = await bars(runtime, api);
+    result.shadows = await shadows(runtime, api);
     result.filters = await filterPixels(runtime, api, probe, quadrants);
     result.captures = await captures(runtime, api, fonts);
     result.pixels = await pixels(runtime, api);

@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// node Urivf/tests/femtovg-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier|frames
+// node Urivf/tests/femtovg-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier|frames|gpu
 // Compares the built samples on the femtovg profiles with Ganesh. Build the corresponding
 // release Web samples first (see history/26/12/19/work5-summary.md). Cupertino must be built
 // with all three profiles for its comparison. Images and counters stay in memory.
 // `frames [home|blur|testbed]` prints the cost of a drawn frame (see
 // history/26/12/20/work6-summary.md).
+// `gpu [home|still|blur|testbed]` prints what the WebGPU profile asks of the GPU for a frame,
+// and with `--targets` the size of the texture each of its render passes draws and of the
+// part of a single-channel texture each upload fills.
+// `frames ... --top <count>` also prints the functions a drawn frame spends the most time in.
+// `frames ... --against <directory>` and `gpu ... --against <directory>` also measure the
+// samples another build left in `<directory>/urivf-<app>`, a copy of that app's `.urivf/web`,
+// in turns with the built ones: times drift between sessions, so two builds are compared
+// within one run.
 // `paths ganesh` is for a Testbed built with `renderProfiles: ["ganesh-webgl2"]` alone: it
 // runs the four render modes and sees that no view asks for anything of femtovg.
 import assert from 'node:assert/strict';
@@ -28,10 +36,20 @@ const browser = await chromium.launch({
 });
 const viewport = { width: 960, height: 800 };
 const servers = new Map();
+// The word after a `--name` on the command line, and the first word that is no such option.
+const option = (name) => process.argv[process.argv.indexOf(name) + 1 || -1];
+const against = option('--against');
+const chosenScene = () => (process.argv[3]?.startsWith('--') ? undefined : process.argv[3]);
+/** The samples the pages opened from here on show: the built ones, or those of `--against`. */
+let elsewhere = false;
 /** Serves a built sample and returns where. */
-async function origin(key) {
+async function origin(app) {
+  const key = (elsewhere ? against + ' ' : '') + app;
   if (!servers.has(key)) {
-    const root = path.resolve('sample/urivf-' + apps[key] + '/.urivf/web');
+    const root = elsewhere
+      ? path.resolve(against, 'urivf-' + apps[app])
+      : path.resolve('sample/urivf-' + apps[app] + '/.urivf/web');
+    assert.ok(fs.existsSync(path.join(root, 'index.html')), 'No built sample in ' + root);
     const server = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://localhost');
       if (url.pathname === '/favicon.ico') return res.writeHead(204).end();
@@ -252,15 +270,75 @@ async function testbed() {
 async function cupertino() {
   for (const dpr of [1, 1.25, 2]) {
     const ref = new Map();
+    // What the WebGPU profile drew, for the WebGL2 profile: the same renderer on another API.
+    const femtovg = new Map();
     for (const profile of profiles) {
       const p = await open('cupertino', profile, dpr);
       const differences = {};
-      async function compare(name) {
+      /** Compares a screenshot with Ganesh's: all of it, or each named part of it apart. */
+      async function compare(name, parts) {
         const a = await shot(p);
         if (!ref.has(name)) ref.set(name, a);
-        differences[name] = diff(ref.get(name), a).percent;
+        if (!parts) return void (differences[name] = diff(ref.get(name), a).percent);
+        for (const [part, region] of Object.entries(parts)) {
+          differences[name + ' ' + part] = diff(ref.get(name), a, region).percent;
+          if (profile === profiles[2])
+            differences[name + ' ' + part + ' on both APIs'] = diff(
+              femtovg.get(name),
+              a,
+              region,
+            ).percent;
+        }
+        if (profile === profiles[1]) femtovg.set(name, a);
       }
       await compare('home');
+      // Scrolled as far as the home goes, both bars blur what lies under them, and the shadows
+      // of the switch and the slider lie between the two. The activity indicator turns, so its
+      // row is left out.
+      const top = (await labels(p)).find((label) => label[0] === 'Tap me')[2];
+      await wheel(p, 181);
+      {
+        const shown = (await labels(p)).find((label) => label[0] === 'Tap me')[2];
+        assert.ok(top - shown >= 5, profile + ' home scrolled ' + (top - shown));
+        const box = (selector) =>
+          p.evaluate((selector) => {
+            const { y, height } = document.querySelector(selector).getBoundingClientRect();
+            return [y, y + height];
+          }, selector);
+        const knob = await box(
+          'button:not([role])[aria-label=""], button:not([role]):not([aria-label])',
+        );
+        const slider = await box('[role="slider"]');
+        const dialog = await box('[aria-label="Show dialog"]');
+        const [above, below] = [50, viewport.height - 56];
+        assert.ok(knob[0] > above + 16 && knob[1] < slider[0] && slider[1] < dialog[0] - 24);
+        const strip = (from, to) => ({
+          x: 0,
+          y: Math.round(from * dpr),
+          width: Math.round(viewport.width * dpr),
+          height: Math.round((to - from) * dpr),
+        });
+        await compare('bars', {
+          // The bars with the edge each has toward the list.
+          top: strip(0, above),
+          bottom: strip(below, viewport.height),
+          // The switch and the slider with their shadows, in the card around them.
+          controls: strip(knob[0] - 16, slider[1] + 16),
+          // The cards and their corners, on either side of the indicator's row.
+          cards: strip(above, knob[0] - 16),
+          'cards below': strip(dialog[0] - 8, below),
+        });
+        for (const [name, percent] of Object.entries(differences))
+          if (name.startsWith('bars '))
+            assert.ok(percent < 1, profile + ' ' + dpr + ' ' + name + ' ' + percent);
+      }
+      await wheel(p, -600);
+      await delay(600);
+      assert.equal(
+        (await labels(p)).find((label) => label[0] === 'Tap me')[2],
+        top,
+        'home is back',
+      );
       await tap(p, 'Tap me');
       assert.ok((await labels(p)).some((x) => x[0].includes('Button taps: 1')));
       await tap(p, 'Show dialog');
@@ -672,7 +750,9 @@ const frameScenes = {
   testbed: ['test', async () => {}],
 };
 function countFrames() {
-  const counts = (window.frameCost = { on: false, raf: [], drawn: 0, queries: 0 });
+  const counts = (window.frameCost = { on: false, raf: [], drawn: 0, queries: 0, wheels: 0 });
+  const wheel = () => counts.on && counts.wheels++;
+  addEventListener('wheel', wheel, { capture: true, passive: true });
   let drew = false;
   const wrap = (type, names, hit) => {
     for (const name of type ? names : []) {
@@ -711,19 +791,27 @@ function countFrames() {
   };
   requestAnimationFrame(tick);
 }
-/** Wheel steps about every 8 ms, turning round so the page never rests at an end. */
+/**
+ * Wheel steps about every 8 ms, turning round so the page never rests at an end. Returns how
+ * many were sent.
+ */
 async function scrollFor(p, cdp, ms) {
   const [x, y] = [640, 560];
   await p.mouse.move(x, y);
   const end = Date.now() + ms;
-  for (let step = 0; Date.now() < end; step++) {
+  let step = 0;
+  for (; Date.now() < end; step++) {
     const deltaY = Math.floor(step / 40) % 2 ? -14 : 14;
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY });
     await delay(8);
   }
+  return step;
 }
-/** Milliseconds of a CPU profile by kind, and under the femtovg module's `stage` and `present`. */
-function profileCost(profile) {
+/**
+ * Milliseconds of a CPU profile by kind, and under the femtovg module's `stage` and `present`.
+ * `top` gets those of each function by itself, the ones of a WebAssembly module marked.
+ */
+function profileCost(profile, top) {
   const self = new Map();
   profile.samples.forEach((id, index) =>
     self.set(id, (self.get(id) ?? 0) + profile.timeDeltas[index] / 1000),
@@ -754,6 +842,7 @@ function profileCost(profile) {
     const ms = self.get(node.id) ?? 0;
     if (!named(node, /^\(idle\)$/)) {
       cost.total += ms;
+      if (top) add(top, (wasm(node) ? 'wasm ' : '') + node.callFrame.functionName, ms);
       if (call) cost[call] += ms;
       if (wasm(node)) {
         cost.wasm += ms;
@@ -773,7 +862,7 @@ function profileCost(profile) {
   return cost;
 }
 async function frames() {
-  const chosen = process.argv[3];
+  const chosen = chosenScene();
   assert.ok(!chosen || Object.hasOwn(frameScenes, chosen), 'Choose ' + Object.keys(frameScenes));
   const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
   async function measure(scene, profile) {
@@ -789,20 +878,29 @@ async function frames() {
       await scrollFor(p, cdp, 4000);
       await cdp.send('Profiler.start');
       await p.evaluate(() => (window.frameCost.on = true));
-      await scrollFor(p, cdp, 4000);
+      const sent = await scrollFor(p, cdp, 4000);
       const counts = await p.evaluate(() => ((window.frameCost.on = false), window.frameCost));
-      const cost = profileCost((await cdp.send('Profiler.stop')).profile);
+      const top = option('--top') ? new Map() : undefined;
+      const cost = profileCost((await cdp.send('Profiler.stop')).profile, top);
       assert.ok(counts.drawn > 20, scene + ' ' + profile + ' drew ' + counts.drawn + ' frames');
       const gaps = counts.raf.slice(1).map((time, index) => time - counts.raf[index]);
       const interval = median(gaps);
       const result = {
         drawn: counts.drawn,
         raf: counts.raf.length,
+        // The share of animation callbacks that drew, of this run: a median of its own.
+        share: +((counts.drawn * 100) / counts.raf.length).toFixed(1),
+        wheels: counts.wheels,
+        sent,
         interval: +interval.toFixed(2),
         late: +((gaps.filter((gap) => gap > interval * 1.5).length * 100) / gaps.length).toFixed(1),
         queries: +(counts.queries / counts.drawn).toFixed(1),
       };
       for (const [name, ms] of Object.entries(cost)) result[name] = +(ms / counts.drawn).toFixed(2);
+      if (top) {
+        const heaviest = [...top].sort((a, b) => b[1] - a[1]).slice(0, +option('--top'));
+        result.top = heaviest.map(([name, ms]) => name + ' ' + (ms / counts.drawn).toFixed(3));
+      }
       if (key === 'test') {
         const info = await state(p);
         assert.equal(info.profile, profile);
@@ -817,15 +915,24 @@ async function frames() {
       await p.close();
     }
   }
+  // Each profile of the built samples, and of the other build when there is one.
+  const builds = against ? ['', ' before'] : [''];
+  const kinds = builds.flatMap((build) => profiles.map((profile) => [profile, build]));
   for (const scene of chosen ? [chosen] : Object.keys(frameScenes)) {
-    const runs = new Map(profiles.map((profile) => [profile, []]));
+    const runs = new Map(kinds.map(([profile, build]) => [profile + build, []]));
     for (let i = 0; i < 3; i++)
-      for (let k = 0; k < 3; k++) {
-        const profile = profiles[(i + k) % 3];
-        const result = await measure(scene, profile);
-        runs.get(profile).push(result);
-        console.log(scene, profile, JSON.stringify(result));
-      }
+      for (let k = 0; k < 3; k++)
+        // A profile of one build right after the same profile of the other.
+        for (const build of i % 2 ? builds.toReversed() : builds) {
+          const profile = profiles[(i + k) % 3];
+          elsewhere = build !== '';
+          const { top, ...result } = await measure(scene, profile).finally(
+            () => (elsewhere = false),
+          );
+          runs.get(profile + build).push(result);
+          console.log(scene, profile + build, JSON.stringify(result));
+          if (top) console.log(top.join('\n'));
+        }
     for (const [profile, results] of runs)
       console.log(
         scene,
@@ -842,6 +949,223 @@ async function frames() {
       );
   }
 }
+// What a frame asks of the GPU on the WebGPU profile: `gpu [scene]`.
+//
+// The wrappers cost time, so these counts are kept apart from the times of `frames`. A frame is
+// one `GPUQueue.submit` holding a command buffer femtovg recorded, one for each scene pass; the
+// passes Urivf encodes itself carry its label. Counted with it are the render passes begun since
+// the submit before, and the single-channel textures wider than 1000 pixels (femtovg's clip
+// masks of the Cupertino cards) made anew and written. `done` is how long the surface's own
+// `onSubmittedWorkDone` took to settle, queueing in the browser included, and `waiting` the most
+// of them open at once. Nothing is asked of the queue that the surface did not ask.
+const gpuScenes = {
+  ...frameScenes,
+  // Both bars of the Cupertino home blur what scrolled under them, and only the activity
+  // indicator moves: every frame draws cards of one size.
+  still: [
+    'cupertino',
+    async (p) => {
+      await p.mouse.move(640, 560);
+      await p.mouse.wheel(0, 181);
+      await delay(1200);
+    },
+    false,
+  ],
+};
+function countGpu() {
+  const counts = (window.gpuCost = {
+    on: false,
+    frames: [],
+    done: [],
+    open: 0,
+    waiting: 0,
+    wheels: 0,
+    raf: 0,
+    drawn: 0,
+    // Pictures of blurred shapes: made and destroyed while counting, and the bytes of those
+    // there now and at most, at the five bytes a pixel the engine counts.
+    pictures: { made: 0, destroyed: 0, bytes: 0, most: 0 },
+  });
+  if (!globalThis.GPUDevice) return;
+  let passes = 0;
+  let made = 0;
+  let written = 0;
+  let drew = false;
+  const scenes = new WeakSet();
+  const masks = new WeakSet();
+  // The size and label of the texture behind each view, and the targets of a frame's passes
+  // in their order.
+  const sizes = new WeakMap();
+  let targets = [];
+  const wrap = (type, name, around) => {
+    const original = type.prototype[name];
+    type.prototype[name] = function (...args) {
+      return around(original.apply(this, args), args, this);
+    };
+  };
+  wrap(GPUDevice, 'createTexture', (texture, [descriptor]) => {
+    const width = descriptor.size.width ?? descriptor.size[0];
+    if (descriptor.format === 'r8unorm' && width > 1000) {
+      masks.add(texture);
+      made++;
+    }
+    const height = descriptor.size.height ?? descriptor.size[1];
+    const kind =
+      descriptor.format === 'rgba8unorm' || descriptor.format === 'bgra8unorm'
+        ? ''
+        : ' ' + descriptor.format;
+    sizes.set(
+      texture,
+      width + 'x' + height + kind + (descriptor.label ? ' ' + descriptor.label : ''),
+    );
+    if (descriptor.label === 'Urivf femtovg blurred shape') {
+      const pictures = counts.pictures;
+      const bytes = width * (descriptor.size.height ?? descriptor.size[1]) * 5;
+      pictures.bytes += bytes;
+      pictures.most = Math.max(pictures.most, pictures.bytes);
+      if (counts.on) pictures.made++;
+      const destroy = texture.destroy;
+      texture.destroy = function () {
+        pictures.bytes -= bytes;
+        if (counts.on) pictures.destroyed++;
+        return destroy.call(this);
+      };
+    }
+    return texture;
+  });
+  wrap(GPUTexture, 'createView', (view, _, texture) => {
+    sizes.set(view, sizes.get(texture) ?? 'canvas');
+    return view;
+  });
+  wrap(GPUCommandEncoder, 'beginRenderPass', (pass, [descriptor]) => {
+    passes++;
+    const [color] = descriptor.colorAttachments;
+    targets.push(sizes.get(color?.view) ?? 'none');
+    return pass;
+  });
+  // The part of a single-channel texture each write fills, among the passes of its frame.
+  const write = (to, size) => {
+    if (masks.has(to.texture)) written++;
+    if (!sizes.get(to.texture)?.includes(' r8unorm')) return;
+    const [width, height] = [size.width ?? size[0], size.height ?? size[1]];
+    targets.push('write ' + width + 'x' + height + ' of ' + sizes.get(to.texture));
+  };
+  wrap(GPUCommandEncoder, 'copyBufferToTexture', (none, [, to, size]) => (write(to, size), none));
+  wrap(GPUQueue, 'writeTexture', (none, [to, , , size]) => (write(to, size), none));
+  wrap(GPUCommandEncoder, 'finish', (buffer, _, encoder) => {
+    if (!encoder.label.startsWith('Urivf')) scenes.add(buffer);
+    return buffer;
+  });
+  const submit = GPUQueue.prototype.submit;
+  GPUQueue.prototype.submit = function (buffers) {
+    drew = true;
+    const list = Array.from(buffers);
+    const scene = list.filter((buffer) => scenes.has(buffer)).length;
+    if (counts.on && scene)
+      counts.frames.push([scene, list.length, passes, made, written, targets.join(', ')]);
+    passes = made = written = 0;
+    targets = [];
+    return submit.call(this, list);
+  };
+  wrap(GPUQueue, 'onSubmittedWorkDone', (settled) => {
+    const from = performance.now();
+    counts.open++;
+    if (counts.on) counts.waiting = Math.max(counts.waiting, counts.open);
+    const end = () => {
+      counts.open--;
+      if (counts.on) counts.done.push(performance.now() - from);
+    };
+    settled.then(end, end);
+    return settled;
+  });
+  const wheel = () => counts.on && counts.wheels++;
+  addEventListener('wheel', wheel, { capture: true, passive: true });
+  const tick = () => {
+    if (counts.on) {
+      counts.raf++;
+      if (drew) counts.drawn++;
+    }
+    drew = false;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+async function gpu() {
+  const chosen = chosenScene();
+  assert.ok(!chosen || Object.hasOwn(gpuScenes, chosen), 'Choose ' + Object.keys(gpuScenes));
+  const at = (values, share) =>
+    values.toSorted((a, b) => a - b)[
+      Math.min(values.length - 1, Math.floor(values.length * share))
+    ];
+  for (const name of chosen ? [chosen] : Object.keys(gpuScenes))
+    for (const build of against ? ['', ' before'] : ['']) {
+      const [key, go, scrolls = true] = gpuScenes[name];
+      const scene = name + build;
+      elsewhere = build !== '';
+      const p = await open(key, profiles[1], 2, 'renderMode=direct', countGpu, {
+        viewport: { width: 1280, height: 800 },
+      }).finally(() => (elsewhere = false));
+      try {
+        await go(p);
+        const cdp = await p.context().newCDPSession(p);
+        if (scrolls) await scrollFor(p, cdp, 1600);
+        await p.evaluate(() => (window.gpuCost.on = true));
+        const sent = scrolls ? await scrollFor(p, cdp, 2200) : (await delay(600), 0);
+        const counts = await p.evaluate(() => ((window.gpuCost.on = false), window.gpuCost));
+        assert.ok(counts.frames.length > 20, scene + ' drew ' + counts.frames.length + ' frames');
+        // Frames by how many scene passes they have, and the median of each count.
+        const kinds = new Map();
+        for (const frame of counts.frames)
+          kinds.set(frame[0], [...(kinds.get(frame[0]) ?? []), frame]);
+        for (const [scenes, frames] of [...kinds].sort((a, b) => a[0] - b[0])) {
+          const [, buffers, passes, made, written] = frames[0].slice(0, 5).map((_, column) =>
+            at(
+              frames.map((frame) => frame[column]),
+              0.5,
+            ),
+          );
+          console.log(
+            scene,
+            JSON.stringify({
+              scenes,
+              frames: frames.length,
+              buffers,
+              passes,
+              masksMade: made,
+              masksWritten: written,
+              framesMakingMasks: frames.filter((frame) => frame[3] > 0).length,
+            }),
+          );
+        }
+        // How many frames took each number of render passes: a blurred shape drawn from its
+        // picture leaves out the passes of its blur.
+        const byPasses = new Map();
+        for (const frame of counts.frames)
+          byPasses.set(frame[2], (byPasses.get(frame[2]) ?? 0) + 1);
+        if (process.argv.includes('--targets'))
+          for (const count of byPasses.keys())
+            console.log(scene, count, counts.frames.find((frame) => frame[2] === count)[5]);
+        console.log(
+          scene,
+          JSON.stringify({
+            framesByPasses: Object.fromEntries([...byPasses].sort((a, b) => a[0] - b[0])),
+            pictures: counts.pictures,
+          }),
+        );
+        console.log(
+          scene,
+          JSON.stringify({
+            wheels: [sent, counts.wheels],
+            drawn: [counts.drawn, counts.raf],
+            done: [0.5, 0.95].map((share) => +at(counts.done, share).toFixed(1)),
+            waiting: counts.waiting,
+          }),
+        );
+      } finally {
+        await p.close();
+      }
+    }
+}
 const timer = setTimeout(() => void browser.close(), 1_200_000);
 try {
   const suites = {
@@ -853,6 +1177,7 @@ try {
     paths,
     benchmark,
     frames,
+    gpu,
   };
   const name = process.argv[2] ?? 'panels';
   assert.ok(Object.hasOwn(suites, name), 'Choose ' + Object.keys(suites).join(', '));

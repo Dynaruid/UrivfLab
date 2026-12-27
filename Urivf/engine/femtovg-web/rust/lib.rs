@@ -18,6 +18,7 @@ mod plan;
 mod scene;
 mod shadow;
 mod spares;
+mod stamps;
 mod store;
 mod text;
 mod wire;

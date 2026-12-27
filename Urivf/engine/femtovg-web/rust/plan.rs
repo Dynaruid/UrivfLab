@@ -92,6 +92,16 @@ impl Area {
         !self.intersect(other).is_empty()
     }
 
+    /// The smallest area holding both. Neither is empty.
+    fn union(&self, other: Self) -> Self {
+        Self {
+            x0: self.x0.min(other.x0),
+            y0: self.y0.min(other.y0),
+            x1: self.x1.max(other.x1),
+            y1: self.y1.max(other.y1),
+        }
+    }
+
     pub fn rect(&self) -> Rect {
         Rect::new(
             f64::from(self.x0),
@@ -212,6 +222,9 @@ struct Target {
     base: Option<u32>,
     /// The open part has drawn more than its base and the pending backdrops.
     drew: bool,
+    /// The pixels those draws may have changed: for each, what the clips open around it
+    /// leave. All of the target where a draw's reach is not followed.
+    touched: Option<Area>,
     pending: Vec<Pending>,
     /// ARGB the first part starts from.
     clear: u32,
@@ -226,6 +239,7 @@ impl Target {
             clips: Vec::new(),
             base: None,
             drew: false,
+            touched: None,
             pending: Vec::new(),
             clear: 0,
             reads: Vec::new(),
@@ -239,6 +253,25 @@ impl Target {
 
     fn clip_area(&self) -> Area {
         self.clips.last().map_or(self.area, |clip| clip.area)
+    }
+
+    /// Notes a draw, which the open clips keep to the pixels they leave.
+    fn touch(&mut self) {
+        self.drew = true;
+        let clip = self.clip_area().intersect(self.area);
+        if clip.is_empty() {
+            return;
+        }
+        // The smoothed edge of a clip reaches the pixel beside it.
+        let reach = Area::new(clip.x0 - 1, clip.y0 - 1, clip.x1 + 1, clip.y1 + 1);
+        let reach = reach.intersect(self.area);
+        self.touched = Some(self.touched.map_or(reach, |touched| touched.union(reach)));
+    }
+
+    /// Notes drawing whose reach is not followed: a group, or what is drawn through a matrix.
+    fn touch_all(&mut self) {
+        self.drew = true;
+        self.touched = Some(self.area);
     }
 }
 
@@ -366,6 +399,7 @@ impl<'a> Planner<'a> {
         target.base = Some(texture);
         target.reads = vec![texture];
         target.drew = false;
+        target.touched = None;
         target.pending.clear();
     }
 
@@ -539,7 +573,9 @@ impl<'a> Planner<'a> {
         &mut self,
         effect: &Effect,
         transform: Affine,
+        mode: BackdropMode,
     ) -> Option<(Area, Area, Vec<(u32, u32, u32)>)> {
+        let root = self.targets.len() == 1;
         let target = self.top();
         let clip = target.clip_area();
         let (write, read) = match effect.bounds {
@@ -559,9 +595,20 @@ impl<'a> Planner<'a> {
             return None;
         }
         // Backdrops with nothing drawn between them read the same content, unless one reads
-        // what an earlier one wrote.
+        // what an earlier one wrote. So do two bars of the canvas, each mixed with the content
+        // in its own clip: what was drawn since the first is kept to clips this one's read
+        // stays out of. Anything harder to bound cuts the frame as before.
+        let [a, b, c, d, _, _] = transform.as_coeffs();
+        let bounded = root
+            && matches!(mode, BackdropMode::Mix(_))
+            && (b, c) == (0.0, 0.0)
+            && a > 0.0
+            && d > 0.0
+            && target.clips.iter().all(|clip| clip.difference.is_none());
+        let untouched = !target.drew
+            || (bounded && target.touched.is_none_or(|touched| !touched.overlaps(read)));
         let joins = target.base.is_some()
-            && !target.drew
+            && untouched
             && !target.pending.is_empty()
             && target
                 .pending
@@ -664,7 +711,7 @@ impl Sink for Planner<'_> {
                 }
             }
             Sink::draw(scene, offset * transform, shape, style);
-            target.drew = true;
+            target.touch();
         }
     }
 
@@ -673,7 +720,7 @@ impl Sink for Planner<'_> {
         let offset = target.offset();
         if let Some(scene) = target.scene.as_mut() {
             Sink::shadow(scene, offset * transform, shadow);
-            target.drew = true;
+            target.touch();
         }
     }
 
@@ -682,7 +729,7 @@ impl Sink for Planner<'_> {
         let offset = target.offset();
         if let Some(scene) = target.scene.as_mut() {
             Sink::blurred(scene, offset * transform, shape, blend);
-            target.drew = true;
+            target.touch();
         }
     }
 
@@ -731,7 +778,7 @@ impl Sink for Planner<'_> {
         let offset = target.offset();
         if let Some(scene) = target.scene.as_mut() {
             Sink::push_layer(scene, offset * transform, clip, blend, opacity);
-            target.drew = true;
+            target.touch_all();
         }
     }
 
@@ -740,7 +787,7 @@ impl Sink for Planner<'_> {
         let offset = target.offset();
         if let Some(scene) = target.scene.as_mut() {
             Sink::push_blur(scene, offset * transform, deviation);
-            target.drew = true;
+            target.touch_all();
         }
     }
 
@@ -756,7 +803,7 @@ impl Sink for Planner<'_> {
         let offset = target.offset();
         if let Some(scene) = target.scene.as_mut() {
             Sink::push_filter(scene, offset * transform, clip, blend, opacity, sigmas);
-            target.drew = true;
+            target.touch_all();
         }
     }
 
@@ -785,8 +832,9 @@ impl Composer for Planner<'_> {
         let target = self.top();
         let offset = target.offset();
         if let Some(scene) = target.scene.as_mut() {
-            target.drew = true;
-            return scene.glyphs(offset * transform, glyphs, color, stroke);
+            let drawn = scene.glyphs(offset * transform, glyphs, color, stroke);
+            target.touch();
+            return drawn;
         }
         Ok(())
     }
@@ -875,7 +923,7 @@ impl Composer for Planner<'_> {
     }
 
     fn backdrop(&mut self, backdrop: Backdrop) {
-        let capture = self.capture_backdrop(&backdrop.effect, backdrop.transform);
+        let capture = self.capture_backdrop(&backdrop.effect, backdrop.transform, backdrop.mode);
         // Even a fully clipped backdrop needs a matching group for restore.
         backdrop.open_group(self);
         let Some((write, read, results)) = capture else {
@@ -905,7 +953,7 @@ impl Composer for Planner<'_> {
                 );
                 target.reads.push(output);
             }
-            target.drew = true;
+            target.touch_all();
             return;
         };
         // The result replaces the content within the clip and the effect's bounds, mixed with
@@ -998,7 +1046,7 @@ impl Composer for Planner<'_> {
         if !target.reads.contains(&source) {
             target.reads.push(source);
         }
-        target.drew = true;
+        target.touch_all();
     }
 
     fn push_isolated(&mut self, region: Option<Rect>, clip_padding: Option<(f64, f64)>) {
@@ -1070,6 +1118,10 @@ impl Composer for Planner<'_> {
             anti_alias: true,
         };
         self.draw(transform, &shape, &style);
+        // A layer drawn apart comes back through its own bounds and effect.
+        if self.top().drew {
+            self.top().touch_all();
+        }
     }
 
     fn generate(&mut self, generator: Generator) -> Option<(u64, Affine)> {
@@ -1436,6 +1488,231 @@ mod tests {
                 "scene None [5, 7]",
             ]
         );
+    }
+
+    /// A bar over all the canvas's width: a clip, a backdrop blur mixed in by `opacity`, and
+    /// the bar's own color and title drawn over it inside the clip.
+    fn bar(planner: &mut Planner<'_>, rows: (f64, f64), padding: f64, opacity: f32) {
+        let clip = Rect::new(0.0, rows.0, 100.0, rows.1);
+        Sink::push_clip(planner, Affine::IDENTITY, &Shape::Rect(clip), FillRule::NonZero, true);
+        let step = || Step {
+            program: BOUNDED_BLUR,
+            payload: Payload::Floats(vec![1.0, 2.0, 3.0, 4.0]),
+            time: 0.0,
+            resolution: 1.0,
+        };
+        planner.backdrop(Backdrop {
+            effect: Effect {
+                steps: vec![step(), step()],
+                added: Vec::new(),
+                bounds: Some(clip),
+                padding,
+            },
+            transform: Affine::IDENTITY,
+            mode: BackdropMode::Mix(opacity),
+        });
+        solid(planner, clip);
+        // A title, kept to a clip of its own inside the bar's.
+        let title = Rect::new(40.0, rows.0 + 2.0, 60.0, rows.1 - 2.0);
+        Sink::push_clip(planner, Affine::IDENTITY, &Shape::Rect(title), FillRule::NonZero, true);
+        solid(planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+        Sink::pop_clip(planner);
+        Sink::pop_clip(planner);
+    }
+
+    /// The scene passes of a frame with a bar at its top and one at its bottom, `between`
+    /// drawn after the first.
+    fn bars(padding: f64, between: impl FnOnce(&mut Planner<'_>)) -> (usize, Plan) {
+        let programs = programs();
+        let mut planner = Planner::new(100, 80, &programs);
+        solid(&mut planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+        bar(&mut planner, (0.0, 10.0), padding, 1.0);
+        between(&mut planner);
+        bar(&mut planner, (70.0, 80.0), padding, 0.5);
+        let plan = planner.finish().unwrap();
+        let scenes = plan
+            .passes
+            .iter()
+            .filter(|pass| matches!(pass, Pass::Scene { .. }))
+            .count();
+        (scenes, plan)
+    }
+
+    #[test]
+    fn bars_apart_read_one_part_though_each_draws_in_its_own_clip() {
+        let (scenes, plan) = bars(4.0, |_| {});
+        assert_eq!(scenes, 2);
+        assert_eq!(
+            kinds(&plan),
+            [
+                "scene Some(0) []",
+                "capture 0 0,0,100,14 -> 1",
+                "effect 1 1 -> 2",
+                "effect 1 2 -> 3",
+                "capture 0 0,66,100,80 -> 4",
+                "effect 1 4 -> 5",
+                "effect 1 5 -> 6",
+                "scene None [0, 3, 6]",
+            ]
+        );
+        // The part both read, and both results, last until the canvas is drawn.
+        assert_eq!(plan.last_uses(), [7, 2, 3, 7, 5, 6, 7]);
+        // The canvas draws the first bar's result and what lies over it, then the second's.
+        let Pass::Scene { scene, .. } = &plan.passes[7] else {
+            unreachable!()
+        };
+        let drawn: Vec<_> = scene
+            .steps()
+            .iter()
+            .map(|step| match step {
+                crate::draws::Step::Draw(draw) => match &draw.ink {
+                    crate::draws::Ink::Texture { texture, .. } => (texture - PLAN_TEXTURES) as i32,
+                    _ => -1,
+                },
+                _ => -2,
+            })
+            .collect();
+        assert_eq!(drawn, [0, -1, 3, -1, -1, -1, 6, -1, -1]);
+    }
+
+    #[test]
+    fn a_bar_cuts_the_frame_again_when_its_read_meets_what_was_drawn() {
+        // The second bar reads up to the row below the first's clip, which a smoothed edge of
+        // that clip may reach, and then what the first wrote.
+        assert_eq!(bars(59.0, |_| {}).0, 2);
+        assert_eq!(bars(60.0, |_| {}).0, 3);
+        assert_eq!(bars(61.0, |_| {}).0, 3);
+        // A draw between the bars, in the rows the second reads and above them.
+        let (scenes, plan) = bars(4.0, |planner| solid(planner, Rect::new(0.0, 60.0, 5.0, 75.0)));
+        assert_eq!(scenes, 3);
+        assert_eq!(plan.passes.len(), 9);
+        assert_eq!(
+            bars(4.0, |planner| {
+                let rows = Rect::new(0.0, 20.0, 100.0, 60.0);
+                Sink::push_clip(planner, Affine::IDENTITY, &Shape::Rect(rows), FillRule::NonZero, true);
+                solid(planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+                Sink::pop_clip(planner);
+            })
+            .0,
+            2
+        );
+        // The clip of a path counts by the pixels its bounds touch.
+        let between = |bottom: f64| {
+            bars(4.0, move |planner| {
+                let circle = kurbo::Shape::to_path(&kurbo::Circle::new((50.0, bottom - 10.0), 10.0), 0.1);
+                Sink::push_clip(planner, Affine::IDENTITY, &Shape::Path(circle), FillRule::NonZero, true);
+                solid(planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+                Sink::pop_clip(planner);
+            })
+            .0
+        };
+        assert_eq!([between(65.0), between(65.5)], [2, 3]);
+    }
+
+    #[test]
+    fn groups_and_what_a_clip_does_not_bound_keep_bars_from_sharing() {
+        // A group, even an empty one.
+        let group = |planner: &mut Planner<'_>| {
+            let rows = Rect::new(0.0, 20.0, 100.0, 60.0);
+            Sink::push_clip(planner, Affine::IDENTITY, &Shape::Rect(rows), FillRule::NonZero, true);
+            planner.push_layer(Affine::IDENTITY, None, BlendMode::default(), 0.5);
+            planner.pop_layer();
+            Sink::pop_clip(planner);
+        };
+        assert_eq!(bars(4.0, group).0, 3);
+        let blur = |planner: &mut Planner<'_>| {
+            planner.push_blur(Affine::IDENTITY, 2.0);
+            planner.pop_layer();
+        };
+        assert_eq!(bars(4.0, blur).0, 3);
+        // A layer drawn apart and brought back.
+        let apart = |planner: &mut Planner<'_>| {
+            planner.push_isolated(Some(Rect::new(0.0, 20.0, 20.0, 40.0)), None);
+            solid(planner, Rect::new(0.0, 20.0, 20.0, 40.0));
+            planner.pop_isolated(Composite {
+                effect: None,
+                transform: Affine::IDENTITY,
+                opacity: 1.0,
+                blend: BlendMode::default(),
+                bounds: Some(Rect::new(0.0, 20.0, 20.0, 40.0)),
+            });
+        };
+        assert_eq!(bars(4.0, apart).0, 4);
+        // The content through a matrix.
+        let lens = |planner: &mut Planner<'_>| {
+            let rows = Rect::new(0.0, 20.0, 100.0, 60.0);
+            Sink::push_clip(planner, Affine::IDENTITY, &Shape::Rect(rows), FillRule::NonZero, true);
+            resample(planner, BackdropMode::Mix(1.0));
+            Sink::pop_clip(planner);
+        };
+        assert_eq!(bars(4.0, lens).0, 4);
+        // A destructive draw ends the part the first bar read. The second reads one that
+        // holds the draw.
+        let copy = |planner: &mut Planner<'_>| {
+            let mut style = Style::solid(0);
+            style.blend = BlendMode::new(Mix::Normal, Compose::Copy);
+            planner.draw(Affine::IDENTITY, &Shape::Rect(Rect::new(0.0, 30.0, 9.0, 40.0)), &style);
+        };
+        let (_, plan) = bars(4.0, copy);
+        let kinds = kinds(&plan);
+        assert_eq!(kinds[7], "composite 1");
+        assert_eq!(kinds[8..10], ["scene Some(8) [7]", "capture 8 0,66,100,80 -> 9"]);
+    }
+
+    #[test]
+    fn only_bars_mixed_into_the_canvas_upright_share_a_part() {
+        let programs = programs();
+        let scenes = |plan: &Plan| {
+            plan.passes
+                .iter()
+                .filter(|pass| matches!(pass, Pass::Scene { .. }))
+                .count()
+        };
+        let backdrop = |rows: (f64, f64), transform: Affine, mode: BackdropMode| Backdrop {
+            effect: effect(Rect::new(0.0, rows.0, 100.0, rows.1), 4.0),
+            transform,
+            mode,
+        };
+        // A bar moved and scaled into rows 51 to 61 shares. One turned upside down into rows
+        // 40 to 60 does not.
+        for (transform, shared) in [
+            (Affine::translate((0.0, 1.0)) * Affine::scale_non_uniform(1.0, 0.5), 2),
+            (Affine::translate((0.0, 160.0)) * Affine::scale_non_uniform(1.0, -1.0), 3),
+        ] {
+            let mut planner = Planner::new(100, 80, &programs);
+            solid(&mut planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+            bar(&mut planner, (0.0, 10.0), 4.0, 1.0);
+            planner.backdrop(backdrop((100.0, 120.0), transform, BackdropMode::Mix(1.0)));
+            assert_eq!(scenes(&planner.finish().unwrap()), shared);
+        }
+        // A backdrop that opens a group does not, nor does the one after it.
+        let mut planner = Planner::new(100, 80, &programs);
+        solid(&mut planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+        bar(&mut planner, (0.0, 10.0), 4.0, 1.0);
+        let layer = BackdropMode::Layer(0.5, BlendMode::default());
+        planner.backdrop(backdrop((30.0, 40.0), Affine::IDENTITY, layer));
+        planner.pop_layer();
+        planner.backdrop(backdrop((60.0, 70.0), Affine::IDENTITY, BackdropMode::Mix(1.0)));
+        assert_eq!(scenes(&planner.finish().unwrap()), 4);
+        // Inside a difference clip the content read is put together for each read.
+        let mut planner = Planner::new(100, 80, &programs);
+        solid(&mut planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+        let hole = Shape::Rect(Rect::new(40.0, 30.0, 60.0, 50.0));
+        planner.difference(Affine::IDENTITY, &hole, FillRule::NonZero, true);
+        let before = planner.plan.passes.len();
+        bar(&mut planner, (0.0, 10.0), 4.0, 1.0);
+        bar(&mut planner, (70.0, 80.0), 4.0, 1.0);
+        let passes = &planner.plan.passes[before..];
+        assert_eq!(passes.iter().filter(|pass| matches!(pass, Pass::Scene { .. })).count(), 2);
+        Sink::pop_clip(&mut planner);
+        // Nor do the bars of a layer drawn apart.
+        let mut planner = Planner::new(100, 80, &programs);
+        planner.push_isolated(None, None);
+        solid(&mut planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+        bar(&mut planner, (0.0, 10.0), 4.0, 1.0);
+        bar(&mut planner, (70.0, 80.0), 4.0, 1.0);
+        assert_eq!(planner.plan.passes.len(), 8);
+        assert!(matches!(planner.plan.passes[4], Pass::Scene { .. }));
     }
 
     #[test]

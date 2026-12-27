@@ -131,6 +131,11 @@ class Surface {
       glyphPictures: 0,
       glyphPictureBytes: 0,
       glyphAtlasBytes: 0,
+      shapePictures: 0,
+      shapePictureBytes: 0,
+      shapePicturesDrawn: 0,
+      shapePicturesMade: 0,
+      shapesBlurred: 0,
     };
   }
   submit(bytes, target) {

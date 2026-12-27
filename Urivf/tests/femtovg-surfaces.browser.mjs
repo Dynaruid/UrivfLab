@@ -257,6 +257,83 @@ try {
     assert.ok(outer[1] > 100 && outer[1] < 235 && outer[0] === 0, api + ' outer blur');
     assert.ok(inner[1] < 80 && inner[0] === 0, api + ' inner blur');
     assert.ok(ramp[0] > 60 && ramp[0] < 200 && ramp[2] > 60 && ramp[2] < 200, api + ' ramp');
+    // Bars apart read one part of the frame: a scene pass fewer for each bar after the first,
+    // and the pixels of the frame cut for each.
+    const shadows = result.shadows;
+    assert.equal(shadows.error, undefined, api + ' shadows');
+    assert.equal(shadows.fault, undefined, api + ' shadows raise no GPU error');
+    // A picture is what femtovg composites for the layer, so no pixel tells the two apart.
+    assert.deepEqual(shadows.differing, {}, api + ' a kept picture draws what a new blur draws');
+    // Shapes drawn from a picture, pictures made, shapes blurred anew.
+    assert.deepEqual(
+      shadows.steps,
+      {
+        first: [0, 0, 6],
+        second: [0, 6, 0],
+        third: [6, 0, 0],
+        'whole pixels away': [6, 0, 0],
+        'part of a pixel away': [0, 0, 6],
+        'part of a pixel away again': [0, 6, 0],
+        // What the target or a clip cuts is the picture of a shape cut there.
+        'past the edge': [4, 0, 2],
+        'past the edge again': [4, 2, 0],
+        'past the edge once more': [6, 0, 0],
+        'cut by a clip': [5, 0, 1],
+        // Another size, another color and another blur are other shapes.
+        changed: [3, 0, 3],
+        'changed again': [3, 3, 0],
+        // A scene femtovg draws in a layer of its own puts the pictures into that layer.
+        'in a layer': [6, 0, 0],
+        'in a layer elsewhere': [0, 0, 6],
+        'in a layer elsewhere again': [0, 6, 0],
+        // A surface keeps 32 pictures, and none makes room in the frame that draws it.
+        many: [0, 0, 40],
+        'many again': [0, 32, 8],
+        'many once more': [32, 0, 8],
+        // And 4 MiB: fourteen of 238 pixels a side beside the eighteen small ones left.
+        large: [0, 0, 16],
+        'large again': [0, 14, 2],
+        resized: [0, 0, 6],
+        'resized again': [0, 6, 0],
+        'resized once more': [6, 0, 0],
+      },
+      api + ' shapes drawn from a picture, pictures made and shapes blurred',
+    );
+    assert.deepEqual(shadows.staged, [0, 0, 0], api + ' a dropped frame keeps no picture');
+    assert.equal(shadows.kept[0], 23, api + ' pictures kept');
+    assert.deepEqual(shadows.most.slice(0, 1), [32], api + ' pictures kept at most');
+    assert.deepEqual(
+      shadows.heavy,
+      [32, (18 * 34 * 34 + 14 * 238 * 238) * 5],
+      api + ' bytes of pictures kept at most',
+    );
+    assert.ok(shadows.heavy[1] <= 4 * 1024 * 1024, api + ' pictures stay within 4 MiB');
+    assert.equal(shadows.resized[0], 0, api + ' a canvas of another size keeps no picture');
+    if (api === 'webgpu') {
+      assert.deepEqual(shadows.textures, shadows.kept, api + ' textures of the pictures kept');
+      assert.equal(shadows.most[1], 23, api + ' pictures that made room are destroyed');
+      assert.equal(shadows.resized[1], 0, api + ' every picture went with the old size');
+      assert.deepEqual(shadows.left, [23 + 32 + 14 + 6, 0], api + ' each picture destroyed once');
+    }
+    {
+      const [thumb, knob, clipped, corner, round] = shadows.ink;
+      assert.ok(thumb[0] > 140 && thumb[0] < 180, api + ' shadow of the thumb ' + thumb);
+      assert.ok(knob[0] > 150 && knob[0] < 190, api + ' shadows of the knob ' + knob);
+      assert.ok(clipped[0] < 90 && clipped[2] > 130, api + ' blurred square in a clip ' + clipped);
+      // The square's corner lies on the round corner of the clip, which leaves little of it.
+      assert.ok(corner[0] > 150 && corner[0] < 208, api + ' the clip cuts the picture ' + corner);
+      assert.ok(round[0] > 150 && round[0] < 175, api + ' blurred circle in a clip ' + round);
+    }
+    const bars = result.bars;
+    assert.equal(bars.error, undefined, api + ' bars');
+    assert.equal(bars.fault, undefined, api + ' bars raise no GPU error');
+    assert.deepEqual(bars.passes, [10, 12], api + ' passes of bars sharing a part, and cut');
+    assert.equal(bars.differing, 0, api + ' bars sharing a part draw what the cut frame draws');
+    assert.deepEqual(bars.mismatches, [], api + ' bar pixels');
+    const [strip, edge] = bars.blurred;
+    // Half of the red above the edge stays, under half of its blur with the blue below.
+    assert.ok(strip[0] > 200 && strip[0] < 250 && strip[2] > 10 && strip[2] < 60, api + ' strip');
+    assert.ok(edge[0] > 60 && edge[0] < 200 && edge[2] > 60 && edge[2] < 200, api + ' bar edge');
     assert.deepEqual(result.partial.mismatches, [], api + ' partial target');
     const { made, kept, ink: blurred, ...held } = result.layerTextures;
     assert.ok(blurred > 500, `${api} ink of blurred shapes: ${blurred}`);

@@ -900,16 +900,18 @@ impl FemtovgSurface {
     }
 
     /// `[image textures, image bytes, paragraphs, glyph pictures, glyph picture bytes, bytes of
-    /// the glyph atlas]`.
+    /// the glyph atlas]`, then what `GpuPasses::stamp_stats` tells of blurred shapes.
     pub fn take_texture_stats(&mut self) -> Vec<f64> {
-        vec![
+        let mut stats = vec![
             self.library.images.len() as f64,
             self.image_bytes as f64,
             self.library.paragraphs.len() as f64,
             self.library.glyph_pictures.len() as f64,
             self.glyph_bytes as f64,
             passes::atlas_bytes(&self.gpu.renderer) as f64,
-        ]
+        ];
+        stats.extend(self.gpu.passes.stamp_stats());
+        stats
     }
 
     /// Draws one frame into a `width` by `height` pixel target.
@@ -1205,6 +1207,8 @@ impl Gpu {
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
+            // A canvas of another size mostly shows its shapes at another size.
+            self.passes.drop_stamps(&mut self.renderer);
         }
         self.passes
             .renew(&mut self.renderer, &self.device, &self.queue)?;

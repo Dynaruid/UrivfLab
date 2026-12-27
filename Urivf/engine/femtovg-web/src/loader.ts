@@ -197,6 +197,19 @@ export interface FemtovgTextureStats {
   readonly glyphPictureBytes: number;
   /** Textures the glyphs of the text drawn so far take. */
   readonly glyphAtlasBytes: number;
+  /**
+   * Pictures the surface keeps of small blurred shapes its frames draw again, such as the shadow
+   * of a slider's thumb, and the bytes they take with a stencil each.
+   */
+  readonly shapePictures: number;
+  readonly shapePictureBytes: number;
+  /**
+   * Since the surface was opened: blurred shapes drawn from such a picture, pictures made, and
+   * shapes blurred anew although nothing cut them.
+   */
+  readonly shapePicturesDrawn: number;
+  readonly shapePicturesMade: number;
+  readonly shapesBlurred: number;
 }
 
 /** A rectangle of a laid-out text and the direction of the text in it. */
@@ -1051,6 +1064,11 @@ export function bindFemtovgModule(
             glyphPictures = 0,
             glyphPictureBytes = 0,
             glyphAtlasBytes = 0,
+            shapePictures = 0,
+            shapePictureBytes = 0,
+            shapePicturesDrawn = 0,
+            shapePicturesMade = 0,
+            shapesBlurred = 0,
           ] = open ? call(() => surface.take_texture_stats()) : [];
           return {
             images,
@@ -1059,6 +1077,11 @@ export function bindFemtovgModule(
             glyphPictures,
             glyphPictureBytes,
             glyphAtlasBytes,
+            shapePictures,
+            shapePictureBytes,
+            shapePicturesDrawn,
+            shapePicturesMade,
+            shapesBlurred,
           };
         },
         registerProgram(id, program) {

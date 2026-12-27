@@ -17,7 +17,9 @@
 //! - Gradients have their local matrix folded in, and images keep only a matrix that moves and
 //!   stretches them, because femtovg places an image with nothing else.
 //! - A shadow is two ramps over the edge of a rounded rectangle (`shadow.rs`), and a blurred
-//!   shape a layer with a Gaussian.
+//!   shape a layer with a Gaussian. A small one that only moves and grows alike both ways is
+//!   drawn in whole pixels of the target, and its layer says what it looks like (`Stamp`), so
+//!   that a surface may keep the picture and put it wherever the same one shows again.
 //! - Upright text comes from femtovg's glyph atlas, placed in pixels of the target. femtovg
 //!   copies the atlas pixel by pixel, so a transform would only move glyphs off their pixels.
 //!   Large, turned, leaning, widened and stroked text is a path (`outline.rs`).
@@ -49,6 +51,10 @@ const ATLAS_EM: f64 = 92.0;
 const LOOSE_EM: f64 = 162.0;
 /// Text this small leaves no mark.
 const SMALLEST_EM: f64 = 0.1;
+/// Pixels to a side of the largest blurred shape a surface keeps the picture of.
+const STAMP_SIDE: f64 = 256.0;
+/// Pixels past which a single-precision number no longer counts every one.
+const WHOLE_PIXELS: f64 = 16_777_216.0;
 
 /// A color at an offset, not premultiplied.
 pub type Stop = (f32, [f32; 4]);
@@ -162,6 +168,27 @@ pub struct Layer {
     pub opacity: f32,
     /// Deviations of the Gaussian over the content, in pixels across and down.
     pub blur: Option<(f64, f64)>,
+    /// What the layer looks like, when it holds one small blurred shape. Two layers with the
+    /// same stamp get the same numbers from femtovg, from their first pixel on.
+    pub stamp: Option<Stamp>,
+}
+
+/// The look of a blurred shape, wherever among the whole pixels of a target it lies.
+///
+/// Every number is the one femtovg is given: nothing is rounded to make two shapes alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Stamp {
+    /// The edges of the shape, counted from the whole pixel before its first corner, and the
+    /// radius of its corners: the bits of the single-precision numbers.
+    shape: [u32; 5],
+    /// The bits of the Gaussian's deviation.
+    deviation: u32,
+    /// Non-premultiplied ARGB.
+    color: u32,
+    /// The edges of the layer, counted from the same pixel. A clip or the edge of the target
+    /// may have cut the layer: then it is the picture of a shape cut there.
+    bounds: [i32; 4],
+    anti_alias: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -384,6 +411,7 @@ impl DrawList {
             blend,
             opacity: opacity.clamp(0.0, 1.0),
             blur,
+            stamp: None,
         };
         let area = blur.map_or(bounds, |(x, y)| bounds.inflate(x * REACH, y * REACH));
         self.layers.push(Open {
@@ -476,6 +504,44 @@ impl DrawList {
         self.steps.push(Step::EndLayer);
     }
 
+    /// Marks the layer of a blurred shape at `step` with what it looks like. `rect` and
+    /// `radius` are the shape, in pixels from `corner`.
+    ///
+    /// The shape is drawn whole in its layer, and femtovg sizes the layer's store by the
+    /// layer's bounds, so two layers cut alike hold the same picture. The cut the layer makes
+    /// when it is composited is no part of the picture.
+    fn stamp(&mut self, step: usize, corner: Vec2, rect: Rect, radius: f64) {
+        let [Step::Layer(layer), Step::Draw(draw), Step::EndLayer] = &mut self.steps[step..] else {
+            return;
+        };
+        let bounds = layer.bounds;
+        let plain = draw.scissor.is_none()
+            && draw.blend == BlendMode::default()
+            && layer.blend == BlendMode::default()
+            && layer.opacity == 1.0;
+        let small = bounds.width() <= STAMP_SIDE && bounds.height() <= STAMP_SIDE;
+        let (Some((deviation, _)), Ink::Solid(color)) = (layer.blur, &draw.ink) else {
+            return;
+        };
+        if !(plain && small) {
+            return;
+        }
+        let from = |edge: f64, corner: f64| (edge - corner) as i32;
+        layer.stamp = Some(Stamp {
+            shape: [rect.x0, rect.y0, rect.x1, rect.y1, radius]
+                .map(|value| (value as f32).to_bits()),
+            deviation: (deviation as f32).to_bits(),
+            color: *color,
+            bounds: [
+                from(bounds.x0, corner.x),
+                from(bounds.y0, corner.y),
+                from(bounds.x1, corner.x),
+                from(bounds.y1, corner.y),
+            ],
+            anti_alias: draw.anti_alias,
+        });
+    }
+
     /// Puts what the open layer at `step` holds straight on what is around it, which looks the
     /// same where all of it is source-over. Returns whether it is.
     fn dissolve(&mut self, step: usize, scissor: Option<Rect>) -> bool {
@@ -538,6 +604,36 @@ fn upright(transform: Affine, shape: &Shape) -> Option<Rect> {
     let [a, b, c, d, _, _] = transform.as_coeffs();
     ((b == 0.0 && c == 0.0) || (a == 0.0 && d == 0.0))
         .then(|| transform.transform_rect_bbox(*rect))
+}
+
+/// A blurred shape in pixels of the target, where `transform` only moves it and makes it
+/// larger or smaller alike both ways: the whole pixel before its first corner, then its edges
+/// from there and the radius of its corners.
+///
+/// The edges and the radius are the single-precision numbers femtovg draws with, so that a
+/// shape drawn again a whole number of pixels away is drawn with the very same ones, and makes
+/// the same picture there.
+fn in_pixels(transform: Affine, shape: &BlurredShape) -> Option<(Vec2, Rect, f64)> {
+    let [a, b, c, d, x, y] = transform.as_coeffs();
+    if (b, c) != (0.0, 0.0) || a != d || !(a > 0.0) {
+        return None;
+    }
+    let rect = shape.rect.abs();
+    let corner = Vec2::new((a * rect.x0 + x).floor(), (a * rect.y0 + y).floor());
+    let single = |value: f64| f64::from(value as f32);
+    let rect = Rect::new(
+        single(a * rect.x0 + x - corner.x),
+        single(a * rect.y0 + y - corner.y),
+        single(a * rect.x1 + x - corner.x),
+        single(a * rect.y1 + y - corner.y),
+    );
+    let radius = single(a * shape.radius);
+    let counted = corner.x.abs() < WHOLE_PIXELS
+        && corner.y.abs() < WHOLE_PIXELS
+        && rect.x1.is_finite()
+        && rect.y1.is_finite()
+        && radius.is_finite();
+    counted.then_some((corner, rect, radius))
 }
 
 fn whole(rect: Rect) -> bool {
@@ -815,8 +911,14 @@ impl Sink for DrawList {
 
     fn blurred(&mut self, transform: Affine, shape: &BlurredShape, blend: BlendMode) {
         let deviation = shape.deviation * mean_scale(transform);
+        let pixels = in_pixels(transform, shape);
+        let (transform, rect, radius) = match pixels {
+            Some((corner, rect, radius)) => (Affine::translate(corner), rect, radius),
+            None => (transform, shape.rect, shape.radius),
+        };
+        let first = self.steps.len();
         self.open_layer(None, blend, 1.0, Some((deviation, deviation)));
-        let rounded = RoundedRect::uniform(shape.rect, shape.radius);
+        let rounded = RoundedRect::uniform(rect, radius);
         let outline = if rounded.is_rect() {
             Shape::Rect(rounded.rect)
         } else {
@@ -824,6 +926,9 @@ impl Sink for DrawList {
         };
         self.draw(transform, &outline, &Style::solid(shape.color));
         self.close_layer();
+        if pixels.is_some() && self.layers.is_empty() {
+            self.stamp(first, transform.translation(), rect, radius);
+        }
     }
 
     fn shadow(&mut self, transform: Affine, shadow: &Shadow) {
@@ -1185,6 +1290,163 @@ mod tests {
         list.draw(Affine::IDENTITY, &SQUARE, &Style::solid(RED));
         list.pop_layer();
         assert_eq!(words(&list), ["draw"]);
+    }
+
+    /// The layer and the draw of one blurred shape in a list of 400 pixels a side.
+    fn stamped(
+        prepare: &dyn Fn(&mut DrawList),
+        transform: Affine,
+        shape: BlurredShape,
+    ) -> (Layer, Draw) {
+        stamped_as(prepare, transform, shape, BlendMode::default())
+    }
+
+    fn stamped_as(
+        prepare: &dyn Fn(&mut DrawList),
+        transform: Affine,
+        shape: BlurredShape,
+        blend: BlendMode,
+    ) -> (Layer, Draw) {
+        let mut list = DrawList::new(400, 400);
+        prepare(&mut list);
+        let first = list.steps().len();
+        list.blurred(transform, &shape, blend);
+        let [Step::Layer(layer), Step::Draw(draw), Step::EndLayer] = &list.steps()[first..] else {
+            panic!("a blurred shape is a layer around a draw");
+        };
+        (layer.clone(), draw.clone())
+    }
+
+    const THUMB: BlurredShape = BlurredShape {
+        rect: Rect::new(10.25, 20.0, 24.25, 34.0),
+        radius: 7.0,
+        deviation: 1.5,
+        color: 0x4000_0000,
+    };
+
+    #[test]
+    fn a_blurred_shape_has_the_stamp_of_the_same_shape_whole_pixels_away() {
+        let nothing = |_: &mut DrawList| {};
+        let at = |x: f64, y: f64| Affine::translate((x, y)) * Affine::scale(2.0);
+        let (layer, draw) = stamped(&nothing, at(100.0, 50.0), THUMB);
+        // In pixels from the one before its corner, which lies half a pixel in.
+        assert_eq!(draw.transform, Affine::translate((120.0, 90.0)));
+        let Shape::Path(outline) = &draw.shape else {
+            panic!("a rounded rectangle is a path");
+        };
+        assert_eq!(outline.bounding_box(), Rect::new(0.5, 0.0, 28.5, 28.0));
+        // Three deviations of three pixels and the pixel of the edge around the shape.
+        assert_eq!(layer.bounds, Rect::new(110.0, 80.0, 159.0, 128.0));
+        assert_eq!(layer.blur, Some((3.0, 3.0)));
+        let stamp = layer.stamp.expect("nothing cuts the shape");
+
+        // Moved by the transform, or drawn elsewhere in its own space.
+        let (moved, drawn) = stamped(&nothing, at(107.0, 47.0), THUMB);
+        assert_eq!(moved.stamp, Some(stamp));
+        assert_eq!(moved.bounds, Rect::new(117.0, 77.0, 166.0, 125.0));
+        assert_eq!((drawn.shape, drawn.anti_alias), (draw.shape.clone(), draw.anti_alias));
+        assert_eq!(drawn.transform, Affine::translate((127.0, 87.0)));
+        let mut elsewhere = THUMB;
+        elsewhere.rect = THUMB.rect + Vec2::new(3.5, -1.5);
+        assert_eq!(stamped(&nothing, at(100.0, 50.0), elsewhere).0.stamp, Some(stamp));
+        // A third of a pixel between two frames of a scroll adds up to a whole one.
+        let third = 1.0 / 3.0;
+        let (first, _) = stamped(&nothing, at(100.0 + third, 50.0), THUMB);
+        let (later, _) = stamped(&nothing, at(100.0 + third + 3.0, 50.0), THUMB);
+        assert_eq!(later.stamp, first.stamp);
+        assert!(first.stamp.is_some() && first.stamp != Some(stamp));
+
+        // Part of a pixel away it is another picture, as is any other shape.
+        let other = |shape: BlurredShape, transform| stamped(&nothing, transform, shape).0.stamp;
+        let (mut larger, mut rounder, mut softer, mut darker) = (THUMB, THUMB, THUMB, THUMB);
+        larger.rect.x1 += 0.5;
+        rounder.radius = 6.0;
+        softer.deviation = 1.75;
+        darker.color = 0x5000_0000;
+        let others = [
+            other(THUMB, at(100.25, 50.0)),
+            other(THUMB, at(100.0, 50.5)),
+            other(THUMB, Affine::translate((100.0, 50.0)) * Affine::scale(2.5)),
+            other(larger, at(100.0, 50.0)),
+            other(rounder, at(100.0, 50.0)),
+            other(softer, at(100.0, 50.0)),
+            other(darker, at(100.0, 50.0)),
+        ];
+        for (index, one) in others.iter().enumerate() {
+            assert!(one.is_some() && *one != Some(stamp), "{index}");
+            assert!(!others[..index].contains(one), "{index}");
+        }
+    }
+
+    #[test]
+    fn a_blurred_shape_that_is_cut_has_the_stamp_of_one_cut_alike() {
+        let nothing = |_: &mut DrawList| {};
+        let at = |x: f64, y: f64| Affine::translate((x, y)) * Affine::scale(2.0);
+        let stamp = |prepare: &dyn Fn(&mut DrawList), transform| {
+            stamped(prepare, transform, THUMB).0.stamp
+        };
+        let whole = stamp(&nothing, at(100.0, 50.0));
+        // The layer is 49 by 48 pixels from (10, 30) of the shape's transform. On the edges of
+        // the target it is still whole, and past them the target cuts it.
+        assert_eq!(stamp(&nothing, at(-10.0, -30.0)), whole);
+        assert_eq!(stamp(&nothing, at(341.0, 322.0)), whole);
+        let past = stamp(&nothing, at(-14.0, 50.0));
+        assert!(past.is_some() && past != whole);
+        assert_eq!(stamp(&nothing, at(-14.0, 57.0)), past);
+        assert_ne!(stamp(&nothing, at(-15.0, 50.0)), past);
+        assert_ne!(stamp(&nothing, at(100.0, -34.0)), past);
+
+        // A clip cuts the layer as the target does: four pixels off its left here.
+        let clipped = |x0: f64, x1: f64| {
+            move |list: &mut DrawList| {
+                let clip = Shape::Rect(Rect::new(x0, 0.0, x1, 400.0));
+                list.push_clip(Affine::IDENTITY, &clip, FillRule::NonZero, true);
+            }
+        };
+        assert_eq!(stamp(&clipped(110.0, 159.0), at(100.0, 50.0)), whole);
+        assert_eq!(stamp(&clipped(114.0, 300.0), at(100.0, 50.0)), past);
+        assert_eq!(stamp(&clipped(214.0, 300.0), at(200.0, 80.0)), past);
+        let (layer, draw) = stamped(&clipped(114.0, 300.0), at(100.0, 50.0), THUMB);
+        assert_eq!(layer.bounds, Rect::new(114.0, 80.0, 159.0, 128.0));
+        assert_eq!(layer.scissor, Some(Rect::new(114.0, 0.0, 300.0, 400.0)));
+        // The shape itself is drawn whole.
+        assert_eq!((draw.scissor, draw.transform), (None, Affine::translate((120.0, 90.0))));
+        // So does a clip that is no rectangle, by the rectangle around it.
+        let round = |list: &mut DrawList| {
+            let clip = Shape::Path(kurbo::Circle::new((214.0, 105.0), 100.0).to_path(0.1));
+            list.push_clip(Affine::IDENTITY, &clip, FillRule::NonZero, true);
+        };
+        assert_eq!(stamp(&round, at(100.0, 50.0)), past);
+    }
+
+    #[test]
+    fn a_blurred_shape_that_is_turned_grouped_or_large_has_no_stamp() {
+        let nothing = |_: &mut DrawList| {};
+        let at = |x: f64, y: f64| Affine::translate((x, y)) * Affine::scale(2.0);
+        // Turned, mirrored or stretched, the shape is drawn as it was given.
+        for transform in [
+            Affine::translate((200.0, 50.0)) * Affine::rotate(0.3),
+            Affine::new([0.0, 2.0, -2.0, 0.0, 200.0, 50.0]),
+            Affine::translate((200.0, 50.0)) * Affine::scale_non_uniform(-2.0, 2.0),
+            Affine::translate((100.0, 50.0)) * Affine::scale_non_uniform(2.0, 2.5),
+        ] {
+            let (layer, draw) = stamped(&nothing, transform, THUMB);
+            assert_eq!((layer.stamp, draw.transform), (None, transform));
+        }
+        // A group around it is composited as a whole, and a blend mode is not source-over.
+        let grouped = |list: &mut DrawList| {
+            list.push_layer(Affine::IDENTITY, None, BlendMode::default(), 0.5);
+            list.draw(Affine::IDENTITY, &SQUARE, &Style::solid(RED));
+        };
+        assert_eq!(stamped(&grouped, at(100.0, 50.0), THUMB).0.stamp, None);
+        let plus = BlendMode::new(Mix::Normal, Compose::Plus);
+        assert_eq!(stamped_as(&nothing, at(100.0, 50.0), THUMB, plus).0.stamp, None);
+        // Larger than a surface keeps.
+        let mut wide = THUMB;
+        wide.rect.x1 = wide.rect.x0 + 117.5;
+        assert!(stamped(&nothing, at(100.0, 50.0), wide).0.stamp.is_some());
+        wide.rect.x1 += 0.5;
+        assert_eq!(stamped(&nothing, at(100.0, 50.0), wide).0.stamp, None);
     }
 
     #[test]
