@@ -665,6 +665,16 @@ async function paths() {
       }
     };
   };
+  // Each runs in the page by itself, so neither can call the other.
+  const countWorkers = () => {
+    const { Worker } = window;
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        window.workersStarted = (window.workersStarted ?? 0) + 1;
+        super(...args);
+      }
+    };
+  };
   const withoutIsolation = () => {
     Object.defineProperty(window, 'crossOriginIsolated', { value: false });
     const { Worker } = window;
@@ -679,8 +689,8 @@ async function paths() {
   // The mode in the URL, none for the default, with the path it opens and the failure it records.
   for (const [profile, mode, route, failure, init] of [
     ['', 'direct', 'direct'],
-    ['', '', 'worker-shared'],
-    ['', 'auto', 'worker-shared'],
+    ['', '', 'direct', undefined, countWorkers],
+    ['', 'auto', 'direct', undefined, countWorkers],
     ['', 'worker-shared', 'worker-shared'],
     ['', '', 'direct', undefined, withoutIsolation],
     ['', 'worker-shared', 'direct', 'shared-memory', withoutIsolation],
@@ -718,8 +728,9 @@ async function paths() {
       s.failures.map(({ stage }) => stage),
       failure ? [failure] : [],
     );
-    // A document that cannot share memory starts no worker, whose CanvasKit it would not use.
-    if (init === withoutIsolation)
+    // A view that did not ask for the worker starts none, and neither does a document that
+    // cannot share memory with one: its CanvasKit would go unused.
+    if (init === countWorkers || init === withoutIsolation)
       assert.equal(await p.evaluate(() => window.workersStarted), undefined);
     console.log(profile, mode, s.path, s.profile, s.failures, requests);
     // Every service of a view is its own renderer's.

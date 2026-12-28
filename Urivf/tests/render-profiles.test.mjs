@@ -227,9 +227,9 @@ test('a view uses the app default unless it names a supplied profile', async () 
   assert.equal(single.profile.id, 'ganesh-webgl2');
   assert.deepEqual(single.suppliedProfiles, ['ganesh-webgl2']);
   assert.equal(single.engine, undefined);
-  // The Ganesh view decides between its worker and the main thread when it opens.
+  // A view that names no mode draws on the main thread: the Ganesh worker is asked for.
   assert.equal(single.requestedMode, 'auto');
-  assert.equal(single.renderMode, 'auto');
+  assert.equal(single.renderMode, 'direct');
   assert.deepEqual(single.canvasKit, { root: canvasKitRoot, manifest: canvasKitManifest });
 
   const first = await selectWebRender(

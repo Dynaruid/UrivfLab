@@ -86,9 +86,9 @@ function choice(
 }
 
 const renderModes: readonly (readonly [WebRenderMode, string])[] = [
-  ['auto', 'The default: a worker with shared memory, or the main thread without it'],
+  ['auto', 'The default: main thread'],
   ['direct', 'Main thread'],
-  ['worker-shared', 'A worker that reads shared memory'],
+  ['worker-shared', 'A worker that reads shared memory, or the main thread without it'],
 ];
 const isWorkerMode = (mode: string | null) => mode === 'worker-shared';
 
@@ -131,11 +131,7 @@ function renderChoices(
         return choice(
           context,
           mode,
-          refused
-            ? 'Only Ganesh draws in a worker'
-            : !drawsInWorker && mode === 'auto'
-              ? 'Main thread with this renderer'
-              : description,
+          refused ? 'Only Ganesh draws in a worker' : description,
           mode === rendering.requestedMode,
           refused
             ? null

@@ -10,7 +10,7 @@ import {
   webRenderProfiles,
 } from '../../runtime/render-profiles.ts';
 import type { CanvasKitManifest } from './ganesh/canvaskit-manifest.ts';
-import type { WebRenderMode } from './render-common.ts';
+import type { WebRenderMode, WebRenderPath } from './render-common.ts';
 
 /**
  * A render profile could not be selected or could not open its GPU surface. The SDK reports the
@@ -106,8 +106,8 @@ export interface WebRenderChoice {
   readonly suppliedProfiles: readonly string[];
   readonly alternatives: readonly string[];
   readonly requestedMode: WebRenderMode;
-  /** The requested mode, with `auto` resolved where the profile has one route. */
-  readonly renderMode: WebRenderMode;
+  /** Where the view draws: the requested mode, with `auto` resolved to the main thread. */
+  readonly renderMode: WebRenderPath;
   /**
    * The CanvasKit runtime of a Ganesh profile, with its manifest already read. Another choice
    * has none, even where the build also ships CanvasKit for another profile.
@@ -231,15 +231,18 @@ export async function selectWebRender(
     requestedMode: mode,
     ...(canvasKit ? { canvasKit } : {}),
   };
+  // The Ganesh render worker is for a view that asks for it: a view that names no mode, or
+  // `auto`, draws on the main thread with every renderer. `worker-shared` was refused above for
+  // a renderer without the worker.
+  const renderMode = mode === 'auto' ? 'direct' : mode;
   return engineSupply
     ? {
         ...choice,
-        // `auto` has one route here.
-        renderMode: 'direct',
+        renderMode,
         engine: {
           api: profile.identity.gpuBackend === 'webgpu' ? 'webgpu' : 'webgl2',
           supply: engineSupply,
         },
       }
-    : { ...choice, renderMode: mode };
+    : { ...choice, renderMode };
 }

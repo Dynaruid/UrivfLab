@@ -23,7 +23,7 @@ export interface WebRenderSelection {
   readonly gpuBackend: string;
   /** Profiles this build supplies, the app default first. */
   readonly suppliedProfiles: readonly string[];
-  /** Render mode as requested, before a profile resolved `auto`. */
+  /** Render mode as requested, before `auto` was resolved to the main thread. */
   readonly requestedMode: WebRenderMode;
   /** Services the renderer takes from CanvasKit, by the names of the backend contract. */
   readonly borrowedServices: readonly string[];
@@ -91,7 +91,7 @@ export class WebRenderTelemetry {
   private readonly failures: { stage: RenderFailureStage; reason: string }[] = [];
 
   constructor(
-    readonly requested: WebRenderMode,
+    readonly requested: WebRenderPath,
     readonly secureContext: boolean,
     readonly crossOriginIsolated: boolean,
     readonly wasmMemory: 'shared' | 'compatible',

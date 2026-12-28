@@ -55,8 +55,7 @@ export class GaneshWorkerRoute implements WebWorkerRoute {
     const window = canvas.ownerDocument.defaultView!;
     // Checked before a worker starts, which would load a CanvasKit of its own for nothing.
     if (!canShareArrayBuffer(window)) {
-      if (telemetry.requested === 'worker-shared')
-        telemetry.failure('shared-memory', 'The canvas document cannot share memory with a worker');
+      telemetry.failure('shared-memory', 'The canvas document cannot share memory with a worker');
       return false;
     }
     const viewport = canvasViewport ?? canvas;

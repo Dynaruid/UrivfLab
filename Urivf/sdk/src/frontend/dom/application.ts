@@ -277,8 +277,9 @@ export interface WebApplicationOptions extends Omit<
   /** Use this supplied profile instead of the app default. An unsupplied profile is an error. */
   readonly profile?: string;
   /**
-   * Where the view draws. `auto`, the default, draws Ganesh in a worker when the document can share
-   * memory with it, and on the main thread otherwise. Other renderers draw on the main thread.
+   * Where the view draws. `auto`, the default, and `direct` draw on the main thread.
+   * `worker-shared` draws Ganesh in a worker when the document can share memory with it, and on
+   * the main thread otherwise. Other renderers refuse it.
    */
   readonly renderMode?: WebRenderMode;
   /** Collect bounded CPU and host timing from this view's first frame. */

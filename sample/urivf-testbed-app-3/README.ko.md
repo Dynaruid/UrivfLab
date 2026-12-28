@@ -6,7 +6,7 @@
 
 **Settings** 탭에서 현재 창의 실행 환경을 확인할 수 있습니다. **Native runtime**(브라우저에서는 **Web runtime**)에는 호스트, 운영체제, 웹 엔진, 아키텍처, Urivf 백엔드가 표시됩니다. 네이티브 앱은 운영체제 버전, 웹 엔진 버전, 아키텍처를 Rust 호스트에서 읽습니다. 브라우저에서는 브라우저가 아키텍처를 알려 주지 않으면 `Not reported`로 나옵니다. **Isolation**에는 교차 출처 격리 상태, 보안 컨텍스트 여부, `SharedArrayBuffer` 사용 가능 여부가 표시됩니다. **Rendering**에는 요청한 렌더러와 실제 렌더러, 요청한 모드와 실제 모드, 렌더러가 알려 주는 GPU, 활성 워커의 격리 상태가 표시됩니다. 웹에서는 주소에 `?renderMode=direct`를 붙여 메인 스레드에서 그린 결과와 비교할 수 있습니다. 이 앱은 네 렌더 프로필을 모두 빌드에 넣으므로 `?profile=femtovg-webgpu&renderMode=direct`나 `?profile=femtovg-webgl2&renderMode=direct`로 같은 빌드를 [femtovg 렌더러](../../Urivf/engine/femtovg-web/README.ko.md)로, `?profile=graphite-webgpu&renderMode=direct`로 [Graphite 렌더러](../../Urivf/engine/graphite-web/README.ko.md)로 열 수 있습니다.
 
-웹과 Tauri 패키지는 문서와 워커에 격리 헤더를 적용합니다. Android 패키지는 번들 앱 출처에 WebView의 격리 API도 허용합니다. 렌더 모드의 기본값은 `auto`입니다. **SharedArrayBuffer**는 버퍼를 복제한 뒤 같은 메모리를 읽을 수 있는지 검사합니다. Ganesh 렌더러에서 워커와의 왕복까지 성공하면 **Active mode**에 `worker-shared`가, 그렇지 않으면 `direct`가 표시됩니다.
+웹과 Tauri 패키지는 문서와 워커에 격리 헤더를 적용합니다. Android 패키지는 번들 앱 출처에 WebView의 격리 API도 허용합니다. 렌더 모드의 기본값은 `auto`이고 메인 스레드에서 그립니다. **SharedArrayBuffer**는 버퍼를 복제한 뒤 같은 메모리를 읽을 수 있는지 검사합니다. **Active mode**에는 `direct`가 표시됩니다. 주소에 `?renderMode=worker-shared`를 붙여 Ganesh 렌더러를 열고 워커와의 왕복까지 성공하면 `worker-shared`가 표시됩니다.
 
 **CanvasKit memory (app)**는 실행 중인 엔진의 힙을 표시합니다. 공유 Wasm 메모리를 사용하면 `shared`, 전용 Wasm 메모리를 사용하면 `compatible`이며, 두 경우 모두 `direct`로 그릴 수 있습니다.
 

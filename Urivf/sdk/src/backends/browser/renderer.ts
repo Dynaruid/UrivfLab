@@ -56,7 +56,7 @@ export class BrowserRenderer implements Renderer {
   private readonly directObservation: ReturnType<DirectDisplay['observe']>;
   /** Draws on the display canvas from the main thread. */
   private readonly display: DirectDisplay;
-  /** Draws off the main thread, for a backend that can and a render mode that asks. */
+  /** Draws off the main thread, for a backend that can and a view that asked for the worker. */
   private readonly route: WebWorkerRoute | undefined;
   private worker: WebWorkerFrames | undefined;
   private recovery: Promise<void> | undefined;
@@ -86,7 +86,7 @@ export class BrowserRenderer implements Renderer {
     });
     const { render } = options;
     const requested = render.renderMode;
-    if (!['auto', 'direct', 'worker-shared'].includes(requested))
+    if (!['direct', 'worker-shared'].includes(requested))
       throw new Error('Unknown Web render mode');
     const telemetry = (this.telemetry = new WebRenderTelemetry(
       requested,
@@ -116,8 +116,8 @@ export class BrowserRenderer implements Renderer {
       },
       lost: (reason) => this.displayLost(reason),
     });
-    // A backend without a worker route draws directly, whatever mode was asked for.
-    if (requested !== 'direct' && backend.workerRoute) {
+    // Only a view that asked for the worker gets one, and only from a backend that has it.
+    if (requested === 'worker-shared' && backend.workerRoute) {
       const visible = () => this.visible;
       this.route = backend.workerRoute({
         owner,
