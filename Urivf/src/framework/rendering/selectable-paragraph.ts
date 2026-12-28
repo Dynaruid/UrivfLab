@@ -52,6 +52,8 @@ export class RenderSelectableParagraph extends RenderParagraph implements Gestur
   private handleLinks: readonly [LayerLink, LayerLink] | undefined;
   private readonly handleLayers = [new LayerHandle<LeaderLayer>(), new LayerHandle<LeaderLayer>()];
   requestFocus: () => void = () => {};
+  /** Called for each move of a drag that selects text. */
+  onDrag: () => void = () => {};
   constructor(
     configuration: RichParagraphConfiguration,
     context: ParagraphContext,
@@ -270,6 +272,7 @@ export class RenderSelectableParagraph extends RenderParagraph implements Gestur
       }
     }
     if (drag.won) {
+      if (!drag.up) this.onDrag();
       this.update(drag);
       if (drag.up) this.drags.delete(event.pointer);
     }

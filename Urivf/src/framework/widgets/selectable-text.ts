@@ -53,6 +53,9 @@ import { GlobalKey } from './global-key.ts';
 import { Overlay } from './overlay.ts';
 import { isCurrentRoute } from './navigation.ts';
 import { GestureDetector } from './gesture-detector.ts';
+import { MouseRegion } from './mouse-region.ts';
+import { SystemMouseCursors } from '../../services/mouse-cursor.ts';
+import type { MouseCursor } from '../../services/mouse-cursor.ts';
 import { TapRegion } from './tap-region.ts';
 import { SizedBox } from './basic.ts';
 import { PlatformSelectableRegionContextMenu } from './platform-selectable-region-context-menu.ts';
@@ -634,7 +637,8 @@ export class SelectableTextState extends State<SelectableText> {
     const { anchor, focus } = this.controller.selection;
     return this.controller.text.slice(Math.min(anchor, focus), Math.max(anchor, focus));
   };
-  build(_context: BuildContext): Widget {
+  build(context: BuildContext): Widget {
+    const cursor = DefaultSelectionStyle.of(context).mouseCursor ?? SystemMouseCursors.text;
     const paragraph = new SelectableParagraphWidget(
       this.controller,
       this.widget.options,
@@ -642,6 +646,7 @@ export class SelectableTextState extends State<SelectableText> {
         this.closeSelectionUI();
         this.focus.requestFocus();
       },
+      cursor,
       this.widget.textSpan,
       this.renderKey,
       this.widget.options.selectionControls ? this.handleLinks : undefined,
@@ -649,11 +654,14 @@ export class SelectableTextState extends State<SelectableText> {
     return new TapRegion(
       new Focus(
         new GestureDetector(
-          this.usesBrowserContextMenu
-            ? new PlatformSelectableRegionContextMenu(paragraph, {
-                selectText: this.selectTextForBrowserMenu,
-              })
-            : paragraph,
+          new MouseRegion(
+            this.usesBrowserContextMenu
+              ? new PlatformSelectableRegionContextMenu(paragraph, {
+                  selectText: this.selectTextForBrowserMenu,
+                })
+              : paragraph,
+            { cursor },
+          ),
           {
             excludeFromSemantics: true,
             onSecondaryTapUp: (details) => this.secondaryClick(details.globalPosition),
@@ -692,6 +700,7 @@ class SelectableParagraphWidget extends RenderObjectWidget {
     readonly controller: TextSelectionController,
     readonly options: SelectableTextOptions,
     readonly focus: () => void,
+    readonly cursor: MouseCursor,
     readonly span: TextSpan | null,
     key: GlobalKey,
     readonly handleLinks: readonly [LayerLink, LayerLink] | undefined,
@@ -752,6 +761,8 @@ class SelectableParagraphWidget extends RenderObjectWidget {
     render.selectionColor =
       this.options.selectionColor ?? DefaultSelectionStyle.of(context).selectionColor ?? 0x667aaaff;
     render.requestFocus = this.focus;
+    if (context instanceof Element)
+      render.onDrag = () => context.owner.mouseTracker?.holdCursor(this.cursor);
     render.setHandleLinks(this.handleLinks);
     render.semantics = {
       id: render.semanticsId,

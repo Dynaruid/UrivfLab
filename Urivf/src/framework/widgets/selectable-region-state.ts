@@ -50,6 +50,7 @@ import { SystemChannels, SystemChannelSet } from '../../services/system-channels
 import { DefaultProcessTextService } from '../../services/process-text.ts';
 import type { ProcessTextService } from '../../services/process-text.ts';
 import { BrowserContextMenu } from '../../services/browser-context-menu.ts';
+import { SystemMouseCursors } from '../../services/mouse-cursor.ts';
 import { TextSelectionControls } from './text-selection.ts';
 import { SelectionOverlay, observeSelectionFrames } from './selection-overlay.ts';
 import { defaultTextMagnifierConfiguration, MagnifierInfo } from './magnifier.ts';
@@ -79,6 +80,7 @@ import { Overlay } from './overlay.ts';
 import { isCurrentRoute } from './navigation.ts';
 import { TapRegion } from './tap-region.ts';
 import { SizedBox } from './basic.ts';
+import { DefaultSelectionStyle } from './default-selection-style.ts';
 import { maybeTickerScheduler } from './ticker-scheduler.ts';
 import { PlatformSelectableRegionContextMenu } from './platform-selectable-region-context-menu.ts';
 import { Action, ContextAction, Actions, CallbackAction, DismissIntent } from './actions.ts';
@@ -645,6 +647,11 @@ export class SelectableRegionState
   };
   private readonly mouseDragStart = (details: TapDragStartDetails): void => {
     if (this.retired) return;
+    // The drag can start between two texts, so the cursor there does not decide.
+    if (this.context instanceof Element)
+      this.context.owner.mouseTracker?.holdCursor(
+        DefaultSelectionStyle.of(this.context).mouseCursor ?? SystemMouseCursors.text,
+      );
     if (this.effectiveTapCount(details.consecutiveTapCount) === 1) {
       if (details.kind !== null && !precise(details.kind)) return;
       this.selectStartTo(details.globalPosition);

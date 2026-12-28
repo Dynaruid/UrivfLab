@@ -90,6 +90,11 @@ function updateMouseEvents(
 /** One View's device/annotation state. Device identity uses the embedding pointer id. */
 export class MouseTracker extends ChangeNotifier {
   private readonly states = new Map<number, MouseState>();
+  /**
+   * Cursors shown until the button is released. They outlive the pointer's state: a pressed
+   * pointer also leaves when it crosses from a DOM text control to the canvas.
+   */
+  private readonly heldCursors = new Map<number, MouseCursor>();
   private updating = false;
   private retired = false;
   private clearRequested = false;
@@ -111,18 +116,49 @@ export class MouseTracker extends ChangeNotifier {
   debugDeviceActiveCursor(device: number): MouseCursor | null {
     return this.mouseCursorMixin?.debugDeviceActiveCursor(device) ?? null;
   }
+  /**
+   * Shows `cursor` for every pressed mouse, wherever it goes, until its button is released.
+   * A text selection keeps its cursor this way while the drag leaves the text.
+   */
+  holdCursor(cursor: MouseCursor): void {
+    if (this.retired) return;
+    for (const { event, annotations } of this.states.values()) {
+      if (!event.buttons) continue;
+      this.heldCursors.set(event.pointer, cursor);
+      this.mouseCursorMixin?.handleDeviceCursorUpdate(
+        event.pointer,
+        null,
+        this.cursorCandidates(event.pointer, annotations),
+      );
+    }
+  }
+  private cursorCandidates(
+    pointer: number,
+    annotations: ReadonlyMap<MouseTrackerAnnotation, TransformMatrix | null>,
+  ): MouseCursor[] {
+    return [
+      this.heldCursors.get(pointer) ?? MouseCursor.defer,
+      ...[...annotations.keys()]
+        .filter((annotation) => annotation.validForMouseTracker)
+        .map((annotation) => annotation.cursor ?? MouseCursor.defer),
+    ];
+  }
   updateWithEvent(event: PointerEvent, hitTestResult?: readonly MouseTrackerHitTestEntry[]): void {
     this.ensureAlive();
     if (!['mouse', 'pen'].includes(event.device) || event.kind === 'wheel') return;
+    const released = !event.buttons && this.heldCursors.delete(event.pointer);
     const previous = this.states.get(event.pointer);
     if (event.kind === 'leave' && !previous) return;
     if (
       previous &&
       event.kind !== 'leave' &&
+      !released &&
       previous.event.x === event.x &&
       previous.event.y === event.y
-    )
+    ) {
+      previous.event = event;
       return;
+    }
     invariant(!this.updating, 'reentrant-mouse-update', 'MouseTracker updates cannot be recursive');
     const wasConnected = this.mouseIsConnected;
     this.updating = true;
@@ -154,9 +190,7 @@ export class MouseTracker extends ChangeNotifier {
               : MouseCursorManager._usesOnlyRemovalEvent(this.mouseCursorMixin)
                 ? null
                 : pointerEventFromTransport(event, { viewId: this.viewId }),
-            [...next.keys()]
-              .filter((annotation) => annotation.validForMouseTracker)
-              .map((annotation) => annotation.cursor ?? MouseCursor.defer),
+            this.cursorCandidates(event.pointer, next),
           );
       }
     } finally {
@@ -195,9 +229,7 @@ export class MouseTracker extends ChangeNotifier {
             this.mouseCursorMixin?.handleDeviceCursorUpdate(
               state.event.pointer,
               null,
-              [...next.keys()]
-                .filter((annotation) => annotation.validForMouseTracker)
-                .map((annotation) => annotation.cursor ?? MouseCursor.defer),
+              this.cursorCandidates(state.event.pointer, next),
             );
         }
       }
@@ -230,6 +262,7 @@ export class MouseTracker extends ChangeNotifier {
     if (this.retired) return;
     this.retired = true;
     this.states.clear();
+    this.heldCursors.clear();
     try {
       this.mouseCursorMixin?.dispose();
     } finally {

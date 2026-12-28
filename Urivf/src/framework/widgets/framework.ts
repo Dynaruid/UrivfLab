@@ -37,6 +37,7 @@ import type { ErrorSurface } from '../rendering/layout-failure.ts';
 import { assertOutsideRenderPaint } from '../rendering/phase.ts';
 import type { ParentData } from '../rendering/object.ts';
 import { GestureArenaManager } from '../gestures/arena.ts';
+import type { MouseTracker } from '../rendering/mouse-tracker.ts';
 import type { GestureBinding } from '../gestures/binding.ts';
 import type { SemanticsBinding } from '../semantics/binding.ts';
 import type { Disposable } from '../../foundation/disposable.ts';
@@ -1130,6 +1131,8 @@ export class BuildOwner {
   readonly keyboard: HardwareKeyboard;
   readonly rawKeyboard: RawKeyboard;
   readonly gestures = new GestureArenaManager();
+  /** Set by the Root, which owns it. A standalone BuildOwner has no mouse cursor. */
+  mouseTracker: MouseTracker | undefined;
   private pointerBinding: GestureBinding | undefined;
   private semanticsBindingValue: SemanticsBinding | undefined;
   get maybeSemanticsBinding(): SemanticsBinding | undefined {

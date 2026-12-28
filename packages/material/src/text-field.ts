@@ -532,6 +532,7 @@ class TextFieldState extends RestorationMixin<TextField> {
             ...(o.selectionHeightStyle ? { selectionHeightStyle: o.selectionHeightStyle } : {}),
             ...(o.selectionWidthStyle ? { selectionWidthStyle: o.selectionWidthStyle } : {}),
             ...(o.dragStartBehavior ? { dragStartBehavior: o.dragStartBehavior } : {}),
+            mouseCursor: o.mouseCursor ?? null,
             ...(o.onSelectionChanged ? { onSelectionChanged: o.onSelectionChanged } : {}),
             forcePressEnabled: theme.platform === 'iOS',
             restorationId: 'editable',

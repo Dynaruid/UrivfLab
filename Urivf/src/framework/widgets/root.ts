@@ -451,6 +451,7 @@ export class FrameworkRoot implements ViewController {
           ? new SystemChannelSet(context.binaryMessenger).mouseCursor
           : null),
     );
+    this.buildOwner.mouseTracker = this.mouseTracker;
     this.sourceSemanticsSnapshot =
       options.accessibilityEnabled === false
         ? undefined
@@ -523,7 +524,13 @@ export class FrameworkRoot implements ViewController {
       beforeHitTestDispatch: (event, result) => {
         if (this.closed || event instanceof PointerSignalEvent) return;
         const transport = this.legacyPointerEvent(event);
-        if (transport) this.mouseTracker.updateWithEvent(transport, result?.path);
+        // A pressed pointer keeps the targets of its down event. The tracker needs
+        // what is under the pointer now.
+        const path =
+          event instanceof PointerDownEvent || event instanceof PointerHoverEvent
+            ? result?.path
+            : undefined;
+        if (transport) this.mouseTracker.updateWithEvent(transport, path);
       },
       shouldDispatchToTarget: (event, entry) => {
         const target = entry.target;

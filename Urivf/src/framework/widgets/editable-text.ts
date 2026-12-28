@@ -139,6 +139,8 @@ import { TextPosition } from '../../ui/text-position.ts';
 import type { StrutStyle } from '../painting/strut-style.ts';
 import type { TextScaler } from '../painting/text-scaler.ts';
 import { maybeTickerScheduler } from './ticker-scheduler.ts';
+import { MouseRegion } from './mouse-region.ts';
+import { MouseCursor, SystemMouseCursors } from '../../services/mouse-cursor.ts';
 import { GlobalKey } from './global-key.ts';
 import { graphemeBoundaries } from '../../foundation/grapheme-boundaries.ts';
 import type { KeyEvent } from '../../services/hardware-keyboard.ts';
@@ -665,6 +667,8 @@ export interface EditableTextOptions {
   readonly selectionHeightStyle?: BoxHeightStyle;
   readonly selectionWidthStyle?: BoxWidthStyle;
   readonly dragStartBehavior?: DragStartBehavior;
+  /** Shown over the text and while a drag selects it. The default is a text cursor. */
+  readonly mouseCursor?: MouseCursor | null;
   readonly forcePressEnabled?: boolean;
   readonly showCursor?: boolean | null;
   readonly selectionControls?: TextSelectionControls | null;
@@ -1505,8 +1509,14 @@ export class EditableTextState extends State<EditableText> implements TextSelect
     );
     this.selectionScrollTicker.start();
   }
+  private get mouseCursor(): MouseCursor {
+    return this.widget.inputOptions?.mouseCursor ?? SystemMouseCursors.text;
+  }
   private beginTextDrag(global: SourceOffset): void {
-    if (!this.selectionEnabled || this.domSelectionActive) return;
+    if (!this.selectionEnabled) return;
+    if (this.context instanceof Element)
+      this.context.owner.mouseTracker?.holdCursor(this.mouseCursor);
+    if (this.domSelectionActive) return;
     this.stopSelectionDrag();
     this.hideToolbar(false);
     const render = this.editableRender();
@@ -4787,11 +4797,14 @@ export class EditableTextState extends State<EditableText> implements TextSelect
       child: new TextFieldTapRegion(
         new ExcludeFocus(
           new EditableFocus(
-            new RawGestureDetector(new IgnorePointer(box, { ignoring: !enabled }), {
-              gestures,
-              excludeFromSemantics: true,
-              behavior: HitTestBehavior.opaque,
-            }),
+            new MouseRegion(
+              new RawGestureDetector(new IgnorePointer(box, { ignoring: !enabled }), {
+                gestures,
+                excludeFromSemantics: true,
+                behavior: HitTestBehavior.opaque,
+              }),
+              { cursor: enabled ? this.mouseCursor : MouseCursor.defer },
+            ),
             this.focus!,
             commands,
           ),
