@@ -227,6 +227,9 @@ test('a view uses the app default unless it names a supplied profile', async () 
   assert.equal(single.profile.id, 'ganesh-webgl2');
   assert.deepEqual(single.suppliedProfiles, ['ganesh-webgl2']);
   assert.equal(single.engine, undefined);
+  // The Ganesh view decides between its worker and the main thread when it opens.
+  assert.equal(single.requestedMode, 'auto');
+  assert.equal(single.renderMode, 'auto');
   assert.deepEqual(single.canvasKit, { root: canvasKitRoot, manifest: canvasKitManifest });
 
   const first = await selectWebRender(
@@ -237,6 +240,7 @@ test('a view uses the app default unless it names a supplied profile', async () 
   assert.equal(first.profile.id, 'femtovg-webgl2');
   assert.equal(first.requestedProfile, undefined);
   assert.equal(first.engine.api, 'webgl2');
+  assert.equal(first.renderMode, 'direct');
 
   const explicit = await selectWebRender(supply, 'femtovg-webgpu', 'auto');
   assert.equal(explicit.profile.identity.renderer, 'femtovg-wgpu');
@@ -285,13 +289,11 @@ test('selection rejects profiles and modes the build cannot run', async () => {
     /the profile is unknown.*ganesh-webgl2, femtovg-webgpu, femtovg-webgl2, graphite-webgpu/,
   );
 
-  for (const mode of ['worker-transfer', 'worker-shared']) {
-    const worker = await rejection(selectWebRender(supply, 'femtovg-webgl2', mode));
-    assert.equal(worker.profile, 'femtovg-webgl2');
-    assert.match(worker.message, /Ganesh render worker.*use direct or auto/);
-    const graphite = await rejection(selectWebRender(supply, 'graphite-webgpu', mode));
-    assert.match(graphite.message, /Ganesh render worker.*use direct or auto/);
-  }
+  const worker = await rejection(selectWebRender(supply, 'femtovg-webgl2', 'worker-shared'));
+  assert.equal(worker.profile, 'femtovg-webgl2');
+  assert.match(worker.message, /Ganesh render worker.*use direct or auto/);
+  const graphite = await rejection(selectWebRender(supply, 'graphite-webgpu', 'worker-shared'));
+  assert.match(graphite.message, /Ganesh render worker.*use direct or auto/);
 
   const incomplete = await rejection(
     selectWebRender(
@@ -334,7 +336,6 @@ test('selection reads the manifest of the selected runtime, and no other', async
     [roots, 'femtovg-metal'],
     [{ ...roots, renderProfiles: ['femtovg-webgpu'] }, 'graphite-webgpu'],
     [roots, 'graphite-webgpu', 'worker-shared'],
-    [roots, 'graphite-webgpu', 'worker-transfer'],
   ])
     assert.equal((await rejection(selectWebRender(build, profile, mode))).stage, 'selection');
   assert.deepEqual(requests, []);

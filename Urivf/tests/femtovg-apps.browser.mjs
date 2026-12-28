@@ -15,7 +15,7 @@
 // in turns with the built ones: times drift between sessions, so two builds are compared
 // within one run.
 // `paths ganesh` is for a Testbed built with `renderProfiles: ["ganesh-webgl2"]` alone: it
-// runs the four render modes and sees that no view asks for anything of femtovg.
+// runs the render modes and sees that no view asks for anything of femtovg.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -98,8 +98,15 @@ async function open(key, profile = '', dpr = 1, extra = '', init, device = {}) {
   });
   if (init) await p.addInitScript(init);
   await p.goto((await origin(key)) + '?' + (profile ? 'profile=' + profile + '&' : '') + extra);
+  // The first frames of the Testbed are its background alone, and a render worker finishes them
+  // while the main thread still builds the widgets: wait for the frame the labels came with.
   await p.waitForFunction(
-    (test) => (test ? window.stats?.().gpuRetired > 0 : !!document.querySelector('canvas')),
+    (test) => {
+      if (!test) return !!document.querySelector('canvas');
+      const { accepted, gpuRetired } = window.stats?.() ?? {};
+      if (document.querySelector('[aria-label]')) window.labeledFrame ??= accepted;
+      return gpuRetired > 0 && gpuRetired >= window.labeledFrame;
+    },
     key === 'test',
     { timeout: 12000 },
   );
@@ -128,7 +135,20 @@ const labels = (p) =>
       })
       .filter((x) => x[2] > 0 && x[2] < innerHeight),
   );
-const shot = async (p) => PNG.sync.read(await p.screenshot());
+/** A screenshot with every frame the page submitted: a render worker may still draw the last. */
+async function shot(p) {
+  const { accepted } = (await state(p)) ?? {};
+  if (accepted !== undefined)
+    await p.waitForFunction(
+      (count) => {
+        const { gpuRetired, discarded } = window.stats();
+        return gpuRetired + discarded >= count;
+      },
+      accepted,
+      { timeout: 5000 },
+    );
+  return PNG.sync.read(await p.screenshot());
+}
 /** Counts the pixels of a region that differ by more than `level` in a channel. */
 function diff(a, b, region = { x: 0, y: 0, width: a.width, height: a.height }, level = 32) {
   assert.equal(a.width, b.width);
@@ -247,6 +267,8 @@ async function testbed() {
       assert.ok(text);
       await click(p, text[1], text[2], 320);
       await p.keyboard.insertText('Urivf 한글🙂');
+      // The Korean font is fetched for this text, and took up to 1.4 s to show.
+      await delay(2000);
       await settleGeometry(p);
       assert.equal(await p.evaluate(() => document.activeElement.value), 'Urivf 한글🙂');
       await p.keyboard.press('Control+a');
@@ -636,27 +658,44 @@ async function paths() {
       };
     }
   };
+  const withoutWorker = () => {
+    window.Worker = class {
+      constructor() {
+        throw Error('blocked worker');
+      }
+    };
+  };
+  const withoutIsolation = () => {
+    Object.defineProperty(window, 'crossOriginIsolated', { value: false });
+    const { Worker } = window;
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        window.workersStarted = (window.workersStarted ?? 0) + 1;
+        super(...args);
+      }
+    };
+  };
   const alone = process.argv[3] === 'ganesh';
-  for (const [profile, mode, init] of [
-    ['', 'direct'],
-    ['', 'auto'],
-    ['', 'worker-transfer'],
+  // The mode in the URL, none for the default, with the path it opens and the failure it records.
+  for (const [profile, mode, route, failure, init] of [
+    ['', 'direct', 'direct'],
+    ['', '', 'worker-shared'],
+    ['', 'auto', 'worker-shared'],
+    ['', 'worker-shared', 'worker-shared'],
+    ['', '', 'direct', undefined, withoutIsolation],
+    ['', 'worker-shared', 'direct', 'shared-memory', withoutIsolation],
+    ['', 'worker-shared', 'direct', 'worker-script', withoutWorker],
+    ['femtovg-webgpu', 'direct', 'direct', undefined, withoutWebGl],
     [
-      '',
-      'worker-shared',
-      () => {
-        window.Worker = class {
-          constructor() {
-            throw Error('blocked worker');
-          }
-        };
-      },
+      'femtovg-webgl2',
+      'auto',
+      'direct',
+      undefined,
+      () => Object.defineProperty(navigator, 'gpu', { value: undefined }),
     ],
-    ['femtovg-webgpu', 'direct', withoutWebGl],
-    ['femtovg-webgl2', 'auto', () => Object.defineProperty(navigator, 'gpu', { value: undefined })],
-    ['graphite-webgpu', 'auto', withoutWebGl],
+    ['graphite-webgpu', '', 'direct', undefined, withoutWebGl],
   ].filter(([profile]) => !profile || (!alone && profiles.includes(profile)))) {
-    const p = await open('test', profile, 1, 'renderMode=' + mode, init);
+    const p = await open('test', profile, 1, mode && 'renderMode=' + mode, init);
     let s = await state(p);
     const requests = await p.evaluate(() => {
       const names = performance.getEntriesByType('resource').map((entry) => entry.name);
@@ -673,11 +712,15 @@ async function paths() {
     const renderer = rendererOf(profile);
     for (const [other, count] of Object.entries(requests))
       if (other !== renderer) assert.equal(count, 0, `${profile} requests of ${other}`);
-    assert.equal(
-      s.path,
-      profile || mode === 'worker-shared' ? 'direct' : mode === 'auto' ? 'worker-shared' : mode,
+    assert.equal(s.requestedMode, mode || 'auto');
+    assert.equal(s.path, route);
+    assert.deepEqual(
+      s.failures.map(({ stage }) => stage),
+      failure ? [failure] : [],
     );
-    if (mode === 'worker-shared') assert.equal(s.failures[0].stage, 'worker-script');
+    // A document that cannot share memory starts no worker, whose CanvasKit it would not use.
+    if (init === withoutIsolation)
+      assert.equal(await p.evaluate(() => window.workersStarted), undefined);
     console.log(profile, mode, s.path, s.profile, s.failures, requests);
     // Every service of a view is its own renderer's.
     assert.deepEqual(s.borrowedServices, []);

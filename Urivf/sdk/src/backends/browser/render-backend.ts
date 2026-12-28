@@ -21,7 +21,7 @@ import type {
 } from '@urivf/core/ui/types';
 import type { DirectDisplay } from './direct-display.ts';
 import type { DomViewFrame } from './platform-views.ts';
-import type { RenderFailureStage, WebRenderPath } from './render-common.ts';
+import type { RenderFailureStage } from './render-common.ts';
 import type { WebRenderChoice } from './render-selection.ts';
 import type { WebRenderTelemetry } from './render-telemetry.ts';
 
@@ -122,8 +122,6 @@ export interface WebWorkerFailure extends Error {
 /** Frames of a view drawn off the main thread, on a canvas the view gave away. */
 export interface WebWorkerFrames {
   canBuildFrame(): boolean;
-  /** Whether a frame refused while its resources registered may be submitted again as it is. */
-  keepPendingFrame(frame: PaintFrame): boolean;
   /** A rejected frame leaves its lease with the caller. `commit` runs once the frame is sent. */
   submit(
     frame: PaintFrame,
@@ -154,8 +152,6 @@ export interface WebWorkerHost {
   readonly visible: boolean;
   /** Throws when the view stopped opening. */
   checkOpening(): void;
-  /** A frame kept while its resources registered may be submitted now. */
-  submitPrepared(): void;
   /** These frames stopped; the view closes them and draws another way. */
   failed(frames: WebWorkerFrames, failure: WebWorkerFailure): void;
 }
@@ -163,7 +159,6 @@ export interface WebWorkerHost {
 export interface WebWorkerOpening {
   /** The frames, or `undefined` when the view must draw on the main thread. */
   readonly frames?: WebWorkerFrames;
-  readonly path?: Exclude<WebRenderPath, 'direct'>;
   /** The canvas went to the worker, so drawing on the main thread needs a new one. */
   readonly transferred: boolean;
 }
@@ -174,8 +169,9 @@ export interface WebWorkerOpening {
  */
 export interface WebWorkerRoute {
   /**
-   * Reserve the memory a worker takes for the view on `canvas`. False, with the reason in
-   * telemetry, when the view must draw on the main thread.
+   * Reserve the memory a worker takes for the view on `canvas`. False when the view must draw on
+   * the main thread. The reason is in telemetry, except where `auto` met a document that cannot
+   * share memory.
    */
   reserve(canvas: HTMLCanvasElement): boolean;
   /** Give the reservation back. */

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Values the renderer backends and the code that hosts them share. No renderer is imported here.
 
-export type WebRenderMode = 'auto' | 'direct' | 'worker-transfer' | 'worker-shared';
+export type WebRenderMode = 'auto' | 'direct' | 'worker-shared';
 export type WebRenderPath = Exclude<WebRenderMode, 'auto'>;
 export type RenderFailureStage =
   | 'canvas-ownership'

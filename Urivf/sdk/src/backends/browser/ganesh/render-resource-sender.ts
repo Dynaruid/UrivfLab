@@ -36,7 +36,7 @@ export class RenderResourceSender {
   private bytes = 0;
   private pending:
     | {
-        readonly sequence: number | undefined;
+        readonly sequence: number;
         readonly entries: readonly ResourceEntry[];
         readonly bytes: number;
       }
@@ -136,7 +136,7 @@ export class RenderResourceSender {
     entries = stageResources(resources, this.source, registered, build);
     return { resources: batch, transfer, entries, bytes, uploadBytes, resolve };
   }
-  commit(batch: RenderRegistration, sequence?: number): void {
+  commit(batch: RenderRegistration, sequence: number): void {
     const entries = [];
     for (const [key, entry] of batch.entries) {
       this.entries.set(key, entry);

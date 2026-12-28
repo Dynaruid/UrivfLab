@@ -62,7 +62,7 @@ function start(loadComponent, prepareGraphics) {
     const query = new URL(location.href).searchParams;
     const profile = query.get('profile');
     const renderMode = query.get('renderMode');
-    if (renderMode && !['direct', 'auto', 'worker-transfer', 'worker-shared'].includes(renderMode))
+    if (renderMode && !['auto', 'direct', 'worker-shared'].includes(renderMode))
       throw new Error('Unknown Web render mode');
     // The SDK reads the manifest of a runtime once the profile is selected, and only the
     // manifest of a runtime that profile uses.

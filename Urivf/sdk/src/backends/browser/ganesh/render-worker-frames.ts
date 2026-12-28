@@ -39,7 +39,7 @@ export class RenderWorkerFrames implements WebWorkerFrames {
   private readonly pending = new Map<number, PendingFrame>();
   private readonly buffers: ArrayBuffer[] = [];
   private readonly slots = Array.from({ length: renderCapacity }, () => false);
-  private readonly header: Int32Array | undefined;
+  private readonly header: Int32Array;
   private readonly resources: RenderResourceSender;
   private readonly layers = new Map<HTMLCanvasElement, number>();
   private nextLayer = 0;
@@ -47,21 +47,19 @@ export class RenderWorkerFrames implements WebWorkerFrames {
   private watchdog: ReturnType<typeof setTimeout> | undefined;
   private watchdogDeadline = Infinity;
   private registrationStarted: number | undefined;
-  private preparingSequence: number | undefined;
   private failed = false;
 
   constructor(
     private readonly port: RenderWorkerPort,
-    private readonly shared: SharedArrayBuffer | undefined,
+    private readonly shared: SharedArrayBuffer,
     source: (resource: ResourceId) => RenderResourceSource,
     private readonly events: RendererEvents,
     private readonly telemetry: WebRenderTelemetry,
     private readonly inputTimeOrigin: number,
     private readonly onFailure: (error: RenderWorkerError) => void,
-    private readonly submitPrepared: () => void,
     private readonly maxRasterScale: number | undefined,
   ) {
-    this.header = shared ? new Int32Array(shared, 0, sharedHeaderWords) : undefined;
+    this.header = new Int32Array(shared, 0, sharedHeaderWords);
     this.resources = new RenderResourceSender(source, (resource) =>
       port.post({ kind: 'release', resource }),
     );
@@ -89,7 +87,7 @@ export class RenderWorkerFrames implements WebWorkerFrames {
     this.telemetry.peakResourceBytes = Math.max(bytes, this.telemetry.peakResourceBytes);
   }
 
-  private beginRegistration(batch: RenderRegistration, sequence?: number): void {
+  private beginRegistration(batch: RenderRegistration, sequence: number): void {
     this.resources.commit(batch, sequence);
     this.registrationStarted = performance.now();
     this.telemetry.registrationBatches++;
@@ -125,10 +123,6 @@ export class RenderWorkerFrames implements WebWorkerFrames {
       this.pending.size < renderCapacity &&
       !this.resources.hasPendingRegistration
     );
-  }
-
-  keepPendingFrame(frame: PaintFrame): boolean {
-    return frame.token.sequence === this.preparingSequence && this.canBuildFrame();
   }
 
   updateMetrics(metrics: WebSurfaceMetrics): void {
@@ -207,15 +201,6 @@ export class RenderWorkerFrames implements WebWorkerFrames {
     let batch: RenderRegistration | undefined;
     try {
       batch = this.resources.prepare(frame.resources);
-      if (batch && !this.shared) {
-        this.beginRegistration(batch);
-        this.port.post({ kind: 'register', resources: batch.resources }, [...batch.transfer]);
-        this.telemetry.registrationWaits++;
-        this.preparingSequence = sequence;
-        this.watch();
-        return { status: 'rejected', reason: 'busy' };
-      }
-      this.preparingSequence = undefined;
     } catch (error) {
       this.fail(new RenderWorkerError('worker-resources', String(error)));
       return { status: 'rejected', reason: 'busy' };
@@ -233,7 +218,7 @@ export class RenderWorkerFrames implements WebWorkerFrames {
           if (size > maxWebFrameBytes)
             throw new Error('Web encoded frame exceeds the transport limit');
           const slot = size <= sharedSlotBytes ? this.slots.indexOf(false) : -1;
-          if (this.shared && this.header && slot >= 0) {
+          if (slot >= 0) {
             if (Atomics.load(this.header, slot * 2) !== 0)
               throw new Error('Web render slot is still published');
             packet = { transport: 'shared', slot, ticket: (sequence % 0x7ffffffe) + 1 };
@@ -282,8 +267,8 @@ export class RenderWorkerFrames implements WebWorkerFrames {
       if (batch) this.beginRegistration(batch, sequence);
       if (packet.transport === 'shared') {
         this.slots[packet.slot] = true;
-        Atomics.store(this.header!, packet.slot * 2 + 1, length);
-        Atomics.store(this.header!, packet.slot * 2, packet.ticket);
+        Atomics.store(this.header, packet.slot * 2 + 1, length);
+        Atomics.store(this.header, packet.slot * 2, packet.ticket);
         this.telemetry.sharedPublished++;
       }
       this.port.post(
@@ -298,7 +283,6 @@ export class RenderWorkerFrames implements WebWorkerFrames {
         },
         transfer,
       );
-      if (batch) this.telemetry.framesWithRegistration++;
       if (packet.transport === 'transfer' && packet.buffer.byteLength === 0)
         this.telemetry.buffersDetached++;
     } catch (error) {
@@ -315,10 +299,9 @@ export class RenderWorkerFrames implements WebWorkerFrames {
     if (this.failed || this.closing) return;
     switch (message.kind) {
       case 'registered': {
-        const frame =
-          message.sequence === undefined ? undefined : this.pending.get(message.sequence);
+        const frame = this.pending.get(message.sequence);
         if (
-          (message.sequence !== undefined && !frame) ||
+          !frame ||
           this.registrationStarted === undefined ||
           !Number.isFinite(message.durationMs) ||
           message.durationMs < 0
@@ -329,10 +312,9 @@ export class RenderWorkerFrames implements WebWorkerFrames {
         this.telemetry.sample('workerRegistration', message.durationMs);
         for (const resource of message.resources)
           if (resource.nativeBytes !== undefined) this.telemetry.workerPictureCompilations++;
-        frame?.diagnostics?.recordDuration(frame.token, 'web-worker-register', message.durationMs);
+        frame.diagnostics?.recordDuration(frame.token, 'web-worker-register', message.durationMs);
         this.registrationStarted = undefined;
         this.noteResourceBytes(this.resources.resourceBytes);
-        if (message.sequence === undefined) this.submitPrepared();
         break;
       }
       case 'released':
@@ -367,7 +349,7 @@ export class RenderWorkerFrames implements WebWorkerFrames {
         if (this.buffers.length < renderCapacity) this.buffers.push(message.buffer);
         this.telemetry.buffersReturned++;
       } else {
-        if (message.slot !== packet.slot || Atomics.load(this.header!, packet.slot * 2) !== 0)
+        if (message.slot !== packet.slot || Atomics.load(this.header, packet.slot * 2) !== 0)
           throw new Error('Web render worker did not release the shared slot');
         this.slots[packet.slot] = false;
         this.telemetry.sharedConsumed++;

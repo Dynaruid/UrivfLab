@@ -467,14 +467,11 @@ try {
     assert.deepEqual(page.blocked, []);
     // Its mode is direct; the render worker belongs to Ganesh and is refused before a manifest.
     const before = page.requests.length;
-    for (const mode of ['worker-transfer', 'worker-shared']) {
-      const worker = await page.tab.evaluate(
-        (each) => window.openView('worker', 300, 200, 'graphite-webgpu', each),
-        mode,
-      );
-      assert.equal(worker.error?.stage, 'selection', mode);
-      assert.match(worker.error.message, /Ganesh render worker/);
-    }
+    const worker = await page.tab.evaluate(() =>
+      window.openView('worker', 300, 200, 'graphite-webgpu', 'worker-shared'),
+    );
+    assert.equal(worker.error?.stage, 'selection');
+    assert.match(worker.error.message, /Ganesh render worker/);
     assert.deepEqual(page.requests.slice(before), []);
     console.log('graphite-webgpu without WebGPU: refused at', refused.error.stage);
     await page.tab.close();

@@ -86,12 +86,11 @@ function choice(
 }
 
 const renderModes: readonly (readonly [WebRenderMode, string])[] = [
-  ['direct', 'Main thread, the default'],
-  ['auto', 'A worker with shared memory, one with transferred buffers, or the main thread'],
-  ['worker-transfer', 'A worker that takes transferred buffers'],
+  ['auto', 'The default: a worker with shared memory, or the main thread without it'],
+  ['direct', 'Main thread'],
   ['worker-shared', 'A worker that reads shared memory'],
 ];
-const isWorkerMode = (mode: string | null) => mode?.startsWith('worker-') === true;
+const isWorkerMode = (mode: string | null) => mode === 'worker-shared';
 
 /**
  * The render profiles `urivf.renderProfiles` put into this build and the render modes, to
@@ -140,7 +139,7 @@ function renderChoices(
           mode === rendering.requestedMode,
           refused
             ? null
-            : () => reopen((query) => choose(query, 'renderMode', mode, mode === 'direct')),
+            : () => reopen((query) => choose(query, 'renderMode', mode, mode === 'auto')),
         );
       }),
     ),

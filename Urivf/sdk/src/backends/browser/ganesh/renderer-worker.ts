@@ -195,8 +195,7 @@ function checkShared(request: Extract<RenderRequest, { kind: 'check-shared' }>):
 function attach(request: Extract<RenderRequest, { kind: 'attach' }>): void {
   if (!probed || !ck || library || !(request.canvas instanceof OffscreenCanvas))
     throw new Error('Unexpected Web render canvas attachment');
-  if (request.useShared && !shared) throw new Error('Web render slots were not prepared');
-  if (!request.useShared) shared = undefined;
+  if (!shared) throw new Error('Web render slots were not prepared');
   canvas = request.canvas;
   library = new WebSkiaLibrary(ck, canvas, request.owner, options);
   registry = new ResourceRegistry();
@@ -369,7 +368,7 @@ function checkFrame(sequence: number): void {
 }
 function register(
   batch: Parameters<RenderResourceReceiver['registerBatch']>[0],
-  sequence?: number,
+  sequence: number,
 ): void {
   const started = performance.now();
   const registered = resources!.registerBatch(batch);
@@ -378,7 +377,7 @@ function register(
     resources: registered,
     bytes: resources!.resourceBytes,
     durationMs: performance.now() - started,
-    ...(sequence === undefined ? {} : { sequence }),
+    sequence,
   });
 }
 function enqueue(request: Extract<RenderRequest, { kind: 'frame' }>): void {
@@ -483,11 +482,6 @@ scope.onmessage = ({ data }) => {
         visible = data.visible;
         library.setVisible(visible);
         break;
-      case 'register':
-        stage = 'worker-resources';
-        if (shared) throw new Error('Shared renderer registrations require a frame');
-        register(data.resources);
-        break;
       case 'release':
         stage = 'worker-resources';
         resources.release(data.resource);
@@ -509,7 +503,6 @@ scope.onmessage = ({ data }) => {
           break;
         }
         stage = 'worker-resources';
-        if (!shared) throw new Error('Transfer renderer frames require prior registration');
         const { resources: batch, ...frame } = data;
         register(batch, frame.sequence);
         stage = 'worker-frame';

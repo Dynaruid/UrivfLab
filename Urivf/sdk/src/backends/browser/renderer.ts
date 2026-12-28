@@ -34,7 +34,6 @@ interface BrowserRenderOptions extends WebSurfaceOptions {
   readonly onError?: (error: unknown) => void;
 }
 interface DisplaySurface {
-  submitPrepared(): void;
   setPlatformViewComposition?(active: boolean): void;
   replace(create: NonNullable<BrowserRenderOptions['replaceCanvas']>): HTMLCanvasElement;
   publishGeneration(): void;
@@ -87,7 +86,7 @@ export class BrowserRenderer implements Renderer {
     });
     const { render } = options;
     const requested = render.renderMode;
-    if (!['direct', 'auto', 'worker-transfer', 'worker-shared'].includes(requested))
+    if (!['auto', 'direct', 'worker-shared'].includes(requested))
       throw new Error('Unknown Web render mode');
     const telemetry = (this.telemetry = new WebRenderTelemetry(
       requested,
@@ -131,7 +130,6 @@ export class BrowserRenderer implements Renderer {
           return visible();
         },
         checkOpening: () => this.checkOpening(),
-        submitPrepared: () => this.displaySurface?.submitPrepared(),
         failed: (frames, failure) => this.workerFailed(frames, failure),
       });
     }
@@ -201,7 +199,7 @@ export class BrowserRenderer implements Renderer {
     if (opening.transferred) this.transferred = true;
     if (!opening.frames) return false;
     this.worker = opening.frames;
-    this.select(opening.path!);
+    this.select('worker-shared');
     return true;
   }
 
@@ -348,10 +346,6 @@ export class BrowserRenderer implements Renderer {
   canBuildFrame(): boolean {
     if (this.closed || !this.visible) return false;
     return this.direct ? this.display.canBuildFrame() : (this.worker?.canBuildFrame() ?? false);
-  }
-
-  keepPendingFrame(frame: PaintFrame): boolean {
-    return this.worker?.keepPendingFrame(frame) ?? false;
   }
 
   submit(frame: PaintFrame, lease: ResourceLease, diagnostics?: FrameDiagnostics): SubmitResult {

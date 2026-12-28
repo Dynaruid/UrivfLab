@@ -42,8 +42,6 @@ export interface Renderer extends Disposable {
   /** Optional backpressure hint. One CPU frame waits while capacity is full;
    * newer state replaces it when credit returns. Submit owns lease transfer. */
   canBuildFrame?(): boolean;
-  /** Retry a frame whose asynchronous renderer preparation has just finished. */
-  keepPendingFrame?(frame: PaintFrame): boolean;
   /** accepted transfers lease; rejected leaves it with caller. unknown must retain until drain. */
   submit(frame: PaintFrame, lease: ResourceLease, diagnostics?: FrameDiagnostics): SubmitResult;
   updateMetrics(metrics: ViewMetrics): void;
@@ -847,12 +845,6 @@ export class ViewRuntime implements Disposable {
     // Forced frames also serve synchronous input geometry, even when no GPU
     // submission can be admitted yet. They must observe the latest state.
     if (!forced && this.pending && this.options.renderer.canBuildFrame) {
-      // Continuous invalidation must still let a prepared frame make progress.
-      // The pump rechecks its owner, viewport and retained resources.
-      if (this.options.renderer.keepPendingFrame?.(this.pending.frame)) {
-        this.schedulePump();
-        return;
-      }
       if (!this.options.renderer.canBuildFrame()) {
         this.schedulePump();
         return false;
@@ -1101,25 +1093,6 @@ export class ViewRuntime implements Disposable {
       }
     }
     /* oxlint-enable no-unsafe-finally */
-  }
-  /** Reuse the already captured frame when its worker resources finish registering. */
-  submitPreparedFrame(): void {
-    if (
-      this.state !== 'open' ||
-      !this.visible ||
-      this.submitting ||
-      this.forcedFrame ||
-      !this.pending ||
-      !this.options.renderer.keepPendingFrame?.(this.pending.frame)
-    )
-      return;
-    try {
-      const result = this.pump();
-      if (result?.status === 'unknown')
-        throw new Error('Renderer submission failed: ' + result.reason);
-    } catch (error) {
-      this.failFrameCallback(error);
-    }
   }
   private waitingForNativeInput(): boolean {
     const renderer = this.options.renderer;

@@ -117,7 +117,7 @@ export interface WebRenderChoice {
   readonly engine?: { readonly api: EngineApi; readonly supply: EngineSupply };
 }
 
-const modes: readonly WebRenderMode[] = ['direct', 'auto', 'worker-transfer', 'worker-shared'];
+const modes: readonly WebRenderMode[] = ['auto', 'direct', 'worker-shared'];
 
 /** The profile a view would use, and the runtime it needs in place of CanvasKit. */
 function requestedWebRenderProfile(
@@ -165,7 +165,7 @@ export async function selectWebRender(
         ? 'this build does not supply its runtime files'
         : 'the profile is unknown',
     );
-  const mode = requestedMode ?? 'direct';
+  const mode = requestedMode ?? 'auto';
   if (!modes.includes(mode)) throw new Error('Unknown Web render mode');
   const canvasKitRoot = supply.canvasKitRoot;
   let engineSupply: EngineSupply | undefined;
@@ -176,7 +176,7 @@ export async function selectWebRender(
     const root = supply[engine.root];
     if (!root)
       throw fail('selection', `this build does not say where its ${engine.name} runtime is`);
-    if (mode === 'worker-transfer' || mode === 'worker-shared')
+    if (mode === 'worker-shared')
       throw fail(
         'selection',
         `render mode ${mode} runs the Ganesh render worker and ${engine.name} draws on the main ` +

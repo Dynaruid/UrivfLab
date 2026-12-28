@@ -13,7 +13,7 @@ export type { RenderFailureStage } from '../render-common.ts';
 
 import type { PlatformViewDrawRange } from '@urivf/core/hosting/platform-views';
 
-export const renderProtocolVersion = 4;
+export const renderProtocolVersion = 5;
 export const renderCapacity = 2;
 export const sharedSlotBytes = 128 * 1024;
 export const sharedHeaderWords = renderCapacity * 2;
@@ -102,6 +102,7 @@ export function mapParagraphResources(
   };
 }
 
+/** A frame goes through a shared slot, or in a buffer of its own when no free slot holds it. */
 export type RenderPacket =
   | { readonly transport: 'transfer'; readonly buffer: ArrayBuffer; readonly length: number }
   | { readonly transport: 'shared'; readonly slot: number; readonly ticket: number };
@@ -126,12 +127,11 @@ export type RenderRequest = RenderSession &
         readonly probe: SharedArrayBuffer;
         readonly buffer: SharedArrayBuffer;
       }
-    | { readonly kind: 'attach'; readonly canvas: OffscreenCanvas; readonly useShared: boolean }
+    | { readonly kind: 'attach'; readonly canvas: OffscreenCanvas }
     | { readonly kind: 'attach-layer'; readonly id: number; readonly canvas: OffscreenCanvas }
     | { readonly kind: 'release-layer'; readonly id: number }
     | { readonly kind: 'metrics'; readonly metrics: WebSurfaceMetrics }
     | { readonly kind: 'visibility'; readonly visible: boolean }
-    | { readonly kind: 'register'; readonly resources: readonly RenderResource[] }
     | { readonly kind: 'release'; readonly resource: NativeFrameResource }
     | (RenderPacket & {
         readonly kind: 'frame';
@@ -155,7 +155,7 @@ export type RenderReply = RenderSession &
         readonly kind: 'registered';
         readonly resources: readonly RegisteredRenderResource[];
         readonly bytes: number;
-        readonly sequence?: number;
+        readonly sequence: number;
         readonly durationMs: number;
       }
     | { readonly kind: 'released'; readonly resource: NativeFrameResource; readonly bytes: number }

@@ -477,7 +477,6 @@ export function createWebServices(
       notify = undefined;
     };
     display.bindSurface({
-      submitPrepared: () => attachedView?.submitPreparedFrame(),
       ...(centerCanvas && platformViews
         ? {
             setPlatformViewComposition(active: boolean) {

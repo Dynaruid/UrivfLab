@@ -12,7 +12,7 @@ import type {
   WebWorkerRoute,
 } from '../render-backend.ts';
 import type { RenderFailureStage } from '../render-common.ts';
-import { sharedArrayBufferConstructor } from '../render-shared-memory.ts';
+import { canShareArrayBuffer, sharedArrayBufferConstructor } from '../render-shared-memory.ts';
 import { CanvasKitIntegrityError } from './canvaskit-loader.ts';
 import type { CanvasKitManifest } from './canvaskit-manifest.ts';
 import { prepareCanvasKit } from './canvaskit.ts';
@@ -34,7 +34,8 @@ let workerReserved = false;
 
 /**
  * Draws a Ganesh view in a dedicated worker that runs its own CanvasKit. The main-thread
- * library keeps laying out text and holding resources, and mirrors them to the worker.
+ * library keeps laying out text and holding resources, and mirrors them to the worker. Frames
+ * reach the worker through shared memory, so a document without it draws on the main thread.
  */
 export class GaneshWorkerRoute implements WebWorkerRoute {
   private reserved = false;
@@ -52,6 +53,12 @@ export class GaneshWorkerRoute implements WebWorkerRoute {
   reserve(canvas: HTMLCanvasElement): boolean {
     const { telemetry, canvasViewport } = this.host;
     const window = canvas.ownerDocument.defaultView!;
+    // Checked before a worker starts, which would load a CanvasKit of its own for nothing.
+    if (!canShareArrayBuffer(window)) {
+      if (telemetry.requested === 'worker-shared')
+        telemetry.failure('shared-memory', 'The canvas document cannot share memory with a worker');
+      return false;
+    }
     const viewport = canvasViewport ?? canvas;
     const memory = (window.navigator as Navigator & { deviceMemory?: number }).deviceMemory;
     const scale = window.devicePixelRatio || 1;
@@ -127,14 +134,16 @@ export class GaneshWorkerRoute implements WebWorkerRoute {
       );
       host.checkOpening();
       telemetry.workerIsolated = ready.isolated;
-      const shared = await this.checkShared(port, ready.isolated, canvas);
+      stage = 'shared-memory';
+      if (!ready.isolated) throw new Error('Render worker did not acquire cross-origin isolation');
+      const shared = await this.shareSlots(port, canvas);
       host.checkOpening();
       stage = 'canvas-transfer';
       const offscreen = canvas.transferControlToOffscreen();
       transferred = true;
       stage = 'worker-attach';
       const attached = await port.request(
-        { kind: 'attach', canvas: offscreen, useShared: !!shared },
+        { kind: 'attach', canvas: offscreen },
         'attached',
         stage,
         [offscreen],
@@ -155,14 +164,13 @@ export class GaneshWorkerRoute implements WebWorkerRoute {
           if (this.frames === frames) this.frames = undefined;
           host.failed(frames, error);
         },
-        () => host.submitPrepared(),
         this.surfaceOptions.maxRasterScale,
       );
       this.frames = frames;
       this.library.setResourceRetirementListener((key) => this.frames?.retireResource(key));
       // Only CanvasKit drawing on this thread needs a picture compiled here.
-      this.library.setDeferredFramePictures(!!shared);
-      return { frames, path: shared ? 'worker-shared' : 'worker-transfer', transferred };
+      this.library.setDeferredFramePictures(true);
+      return { frames, transferred };
     } catch (error) {
       await port?.close(false);
       host.checkOpening();
@@ -180,43 +188,26 @@ export class GaneshWorkerRoute implements WebWorkerRoute {
     return true;
   }
 
-  private async checkShared(
+  /** Give the worker the frame slots, once a word has gone to it and back in shared memory. */
+  private async shareSlots(
     port: RenderWorkerPort,
-    workerIsolated: boolean,
     canvas: HTMLCanvasElement,
-  ): Promise<SharedArrayBuffer | undefined> {
-    const { telemetry, signal } = this.host;
-    const { requested, secureContext, crossOriginIsolated } = telemetry;
-    if (requested === 'worker-transfer') return;
-    if (!secureContext || !crossOriginIsolated) {
-      if (requested === 'worker-shared')
-        telemetry.failure(
-          'shared-memory',
-          'The canvas document does not have secure cross-origin isolation',
-        );
-      return;
-    }
-    try {
-      if (!workerIsolated) throw new Error('Render worker did not acquire cross-origin isolation');
-      const SharedBuffer = sharedArrayBufferConstructor(canvas.ownerDocument.defaultView!);
-      const probe = new SharedBuffer(Int32Array.BYTES_PER_ELEMENT);
-      const word = new Int32Array(probe);
-      const buffer = new SharedBuffer(sharedBufferBytes);
-      Atomics.store(word, 0, sharedProbeRequest);
-      const checked = await port.request(
-        { kind: 'check-shared', probe, buffer },
-        'checked-shared',
-        'shared-memory',
-        [],
-        signal,
-        1500,
-      );
-      if (!checked.shared || Atomics.load(word, 0) !== sharedProbeReply)
-        throw new Error('Render worker shared memory round trip failed');
-      return buffer;
-    } catch (error) {
-      telemetry.failure('shared-memory', error);
-      return undefined;
-    }
+  ): Promise<SharedArrayBuffer> {
+    const SharedBuffer = sharedArrayBufferConstructor(canvas.ownerDocument.defaultView!);
+    const probe = new SharedBuffer(Int32Array.BYTES_PER_ELEMENT);
+    const word = new Int32Array(probe);
+    const buffer = new SharedBuffer(sharedBufferBytes);
+    Atomics.store(word, 0, sharedProbeRequest);
+    const checked = await port.request(
+      { kind: 'check-shared', probe, buffer },
+      'checked-shared',
+      'shared-memory',
+      [],
+      this.host.signal,
+      1500,
+    );
+    if (!checked.shared || Atomics.load(word, 0) !== sharedProbeReply)
+      throw new Error('Render worker shared memory round trip failed');
+    return buffer;
   }
 }

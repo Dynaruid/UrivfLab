@@ -276,7 +276,10 @@ export interface WebApplicationOptions extends Omit<
   readonly graphiteManifest?: NonNullable<WebRenderSupply['graphiteManifest']>;
   /** Use this supplied profile instead of the app default. An unsupplied profile is an error. */
   readonly profile?: string;
-  /** Opt into capability-based worker selection or select a route for comparison. */
+  /**
+   * Where the view draws. `auto`, the default, draws Ganesh in a worker when the document can share
+   * memory with it, and on the main thread otherwise. Other renderers draw on the main thread.
+   */
   readonly renderMode?: WebRenderMode;
   /** Collect bounded CPU and host timing from this view's first frame. */
   readonly frameDiagnostics?: boolean;
