@@ -26,11 +26,26 @@ mod locale_preferences;
 #[path = "../macos/appkit.rs"]
 mod macos;
 mod os_drag;
+#[cfg(target_os = "android")]
+#[path = "../android/os_version.rs"]
+mod os_version;
+#[cfg(target_vendor = "apple")]
+#[path = "../apple/os_version.rs"]
+mod os_version;
+#[cfg(target_os = "linux")]
+#[path = "../linux/os_version.rs"]
+mod os_version;
+#[cfg(windows)]
+#[path = "../windows/os_version.rs"]
+mod os_version;
 mod picked_files;
 mod restoration;
 mod scroll_edge_effects;
 mod system_chrome;
 mod text_selection;
+#[cfg(target_vendor = "apple")]
+#[path = "../apple/webview_version.rs"]
+mod webview_version;
 #[cfg(target_os = "ios")]
 #[path = "../ios/system_chrome.rs"]
 mod system_chrome_ios;
@@ -157,6 +172,18 @@ async fn describe<R: Runtime>(
 ) -> Result<Description, BackendError> {
     let features = allowed(&backend, &webview)?;
     let mut description = backend.identity.describe(std::env::consts::OS);
+    description.os_version = os_version::read();
+    description.arch = Some(std::env::consts::ARCH);
+    #[cfg(target_vendor = "apple")]
+    {
+        description.webview_version = webview_version::read();
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        description.webview_version = tauri::webview_version()
+            .ok()
+            .filter(|version| !version.is_empty());
+    }
     description.clipboard = features.clipboard;
     description.haptics = features
         .haptics

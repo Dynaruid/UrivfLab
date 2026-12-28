@@ -28,6 +28,14 @@ const systemNames = {
   iOS: 'iOS',
   unknown: 'Unknown',
 } as const;
+const webViewNames = {
+  windows: 'Microsoft Edge WebView2',
+  macOS: 'WebKit',
+  linux: 'WebKitGTK',
+  android: 'Android WebView',
+  iOS: 'WebKit',
+  unknown: 'WebView',
+} as const;
 
 let hostInfo: Promise<HostInfo> | undefined;
 
@@ -49,7 +57,16 @@ async function read(): Promise<HostInfo> {
 }
 
 function operatingSystem(hints: ClientHints | undefined): string {
-  const { os } = getFrontendHost();
+  const { os, backend } = getFrontendHost();
+  const native = backend?.osVersion;
+  if (native) {
+    // Linux reports its distribution, such as `Ubuntu 26.04 LTS`.
+    if (os === 'linux') return native;
+    // Windows 11 is version 10.0 from build 22000.
+    if (os === 'windows')
+      return `Windows ${Number(native.split('.')[2]) >= 22000 ? '11' : '10'} (${native})`;
+    return systemNames[os] + ' ' + native;
+  }
   let version = hints?.platformVersion;
   // Windows 11 reports 13 or later, and Windows 10 reports 1 to 10.
   if (os === 'windows' && version) version = Number.parseInt(version) >= 13 ? '11' : '10';
@@ -59,12 +76,11 @@ function operatingSystem(hints: ClientHints | undefined): string {
 }
 
 function webEngine(hints: ClientHints | undefined): string {
+  const { os, backend } = getFrontendHost();
+  if (backend?.webviewVersion) return webViewNames[os] + ' ' + backend.webviewVersion;
   // Chromium adds a made-up brand such as `Not/A)Brand` to the list.
   const brands = hints?.fullVersionList?.filter(({ brand }) => !/not.*brand/i.test(brand)) ?? [];
-  const engine =
-    brands.find(({ brand }) => brand.includes('WebView')) ??
-    brands.find(({ brand }) => brand !== 'Chromium') ??
-    brands[0];
+  const engine = brands.find(({ brand }) => brand !== 'Chromium') ?? brands[0];
   if (engine) return engine.brand + ' ' + engine.version;
   for (const [name, pattern] of [
     ['Firefox', /Firefox\/([\d.]+)/],
@@ -78,6 +94,8 @@ function webEngine(hints: ClientHints | undefined): string {
 }
 
 function architecture(hints: ClientHints | undefined): string {
+  const native = getFrontendHost().backend?.arch;
+  if (native) return native === 'x86_64' ? 'x64' : native === 'aarch64' ? 'arm64' : native;
   if (!hints?.architecture) return notReported;
   const wide = hints.bitness === '64';
   if (hints.architecture === 'x86') return wide ? 'x64' : 'x86';

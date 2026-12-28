@@ -44,6 +44,16 @@ pub struct Description {
     pub identity: Identity,
     pub protocol_version: u32,
     pub os: &'static str,
+    /// The version of the system. On Linux, the name and version of the distribution.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os_version: Option<String>,
+    /// The architecture the native host was compiled for, as Rust names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arch: Option<&'static str>,
+    /// The version of the web engine the native host draws with. On macOS and iOS, the bundle
+    /// version of WebKit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub webview_version: Option<String>,
     pub clipboard: Option<ClipboardGrants>,
     pub haptics: Option<bool>,
     pub android_back: Option<bool>,
@@ -69,6 +79,9 @@ impl Identity {
             identity: self,
             protocol_version: PROTOCOL_VERSION,
             os,
+            os_version: None,
+            arch: None,
+            webview_version: None,
             clipboard: None,
             haptics: None,
             android_back: None,

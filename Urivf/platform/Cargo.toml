@@ -63,13 +63,17 @@ tokio-util = { version = "0.7", features = ["io"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["time"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+tauri = { version = "=2.13.0", default-features = false, features = ["wry"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 glib = { version = "=0.22.11", default-features = false }
+tauri = { version = "=2.13.0", default-features = false, features = ["wry"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 objc2 = "=0.6.5"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = [
-  "std", "NSArray", "NSLocale", "NSString", "NSURL",
+  "std", "NSArray", "NSBundle", "NSLocale", "NSProcessInfo", "NSString", "NSURL",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -99,10 +103,12 @@ muda = { version = "=0.22.2", default-features = false }
 tauri = { version = "=2.13.0", default-features = false, features = ["wry"] }
 webview2-com = "=0.39.1"
 windows = { version = "=0.62.2", features = [
+  "Wdk_System_SystemServices",
   "Win32_Foundation",
   "Win32_Graphics_DirectWrite",
   "Win32_Graphics_Dwm",
   "Win32_Globalization",
+  "Win32_System_SystemInformation",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }

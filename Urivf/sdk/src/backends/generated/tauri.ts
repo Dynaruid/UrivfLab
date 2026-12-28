@@ -64,6 +64,15 @@ export type Description = Description_Serialize | Description_Deserialize;
 export type Description_Deserialize = {
 	protocolVersion: number,
 	os: string,
+	/**  The version of the system. On Linux, the name and version of the distribution. */
+	osVersion?: string | null,
+	/**  The architecture the native host was compiled for, as Rust names it. */
+	arch?: string | null,
+	/**
+	 *  The version of the web engine the native host draws with. On macOS and iOS, the bundle
+	 *  version of WebKit.
+	 */
+	webviewVersion?: string | null,
 	clipboard?: ClipboardGrants | null,
 	haptics?: boolean | null,
 	androidBack?: boolean | null,
@@ -82,6 +91,15 @@ export type Description_Deserialize = {
 export type Description_Serialize = {
 	protocolVersion: number,
 	os: string,
+	/**  The version of the system. On Linux, the name and version of the distribution. */
+	osVersion?: string,
+	/**  The architecture the native host was compiled for, as Rust names it. */
+	arch?: string,
+	/**
+	 *  The version of the web engine the native host draws with. On macOS and iOS, the bundle
+	 *  version of WebKit.
+	 */
+	webviewVersion?: string,
 	clipboard: ClipboardGrants | null,
 	haptics: boolean | null,
 	androidBack: boolean | null,

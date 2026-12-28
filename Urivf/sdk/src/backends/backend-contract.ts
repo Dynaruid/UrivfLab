@@ -25,6 +25,12 @@ export interface BackendIdentity {
 
 export interface BackendDescription extends BackendIdentity {
   readonly os: string;
+  /** Version of the system a native host runs on. On Linux, the distribution and its version. */
+  readonly osVersion?: string | null;
+  /** Architecture a native host was compiled for, as Rust names it: `x86_64`, `aarch64`. */
+  readonly arch?: string | null;
+  /** Version of the web engine in a native host. On macOS and iOS, WebKit's bundle version. */
+  readonly webviewVersion?: string | null;
   readonly clipboard: { readonly read: boolean; readonly write: boolean } | null;
   readonly haptics: boolean | null;
   readonly androidBack: boolean | null;
@@ -126,6 +132,10 @@ export function validateBackend(expected: BackendIdentity, actual: BackendDescri
   }
   if (
     typeof actual.os !== 'string' ||
+    (actual.osVersion != null && (typeof actual.osVersion !== 'string' || !actual.osVersion)) ||
+    (actual.arch != null && (typeof actual.arch !== 'string' || !actual.arch)) ||
+    (actual.webviewVersion != null &&
+      (typeof actual.webviewVersion !== 'string' || !actual.webviewVersion)) ||
     typeof actual.safeArea !== 'boolean' ||
     typeof actual.windowTitle !== 'boolean' ||
     (actual.haptics !== null && typeof actual.haptics !== 'boolean') ||

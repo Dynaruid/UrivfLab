@@ -4,7 +4,7 @@
 
 `src/index.tsx`는 React 컴포넌트 `App`을 내보냅니다. Vite는 백엔드와 CanvasKit을 준비하는 동안 이 컴포넌트를 불러옵니다. 컴포넌트는 위젯 정의와 전달받은 옵션을 `@urivf/sdk/frontend/dom/surface`의 `ApplicationSurface`에 넘깁니다. 백엔드 식별값을 확인한 뒤 화면을 마운트합니다. 공용 DOM 구현이 캔버스 리소스, 포인터·키보드, IME, 선택과 접근성을 처리합니다.
 
-`getFrontendHost()`는 타깃, OS, 백엔드 식별값과 창 기능을 돌려줍니다. `@urivf/sdk/frontend/dom/environment`의 `invokeAppBackend('app.example', 10)`으로 앱 Rust 라이브러리에서 등록한 명령을 호출할 수 있습니다. CanvasKit 렌더링과 프레임 스케줄링은 DOM에서 처리합니다.
+`getFrontendHost()`는 타깃, OS, 백엔드 식별값과 창 기능을 돌려줍니다. 네이티브 앱에서는 `backend`에 운영체제 버전(`osVersion`), 호스트 아키텍처(`arch`), 웹 엔진 버전(`webviewVersion`)도 들어 있습니다. `@urivf/sdk/frontend/dom/environment`의 `invokeAppBackend('app.example', 10)`으로 앱 Rust 라이브러리에서 등록한 명령을 호출할 수 있습니다. CanvasKit 렌더링과 프레임 스케줄링은 DOM에서 처리합니다.
 
 `urivf.targets.native.windows`의 해당 창에 `macosAcrylic: true` 또는 `windowsAcrylic: true`를 지정하면 창 배경에 아크릴 효과를 사용할 수 있습니다. 처음에는 꺼져 있습니다. 지원되는 창에서 같은 모듈의 `await windowAcrylicFor()?.setEnabled(true)`를 호출한 뒤 페이지와 캔버스 배경을 투명하게 하면 창 뒤의 흐림 효과가 보입니다. [Testbed 3 구현](../../sample/urivf-testbed-app-3/src/index.tsx)
 
