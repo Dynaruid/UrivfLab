@@ -38,7 +38,7 @@
     "@urivf/tooling-contracts": "0.1.0",
     "@urivf/vite": "0.1.0",
     "smol-toml": "1.9.1",
-    "tar": "7.5.23"
+    "tar": "^8.2.3"
   },
   "engines": {
     "node": ">=24.3.0 <25"
