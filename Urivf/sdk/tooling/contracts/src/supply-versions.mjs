@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 export const supplyVersions = Object.freeze({
-  node: '>=24.3.0 <25',
+  node: '>=26.0.0',
   react: '19.3.1',
   vite: '8.4.2',
   tauri: Object.freeze({

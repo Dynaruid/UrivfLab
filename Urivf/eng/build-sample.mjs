@@ -45,7 +45,7 @@ await withSignals(async (signal) => {
     import('./install-sample.mjs'),
     import('../sdk/tooling/cli/src/build-cache.mjs'),
   ]);
-  await prepareSample(app, () => installSample(app, npm), signal);
+  await prepareSample(app, { build: true, install: () => installSample(app, npm), signal });
   await execute(
     process.execPath,
     [

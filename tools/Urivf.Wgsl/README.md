@@ -1,6 +1,6 @@
 # Urivf WGSL 컴파일러
 
-WGSL fragment 효과를 WebGL2용 GLSL ES 3.00으로 변환하는 빌드 도구다. Node.js 24.3 이상에서 TypeScript 소스를 직접 실행하고, 루트 npm lock에 고정한 `naga-wasi-cli`의 WASM 바이너리로 변환한다. [Node.js TypeScript 지원](https://nodejs.org/docs/latest-v24.x/api/typescript.html#type-stripping) · [naga-wasi-cli](https://www.npmjs.com/package/naga-wasi-cli)
+WGSL fragment 효과를 WebGL2용 GLSL ES 3.00으로 변환하는 빌드 도구다. Node.js 26 이상에서 TypeScript 소스를 직접 실행하고, 루트 npm lock에 고정한 `naga-wasi-cli`의 WASM 바이너리로 변환한다. [Node.js TypeScript 지원](https://nodejs.org/docs/latest-v26.x/api/typescript.html#type-stripping) · [naga-wasi-cli](https://www.npmjs.com/package/naga-wasi-cli)
 
 ## 실행
 

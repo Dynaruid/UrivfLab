@@ -66,7 +66,7 @@ Skia를 소스에서 컴파일하므로 `npm run build:sdk`는 이 모듈을 빌
 npm run build --workspace @urivf/graphite-web
 ```
 
-`Urivf/.cache/wasi-sdk`나 `WASI_SDK_PATH`의 [WASI SDK 33](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-33), libclang(WASI SDK에 든 것을 씁니다), Python 3, ninja, Rust의 `wasm32-unknown-unknown` 타깃이 필요합니다. 없으면 빌드가 이름을 알려 줍니다. 첫 빌드는 Skia를 받아 컴파일하며 16스레드 노트북에서 약 6분 걸렸습니다. 다음 빌드는 몇 초면 끝납니다. Skia는 버전, 기능이나 도구가 바뀔 때만 다시 컴파일합니다.
+[WASI SDK 33](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-33)이 없으면 빌드가 `Urivf/.cache/wasi-sdk`에 내려받습니다. Windows용은 655 MB, Linux와 macOS용은 약 190 MB입니다. `npm run cleanup`은 이 폴더를 지웁니다. 정리 후에도 계속 쓰려면 저장소 밖에 풀고 `WASI_SDK_PATH`로 그 폴더를 지정합니다. libclang(WASI SDK에 든 것을 씁니다), Python 3, ninja, Rust의 `wasm32-unknown-unknown` 타깃도 필요하며, 없으면 빌드가 이름을 알려 줍니다. 첫 빌드는 Skia를 받아 컴파일하며 16스레드 노트북에서 약 6분 걸렸습니다. 다음 빌드는 몇 초면 끝납니다. Skia는 버전, 기능이나 도구가 바뀔 때만 다시 컴파일합니다.
 
 ```powershell
 cargo test --locked --manifest-path Urivf/engine/graphite-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo

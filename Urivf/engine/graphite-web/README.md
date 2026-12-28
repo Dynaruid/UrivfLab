@@ -66,7 +66,7 @@ Skia is compiled from source, so `npm run build:sdk` leaves the module alone. An
 npm run build --workspace @urivf/graphite-web
 ```
 
-It needs, and names when absent, [WASI SDK 33](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-33) in `Urivf/.cache/wasi-sdk` or at `WASI_SDK_PATH`, libclang (the one of the WASI SDK does), Python 3, ninja and the `wasm32-unknown-unknown` target of Rust. The first build downloads and compiles Skia, about six minutes on a 16-thread laptop. Later builds take seconds: Skia is compiled again only when its version, its features or the tools change.
+When [WASI SDK 33](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-33) is absent, the build downloads it into `Urivf/.cache/wasi-sdk`: 655 MB on Windows, about 190 MB on Linux and macOS. `npm run cleanup` deletes that folder. To keep one SDK across cleanups, unpack it outside the repository and set `WASI_SDK_PATH` to its folder. The build also needs, and names when absent, libclang (the one of the WASI SDK does), Python 3, ninja and the `wasm32-unknown-unknown` target of Rust. The first build downloads and compiles Skia, about six minutes on a 16-thread laptop. Later builds take seconds: Skia is compiled again only when its version, its features or the tools change.
 
 ```powershell
 cargo test --locked --manifest-path Urivf/engine/graphite-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo

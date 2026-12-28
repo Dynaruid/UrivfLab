@@ -39,7 +39,7 @@
     "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0.tgz",
     "vite": "8.4.2",
     "typescript": "7.0.2",
-    "@types/node": "24.10.1",
+    "@types/node": "26.6.12",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2"
   },

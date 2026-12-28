@@ -18,7 +18,7 @@ import {
   rustInputFiles,
   wasmTarget,
 } from '@urivf/tooling-contracts/backend-supply';
-import { canonicalPath, sha256 } from '@urivf/tooling-contracts/node-files';
+import { sha256 } from '@urivf/tooling-contracts/node-files';
 import {
   checkGraphiteRuntimeManifest,
   graphiteRuntime,
@@ -34,6 +34,13 @@ import {
   rustToolchain,
   thirdPartyLicenses,
 } from './rust-wasm.mjs';
+import {
+  findWasiSdk,
+  wasiSdkDirectory,
+  wasiSdkMajor,
+  wasiSdkProblem,
+  wasiSdkRelease,
+} from './wasi-sdk.mjs';
 import { wasmBindgenCommand } from './wasm-bindgen.mjs';
 import { withSdkLock, workspaceRoot } from './sdk-lock.mjs';
 
@@ -41,10 +48,6 @@ const engine = path.join(workspaceRoot, 'Urivf/engine/graphite-web');
 const wire = path.resolve(engine, '../frame-wire');
 const name = 'graphite-web';
 const windows = process.platform === 'win32';
-/** The release of the WASI SDK whose C++ library Skia is built with. */
-const wasiSdk = '33';
-/** Where a build looks for the WASI SDK unless `WASI_SDK_PATH` names another place. */
-const wasiSdkCache = path.join(workspaceRoot, 'Urivf/.cache/wasi-sdk');
 const tools = path.join(workspaceRoot, 'Urivf/.cache/graphite-tools');
 /**
  * The runtime stays out of `dist`, which holds what TypeScript emits: neither build takes the
@@ -53,7 +56,6 @@ const tools = path.join(workspaceRoot, 'Urivf/.cache/graphite-tools');
 const output = path.join(engine, 'runtime');
 const cache = path.join(engine, '.cache');
 const state = path.join(cache, 'runtime-build.json');
-export const graphiteBuildCommand = 'npm run build --workspace @urivf/graphite-web';
 
 const packageVersion = () =>
   JSON.parse(fs.readFileSync(path.join(engine, 'package.json'), 'utf8')).version;
@@ -78,13 +80,13 @@ function sources() {
     // The manifest carries the package version.
     packageVersion(),
     graphiteRuntime,
-    wasiSdk,
+    wasiSdkMajor,
     ...bindingInputs(name),
   ]);
 }
 
 /** Why the runtime on disk cannot be supplied, or nothing when it is that of the sources. */
-export function graphiteRuntimeProblem() {
+function graphiteRuntimeProblem() {
   const previous = readBuildState(state);
   if (!previous || !fs.existsSync(output)) return 'The Graphite runtime is not built';
   if (fingerprint(hashTree(output)) !== previous.output)
@@ -102,30 +104,12 @@ function version(command, args) {
 
 /**
  * The environment Skia is built in. Fails naming every tool that is absent, before anything is
- * compiled.
+ * downloaded or compiled. The WASI SDK is installed when only that is absent.
  */
-function toolchain() {
+async function toolchain(signal) {
   const problems = [];
-  // Skia's build runs again when the spelling of this path changes.
-  const sdk = canonicalPath(process.env.WASI_SDK_PATH ?? wasiSdkCache);
-  const release = readText(path.join(sdk, 'VERSION'))?.split('\n')[0].trim();
-  const clang = path.join(sdk, 'bin', windows ? 'clang.exe' : 'clang');
-  if (!release?.startsWith(wasiSdk + '.') || !fs.existsSync(clang))
-    problems.push(
-      `WASI SDK ${wasiSdk} at ${sdk}: unpack the release for this system from ` +
-        'https://github.com/WebAssembly/wasi-sdk/releases there, or set WASI_SDK_PATH',
-    );
-  else if (!fs.existsSync(path.join(sdk, 'share/wasi-sysroot/include')))
-    problems.push('the sysroot of the WASI SDK: ' + path.join(sdk, 'share/wasi-sysroot'));
-  // The SDK keeps the library beside its programs on Windows and in `lib` elsewhere.
-  const library = [process.env.LIBCLANG_PATH, path.join(sdk, 'bin'), path.join(sdk, 'lib')].find(
-    (folder) =>
-      folder &&
-      fs.existsSync(folder) &&
-      (fs.statSync(folder).isFile() ||
-        fs.readdirSync(folder).some((file) => /^(?:lib)?clang.*\.(?:dll|so|dylib)/.test(file))),
-  );
-  if (!library) problems.push('libclang: set LIBCLANG_PATH to the folder that holds it');
+  const sdkProblem = wasiSdkProblem();
+  if (sdkProblem) problems.push(sdkProblem);
   const python = ['python3', 'python'].find((command) =>
     version(command, ['--version'])?.startsWith('Python 3.'),
   );
@@ -136,6 +120,17 @@ function toolchain() {
   if (!target || !fs.existsSync(target))
     problems.push(`the Rust target: rustup target add ${wasmTarget}`);
   if (problems.length) throw Error('The Graphite runtime build needs:\n- ' + problems.join('\n- '));
+  const sdk = await wasiSdkDirectory(signal);
+  // The SDK keeps the library beside its programs on Windows and in `lib` elsewhere.
+  const library = [process.env.LIBCLANG_PATH, path.join(sdk, 'bin'), path.join(sdk, 'lib')].find(
+    (folder) =>
+      folder &&
+      fs.existsSync(folder) &&
+      (fs.statSync(folder).isFile() ||
+        fs.readdirSync(folder).some((file) => /^(?:lib)?clang.*\.(?:dll|so|dylib)/.test(file))),
+  );
+  if (!library)
+    throw Error('The Graphite runtime build needs libclang: set LIBCLANG_PATH to its folder');
 
   const environment = {
     ...process.env,
@@ -164,16 +159,7 @@ function toolchain() {
     environment['GIT_CONFIG_KEY_' + count] = 'core.longpaths';
     environment['GIT_CONFIG_VALUE_' + count] = 'true';
   }
-  return { environment, versions: [release, ninja, ...rustToolchain(engine)] };
-}
-
-function readText(file) {
-  try {
-    return fs.readFileSync(file, 'utf8');
-  } catch (error) {
-    if (error.code === 'ENOENT') return undefined;
-    throw error;
-  }
+  return { environment, versions: [wasiSdkRelease(sdk), ninja, ...rustToolchain(engine)] };
 }
 
 /** Skia itself, what its build links into the module, and the C and C++ libraries under it. */
@@ -214,7 +200,12 @@ export async function buildGraphiteRuntime(signal) {
   const start = performance.now();
   const wanted = sources();
   const problem = graphiteRuntimeProblem();
-  const { environment, versions } = toolchain();
+  // The SDK is not downloaded again to look at a runtime that is current.
+  if (!problem && !findWasiSdk()) {
+    buildStage('graphite-wasm', start, { reason: 'verified output reused without the WASI SDK' });
+    return;
+  }
+  const { environment, versions } = await toolchain(signal);
   const compiler = fingerprint(versions);
   const reason = problem ?? 'the compiler or its tools changed';
   if (!problem && readBuildState(state).compiler === compiler) {

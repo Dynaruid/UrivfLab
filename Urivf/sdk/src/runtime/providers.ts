@@ -837,7 +837,7 @@ export function createProviderRegistry(): ProviderRegistry {
         {
           id: 'node',
           kind: 'executable',
-          versionRange: '>=24.3.0 <25.0.0',
+          versionRange: '>=26.0.0',
           operations,
           hostOperatingSystems: hosts,
         },

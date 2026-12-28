@@ -2,7 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { capture } from '../sdk/tooling/cli/src/commands.mjs';
-import { withPublicationLock, removeDirectory } from '../sdk/tooling/cli/src/publication.mjs';
+import {
+  withPublicationLock,
+  removeDirectory,
+  withSignals,
+} from '../sdk/tooling/cli/src/publication.mjs';
 import {
   readFemtovgRuntime,
   readGraphiteRuntime,
@@ -23,11 +27,7 @@ import {
   writeBuildState,
 } from '../sdk/tooling/cli/src/build-cache.mjs';
 import { buildSdk } from './build-sdk.mjs';
-import {
-  buildGraphiteRuntime,
-  graphiteBuildCommand,
-  graphiteRuntimeProblem,
-} from './build-graphite.mjs';
+import { buildGraphiteRuntime } from './build-graphite.mjs';
 import { bindingParserCurrent, sdkBindings } from './build-bindings.mjs';
 import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
 import {
@@ -101,24 +101,24 @@ const rendererNames = {
   'graphite-web': 'graphite',
 };
 
-function verifySource(names) {
+/** Checks what the SDK build wrote. That build leaves Graphite alone, so it is built here. */
+async function verifySource(names, signal) {
   if (!bindingParserCurrent())
     throw new Error('Run npm run build:sdk to build the Rust binding parser');
   sdkBindings(true);
   // Only the runtimes the packed renderers ship: a femtovg-only app needs no CanvasKit.
   if (names.includes('skia-web')) readWebRuntime(root);
   if (names.includes('femtovg-web')) readFemtovgRuntime(root);
-  if (names.includes('graphite-web')) {
-    // The SDK build leaves this runtime alone, so it may be older than its sources.
-    const problem = graphiteRuntimeProblem();
-    if (problem) throw new Error(`${problem}; run ${graphiteBuildCommand}`);
-    readGraphiteRuntime(root);
-  }
   checkRustPackages();
   for (const name of names.filter((name) => !Object.hasOwn(backendCrates, name))) {
     const workspace = workspacePackages.get(fullName(name));
     workspaceBindings(workspace, true);
     verifyPackageSourceInputs(workspace.directory);
+  }
+  // Compiling Skia takes minutes, so everything else is known to be current first.
+  if (names.includes('graphite-web')) {
+    await buildGraphiteRuntime(signal);
+    readGraphiteRuntime(root);
   }
 }
 
@@ -193,10 +193,11 @@ function currentArchive(app, manifest, name, lock) {
   );
 }
 
-export function prepareSample(app, install, buildSignal) {
+/** Supplies the workspace packages to an app. `build` brings the SDK up to date first. */
+export function prepareSample(app, { build = false, install, signal } = {}) {
   app = canonicalPath(fs.realpathSync(app));
   return withSdkLock(async () => {
-    if (buildSignal) await buildSdk(buildSignal);
+    if (build) await buildSdk(signal);
     // Both tooling modules load the SDK config validator from the current dist.
     const [{ readApp }, { supplyRunner }] = await Promise.all([
       import('../sdk/tooling/vite/src/runner.mjs'),
@@ -224,9 +225,9 @@ export function prepareSample(app, install, buildSignal) {
             ? renderers[rendererNames[name]]
             : !optional.includes(name) || Object.hasOwn(declared, fullName(name)),
       );
-      if (!buildSignal) verifySource(names);
+      if (!build) await verifySource(names, signal);
       // Skia compiles only for an app that lists its profile, once the config is known to be valid.
-      else if (renderers.graphite) await buildGraphiteRuntime(buildSignal);
+      else if (renderers.graphite) await buildGraphiteRuntime(signal);
       const state = path.join(app, '.urivf', 'sdk-archive-inputs.json');
       const previous = readBuildState(state);
       const lockPath = path.join(app, 'package-lock.json');
@@ -246,7 +247,7 @@ export function prepareSample(app, install, buildSignal) {
         for (const name of changed)
           if (archiveInput(name) !== keys[name])
             throw Error('SDK package changed while packing: ' + name);
-        buildSignal?.throwIfAborted();
+        signal?.throwIfAborted();
         supplyRunner({ app, packages: temporary, reuseCurrent: true });
         const supplied = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
         const suppliedLock = readBuildState(lockPath);
@@ -273,13 +274,16 @@ if (
 ) {
   if (args[0] === '--packages' && args.length === 2) {
     const directory = path.resolve(args[1]);
-    await withSdkLock(() => {
-      verifySource(supply);
-      pack(directory);
-    });
+    await withSignals((signal) =>
+      withSdkLock(async () => {
+        await verifySource(supply, signal);
+        pack(directory);
+      }),
+    );
     console.log(directory);
   } else if (!args.length || (args[0] === '--app' && args.length === 2)) {
-    await prepareSample(args[1] ?? path.join(root, 'sample/urivf-testbed-app-3'));
+    const app = args[1] ?? path.join(root, 'sample/urivf-testbed-app-3');
+    await withSignals((signal) => prepareSample(app, { signal }));
   } else {
     throw new Error(
       'Use npm run prepare:sample -- --app <app> or npm run pack:sdk -- <archive-directory>',

@@ -10,7 +10,7 @@ Select app platforms with `--platforms web,android,windows` at creation. See the
 
 ## Run Testbed 3
 
-Use Node.js 24.3 or later in the 24.x range, npm 11 and Rust 1.97 or later. `npm install` installs the pinned CanvasKit runtime. Install the Rust Wasm target when building the SDK from source. If the SDK needs new Wasm bindings, the build uses wasm-bindgen-cli 0.2.130 from the repository tool cache or PATH and installs it into the tool cache when needed. [CanvasKit runtime](Urivf/engine/skia-web/README.md)
+Use Node.js 26 or later, npm 11 and Rust 1.97 or later. `npm install` installs the pinned CanvasKit runtime. Install the Rust Wasm target when building the SDK from source. If the SDK needs new Wasm bindings, the build uses wasm-bindgen-cli 0.2.130 from the repository tool cache or PATH and installs it into the tool cache when needed. [CanvasKit runtime](Urivf/engine/skia-web/README.md)
 
 From the repository root in PowerShell, select the sample with `--app` and the platform with `--target`. The build runs `npm ci` at the root if a required workspace package is missing. It then supplies the SDK and runs `npm install` in the app directory when an update is needed.
 
@@ -36,7 +36,7 @@ Compatible `build()` edits in app-owned TypeScript widgets reload in the current
 
 ### Compare render profiles
 
-Append `?profile=femtovg-webgpu&renderMode=direct`, `?profile=femtovg-webgl2&renderMode=direct` or `?profile=graphite-webgpu&renderMode=direct` to the Testbed 3 Web URL. Clear the query and reload to return to Ganesh. In another app, set `urivf.renderProfiles` in package.json and rebuild. The first entry is the default. Omitting the list ships Ganesh alone. The samples list all four profiles, and an app made by `urivf create` lists `ganesh-webgl2` and `graphite-webgpu`. Building a sample that lists `graphite-webgpu` compiles Skia and needs [the WASI SDK and other tools](Urivf/engine/graphite-web/README.md#build-and-test). Remove `graphite-webgpu` from the sample's list to build without them.
+Append `?profile=femtovg-webgpu&renderMode=direct`, `?profile=femtovg-webgl2&renderMode=direct` or `?profile=graphite-webgpu&renderMode=direct` to the Testbed 3 Web URL. Clear the query and reload to return to Ganesh. In another app, set `urivf.renderProfiles` in package.json and rebuild. The first entry is the default. Omitting the list ships Ganesh alone. The samples list all four profiles, and an app made by `urivf create` lists `ganesh-webgl2` and `graphite-webgpu`. Building a sample that lists `graphite-webgpu` compiles Skia. The build downloads the WASI SDK when it is absent and needs [a few other tools](Urivf/engine/graphite-web/README.md#build-and-test). Remove `graphite-webgpu` from the sample's list to build without them.
 
 ```json
 { "renderProfiles": ["ganesh-webgl2", "femtovg-webgpu", "femtovg-webgl2", "graphite-webgpu"] }

@@ -10,7 +10,7 @@ Urivf는 Flutter의 위젯과 렌더링 모델을 TypeScript로 구현한 SDK입
 
 ## Testbed 3 실행
 
-Node.js 24.3 이상 24.x, npm 11, Rust 1.97 이상을 사용합니다. `npm install`이 고정된 CanvasKit 런타임을 설치합니다. 소스에서 SDK를 빌드하려면 Rust Wasm 타깃을 설치합니다. Wasm 바인딩을 다시 생성할 때는 도구 캐시나 PATH의 wasm-bindgen-cli 0.2.130을 사용하며, 필요한 경우 저장소 도구 캐시에 설치합니다. [CanvasKit 런타임](Urivf/engine/skia-web/README.ko.md)
+Node.js 26 이상, npm 11, Rust 1.97 이상을 사용합니다. `npm install`이 고정된 CanvasKit 런타임을 설치합니다. 소스에서 SDK를 빌드하려면 Rust Wasm 타깃을 설치합니다. Wasm 바인딩을 다시 생성할 때는 도구 캐시나 PATH의 wasm-bindgen-cli 0.2.130을 사용하며, 필요한 경우 저장소 도구 캐시에 설치합니다. [CanvasKit 런타임](Urivf/engine/skia-web/README.ko.md)
 
 저장소 루트에서 PowerShell로 실행합니다. `--app`으로 샘플 경로를, `--target`으로 플랫폼을 선택합니다. 필수 워크스페이스 패키지가 없으면 루트에서 `npm ci`를 실행합니다. 이어서 SDK를 공급하고, 앱 의존성을 설치하거나 갱신해야 할 때는 앱 디렉터리에서 `npm install`을 실행합니다.
 
@@ -36,7 +36,7 @@ npm run run "--" --target windows
 
 ### 렌더 프로필 비교
 
-Testbed 3의 웹 주소에 `?profile=femtovg-webgpu&renderMode=direct`, `?profile=femtovg-webgl2&renderMode=direct` 또는 `?profile=graphite-webgpu&renderMode=direct`를 붙입니다. 쿼리를 지우고 다시 열면 기본 Ganesh로 돌아갑니다. 다른 앱은 package.json의 `urivf.renderProfiles`를 아래처럼 지정하고 다시 빌드합니다. 첫 항목이 기본값이며 설정을 생략하면 Ganesh만 공급합니다. 샘플은 네 프로필을 모두 선언하고, `urivf create`로 만든 앱은 `ganesh-webgl2`와 `graphite-webgpu`를 선언합니다. `graphite-webgpu`가 있는 샘플을 빌드하면 Skia를 컴파일하므로 [WASI SDK를 비롯한 도구](Urivf/engine/graphite-web/README.ko.md#빌드와-테스트)가 필요합니다. 이 도구 없이 빌드하려면 샘플 목록에서 `graphite-webgpu`를 지웁니다.
+Testbed 3의 웹 주소에 `?profile=femtovg-webgpu&renderMode=direct`, `?profile=femtovg-webgl2&renderMode=direct` 또는 `?profile=graphite-webgpu&renderMode=direct`를 붙입니다. 쿼리를 지우고 다시 열면 기본 Ganesh로 돌아갑니다. 다른 앱은 package.json의 `urivf.renderProfiles`를 아래처럼 지정하고 다시 빌드합니다. 첫 항목이 기본값이며 설정을 생략하면 Ganesh만 공급합니다. 샘플은 네 프로필을 모두 선언하고, `urivf create`로 만든 앱은 `ganesh-webgl2`와 `graphite-webgpu`를 선언합니다. `graphite-webgpu`가 있는 샘플을 빌드하면 Skia를 컴파일합니다. WASI SDK는 없으면 빌드가 내려받고, [나머지 도구](Urivf/engine/graphite-web/README.ko.md#빌드와-테스트)는 미리 설치해야 합니다. 이 도구 없이 빌드하려면 샘플 목록에서 `graphite-webgpu`를 지웁니다.
 
 ```json
 { "renderProfiles": ["ganesh-webgl2", "femtovg-webgpu", "femtovg-webgl2", "graphite-webgpu"] }

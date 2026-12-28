@@ -34,7 +34,7 @@
     "@urivf/tooling-contracts": "file:.urivf/supply/urivf-tooling-contracts-0.1.0.tgz",
     "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0.tgz",
     "@tauri-apps/cli": "2.13.0",
-    "@types/node": "24.10.1",
+    "@types/node": "26.6.12",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
     "typescript": "7.0.2",
