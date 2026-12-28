@@ -33,7 +33,7 @@ import {
 import { CustomPaint } from '@urivf/core/framework/widgets/custom-paint';
 import { CustomPainter } from '@urivf/core/framework/rendering/custom-paint';
 import { FoundationBuildMode } from '@urivf/core/foundation/constants';
-import { SystemUiOverlayStyle } from '@urivf/core/services/system-ui-overlay-style';
+import { appSystemUiOverlayStyle } from '@urivf/core/services/system-ui-overlay-style';
 import type { Canvas } from '@urivf/core/ui/canvas';
 import type { Size } from '@urivf/core/ui/geometry';
 import { Paint } from '@urivf/core/ui/paint';
@@ -195,7 +195,7 @@ function themed(
   );
   const content = new AnnotatedRegion(selection, {
     annotationType: systemUiOverlayStyleAnnotation,
-    value: data.brightness === 'dark' ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+    value: appSystemUiOverlayStyle(data.brightness),
   });
   return options && !options.themeAnimationStyle?.equals(AnimationStyle.noAnimation)
     ? new AnimatedTheme({

@@ -21,7 +21,11 @@ export type RenderFailureStage =
   | 'femtovg-runtime'
   | 'femtovg-webgpu'
   | 'femtovg-webgl2'
-  | 'femtovg-frame';
+  | 'femtovg-frame'
+  // Skia Graphite, the same way. It draws with WebGPU alone.
+  | 'graphite-runtime'
+  | 'graphite-webgpu'
+  | 'graphite-frame';
 
 /** Memory one view's backing store may take, and the pixels that buys at 12 bytes each. */
 export const viewBackingBytes = 112 * 1024 * 1024;

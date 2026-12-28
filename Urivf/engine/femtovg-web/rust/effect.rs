@@ -717,7 +717,7 @@ pub fn wgsl(reads_input: bool) -> Wgsl {
 mod tests {
     use super::*;
     use crate::wire::op;
-    use crate::wire::tests::record;
+    use crate::wire::testing::record;
 
     fn row(color: u32, values: &[f64], flags: u32, id: u32, generation: f64) -> Record {
         Record {

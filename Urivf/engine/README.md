@@ -10,19 +10,26 @@ To run the standalone Windows foreground tests from the repository root, use `no
 
 ## femtovg
 
-`femtovg-web/` reads the same frames and draws them with femtovg on a WebGPU or WebGL2 canvas. An app opts in by listing `femtovg-webgpu` or `femtovg-webgl2` in `urivf.renderProfiles`; other apps ship no femtovg binary. `npm run build:sdk` compiles the crate to one WASM module, runs the pinned wasm-bindgen and writes the runtime with its manifest and license notices into the package. The SDK imports its femtovg backend only for a view on a femtovg profile, and that backend opens the runtime through the package's loader. The runtime lays out text and draws its glyphs, decodes images, draws captures and answers path queries itself, so a femtovg view loads no CanvasKit. The SDK rejects unsupported frames before submission. [Package](femtovg-web/README.md) · [Engine build](../eng/build-femtovg.mjs) · [SDK display](../sdk/src/backends/browser/femtovg/display.ts)
+`femtovg-web/` reads the same frames and draws them with femtovg on a WebGPU or WebGL2 canvas. An app opts in by listing `femtovg-webgpu` or `femtovg-webgl2` in `urivf.renderProfiles`; other apps ship no femtovg binary. `npm run build:sdk` compiles the crate to one WASM module, runs the pinned wasm-bindgen and writes the runtime with its manifest and license notices into the package. The SDK imports its femtovg backend only for a view on a femtovg profile, and that backend opens the runtime through the package's loader. The runtime lays out text and draws its glyphs, decodes images, draws captures and answers path queries itself, so a femtovg view loads no CanvasKit. The SDK rejects unsupported frames before submission. [Package](femtovg-web/README.md) · [Engine build](../eng/build-femtovg.mjs) · [SDK display](../sdk/src/backends/browser/engine/display.ts)
 
-Set `urivf.renderProfiles` to `["ganesh-webgl2", "femtovg-webgpu", "femtovg-webgl2"]` and rebuild for a three-way comparison. Open with `?profile=femtovg-webgpu` or `?profile=femtovg-webgl2`. Remove the query and any SDK override to return to the first profile. Omitting the setting restores a Ganesh-only build.
+## Skia Graphite
+
+`graphite-web/` draws the same frames with Skia Graphite on a WebGPU canvas. An app opts in with `graphite-webgpu`. Its module holds SkParagraph and Skia's image codecs, so a view needs neither CanvasKit nor femtovg. It is driven by the SDK classes that drive femtovg, reads the wire with the same Rust crate, [`frame-wire`](frame-wire/rust/lib.rs), and runs the SkSL of an effect where femtovg needs WGSL. Skia is compiled from source with the WASI SDK, so `npm run build:sdk` leaves the module out: an app that lists the profile builds it, or `npm run build --workspace @urivf/graphite-web` does. [Package](graphite-web/README.md) · [Engine build](../eng/build-graphite.mjs) · [Differences from Ganesh](graphite-web/README.md#differences-from-ganesh)
+
+## Comparing profiles
+
+Set `urivf.renderProfiles` to `["ganesh-webgl2", "femtovg-webgpu", "femtovg-webgl2", "graphite-webgpu"]` and rebuild. Open with `?profile=femtovg-webgpu`, `?profile=femtovg-webgl2` or `?profile=graphite-webgpu`. Remove the query and any SDK override to return to the first profile. Omitting the setting restores a Ganesh-only build.
 
 | Profile | Execution | Constraints |
 | --- | --- | --- |
 | Ganesh WebGL2 | direct and browser workers | Default |
 | femtovg WebGPU | direct | Secure context and adapter |
 | femtovg WebGL2 | direct | HTML canvas, in-app dialogs |
+| Graphite WebGPU | direct | Secure context and adapter, WebAssembly tail calls and `exnref` |
 
-Ganesh has run in Windows Chromium, WebView2 and WebView 109 of an Android 13 x64 emulator, which has no WebGPU. The femtovg profiles have run in Windows Chromium and WebView2. Physical Android devices remain unverified.
+All four profiles have run in Windows Chromium and WebView2. `ganesh-webgl2` and `femtovg-webgl2` have run in WebView 109 of an Android 13 x64 emulator, which has no WebGPU. One physical Android device, a Galaxy S25 with WebView 159, has run all four profiles; Graphite was checked there with one sample app, Testbed 3. Neither femtovg nor Graphite has been tested on Apple platforms or Linux. [Comparison of the four profiles, in Korean](../../work5.md#결과)
 
-femtovg resolves auto to direct. It rejects explicit worker requests, missing WGSL counterparts and unsupported effects. No automatic renderer switching occurs. Native control overlays still use the Skia foreground package, which consumes the shape subset of Web wire v2. See [platform results](../../history/26/12/19/work5-summary.md#플랫폼별-확인-결과) and the [support table](../sdk/src/backends/browser/femtovg/support.ts).
+femtovg and Graphite resolve auto to direct and reject explicit worker requests. femtovg refuses effects without WGSL, and each refuses what its support table names. No automatic renderer switching occurs. Native control overlays still use the Skia foreground package, which consumes the shape subset of Web wire v2. See [platform results](../../history/26/12/19/work5-summary.md#플랫폼별-확인-결과) and the support tables of [femtovg](../sdk/src/backends/browser/femtovg/support.ts) and [Graphite](../sdk/src/backends/browser/graphite/support.ts).
 
 ## Taffy layout
 

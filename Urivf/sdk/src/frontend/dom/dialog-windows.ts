@@ -143,6 +143,8 @@ export function webDialogWindows(
             ...(options.renderProfiles ? { renderProfiles: options.renderProfiles } : {}),
             ...(options.femtovgRoot ? { femtovgRoot: options.femtovgRoot } : {}),
             ...(options.femtovgManifest ? { femtovgManifest: options.femtovgManifest } : {}),
+            ...(options.graphiteRoot ? { graphiteRoot: options.graphiteRoot } : {}),
+            ...(options.graphiteManifest ? { graphiteManifest: options.graphiteManifest } : {}),
             ...(options.profile ? { profile: options.profile } : {}),
             ...(options.renderMode ? { renderMode: options.renderMode } : {}),
             ...(options.preserveDrawingBuffer === undefined

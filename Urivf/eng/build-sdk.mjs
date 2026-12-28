@@ -36,6 +36,7 @@ export async function buildSdk(signal) {
           '@urivf/tooling-contracts',
           '@urivf/skia-web',
           '@urivf/femtovg-web',
+          '@urivf/graphite-web',
         ].includes(pkg.manifest.name)),
   );
   const typescript = new Set(inputs.map(([name]) => name));
@@ -54,7 +55,7 @@ export async function buildSdk(signal) {
       generator,
       path.join(root, 'Urivf/dist/version.js'),
       path.join(sdk, 'dist/version.js'),
-      ...['providers', 'compatibility', 'cohorts'].map((name) =>
+      ...['providers', 'compatibility', 'cohorts', 'render-profiles'].map((name) =>
         path.join(sdk, 'dist/runtime', name + '.js'),
       ),
     ].map(sha256),

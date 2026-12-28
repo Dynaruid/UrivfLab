@@ -19,17 +19,18 @@ const names = {
   sdk: 'urivf-sdk-',
   web: 'urivf-skia-web-',
   femtovg: 'urivf-femtovg-web-',
+  graphite: 'urivf-graphite-web-',
   vite: 'urivf-vite-',
   cli: 'urivf-cli-',
   'tooling-contracts': 'urivf-tooling-contracts-',
 };
 // Supply names whose package name differs: the renderer packages, which an app installs only
 // for the render profiles it declares.
-const renderers = { web: 'skia-web', femtovg: 'femtovg-web' };
+const renderers = { web: 'skia-web', femtovg: 'femtovg-web', graphite: 'graphite-web' };
 /** The supply names of the renderers an app's profiles draw with, and of those they do not. */
 function rendererSupply(config) {
-  const { ganesh, femtovg } = suppliedRenderers(config);
-  const used = { web: ganesh, femtovg };
+  const { ganesh, femtovg, graphite } = suppliedRenderers(config);
+  const used = { web: ganesh, femtovg, graphite };
   return {
     required: Object.keys(names).filter((name) => !Object.hasOwn(renderers, name) || used[name]),
     excluded: Object.keys(renderers)
@@ -162,6 +163,7 @@ export function supplyRunner({ app, packages, reuseCurrent = false }) {
     '@urivf/sdk': refs.sdk,
     ...(refs.web ? { '@urivf/skia-web': refs.web } : {}),
     ...(refs.femtovg ? { '@urivf/femtovg-web': refs.femtovg } : {}),
+    ...(refs.graphite ? { '@urivf/graphite-web': refs.graphite } : {}),
     '@urivf/vite': refs.vite,
     '@urivf/cli': refs.cli,
     '@urivf/tooling-contracts': refs['tooling-contracts'],

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import type { FemtovgApi, FemtovgRuntimeManifest } from '@urivf/femtovg-web/loader';
+import type { EngineApi, EngineRuntimeManifest } from '@urivf/core/hosting/engine-module';
+import type { FemtovgRuntimeManifest } from '@urivf/femtovg-web/loader';
+import type { GraphiteRuntimeManifest } from '@urivf/graphite-web/loader';
 import { createProviderRegistry } from '../../runtime/providers.ts';
 import type { ProviderProfile } from '../../runtime/providers.ts';
 import {
@@ -51,6 +53,10 @@ export interface WebRenderSupply {
   readonly femtovgRoot?: URL;
   /** The manifest in that directory. The SDK fetches it when a femtovg profile is selected. */
   readonly femtovgManifest?: FemtovgRuntimeManifest;
+  /** Directory of the Graphite runtime, when the build ships its profile. */
+  readonly graphiteRoot?: URL;
+  /** The manifest in that directory. The SDK fetches it when the profile is selected. */
+  readonly graphiteManifest?: GraphiteRuntimeManifest;
 }
 
 /** Where a build serves CanvasKit, and the manifest that pins its files once it is known. */
@@ -59,11 +65,17 @@ export interface CanvasKitSupply {
   readonly manifest?: CanvasKitManifest;
 }
 
-/** Where a build serves the femtovg runtime and the manifest that pins its files. */
-export interface FemtovgSupply {
+/** Where a build serves the runtime of another renderer and the manifest that pins its files. */
+export interface EngineSupply {
   readonly root: URL;
-  readonly manifest: FemtovgRuntimeManifest;
+  readonly manifest: EngineRuntimeManifest;
 }
+
+/** What a build says of the runtime of each renderer that draws without CanvasKit. */
+const engines = Object.freeze({
+  'femtovg-wgpu': { name: 'femtovg', root: 'femtovgRoot', manifest: 'femtovgManifest' },
+  'skia-graphite': { name: 'Graphite', root: 'graphiteRoot', manifest: 'graphiteManifest' },
+} as const);
 
 const manifests = new Map<string, Promise<unknown>>();
 
@@ -82,11 +94,6 @@ function readManifest<T>(url: string, label: string): Promise<T> {
   return manifest as Promise<T>;
 }
 
-/** The manifest a build serves next to its femtovg runtime. */
-export function readFemtovgManifest(root: URL): Promise<FemtovgRuntimeManifest> {
-  return readManifest(new URL('manifest.json', root).href, 'femtovg runtime');
-}
-
 /** The manifest a build serves next to its CanvasKit runtime. */
 export function readCanvasKitManifest(root: URL): Promise<CanvasKitManifest> {
   return readManifest(new URL('native-manifest.json', root).href, 'CanvasKit runtime');
@@ -102,16 +109,17 @@ export interface WebRenderChoice {
   /** The requested mode, with `auto` resolved where the profile has one route. */
   readonly renderMode: WebRenderMode;
   /**
-   * The CanvasKit runtime of a Ganesh profile, with its manifest already read. A femtovg choice
+   * The CanvasKit runtime of a Ganesh profile, with its manifest already read. Another choice
    * has none, even where the build also ships CanvasKit for another profile.
    */
   readonly canvasKit?: CanvasKitSupply;
-  readonly femtovg?: { readonly api: FemtovgApi; readonly supply: FemtovgSupply };
+  /** The GPU API and the runtime of a profile that draws without CanvasKit. */
+  readonly engine?: { readonly api: EngineApi; readonly supply: EngineSupply };
 }
 
 const modes: readonly WebRenderMode[] = ['direct', 'auto', 'worker-transfer', 'worker-shared'];
 
-/** The profile a view would use, and whether it needs the femtovg runtime. */
+/** The profile a view would use, and the runtime it needs in place of CanvasKit. */
 function requestedWebRenderProfile(
   supply: Pick<WebRenderSupply, 'renderProfiles'>,
   requestedProfile: string | undefined,
@@ -120,10 +128,11 @@ function requestedWebRenderProfile(
     ? [...supply.renderProfiles]
     : [defaultWebRenderProfile];
   const id = requestedProfile ?? supplied[0]!;
+  const renderer = isWebRenderProfile(id) ? webRenderProfiles[id].renderer : undefined;
   return {
     id,
     supplied,
-    femtovg: isWebRenderProfile(id) && webRenderProfiles[id].renderer === 'femtovg-wgpu',
+    engine: renderer && renderer !== 'skia-ganesh' ? engines[renderer] : undefined,
   };
 }
 
@@ -138,7 +147,7 @@ export async function selectWebRender(
   requestedProfile: string | undefined,
   requestedMode: WebRenderMode | undefined,
 ): Promise<WebRenderChoice> {
-  const { id, supplied, femtovg } = requestedWebRenderProfile(supply, requestedProfile);
+  const { id, supplied, engine } = requestedWebRenderProfile(supply, requestedProfile);
   const alternatives = supplied.filter((profile) => profile !== id);
   const fail = (stage: string, detail: string, cause?: unknown) =>
     new WebRenderProfileError(
@@ -159,28 +168,34 @@ export async function selectWebRender(
   const mode = requestedMode ?? 'direct';
   if (!modes.includes(mode)) throw new Error('Unknown Web render mode');
   const canvasKitRoot = supply.canvasKitRoot;
-  let femtovgSupply: FemtovgSupply | undefined;
+  let engineSupply: EngineSupply | undefined;
   let canvasKit: CanvasKitSupply | undefined;
   // What the runtime of the selected profile ships.
   let artifacts: readonly unknown[] | undefined;
-  if (femtovg) {
-    if (!supply.femtovgRoot)
-      throw fail('selection', 'this build does not say where its femtovg runtime is');
+  if (engine) {
+    const root = supply[engine.root];
+    if (!root)
+      throw fail('selection', `this build does not say where its ${engine.name} runtime is`);
     if (mode === 'worker-transfer' || mode === 'worker-shared')
       throw fail(
         'selection',
-        `render mode ${mode} runs the Ganesh render worker and femtovg draws on the main thread; ` +
-          'use direct or auto',
+        `render mode ${mode} runs the Ganesh render worker and ${engine.name} draws on the main ` +
+          'thread; use direct or auto',
       );
     try {
-      femtovgSupply = {
-        root: supply.femtovgRoot,
-        manifest: supply.femtovgManifest ?? (await readFemtovgManifest(supply.femtovgRoot)),
+      engineSupply = {
+        root,
+        manifest:
+          supply[engine.manifest] ??
+          (await readManifest<EngineRuntimeManifest>(
+            new URL('manifest.json', root).href,
+            engine.name + ' runtime',
+          )),
       };
     } catch (error) {
       throw fail('missing-file', detail(error), error);
     }
-    artifacts = femtovgSupply.manifest?.files;
+    artifacts = engineSupply.manifest?.files;
   } else {
     if (!canvasKitRoot)
       throw fail('selection', 'this build does not say where its CanvasKit runtime is');
@@ -216,14 +231,14 @@ export async function selectWebRender(
     requestedMode: mode,
     ...(canvasKit ? { canvasKit } : {}),
   };
-  return femtovgSupply
+  return engineSupply
     ? {
         ...choice,
         // `auto` has one route here.
         renderMode: 'direct',
-        femtovg: {
+        engine: {
           api: profile.identity.gpuBackend === 'webgpu' ? 'webgpu' : 'webgl2',
-          supply: femtovgSupply,
+          supply: engineSupply,
         },
       }
     : { ...choice, renderMode: mode };

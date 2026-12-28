@@ -5,18 +5,20 @@
 //
 // Needs `npm run build:sdk` first and a GPU that Chromium can use headless.
 //
-// - A build that supplies the femtovg runtime and no CanvasKit opens a view of shapes on both
-//   femtovg profiles, resizes it and opens a second view, while every CanvasKit request is
-//   blocked and counted: there must be none. The view decodes an image, captures a picture,
-//   reads the capture back and asks a path query, and draws the image and the capture; it
-//   lays out Korean and English with the fonts of the build, draws the lines as glyphs, and
-//   breaks them again at another width. Each profile draws with the wgpu backend of its own
-//   API, and with one API taken from the browser the other profile still opens while the
+// - A build that supplies the runtime of femtovg, or of Graphite, and no CanvasKit opens a view of
+//   shapes on each of its profiles, resizes it and opens a second view, while every request for
+//   another renderer is blocked and counted: there must be none. The view decodes an image,
+//   captures a picture, reads the capture back and asks a path query, and draws the image and the
+//   capture; it lays out Korean and English with the fonts of the build, draws the lines as
+//   glyphs, and breaks them again at another width. Each profile draws with the wgpu backend of
+//   its own API, and with one API taken from the browser the other profile still opens while the
 //   profile that needs it fails at its own stage.
-// - A build that supplies both renderers opens a femtovg view with text and asks nothing of
-//   CanvasKit for it, though nothing blocks the request.
-// - A build that supplies CanvasKit alone opens the Ganesh profile without one request for
-//   femtovg, and refuses a femtovg profile before it reads any manifest.
+// - A view on each WebGPU profile is opened and closed over and over: what it made on the GPU and
+//   the memory of the module stop growing.
+// - A build that supplies every renderer opens a view with text on each of these profiles and asks
+//   nothing of another renderer for it, though nothing blocks the request.
+// - A build that supplies CanvasKit alone opens the Ganesh profile without one request for the
+//   others, and refuses a femtovg and a Graphite profile before it reads any manifest.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -33,6 +35,7 @@ function importMap() {
   const imports = {
     '@urivf/skia-web/library': '/Urivf/engine/skia-web/dist/library.js',
     '@urivf/femtovg-web/loader': '/Urivf/engine/femtovg-web/dist/loader.js',
+    '@urivf/graphite-web/loader': '/Urivf/engine/graphite-web/dist/loader.js',
     '@noble/hashes/': '/node_modules/@noble/hashes/',
     // App start imports React for `registerApplication` only, which this page never calls.
     react: '/stub/react.js',
@@ -102,6 +105,18 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const colors = { ground: [16, 32, 64], first: [255, 0, 0], last: [0, 255, 0] };
 const canvasKitRequest = /canvaskit|native-manifest|skia-web|\/browser\/ganesh\/|borrowed/;
 const femtovgRequest = /femtovg/;
+const graphiteRequest = /graphite/;
+const either = (...patterns) => new RegExp(patterns.map(({ source }) => source).join('|'));
+/** The build that supplies each profile alone, and what a view on it must never ask for. */
+const profiles = {
+  'femtovg-webgpu': { build: 'femtovg', foreign: either(canvasKitRequest, graphiteRequest) },
+  'femtovg-webgl2': { build: 'femtovg', foreign: either(canvasKitRequest, graphiteRequest) },
+  'graphite-webgpu': { build: 'graphite', foreign: either(canvasKitRequest, femtovgRequest) },
+};
+const runtimeFile = {
+  femtovg: '/runtime/femtovg-web.wasm',
+  graphite: '/runtime/graphite-web.wasm',
+};
 
 /** A page of one build, with every request it makes recorded. */
 async function openPage(browser, build, blocked, init) {
@@ -124,6 +139,60 @@ async function openPage(browser, build, blocked, init) {
     await delay(100);
   assert.deepEqual(state.errors, [], build + ' page loads');
   return state;
+}
+
+/**
+ * Runs in the page before its scripts. `gpuMemory()` then tells the bytes of the WebGPU textures
+ * and buffers that are neither destroyed nor collected, and those of the largest module memory.
+ */
+function countGpuMemory() {
+  const live = new Map();
+  const collected = new FinalizationRegistry((id) => live.delete(id));
+  let next = 0;
+  const track = (name, size) => {
+    const create = GPUDevice.prototype[name];
+    GPUDevice.prototype[name] = function (descriptor) {
+      const made = create.call(this, descriptor);
+      const id = next++;
+      live.set(id, size(descriptor));
+      collected.register(made, id);
+      const destroy = made.destroy;
+      made.destroy = function () {
+        live.delete(id);
+        return destroy.call(this);
+      };
+      return made;
+    };
+  };
+  track('createBuffer', ({ size }) => size);
+  track('createTexture', ({ size, format, sampleCount = 1, mipLevelCount = 1 }) => {
+    const [width, height = 1, layers = 1] = Array.isArray(size)
+      ? size
+      : [size.width, size.height, size.depthOrArrayLayers];
+    const texel = format.startsWith('r8') ? 1 : format.startsWith('rgba16') ? 8 : 4;
+    return width * height * layers * texel * sampleCount * (mipLevelCount > 1 ? 4 / 3 : 1);
+  });
+  const memories = [];
+  for (const name of ['instantiate', 'instantiateStreaming']) {
+    const start = WebAssembly[name];
+    WebAssembly[name] = async function (...args) {
+      const started = await start.apply(this, args);
+      const { memory } = (started.instance ?? started).exports;
+      if (memory) memories.push(memory);
+      return started;
+    };
+  }
+  window.gpuMemory = async () => {
+    // Collected objects are told of in later tasks.
+    for (let turn = 0; turn < 4; turn++) {
+      window.gc();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+    return {
+      live: Math.round([...live.values()].reduce((sum, bytes) => sum + bytes, 0)),
+      module: Math.max(...memories.map((memory) => memory.buffer.byteLength)),
+    };
+  };
 }
 
 /** Waits until the view shows its shapes where its present size puts them. */
@@ -196,7 +265,11 @@ async function words({ tab }, name, width, label) {
 }
 
 /** The surface description of each profile names the wgpu backend that draws it. */
-const wgpuBackend = { 'femtovg-webgpu': /^wgpu BrowserWebGpu /, 'femtovg-webgl2': /^wgpu Gl / };
+const wgpuBackend = {
+  'femtovg-webgpu': /^wgpu BrowserWebGpu /,
+  'femtovg-webgl2': /^wgpu Gl /,
+  'graphite-webgpu': /^Skia Graphite on wgpu BrowserWebGpu /,
+};
 /** A browser without one of the two APIs. */
 const without = {
   WebGPU: () => {
@@ -213,12 +286,17 @@ const without = {
 const browser = await chromium.launch({
   channel: 'chromium',
   headless: true,
-  args: ['--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu'],
+  args: [
+    '--enable-gpu',
+    '--ignore-gpu-blocklist',
+    '--enable-unsafe-webgpu',
+    '--js-flags=--expose-gc',
+  ],
 });
 try {
   // A build that supplies no CanvasKit.
-  for (const profile of ['femtovg-webgpu', 'femtovg-webgl2']) {
-    const page = await openPage(browser, 'femtovg', canvasKitRequest);
+  for (const [profile, { build, foreign }] of Object.entries(profiles)) {
+    const page = await openPage(browser, build, foreign);
     const { tab } = page;
     assert.deepEqual(
       await tab.evaluate((id) => window.openView('first', 300, 200, id), profile),
@@ -231,7 +309,7 @@ try {
     assert.equal(first.rendering.path, 'direct');
     assert.equal(first.canvas.urivfRenderProfile, profile);
     assert.match(first.rendering.gpu, wgpuBackend[profile], profile + ' draws with its own API');
-    // Every service is femtovg's own: a build without CanvasKit lacks none.
+    // Every service is the renderer's own: a build without CanvasKit lacks none.
     assert.deepEqual(first.rendering.borrowedServices, []);
     assert.deepEqual(first.rendering.unavailableServices, []);
     assert.ok(first.rendering.gpuRetired > 0 && first.rendering.drawnCommands === 3);
@@ -248,7 +326,7 @@ try {
       assert.equal(view.rendering.unsupportedCommands, 0);
     }
 
-    // Text, images and path queries are femtovg's own. None of it asks anything of CanvasKit.
+    // So are text, images and path queries. None of it asks anything of CanvasKit.
     const services = await tab.evaluate(() => window.requestServices('second'));
     assert.deepEqual(services.text, { ok: true }, profile + ' text');
     assert.deepEqual(services.image, { ok: true }, profile + ' image');
@@ -303,26 +381,38 @@ try {
     const narrow = await words(page, 'first', 90, profile + ' narrow');
     assert.ok(narrow.lines.length > 1, profile + ' breaks at a narrower width');
     const written = await state(page, 'first');
-    assert.ok(written.rendering.glyphs > 0 && written.rendering.paragraphRequests > 0);
+    // Skia draws a paragraph whole and does not say how many glyphs it holds.
+    assert.ok(build === 'graphite' || written.rendering.glyphs > 0);
+    assert.ok(written.rendering.paragraphRequests > 0);
     assert.deepEqual(written.rendering.failures, [], profile + ' after text');
     assert.equal(written.rendering.unsupportedCommands, 0);
 
+    // One of two views closes, and the other draws on with its text, image and capture.
+    await tab.evaluate(() => window.closeViews(['second']));
+    await tab.evaluate(() => window.resizeView('first', 320, 210));
+    await drawn(page, 'first', profile + ' after the other view closed');
+    const alone = await words(page, 'first', 300, profile + ' after the other view closed');
+    assert.deepEqual(alone.lines, wide.lines);
+    const left = await state(page, 'first');
+    assert.deepEqual(left.rendering.failures, [], profile + ' after the other view closed');
+    assert.deepEqual(left.errors, []);
+
     await tab.evaluate(() => window.closeViews());
-    assert.deepEqual(page.blocked, [], profile + ' asks nothing of CanvasKit');
+    assert.deepEqual(page.blocked, [], profile + ' asks nothing of another renderer');
     assert.deepEqual(
-      page.requests.filter((url) => canvasKitRequest.test(url)),
+      page.requests.filter((url) => foreign.test(url)),
       [],
     );
     assert.ok(
-      page.requests.some((url) => url.endsWith('/femtovg/backend.js')) &&
-        page.requests.some((url) => url.endsWith('/runtime/femtovg-web.wasm')),
-      'the femtovg backend and runtime were fetched',
+      page.requests.some((url) => url.endsWith(`/${build}/backend.js`)) &&
+        page.requests.some((url) => url.endsWith(runtimeFile[build])),
+      `the ${build} backend and runtime were fetched`,
     );
     assert.deepEqual(page.errors, [], profile);
     console.log(profile, 'without CanvasKit:', {
       gpu: first.rendering.gpu,
       views: 2,
-      canvasKitRequests: page.blocked.length,
+      otherRequests: page.blocked.length,
     });
     await tab.close();
   }
@@ -362,32 +452,109 @@ try {
     await tab.close();
   }
 
-  // A build that supplies both renderers: a femtovg view takes nothing from CanvasKit, with
-  // nothing in its way.
-  for (const profile of ['femtovg-webgpu', 'femtovg-webgl2']) {
-    const page = await openPage(browser, 'both');
+  // With the only API of its only profile gone, a Graphite build opens nothing and says why.
+  {
+    const page = await openPage(
+      browser,
+      'graphite',
+      profiles['graphite-webgpu'].foreign,
+      without.WebGPU,
+    );
+    const refused = await page.tab.evaluate(() => window.openView('first', 300, 200));
+    assert.equal(refused.error?.name, 'WebRenderProfileError');
+    assert.equal(refused.error.stage, 'webgpu-unavailable');
+    assert.equal(refused.error.profile, 'graphite-webgpu');
+    assert.deepEqual(page.blocked, []);
+    // Its mode is direct; the render worker belongs to Ganesh and is refused before a manifest.
+    const before = page.requests.length;
+    for (const mode of ['worker-transfer', 'worker-shared']) {
+      const worker = await page.tab.evaluate(
+        (each) => window.openView('worker', 300, 200, 'graphite-webgpu', each),
+        mode,
+      );
+      assert.equal(worker.error?.stage, 'selection', mode);
+      assert.match(worker.error.message, /Ganesh render worker/);
+    }
+    assert.deepEqual(page.requests.slice(before), []);
+    console.log('graphite-webgpu without WebGPU: refused at', refused.error.stage);
+    await page.tab.close();
+  }
+
+  // Views that come and go leave nothing behind on the GPU or in the module.
+  for (const profile of ['graphite-webgpu', 'femtovg-webgpu']) {
+    const page = await openPage(browser, profiles[profile].build, undefined, countGpuMemory);
+    const rounds = [];
+    for (let round = 1; round <= 12; round++) {
+      const name = 'round ' + round;
+      const opened = await page.tab.evaluate(
+        ([name, profile]) => window.openView(name, 300, 200, profile),
+        [name, profile],
+      );
+      assert.equal(opened.error, undefined, opened.error?.message);
+      await drawn(page, name, `${profile} ${name}`);
+      await page.tab.evaluate((view) => window.useResources(view), name);
+      const open = await page.tab.evaluate(() => window.gpuMemory());
+      await page.tab.evaluate(() => window.closeViews());
+      const closed = await page.tab.evaluate(() => window.gpuMemory());
+      rounds.push({ open: open.live, closed: closed.live, module: closed.module });
+    }
+    const [warm, last] = [rounds[5], rounds[11]];
+    console.log(profile, 'opened 12 times:', JSON.stringify({ first: rounds[0], warm, last }));
+    assert.ok(last.closed <= warm.closed, 'what closed views leave on the GPU does not grow');
+    assert.equal(last.module, warm.module, 'the memory of the module does not grow');
+    // Hidden with a frame on its way and closed at once, then opened again.
+    for (const name of ['hidden', 'shown again']) {
+      assert.deepEqual(
+        await page.tab.evaluate(
+          ([name, profile]) => window.openView(name, 300, 200, profile),
+          [name, profile],
+        ),
+        {},
+      );
+      await drawn(page, name, `${profile} ${name}`);
+      const closed = await page.tab.evaluate(async (hidden) => {
+        const show = hidden ? await window.hideAndClose() : undefined;
+        if (!hidden) await window.closeViews();
+        const memory = await window.gpuMemory();
+        show?.();
+        return memory;
+      }, name === 'hidden');
+      assert.ok(closed.live <= warm.closed, `${name}: the closed view leaves nothing on the GPU`);
+    }
+    assert.deepEqual(page.errors, []);
+    await page.tab.close();
+  }
+
+  // A build that supplies every renderer: a view takes nothing from another, with nothing in its
+  // way.
+  for (const [profile, { build, foreign }] of Object.entries(profiles)) {
+    const page = await openPage(browser, 'every');
     const { tab } = page;
     assert.deepEqual(
       await tab.evaluate((id) => window.openView('first', 300, 200, id), profile),
       {},
-      profile + ' opens beside CanvasKit',
+      profile + ' opens beside the others',
     );
-    await drawn(page, 'first', profile + ' beside CanvasKit');
-    const laid = await words(page, 'first', 300, profile + ' beside CanvasKit');
+    await drawn(page, 'first', profile + ' beside the others');
+    const laid = await words(page, 'first', 300, profile + ' beside the others');
     const first = await state(page, 'first');
     assert.equal(first.rendering.profile, profile);
     assert.deepEqual(first.rendering.borrowedServices, []);
     assert.deepEqual(first.rendering.unavailableServices, []);
     assert.deepEqual(first.rendering.failures, []);
-    assert.ok(first.rendering.glyphs > 0);
+    assert.ok(build === 'graphite' || first.rendering.glyphs > 0);
     await tab.evaluate(() => window.closeViews());
-    const asked = page.requests.filter((url) => canvasKitRequest.test(url));
-    assert.deepEqual(asked, [], profile + ' asks nothing of the CanvasKit its build supplies');
+    const asked = page.requests.filter((url) => foreign.test(url));
+    assert.deepEqual(
+      asked,
+      [],
+      profile + ' asks nothing of the other renderers its build supplies',
+    );
     assert.deepEqual(page.errors, [], profile);
-    console.log(profile, 'beside CanvasKit:', {
+    console.log(profile, 'beside the others:', {
       lines: laid.lines.length,
       glyphs: first.rendering.glyphs,
-      canvasKitRequests: asked.length,
+      otherRequests: asked.length,
     });
     await tab.close();
   }
@@ -413,24 +580,24 @@ try {
 
     // A profile the build does not supply is refused before any manifest is read.
     const before = page.requests.length;
-    const refused = await tab.evaluate(() =>
-      window.openView('femtovg', 200, 150, 'femtovg-webgpu'),
-    );
-    assert.equal(refused.error.name, 'WebRenderProfileError');
-    assert.equal(refused.error.stage, 'selection');
-    assert.match(refused.error.message, /does not supply its runtime files/);
+    for (const profile of Object.keys(profiles)) {
+      const refused = await tab.evaluate((id) => window.openView('other', 200, 150, id), profile);
+      assert.equal(refused.error.name, 'WebRenderProfileError');
+      assert.equal(refused.error.stage, 'selection');
+      assert.match(refused.error.message, /does not supply its runtime files/);
+    }
     assert.deepEqual(page.requests.slice(before), []);
 
     await tab.evaluate(() => window.closeViews());
     assert.deepEqual(
-      page.requests.filter((url) => femtovgRequest.test(url)),
+      page.requests.filter((url) => either(femtovgRequest, graphiteRequest).test(url)),
       [],
-      'a Ganesh build asks nothing of femtovg',
+      'a Ganesh build asks nothing of the others',
     );
     assert.deepEqual(page.errors, []);
-    console.log('ganesh-webgl2 without femtovg:', {
+    console.log('ganesh-webgl2 alone:', {
       gpu: first.rendering.gpu,
-      femtovgRequests: 0,
+      otherRequests: 0,
       fetched: page.requests.length,
     });
     await tab.close();

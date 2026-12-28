@@ -25,6 +25,7 @@ import { Icon } from '@urivf/core/framework/widgets/icon';
 import { Image } from '@urivf/core/framework/widgets/image';
 import { LayoutBuilder } from '@urivf/core/framework/widgets/layout-builder';
 import { PreferredSize } from '@urivf/core/framework/widgets/preferred-size';
+import { SafeArea } from '@urivf/core/framework/widgets/safe-area';
 import { ScrollController } from '@urivf/core/framework/widgets/scroll-controller';
 import { defaultScrollNotificationPredicate } from '@urivf/core/framework/widgets/scroll-notification';
 import { ClampingScrollPhysics } from '@urivf/core/framework/widgets/scroll-physics';
@@ -600,7 +601,7 @@ class HomeState extends RestorationMixin<Home> {
     return SizedBox.shrink();
   }
 
-  private bottomNavigation(scrollable: boolean): Widget {
+  private bottomNavigation(context: BuildContext, scrollable: boolean): Widget {
     const bar = new M.NavigationBar({
       destinations: barDestinations,
       selectedIndex: this.activeDestination,
@@ -610,9 +611,11 @@ class HomeState extends RestorationMixin<Home> {
         : {}),
     });
     if (!scrollable) return new ClipRect(bar);
+    // The bar pads its destinations above the system gesture area itself.
+    const height = 80 + MediaQuery.paddingOf(context).bottom;
     return new SizedBox(
       undefined,
-      80,
+      height,
       new ClipRect(
         new M.Scrollbar({
           controller: this.bottomScroll,
@@ -623,7 +626,13 @@ class HomeState extends RestorationMixin<Home> {
             controller: this.bottomScroll,
             primary: false,
             physics: new ClampingScrollPhysics(),
-            child: new SizedBox(destinations.length * navigationItemWidth, 80, bar),
+            child: MediaQuery.removePadding({
+              context,
+              removeLeft: true,
+              removeTop: true,
+              removeRight: true,
+              child: new SizedBox(destinations.length * navigationItemWidth, height, bar),
+            }),
           }),
         }),
       ),
@@ -725,7 +734,7 @@ class HomeState extends RestorationMixin<Home> {
                       ),
                     })
                   : SizedBox.shrink(),
-                new Expanded(this.body(wide)),
+                new Expanded(new SafeArea({ left: !wide, top: false, child: this.body(wide) })),
               ],
               { crossAlign: 'stretch' },
             ),
@@ -733,7 +742,7 @@ class HomeState extends RestorationMixin<Home> {
         ],
         { crossAlign: 'stretch' },
       ),
-      bottomNavigationBar: wide ? null : this.bottomNavigation(layout === 'scrollingBar'),
+      bottomNavigationBar: wide ? null : this.bottomNavigation(context, layout === 'scrollingBar'),
     });
   }
 }

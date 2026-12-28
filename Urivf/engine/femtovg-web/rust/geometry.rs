@@ -407,7 +407,7 @@ fn push_conic(path: &mut BezPath, p0: Point, p1: Point, p2: Point, weight: f64, 
 mod tests {
     use super::*;
     use crate::wire::op;
-    use crate::wire::tests::record;
+    use crate::wire::testing::record;
     use kurbo::{PathEl, Shape};
 
     fn verb(code: u32, values: &[f64]) -> Record {

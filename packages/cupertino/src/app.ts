@@ -16,7 +16,7 @@ import {
   AnnotatedRegion,
   systemUiOverlayStyleAnnotation,
 } from '@urivf/core/framework/widgets/annotated-region';
-import { SystemUiOverlayStyle } from '@urivf/core/services/system-ui-overlay-style';
+import { appSystemUiOverlayStyle } from '@urivf/core/services/system-ui-overlay-style';
 import { AppTheme } from '@urivf/core/framework/widgets/app-data';
 import { DefaultTextStyle } from '@urivf/core/framework/widgets/default-text-style';
 import { ScrollConfiguration } from '@urivf/core/framework/widgets/scroll-configuration';
@@ -138,10 +138,7 @@ export class CupertinoApp extends StatelessWidget {
                 );
                 return new AnnotatedRegion(styled, {
                   annotationType: systemUiOverlayStyleAnnotation,
-                  value:
-                    CupertinoTheme.brightnessOf(context) === 'dark'
-                      ? SystemUiOverlayStyle.light
-                      : SystemUiOverlayStyle.dark,
+                  value: appSystemUiOverlayStyle(CupertinoTheme.brightnessOf(context)),
                 });
               }),
             ),

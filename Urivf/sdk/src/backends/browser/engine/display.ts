@@ -21,53 +21,46 @@ import type {
 import { retainedBackingSize, webBackingSize } from '@urivf/core/hosting/web-surface';
 import type { WebBackingSize, WebSurfaceMetrics } from '@urivf/core/hosting/web-surface';
 import type {
-  FemtovgApi,
-  FemtovgEffectProgram,
-  FemtovgFrameResult,
-  FemtovgRuntime,
-  FemtovgSurface,
-  FemtovgTarget,
-  FemtovgTextureStats,
-  FemtovgUnsupported,
-} from '@urivf/femtovg-web/loader';
+  EngineApi,
+  EngineEffectProgram,
+  EngineFrameResult,
+  EngineRuntime,
+  EngineSurface,
+  EngineTarget,
+  EngineTextureStats,
+  EngineUnsupported,
+} from '@urivf/core/hosting/engine-module';
 import type { DirectDisplay, DisplayComposition } from '../direct-display.ts';
 import type { RenderFailureStage } from '../render-common.ts';
 import { stageResources } from '../render-resources.ts';
-import type { FemtovgSupply } from '../render-selection.ts';
-import type { FemtovgCaptureTarget, FemtovgImageSource } from './resources.ts';
-import type { FemtovgParagraphSource } from './text.ts';
+import type { WebEngine } from './engine.ts';
+import type { EngineCaptureTarget, EngineImageSource } from './resources.ts';
+import type { EngineParagraphSource } from './text.ts';
 
-/**
- * Starts the femtovg module, or returns the one already started. The loader keeps one module per
- * page, so preparing graphics at startup and opening a view later share it.
- */
-export async function loadFemtovgRuntime(supply: FemtovgSupply): Promise<FemtovgRuntime> {
-  // Only a view on a femtovg profile reaches this module, so no other view fetches the loader.
-  const { loadFemtovg } = await import('@urivf/femtovg-web/loader');
-  return loadFemtovg(supply.root, supply.manifest);
-}
+/** The errors of each renderer's loader and module. */
+const engineErrors = ['FemtovgError', 'GraphiteError'];
 
-/** The loader's failure stage, when `error` came from the femtovg loader or its module. */
-export function femtovgFailureStage(error: unknown): string | undefined {
+/** The loader's failure stage, when `error` came from a renderer's loader or its module. */
+export function engineFailureStage(error: unknown): string | undefined {
   const stage = (error as { name?: unknown; stage?: unknown } | null)?.stage;
-  return error instanceof Error && error.name === 'FemtovgError' && typeof stage === 'string'
+  return error instanceof Error && engineErrors.includes(error.name) && typeof stage === 'string'
     ? stage
     : undefined;
 }
 
-function unsupportedOf(error: unknown): FemtovgUnsupported | undefined {
-  return femtovgFailureStage(error) === 'frame-unsupported'
-    ? (error as { unsupported?: FemtovgUnsupported }).unsupported
+function unsupportedOf(error: unknown): EngineUnsupported | undefined {
+  return engineFailureStage(error) === 'frame-unsupported'
+    ? (error as { unsupported?: EngineUnsupported }).unsupported
     : undefined;
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** One report for a frame drawn on several surfaces. */
-function combined(results: readonly FemtovgFrameResult[]): FemtovgFrameResult {
+function combined(results: readonly EngineFrameResult[]): EngineFrameResult {
   const [first, ...rest] = results;
   if (!rest.length) return first!;
-  const effects = { ...first!.effects } as Record<keyof FemtovgFrameResult['effects'], number>;
+  const effects = { ...first!.effects } as Record<keyof EngineFrameResult['effects'], number>;
   let { drawn, paragraphs, glyphs, passes } = first!;
   for (const result of rest) {
     drawn += result.drawn;
@@ -96,7 +89,7 @@ type EffectProgramResolver = (gpu: string) => number;
 /** A platform-view foreground canvas and the surface that draws its part of each frame. */
 interface Foreground {
   readonly canvas: HTMLCanvasElement;
-  surface: FemtovgSurface | undefined;
+  surface: EngineSurface | undefined;
   /** Why the surface could not open; frames that need it are drawn whole instead. */
   failure: string | undefined;
   /** Identities of the entries the surface holds. */
@@ -109,22 +102,22 @@ interface Foreground {
 class CompositionError extends Error {}
 
 interface Entry extends NativeFrameResource {
-  readonly kind: FemtovgResourceKind;
+  readonly kind: EngineResourceKind;
   readonly resource: ResourceId;
   /** Wire bytes the surface holds for a picture; zero for other kinds. */
   readonly bytes: number;
 }
 
 /** What a frame can name. Only images, paragraphs and pictures reach the surface. */
-export type FemtovgResourceKind = 'image' | 'font' | 'paragraph' | 'picture';
+export type EngineResourceKind = 'image' | 'font' | 'paragraph' | 'picture';
 
 /**
- * Where a femtovg display reads what its frames name, one supplier per kind. Each belongs to
+ * Where a display reads what its frames name, one supplier per kind. Each belongs to
  * the service that holds that kind, so a service can change hands without the others.
  */
-export interface FemtovgResourceSuppliers {
+export interface EngineResourceSuppliers {
   /** The kind of a resource the view holds. Throws for one it does not hold. */
-  kindOf(resource: ResourceId): FemtovgResourceKind;
+  kindOf(resource: ResourceId): EngineResourceKind;
   readonly pictures: {
     /** The frame recorded for a picture. */
     frame(resource: ResourceId): PaintFrame;
@@ -134,16 +127,16 @@ export interface FemtovgResourceSuppliers {
      * What a surface registers an image from: pixels of the view's store, decoded at the
      * size the image draws at, or the recording of a capture.
      */
-    source(resource: ResourceId): FemtovgImageSource;
+    source(resource: ResourceId): EngineImageSource;
     /** The display draws and reads the view's captures while it is open. */
-    setCaptureTarget(target: FemtovgCaptureTarget | undefined): void;
+    setCaptureTarget(target: EngineCaptureTarget | undefined): void;
   };
   readonly paragraphs: {
     /**
      * What a surface registers a paragraph from: the layout the view's store holds. The
      * surface takes it by identity, so no glyph is copied through JavaScript.
      */
-    source(resource: ResourceId): FemtovgParagraphSource;
+    source(resource: ResourceId): EngineParagraphSource;
   };
   /** Called with the key of each resource the view lets go of. */
   setRetirementListener(listener: ((key: string) => void) | undefined): void;
@@ -155,29 +148,29 @@ export interface FemtovgResourceSuppliers {
  */
 type Staged =
   | { readonly kind: 'picture'; readonly frame: PaintFrame }
-  | { readonly kind: 'image'; readonly image: FemtovgImageSource }
-  | { readonly kind: 'paragraph'; readonly paragraph: FemtovgParagraphSource }
+  | { readonly kind: 'image'; readonly image: EngineImageSource }
+  | { readonly kind: 'paragraph'; readonly paragraph: EngineParagraphSource }
   | { readonly kind: 'font' };
 
-export interface FemtovgDisplayOptions {
+export interface EngineDisplayOptions {
   readonly maxRasterScale?: number;
   /** Keep a larger backing across resizes, as the Ganesh surface does in a retained WebView. */
   readonly retainedBackingPixelLimit?: number;
 }
 
-export interface FemtovgDisplayReport {
+export interface EngineDisplayReport {
   failure(stage: RenderFailureStage, error: unknown): void;
   frame(
-    result: FemtovgFrameResult,
+    result: EngineFrameResult,
     encodedBytes: number,
     timing: { encode: number; stage: number; present: number },
   ): void;
   /** A frame was refused for commands the renderer cannot draw yet. */
-  refused(unsupported: FemtovgUnsupported): void;
+  refused(unsupported: EngineUnsupported): void;
   /** Picture bytes the surface holds, and bytes uploaded for the last frame. */
   resources(bytes: number, uploadBytes: number): void;
   /** Textures the surface holds after a frame. */
-  textures(stats: FemtovgTextureStats): void;
+  textures(stats: EngineTextureStats): void;
   /** The surface draws again after a device or context loss; the view needs a new frame. */
   recovered(): void;
   /** The surface is gone and this display cannot bring it back. */
@@ -185,8 +178,8 @@ export interface FemtovgDisplayReport {
 }
 
 /**
- * femtovg on WebGPU or WebGL2, through wgpu either way. Frames go to the module in the Web frame
- * wire; the suppliers give the pictures, images and paragraph layouts the frames name.
+ * A renderer's module on WebGPU or WebGL2, through wgpu either way. Frames go to the module in the
+ * Web frame wire; the suppliers give the pictures, images and paragraph layouts the frames name.
  *
  * `submit` checks a frame before anything reaches the GPU and keeps its lease only once the
  * GPU has the frame. The lease returns when every surface that drew the frame reports it
@@ -195,21 +188,21 @@ export interface FemtovgDisplayReport {
  * again; completions of an earlier surface never reach the view, because each surface reports
  * only the frames it received.
  */
-export class FemtovgDisplay implements DirectDisplay {
+export class EngineDisplay implements DirectDisplay {
   readonly failureStage: RenderFailureStage;
   description: string | undefined;
   private readonly events: RendererEvents;
   /** Frames the GPU holds, and the surfaces that have not finished each yet. */
   private readonly pending = new Map<
     number,
-    { lease: ResourceLease; started: number; waiting: Set<FemtovgSurface> }
+    { lease: ResourceLease; started: number; waiting: Set<EngineSurface> }
   >();
   /** Rejects each capture read the GPU has not answered yet. */
   private readonly reads = new Map<(error: unknown) => void, { error: unknown } | undefined>();
   /** Platform-view foregrounds by canvas, each with a surface of its own. */
   private readonly foregrounds = new Map<HTMLCanvasElement, Foreground>();
   /** Surfaces of foregrounds let go, kept until the GPU is done with the frames they drew. */
-  private readonly retiring = new Set<FemtovgSurface>();
+  private readonly retiring = new Set<EngineSurface>();
   /** Why the last accepted frame did not reach every platform-view layer. */
   private compositionFailure: string | undefined;
   private readonly entries = new Map<string, Entry>();
@@ -220,8 +213,8 @@ export class FemtovgDisplay implements DirectDisplay {
   private readonly programIds = new Map<string, number>();
   /** Programs the current surface holds. */
   private readonly registeredPrograms = new Set<number>();
-  private runtime: Pick<FemtovgRuntime, 'open'> | undefined;
-  private surface: FemtovgSurface | undefined;
+  private runtime: Pick<EngineRuntime, 'open'> | undefined;
+  private surface: EngineSurface | undefined;
   /** Counts the surfaces opened; a loss moves on to the next. */
   private generation = 0;
   private canvas: HTMLCanvasElement | undefined;
@@ -237,20 +230,23 @@ export class FemtovgDisplay implements DirectDisplay {
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
-    private readonly suppliers: FemtovgResourceSuppliers,
+    private readonly engine: Omit<WebEngine, 'textInks'>,
+    private readonly suppliers: EngineResourceSuppliers,
     private readonly owner: ViewOwner,
-    private readonly api: FemtovgApi,
-    private readonly loadRuntime: () => Promise<Pick<FemtovgRuntime, 'open'>>,
-    private readonly options: FemtovgDisplayOptions,
-    private readonly report: FemtovgDisplayReport,
+    private readonly api: EngineApi,
+    private readonly loadRuntime: () => Promise<Pick<EngineRuntime, 'open'>>,
+    private readonly options: EngineDisplayOptions,
+    private readonly report: EngineDisplayReport,
   ) {
-    this.failureStage = api === 'webgpu' ? 'femtovg-webgpu' : 'femtovg-webgl2';
+    const stage = engine.stages.surface[api];
+    if (!stage) throw new Error(`${engine.name} does not draw with ${api}`);
+    this.failureStage = stage;
     this.events = new RendererEvents(owner);
   }
 
   /** The stage a profile error names when this display could not open. */
   profileFailureStage(error: unknown): string {
-    return femtovgFailureStage(error) ?? this.failureStage;
+    return engineFailureStage(error) ?? this.failureStage;
   }
 
   private readonly staged = (resource: ResourceId): Staged => {
@@ -263,8 +259,8 @@ export class FemtovgDisplay implements DirectDisplay {
   };
 
   stageOf(error: unknown): RenderFailureStage {
-    return runtimeStages.includes(femtovgFailureStage(error) ?? '')
-      ? 'femtovg-runtime'
+    return runtimeStages.includes(engineFailureStage(error) ?? '')
+      ? this.engine.stages.runtime
       : this.failureStage;
   }
 
@@ -288,13 +284,13 @@ export class FemtovgDisplay implements DirectDisplay {
   }
 
   /** The surface a capture may draw on now. */
-  private drawable(): FemtovgSurface | undefined {
+  private drawable(): EngineSurface | undefined {
     return this.closed || this.lost || this.failed ? undefined : this.surface;
   }
 
   /** Whether `error` is a device or context loss, which the next surface recovers from. */
   private lostBy(error: unknown): boolean {
-    if (femtovgFailureStage(error) !== 'surface-lost' && !this.readLost()) return false;
+    if (engineFailureStage(error) !== 'surface-lost' && !this.readLost()) return false;
     this.lose();
     this.recover();
     return true;
@@ -304,7 +300,7 @@ export class FemtovgDisplay implements DirectDisplay {
    * Captures draw on the display's own surface, like any image a frame names: the surface
    * keeps the texture under the capture's identity, and only a read copies pixels back.
    */
-  private readonly captures: FemtovgCaptureTarget = {
+  private readonly captures: EngineCaptureTarget = {
     draw: (resource) => {
       const surface = this.drawable();
       if (!surface) return;
@@ -370,10 +366,10 @@ export class FemtovgDisplay implements DirectDisplay {
     for (const fail of this.reads.keys()) fail(new Error(reason));
   }
 
-  private install(surface: FemtovgSurface): void {
+  private install(surface: EngineSurface): void {
     this.registeredPrograms.clear();
     for (const [id, program] of builtinEffectPrograms) {
-      surface.registerProgram(id, JSON.parse(program) as FemtovgEffectProgram);
+      surface.registerProgram(id, JSON.parse(program) as EngineEffectProgram);
       this.registeredPrograms.add(id);
     }
     this.surface = surface;
@@ -387,18 +383,18 @@ export class FemtovgDisplay implements DirectDisplay {
    */
   private readonly programs = (gpu: string): number => {
     const surface = this.surface;
-    if (!surface) throw new Error('femtovg effect program without a surface');
+    if (!surface) throw new Error(`${this.engine.name} effect program without a surface`);
     return this.program(gpu, surface, this.registeredPrograms);
   };
 
-  private program(gpu: string, surface: FemtovgSurface, registered: Set<number>): number {
+  private program(gpu: string, surface: EngineSurface, registered: Set<number>): number {
     let id = this.programIds.get(gpu);
     if (id === undefined) {
       id = firstAppEffectProgram + this.programIds.size;
       this.programIds.set(gpu, id);
     }
     if (!registered.has(id)) {
-      surface.registerProgram(id, JSON.parse(gpu) as FemtovgEffectProgram);
+      surface.registerProgram(id, JSON.parse(gpu) as EngineEffectProgram);
       registered.add(id);
     }
     return id;
@@ -426,7 +422,7 @@ export class FemtovgDisplay implements DirectDisplay {
     this.foregrounds.set(canvas, (foreground = opening));
     const runtime = this.runtime;
     if (!runtime) {
-      opening.failure = 'The femtovg runtime is not loaded';
+      opening.failure = `The ${this.engine.name} runtime is not loaded`;
       return opening;
     }
     void runtime.open(canvas, this.api).then(
@@ -434,7 +430,7 @@ export class FemtovgDisplay implements DirectDisplay {
         // A foreground released or lost while it opened never draws with it.
         if (this.closed || this.foregrounds.get(canvas) !== opening) return surface.dispose();
         for (const [id, program] of builtinEffectPrograms) {
-          surface.registerProgram(id, JSON.parse(program) as FemtovgEffectProgram);
+          surface.registerProgram(id, JSON.parse(program) as EngineEffectProgram);
           opening.programs.add(id);
         }
         opening.surface = surface;
@@ -466,16 +462,16 @@ export class FemtovgDisplay implements DirectDisplay {
     this.disposeSurface(surface);
   }
 
-  private disposeSurface(surface: FemtovgSurface): void {
+  private disposeSurface(surface: EngineSurface): void {
     try {
       surface.dispose();
     } catch (error) {
-      this.report.failure('femtovg-frame', error);
+      this.report.failure(this.engine.stages.frame, error);
     }
   }
 
   /** Disposes a retiring surface, done or not: no frame waits for it any longer. */
-  private abandon(surface: FemtovgSurface): void {
+  private abandon(surface: EngineSurface): void {
     this.retiring.delete(surface);
     for (const pending of this.pending.values()) pending.waiting.delete(surface);
     this.disposeSurface(surface);
@@ -497,6 +493,7 @@ export class FemtovgDisplay implements DirectDisplay {
         const bytes = encodeFrame(frame, this.resolve, {
           format: 'web',
           programs: this.programsOn(foreground),
+          sksl: this.engine.sksl,
         });
         surface.registerPicture(entry.id, entry.generation, bytes);
         uploaded += bytes.byteLength;
@@ -511,6 +508,7 @@ export class FemtovgDisplay implements DirectDisplay {
           const bytes = encodeFrame(image.frame, this.resolve, {
             format: 'web',
             programs: this.programsOn(foreground),
+            sksl: this.engine.sksl,
           });
           surface.renderImage(entry.id, entry.generation, bytes, image.width, image.height);
           uploaded += bytes.byteLength;
@@ -551,7 +549,7 @@ export class FemtovgDisplay implements DirectDisplay {
 
   private readonly resolve = (resource: ResourceId): Entry => {
     const entry = this.entries.get(resourceKey(resource));
-    if (!entry) throw new Error('femtovg resource has not been registered');
+    if (!entry) throw new Error(`${this.engine.name} resource has not been registered`);
     return entry;
   };
 
@@ -560,11 +558,11 @@ export class FemtovgDisplay implements DirectDisplay {
    * it draws, dependencies first. Each entry is kept as soon as the surface holds it, so a failure part
    * way leaves nothing the surface does not know.
    */
-  private register(resources: readonly ResourceId[], surface: FemtovgSurface): number {
+  private register(resources: readonly ResourceId[], surface: EngineSurface): number {
     if (resources.every((resource) => this.entries.has(resourceKey(resource)))) return 0;
     const encoded = new Map<Entry, Uint8Array>(),
-      images = new Map<Entry, FemtovgImageSource>(),
-      paragraphs = new Map<Entry, FemtovgParagraphSource>();
+      images = new Map<Entry, EngineImageSource>(),
+      paragraphs = new Map<Entry, EngineParagraphSource>();
     let staged = 0;
     const entries = stageResources<Entry, Staged>(
       resources,
@@ -579,6 +577,7 @@ export class FemtovgDisplay implements DirectDisplay {
             recording = encodeFrame(source.image.frame, stage, {
               format: 'web',
               programs: this.programs,
+              sksl: this.engine.sksl,
             });
           }
           const entry = { ...identity(), kind: 'image' as const, resource, bytes: 0 };
@@ -597,9 +596,10 @@ export class FemtovgDisplay implements DirectDisplay {
         const bytes = encodeFrame(source.frame, stage, {
           format: 'web',
           programs: this.programs,
+          sksl: this.engine.sksl,
           allocate: (size) => {
             if (this.bytes + staged + size > pictureBytes)
-              throw new Error('femtovg picture byte budget');
+              throw new Error(`${this.engine.name} picture byte budget`);
             return new Uint8Array(size);
           },
         });
@@ -658,7 +658,7 @@ export class FemtovgDisplay implements DirectDisplay {
         else if (entry.kind === 'image') surface.releaseImage(entry.id);
         else if (entry.kind === 'paragraph') surface.releaseParagraph(entry.id);
       } catch (error) {
-        this.report.failure('femtovg-frame', error);
+        this.report.failure(this.engine.stages.frame, error);
       }
     }
   }
@@ -667,7 +667,7 @@ export class FemtovgDisplay implements DirectDisplay {
    * The backing to draw into and where the frame lands in it, or `undefined` when the view
    * needs more pixels than the GPU accepts.
    */
-  private target(metrics: WebSurfaceMetrics, surface: FemtovgSurface): FemtovgTarget | undefined {
+  private target(metrics: WebSurfaceMetrics, surface: EngineSurface): EngineTarget | undefined {
     const { scale, left, width, height } = webBackingSize(metrics, this.options.maxRasterScale);
     const max = surface.maxDimension;
     if (width > max || height > max) return;
@@ -713,7 +713,7 @@ export class FemtovgDisplay implements DirectDisplay {
     if (!target) {
       // The frame waits for a smaller view; the lease stays with the caller.
       this.report.failure(
-        'femtovg-frame',
+        this.engine.stages.frame,
         `The view needs a ${metrics.physicalWidth}x${metrics.physicalHeight} backing; ` +
           `this GPU accepts at most ${surface.maxDimension} pixels on each side`,
       );
@@ -739,12 +739,12 @@ export class FemtovgDisplay implements DirectDisplay {
           each.discard();
         } catch (error) {
           // A trapped module must not mask the original failure or skip the other surfaces.
-          this.report.failure('femtovg-frame', error);
+          this.report.failure(this.engine.stages.frame, error);
         }
       }
     };
     const timing = { encode: 0, stage: 0, present: 0 };
-    let result: FemtovgFrameResult, encodedBytes: number, uploadBytes: number;
+    let result: EngineFrameResult, encodedBytes: number, uploadBytes: number;
     try {
       uploadBytes = this.register(frame.resources, surface);
       const bytes = this.encodePart(frame, composition?.background, this.programs, timing);
@@ -788,7 +788,7 @@ export class FemtovgDisplay implements DirectDisplay {
         // the next frames draw whole.
         this.compositionFailure ??=
           'A platform-view foreground could not draw the frame: ' + message(error);
-        this.report.failure('femtovg-frame', error);
+        this.report.failure(this.engine.stages.frame, error);
         this.dropForeground(foreground);
       }
     }
@@ -802,7 +802,7 @@ export class FemtovgDisplay implements DirectDisplay {
     try {
       this.report.textures(surface.takeTextureStats());
     } catch (error) {
-      this.report.failure('femtovg-frame', error);
+      this.report.failure(this.engine.stages.frame, error);
     }
     this.schedule();
     return { status: 'accepted', submission: sequence };
@@ -831,7 +831,11 @@ export class FemtovgDisplay implements DirectDisplay {
     const part = range
       ? { ...frame, commands: platformViewDrawCommands(frame.commands, range) }
       : frame;
-    const bytes = encodeFrame(part, this.resolve, { format: 'web', programs });
+    const bytes = encodeFrame(part, this.resolve, {
+      format: 'web',
+      programs,
+      sksl: this.engine.sksl,
+    });
     timing.encode += performance.now() - start;
     return bytes;
   }
@@ -841,11 +845,11 @@ export class FemtovgDisplay implements DirectDisplay {
    * asked for and staged again.
    */
   private stage(
-    surface: FemtovgSurface,
+    surface: EngineSurface,
     bytes: Uint8Array,
-    target: FemtovgTarget,
+    target: EngineTarget,
     timing: { stage: number },
-  ): FemtovgFrameResult {
+  ): EngineFrameResult {
     const start = performance.now();
     try {
       return surface.stage(bytes, target);
@@ -860,8 +864,8 @@ export class FemtovgDisplay implements DirectDisplay {
    * thrown, so the view stops instead of building the same frame again.
    */
   private refuse(error: unknown): SubmitResult {
-    const stage = femtovgFailureStage(error);
-    this.report.failure('femtovg-frame', error);
+    const stage = engineFailureStage(error);
+    this.report.failure(this.engine.stages.frame, error);
     const unsupported = unsupportedOf(error);
     if (unsupported) this.report.refused(unsupported);
     if (stage === 'surface-lost' || this.readLost()) {
@@ -912,27 +916,27 @@ export class FemtovgDisplay implements DirectDisplay {
     if (!this.pending.size && !this.reads.size) return;
     const surfaces = [surface];
     for (const { surface: layer } of this.foregrounds.values()) if (layer) surfaces.push(layer);
-    const done: [FemtovgSurface, readonly number[]][] = [];
+    const done: [EngineSurface, readonly number[]][] = [];
     for (const each of [...this.retiring])
       try {
         // A retiring surface that is lost has no completions to give; its frames are let go.
         if (each.lost() !== undefined) this.abandon(each);
         else done.push([each, each.poll()]);
       } catch (error) {
-        this.report.failure('femtovg-frame', error);
+        this.report.failure(this.engine.stages.frame, error);
         this.abandon(each);
       }
     try {
       for (const each of surfaces) {
         done.push([each, each.poll()]);
         const fault = each.takeFault();
-        if (fault !== undefined) this.report.failure('femtovg-frame', fault);
+        if (fault !== undefined) this.report.failure(this.engine.stages.frame, fault);
       }
     } catch (error) {
       this.failed = true;
       this.clearTimer();
       this.failReads('The display stopped before the capture was read');
-      this.report.failure('femtovg-frame', error);
+      this.report.failure(this.engine.stages.frame, error);
       return;
     }
     if (this.readLost()) {
@@ -1022,7 +1026,7 @@ export class FemtovgDisplay implements DirectDisplay {
     try {
       previous?.dispose();
     } catch (error) {
-      this.report.failure('femtovg-frame', error);
+      this.report.failure(this.engine.stages.frame, error);
     }
     const now = performance.now();
     while (this.recoveries.length && now - this.recoveries[0]! > recoveryWindowMs)
@@ -1074,7 +1078,7 @@ export class FemtovgDisplay implements DirectDisplay {
     try {
       surface?.dispose();
     } catch (error) {
-      this.report.failure('femtovg-frame', error);
+      this.report.failure(this.engine.stages.frame, error);
     }
   }
 

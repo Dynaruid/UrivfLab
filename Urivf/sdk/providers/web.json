@@ -325,6 +325,70 @@
           "Direct presentation only; worker rendering, platform-view layers and device-loss recovery are not implemented"
         ]
       }
+    },
+    {
+      "id": "graphite-webgpu",
+      "cohorts": [
+        "web-react-dom-19.3.1"
+      ],
+      "identity": {
+        "target": "web",
+        "runtime": "browser",
+        "host": "react-dom",
+        "renderer": "skia-graphite",
+        "gpuBackend": "webgpu",
+        "gpuImplementation": "browser-webgpu",
+        "profile": "graphite-webgpu"
+      },
+      "status": "implemented",
+      "reason": "React DOM and Skia Graphite WebGPU implementation",
+      "executionOperatingSystems": [
+        "browser"
+      ],
+      "architectures": [
+        "wasm32"
+      ],
+      "artifactManifest": {
+        "entry": "@urivf/graphite-web/runtime/manifest.json",
+        "kind": "binary",
+        "required": [
+          "graphite-web.mjs",
+          "graphite-web.wasm"
+        ]
+      },
+      "nativeAbi": {
+        "host": null,
+        "graphite": 1
+      },
+      "wireAbi": 10,
+      "capabilities": {
+        "rendering": {
+          "admission": "bounded",
+          "completion": "gpu-retired",
+          "present": "unobserved",
+          "notifications": "submitted-and-retired",
+          "nativeIdentity": true,
+          "textRanges": true
+        },
+        "editing": {
+          "indexUnit": "utf16",
+          "composing": "observed",
+          "selectionDirection": "observed",
+          "nativeRevision": "observed"
+        },
+        "semantics": "dom"
+      },
+      "qualification": {
+        "status": "notVerified",
+        "scope": "Browser Skia Graphite/WebGPU implementation",
+        "architectures": [],
+        "evidence": [],
+        "limitations": [
+          "Needs WebGPU, WebAssembly tail calls and WebAssembly exception handling with exnref",
+          "Direct presentation only; the Ganesh render worker does not run it",
+          "Filters that read the scene are refused on commands that save no layer"
+        ]
+      }
     }
   ]
 }

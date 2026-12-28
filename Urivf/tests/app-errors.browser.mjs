@@ -32,9 +32,16 @@ const files = {
   '/canvaskit/canvaskit.js': path.join(canvasKit, '../bin/canvaskit.js'),
   '/canvaskit/canvaskit.wasm': path.join(canvasKit, '../bin/canvaskit.wasm'),
 };
-// Vite would rewrite the script of the femtovg runtime, whose bytes the SDK verifies.
-const femtovg = path.join(root, 'Urivf/engine/femtovg-web/dist/runtime');
-for (const name of fs.readdirSync(femtovg)) files['/femtovg/' + name] = path.join(femtovg, name);
+// Vite would rewrite the script of these runtimes, whose bytes the SDK verifies.
+const runtimes = {
+  femtovg: path.join(root, 'Urivf/engine/femtovg-web/dist/runtime'),
+  graphite: path.join(root, 'Urivf/engine/graphite-web/runtime'),
+};
+for (const [engine, directory] of Object.entries(runtimes)) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8'));
+  for (const name of ['manifest.json', ...manifest.files.map((file) => file.path)])
+    files[`/${engine}/${name}`] = path.join(directory, name);
+}
 const types = {
   '.js': 'text/javascript',
   '.mjs': 'text/javascript',
@@ -223,7 +230,7 @@ async function check(page, name) {
 
 const profiles = process.argv[2]
   ? [process.argv[2]]
-  : ['ganesh-webgl2', 'femtovg-webgpu', 'femtovg-webgl2'];
+  : ['ganesh-webgl2', 'femtovg-webgpu', 'femtovg-webgl2', 'graphite-webgpu'];
 let browser;
 try {
   await server.listen();

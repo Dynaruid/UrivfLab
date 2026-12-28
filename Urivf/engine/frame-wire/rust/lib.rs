@@ -6,6 +6,9 @@
 //! TypeScript `decodeWebFrame`: the order of those records, the rows each command declares,
 //! resource identities, flag masks, and the balance of saves and layers. The values inside an
 //! effect are read when an effect is drawn.
+//!
+//! The femtovg and Graphite renderers share this crate and nothing else: how a command is drawn
+//! is each renderer's own.
 
 use std::fmt;
 use std::ops::Range;
@@ -516,11 +519,13 @@ impl Parser<'_> {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+/// Builds the records and frames the tests of this crate and of the renderers read.
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use super::*;
 
-    pub(crate) fn record(op: u32, color: u32, values: &[f64]) -> Record {
+    /// A record of this opcode, without flags or a resource.
+    pub fn record(op: u32, color: u32, values: &[f64]) -> Record {
         let mut slots = [0.0; 6];
         slots[..values.len()].copy_from_slice(values);
         Record {
@@ -533,7 +538,8 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn encode(records: &[Record]) -> Vec<u8> {
+    /// The bytes of a 200 by 100 frame at scale 2 with these records.
+    pub fn encode(records: &[Record]) -> Vec<u8> {
         let length = HEADER_BYTES + records.len() * RECORD_BYTES;
         let mut bytes = Vec::with_capacity(length);
         for value in [MAGIC, VERSION, length as u32, records.len() as u32] {
@@ -555,12 +561,18 @@ pub(crate) mod tests {
     }
 
     /// A source-over fill paint.
-    pub(crate) fn fill(color: u32) -> Record {
+    pub fn fill(color: u32) -> Record {
         Record {
             flags: 3 << 6,
             ..record(op::PAINT, color, &[0.0, 4.0])
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{encode, fill, record};
+    use super::*;
 
     fn structure(records: &[Record]) -> Result<Vec<(u32, usize)>, WireError> {
         let frame = decode(&encode(records))?;

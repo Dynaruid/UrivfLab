@@ -72,10 +72,12 @@ export interface TauriWindowConfig {
   readonly clipboard?: { readonly read: boolean; readonly write: boolean };
   readonly haptics?: boolean;
   readonly androidBack?: boolean;
+  /** Status and navigation bar control on Android and iOS. On by default there. */
   readonly systemChrome?: boolean;
   /** Native iOS 26+ WebView effects. Each omitted edge defaults to hidden. */
   readonly scrollEdgeEffects?: TauriScrollEdgeEffects;
   readonly deviceServices?: readonly DeviceFeature[];
+  /** Insets of the Android system bars, cutout and keyboard. On by default there. */
   readonly safeArea?: boolean;
   readonly windowTitle?: boolean;
   /** Allow this window to use Desktop Acrylic on Windows 11. */

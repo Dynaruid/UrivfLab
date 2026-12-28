@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-/** What the header of an encoded image says, as the femtovg module read it. */
+/** What the header of an encoded image says, as the renderer's module read it. */
 export interface EncodedImageHeader {
   readonly mediaType: string;
   /** Size of the picture as it stands upright. */

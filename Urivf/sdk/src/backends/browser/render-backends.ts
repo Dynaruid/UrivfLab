@@ -8,7 +8,12 @@ import type { WebRenderChoice } from './render-selection.ts';
  * the code nor the runtime of a renderer its profile does not use.
  */
 export function importWebBackend(choice: WebRenderChoice): Promise<WebBackendModule> {
-  return choice.profile.identity.renderer === 'femtovg-wgpu'
-    ? import('./femtovg/backend.ts')
-    : import('./ganesh/backend.ts');
+  switch (choice.profile.identity.renderer) {
+    case 'femtovg-wgpu':
+      return import('./femtovg/backend.ts');
+    case 'skia-graphite':
+      return import('./graphite/backend.ts');
+    default:
+      return import('./ganesh/backend.ts');
+  }
 }

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkFemtovgManifest, loadFemtovg } from '../engine/femtovg-web/dist/loader.js';
+import { checkGraphiteManifest, loadGraphite } from '../engine/graphite-web/dist/loader.js';
 import {
   selectWebRender,
   WebRenderProfileError,
@@ -16,22 +17,42 @@ import {
 } from '../sdk/dist/runtime/render-profiles.js';
 import {
   checkFemtovgRuntimeManifest,
+  checkGraphiteRuntimeManifest,
+  graphiteRuntime,
   readFemtovgRuntime,
+  readGraphiteRuntime,
 } from '../sdk/tooling/contracts/src/web-runtime.mjs';
+import { graphiteMissing } from './engine-node-runtime.mjs';
 
 const canvasKitManifest = { files: [{ id: 'canvaskit.js' }, { id: 'canvaskit.wasm' }] };
 const femtovgManifest = JSON.parse(
   fs.readFileSync(new URL('../engine/femtovg-web/dist/runtime/manifest.json', import.meta.url)),
 );
+// Skia is built only when it is asked for, so these cases bring a manifest of their own.
+const graphiteManifest = {
+  schema: graphiteRuntime.schema,
+  abi: graphiteRuntime.abi,
+  version: '0.1.0',
+  engine: { skia: '159.1', skiaSafe: '0.159.0', wgpu: '31.0.1', wasmBindgen: '0.2.130' },
+  files: graphiteRuntime.files.map((id, index) => ({
+    id,
+    path: id,
+    sha256: String(index + 1).repeat(64),
+    bytes: 1000 + index,
+  })),
+};
 const canvasKitRoot = new URL('https://app.example/demo/runtime/');
 const femtovgRoot = new URL('https://app.example/demo/runtime/femtovg/');
-const all = ['ganesh-webgl2', 'femtovg-webgpu', 'femtovg-webgl2'];
+const graphiteRoot = new URL('https://app.example/demo/runtime/graphite/');
+const all = ['ganesh-webgl2', 'femtovg-webgpu', 'femtovg-webgl2', 'graphite-webgpu'];
 const supply = {
   renderProfiles: all,
   canvasKitRoot,
   canvasKitManifest,
   femtovgRoot,
   femtovgManifest,
+  graphiteRoot,
+  graphiteManifest,
 };
 /** Serves the manifests of a build and records which were asked for. */
 function serveManifests(t, files) {
@@ -67,11 +88,11 @@ test('the provider registry describes each Web render profile from one table', (
       },
       expected,
     );
-    if (expected.renderer === 'femtovg-wgpu') assert.equal(qualification.status, 'notVerified');
+    if (expected.renderer !== 'skia-ganesh') assert.equal(qualification.status, 'notVerified');
   }
 });
 
-test('a femtovg profile is selected with the files of the femtovg runtime alone', () => {
+test('a profile is selected with the files of its own runtime alone', () => {
   const registry = createProviderRegistry();
   const environment = { os: 'browser', architecture: 'wasm32' };
   assert.throws(
@@ -98,6 +119,22 @@ test('a femtovg profile is selected with the files of the femtovg runtime alone'
       }),
     /Missing provider artifact: canvaskit\.js/,
   );
+  // Graphite is Skia too, and takes no file of either.
+  assert.throws(
+    () =>
+      registry.select('web', 'graphite-webgpu', {
+        ...environment,
+        artifacts: ['canvaskit.js', 'canvaskit.wasm', 'femtovg-web.mjs', 'femtovg-web.wasm'],
+      }),
+    /Missing provider artifact: graphite-web\.mjs/,
+  );
+  assert.deepEqual(
+    registry.select('web', 'graphite-webgpu', {
+      ...environment,
+      artifacts: ['graphite-web.mjs', 'graphite-web.wasm'],
+    }).identity.renderer,
+    'skia-graphite',
+  );
 });
 
 test('each profile declares the ABI of the one runtime it draws with', () => {
@@ -111,6 +148,14 @@ test('each profile declares the ABI of the one runtime it draws with', () => {
     assert.equal(profile.wireAbi, descriptor.wireAbi);
     assert.deepEqual(profile.artifactManifest.required, ['femtovg-web.mjs', 'femtovg-web.wasm']);
   }
+  const graphite = registry.profile('web', 'graphite-webgpu');
+  assert.deepEqual(graphite.nativeAbi, { host: null, graphite: graphiteRuntime.abi });
+  assert.equal(graphite.wireAbi, descriptor.wireAbi);
+  assert.deepEqual(graphite.artifactManifest, {
+    entry: '@urivf/graphite-web/runtime/manifest.json',
+    kind: 'binary',
+    required: ['graphite-web.mjs', 'graphite-web.wasm'],
+  });
   const withAbi = (id, nativeAbi) => ({
     ...descriptor,
     profiles: descriptor.profiles.map((profile) =>
@@ -137,6 +182,18 @@ test('each profile declares the ABI of the one runtime it draws with', () => {
   assert.throws(
     () => validateProvider(withAbi('ganesh-webgl2', { host: null, femtovg: femtovgManifest.abi })),
     /Invalid nativeAbi|Default provider nativeAbi mismatch/,
+  );
+  // Graphite is Skia, but the Skia ABI is that of the CanvasKit module.
+  assert.throws(
+    () => validateProvider(withAbi('graphite-webgpu', { host: null, skia: 1 })),
+    /Invalid nativeAbi/,
+  );
+  assert.throws(
+    () =>
+      validateProvider(
+        withAbi('graphite-webgpu', { host: null, graphite: graphiteRuntime.abi + 1 }),
+      ),
+    /Incompatible provider Graphite loader ABI/,
   );
   // The wire ABI is common to every profile and checked on its own.
   assert.throws(
@@ -169,7 +226,7 @@ test('a view uses the app default unless it names a supplied profile', async () 
   const single = await selectWebRender({ canvasKitRoot, canvasKitManifest }, undefined, undefined);
   assert.equal(single.profile.id, 'ganesh-webgl2');
   assert.deepEqual(single.suppliedProfiles, ['ganesh-webgl2']);
-  assert.equal(single.femtovg, undefined);
+  assert.equal(single.engine, undefined);
   assert.deepEqual(single.canvasKit, { root: canvasKitRoot, manifest: canvasKitManifest });
 
   const first = await selectWebRender(
@@ -179,23 +236,39 @@ test('a view uses the app default unless it names a supplied profile', async () 
   );
   assert.equal(first.profile.id, 'femtovg-webgl2');
   assert.equal(first.requestedProfile, undefined);
-  assert.equal(first.femtovg.api, 'webgl2');
+  assert.equal(first.engine.api, 'webgl2');
 
   const explicit = await selectWebRender(supply, 'femtovg-webgpu', 'auto');
   assert.equal(explicit.profile.identity.renderer, 'femtovg-wgpu');
   assert.equal(explicit.requestedMode, 'auto');
   assert.equal(explicit.renderMode, 'direct');
-  assert.deepEqual(explicit.femtovg, {
+  assert.deepEqual(explicit.engine, {
     api: 'webgpu',
     supply: { root: femtovgRoot, manifest: femtovgManifest },
   });
-  assert.deepEqual(explicit.alternatives, ['ganesh-webgl2', 'femtovg-webgl2']);
+  assert.deepEqual(explicit.alternatives, ['ganesh-webgl2', 'femtovg-webgl2', 'graphite-webgpu']);
   // The CanvasKit of the build stays with its Ganesh profile: femtovg borrows nothing.
   assert.equal(explicit.canvasKit, undefined);
 
   const worker = await selectWebRender(supply, 'ganesh-webgl2', 'worker-shared');
   assert.equal(worker.renderMode, 'worker-shared');
-  assert.equal(worker.femtovg, undefined);
+  assert.equal(worker.engine, undefined);
+
+  const graphite = await selectWebRender(supply, 'graphite-webgpu', undefined);
+  assert.equal(graphite.renderMode, 'direct');
+  assert.deepEqual(graphite.engine, {
+    api: 'webgpu',
+    supply: { root: graphiteRoot, manifest: graphiteManifest },
+  });
+  assert.equal(graphite.canvasKit, undefined);
+  // It may be the only profile of an app, whose build then has nothing of the others.
+  const alone = await selectWebRender({
+    renderProfiles: ['graphite-webgpu'],
+    graphiteRoot,
+    graphiteManifest,
+  });
+  assert.equal(alone.profile.id, 'graphite-webgpu');
+  assert.deepEqual(alone.alternatives, []);
 });
 
 test('selection rejects profiles and modes the build cannot run', async () => {
@@ -209,13 +282,15 @@ test('selection rejects profiles and modes the build cannot run', async () => {
   const unknown = await rejection(selectWebRender(supply, 'femtovg-metal'));
   assert.match(
     unknown.message,
-    /the profile is unknown.*ganesh-webgl2, femtovg-webgpu, femtovg-webgl2/,
+    /the profile is unknown.*ganesh-webgl2, femtovg-webgpu, femtovg-webgl2, graphite-webgpu/,
   );
 
   for (const mode of ['worker-transfer', 'worker-shared']) {
     const worker = await rejection(selectWebRender(supply, 'femtovg-webgl2', mode));
     assert.equal(worker.profile, 'femtovg-webgl2');
     assert.match(worker.message, /Ganesh render worker.*use direct or auto/);
+    const graphite = await rejection(selectWebRender(supply, 'graphite-webgpu', mode));
+    assert.match(graphite.message, /Ganesh render worker.*use direct or auto/);
   }
 
   const incomplete = await rejection(
@@ -228,6 +303,11 @@ test('selection rejects profiles and modes the build cannot run', async () => {
     ),
   );
   assert.match(incomplete.message, /Missing provider artifact: femtovg-web\.wasm/);
+  const unplaced = await rejection(
+    selectWebRender({ renderProfiles: all, canvasKitRoot, canvasKitManifest }, 'graphite-webgpu'),
+  );
+  assert.equal(unplaced.stage, 'selection');
+  assert.match(unplaced.message, /does not say where its Graphite runtime is/);
 
   const noCanvasKit = await rejection(
     selectWebRender({ renderProfiles: all, femtovgRoot, femtovgManifest }, 'ganesh-webgl2'),
@@ -239,19 +319,24 @@ test('selection rejects profiles and modes the build cannot run', async () => {
 test('selection reads the manifest of the selected runtime, and no other', async (t) => {
   const canvasKitUrl = new URL('native-manifest.json', canvasKitRoot).href;
   const femtovgUrl = new URL('manifest.json', femtovgRoot).href;
+  const graphiteUrl = new URL('manifest.json', graphiteRoot).href;
   const requests = serveManifests(t, {
     [canvasKitUrl]: canvasKitManifest,
     [femtovgUrl]: femtovgManifest,
+    [graphiteUrl]: graphiteManifest,
   });
-  const roots = { renderProfiles: all, canvasKitRoot, femtovgRoot };
+  const roots = { renderProfiles: all, canvasKitRoot, femtovgRoot, graphiteRoot };
 
   // A profile the build does not supply is refused before any manifest is read.
-  for (const [build, profile] of [
+  for (const [build, profile, mode] of [
     [{ ...roots, renderProfiles: ['ganesh-webgl2'] }, 'femtovg-webgpu'],
     [{ ...roots, renderProfiles: ['femtovg-webgpu'] }, 'ganesh-webgl2'],
     [roots, 'femtovg-metal'],
+    [{ ...roots, renderProfiles: ['femtovg-webgpu'] }, 'graphite-webgpu'],
+    [roots, 'graphite-webgpu', 'worker-shared'],
+    [roots, 'graphite-webgpu', 'worker-transfer'],
   ])
-    assert.equal((await rejection(selectWebRender(build, profile))).stage, 'selection');
+    assert.equal((await rejection(selectWebRender(build, profile, mode))).stage, 'selection');
   assert.deepEqual(requests, []);
 
   const ganesh = await selectWebRender(roots, 'ganesh-webgl2');
@@ -261,9 +346,13 @@ test('selection reads the manifest of the selected runtime, and no other', async
   // A femtovg profile takes nothing from CanvasKit, even where the build ships it for Ganesh.
   requests.length = 0;
   const femtovg = await selectWebRender(roots, 'femtovg-webgl2');
-  assert.deepEqual(femtovg.femtovg.supply.manifest, femtovgManifest);
+  assert.deepEqual(femtovg.engine.supply.manifest, femtovgManifest);
   assert.equal(femtovg.canvasKit, undefined);
   assert.deepEqual(requests, [femtovgUrl]);
+  requests.length = 0;
+  const graphite = await selectWebRender(roots, 'graphite-webgpu');
+  assert.deepEqual(graphite.engine.supply.manifest, graphiteManifest);
+  assert.deepEqual(requests, [graphiteUrl]);
 
   // A build without CanvasKit still selects a femtovg profile; nothing is borrowed.
   const alone = await selectWebRender(
@@ -281,6 +370,7 @@ test('a missing manifest fails the profile that needs it', async (t) => {
     renderProfiles: all,
     canvasKitRoot: new URL('https://app.example/empty/runtime/'),
     femtovgRoot: new URL('https://app.example/empty/runtime/femtovg/'),
+    graphiteRoot: new URL('https://app.example/empty/runtime/graphite/'),
   };
   const ganesh = await rejection(selectWebRender(build, 'ganesh-webgl2'));
   assert.equal(ganesh.stage, 'missing-file');
@@ -288,6 +378,9 @@ test('a missing manifest fails the profile that needs it', async (t) => {
   const femtovg = await rejection(selectWebRender(build, 'femtovg-webgpu'));
   assert.equal(femtovg.stage, 'missing-file');
   assert.match(femtovg.message, /femtovg runtime manifest: HTTP 404/);
+  const graphite = await rejection(selectWebRender(build, 'graphite-webgpu'));
+  assert.equal(graphite.stage, 'missing-file');
+  assert.match(graphite.message, /Graphite runtime manifest: HTTP 404/);
 });
 
 test('the built femtovg runtime matches its manifest', () => {
@@ -316,6 +409,57 @@ test('the built femtovg runtime matches its manifest', () => {
     assert.throws(() => checkFemtovgRuntimeManifest(broken), /Invalid femtovg runtime manifest/);
     assert.throws(() => checkFemtovgManifest(femtovgRoot, broken), { stage: 'manifest' });
   }
+});
+
+test('a Graphite manifest names its own schema, ABI and files', () => {
+  checkGraphiteRuntimeManifest(graphiteManifest);
+  assert.equal(
+    checkGraphiteManifest(graphiteRoot, graphiteManifest),
+    graphiteManifest.files.map((file) => file.sha256).join('/'),
+  );
+  for (const broken of [
+    femtovgManifest,
+    { ...graphiteManifest, schema: femtovgManifest.schema },
+    { ...graphiteManifest, abi: graphiteManifest.abi + 1 },
+    { ...graphiteManifest, engine: { ...graphiteManifest.engine, skia: undefined } },
+    { ...graphiteManifest, files: [...graphiteManifest.files].reverse() },
+    { ...graphiteManifest, files: graphiteManifest.files.slice(0, 1) },
+  ]) {
+    assert.throws(() => checkGraphiteRuntimeManifest(broken), /Invalid Graphite runtime manifest/);
+    assert.throws(() => checkGraphiteManifest(graphiteRoot, broken), { stage: 'manifest' });
+  }
+});
+
+test('a browser that cannot compile Graphite is told so before it downloads the module', async (t) => {
+  const validate = t.mock.method(WebAssembly, 'validate', () => false);
+  const fetched = t.mock.method(globalThis, 'fetch', () => Promise.reject(new Error('fetched')));
+  await assert.rejects(loadGraphite(graphiteRoot, graphiteManifest), {
+    name: 'GraphiteError',
+    stage: 'module',
+    message: /tail calls and exnref/,
+  });
+  assert.equal(fetched.mock.callCount(), 0);
+  // The module it asks about compiles where Graphite does.
+  const [probe] = validate.mock.calls[0].arguments;
+  validate.mock.restore();
+  assert.ok(WebAssembly.validate(probe));
+  await assert.rejects(loadGraphite(graphiteRoot, graphiteManifest), { stage: 'missing-file' });
+  assert.ok(fetched.mock.callCount() > 0);
+});
+
+test('the built Graphite runtime matches its manifest', { skip: graphiteMissing }, () => {
+  const { manifest, runtime, licenses } = readGraphiteRuntime(
+    fileURLToPath(new URL('../..', import.meta.url)),
+  );
+  checkGraphiteManifest(graphiteRoot, manifest);
+  assert.deepEqual(
+    runtime.map(({ file }) => file.id),
+    ['graphite-web.mjs', 'graphite-web.wasm'],
+  );
+  const notices = fs.readFileSync(licenses.notices, 'utf8');
+  // Skia itself, what it links, and the C and C++ libraries the WASI SDK links under it.
+  for (const name of ['Skia', 'ICU', 'HarfBuzz', 'FreeType', 'libwebp', 'wasi-libc', 'libc++'])
+    assert.ok(notices.includes(name), name + ' has a notice');
 });
 
 test('the femtovg module asks the browser for no SIMD', () => {
@@ -351,7 +495,7 @@ test('the femtovg module asks the browser for no SIMD', () => {
   );
 });
 
-test('a femtovg runtime whose files cannot be fetched is asked for again', async (t) => {
+test('a runtime whose files cannot be fetched is asked for again', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => {
     throw Error('offline');
   });
@@ -362,4 +506,9 @@ test('a femtovg runtime whose files cannot be fetched is asked for again', async
     });
     assert.equal(fetch.mock.callCount(), 2 * attempt);
   }
+  await assert.rejects(loadGraphite(graphiteRoot, graphiteManifest), {
+    name: 'GraphiteError',
+    stage: 'missing-file',
+  });
+  assert.equal(fetch.mock.callCount(), 6);
 });

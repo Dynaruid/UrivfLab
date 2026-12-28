@@ -5,6 +5,7 @@ import { capture } from '../sdk/tooling/cli/src/commands.mjs';
 import { withPublicationLock, removeDirectory } from '../sdk/tooling/cli/src/publication.mjs';
 import {
   readFemtovgRuntime,
+  readGraphiteRuntime,
   readWebRuntime,
   suppliedRenderers,
 } from '../sdk/tooling/contracts/src/web-runtime.mjs';
@@ -22,6 +23,11 @@ import {
   writeBuildState,
 } from '../sdk/tooling/cli/src/build-cache.mjs';
 import { buildSdk } from './build-sdk.mjs';
+import {
+  buildGraphiteRuntime,
+  graphiteBuildCommand,
+  graphiteRuntimeProblem,
+} from './build-graphite.mjs';
 import { bindingParserCurrent, sdkBindings } from './build-bindings.mjs';
 import { withSdkLock } from './sdk-lock.mjs';
 import {
@@ -40,6 +46,7 @@ const supply = [
   'sdk',
   'skia-web',
   'femtovg-web',
+  'graphite-web',
   'widget-test',
   ...featureWorkspaces,
   'vite',
@@ -87,7 +94,11 @@ function pack(directory, names = supply) {
 }
 
 /** The renderer packages among the supply names, by the renderer each draws with. */
-const rendererNames = { 'skia-web': 'ganesh', 'femtovg-web': 'femtovg' };
+const rendererNames = {
+  'skia-web': 'ganesh',
+  'femtovg-web': 'femtovg',
+  'graphite-web': 'graphite',
+};
 
 function verifySource(names) {
   if (!bindingParserCurrent())
@@ -96,6 +107,12 @@ function verifySource(names) {
   // Only the runtimes the packed renderers ship: a femtovg-only app needs no CanvasKit.
   if (names.includes('skia-web')) readWebRuntime(root);
   if (names.includes('femtovg-web')) readFemtovgRuntime(root);
+  if (names.includes('graphite-web')) {
+    // The SDK build leaves this runtime alone, so it may be older than its sources.
+    const problem = graphiteRuntimeProblem();
+    if (problem) throw new Error(`${problem}; run ${graphiteBuildCommand}`);
+    readGraphiteRuntime(root);
+  }
   checkRustPackages();
   for (const name of names.filter((name) => !Object.hasOwn(backendCrates, name))) {
     const workspace = workspacePackages.get(fullName(name));
@@ -204,6 +221,8 @@ export function prepareSample(app, install, buildSignal) {
             : true,
       );
       if (!buildSignal) verifySource(names);
+      // Skia compiles only for an app that lists its profile, once the config is known to be valid.
+      else if (renderers.graphite) await buildGraphiteRuntime(buildSignal);
       const state = path.join(app, '.urivf', 'sdk-archive-inputs.json');
       const previous = readBuildState(state);
       const lockPath = path.join(app, 'package-lock.json');

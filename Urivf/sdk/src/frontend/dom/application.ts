@@ -260,10 +260,7 @@ export interface WebApplicationOptions extends Omit<
   readonly button: HTMLButtonElement;
   readonly manifest: readonly AppAsset[];
   readonly assetsRoot: URL;
-  /**
-   * Directory of the CanvasKit runtime, when the build supplies it: a Ganesh profile draws
-   * with it, and a femtovg profile takes text, images, captures and path queries from it.
-   */
+  /** Directory of the CanvasKit runtime, when the build supplies a Ganesh profile. */
   readonly canvasKitRoot?: NonNullable<WebRenderSupply['canvasKitRoot']>;
   /** The manifest in that directory. The view that needs CanvasKit fetches it when omitted. */
   readonly canvasKitManifest?: NonNullable<WebRenderSupply['canvasKitManifest']>;
@@ -274,6 +271,9 @@ export interface WebApplicationOptions extends Omit<
   /** Directory of the femtovg runtime, when the build supplies a femtovg profile. */
   readonly femtovgRoot?: NonNullable<WebRenderSupply['femtovgRoot']>;
   readonly femtovgManifest?: NonNullable<WebRenderSupply['femtovgManifest']>;
+  /** Directory of the Graphite runtime, when the build supplies the Graphite profile. */
+  readonly graphiteRoot?: NonNullable<WebRenderSupply['graphiteRoot']>;
+  readonly graphiteManifest?: NonNullable<WebRenderSupply['graphiteManifest']>;
   /** Use this supplied profile instead of the app default. An unsupplied profile is an error. */
   readonly profile?: string;
   /** Opt into capability-based worker selection or select a route for comparison. */
@@ -321,6 +321,8 @@ export async function prepareWebGraphics(
     | 'canvasKitManifest'
     | 'femtovgRoot'
     | 'femtovgManifest'
+    | 'graphiteRoot'
+    | 'graphiteManifest'
   >,
 ): Promise<void> {
   let choice;

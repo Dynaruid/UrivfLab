@@ -194,10 +194,19 @@ test('the runtime of the renderer an app does not start with is optional', () =>
     'runtime/taffy.wasm',
     'runtime/femtovg/manifest.json',
     'runtime/femtovg/femtovg-web.wasm',
+    'runtime/graphite/manifest.json',
+    'runtime/graphite/graphite-web.wasm',
   ];
   assert.deepEqual(files.filter(optionalRuntime('ganesh-webgl2')), files.slice(7));
   for (const profile of ['femtovg-webgpu', 'femtovg-webgl2'])
-    assert.deepEqual(files.filter(optionalRuntime(profile)), files.slice(3, 6));
+    assert.deepEqual(files.filter(optionalRuntime(profile)), [
+      ...files.slice(3, 6),
+      ...files.slice(9),
+    ]);
+  assert.deepEqual(files.filter(optionalRuntime('graphite-webgpu')), [
+    ...files.slice(3, 6),
+    ...files.slice(7, 9),
+  ]);
 });
 
 test('a server sends gzip only to a client that admits it', () => {

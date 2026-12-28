@@ -35,6 +35,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.Lifecycle
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -348,7 +349,7 @@ private class BackdropHost(activity: Activity, val web: WebView) : FrameLayout(a
 }
 
 @TauriPlugin
-class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
+class PlatformViewsPlugin(private var activity: Activity) : Plugin(activity) {
     private data class Owner(val id: String, val generation: Long)
     private data class Control(val frame: ControlFrame, val editor: EditText)
     private data class Placement(val id: Long, val bounds: Rect, val clip: Rect)
@@ -417,11 +418,26 @@ class PlatformViewsPlugin(private val activity: Activity) : Plugin(activity) {
         webView = null
     }
 
+    /**
+     * Android replaces the activity and its WebView when, for example, the font size or the
+     * navigation mode changes, but Tauri creates the plugin once.
+     */
+    private fun follow(origin: Activity?) {
+        if (origin == null || origin === activity || origin.isDestroyed ||
+            !(activity.isFinishing || activity.isDestroyed)) return
+        close()
+        webView = null
+        activity = origin
+        paused = (origin as? AppCompatActivity)?.lifecycle?.currentState
+            ?.isAtLeast(Lifecycle.State.RESUMED) == false
+    }
+
     @Command
     fun control(invoke: Invoke) {
         val args = invoke.parseArgs(NativeViewControlArgs::class.java)
         activity.runOnUiThread {
             try {
+                if (args.action == "open") follow(invoke.activity)
                 require(!invoke.isContextual || invoke.activity === activity) {
                     "Android platform view Activity is unavailable"
                 }

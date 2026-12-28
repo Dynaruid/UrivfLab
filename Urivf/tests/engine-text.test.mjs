@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Text of a femtovg view: Parley lays paragraphs out in the femtovg module, with fixed fonts, and
-// the backend answers the SDK's text queries from that layout. No GPU and no CanvasKit is here.
+// Text of a view whose renderer is a Wasm module: Parley lays paragraphs out for femtovg and
+// SkParagraph for Graphite, with fixed fonts, and the backend answers the SDK's text queries from
+// that layout. No GPU and no CanvasKit is here.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { Paint } from '@urivf/core/ui/paint';
-import { femtovgBackend } from '../sdk/dist/backends/browser/femtovg/backend.js';
-import { femtovgTextSpec } from '../sdk/dist/backends/browser/femtovg/text-spec.js';
-import { femtovgRuntime } from './femtovg-node-runtime.mjs';
+import { femtovgTextInks } from '../sdk/dist/backends/browser/femtovg/text-inks.js';
+import { textSpec } from '../sdk/dist/backends/browser/engine/text-spec.js';
+import { engineTest } from './engine-node-runtime.mjs';
 
 const template = new URL('../sdk/tooling/cli/templates/urivf-app/assets/', import.meta.url);
 const testbed = new URL('../../sample/urivf-testbed-app-3/assets/fonts/', import.meta.url);
@@ -25,12 +26,10 @@ const files = {
 const bytes = (family) => new Uint8Array(fs.readFileSync(files[family]));
 
 let views = 0;
-/** A femtovg backend with `families` registered in turn; the first is the primary font. */
-async function open(t, families = ['Roboto', 'Noto Sans KR']) {
-  const owner = { id: 'femtovg-text-' + ++views, generation: 1 };
-  const backend = femtovgBackend('webgpu', async () => assert.fail('no display opens here'), {
-    runtime: await femtovgRuntime(),
-  })({
+/** A backend of `renderer` with `families` registered in turn; the first is the primary font. */
+async function open(t, renderer, families = ['Roboto', 'Noto Sans KR']) {
+  const owner = { id: 'engine-text-' + ++views, generation: 1 };
+  const backend = renderer.backend({ runtime: await renderer.runtime() })({
     owner,
     createCanvas: () => assert.fail('no canvas is asked for'),
   });
@@ -69,85 +68,99 @@ const geometry = (layout) => ({
 const ranges = (layout) => layout.lines.map((line) => [line.start, line.end]);
 const mixed = '한글과 English를 섞은 문단은 폭이 바뀌면 줄을 다시 나눈다. The same fonts draw it.';
 
-test('font assets an app resolves before its view binds a registry lay its text out', async (t) => {
-  const backend = femtovgBackend('webgl2', async () => assert.fail('no display opens here'), {
-    runtime: await femtovgRuntime(),
-  })({
-    owner: { id: 'femtovg-text-assets', generation: 1 },
-    createCanvas: () => assert.fail('no canvas is asked for'),
-  });
-  const resources = new ResourceRegistry();
-  t.after(async () => {
-    resources.dispose();
-    await backend.dispose();
-  });
-  // The order of an app start: assets are decoded, then the renderer binds the registry and
-  // the session registers what was decoded.
-  const assets = [
-    ['roboto', 'Roboto'],
-    ['korean', 'Noto Sans KR'],
-  ].map(([id, fontFamily]) =>
-    backend.images.decode({ id, kind: 'font', sha256: '', fontFamily }, bytes(fontFamily)),
-  );
-  backend.bind(resources);
-  for (const { descriptor, retire } of assets) resources.register(descriptor, retire);
-  const layout = backend.text.layout({
-    text: '한글 text',
-    width: 200,
-    font: assets[0].descriptor,
-    fontSize: 16,
-    locale: 'ko',
-    direction: 'ltr',
-    scale: 1,
-  });
-  assert.equal(layout.unresolvedGlyphs, 0);
-  assert.equal(layout.lines.length, 1);
-  assert.equal(backend.text.fontFamily(assets[1].descriptor), 'Noto Sans KR');
+engineTest('a text without a limit on its width stays on one line', async (t, renderer) => {
+  const { text, input } = await open(t, renderer);
+  const free = text.layout(input(mixed, Infinity));
+  const wide = text.layout(input(mixed, 5000));
+  assert.equal(free.lines.length, 1);
+  assert.deepEqual(ranges(free), ranges(wide));
+  assert.equal(free.longestLine, wide.longestLine);
+  assert.equal(free.height, wide.height);
 });
 
-test('Korean and English lay out with the fonts that hold them, at every width', async (t) => {
-  const { backend, text, input } = await open(t);
-  const wide = text.layout(input(mixed, 600));
-  const narrow = text.layout(input(mixed, 160));
-  assert.equal(wide.unresolvedGlyphs, 0);
-  assert.equal(wide.indexUnit, 'utf16');
-  assert.ok(narrow.lines.length > wide.lines.length, 'a narrower paragraph has more lines');
-  assert.ok(narrow.height > wide.height);
-  // Lines cover the text in order, and none is wider than the paragraph.
-  for (const layout of [wide, narrow]) {
-    let cursor = 0;
-    for (const line of layout.lines) {
-      assert.ok(line.start >= cursor && line.end >= line.start);
-      assert.ok(line.bounds.width <= layout.width + 0.01);
-      assert.ok(line.baseline > line.bounds.y && line.height > 0);
-      cursor = line.end;
+engineTest(
+  'font assets an app resolves before its view binds a registry lay its text out',
+  async (t, renderer) => {
+    const backend = renderer.backend({ runtime: await renderer.runtime() })({
+      owner: { id: 'engine-text-assets', generation: 1 },
+      createCanvas: () => assert.fail('no canvas is asked for'),
+    });
+    const resources = new ResourceRegistry();
+    t.after(async () => {
+      resources.dispose();
+      await backend.dispose();
+    });
+    // The order of an app start: assets are decoded, then the renderer binds the registry and
+    // the session registers what was decoded.
+    const assets = [
+      ['roboto', 'Roboto'],
+      ['korean', 'Noto Sans KR'],
+    ].map(([id, fontFamily]) =>
+      backend.images.decode({ id, kind: 'font', sha256: '', fontFamily }, bytes(fontFamily)),
+    );
+    backend.bind(resources);
+    for (const { descriptor, retire } of assets) resources.register(descriptor, retire);
+    const layout = backend.text.layout({
+      text: '한글 text',
+      width: 200,
+      font: assets[0].descriptor,
+      fontSize: 16,
+      locale: 'ko',
+      direction: 'ltr',
+      scale: 1,
+    });
+    assert.equal(layout.unresolvedGlyphs, 0);
+    assert.equal(layout.lines.length, 1);
+    assert.equal(backend.text.fontFamily(assets[1].descriptor), 'Noto Sans KR');
+  },
+);
+
+engineTest(
+  'Korean and English lay out with the fonts that hold them, at every width',
+  async (t, renderer) => {
+    const { backend, text, input } = await open(t, renderer);
+    const wide = text.layout(input(mixed, 600));
+    const narrow = text.layout(input(mixed, 160));
+    assert.equal(wide.unresolvedGlyphs, 0);
+    assert.equal(wide.indexUnit, 'utf16');
+    assert.ok(narrow.lines.length > wide.lines.length, 'a narrower paragraph has more lines');
+    assert.ok(narrow.height > wide.height);
+    // Lines cover the text in order, and none is wider than the paragraph.
+    for (const layout of [wide, narrow]) {
+      let cursor = 0;
+      for (const line of layout.lines) {
+        assert.ok(line.start >= cursor && line.end >= line.start);
+        assert.ok(line.bounds.width <= layout.width + 0.01);
+        assert.ok(line.baseline > line.bounds.y && line.height > 0);
+        cursor = line.end;
+      }
+      assert.equal(cursor, mixed.length);
+      assert.ok(layout.longestLine <= layout.maxIntrinsicWidth + 0.01);
+      assert.ok(layout.minIntrinsicWidth <= layout.maxIntrinsicWidth);
     }
-    assert.equal(cursor, mixed.length);
-    assert.ok(layout.longestLine <= layout.maxIntrinsicWidth + 0.01);
-    assert.ok(layout.minIntrinsicWidth <= layout.maxIntrinsicWidth);
-  }
-  // A line is a whole number of units high, as SkParagraph makes it, and its baseline moves
-  // by what the rounding adds; the paragraph's baseline is the first line's before the move.
-  for (const line of narrow.lines) assert.equal(line.height, Math.round(line.height));
-  assert.equal(
-    narrow.height,
-    narrow.lines.reduce((sum, line) => sum + line.height, 0),
-  );
-  assert.ok(Math.abs(wide.alphabeticBaseline - wide.lines[0].baseline) < 0.5);
+    // A line is a whole number of units high, as SkParagraph makes it, and its baseline moves
+    // by what the rounding adds; the paragraph's baseline is the first line's before the move.
+    for (const line of narrow.lines) assert.equal(line.height, Math.round(line.height));
+    assert.equal(
+      narrow.height,
+      narrow.lines.reduce((sum, line) => sum + line.height, 0),
+    );
+    assert.ok(Math.abs(wide.alphabeticBaseline - wide.lines[0].baseline) < 0.5);
 
-  // The text was shaped once; the second width only broke its lines again.
-  const stats = backend.diagnostics.text;
-  assert.deepEqual(stats.shaping, { builds: 1, reuses: 1, relayouts: 1 });
-  assert.equal(stats.shaped, 1);
-  assert.equal(stats.paragraphs, 2);
-  assert.equal(stats.fontProviders, 1);
+    // The text was shaped once; the second width only broke its lines again.
+    const stats = backend.diagnostics.text;
+    assert.deepEqual(stats.shaping, { builds: 1, reuses: 1, relayouts: 1 });
+    assert.equal(stats.shaped, 1);
+    assert.equal(stats.paragraphs, 2);
+    assert.equal(stats.fontProviders, 1);
 
-  // The same text, styles, fonts and width is the same layout: nothing is laid out again.
-  assert.equal(text.layout(input(mixed, 160)), narrow);
-  assert.deepEqual(backend.diagnostics.text.shaping, stats.shaping);
-});
+    // The same text, styles, fonts and width is the same layout: nothing is laid out again.
+    assert.equal(text.layout(input(mixed, 160)), narrow);
+    assert.deepEqual(backend.diagnostics.text.shaping, stats.shaping);
+  },
+);
 
-test('a width change gives what a fresh layout at that width gives', async (t) => {
+engineTest('a width change gives what a fresh layout at that width gives', async (t, renderer) => {
   const cases = {
     korean: [mixed, {}],
     softHyphen: [
@@ -171,10 +184,10 @@ test('a width change gives what a fresh layout at that width gives', async (t) =
   };
   const families = ['Roboto', 'Noto Sans KR', 'Noto Sans Hebrew'];
   for (const [name, [content, options]] of Object.entries(cases)) {
-    const reused = await open(t, families);
+    const reused = await open(t, renderer, families);
     const held = [];
     for (const width of [320, 180, 320, 96, 250, 96]) {
-      const fresh = await open(t, families);
+      const fresh = await open(t, renderer, families);
       const expected = fresh.text.layout(fresh.input(content, width, options));
       const actual = reused.text.layout(reused.input(content, width, options));
       held.push(actual);
@@ -190,8 +203,8 @@ test('a width change gives what a fresh layout at that width gives', async (t) =
   }
 });
 
-test('a cursor goes from an offset to a point and back, by grapheme', async (t) => {
-  const { text, input } = await open(t);
+engineTest('a cursor goes from an offset to a point and back, by grapheme', async (t, renderer) => {
+  const { text, input } = await open(t, renderer);
   const content = '한글 조합과 English text';
   const layout = text.layout(input(content, 400));
   assert.equal(layout.lines.length, 1);
@@ -234,203 +247,223 @@ test('a cursor goes from an offset to a point and back, by grapheme', async (t) 
   assert.throws(() => text.hit(layout, NaN, 0), /Nonfinite/);
 });
 
-test('emoji, combining marks and ligatures keep UTF-16 offsets, never glyph numbers', async (t) => {
-  const { text, input } = await open(t, ['Roboto', 'Noto Color Emoji']);
-  // a, thumbs up with a skin tone (4 units), e with a combining acute (2 units), a family
-  // joined by zero-width joiners (8 units), then "fi", which Roboto may draw as one glyph.
-  const content = 'a\u{1f44d}\u{1f3fd}e\u0301\u{1f468}\u200d\u{1f469}\u200d\u{1f467}fi';
-  const layout = text.layout(input(content, 400));
-  assert.equal(layout.unresolvedGlyphs, 0);
-  const expected = [
-    [0, 1],
-    [1, 5],
-    [5, 7],
-    [7, 15],
-    [15, 16],
-    [16, 17],
-  ];
-  for (const [start, end] of expected)
-    for (let offset = start; offset < end; offset++) {
-      const glyph = text.glyphAt(layout, offset);
-      assert.deepEqual([glyph.start, glyph.end], [start, end], 'offset ' + offset);
+engineTest(
+  'emoji, combining marks and ligatures keep UTF-16 offsets, never glyph numbers',
+  async (t, renderer) => {
+    const { text, input } = await open(t, renderer, ['Roboto', 'Noto Color Emoji']);
+    // a, thumbs up with a skin tone (4 units), e with a combining acute (2 units), a family
+    // joined by zero-width joiners (8 units), then "fi", which Roboto may draw as one glyph.
+    const content = 'a\u{1f44d}\u{1f3fd}e\u0301\u{1f468}\u200d\u{1f469}\u200d\u{1f467}fi';
+    const layout = text.layout(input(content, 400));
+    assert.equal(layout.unresolvedGlyphs, 0);
+    const expected = [
+      [0, 1],
+      [1, 5],
+      [5, 7],
+      [7, 15],
+      [15, 16],
+      [16, 17],
+    ];
+    for (const [start, end] of expected)
+      for (let offset = start; offset < end; offset++) {
+        const glyph = text.glyphAt(layout, offset);
+        assert.deepEqual([glyph.start, glyph.end], [start, end], 'offset ' + offset);
+      }
+    // A hit never lands inside a surrogate pair, a combined mark or a joined emoji.
+    const edges = new Set(expected.flat());
+    const line = layout.lines[0];
+    for (let x = -4; x < line.bounds.width + 8; x += 1.5) {
+      const hit = text.hit(layout, x, line.baseline - 2);
+      assert.ok(edges.has(hit.position), `x ${x} gives offset ${hit.position}`);
     }
-  // A hit never lands inside a surrogate pair, a combined mark or a joined emoji.
-  const edges = new Set(expected.flat());
-  const line = layout.lines[0];
-  for (let x = -4; x < line.bounds.width + 8; x += 1.5) {
-    const hit = text.hit(layout, x, line.baseline - 2);
-    assert.ok(edges.has(hit.position), `x ${x} gives offset ${hit.position}`);
-  }
-  // Both halves of a ligature can be selected, each with a box of its own.
-  const [f] = text.range(layout, 15, 16);
-  const [i] = text.range(layout, 16, 17);
-  assert.ok(f.width > 0 && i.width > 0 && i.x >= f.x + f.width - 0.01);
-  // A range cut inside a grapheme covers the whole grapheme; the SDK refuses one cut inside
-  // a surrogate pair before it reaches the layout.
-  assert.deepEqual(text.range(layout, 5, 6), text.range(layout, 5, 7));
-  assert.deepEqual(text.range(layout, 7, 9), text.range(layout, 7, 15));
-  assert.throws(() => text.range(layout, 2, 3), /splits surrogate pair/);
-});
+    // Both halves of a ligature can be selected, each with a box of its own.
+    const [f] = text.range(layout, 15, 16);
+    const [i] = text.range(layout, 16, 17);
+    assert.ok(f.width > 0 && i.width > 0 && i.x >= f.x + f.width - 0.01);
+    // A range cut inside a grapheme covers the whole grapheme, or nothing where SkParagraph
+    // answers, as in a Ganesh view. The SDK refuses one cut inside a surrogate pair before it
+    // reaches the layout.
+    const skia = renderer.engine.name === 'Graphite';
+    assert.deepEqual(text.range(layout, 5, 6), skia ? [] : text.range(layout, 5, 7));
+    assert.deepEqual(text.range(layout, 7, 9), skia ? [] : text.range(layout, 7, 15));
+    assert.throws(() => text.range(layout, 2, 3), /splits surrogate pair/);
+  },
+);
 
-test('right-to-left text keeps logical offsets and says its direction', async (t) => {
-  const { text, input } = await open(t, ['Roboto', 'Noto Sans Hebrew']);
-  const content = 'abc שלום def';
-  const layout = text.layout(input(content, 400));
-  assert.equal(layout.unresolvedGlyphs, 0);
-  const boxes = text.boxes(layout, 0, content.length);
-  assert.deepEqual(
-    boxes.map((box) => box.direction),
-    ['ltr', 'rtl', 'ltr'],
-  );
-  // Within the Hebrew word the first letter is the rightmost.
-  const first = text.glyphAt(layout, 4),
-    last = text.glyphAt(layout, 7);
-  assert.equal(first.direction, 'rtl');
-  assert.ok(first.bounds.x > last.bounds.x);
-  // The right half of a right-to-left grapheme is the position before it.
-  const y = first.bounds.y + first.bounds.height / 2;
-  assert.equal(text.hit(layout, first.bounds.x + first.bounds.width * 0.75, y).position, 4);
-  assert.equal(text.hit(layout, first.bounds.x + first.bounds.width * 0.25, y).position, 5);
-
-  // A right-to-left paragraph starts at the right edge.
-  const hebrew = 'שלום עולם';
-  const rtl = text.layout(input(hebrew, 300, { direction: 'rtl' }));
-  const line = rtl.lines[0];
-  assert.ok(Math.abs(line.bounds.x + line.bounds.width - 300) < 0.01);
-  assert.equal(text.hit(rtl, 299, line.baseline - 2).position, 0);
-  assert.equal(text.hit(rtl, line.bounds.x + 0.5, line.baseline - 2).position, hebrew.length);
-});
-
-test('a font registered later lays the paragraph out again with its glyphs', async (t) => {
-  const { backend, text, input } = await open(t, ['Roboto']);
-  const missing = [];
-  backend.fonts.onMissingGlyphs = (codePoints) => missing.push(...codePoints);
-  const before = text.layout(input('한글 Abc', 300));
-  assert.equal(before.unresolvedGlyphs, 2);
-  assert.deepEqual(missing, [0xae00, 0xd55c]);
-  // Queries of the layout already made go on answering.
-  assert.equal(text.glyphAt(before, 3).start, 3);
-
-  assert.equal(backend.fonts.registerFallbackFont('Noto Sans KR', bytes('Noto Sans KR')), true);
-  const after = text.layout(input('한글 Abc', 300));
-  assert.notEqual(after, before);
-  assert.notDeepEqual(after.resource, before.resource);
-  assert.equal(after.unresolvedGlyphs, 0);
-  assert.equal(missing.length, 2, 'nothing is missing now');
-  assert.ok(after.longestLine > 0 && after.longestLine !== before.longestLine);
-  // The earlier layout is still its own resource, with the fonts it was laid out with.
-  assert.equal(before.unresolvedGlyphs, 2);
-  assert.equal(backend.diagnostics.text.fontProviders, 2);
-});
-
-test('a web font packed as WOFF or WOFF2 lays text out as its TrueType file does', async (t) => {
-  const plain = await open(t, ['Roboto']);
-  const wanted = plain.text.layout(plain.input('Urivf abc', 300));
-  for (const family of ['Packed WOFF2', 'Packed WOFF']) {
-    const { backend, text, input } = await open(t, [family]);
-    const layout = text.layout(input('Urivf abc', 300));
-    assert.equal(layout.unresolvedGlyphs, 0, family);
-    assert.equal(layout.longestLine, wanted.longestLine, family);
-    assert.deepEqual(geometry(layout), geometry(wanted), family);
-    // The packed file holds nine glyphs: these three come from no other font.
-    assert.equal(text.layout(input('xyz', 300)).unresolvedGlyphs, 3, family);
-    // Half a file is no font, and the view goes on with the fonts it has.
-    const whole = bytes(family);
-    assert.throws(
-      () => backend.fonts.registerFont('Damaged', whole.slice(0, whole.length >> 1)),
-      /the packed font file is damaged/,
+engineTest(
+  'right-to-left text keeps logical offsets and says its direction',
+  async (t, renderer) => {
+    const { text, input } = await open(t, renderer, ['Roboto', 'Noto Sans Hebrew']);
+    const content = 'abc שלום def';
+    const layout = text.layout(input(content, 400));
+    assert.equal(layout.unresolvedGlyphs, 0);
+    const boxes = text.boxes(layout, 0, content.length);
+    assert.deepEqual(
+      boxes.map((box) => box.direction),
+      ['ltr', 'rtl', 'ltr'],
     );
-    assert.equal(text.layout(input('Urivf', 300)).unresolvedGlyphs, 0, family);
-  }
-});
+    // Within the Hebrew word the first letter is the rightmost.
+    const first = text.glyphAt(layout, 4),
+      last = text.glyphAt(layout, 7);
+    assert.equal(first.direction, 'rtl');
+    assert.ok(first.bounds.x > last.bounds.x);
+    // The right half of a right-to-left grapheme is the position before it.
+    const y = first.bounds.y + first.bounds.height / 2;
+    assert.equal(text.hit(layout, first.bounds.x + first.bounds.width * 0.75, y).position, 4);
+    assert.equal(text.hit(layout, first.bounds.x + first.bounds.width * 0.25, y).position, 5);
 
-test('line limits, ellipses, placeholders and struts follow the SDK contract', async (t) => {
-  const { text, input } = await open(t);
-  const long =
-    'The quick brown fox jumps over the lazy dog, and then keeps running until nightfall.';
-  const free = text.layout(input(long, 120));
-  const cut = text.layout(input(long, 120, { maxLines: 2, ellipsis: '…' }));
-  assert.ok(free.lines.length > 2 && !free.overflow);
-  assert.equal(cut.lines.length, 2);
-  assert.equal(cut.overflow, true);
-  assert.ok(cut.lines[1].bounds.width <= 120.01);
-  // Text the ellipsis hides is on no line.
-  assert.equal(text.lineNumberAt(cut, long.length - 1), null);
-  assert.equal(text.glyphAt(cut, long.length - 1), null);
+    // A right-to-left paragraph starts at the right edge.
+    const hebrew = 'שלום עולם';
+    const rtl = text.layout(input(hebrew, 300, { direction: 'rtl' }));
+    const line = rtl.lines[0];
+    assert.ok(Math.abs(line.bounds.x + line.bounds.width - 300) < 0.01);
+    assert.equal(text.hit(rtl, 299, line.baseline - 2).position, 0);
+    assert.equal(text.hit(rtl, line.bounds.x + 0.5, line.baseline - 2).position, hebrew.length);
+  },
+);
 
-  // A placeholder takes its own box on the line and one UTF-16 unit of the text.
-  const placed = text.layout(
-    input('ab\ufffccd', 300, {
-      placeholders: [
-        {
-          offset: 2,
-          width: 30,
-          height: 40,
-          alignment: 'bottom',
-          baseline: 'alphabetic',
-          baselineOffset: 0,
-        },
-      ],
-    }),
-  );
-  assert.equal(placed.placeholderBoxes.length, 1);
-  const [box] = placed.placeholderBoxes;
-  assert.deepEqual([box.width, box.height], [30, 40]);
-  assert.deepEqual(placed.placeholderDirections, ['ltr']);
-  assert.ok(placed.height >= 40);
-  assert.ok(
-    Math.abs(box.x - text.glyphAt(placed, 1).bounds.x - text.glyphAt(placed, 1).bounds.width) <
-      0.01,
-  );
+engineTest(
+  'a font registered later lays the paragraph out again with its glyphs',
+  async (t, renderer) => {
+    const { backend, text, input } = await open(t, renderer, ['Roboto']);
+    const missing = [];
+    backend.fonts.onMissingGlyphs = (codePoints) => missing.push(...codePoints);
+    const before = text.layout(input('한글 Abc', 300));
+    assert.equal(before.unresolvedGlyphs, 2);
+    assert.deepEqual(missing, [0xae00, 0xd55c]);
+    // Queries of the layout already made go on answering.
+    assert.equal(text.glyphAt(before, 3).start, 3);
 
-  // A forced strut gives every line its height, whatever the runs hold.
-  const strut = text.layout(
-    input('one\ntwo\nthree', 300, {
-      strutStyle: { fontSize: 20, height: 2, forceStrutHeight: true },
-    }),
-  );
-  assert.deepEqual(
-    strut.lines.map((line) => line.height),
-    [40, 40, 40],
-  );
-  assert.deepEqual(ranges(strut), [
-    [0, 3],
-    [4, 7],
-    [8, 13],
-  ]);
-  assert.ok(strut.lines.every((line) => line.metrics.hardBreak));
+    assert.equal(backend.fonts.registerFallbackFont('Noto Sans KR', bytes('Noto Sans KR')), true);
+    const after = text.layout(input('한글 Abc', 300));
+    assert.notEqual(after, before);
+    assert.notDeepEqual(after.resource, before.resource);
+    assert.equal(after.unresolvedGlyphs, 0);
+    assert.equal(missing.length, 2, 'nothing is missing now');
+    assert.ok(after.longestLine > 0 && after.longestLine !== before.longestLine);
+    // The earlier layout is still its own resource, with the fonts it was laid out with.
+    assert.equal(before.unresolvedGlyphs, 2);
+    assert.equal(backend.diagnostics.text.fontProviders, 2);
+  },
+);
 
-  // The text scale multiplies font sizes, and with them the lines.
-  const scaled = text.layout(input('scale', 300, { textScale: 2 }));
-  const plain = text.layout(input('scale', 300));
-  assert.ok(Math.abs(scaled.longestLine - plain.longestLine * 2) < 0.01);
-  assert.ok(Math.abs(scaled.height - plain.height * 2) < 0.01);
+engineTest(
+  'a web font packed as WOFF or WOFF2 lays text out as its TrueType file does',
+  async (t, renderer) => {
+    const plain = await open(t, renderer, ['Roboto']);
+    const wanted = plain.text.layout(plain.input('Urivf abc', 300));
+    for (const family of ['Packed WOFF2', 'Packed WOFF']) {
+      const { backend, text, input } = await open(t, renderer, [family]);
+      const layout = text.layout(input('Urivf abc', 300));
+      assert.equal(layout.unresolvedGlyphs, 0, family);
+      assert.equal(layout.longestLine, wanted.longestLine, family);
+      assert.deepEqual(geometry(layout), geometry(wanted), family);
+      // The packed file holds nine glyphs: these three come from no other font.
+      assert.equal(text.layout(input('xyz', 300)).unresolvedGlyphs, 3, family);
+      // Half a file is no font, and the view goes on with the fonts it has.
+      const whole = bytes(family);
+      assert.throws(
+        () => backend.fonts.registerFont('Damaged', whole.slice(0, whole.length >> 1)),
+        /the packed font file is damaged|the bytes are not a font/,
+      );
+      assert.equal(text.layout(input('Urivf', 300)).unresolvedGlyphs, 0, family);
+    }
+  },
+);
 
-  // An empty text has no line and the height of its style.
-  const empty = text.layout(input('', 300));
-  assert.equal(empty.lines.length, 0);
-  assert.ok(empty.height > 0);
-  assert.equal(empty.longestLine, 0);
-});
+engineTest(
+  'line limits, ellipses, placeholders and struts follow the SDK contract',
+  async (t, renderer) => {
+    const { text, input } = await open(t, renderer);
+    const long =
+      'The quick brown fox jumps over the lazy dog, and then keeps running until nightfall.';
+    const free = text.layout(input(long, 120));
+    const cut = text.layout(input(long, 120, { maxLines: 2, ellipsis: '…' }));
+    assert.ok(free.lines.length > 2 && !free.overflow);
+    assert.equal(cut.lines.length, 2);
+    assert.equal(cut.overflow, true);
+    assert.ok(cut.lines[1].bounds.width <= 120.01);
+    // Text the ellipsis hides is on no line.
+    assert.equal(text.lineNumberAt(cut, long.length - 1), null);
+    assert.equal(text.glyphAt(cut, long.length - 1), null);
 
-test('a paragraph leaves the store with its layout, and the shaped text with the last width', async (t) => {
-  const { backend, text, resources, input } = await open(t);
-  const a = text.layout(input(mixed, 300));
-  const b = text.layout(input(mixed, 120));
-  assert.equal(backend.diagnostics.text.paragraphs, 2);
-  assert.equal(backend.diagnostics.text.shaped, 1);
-  resources.releaseProducer(a.resource);
-  assert.throws(() => text.range(a, 0, 1), /Stale\/foreign web paragraph/);
-  assert.ok(text.range(b, 0, 1).length > 0, 'the other width keeps the shaped text');
-  resources.dispose();
-  const stats = backend.diagnostics.text;
-  assert.deepEqual([stats.paragraphs, stats.shaped, stats.fontProviders], [0, 0, 0]);
-  assert.equal(stats.failed, false);
-});
+    // A placeholder takes its own box on the line and one UTF-16 unit of the text.
+    const placed = text.layout(
+      input('ab\ufffccd', 300, {
+        placeholders: [
+          {
+            offset: 2,
+            width: 30,
+            height: 40,
+            alignment: 'bottom',
+            baseline: 'alphabetic',
+            baselineOffset: 0,
+          },
+        ],
+      }),
+    );
+    assert.equal(placed.placeholderBoxes.length, 1);
+    const [box] = placed.placeholderBoxes;
+    assert.deepEqual([box.width, box.height], [30, 40]);
+    assert.deepEqual(placed.placeholderDirections, ['ltr']);
+    assert.ok(placed.height >= 40);
+    assert.ok(
+      Math.abs(box.x - text.glyphAt(placed, 1).bounds.x - text.glyphAt(placed, 1).bounds.width) <
+        0.01,
+    );
+
+    // A forced strut gives every line its height, whatever the runs hold.
+    const strut = text.layout(
+      input('one\ntwo\nthree', 300, {
+        strutStyle: { fontSize: 20, height: 2, forceStrutHeight: true },
+      }),
+    );
+    assert.deepEqual(
+      strut.lines.map((line) => line.height),
+      [40, 40, 40],
+    );
+    assert.deepEqual(ranges(strut), [
+      [0, 3],
+      [4, 7],
+      [8, 13],
+    ]);
+    assert.ok(strut.lines.every((line) => line.metrics.hardBreak));
+
+    // The text scale multiplies font sizes, and with them the lines.
+    const scaled = text.layout(input('scale', 300, { textScale: 2 }));
+    const plain = text.layout(input('scale', 300));
+    assert.ok(Math.abs(scaled.longestLine - plain.longestLine * 2) < 0.01);
+    assert.ok(Math.abs(scaled.height - plain.height * 2) < 0.01);
+
+    // An empty text has no line and the height of its style.
+    const empty = text.layout(input('', 300));
+    assert.equal(empty.lines.length, 0);
+    assert.ok(empty.height > 0);
+    assert.equal(empty.longestLine, 0);
+  },
+);
+
+engineTest(
+  'a paragraph leaves the store with its layout, and the shaped text with the last width',
+  async (t, renderer) => {
+    const { backend, text, resources, input } = await open(t, renderer);
+    const a = text.layout(input(mixed, 300));
+    const b = text.layout(input(mixed, 120));
+    assert.equal(backend.diagnostics.text.paragraphs, 2);
+    assert.equal(backend.diagnostics.text.shaped, 1);
+    resources.releaseProducer(a.resource);
+    assert.throws(() => text.range(a, 0, 1), /Stale\/foreign web paragraph/);
+    assert.ok(text.range(b, 0, 1).length > 0, 'the other width keeps the shaped text');
+    resources.dispose();
+    const stats = backend.diagnostics.text;
+    assert.deepEqual([stats.paragraphs, stats.shaped, stats.fontProviders], [0, 0, 0]);
+    assert.equal(stats.failed, false);
+  },
+);
 
 test('a text names every style once, and a paint glyphs cannot take by its refusal', () => {
   const style = { fontSize: 20, color: 0xff112233 };
-  const spec = femtovgTextSpec(
+  const spec = textSpec(
     {
       text: 'abcdefgh',
       width: 100,
@@ -449,6 +482,7 @@ test('a text names every style once, and a paint glyphs cannot take by its refus
     },
     'Primary',
     ['Primary', 'Fallback'],
+    femtovgTextInks,
   );
   const header = Array.from(spec.numbers.subarray(0, 12));
   // Right to left, centered, three lines, the ellipsis, then three styles and five runs.

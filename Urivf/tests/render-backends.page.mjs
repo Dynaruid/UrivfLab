@@ -19,17 +19,22 @@ const ganesh = {
   renderProfiles: ['ganesh-webgl2'],
   canvasKitRoot: new URL('/canvaskit/', location.href),
 };
-/** What the build supplies: the femtovg runtime alone, CanvasKit alone, or both. */
-const supply =
-  build === 'femtovg'
-    ? femtovg
-    : build === 'both'
-      ? {
-          ...ganesh,
-          ...femtovg,
-          renderProfiles: [...ganesh.renderProfiles, ...femtovg.renderProfiles],
-        }
-      : ganesh;
+const graphite = {
+  renderProfiles: ['graphite-webgpu'],
+  graphiteRoot: new URL('/Urivf/engine/graphite-web/runtime/', location.href),
+};
+/** What the build supplies: the runtime of one renderer alone, or of every one. */
+const supply = {
+  femtovg,
+  ganesh,
+  graphite,
+  every: {
+    ...ganesh,
+    ...femtovg,
+    ...graphite,
+    renderProfiles: [ganesh, femtovg, graphite].flatMap(({ renderProfiles }) => renderProfiles),
+  },
+}[build];
 /**
  * The fonts of a build that shows text: fixed files, Latin first and Korean after it, each
  * with the digest a build writes into its manifest.
@@ -269,12 +274,42 @@ window.useText = (name, width) => {
   };
 };
 
-window.closeViews = async () => {
-  for (const view of views.values()) {
+/** Closes the views named, or every view. */
+window.closeViews = async (names = [...views.keys()]) => {
+  for (const name of names) {
+    const view = views.get(name);
     view.dispose?.();
     await view.application.dispose();
+    view.frame.remove();
+    views.delete(name);
   }
-  views.clear();
+};
+
+/**
+ * Closes the views right after the page is hidden with a frame just submitted. A hidden page
+ * calls no animation frame, so whatever still waits for the GPU has to end without one.
+ */
+window.hideAndClose = async () => {
+  const { requestAnimationFrame } = window;
+  for (const view of views.values()) view.application.view.requestFrame();
+  const scenes = () => Array.from(views.values(), (view) => view.scenes);
+  const before = scenes();
+  while (scenes().some((count, index) => count === before[index]))
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  window.requestAnimationFrame = () => 0;
+  const hide = (state) => {
+    Object.defineProperties(document, {
+      visibilityState: { configurable: true, get: () => state },
+      hidden: { configurable: true, get: () => state === 'hidden' },
+    });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  hide('hidden');
+  await window.closeViews();
+  return () => {
+    window.requestAnimationFrame = requestAnimationFrame;
+    hide('visible');
+  };
 };
 
 window.pageReady = true;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The renderer backend contract: the same cases against the Ganesh backend and the femtovg
-// backend, which has every service of its own and starts no CanvasKit.
+// The renderer backend contract: the same cases against the Ganesh backend and the backends of the
+// Wasm modules, which have every service of their own and start no CanvasKit.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
@@ -9,8 +9,7 @@ import { WebSkiaLibrary } from '@urivf/skia-web/library';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { freezeFrame } from '@urivf/core/ui/frame';
 import { ganeshBackend } from '../sdk/dist/backends/browser/ganesh/backend.js';
-import { femtovgBackend } from '../sdk/dist/backends/browser/femtovg/backend.js';
-import { testImage, femtovgRuntime } from './femtovg-node-runtime.mjs';
+import { engines, engineTest, testImage } from './engine-node-runtime.mjs';
 
 const asset = (name) =>
   fs.readFileSync(
@@ -29,7 +28,6 @@ const metrics = Object.freeze({
   nativeSurfaceGeneration: null,
 });
 const root = new URL('https://app.example/runtime/');
-const noFemtovgRuntime = async () => assert.fail('no display opens here');
 
 /** A started CanvasKit, as the loader of a build hands it to a backend. */
 async function canvasKitRuntime() {
@@ -45,11 +43,14 @@ async function canvasKitRuntime() {
 
 const backends = {
   'ganesh-webgl2': async () => ganeshBackend(await canvasKitRuntime(), root),
-  'femtovg-webgpu': async () =>
-    femtovgBackend('webgpu', noFemtovgRuntime, {
-      runtime: await femtovgRuntime(),
-    }),
+  ...Object.fromEntries(
+    engines.map(({ profiles, runtime, backend }) => [
+      profiles.webgpu,
+      async () => backend({ runtime: await runtime() }),
+    ]),
+  ),
 };
+const missing = Object.fromEntries(engines.map(({ profiles, skip }) => [profiles.webgpu, skip]));
 
 /** Opens a backend and binds the registry of a view, as app start does. */
 async function open(t, create, counts = { canvases: 0 }) {
@@ -79,7 +80,8 @@ const red = () =>
   ]);
 
 for (const [name, create] of Object.entries(backends)) {
-  test(`${name}: fonts register and text lays out and answers queries`, async (t) => {
+  const contract = (what, body) => test(`${name}: ${what}`, { skip: missing[name] ?? false }, body);
+  contract('fonts register and text lays out and answers queries', async (t) => {
     const { backend } = await open(t, create);
     const font = backend.fonts.registerFont('Noto Sans KR', asset('NotoSansKR.ttf'));
     assert.equal(typeof font.id, 'string');
@@ -105,7 +107,7 @@ for (const [name, create] of Object.entries(backends)) {
     backend.fonts.onMissingGlyphs = undefined;
   });
 
-  test(`${name}: images decode to premultiplied pixels`, async (t) => {
+  contract('images decode to premultiplied pixels', async (t) => {
     const { backend } = await open(t, create);
     const frame = backend.images.createRgbaFrame(
       new Uint8Array([255, 0, 0, 128, 0, 255, 0, 255]),
@@ -118,7 +120,7 @@ for (const [name, create] of Object.entries(backends)) {
     assert.deepEqual(Array.from(pixels), [128, 0, 0, 128, 0, 255, 0, 255]);
   });
 
-  test(`${name}: a recorded picture is kept until it retires, once per resource`, async (t) => {
+  contract('a recorded picture is kept until it retires, once per resource', async (t) => {
     const { backend } = await open(t, create);
     const descriptor = { id: 'picture', generation: 1, kind: 'picture' };
     const picture = backend.pictures.framePictures.compile(captureOf(red()), descriptor);
@@ -132,7 +134,7 @@ for (const [name, create] of Object.entries(backends)) {
     backend.pictures.retirePictures();
   });
 
-  test(`${name}: a path answers hit tests`, async (t) => {
+  contract('a path answers hit tests', async (t) => {
     const { backend } = await open(t, create);
     const { Path } = await import('@urivf/core/ui/path');
     const { Rect } = await import('@urivf/core/ui/rect');
@@ -143,7 +145,7 @@ for (const [name, create] of Object.entries(backends)) {
     assert.equal(backend.paths.contains(snapshot, { x: 15, y: 5 }), false);
   });
 
-  test(`${name}: the lifetime members answer without a display`, async (t) => {
+  contract('the lifetime members answer without a display', async (t) => {
     const { backend } = await open(t, create);
     assert.equal(backend.capabilities.completion, 'gpu-retired');
     assert.equal(backend.capabilities.notifications, 'submitted-and-retired');
@@ -165,8 +167,8 @@ test('Ganesh has a worker route and draws captures on its own context', async (t
   assert.equal(counts.canvases, 1);
 });
 
-test('femtovg has every service of its own and asks for no canvas', async (t) => {
-  const { backend, counts } = await open(t, backends['femtovg-webgpu']);
+engineTest('has every service of its own and asks for no canvas', async (t, renderer) => {
+  const { backend, counts } = await open(t, backends[renderer.profiles.webgpu]);
   assert.equal(backend.workerRoute, undefined);
   assert.equal(backend.dialogWindows, true);
   assert.deepEqual(backend.borrowedServices, []);
@@ -190,7 +192,7 @@ test('femtovg has every service of its own and asks for no canvas', async (t) =>
   picture.retire();
   backend.pictures.retirePictures();
 
-  // A font asset and an image asset both go to the store of the femtovg module. A font named
+  // A font asset and an image asset both go to the store of the module. A font named
   // by no family takes the name its file gives, and a fallback family is kept once.
   const font = backend.images.decode(
     { id: 'font', kind: 'font', sha256: '', fontFamily: 'Noto Sans KR' },
@@ -211,7 +213,7 @@ test('femtovg has every service of its own and asks for no canvas', async (t) =>
   assert.deepEqual([width, height], [8, 6]);
   assert.throws(
     () => backend.images.decode({ id: 'bad', kind: 'font', sha256: '' }, new Uint8Array(64)),
-    (error) => error.name === 'FemtovgError' && error.stage === 'text-font',
+    (error) => error.name === renderer.errorName && error.stage === 'text-font',
   );
   const codec = await backend.images.instantiateCodec(testImage('frames.gif'));
   assert.deepEqual([codec.frameCount, codec.repetitionCount], [3, 2]);
@@ -228,21 +230,23 @@ test('femtovg has every service of its own and asks for no canvas', async (t) =>
   );
   assert.equal(counts.canvases, 0);
 
+  if (!renderer.profiles.webgl2) return;
   // WebGL2 femtovg cannot draw into the canvas of another window.
-  const webgl2 = femtovgBackend('webgl2', noFemtovgRuntime, {
-    runtime: await femtovgRuntime(),
-  });
+  const webgl2 = renderer.backend({ runtime: await renderer.runtime() }, 'webgl2');
   const { backend: inView } = await open(t, async () => webgl2);
   assert.equal(inView.dialogWindows, false);
 });
 
-test('a femtovg view whose runtime did not start says so in each service', async (t) => {
-  const { backend, counts } = await open(t, async () => femtovgBackend('webgpu', noFemtovgRuntime));
+engineTest('a view whose runtime did not start says so in each service', async (t, renderer) => {
+  const { backend, counts } = await open(t, async () => renderer.backend());
   // Nothing is borrowed and nothing waits for CanvasKit: the display reports the runtime.
   assert.deepEqual(backend.borrowedServices, []);
   assert.deepEqual(backend.unavailableServices, []);
   assert.equal(backend.diagnostics.text.paragraphs, 0);
-  const fails = (call) => assert.throws(call, /The femtovg runtime did not start/);
+  const fails = (call) =>
+    assert.throws(call, (error) =>
+      error.message.includes(`The ${renderer.engine.name} runtime did not start`),
+    );
   fails(() => backend.fonts.registerFont('Family', asset('NotoSansKR.ttf')));
   fails(() => backend.fonts.registerFallbackFont(undefined, asset('NotoSansKR.ttf')));
   fails(() =>

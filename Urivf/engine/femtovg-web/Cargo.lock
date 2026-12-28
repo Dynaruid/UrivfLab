@@ -1279,12 +1279,17 @@ dependencies = [
  "peniko",
  "skrifa",
  "swash",
+ "urivf-frame-wire",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
  "wuff",
 ]
+
+[[package]]
+name = "urivf-frame-wire"
+version = "0.1.0"
 
 [[package]]
 name = "utf8_iter"

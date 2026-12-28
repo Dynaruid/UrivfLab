@@ -18,6 +18,11 @@ export const webRenderProfiles = Object.freeze({
     gpuBackend: 'webgl2',
     gpuImplementation: 'browser-webgl2',
   },
+  'graphite-webgpu': {
+    renderer: 'skia-graphite',
+    gpuBackend: 'webgpu',
+    gpuImplementation: 'browser-webgpu',
+  },
 } as const satisfies Record<
   string,
   Pick<BackendIdentity, 'renderer' | 'gpuBackend' | 'gpuImplementation'>

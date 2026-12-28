@@ -1,26 +1,23 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import type { RendererCapabilities } from '@urivf/core/ui/types';
+import type { EngineApi, EngineRuntime } from '@urivf/core/hosting/engine-module';
 import type { WebBackendFactory, WebDisplayHost, WebRenderBackend } from '../render-backend.ts';
-import type { WebRenderChoice } from '../render-selection.ts';
-import type { FemtovgApi, FemtovgRuntime } from '@urivf/femtovg-web/loader';
-import { loadFemtovgRuntime, FemtovgDisplay } from './display.ts';
-import type { FemtovgResourceSuppliers } from './display.ts';
-import { FemtovgPictureFrames } from './pictures.ts';
-import { FemtovgViewResources } from './resources.ts';
-import { FemtovgTextService } from './text.ts';
+import type { EngineSupply, WebRenderChoice } from '../render-selection.ts';
+import { EngineDisplay } from './display.ts';
+import type { EngineResourceSuppliers } from './display.ts';
+import type { WebEngine } from './engine.ts';
+import { EnginePictureFrames } from './pictures.ts';
+import { EngineViewResources } from './resources.ts';
+import { EngineTextService } from './text.ts';
 
-function femtovgOf(choice: WebRenderChoice) {
-  if (!choice.femtovg) throw new Error('A femtovg profile needs the femtovg runtime of its build');
-  return choice.femtovg;
-}
-
-/**
- * Starts the runtime a femtovg view uses before it asks. A view shares it; a femtovg runtime that
- * fails is reported by the display of the view, with the stage that failed. CanvasKit is not
- * started, whether the build supplies it or not.
- */
-export async function prepare(choice: WebRenderChoice): Promise<void> {
-  await loadFemtovgRuntime(femtovgOf(choice).supply).catch(() => undefined);
+/** The GPU API and the runtime of a choice whose profile names a renderer of this kind. */
+export function engineOf(choice: WebRenderChoice): {
+  readonly api: EngineApi;
+  readonly supply: EngineSupply;
+} {
+  if (!choice.engine)
+    throw new Error(`Profile ${choice.profile.id} needs the renderer runtime of its build`);
+  return choice.engine;
 }
 
 const capabilities: RendererCapabilities = Object.freeze({
@@ -32,45 +29,37 @@ const capabilities: RendererCapabilities = Object.freeze({
   notifications: 'submitted-and-retired',
 });
 
-/**
- * Resolves with the way to open a femtovg view's backend. The femtovg module starts here, as a
- * view keeps its fonts, paragraphs and images and answers its text and path queries in the
- * module before any surface opens. A module that fails is reported by the display of the view,
- * with the stage that failed.
- */
-export async function load(choice: WebRenderChoice): Promise<WebBackendFactory> {
-  const { api, supply } = femtovgOf(choice);
-  const runtime = await loadFemtovgRuntime(supply).catch(() => undefined);
-  return femtovgBackend(api, () => loadFemtovgRuntime(supply), runtime ? { runtime } : {});
-}
-
-export interface FemtovgBackendOptions {
-  /** The started femtovg module, whose store keeps the fonts, paragraphs and images of a view. */
-  readonly runtime?: Pick<FemtovgRuntime, 'openResources'>;
+export interface EngineBackendOptions {
+  /** The started module, whose store keeps the fonts, paragraphs and images of a view. */
+  readonly runtime?: Pick<EngineRuntime, 'openResources'>;
   /** False decodes every image in the module, whatever decoders the browser has. */
   readonly browserDecoders?: boolean;
 }
 
 /**
- * The femtovg backend of a profile. Every service is femtovg's own: the display, pictures, images,
- * captures, path queries, and text, which Parley lays out in the module and the surface draws
- * as glyphs. Nothing of it reaches CanvasKit.
+ * The backend of a renderer that ships as a Wasm module. Every service is its own: the display,
+ * pictures, images, captures, path queries, and text, which the module lays out and its surface
+ * draws. Nothing of it reaches CanvasKit.
  */
-export function femtovgBackend(
-  api: FemtovgApi,
-  loadRuntime: () => Promise<Pick<FemtovgRuntime, 'open'>>,
-  { runtime, browserDecoders }: FemtovgBackendOptions = {},
+export function engineBackend(
+  engine: WebEngine,
+  api: EngineApi,
+  loadRuntime: () => Promise<Pick<EngineRuntime, 'open'>>,
+  { runtime, browserDecoders }: EngineBackendOptions = {},
 ): WebBackendFactory {
   return (request): WebRenderBackend => {
-    const frames = new FemtovgPictureFrames();
-    const resources = new FemtovgViewResources(
+    const frames = new EnginePictureFrames();
+    const resources = new EngineViewResources(
+      engine,
       request.owner,
       runtime && (() => runtime.openResources()),
       browserDecoders === undefined ? {} : { browserDecoders },
     );
     // Fonts and paragraphs live in the same store as the images.
-    const text = new FemtovgTextService(request.owner, resources.shared);
-    const suppliers: FemtovgResourceSuppliers = {
+    const text = new EngineTextService(engine, request.owner, resources.shared, (image) =>
+      resources.storedImage(image),
+    );
+    const suppliers: EngineResourceSuppliers = {
       kindOf(resource) {
         if (frames.has(resource)) return 'picture';
         if (resources.has(resource)) return 'image';
@@ -138,7 +127,7 @@ export function femtovgBackend(
       },
       paths: resources.paths,
       wasmMemory: 'compatible',
-      // Every service is femtovg's own. The view loads no module that could borrow one.
+      // Every service is the renderer's own. The view loads no module that could borrow one.
       borrowedServices: [],
       unavailableServices: [],
       diagnostics: {
@@ -147,16 +136,16 @@ export function femtovgBackend(
           return text.stats;
         },
       },
-      // femtovg's WebGL2 surface only takes canvases of the window that loaded its module, so a
-      // view drawn with it shows dialogs inside the view. WebGPU draws into popup canvases.
+      // wgpu's WebGL2 surface only takes canvases of the window that loaded its module, so a view
+      // drawn with it shows dialogs inside the view. WebGPU draws into popup canvases.
       dialogWindows: api !== 'webgl2',
       openDisplay: ({ telemetry, recovered, lost }: WebDisplayHost) =>
-        new FemtovgDisplay(suppliers, request.owner, api, loadRuntime, options, {
+        new EngineDisplay(engine, suppliers, request.owner, api, loadRuntime, options, {
           failure: (stage, error) => telemetry.failure(stage, error),
           frame: (result, encodedBytes, timing) => {
             telemetry.sample('encode', timing.encode);
-            telemetry.sample('femtovgStage', timing.stage);
-            telemetry.sample('femtovgPresent', timing.present);
+            telemetry.sample('engineStage', timing.stage);
+            telemetry.sample('enginePresent', timing.present);
             telemetry.paragraphRequests += result.paragraphs;
             telemetry.glyphs += result.glyphs;
             telemetry.encodedBytes += encodedBytes;

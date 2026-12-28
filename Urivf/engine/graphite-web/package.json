@@ -1,0 +1,31 @@
+{
+  "name": "@urivf/graphite-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "license": "BSD-3-Clause",
+  "dependencies": {
+    "@noble/hashes": "2.0.1",
+    "@urivf/core": "0.17.0"
+  },
+  "files": [
+    "src",
+    "dist",
+    "runtime",
+    "licenses",
+    "README.md",
+    "README.ko.md",
+    "LICENSE.md",
+    "public-entries.json"
+  ],
+  "exports": {
+    "./loader": "./dist/loader.js",
+    "./runtime/manifest.json": "./runtime/manifest.json",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "node ../../eng/build-packages.mjs graphite-web && node ../../eng/build-graphite.mjs",
+    "prepack": "npm run build"
+  }
+}

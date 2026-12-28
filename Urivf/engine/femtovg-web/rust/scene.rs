@@ -2326,7 +2326,7 @@ fn on_device_rows(transform: Affine, run: &text::GlyphRun) -> Affine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wire::tests::{encode, fill as fill_paint, record};
+    use crate::wire::testing::{encode, fill as fill_paint, record};
     use crate::wire::{decode, op};
 
     #[derive(Debug, PartialEq)]

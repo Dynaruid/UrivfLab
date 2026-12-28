@@ -28,8 +28,13 @@ import type {
   TextRangeBounds,
   ViewOwner,
 } from '@urivf/core/ui/types';
-import type { FemtovgGrapheme, FemtovgResources, FemtovgTextBox } from '@urivf/femtovg-web/loader';
-import { femtovgTextSpec } from './text-spec.ts';
+import type {
+  EngineGrapheme,
+  EngineResources,
+  EngineTextBox,
+} from '@urivf/core/hosting/engine-module';
+import type { WebEngine } from './engine.ts';
+import { textSpec } from './text-spec.ts';
 
 /** Fonts one view may hold, and the bytes of one font file. */
 const fontCount = 64;
@@ -58,13 +63,13 @@ interface Entry {
 }
 
 /** Where a surface takes a paragraph from: the view's store and the paragraph's identity in it. */
-export interface FemtovgParagraphSource {
-  readonly resources: FemtovgResources;
+export interface EngineParagraphSource {
+  readonly resources: EngineResources;
   readonly stored: number;
 }
 
-const direction = (box: FemtovgTextBox) => (box.rtl ? ('rtl' as const) : ('ltr' as const));
-const rect = ({ x, y, width, height }: FemtovgTextBox) => freezeTextRect({ x, y, width, height });
+const direction = (box: EngineTextBox) => (box.rtl ? ('rtl' as const) : ('ltr' as const));
+const rect = ({ x, y, width, height }: EngineTextBox) => freezeTextRect({ x, y, width, height });
 
 function failed(errors: unknown[], message: string): void {
   if (errors.length === 1) throw errors[0];
@@ -72,16 +77,16 @@ function failed(errors: unknown[], message: string): void {
 }
 
 /**
- * Text and fonts of one femtovg view. Fonts, shaped texts and paragraphs live in the store of
- * the femtovg module, beside the view's images: Parley lays a text out there once, and the
- * queries of this service and the glyphs a surface draws read that one layout. A surface takes
- * a paragraph from the store by identity, so no glyph crosses from Wasm to JavaScript.
+ * Text and fonts of one view. Fonts, shaped texts and paragraphs live in the store of the
+ * renderer's module, beside the view's images: a text is laid out there once, and the queries of
+ * this service and what a surface draws read that one layout. A surface takes a paragraph from
+ * the store by identity, so no glyph crosses from Wasm to JavaScript.
  *
  * The catalog, the layout cache and the memory budget are core's, as for CanvasKit: a text is
  * shaped once for its styles and fonts and broken into lines once for each width, and a font
  * registered later starts a new catalog, which lays texts out again.
  */
-export class FemtovgTextService implements TextLayoutService {
+export class EngineTextService implements TextLayoutService {
   onMissingGlyphs: ((codePoints: readonly number[]) => void) | undefined;
   private registry: ResourceRegistry | undefined;
   private catalog: ParagraphFontCatalog<Font> | undefined;
@@ -99,14 +104,19 @@ export class FemtovgTextService implements TextLayoutService {
   private failure = false;
   private closed = false;
 
-  /** `store` gives the store of the view, and throws where the femtovg module did not start. */
+  /**
+   * `store` gives the store of the view, and throws where the module did not start. `images`
+   * gives the identity there of an image a text paint samples.
+   */
   constructor(
+    private readonly engine: Pick<WebEngine, 'name' | 'textInks'>,
     private readonly owner: ViewOwner,
-    private readonly store: () => FemtovgResources,
+    private readonly store: () => EngineResources,
+    private readonly images: (resource: ResourceId) => number,
   ) {}
 
   bind(registry: ResourceRegistry): void {
-    if (this.registry) throw new Error('The femtovg text registry is already bound');
+    if (this.registry) throw new Error(`The ${this.engine.name} text registry is already bound`);
     this.registry = registry;
     registerTextFontRevision(this, () => this.fontRevision);
     const catalog = (this.catalog = new ParagraphFontCatalog(registry));
@@ -123,13 +133,13 @@ export class FemtovgTextService implements TextLayoutService {
   }
 
   private open(): ResourceRegistry {
-    if (this.closed) throw new Error('The text of the femtovg view is closed');
-    if (!this.registry) throw new Error('The femtovg text registry is not bound');
+    if (this.closed) throw new Error(`The text of the ${this.engine.name} view is closed`);
+    if (!this.registry) throw new Error(`The ${this.engine.name} text registry is not bound`);
     return this.registry;
   }
 
   private identity(): number {
-    if (this.stored >= 0xffffffff) throw new Error('femtovg text identity budget');
+    if (this.stored >= 0xffffffff) throw new Error(`${this.engine.name} text identity budget`);
     return ++this.stored;
   }
 
@@ -142,7 +152,7 @@ export class FemtovgTextService implements TextLayoutService {
   }
 
   /** Lets go of something in the store, unless the store went with the view. */
-  private release(action: (store: FemtovgResources) => void): void {
+  private release(action: (store: EngineResources) => void): void {
     if (!this.closed) action(this.store());
   }
 
@@ -202,7 +212,7 @@ export class FemtovgTextService implements TextLayoutService {
         } catch (error) {
           errors.push(error);
         }
-      failed(errors, 'femtovg font retirement failed');
+      failed(errors, `${this.engine.name} font retirement failed`);
     };
   }
 
@@ -211,7 +221,7 @@ export class FemtovgTextService implements TextLayoutService {
    * assets before the view binds a registry, so this needs none.
    */
   decodeFont(asset: AssetRef & { fontFamily?: string }, bytes: Uint8Array): ResolvedAsset {
-    if (this.closed) throw new Error('The text of the femtovg view is closed');
+    if (this.closed) throw new Error(`The text of the ${this.engine.name} view is closed`);
     if (this.fonts.size >= fontCount) throw new Error('Web font count budget');
     if (!bytes.length || bytes.length > fontBytes) throw new Error('Invalid font byte length');
     const resource = { id: asset.id, generation: 1 };
@@ -238,7 +248,7 @@ export class FemtovgTextService implements TextLayoutService {
     fontResources?: readonly ResourceId[],
   ): TextLayout {
     const registry = this.open();
-    if (this.failure) throw new Error('femtovg paragraph retirement failed');
+    if (this.failure) throw new Error(`${this.engine.name} paragraph retirement failed`);
     const snapshot = freezeTextInput(input),
       font = this.fonts.get(resourceKey(snapshot.font));
     if (!font || !registry.has(snapshot.font)) throw new Error('Stale font resource');
@@ -280,9 +290,17 @@ export class FemtovgTextService implements TextLayoutService {
       paints = new TextPaintResources(registry, snapshot);
       if (shaped) this.shaping.reuses++;
       else {
-        const { strings, numbers } = femtovgTextSpec(snapshot, primary, fonts.families),
+        const inks = this.engine.textInks(this.images),
+          { strings, numbers } = textSpec(snapshot, primary, fonts.families, inks),
           stored = this.identity(),
-          missing = store.shapeText(stored, fonts.provider, snapshot.text, strings, numbers);
+          missing = store.shapeText(
+            stored,
+            fonts.provider,
+            snapshot.text,
+            strings,
+            numbers,
+            inks.paints(),
+          );
         shaped = { key: shapeKey, stored, unresolved: missing.length, owners: 0 };
         this.shaping.builds++;
         if (missing.length) this.onMissingGlyphs?.([...missing]);
@@ -362,7 +380,7 @@ export class FemtovgTextService implements TextLayoutService {
               this.failure = true;
               errors.push(error);
             }
-          failed(errors, 'femtovg paragraph retirement failed');
+          failed(errors, `${this.engine.name} paragraph retirement failed`);
         },
         registration,
       );
@@ -394,7 +412,10 @@ export class FemtovgTextService implements TextLayoutService {
           errors.push(cleanup);
         }
       if (errors.length === 1) throw error;
-      throw new AggregateError(errors, 'femtovg paragraph construction and retirement failed');
+      throw new AggregateError(
+        errors,
+        `${this.engine.name} paragraph construction and retirement failed`,
+      );
     }
   }
 
@@ -412,7 +433,7 @@ export class FemtovgTextService implements TextLayoutService {
     end: number,
     height: number,
     widest: boolean,
-  ): FemtovgTextBox[] {
+  ): EngineTextBox[] {
     const { stored } = this.entry(layout);
     return this.store().paragraphBoxes(stored, start, end, height, widest);
   }
@@ -457,7 +478,7 @@ export class FemtovgTextService implements TextLayoutService {
     );
   }
 
-  private cluster(layout: TextLayout, { start, end, bounds }: FemtovgGrapheme): TextClusterInfo {
+  private cluster(layout: TextLayout, { start, end, bounds }: EngineGrapheme): TextClusterInfo {
     textRange(layout, start, end);
     return { start, end, direction: direction(bounds), bounds: rect(bounds) };
   }
@@ -478,7 +499,8 @@ export class FemtovgTextService implements TextLayoutService {
     return Object.freeze({
       position: offset,
       affinity: upstream ? ('upstream' as const) : ('downstream' as const),
-      ...(grapheme ? this.cluster(layout, grapheme) : {}),
+      // The nearest position may be beside an ellipsis, which holds no text to hit.
+      ...(grapheme && !grapheme.ellipsis ? this.cluster(layout, grapheme) : {}),
     });
   }
 
@@ -487,9 +509,8 @@ export class FemtovgTextService implements TextLayoutService {
     if (!Number.isInteger(offset) || offset < 0 || offset > layout.input.text.length)
       throw new Error('Glyph offset outside UTF16 body');
     const grapheme = this.store().paragraphGrapheme(stored, offset);
-    // An ellipsis stands for no text, so no offset finds it.
     return grapheme
-      ? Object.freeze({ ...this.cluster(layout, grapheme), isEllipsis: false })
+      ? Object.freeze({ ...this.cluster(layout, grapheme), isEllipsis: grapheme.ellipsis })
       : null;
   }
 
@@ -524,13 +545,13 @@ export class FemtovgTextService implements TextLayoutService {
     const key = resourceKey(resource);
     if (this.paragraphs.has(key)) return 'paragraph';
     if (this.fonts.has(key)) return 'font';
-    throw new Error('femtovg resource retired or unknown');
+    throw new Error(`${this.engine.name} resource retired or unknown`);
   }
 
   /** What a surface registers a paragraph from. */
-  source(resource: ResourceId): FemtovgParagraphSource {
+  source(resource: ResourceId): EngineParagraphSource {
     const entry = this.paragraphs.get(resourceKey(resource));
-    if (!entry || this.closed) throw new Error('femtovg paragraph retired');
+    if (!entry || this.closed) throw new Error(`${this.engine.name} paragraph retired`);
     return { resources: this.store(), stored: entry.stored };
   }
 

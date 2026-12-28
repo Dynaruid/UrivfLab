@@ -1,6 +1,6 @@
 # work5. rust-skia로 WebGPU 렌더러 추가하기
 
-2026-12-28 KST · UrivfLab `main` · 검토 기준 `430364f` · **계획만 작성했다. 구현·빌드·기기 검증 전이다.** · [기존 렌더러](work.md) · [스크롤 성능](work2.md) · [갤럭시 오류](work3.md) · [네이티브 뷰](work4.md)
+2026-12-28 KST · UrivfLab `main` · 검토 기준 `430364f` · **w5.1~w5.5 구현, Windows와 Galaxy S25에서 확인 · 커밋 전** · [결과](#결과) · [기존 렌더러](work.md) · [스크롤 성능](work2.md) · [갤럭시 오류](work3.md) · [네이티브 뷰](work4.md)
 
 **브라우저와 Tauri WebView에 `graphite-webgpu`를 네 번째 프로필로 추가한다.** Rust에서 Skia Graphite가 앱의 WebGPU 텍스처에 직접 그린다. 문단과 글리프는 SkParagraph, 도형과 필터는 Skia, 앱이 준 WGSL은 같은 장치의 wgpu가 처리한다. 앱이 이 프로필 하나만 선언해도 텍스트 입력부터 화면 캡처까지 동작하는 것이 목표다.
 
@@ -91,7 +91,7 @@ urivf.renderProfiles → Vite / Tauri WebView → selectWebRender → importWebB
 
 [encodeFrame](Urivf/src/ui/frame-wire.ts#L57)의 `format: 'web'`을 쓴다. [Web wire v2](Urivf/src/ui/web-frame-wire-format.ts)는 헤더 104바이트, 레코드 72바이트다. provider의 `wireAbi: 10`, 일반 `frameWireVersion = 11`, Graphite 로더 ABI는 서로 다른 계약이다. 이번에는 기존 포맷과 버전을 유지한다.
 
-- 현재 [Rust 디코더](Urivf/engine/femtovg-web/rust/wire.rs)는 표준 라이브러리만 쓴다. 두 엔진이 쓰는 시점에 구조 검증·레코드·명령만 공통 Rust 크레이트로 옮긴다. 양쪽 경로 의존성, lockfile, 빌드 입력과 기존 `wire::tests` 도우미도 함께 정리한다. femtovg의 장면 구성·Parley·아틀라스·패스는 가져오지 않는다.
+- 현재 [Rust 디코더](Urivf/engine/frame-wire/rust/lib.rs)는 표준 라이브러리만 쓴다. 두 엔진이 쓰는 시점에 구조 검증·레코드·명령만 공통 Rust 크레이트로 옮긴다. 양쪽 경로 의존성, lockfile, 빌드 입력과 기존 `wire::tests` 도우미도 함께 정리한다. femtovg의 장면 구성·Parley·아틀라스·패스는 가져오지 않는다.
 - [자원 등록](Urivf/sdk/src/backends/browser/render-resources.ts)과 같은 순서로 그림의 의존 자원을 먼저 등록한다. 뷰 소유자, 자원 ID와 세대, 그림 순환, 저장 스택, [프레임 한도](Urivf/src/ui/frame.ts#L150), 화면 배율과 backing 예산을 검사한다. 배경·전경·중첩 그림까지 해석한 뒤에 GPU로 넘긴다.
 - [Ganesh 재생 코드](Urivf/engine/skia-web/src/replay.ts)를 동작 기준으로 삼는다. `clear`, 변환, 저장·복원, 사각형·모서리별 둥근 사각형·타원·선·경로·그림자, 교집합·차집합 클립, 채우기·선·그라디언트·블렌드, 그림 재생을 SkCanvas에 대응시킨다. 경로의 채움 규칙, 폭 0으로 지정한 1픽셀 선, 원근 행렬과 반투명 지우기를 별도 비교한다.
 - [기존 지원 표](Urivf/sdk/src/backends/browser/femtovg/support.ts)처럼 명령과 효과의 모든 종류를 직접 지원·조건부·거절로 분류한다. 누락을 타입 검사에서 잡는다. 거절할 때는 첫 명령, opcode, 그림 경로, 이유와 총개수를 알리고 화면을 일부만 갱신하지 않는다.
@@ -115,7 +115,7 @@ urivf.renderProfiles → Vite / Tauri WebView → selectWebRender → importWebB
 | 서비스 | 구현과 확인 기준 |
 | --- | --- |
 | 텍스트·폰트 | 시스템 폰트가 없는 타깃이다. 앱과 대체 폰트 바이트를 FontCollection에 등록한다. [Paragraph](https://github.com/rust-skia/rust-skia/blob/0.159.0/skia-safe/src/modules/paragraph/paragraph.rs) 하나로 조판, 그리기, 기준선, 줄·단어 경계, 자리표시자, 선택 상자와 좌표 질의를 처리한다. UTF-8 바이트와 UTF-16 오프셋을 API별로 구별한다. 한글 조합, 영문, RTL, 이모지, 잘림표, 누락 글리프 보고와 폰트 추가 후 재배치를 비교한다. |
-| 이미지 | [기존 이미지 계약](Urivf/sdk/src/backends/browser/femtovg/resources.ts)을 따라 정지·애니메이션 코덱, 대상 크기 디코드, 캐시, premul sRGB RGBA, 이미지 붓과 nine-patch를 구현한다. Recorder에 `ImageProvider`를 두고 `texture_from_image`로 변환한다. 자원 세대와 mipmap 요구를 구별하고 예산 내에서 재사용한다. 업로드 실패를 빈 그림으로 넘기지 않는다. |
+| 이미지 | [기존 이미지 계약](Urivf/sdk/src/backends/browser/engine/resources.ts)을 따라 정지·애니메이션 코덱, 대상 크기 디코드, 캐시, premul sRGB RGBA, 이미지 붓과 nine-patch를 구현한다. Recorder에 `ImageProvider`를 두고 `texture_from_image`로 변환한다. 자원 세대와 mipmap 요구를 구별하고 예산 내에서 재사용한다. 업로드 실패를 빈 그림으로 넘기지 않는다. |
 | 그림·캡처 | 동기 `rasterize`는 기록과 의존 자원을 보유하고 `rasterizeAsync`는 그릴 수 있는지 확인해 GPU 텍스처로 만든다. 다시 그릴 때 GPU 안에서 사용한다. `toByteData` 요청 때만 복사 버퍼와 `map_async`로 읽고 행 패딩·색 순서·알파를 맞춘다. [Context의 동기 read_pixels](https://github.com/rust-skia/rust-skia/blob/0.159.0/skia-safe/src/gpu/graphite/context.rs)에 의존하지 않는다. |
 | 경로 | 그리기와 `contains`가 같은 경로 변환과 채움 규칙을 쓴다. 비어 있는 경로, 곡선, 구멍과 교차 부분에서 그린 영역과 질의를 대조한다. |
 | 위젯 테스트 | [widget-test](packages/widget-test/index.js#L47)는 CanvasKit이 없으면 femtovg를 연다. Graphite 단독 설치에서는 같은 Wasm의 폰트·문단·경로 서비스를 Node에서 표면 없이 열게 한다. 이 결과는 WebGPU 실행 근거와 분리한다. |
@@ -183,3 +183,186 @@ node Urivf/tests/femtovg-apps.browser.mjs frames testbed
 [저장소 지침](.github/copilot-instructions.md)에 따라 테스트 제한 시간은 20분으로 두고 일반 반복은 30회 안에서 마친다. 검증용 임시 파일·프로필·staging은 성공·실패·중단 시 정리하고 현재 dist만 남긴다. 결과는 이 문서의 각 단계에 기록한다.
 
 **최종 판정.** 단독 설치와 실제 WebGPU 출력, 안전한 종료, 네 샘플의 기능, 기존 세 프로필의 회귀 여부를 각각 판정한다. 확인하지 못한 플랫폼과 알려진 차이는 [엔진 문서](Urivf/engine/README.md)와 [사용 안내](README.ko.md)에 함께 적는다. 성능 비교는 채택 판단을 위한 자료로 남기고 이 작업에서 기본 프로필을 바꾸지 않는다.
+
+<a id="진행-상태"></a>
+
+## 진행 상태
+
+- [x] w5.1 패키지, 빌드, 선택과 첫 프레임 ([결과](#w51-결과))
+- [x] w5.2 프레임 재생, 제출과 종료 ([결과](#w52-결과))
+- [x] w5.3 텍스트·이미지·캡처·경로 서비스 ([결과](#w53-결과))
+- [x] w5.4 SkSL·WGSL 효과와 플랫폼 뷰 ([결과](#w54-결과))
+- [x] w5.5 설치·배포, Windows Chromium과 WebView2, WebView 109 에뮬레이터, 비교 측정 ([결과](#w55-결과))
+- [x] w5.5 Galaxy S25에서 Graphite 확인 ([결과](#galaxy-결과))
+
+<a id="결과"></a>
+
+## 결과
+
+`graphite-webgpu`가 네 번째 프로필로 동작한다. 기본 프로필은 그대로 `ganesh-webgl2`다.
+
+| 판정 | 결과 | 근거 |
+| --- | --- | --- |
+| 단독 설치와 실제 WebGPU 출력 | **합격** | `create --render-profiles graphite-webgpu`로 만든 앱이 `@urivf/graphite-web`만 설치한다. 열린 GPU는 `Skia Graphite on wgpu BrowserWebGpu Bgra8Unorm`이고 다른 렌더러의 파일 요청과 WebGL2 컨텍스트는 없다. |
+| 안전한 종료 | **합격** | GPU 작업 중 닫기, 숨긴 직후 닫기, 두 뷰 중 하나만 닫기, 장치 유실 뒤 복구를 통과했다. 12번 열고 닫은 뒤 남은 GPU 텍스처와 버퍼는 0바이트다. |
+| 네 샘플의 기능 | **합격** | Windows에서 네 샘플, Galaxy S25에서 Testbed 3을 Ganesh와 비교했다. 빠진 내용, 잘못된 순서나 클립이 없다. |
+| 기존 세 프로필의 회귀 | **없음** | 네 프로필을 넣은 빌드와 원래 세 프로필로 되돌린 빌드에서 검사했다. |
+
+**채택 판단에 쓸 비교.** 글자는 Ganesh와 사실상 같아서 femtovg에서 보이는 농도 차이가 없고, SkSL 효과를 그대로 쓴다. 도형 가장자리는 femtovg와 비슷한 만큼 Ganesh와 다르다. 속도에서는 일관된 이점을 찾지 못했다. 메인 스레드 시간은 Windows의 세 장면에서 모두 Ganesh보다 길고(2~22%), Galaxy S25에서는 한 장면에서 약 11% 짧고 두 장면에서 비슷하거나 길다. femtovg-webgpu와는 장면마다 우열이 다르다. 모듈은 gzip으로 3.6 MB이고, 브라우저 요건이 가장 높다.
+
+<a id="w51-결과"></a>
+
+### w5.1. 패키지와 첫 프레임
+
+- **패키지.** [`Urivf/engine/graphite-web`](Urivf/engine/graphite-web/README.ko.md)에 rust-skia 0.159.0(Skia m159), wgpu 31.0.1을 고정했다. 계획한 기능 구성과 매니페스트 `urivf.graphite/v1`, `nativeAbi` `{ host: null, graphite: 1 }`을 그대로 썼다. 라이선스 고지에는 Skia, ICU, HarfBuzz, FreeType, libwebp, wasi-libc, libc++가 들어간다.
+- **빌드.** [`build-graphite.mjs`](Urivf/eng/build-graphite.mjs)가 Windows에서 Skia를 직접 컴파일한다. 첫 빌드 약 5분 54초, 캐시가 있으면 5~9초다. `npm run build:sdk`는 로더만 만들고 Skia를 빌드하지 않는다. Graphite를 선언하지 않은 샘플의 빌드에는 `graphite-wasm` 단계가 없다.
+- **공용 코드.** femtovg와 Graphite의 로더는 [`engine-module.ts`](Urivf/src/hosting/engine-module.ts)를, SDK 백엔드는 [`backends/browser/engine`](Urivf/sdk/src/backends/browser/engine/backend.ts)을 함께 쓴다. 두 렌더러는 각자의 `support.ts`와 엔진 정의만 가진다.
+- **브라우저 요건.** WASI SDK로 빌드한 Skia는 WebAssembly tail call과 `exnref` 예외 처리를 쓴다. Chrome·Edge 137, Firefox 131, Safari 18.4부터다. WebView 109에서는 9.4 MB 모듈을 세 번 받은 뒤 `Invalid opcode 0x13`으로 실패했다. 이제 로더가 [받기 전에 검사하고](Urivf/engine/graphite-web/src/loader.ts) 필요한 기능의 이름을 알린다. 고친 문구는 단위 테스트로 확인했고, WebView 109에서는 검사가 `false`를 내는 것까지 봤다.
+
+<a id="w52-결과"></a>
+
+### w5.2. 프레임과 GPU 수명
+
+- 디코더를 [`frame-wire`](Urivf/engine/frame-wire/rust/lib.rs) 크레이트로 옮겨 두 엔진이 같이 쓴다. 포맷과 버전은 바꾸지 않았다.
+- **거절은 `stage`에서 끝낸다.** 브라우저는 작업이 끝날 때 텍스처에 있는 것을 화면에 보인다. 그래서 명령 해석, Skia 객체 생성, 이미지 업로드, WGSL 파이프라인 준비를 텍스처를 받기 전에 마친다. 거절된 프레임은 이전 화면을 유지한다.
+- **닫은 표면은 큐가 끝날 때까지 Context를 보관한다.** [`gpu.rs`](Urivf/engine/graphite-web/rust/gpu.rs#L405)의 목록이 `on_submitted_work_done` 뒤에 해제한다.
+- [`femtovg-surfaces --renderer graphite`](Urivf/tests/femtovg-surfaces.browser.mjs)가 크기 변경, GPU 프로세스 강제 종료 뒤 복구, 프레임과 캡처 읽기가 끝나기 전에 닫기를 확인한다.
+- [`render-backends`](Urivf/tests/render-backends.browser.mjs)가 12번 열고 닫은 뒤 남는 GPU 자원, 프레임을 낸 직후 숨겨져 다음 rAF가 오지 않는 상태에서 닫기, 두 뷰 중 하나만 닫은 뒤 나머지가 계속 그리는지를 확인한다.
+- [`engine-display.test.mjs`](Urivf/tests/engine-display.test.mjs)가 lease를 한 번만 돌려주는지, 유실이 되풀이되면 그만 여는지, 다시 여는 도중에 닫아도 되는지, 분할 화면을 전부 그리거나 전부 버리는지 본다.
+
+<a id="w53-결과"></a>
+
+### w5.3. 텍스트, 이미지, 캡처
+
+- 조판, 기준선, 줄·단어 경계, 선택 상자와 좌표 질의를 모듈의 SkParagraph가 답한다. [`graphite-text.test.mjs`](Urivf/tests/graphite-text.test.mjs)가 CanvasKit과 비교한다. 다른 곳은 `fi` 합자 안의 커서와 말줄임표 옆 위치뿐이다.
+- 이미지 디코드, 크기 지정, 애니메이션, 캡처 안의 캡처와 `toByteData`는 femtovg와 같은 [공용 서비스](Urivf/sdk/src/backends/browser/engine/resources.ts)를 쓴다.
+- `@urivf/widget-test`는 Graphite만 설치된 앱에서 같은 모듈로 조판한다. 화면은 열지 않는다.
+- **찾은 회귀 하나를 고쳤다.** 너비 제한이 없는 텍스트를 무한대로 보내면서 femtovg가 Testbed 3을 거절했다. 제한 없음을 `NaN`으로 보내고 [검사](Urivf/tests/engine-text.test.mjs)를 넣었다.
+
+<a id="w54-결과"></a>
+
+### w5.4. 효과와 플랫폼 뷰
+
+- 인코더가 [효과마다](Urivf/src/ui/paint-effects-wire.ts) SkSL과 WGSL을 고른다. SkSL이 있으면 소스를 보내고, WGSL만 있으면 프로그램을 참조한다. WebGL2 프로그램만 있는 효과는 오류다. 통과용 셰이더로 넘어가지 않는다.
+- 경계가 있는 흐림과 Variable Blur는 Ganesh의 영역, 배율과 단계를 따른다.
+- **거절하는 것.** 레이어를 만들지 않는 명령(`drawImageRect` 등)의 장면 필터, 레이어와 글자 paint의 WGSL 전용 셰이더, 캡처를 paint로 쓰는 문단이다. [명령별 지원](Urivf/sdk/src/backends/browser/graphite/support.ts)
+- 네이티브 뷰가 있는 Tauri 앱은 Graphite만 있어도 `@urivf/skia-foreground`를 연결한다. femtovg만 있는 앱의 제한은 그대로다.
+
+<a id="w55-결과"></a>
+
+### w5.5. 비교
+
+**환경.** 확인하지 못한 곳은 통과로 세지 않는다.
+
+| 환경 | 렌더러와 GPU | 결과 |
+| --- | --- | --- |
+| Windows 11, Playwright Chromium 156 | AMD Radeon 780M, `--enable-gpu --ignore-gpu-blocklist --enable-unsafe-webgpu` | 네 프로필 통과 |
+| Windows 11, Tauri WebView2 159.0.4402.78 | AMD rdna-3 하드웨어 어댑터. GPU 플래그 없이 DevTools 포트만 열었다. | Graphite만 넣은 Testbed 3 통과. Win32 입력 상자와 버튼 위의 전경, 흐림, 모달을 창째로 캡처해 Ganesh와 비교했다. 네 장면의 채널 차이가 최대 6이다. |
+| Android 13 x64 에뮬레이터, WebView 109.0.5414.123 | WebGPU 없음 | Graphite와 femtovg-webgpu는 이유를 알리고 멈춘다. Ganesh와 femtovg-webgl2는 열린다. |
+| Galaxy S25(Android 17), WebView 159.0.8154.107 | Qualcomm Adreno 8xx 하드웨어 어댑터. 네 프로필을 담은 DevTools 허용 Release이고 GPU 플래그는 없다. | Testbed 3 통과. [자세한 결과](#galaxy-결과) |
+| Apple, Linux, Firefox, Safari | | 미확인 |
+
+**설치와 배포.** 새 앱에서 create, supply, dev, release, 실행을 확인했다. 하위 URL `/demo/`와 오프라인 재방문이 되고, 두 프로필을 넣은 앱의 서비스 워커는 기본 렌더러만 먼저 저장한다. 프로필을 Ganesh로 바꿔 다시 빌드하면 Graphite 패키지와 파일이 남지 않는다. Tauri는 `https://tauri.localhost`의 로컬 자산으로 열었다.
+
+**화면, 같은 입력.** [`femtovg-ganesh --renderer graphite`](Urivf/tests/femtovg-ganesh.browser.mjs)의 그룹별 최악 프레임이다. "32 초과"는 한 채널이라도 32를 넘게 다른 픽셀 수, 평균은 채널 차이의 평균이다.
+
+| 그룹 | DPR 1, 32 초과 | DPR 1, 평균 | DPR 2, 32 초과 | DPR 2, 평균 |
+| --- | ---: | ---: | ---: | ---: |
+| 도형 | 273 | 2.03 | 384 | 0.59 |
+| 그라디언트 | 0 | 0.01 | 0 | 0.00 |
+| 이미지 | 0 | 0.19 | 0 | 0.18 |
+| 블렌드 | 0 | 0.14 | 0 | 0.14 |
+| 사각형 클립 | 42 | 0.21 | 88 | 0.11 |
+| 경로 클립 | 104 | 0.45 | 220 | 0.24 |
+| 레이어 | 2 | 0.21 | 12 | 0.11 |
+| 행렬 레이어 | 0 | 0.03 | 0 | 0.03 |
+| 흐림 | 0 | 0.78 | 0 | 0.36 |
+| 그림자 | 0 | 0.19 | 0 | 0.15 |
+| 텍스트 | 37 | 0.24 | 44 | 0.05 |
+| 색 입힌 글자, 회전한 글자, 이모지, 색 레이어 | 0 | 0.00 | 0 | 0.00 |
+| 텍스트 레이어 | 0 | 0.01 | 0 | 0.01 |
+| 원근 | 78 | 1.23 | 23 | 0.34 |
+| 반투명 창 | 0 | 0.12 | 0 | 0.12 |
+
+- **허용치를 셋 올렸다.** 도형은 400픽셀에 평균 2.1, 흐림은 4픽셀에 0.9, 원근은 100픽셀에 1.4다. 차이는 기울어진 선과 곡선의 가장자리에 모여 있다. Graphite는 안티에일리어싱을 꺼도 이런 가장자리를 부드럽게 그린다. 누락, 클립이나 순서 오류, 글자 이동은 없다.
+- **femtovg와 비교.** 같은 장면을 femtovg로 그리면 글자가 더 다르다. 색 입힌 글자는 1627픽셀에 평균 5.53, 텍스트는 427픽셀에 1.01, 이모지는 94픽셀에 0.43이다. 도형은 282픽셀에 2.27로 Graphite와 비슷하다. DPR 1과 2 가운데 나쁜 값이다.
+- 기존 허용치는 DPR 1.25와 2에 맞춘 것이다. DPR 1에서는 femtovg도 도형, 흐림, 글자 그룹의 허용치를 넘는다. 원래 배율에서는 통과한다.
+
+**화면, 네 샘플.** Ganesh와 비교해 32를 넘게 다른 픽셀의 비율이다. DPR 1, 1.25, 2 가운데 가장 나쁜 값을 적었다.
+
+| 장면 | 차이 |
+| --- | --- |
+| Cupertino 2 | 홈 0.0059%, 카드 0.0034%, 대화상자 0.0018%, 위아래 바와 흐림 방식은 0 |
+| Testbed 3 | 스크롤 0.0195%, 나머지 0.005% 이하 |
+| Backdrop Opacity | 최대 채널 차이 3 이하 |
+| Shallow Water, DPR 2 | 6픽셀(0.0008%) |
+| 돋보기 / 오버스크롤 | 7픽셀 / 1픽셀 이하 |
+
+**속도.** 1280×800, DPR 2, 약 137 Hz에서 4초씩 프로필을 번갈아 3회 재고 중앙값을 썼다. 셀은 그린 프레임당 메인 스레드 시간(ms)이고, 괄호는 그린 장수다. rAF는 약 545회다.
+
+| 장면 | Ganesh | femtovg WebGPU | femtovg WebGL2 | Graphite |
+| --- | ---: | ---: | ---: | ---: |
+| Cupertino 2 홈 스크롤 | 2.88 (549) | 4.30 (534) | 4.05 (540) | 3.51 (540) |
+| Variable Blur | 7.09 (약 131) | 7.38 (약 131) | 8.07 (약 131) | 8.25 (약 131) |
+| Testbed 3 홈 | 6.42 (272) | 5.48 (273) | 5.90 (273) | 6.57 (266) |
+
+두 WebGPU 프로필의 큐 완료 지연과 GPU 계측이다. 속도와 따로 실행했다.
+
+| 장면 | 패스, femtovg → Graphite | 제출, femtovg → Graphite | 완료 중앙값 / p95 ms, femtovg → Graphite |
+| --- | ---: | ---: | ---: |
+| 홈 스크롤 | 8 → 16 | 2 → 1 | 8.1 / 9.5 → 7.8 / 8.9 |
+| Variable Blur | 15 → 24 | | 10.6 / 12.3 → 4.8 / 7.7 |
+| Testbed 3 홈 | 1 → 2 | | 6.7 / 10.3 → 7.5 / 13.1 |
+
+**시작과 자원.** Testbed 3, 로컬 서버(압축 없음)에서 쟀다.
+
+| | Ganesh | femtovg WebGPU | femtovg WebGL2 | Graphite |
+| --- | ---: | ---: | ---: | ---: |
+| 첫 GPU 프레임, ms | 76~87 | 198~209 | 124~129 | 209~215 |
+| 전체 전송량, MB | 18.73 | 19.75 | 19.75 | 20.83 |
+| 렌더러 Wasm 메모리, MB | 134.2 | 8.2 | 10.7~11.0 | 10.6~10.9 |
+
+- `graphite-web.wasm`은 9.41 MB, gzip으로 3.60 MB다. JS 바인딩은 137 KB, gzip으로 22 KB다. CanvasKit의 Wasm은 7.32 MB, gzip으로 2.96 MB다.
+- 샘플 웹 빌드는 Graphite를 처음 넣을 때 64초, 다시 할 때 약 12초다. Skia 컴파일은 들어 있지 않다.
+- 닫고 열기를 12번 반복했다. 열린 뷰가 쓰는 GPU 텍스처와 버퍼는 Graphite 0.49 MB, femtovg-webgpu 2.14 MB이고 닫으면 0이 된다. Wasm 메모리는 Graphite 35.0 MB, femtovg 23.7 MB에서 더 늘지 않는다. 브라우저 전체의 GPU 메모리는 아니다.
+
+<a id="galaxy-결과"></a>
+
+**Galaxy S25, Testbed 3.** `graphite-webgpu`와 `ganesh-webgl2`를 같은 조작으로 돌려 화면을 비교했다. 표면은 `Rgba8Unorm`이다. 앱 오류, GPU 검증 오류, 장치 유실, 픽셀 읽기, GPU 역읽기(`mapAsync`)는 0회다.
+
+| 본 것 | 결과 |
+| --- | --- |
+| 화면마다 비교 | Urivf가 그리는 탭에서 스크롤 위치가 같은 화면은 최대 채널 차이가 19 이하다. 예외는 진행 표시의 원호에서 다른 150픽셀(최대 111)이다. WebView 탭은 문서 안의 애니메이션이 같은 순간끼리 최대 5다. Texture 탭은 HTML 패널이라 Urivf 캔버스를 쓰지 않는다. |
+| 삼각형 누락([w3.2](work3.md#w32-결과)) | 없다. Platform views를 열 위치에서 흐림을 켜고 끈 채 봤다. |
+| 늘어나는 오버스크롤([w3.1](work3.md#w31-결과)) | Components, Color, 탭 막대에서 멈추지 않는다. 늘어난 정도가 같은 순간끼리는 32를 넘게 다른 픽셀이 0이다. |
+| 입력 상자가 앱 바에 걸린 장면 | 최대 차이는 흐림을 켜면 6, 끄면 2다. |
+| 그때의 전송 | 모두 메시지 포트로 간다. 흐림을 켜면 89번에 최대 791자, 끄면 92번에 최대 614자다. Ganesh와 같은 크기다. 픽셀 없는 290자 안팎의 Tauri 명령이 많아야 하나 섞인다. |
+| 움직이는 동안 상자의 어긋남 | [work4의 방법](work4.md)으로 쟀다. 10픽셀을 넘긴 프레임이 흐림을 켜면 486개 중 1개(11픽셀), 끄면 484개 중 0개다. Ganesh는 473개 중 2개(최대 21픽셀), 430개 중 10개(최대 16픽셀)다. |
+| 모달, 밝은 테마 | 최대 차이 17 이하다. |
+| 글자 입력, 백그라운드에서 복귀 | 네이티브 상자와 Urivf 입력 상자에 입력된다. 홈으로 나갔다 돌아와도 이어서 그린다. |
+
+같은 스크롤을 두 번씩 돌린 프레임당 메인 스레드 시간(ms)이다. rAF 간격의 중앙값은 모두 8.3 ms(120 Hz)다. 두 번의 차이가 큰 칸이 있어 작은 차이는 의미가 없다.
+
+| 장면 | Ganesh | Graphite |
+| --- | ---: | ---: |
+| Components | 5.34, 5.19 | 4.67, 4.73 |
+| Document | 4.13, 3.81 | 4.23, 5.36 |
+| Platform views | 3.13, 2.39 | 2.91, 2.88 |
+
+**검사.** 모두 통과했다.
+
+- `npm test`(Node 테스트 445개와 바인딩 검사), 린트, 형식 검사. Rust 단위 테스트는 `frame-wire` 4개, `femtovg-web` 150개, `graphite-web` 16개다.
+- 네 프로필: `render-backends`, `app-errors`(앱을 멈추면 안 되는 오류와 크기). 두 렌더러: `femtovg-surfaces`, `femtovg-ganesh`.
+- 앱 비교 `testbed`, `effects`, `panels`, `magnifier`, `cupertino`, `overscroll`, `paths`. Graphite를 넣은 빌드에서 네 프로필로, 되돌린 빌드에서 원래 세 프로필로 돌렸다.
+- WebView 109의 Ganesh에서 Testbed 3의 입력 상자가 앱 바를 오가게 했다. 흐림을 켠 152프레임과 끈 197프레임이 모두 포트로 갔고(최대 810자), 픽셀 읽기는 0회다. [work4의 결과](work4.md#w43-결과)와 같다.
+
+**샘플은 원래 세 프로필로 되돌렸다.** 네 샘플의 `package.json`은 바뀌지 않았다. `package-lock.json`에는 새로 묶은 SDK 패키지의 해시와 선택적 peer 항목만 다르다.
+
+### 남은 것
+
+- Galaxy S25에서는 Testbed 3만 열었다. 나머지 세 샘플은 이 기기에서 Graphite로 열지 않았고, GPU 시간과 발열도 재지 않았다.
+- Galaxy에서 본 다른 문제 둘(Platform views 입력 상자의 잘린 이름표, 밝은 테마에서 어두운 채로 남는 상태 표시줄)은 Ganesh에서도 같은 별개의 문제였고, 이후 앱이 화면 전체를 차지하도록 바꾸면서 고쳤다. Android 13과 17 에뮬레이터에서 Ganesh로 확인했고 Galaxy에서는 아직 확인하지 않았다.
+- Android의 Platform views에서 화면이 이동하거나 키보드가 열린 뒤 반투명 상자의 색조만 가끔 사라진다(흐림은 남는다). 위 수정 전 빌드에서도 같으며 원인은 찾지 않았다.
+- Apple과 Linux, Firefox와 Safari에서는 실행하지 않았다.
+- WebView2에서는 Testbed 3만 열었다. 나머지 세 샘플은 Chromium에서 확인했다.
+- 메인 스레드 시간의 차이가 어디서 오는지는 함수별로 나눠 보지 않았다.

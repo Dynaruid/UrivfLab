@@ -5,8 +5,8 @@ import type { RenderFailureStage, WebRenderMode, WebRenderPath } from './render-
 type Timing =
   | 'mainSubmit'
   | 'encode'
-  | 'femtovgStage'
-  | 'femtovgPresent'
+  | 'engineStage'
+  | 'enginePresent'
   | 'workerDecode'
   | 'workerRegistration'
   | 'workerReplay'
@@ -43,16 +43,16 @@ export class WebRenderTelemetry {
   private readonly unsupportedOpcodes = new Set<number>();
   /** What the renderer refused about those commands, such as `blend mode clear`. */
   private readonly unsupportedReasons = new Set<string>();
-  /** Image texture bytes a femtovg surface holds. Text is glyphs and holds none. */
+  /** Image texture bytes a femtovg or Graphite surface holds. */
   textureBytes = 0;
   /** Distinct visible paragraphs summed over accepted frames and surfaces. */
   paragraphRequests = 0;
-  /** Glyphs a femtovg surface drew from paragraph layouts, summed the same way. */
+  /** Glyphs a femtovg surface drew from layouts, summed the same way. Graphite tells none. */
   glyphs = 0;
   /**
-   * Effects a femtovg surface ran, summed over frames. `appPrograms` are an app's own WGSL
-   * effects, `counterparts` the WGSL counterparts SkSL effects carry, `builtins` the SDK's
-   * blurs and color matrices; `femtovgBlurs` are layer blurs femtovg draws itself.
+   * Effects a femtovg or Graphite surface ran, summed over frames. `appPrograms` are an app's
+   * own WGSL effects, `counterparts` WGSL effects of floats, `builtins` the SDK's blurs and color
+   * matrices or, on Graphite, SkSL effects; `engineBlurs` are layer blurs femtovg draws itself.
    * `shaderPaints` are draws that filled with what an SkSL paint's counterpart generated.
    */
   readonly effects = {
@@ -62,10 +62,10 @@ export class WebRenderTelemetry {
     appPrograms: 0,
     counterparts: 0,
     builtins: 0,
-    femtovgBlurs: 0,
+    engineBlurs: 0,
     shaderPaints: 0,
   };
-  /** GPU passes the last femtovg frame took: scenes, region copies and effect programs. */
+  /** GPU passes the last frame of such a surface took: scenes, region copies and effect programs. */
   framePasses = 0;
   path: WebRenderPath | undefined;
   workerIsolated: boolean | undefined;

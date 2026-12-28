@@ -116,10 +116,11 @@ export function inspectTauriBackend(value, options) {
   };
 }
 
-function windowFeatures(value, base, platform, androidIsolation) {
+/** @internal What each declared window may use on a platform, with the defaults filled in. */
+export function windowFeatures(value, base, platform, androidIsolation) {
   const title = value.config.displayName ?? value.config.name;
   const desktop = ['windows', 'macos', 'linux'].includes(platform);
-  const declarations = value.config.targets.native.windows ?? [{ label: 'main', safeArea: true }];
+  const declarations = value.config.targets.native.windows ?? [{ label: 'main' }];
   return declarations
     .filter((window) => desktop || !window.owner)
     .map(
@@ -131,10 +132,11 @@ function windowFeatures(value, base, platform, androidIsolation) {
         clipboard,
         haptics,
         androidBack,
-        systemChrome = false,
+        // The app draws behind the system bars of a phone, so it needs their insets and icon colours.
+        systemChrome = !desktop,
         scrollEdgeEffects = {},
         deviceServices = [],
-        safeArea = false,
+        safeArea = !desktop,
         windowTitle = true,
         windowsAcrylic = false,
         macosAcrylic = false,

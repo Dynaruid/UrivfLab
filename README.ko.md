@@ -36,10 +36,10 @@ npm run run "--" --target windows
 
 ### 렌더 프로필 비교
 
-Testbed 3의 웹 주소에 `?profile=femtovg-webgpu&renderMode=direct` 또는 `?profile=femtovg-webgl2&renderMode=direct`를 붙입니다. 쿼리를 지우고 다시 열면 기본 Ganesh로 돌아갑니다. 다른 앱은 package.json의 `urivf.renderProfiles`를 아래처럼 지정하고 다시 빌드합니다. 첫 항목이 기본값이며 설정을 생략하면 Ganesh만 공급합니다.
+Testbed 3의 웹 주소에 `?profile=femtovg-webgpu&renderMode=direct` 또는 `?profile=femtovg-webgl2&renderMode=direct`를 붙입니다. 쿼리를 지우고 다시 열면 기본 Ganesh로 돌아갑니다. 다른 앱은 package.json의 `urivf.renderProfiles`를 아래처럼 지정하고 다시 빌드합니다. 첫 항목이 기본값이며 설정을 생략하면 Ganesh만 공급합니다. `graphite-webgpu`는 Skia를 컴파일하는 데 [도구가 더 필요해서](Urivf/engine/graphite-web/README.ko.md#빌드와-테스트) 샘플 목록에 없습니다. 써 보려면 목록에 추가합니다.
 
 ```json
-{ "renderProfiles": ["ganesh-webgl2", "femtovg-webgpu", "femtovg-webgl2"] }
+{ "renderProfiles": ["ganesh-webgl2", "femtovg-webgpu", "femtovg-webgl2", "graphite-webgpu"] }
 ```
 
 | 프로필 | 실행 방식 | 브라우저 요건 | 확인 범위 |
@@ -47,10 +47,13 @@ Testbed 3의 웹 주소에 `?profile=femtovg-webgpu&renderMode=direct` 또는 `?
 | ganesh-webgl2 | direct, auto, worker | WebGL2 | 기존 기본값 |
 | femtovg-webgpu | direct, auto는 direct | WebGPU | Windows Chromium·WebView2, 보안 컨텍스트와 WebGPU 어댑터 필요 |
 | femtovg-webgl2 | direct, auto는 direct | WebGL2 | Windows Chromium·WebView2, 대화상자는 앱 안에서 표시 |
+| graphite-webgpu | direct, auto는 direct | WebGPU, WebAssembly tail call과 `exnref` | Windows Chromium·WebView2, 보안 컨텍스트와 WebGPU 어댑터 필요 |
 
-Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다. femtovg 프로필은 Windows Chromium과 WebView2에서 실행했고 Android에서는 실행해 보지 않았습니다.
+Android 13 x64 에뮬레이터의 WebView 109에서는 `ganesh-webgl2`와 `femtovg-webgl2`가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 Galaxy S25(WebView 159) 한 대에서 네 프로필을 모두 확인했습니다. Graphite는 이 기기에서 샘플 앱 Testbed 3으로만 확인했습니다. Apple과 Linux에서는 femtovg와 Graphite를 실행해 보지 않았습니다.
 
 femtovg는 선택형입니다. femtovg 뷰는 CanvasKit을 불러오지 않습니다. 이미지 디코딩, 캡처, 경로 질의와 문단 조판을 femtovg 런타임이 하고 글자는 글리프로 그립니다. 폰트는 TrueType, OpenType, WOFF와 WOFF2를 받습니다. 글자의 위치와 줄바꿈은 Ganesh와 같습니다. 작고 어두운 글자는 Ganesh보다 진하게, 어두운 바탕의 작고 밝은 글자는 옅게 나옵니다. Tauri의 OS 컨트롤 위에 그리는 전경은 femtovg 프로필에서 도형으로 옮길 수 있는 것만 나옵니다. femtovg 프로필만 선언한 앱은 CanvasKit과 Skia 패키지를 설치하지도 배포하지도 않으며, 그래서 Tauri의 OS 컨트롤은 쓸 수 없습니다. WGSL 없이 SkSL이나 GLSL만 있는 효과와 반복·대칭 그라디언트는 거절하고 뷰를 멈춥니다. 실패 시 자동 전환하지 않으며, WebGPU나 WebGL2 중 하나가 없을 때 다른 API로 바꿔 열지도 않습니다. [설정과 제약](Urivf/sdk/tooling/cli/README.ko.md) · [기기별 확인 결과](history/26/12/19/work5-summary.md#플랫폼별-확인-결과)
+
+Graphite도 선택형입니다. CanvasKit과 femtovg 없이 Skia로 텍스트, 이미지, 캡처와 효과를 처리하고 Tauri의 OS 컨트롤도 쓸 수 있습니다. 글자의 모양과 줄바꿈은 Ganesh와 같고, 기울어진 선과 곡선의 가장자리는 조금 다릅니다. 레이어를 만들지 않는 명령에 쓴 범위 있는 blur, 레이어나 글자에 쓴 WGSL 전용 셰이더, WebGL2 프로그램만 있는 효과는 거절합니다. Chrome·Edge 137보다 오래된 브라우저에서는 열리지 않고 다른 프로필로 바꾸지도 않습니다. [Ganesh와 다른 점](Urivf/engine/graphite-web/README.ko.md#ganesh와-다른-점) · [비교 결과](work5.md#결과)
 
 ### 샘플 배포 헬퍼
 
@@ -84,6 +87,7 @@ npx.cmd --no-install urivf create-package packages/greetings --name @demo/greeti
 | [렌더링 엔진](Urivf/engine/) · [빌드 도구](Urivf/eng/) | Web·Tauri WebView 공용 CanvasKit 렌더러와 SDK·샘플 빌드 스크립트 |
 | [Skia](Urivf/engine/skia-web/README.ko.md) | CanvasKit 공급과 렌더링 |
 | [femtovg](Urivf/engine/femtovg-web/README.ko.md) | 선택형 femtovg WebGPU·WebGL2 렌더링 |
+| [Skia Graphite](Urivf/engine/graphite-web/README.ko.md) | 선택형 Skia Graphite WebGPU 렌더링 |
 | [CLI](Urivf/sdk/tooling/cli/README.ko.md) | 앱 생성, SDK 공급과 타깃별 명령 |
 | [Testbed 3](sample/urivf-testbed-app-3/README.ko.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.ko.md), [Shallow water](sample/urivf-shallow-water-app/README.ko.md), [Backdrop opacity](sample/urivf-backdrop-opacity-app/README.ko.md) | 샘플 앱 |
 | [Web·Tauri 빌드 개편](history/26/11/23/work-summary.md) | 빌드 개편과 플랫폼 결과 |

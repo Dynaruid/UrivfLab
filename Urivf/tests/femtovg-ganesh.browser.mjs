@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Draws frames without effects with Ganesh and with femtovg on WebGPU and WebGL2, on a light and a
-// dark ground and at two pixel ratios, and compares the pixels. Frames of shapes, shadows, pad
-// gradients, rounded clips and text must take one pass, straight to the canvas.
+// Draws frames without effects with Ganesh and with femtovg on WebGPU and WebGL2, or with Graphite,
+// on a light and a dark ground and at two pixel ratios, and compares the pixels. With femtovg,
+// frames of shapes, shadows, pad gradients, rounded clips and text must take one pass, straight to
+// the canvas.
 //
-//   node Urivf/tests/femtovg-ganesh.browser.mjs [group] [--verbose] [--save <folder>]
+//   node Urivf/tests/femtovg-ganesh.browser.mjs [group] [--renderer graphite] [--scales 1,2]
+//     [--verbose] [--save <folder>]
 //
-// Needs `npm run build:sdk` first and a GPU that Chromium can use headless. `--save` writes a
-// picture of each frame there: Ganesh, WebGPU, WebGL2 and eight times the first difference.
+// Needs `npm run build:sdk` first, for Graphite `npm run build --workspace @urivf/graphite-web`,
+// and a GPU that Chromium can use headless. `--save` writes a picture of each frame there: Ganesh,
+// WebGPU, WebGL2 with femtovg, and eight times the first difference.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -27,8 +30,13 @@ const canvasKitBin = path.join(
   'bin',
 );
 const parameters = process.argv.slice(2);
-const saveAt = parameters.indexOf('--save');
-const save = saveAt < 0 ? undefined : parameters.splice(saveAt, 2)[1];
+const option = (name) => {
+  const at = parameters.indexOf(name);
+  return at < 0 ? undefined : parameters.splice(at, 2)[1];
+};
+const save = option('--save');
+const scales = option('--scales');
+const renderer = option('--renderer') ?? 'femtovg';
 const verbose = parameters.includes('--verbose');
 const [group] = parameters.filter((parameter) => parameter !== '--verbose');
 /**
@@ -37,7 +45,7 @@ const [group] = parameters.filter((parameter) => parameter !== '--verbose');
  * and thin strokes are the largest part, and a path that crosses itself has its inner edges up
  * to a pixel wider.
  */
-const allowed = {
+const femtovgAllowed = {
   shapes: [320, 1.6],
   gradients: [0, 0.3],
   images: [0, 0.3],
@@ -56,10 +64,37 @@ const allowed = {
   emoji: [110, 0.5],
   'color layers': [120, 0.7],
 };
+/**
+ * Graphite is Skia as Ganesh is: text, images, colors and shadows are the same to rounding. The
+ * edges of slopes, thin curves and path clips are sampled at other places.
+ */
+const graphiteAllowed = {
+  shapes: [400, 2.1],
+  gradients: [0, 0.1],
+  images: [0, 0.3],
+  blends: [0, 0.3],
+  'box clips': [100, 0.3],
+  'path clips': [230, 0.5],
+  layers: [20, 0.3],
+  'matrix layers': [0, 0.1],
+  blurs: [4, 0.9],
+  shadows: [0, 0.3],
+  text: [60, 0.3],
+  'text in ink': [0, 0.05],
+  'turned text': [0, 0.05],
+  'text layers': [0, 0.05],
+  emoji: [0, 0.05],
+  'color layers': [0, 0.05],
+  perspective: [100, 1.4],
+  'see-through': [20, 0.3],
+};
+const allowed = { femtovg: femtovgAllowed, graphite: graphiteAllowed }[renderer];
+assert.ok(allowed, 'unknown renderer ' + renderer);
 
 function importMap() {
   const imports = {
     '@urivf/femtovg-web/loader': '/Urivf/engine/femtovg-web/dist/loader.js',
+    '@urivf/graphite-web/loader': '/Urivf/engine/graphite-web/dist/loader.js',
     '@noble/hashes/': '/node_modules/@noble/hashes/',
   };
   const { exports } = JSON.parse(fs.readFileSync(path.join(urivf, 'package.json'), 'utf8'));
@@ -98,11 +133,11 @@ const server = http.createServer((request, response) => {
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 
-/** Ganesh, WebGPU, WebGL2 and the difference of the first two, eight times as strong. */
+/** Ganesh, what each API drew, and the difference of the first two, eight times as strong. */
 function sideBySide(urls) {
   const parts = urls.map((url) => PNG.sync.read(Buffer.from(url.split(',')[1], 'base64')));
   const { width, height } = parts[0];
-  const sheet = new PNG({ width: width * 4 + 12, height });
+  const sheet = new PNG({ width: (width + 4) * (parts.length + 1) - 4, height });
   sheet.data.fill(128);
   parts.forEach((part, index) =>
     PNG.bitblt(part, sheet, 0, 0, width, height, index * (width + 4), 0),
@@ -110,7 +145,7 @@ function sideBySide(urls) {
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
       const from = (y * width + x) * 4,
-        to = (y * sheet.width + 3 * (width + 4) + x) * 4;
+        to = (y * sheet.width + parts.length * (width + 4) + x) * 4;
       for (let channel = 0; channel < 3; channel++)
         sheet.data[to + channel] = Math.min(
           255,
@@ -130,7 +165,12 @@ try {
   const tab = await browser.newPage();
   const errors = [];
   tab.on('pageerror', (error) => errors.push(error.message));
-  const query = new URLSearchParams({ ...(group && { group }), ...(save && { images: '1' }) });
+  const query = new URLSearchParams({
+    renderer,
+    ...(group && { group }),
+    ...(scales && { scales }),
+    ...(save && { images: '1' }),
+  });
   await tab.goto(`http://localhost:${server.address().port}/?${query}`);
   let results;
   for (let attempt = 0; attempt < 1200 && !results && !errors.length; attempt++) {
@@ -148,29 +188,30 @@ try {
   const table = {};
   const wrong = [];
   for (const frame of results.frames) {
-    const { group, name, ground, scale, once, passes, rendered, webgpu, webgl2, apis } = frame;
+    const { group, name, ground, scale, once, passes, rendered, by: measured, apis } = frame;
     const label = `${group} / ${name} / ${ground} ×${scale}`;
     if (frame.error) {
       wrong.push(`${label}: ${frame.error}`);
       continue;
     }
     const [past32, mean] = allowed[group];
-    for (const [api, by] of Object.entries({ webgpu, webgl2 })) {
+    for (const [api, by] of Object.entries(measured)) {
       const measure = `max ${by.max}, ${by.past8} past 8, ${by.past32} past 32, mean ${by.mean.toFixed(2)}`;
       if (verbose) console.log(`${label} ${api}: passes ${passes} (${rendered}), ${measure}`);
       if (by.past32 > past32 || by.mean > mean) wrong.push(`${label} ${api}: ${measure}`);
     }
     if (apis > 2) wrong.push(`${label}: WebGPU and WebGL2 differ by ${apis}`);
-    if (once && (passes.some((count) => count !== 1) || rendered !== 1))
+    if (renderer === 'femtovg' && once && (passes.some((count) => count !== 1) || rendered !== 1))
       wrong.push(`${label}: ${passes} passes, ${rendered} on WebGPU`);
     const row = (table[group] ??= { frames: 0, max: 0, 'past 32': 0, mean: 0, passes: 0 });
     row.frames++;
+    const { webgpu } = measured;
     row.max = Math.max(row.max, webgpu.max);
     row['past 32'] = Math.max(row['past 32'], webgpu.past32);
     row.mean = Math.max(row.mean, Number(webgpu.mean.toFixed(2)));
     row.passes = Math.max(row.passes, rendered);
   }
-  console.log('femtovg against Ganesh, the worst frame of each group:');
+  console.log(renderer + ' against Ganesh, the worst frame of each group:');
   console.table(table);
   assert.deepEqual(wrong, []);
   assert.equal(results.fault, undefined);

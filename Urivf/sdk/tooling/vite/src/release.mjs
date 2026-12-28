@@ -12,8 +12,8 @@ import {
 import { createProviderRegistry, webRenderProfiles } from '@urivf/sdk/runtime/providers';
 import {
   checkFemtovgRuntimeManifest,
+  checkGraphiteRuntimeManifest,
   checkWebRuntimeManifest,
-  femtovgRuntime,
 } from '@urivf/tooling-contracts/web-runtime';
 import {
   fileTree,
@@ -24,11 +24,11 @@ import {
 } from '@urivf/tooling-contracts/node-files';
 import {
   canvasKitDirectory,
+  engineRuntimes,
   frontendHtml,
   inspectRunner,
   readJson,
   renderSupply,
-  femtovgDirectory,
   writeJson,
 } from './runner.mjs';
 import { serviceWorker } from './service-worker.mjs';
@@ -55,12 +55,20 @@ const canvasKitFiles = [
 const rendererLicenses = {
   ganesh: /^licenses\/(?:urivf-skia-web|canvaskit-wasm)-/,
   femtovg: /^licenses\/urivf-femtovg-web-/,
+  graphite: /^licenses\/urivf-graphite-web-/,
 };
-const femtovgFiles = [
-  femtovgDirectory + femtovgRuntime.manifest,
-  ...femtovgRuntime.files.map((name) => femtovgDirectory + name),
-  'licenses/femtovg-web-' + femtovgRuntime.notices,
-];
+const checkEngineManifest = {
+  femtovg: checkFemtovgRuntimeManifest,
+  graphite: checkGraphiteRuntimeManifest,
+};
+/** What a build ships for each renderer that draws without CanvasKit, when it lists a profile. */
+const engineFiles = Object.fromEntries(
+  Object.entries(engineRuntimes).map(([name, { runtime, directory, notices }]) => [
+    name,
+    [directory + runtime.manifest, ...runtime.files.map((file) => directory + file), notices],
+  ]),
+);
+const engineNames = Object.keys(engineRuntimes);
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 function identity(data) {
   const {
@@ -69,6 +77,7 @@ function identity(data) {
     gpuBackend,
     renderProfiles,
     femtovg,
+    graphite,
     target,
     format,
     mode,
@@ -105,6 +114,7 @@ function identity(data) {
     ...(rendererWorker ? { rendererWorker } : {}),
     ...(canvasKit ? { canvasKit } : {}),
     ...(femtovg ? { femtovg } : {}),
+    ...(graphite ? { graphite } : {}),
     backend,
     ...(toolchain ? { toolchain } : {}),
     files,
@@ -119,7 +129,7 @@ function rendererIdentity(runtime) {
   };
 }
 
-function femtovgIdentity(manifest) {
+function engineIdentity(manifest) {
   return {
     abi: manifest.abi,
     version: manifest.version,
@@ -135,11 +145,14 @@ function inventory(directory) {
   });
 }
 
-/** Finds the runtime files of the renderer that an app with this default profile starts without. */
+const profileEngines = { 'femtovg-wgpu': 'femtovg', 'skia-graphite': 'graphite' };
+/** Finds the runtime files of the renderers that an app with this default profile starts without. */
 export function optionalRuntime(profile) {
-  return webRenderProfiles[profile].renderer === 'femtovg-wgpu'
-    ? (name) => name.startsWith(canvasKitDirectory) && canvasKitFiles.includes(name)
-    : (name) => name.startsWith(femtovgDirectory);
+  const used = profileEngines[webRenderProfiles[profile].renderer];
+  const unused = engineNames.filter((name) => name !== used);
+  return (name) =>
+    unused.some((engine) => name.startsWith(engineRuntimes[engine].directory)) ||
+    (used !== undefined && name.startsWith(canvasKitDirectory) && canvasKitFiles.includes(name));
 }
 
 /** Text, Wasm and plain font files. Images and WOFF fonts are compressed already. */
@@ -330,9 +343,12 @@ export async function buildFrontend(
       (!supplied.ganesh &&
         (/\/node_modules\/(?:@urivf\/skia-web|canvaskit-wasm)\//.test(file) ||
           file.startsWith(sdkBrowser + '/ganesh/'))) ||
-      (!supplied.femtovg &&
-        (/\/node_modules\/@urivf\/femtovg-web\//.test(file) ||
-          file.startsWith(sdkBrowser + '/femtovg/')))
+      engineNames.some(
+        (name) =>
+          !supplied[name] &&
+          (file.includes('/node_modules/' + engineRuntimes[name].runtime.package + '/') ||
+            file.startsWith(sdkBrowser + '/' + name + '/')),
+      )
     );
   });
   if (foreign.length)
@@ -370,7 +386,11 @@ export async function buildFrontend(
   if (target === 'web' && !debug) await compressFiles(output);
   const data = identity({
     ...profileValues(config),
-    ...(value.femtovg ? { femtovg: femtovgIdentity(value.femtovg.manifest) } : {}),
+    ...Object.fromEntries(
+      engineNames
+        .filter((name) => value[name])
+        .map((name) => [name, engineIdentity(value[name].manifest)]),
+    ),
     target,
     mode,
     format: pwa ? 'pwa' : target,
@@ -417,12 +437,8 @@ function checkInstallManifest(directory, data, pwa) {
   }
 }
 
-export function verifyFrontend(
-  directory,
-  { config, name, version, roots, runtime: expectedRuntime, femtovg: expectedFemtovg },
-  target,
-  backend,
-) {
+export function verifyFrontend(directory, expected, target, backend) {
+  const { config, name, version, roots, runtime: expectedRuntime } = expected;
   directory = path.resolve(directory);
   if (!fs.existsSync(directory))
     throw new Error(
@@ -444,7 +460,7 @@ export function verifyFrontend(
   const supplied = renderSupply(config);
   if (
     Object.entries(expectedProfile).some(
-      ([key, expected]) => JSON.stringify(data[key]) !== JSON.stringify(expected),
+      ([key, value]) => JSON.stringify(data[key]) !== JSON.stringify(value),
     ) ||
     data.target !== target ||
     data.format !== (pwa ? 'pwa' : target) ||
@@ -475,8 +491,8 @@ export function verifyFrontend(
     !/^(?:chunks\/[\w.-]+\.m?js)$/.test(data.entry) ||
     !names.includes(data.entry) ||
     !names.includes('index.html') ||
-    // A build ships CanvasKit exactly when its app lists a Ganesh profile, and the femtovg
-    // runtime exactly when it lists a femtovg profile. Neither leaves its license behind.
+    // A build ships CanvasKit exactly when its app lists a Ganesh profile, and the runtime of
+    // another renderer exactly when it lists a profile of that one. None leaves its license.
     (supplied.ganesh
       ? canvasKitFiles.some((name) => !names.includes(name))
       : data.canvasKit !== undefined ||
@@ -487,12 +503,17 @@ export function verifyFrontend(
             name.startsWith('runtime/canvaskit.') ||
             rendererLicenses.ganesh.test(name),
         )) ||
-    (supplied.femtovg
-      ? femtovgFiles.some((name) => !names.includes(name))
-      : data.femtovg !== undefined ||
-        names.some(
-          (name) => name.startsWith(femtovgDirectory) || rendererLicenses.femtovg.test(name),
-        )) ||
+    engineNames.some((engine) =>
+      supplied[engine]
+        ? engineFiles[engine].some((name) => !names.includes(name))
+        : data[engine] !== undefined ||
+          names.some(
+            (name) =>
+              name.startsWith(engineRuntimes[engine].directory) ||
+              engineFiles[engine].includes(name) ||
+              rendererLicenses[engine].test(name),
+          ),
+    ) ||
     (data.rendererWorker !== undefined &&
       (!rendererWorkerPath.test(data.rendererWorker) || !names.includes(data.rendererWorker))) ||
     names.some((name) => rendererWorkerPath.test(name) && name !== data.rendererWorker) ||
@@ -529,22 +550,22 @@ export function verifyFrontend(
     )
       throw new Error('Frontend CanvasKit runtime identity mismatch');
   }
-  if (supplied.femtovg) {
-    const femtovg = readJson(localFile(directory, femtovgDirectory + femtovgRuntime.manifest));
-    checkFemtovgRuntimeManifest(femtovg);
+  for (const engine of engineNames.filter((name) => supplied[name])) {
+    const { runtime, directory: served } = engineRuntimes[engine];
+    const manifest = readJson(localFile(directory, served + runtime.manifest));
+    checkEngineManifest[engine](manifest);
     if (
-      femtovg.files.some(
+      manifest.files.some(
         (file) =>
           !data.files.some(
-            (record) =>
-              record.path === femtovgDirectory + file.path && record.sha256 === file.sha256,
+            (record) => record.path === served + file.path && record.sha256 === file.sha256,
           ),
       ) ||
-      backendHash(data.femtovg) !== backendHash(femtovgIdentity(femtovg)) ||
-      (expectedFemtovg &&
-        backendHash(data.femtovg) !== backendHash(femtovgIdentity(expectedFemtovg.manifest)))
+      backendHash(data[engine]) !== backendHash(engineIdentity(manifest)) ||
+      (expected[engine] &&
+        backendHash(data[engine]) !== backendHash(engineIdentity(expected[engine].manifest)))
     )
-      throw new Error('Frontend femtovg runtime identity mismatch');
+      throw new Error('Frontend ' + runtime.name + ' runtime identity mismatch');
   }
   return { ...data, directory, fileCount: files, bytes };
 }

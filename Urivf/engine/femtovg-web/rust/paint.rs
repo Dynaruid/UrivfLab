@@ -626,7 +626,7 @@ mod tests {
     use super::*;
     use crate::wire::decode;
     use crate::wire::op;
-    use crate::wire::tests::{encode, fill, record};
+    use crate::wire::testing::{encode, fill, record};
 
     fn read(records: &[Record]) -> Result<Paint, Refusal> {
         let frame = decode(&encode(records)).unwrap();

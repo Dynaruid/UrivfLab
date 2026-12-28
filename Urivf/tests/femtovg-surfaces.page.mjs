@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Page half of femtovg-surfaces.browser.mjs. Publishes its findings on `window.femtovgResults`.
+// Page half of femtovg-surfaces.browser.mjs. Publishes its findings on `window.engineResults`.
 import { builtinEffectPrograms } from '@urivf/core/internal/ui/builtin-effects';
 import { Canvas } from '@urivf/core/ui/canvas';
 import { ColorFilter } from '@urivf/core/ui/color-filter';
@@ -14,10 +14,13 @@ import { Rect } from '@urivf/core/ui/rect';
 import { Path } from '@urivf/core/ui/path';
 import { Gradient, ImageShader, RuntimeShader } from '@urivf/core/ui/shader';
 import { loadFemtovg } from '@urivf/femtovg-web/loader';
-import { FemtovgDisplay } from '/Urivf/sdk/dist/backends/browser/femtovg/display.js';
-import { openBrowserImage } from '/Urivf/sdk/dist/backends/browser/femtovg/image-decoders.js';
-import { FemtovgViewResources } from '/Urivf/sdk/dist/backends/browser/femtovg/resources.js';
-import { FemtovgTextService } from '/Urivf/sdk/dist/backends/browser/femtovg/text.js';
+import { loadGraphite } from '@urivf/graphite-web/loader';
+import { EngineDisplay } from '/Urivf/sdk/dist/backends/browser/engine/display.js';
+import { openBrowserImage } from '/Urivf/sdk/dist/backends/browser/engine/image-decoders.js';
+import { EngineViewResources } from '/Urivf/sdk/dist/backends/browser/engine/resources.js';
+import { EngineTextService } from '/Urivf/sdk/dist/backends/browser/engine/text.js';
+import { femtovg } from '/Urivf/sdk/dist/backends/browser/femtovg/backend.js';
+import { graphite } from '/Urivf/sdk/dist/backends/browser/graphite/backend.js';
 
 // The module's memory, taken as it is instantiated, for what text keeps in it.
 let wasmMemory;
@@ -31,7 +34,22 @@ for (const name of ['instantiate', 'instantiateStreaming']) {
   };
 }
 
-const owner = Object.freeze({ id: 'femtovg-surfaces', generation: 1 });
+/** The renderers that ship as Wasm modules, by the `renderer` of the page's address. */
+const { engine, load, folder, apis } = {
+  femtovg: {
+    engine: femtovg,
+    load: loadFemtovg,
+    folder: '/Urivf/engine/femtovg-web/dist/runtime/',
+    apis: ['webgpu', 'webgl2'],
+  },
+  graphite: {
+    engine: graphite,
+    load: loadGraphite,
+    folder: '/Urivf/engine/graphite-web/runtime/',
+    apis: ['webgpu'],
+  },
+}[new URL(location.href).searchParams.get('renderer') ?? 'femtovg'];
+const owner = Object.freeze({ id: 'engine-surfaces', generation: 1 });
 let sequence = 0;
 
 function viewMetrics(width, height) {
@@ -62,7 +80,7 @@ function record(metrics, draw, extra = [], background) {
 
 const pictureResource = Object.freeze({ id: 'picture', generation: 1 });
 const resolve = () => ({ id: 1, generation: 1 });
-const encode = (frame) => encodeFrame(frame, resolve, { format: 'web' });
+const encode = (frame) => encodeFrame(frame, resolve, { format: 'web', sksl: engine.sksl });
 const fill = (color) => new Paint({ color });
 
 function read(canvas) {
@@ -351,7 +369,7 @@ async function readBack(runtime, api) {
 async function drawnNow(runtime, api, fonts) {
   const canvas = canvasOf(80, 40);
   const surface = await runtime.open(canvas, api);
-  const resources = new FemtovgViewResources(owner, () => runtime.openResources());
+  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
   const { text, input, close } = textOf(resources, fonts);
   const layout = text.layout(input('한글 glyph', 80));
   const source = text.source(layout.resource);
@@ -373,7 +391,7 @@ async function drawnNow(runtime, api, fonts) {
   const whole = encodeFrame(
     record(metrics, draw, [{ op: 'paragraph', resource: layout.resource, x: 4, y: 50 }]),
     () => ({ id: 2, generation: 1 }),
-    { format: 'web' },
+    { format: 'web', sksl: engine.sksl },
   );
   surface.renderImage(9, 1, whole, 90, 80);
   const settled = async (id) => {
@@ -504,7 +522,7 @@ async function undrawn(runtime, api) {
     'mirrored image': (c) => c.drawRect(box, new Paint({ shader: mirrored })),
   };
   const encoded = (frame) =>
-    encodeFrame(frame, () => ({ id: 3, generation: 1 }), { format: 'web' });
+    encodeFrame(frame, () => ({ id: 3, generation: 1 }), { format: 'web', sksl: engine.sksl });
   const kept = record(metrics, (c) => c.drawRect(box, red), [], 0xff00ff00);
   const expected = [
     [30, 20, [255, 0, 0, 255]],
@@ -668,19 +686,16 @@ async function partial(runtime, api) {
   };
 }
 
-async function refusals(runtime, api) {
+async function refusals(runtime, api, probe) {
   const canvas = canvasOf(40, 40);
   const surface = await runtime.open(canvas, api);
   const target = { width: 40, height: 40, scale: 2, left: 0, right: 40, bottom: 40 };
   const unsupported = {};
   try {
-    // A shader without WGSL must still fail before submission.
-    const unsupportedPaint = new Paint({
-      shader: new RuntimeShader('half4 main(float2 p) { return half4(1); }', []),
-    });
+    // What needs a program the renderer lacks fails before submission.
     surface.submit(
       encode(
-        record(viewMetrics(20, 20), (c) => c.drawRect(Rect.fromLTWH(0, 0, 5, 5), unsupportedPaint)),
+        record(viewMetrics(20, 20), (c) => drawUndrawable(c, probe, Rect.fromLTWH(0, 0, 5, 5))),
       ),
       target,
     );
@@ -711,6 +726,23 @@ async function refusals(runtime, api) {
   surface.dispose();
   canvas.remove();
   return { unsupported, sizes, maxDimension: surface.maxDimension };
+}
+
+/** Draws what the renderer refuses for want of the program it needs. */
+function drawUndrawable(c, probe, bounds) {
+  if (engine === graphite) {
+    // Graphite runs SkSL. An effect written for WebGL2 alone is what it has no program for.
+    const parameters = new Uint8Array(48);
+    c.saveLayer(
+      null,
+      new Paint({ imageFilter: ImageFilter.webGL2Backdrop(probe.webgl2, { bounds, parameters }) }),
+    );
+    c.drawRect(bounds, fill(0xffff0000));
+    c.restore();
+    return;
+  }
+  const shader = new RuntimeShader('half4 main(float2 p) { return half4(1); }', []);
+  c.drawRect(bounds, new Paint({ shader }));
 }
 
 /** Quadrants of `colors` (RGBA, straight alpha 255), each `half` pixels square. */
@@ -747,7 +779,9 @@ async function loadFonts() {
  */
 function textOf(resources, fonts) {
   const registry = new ResourceRegistry();
-  const text = new FemtovgTextService(owner, resources.shared);
+  const text = new EngineTextService(engine, owner, resources.shared, (image) =>
+    resources.storedImage(image),
+  );
   text.bind(registry);
   const [font] = Object.entries(fonts).map(([family, bytes]) => text.registerFont(family, bytes));
   return {
@@ -780,7 +814,7 @@ async function textures(runtime, api, fonts) {
     blue = [0, 0, 255, 255],
     white = [255, 255, 255, 255];
   surface.registerImage(1, 1, 4, 4, quadrants(2, [red, green, blue, white]));
-  const resources = new FemtovgViewResources(owner, () => runtime.openResources());
+  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
   const { text, input, close } = textOf(resources, fonts);
   // A green letter on its own green background: the line box, whatever the glyph covers.
   const layout = text.layout(
@@ -795,7 +829,7 @@ async function textures(runtime, api, fonts) {
   const bytes = encodeFrame(
     frame,
     (resource) => ({ id: resource.id === image.id ? 1 : 2, generation: 1 }),
-    { format: 'web' },
+    { format: 'web', sksl: engine.sksl },
   );
   const result = { registerParagraph: typeof surface.registerParagraph };
   const attempt = () => {
@@ -871,7 +905,7 @@ async function glyphs(runtime, api, fonts) {
   const surface = await runtime.open(canvas, api);
   const target = { width, height, scale: 2, left: 0, right: width, bottom: height };
   const metrics = viewMetrics(width / 2, height / 2);
-  const resources = new FemtovgViewResources(owner, () => runtime.openResources());
+  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
   const { text, input, close } = textOf(resources, fonts);
   const identities = new Map();
   const wire = (resource) => {
@@ -890,7 +924,7 @@ async function glyphs(runtime, api, fonts) {
         ...commands,
       ]),
       wire,
-      { format: 'web' },
+      { format: 'web', sksl: engine.sksl },
     );
   const draw = (commands) => {
     const outcome = surface.submit(encoded(commands), target);
@@ -1183,8 +1217,8 @@ const fetched = async (name) =>
  * agree on everything the header says and, within what two JPEG decoders differ by, on pixels.
  */
 async function codecs(runtime) {
-  const browser = new FemtovgViewResources(owner, () => runtime.openResources());
-  const module = new FemtovgViewResources(owner, () => runtime.openResources(), {
+  const browser = new EngineViewResources(engine, owner, () => runtime.openResources());
+  const module = new EngineViewResources(engine, owner, () => runtime.openResources(), {
     browserDecoders: false,
   });
   const store = runtime.openResources();
@@ -1247,14 +1281,14 @@ async function codecs(runtime) {
 }
 
 /**
- * A capture through `FemtovgDisplay`: drawn by the surface that first shows it, kept as a
+ * A capture through `EngineDisplay`: drawn by the surface that first shows it, kept as a
  * texture, read back only when its bytes are asked for, and drawn again on the surface of a
  * platform-view foreground.
  */
-async function captures(runtime, api, fonts) {
+async function captures(runtime, api, fonts, probe) {
   const result = { failures: [], uploads: [], sources: 0 };
   const { held, registry, captureOf } = captureOwners();
-  const resources = new FemtovgViewResources(owner, () => runtime.openResources());
+  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
   resources.bind(registry);
   const red = [255, 0, 0, 255],
     green = [0, 255, 0, 255],
@@ -1270,7 +1304,8 @@ async function captures(runtime, api, fonts) {
   const paragraph = text.layout(
     input('M', 20, { fontSize: 6, color: 0xff00ff00, style: { backgroundColor: 0xff00ff00 } }),
   ).resource;
-  const display = new FemtovgDisplay(
+  const display = new EngineDisplay(
+    engine,
     {
       kindOf: (resource) =>
         resources.has(resource)
@@ -1414,12 +1449,7 @@ async function captures(runtime, api, fonts) {
   const later = await resources.rasterizeAsync(captureOf(recording), 30, 20);
   result.laterRaw = compare(await later.readBytes('rawRgba'), 30, expected);
   const unsupported = record(viewMetrics(30, 20), (c) =>
-    c.drawRect(
-      Rect.fromLTWH(0, 0, 4, 4),
-      new Paint({
-        shader: new RuntimeShader('half4 main(float2 p) { return half4(1); }', []),
-      }),
-    ),
+    drawUndrawable(c, probe, Rect.fromLTWH(0, 0, 4, 4)),
   );
   const before = { ...held };
   result.refused = await resources.rasterizeAsync(captureOf(unsupported), 30, 20).then(
@@ -1505,7 +1535,7 @@ async function captures(runtime, api, fonts) {
 }
 
 /**
- * Frames through `FemtovgDisplay`, with a loss part way and closing while frames are pending.
+ * Frames through `EngineDisplay`, with a loss part way and closing while frames are pending.
  * They draw a picture, a capture and a paragraph.
  */
 async function lifetime(runtime, api, fonts) {
@@ -1514,7 +1544,7 @@ async function lifetime(runtime, api, fonts) {
   // the surface that follows the loss takes the pixels from the store and draws the
   // recording again.
   const { held, registry, captureOf } = captureOwners();
-  const resources = new FemtovgViewResources(owner, () => runtime.openResources());
+  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
   resources.bind(registry);
   const magenta = [255, 0, 255, 255];
   // A paragraph every frame draws: black letters on blue, laid out once. The surface that
@@ -1561,7 +1591,8 @@ async function lifetime(runtime, api, fonts) {
       outstanding.delete(this);
     }
   }
-  const display = new FemtovgDisplay(
+  const display = new EngineDisplay(
+    engine,
     {
       kindOf: (resource) =>
         resources.has(resource)
@@ -1737,7 +1768,7 @@ async function filterPixels(runtime, api, probe, quadrants) {
     encodeFrame(
       record(metrics, draw),
       (resource) => (resource.id === 'top' ? { id: 3, generation: 1 } : resolve()),
-      { format: 'web', programs },
+      { format: 'web', sksl: engine.sksl, programs },
     );
   const out = { mismatches: [], counts: {}, refused: [], readbacks: 0 };
   const grid = (pixel) =>
@@ -2033,12 +2064,13 @@ async function filterPixels(runtime, api, probe, quadrants) {
         c.drawRect(center, fill(0xff0000ff));
         c.restore();
       },
+      // To Skia the bounds of a layer are a hint, so the mode reaches past them, as with Ganesh.
       [
-        [1, 1, red],
+        [1, 1, engine === femtovg ? red : clear],
         [2, 2, clear],
         [3, 3, blue],
         [4, 4, clear],
-        [5, 5, red],
+        [5, 5, engine === femtovg ? red : clear],
       ],
     );
     check('dilate', layer(grow, image), expanded);
@@ -2139,7 +2171,8 @@ async function filterPixels(runtime, api, probe, quadrants) {
         out.invalid.push(error.stage);
       }
     }
-    for (const filter of [
+    // Skia filters with every blend mode and runs the SkSL of an app itself.
+    const femtovgRefuses = [
       ColorFilter.mode(0xff00ff00, 'src'),
       ImageFilter.shader(
         {
@@ -2148,6 +2181,9 @@ async function filterPixels(runtime, api, probe, quadrants) {
         },
         { bounds },
       ),
+    ];
+    for (const filter of [
+      ...(engine === femtovg ? femtovgRefuses : []),
       ImageFilter.webGL2Backdrop(probe.webgl2, { bounds, parameters: new Uint8Array(48) }),
     ]) {
       surface.stage(encodeDraw(image), target);
@@ -2180,7 +2216,7 @@ async function filterPixels(runtime, api, probe, quadrants) {
         encodeFrame(
           record(metrics, () => {}, [{ op: 'drawPicture', resource: pictureResource }]),
           () => ({ id: 2, generation: 1 }),
-          { format: 'web', programs },
+          { format: 'web', sksl: engine.sksl, programs },
         ),
         target,
       );
@@ -2454,7 +2490,7 @@ async function effects(runtime, api, probe, quadrants) {
   ])
     try {
       const result = surface.submit(
-        encodeFrame(frame, resolve, { format: 'web', programs }),
+        encodeFrame(frame, resolve, { format: 'web', sksl: engine.sksl, programs }),
         target,
       );
       const data = read(canvas);
@@ -2542,7 +2578,11 @@ async function bars(runtime, api) {
   const out = { passes: [] };
   try {
     const draw = (between) => {
-      const bytes = encodeFrame(frame(between), resolve, { format: 'web', programs });
+      const bytes = encodeFrame(frame(between), resolve, {
+        format: 'web',
+        sksl: engine.sksl,
+        programs,
+      });
       out.passes.push(surface.submit(bytes, target).passes);
       return read(canvas);
     };
@@ -2841,9 +2881,9 @@ async function composite(runtime, api, row, stage) {
     c.drawRect(Rect.fromLTWH(0, 0, 40, 10), fill(0x800000ff));
     c.drawRect(Rect.fromLTWH(0, 10, 40, 10), fill(0xff00ff00));
   };
-  const points = (opaque) => [
-    [10, 10, halfBlue],
-    [30, 10, halfBlue],
+  const points = (opaque, blue = halfBlue) => [
+    [10, 10, blue],
+    [30, 10, blue],
     [10, 30, opaque],
     [30, 30, opaque],
     [10, 50, nothing],
@@ -2870,11 +2910,16 @@ async function composite(runtime, api, row, stage) {
       c.saveBackdropFilter(new Paint({ imageFilter: ColorFilter.matrix(swapRedGreen) }));
       c.restore();
     });
-    const result = surface.submit(encodeFrame(frame, resolve, { format: 'web', programs }), whole);
+    const result = surface.submit(
+      encodeFrame(frame, resolve, { format: 'web', sksl: engine.sksl, programs }),
+      whole,
+    );
     const red = [255, 0, 0, 255];
-    offscreen.layers = compare(read(canvas), cell.width, points(red));
+    // Skia lays the filtered backdrop over the backdrop itself, as with Ganesh.
+    const expected = points(red, engine === femtovg ? halfBlue : [0, 0, 255, 192]);
+    offscreen.layers = compare(read(canvas), cell.width, expected);
     offscreen.layerPasses = result.passes;
-    for (const [x, y, color] of points(red)) expect(x, y, color);
+    for (const [x, y, color] of expected) expect(x, y, color);
   }
   {
     const { layer, expect } = place('resized');
@@ -2918,7 +2963,8 @@ async function composite(runtime, api, row, stage) {
     view.style.cssText = `position:absolute;left:40px;top:0;width:80px;height:80px;background:rgb(${magenta})`;
     box.append(view);
     const foreground = layer();
-    const display = new FemtovgDisplay(
+    const display = new EngineDisplay(
+      engine,
       {
         kindOf() {
           throw new Error('no resources');
@@ -3000,39 +3046,49 @@ async function composite(runtime, api, row, stage) {
 
 const results = {};
 try {
-  const root = new URL('/Urivf/engine/femtovg-web/dist/runtime/', location.href);
+  const root = new URL(folder, location.href);
   const manifest = await (await fetch(new URL('manifest.json', root))).json();
-  const runtime = await loadFemtovg(root, manifest);
+  const runtime = await load(root, manifest);
   results.codecs = await codecs(runtime);
   const probe = await (await fetch('/Urivf/tests/effects/probe/effect.json')).json();
   const quadrants = await (await fetch('/Urivf/tests/effects/quadrants/effect.json')).json();
   const fonts = await loadFonts();
-  for (const api of ['webgpu', 'webgl2']) {
+  // A picture of a blurred shape is femtovg's own; Skia blurs shapes itself.
+  const steps = {
+    solid: (api) => solidShapes(runtime, api),
+    readBack: (api) => readBack(runtime, api),
+    drawnNow: (api) => drawnNow(runtime, api, fonts),
+    ...(engine === femtovg ? { undrawn: (api) => undrawn(runtime, api) } : {}),
+    effects: (api) => effects(runtime, api, probe, quadrants),
+    bars: (api) => bars(runtime, api),
+    ...(engine === femtovg ? { shadows: (api) => shadows(runtime, api) } : {}),
+    filters: (api) => filterPixels(runtime, api, probe, quadrants),
+    captures: (api) => captures(runtime, api, fonts, probe),
+    pixels: (api) => pixels(runtime, api),
+    partial: (api) => partial(runtime, api),
+    layerTextures: (api) => layerTextures(runtime, api),
+    refusals: (api) => refusals(runtime, api, probe),
+    textures: (api) => textures(runtime, api, fonts),
+    glyphs: (api) => glyphs(runtime, api, fonts),
+    lifetime: (api) => lifetime(runtime, api, fonts),
+  };
+  for (const api of apis) {
     const result = (results[api] = {});
-    result.solid = await solidShapes(runtime, api);
-    result.readBack = await readBack(runtime, api);
-    result.drawnNow = await drawnNow(runtime, api, fonts);
-    result.undrawn = await undrawn(runtime, api);
-    result.effects = await effects(runtime, api, probe, quadrants);
-    result.bars = await bars(runtime, api);
-    result.shadows = await shadows(runtime, api);
-    result.filters = await filterPixels(runtime, api, probe, quadrants);
-    result.captures = await captures(runtime, api, fonts);
-    result.pixels = await pixels(runtime, api);
-    result.partial = await partial(runtime, api);
-    result.layerTextures = await layerTextures(runtime, api);
-    Object.assign(result, await refusals(runtime, api));
-    result.textures = await textures(runtime, api, fonts);
-    result.glyphs = await glyphs(runtime, api, fonts);
-    result.lifetime = await lifetime(runtime, api, fonts);
+    for (const [name, step] of Object.entries(steps)) {
+      window.engineStep = `${api} ${name}`;
+      const value = await step(api);
+      if (name === 'refusals') Object.assign(result, value);
+      else result[name] = value;
+    }
   }
-  const [a, b] = [results.webgpu.solid.data, results.webgl2.solid.data];
-  results.maxDifference = a.reduce(
-    (max, value, index) => Math.max(max, Math.abs(value - b[index])),
-    0,
-  );
-  for (const api of ['webgpu', 'webgl2'])
-    for (const name of ['solid', 'pixels']) delete results[api][name].data;
+  if (apis.length > 1) {
+    const [a, b] = apis.map((api) => results[api].solid.data);
+    results.maxDifference = a.reduce(
+      (max, value, index) => Math.max(max, Math.abs(value - b[index])),
+      0,
+    );
+  }
+  for (const api of apis) for (const name of ['solid', 'pixels']) delete results[api][name].data;
   // Last, and never disposed: the driver takes its screenshot of these canvases.
   document.body.style.margin = '0';
   const stage = document.createElement('div');
@@ -3040,10 +3096,10 @@ try {
     `position:fixed;left:0;top:0;width:${cell.width * 4}px;height:${cell.height * 2}px;` +
     'z-index:10;background:#808080';
   document.body.append(stage);
-  for (const [row, api] of ['webgpu', 'webgl2'].entries())
+  for (const [row, api] of apis.entries())
     results[api].composite = await composite(runtime, api, row, stage);
   results.stage = { width: cell.width * 4, height: cell.height * 2 };
 } catch (error) {
-  results.error = `${error?.stage ?? ''} ${error?.stack ?? error}`;
+  results.error = `${window.engineStep}: ${error?.stage ?? ''} ${error?.stack ?? error}`;
 }
-window.femtovgResults = results;
+window.engineResults = results;

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import type { PaintSnapshot } from '@urivf/core/ui/paint';
 import { mergeTextRunStyle, paragraphFontVariations } from '@urivf/core/ui/text-builder';
 import type { TextRunStyle } from '@urivf/core/ui/text-styles';
 import type { TextLayoutInput } from '@urivf/core/ui/types';
+import type { EngineTextInks } from './engine.ts';
 
-/** A text as the femtovg module reads it: the numbers of `Spec::parse` and the strings they name. */
-export interface FemtovgTextSpec {
+/** A text as a module reads it: the numbers of `Spec::parse` and the strings they name. */
+export interface EngineTextSpec {
   readonly strings: readonly string[];
   readonly numbers: Float64Array;
 }
@@ -26,25 +26,17 @@ const placeholderAlignments = [
 const defaultColor = 0xffeef5ff;
 
 /**
- * Why femtovg cannot draw glyphs with a paint, as the code the module names the refusal by, or
- * zero for a paint that is a color with a fill or a stroke.
- */
-function refusal(paint: PaintSnapshot): number {
-  if (paint.shader) return 1;
-  if (paint.colorFilter || paint.imageFilter || paint.maskFilter || paint.invertColors) return 2;
-  return paint.blendMode === 'srcOver' ? 0 : 3;
-}
-
-/**
  * Describes a frozen text for the module. Styles are written once each: the paragraph's own
  * first, then one for each run style, then the strut's. Font sizes carry the text scale, and
- * every style lists its families, then `primary`, then `families` of the catalog.
+ * every style lists its families, then `primary`, then `families` of the catalog. `inks` gives
+ * its colors, and its paints the way the module takes them.
  */
-export function femtovgTextSpec(
+export function textSpec(
   input: TextLayoutInput,
   primary: string,
   families: readonly string[],
-): FemtovgTextSpec {
+  inks: EngineTextInks,
+): EngineTextSpec {
   const strings: string[] = [],
     indices = new Map<string, number>();
   const string = (value: string | undefined): number => {
@@ -67,14 +59,10 @@ export function femtovgTextSpec(
   const scale = input.textScale ?? 1,
     distribution = input.textHeightBehavior?.leadingDistribution;
   const add = (style: TextRunStyle): number => {
-    const { foreground, background } = style;
-    let unsupported = foreground ? refusal(foreground) : 0;
-    // A background is a filled rectangle of one color behind the line.
-    if (!unsupported && background && (refusal(background) || background.style !== 'fill'))
-      unsupported = 4;
+    const ink = inks.add(style, style.color ?? input.color ?? defaultColor);
     styles.push(
-      (foreground ? foreground.color : (style.color ?? input.color ?? defaultColor)) >>> 0,
-      (background ? (unsupported ? 0 : background.color) : (style.backgroundColor ?? 0)) >>> 0,
+      ink.color >>> 0,
+      ink.background >>> 0,
       (style.fontSize ?? input.fontSize) * scale,
       style.fontWeight ?? 400,
       style.fontStyle === 'italic' ? 1 : 0,
@@ -105,8 +93,7 @@ export function femtovgTextSpec(
         ]),
         4,
       ),
-      foreground?.style === 'stroke' ? foreground.strokeWidth : NaN,
-      unsupported,
+      ...ink.last,
     );
     return styles.length / styleFields - 1;
   };
@@ -169,6 +156,9 @@ export function femtovgTextSpec(
     styles.length / styleFields,
     runs.length / 2,
     placeholders.length / 6,
+    // Read by a module that lays the text out as it shapes it. NaN for no limit, as for any
+    // number a text does not have: a description holds nothing infinite.
+    Number.isFinite(input.width) ? input.width : NaN,
   ];
   const numbers = new Float64Array(
     headerFields + styles.length + runs.length + placeholders.length + extras.length,

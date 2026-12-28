@@ -15,6 +15,7 @@ import {
   canvasKitDirectory,
   renderSupply,
   femtovgDirectory,
+  graphiteDirectory,
 } from './runner.mjs';
 import { mediaType } from './content.mjs';
 import { createDevUpdates } from './dev-updates.mjs';
@@ -98,6 +99,7 @@ export function defineAppConfig(directory, overrides = {}) {
 const backendModules = {
   '@urivf/skia-web': { folder: 'ganesh', profiles: 'a Ganesh profile' },
   '@urivf/femtovg-web': { folder: 'femtovg', profiles: 'a femtovg profile' },
+  '@urivf/graphite-web': { folder: 'graphite', profiles: 'graphite-webgpu' },
 };
 
 /**
@@ -291,6 +293,7 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
       renderProfiles: deployment.metadata.renderProfiles,
       ...(value.runtime ? { canvasKitRuntime: canvasKitDirectory } : {}),
       ...(value.femtovg ? { femtovgRuntime: femtovgDirectory } : {}),
+      ...(value.graphite ? { graphiteRuntime: graphiteDirectory } : {}),
       assets: deployment.metadata.assets,
     });
     const adapters = readFeatures(value, target).filter((feature) => feature.adapter);

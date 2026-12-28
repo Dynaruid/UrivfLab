@@ -40,11 +40,20 @@ const installed = (specifier) => {
 
 /**
  * The text and path services of the renderer the app installs, without a display. An app that
- * lists a Ganesh profile, or none, has CanvasKit; one that lists only femtovg profiles has the
- * femtovg module, which lays out text with Parley and answers path queries the same way.
+ * lists a Ganesh profile, or none, has CanvasKit; one that lists only femtovg or Graphite
+ * profiles has the module of that renderer, which answers the same way. Its text is laid out
+ * with Parley or SkParagraph.
  */
 function openRenderer() {
-  return (renderer ??= installed('@urivf/skia-web/library') ? openSkia() : openFemtovg());
+  if (renderer) return renderer;
+  const engine = Object.keys(engines).find((name) => installed(`@urivf/${name}/loader`));
+  if (installed('@urivf/skia-web/library')) renderer = openSkia();
+  else if (engine) renderer = openEngine(engine);
+  else
+    throw new Error(
+      'Widget tests need the renderer of the app: @urivf/skia-web, @urivf/femtovg-web or @urivf/graphite-web',
+    );
+  return renderer;
 }
 
 async function openSkia() {
@@ -68,25 +77,39 @@ async function openSkia() {
   };
 }
 
-async function openFemtovg() {
-  if (!installed('@urivf/femtovg-web/loader'))
-    throw new Error(
-      'Widget tests need the renderer of the app: @urivf/skia-web or @urivf/femtovg-web',
-    );
-  const [{ bindFemtovgModule }, { femtovgBackend }] = await Promise.all([
-    import('@urivf/femtovg-web/loader'),
-    import('@urivf/sdk/testing/femtovg-backend'),
-  ]);
-  const manifestUrl = new URL(import.meta.resolve('@urivf/femtovg-web/runtime/manifest.json'));
+/** The renderers that ship as a Wasm module: how each binds it and opens its services. */
+const engines = {
+  'femtovg-web': async () => {
+    const [{ bindFemtovgModule }, { femtovgBackend }] = await Promise.all([
+      import('@urivf/femtovg-web/loader'),
+      import('@urivf/sdk/testing/femtovg-backend'),
+    ]);
+    return {
+      bind: bindFemtovgModule,
+      open: (options) => femtovgBackend('webgpu', async () => noDisplay(), options),
+    };
+  },
+  'graphite-web': async () => {
+    const [{ bindGraphiteModule }, { graphiteBackend }] = await Promise.all([
+      import('@urivf/graphite-web/loader'),
+      import('@urivf/sdk/testing/graphite-backend'),
+    ]);
+    return {
+      bind: bindGraphiteModule,
+      open: (options) => graphiteBackend(async () => noDisplay(), options),
+    };
+  },
+};
+
+async function openEngine(name) {
+  const { bind, open } = await engines[name]();
+  const manifestUrl = new URL(import.meta.resolve(`@urivf/${name}/runtime/manifest.json`));
   const manifest = JSON.parse(await readFile(manifestUrl, 'utf8'));
-  const glue = await import(new URL('femtovg-web.mjs', manifestUrl).href);
-  await glue.default({ module_or_path: await readFile(new URL('femtovg-web.wasm', manifestUrl)) });
-  const runtime = bindFemtovgModule(glue, manifest, 'widget-test');
+  const glue = await import(new URL(name + '.mjs', manifestUrl).href);
+  await glue.default({ module_or_path: await readFile(new URL(name + '.wasm', manifestUrl)) });
+  const runtime = bind(glue, manifest, 'widget-test');
   return (owner) => {
-    const backend = femtovgBackend('femtovg-webgpu', 'webgpu', async () => noDisplay(), {
-      runtime,
-      browserDecoders: false,
-    })({ owner, createCanvas: noDisplay });
+    const backend = open({ runtime, browserDecoders: false })({ owner, createCanvas: noDisplay });
     return {
       bind: (resources) => backend.bind(resources),
       registerFont: (family, bytes) => backend.fonts.registerFont(family, bytes),

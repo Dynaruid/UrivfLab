@@ -15,17 +15,18 @@ import { pathOperationNames } from '@urivf/core/ui/path';
 import type { PathQueryService, PathSnapshot } from '@urivf/core/ui/path';
 import type { PictureCapture } from '@urivf/core/ui/picture';
 import type { PaintFrame, Rect, ResourceId, ViewOwner } from '@urivf/core/ui/types';
-import type { FemtovgResources } from '@urivf/femtovg-web/loader';
+import type { EngineResources } from '@urivf/core/hosting/engine-module';
 import type { WebImagePixels } from '../render-backend.ts';
 import { openBrowserImage } from './image-decoders.ts';
 import type { BrowserImageFrames } from './image-decoders.ts';
+import type { WebEngine } from './engine.ts';
 
 /** Where a surface takes an image from. */
-export type FemtovgImageSource =
+export type EngineImageSource =
   | {
       /** Pixels the view's store holds, which a surface copies into a texture. */
       readonly kind: 'stored';
-      readonly resources: FemtovgResources;
+      readonly resources: EngineResources;
       readonly stored: number;
       readonly bytes: number;
     }
@@ -38,7 +39,7 @@ export type FemtovgImageSource =
     };
 
 /** What draws and reads the captures of a view: its display, while it has a surface. */
-export interface FemtovgCaptureTarget {
+export interface EngineCaptureTarget {
   /**
    * Draw a capture on the display's surface now, so a recording the renderer cannot draw
    * fails here. Does nothing while the display has no surface to draw on.
@@ -125,20 +126,20 @@ function failed(errors: unknown[], message: string): void {
 }
 
 /**
- * What a femtovg view holds apart from its surfaces: decoded images, image codecs, captures and
+ * What a view holds apart from its surfaces: decoded images, image codecs, captures and
  * path queries, and the store its text keeps fonts and paragraphs in. Pixels live in the
  * module's resource store, which no surface owns, so a view
  * decodes images and answers path queries before a surface opens and keeps every image when a
  * device is lost. A capture holds its recording and is drawn by the surface that first shows
  * or reads it.
  */
-export class FemtovgViewResources {
-  private store: FemtovgResources | undefined;
+export class EngineViewResources {
+  private store: EngineResources | undefined;
   private readonly images = new Map<string, Held>();
   private readonly codecs = new Set<() => void>();
   private registry: ResourceRegistry | undefined;
   private retired: ((key: string) => void) | undefined;
-  private target: FemtovgCaptureTarget | undefined;
+  private target: EngineCaptureTarget | undefined;
   /** The last identity given to an image of the store. */
   private stored = 0;
   private sequence = 0;
@@ -147,12 +148,13 @@ export class FemtovgViewResources {
   private closed = false;
 
   /**
-   * `open` opens the store of the femtovg module, and is absent when the module did not start.
+   * `open` opens the store of the renderer's module, and is absent when the module did not start.
    * Frames decode in the browser where it has a decoder, unless `browserDecoders` is false.
    */
   constructor(
+    private readonly engine: Pick<WebEngine, 'name'>,
     private readonly owner: ViewOwner,
-    private readonly open: (() => FemtovgResources) | undefined,
+    private readonly open: (() => EngineResources) | undefined,
     private readonly options: { readonly browserDecoders?: boolean } = {},
   ) {}
 
@@ -165,18 +167,18 @@ export class FemtovgViewResources {
     return { images: this.images.size, bytes: this.bytes, codecBytes: this.codecBytes };
   }
 
-  private get held(): FemtovgResources {
-    if (this.closed) throw new Error('The resources of the femtovg view are closed');
+  private get held(): EngineResources {
+    if (this.closed) throw new Error(`The resources of the ${this.engine.name} view are closed`);
     if (!this.open)
       throw new Error(
-        'The femtovg runtime did not start, so the view lays out no text, decodes no image and ' +
+        `The ${this.engine.name} runtime did not start, so the view lays out no text, decodes no image and ` +
           'answers no path query',
       );
     return (this.store ??= this.open());
   }
 
   /** The store of the view, which its text shares. Throws where the module did not start. */
-  readonly shared = (): FemtovgResources => this.held;
+  readonly shared = (): EngineResources => this.held;
 
   private allocate(kind: string): ResourceId {
     const prefix = `${this.owner.id}:${this.owner.generation}:${kind}`;
@@ -191,13 +193,13 @@ export class FemtovgViewResources {
   }
 
   private identity(): number {
-    if (this.stored >= 0xffffffff) throw new Error('femtovg image identity budget');
+    if (this.stored >= 0xffffffff) throw new Error(`${this.engine.name} image identity budget`);
     return ++this.stored;
   }
 
   private reserve(cost: number): void {
     if (this.images.size >= imageCount || this.bytes + this.codecBytes + cost > imageBytes)
-      throw new Error('femtovg image count or byte budget');
+      throw new Error(`${this.engine.name} image count or byte budget`);
   }
 
   /** Lets go of an image of the store and tells the display, whose surfaces hold copies. */
@@ -215,7 +217,7 @@ export class FemtovgViewResources {
       } catch (error) {
         errors.push(error);
       }
-    failed(errors, 'femtovg image retirement failed');
+    failed(errors, `${this.engine.name} image retirement failed`);
   }
 
   private bytesOf(stored: number, format: ImageByteFormat): Uint8Array {
@@ -248,7 +250,7 @@ export class FemtovgViewResources {
       height,
       duration,
       readBytes: async (format) => {
-        if (retired) throw new Error('femtovg image retired');
+        if (retired) throw new Error(`${this.engine.name} image retired`);
         return this.bytesOf(stored, format);
       },
       retire: () => {
@@ -319,7 +321,7 @@ export class FemtovgViewResources {
     try {
       target = imageTargetSize(width, height, options);
       if (this.bytes + this.codecBytes + cost > imageBytes)
-        throw new Error('femtovg image codec memory budget');
+        throw new Error(`${this.engine.name} image codec memory budget`);
     } catch (error) {
       header.dispose();
       throw error;
@@ -340,7 +342,7 @@ export class FemtovgViewResources {
     };
     this.codecs.add(dispose);
     const live = () => {
-      if (dead) throw new Error('femtovg image codec disposed');
+      if (dead) throw new Error(`${this.engine.name} image codec disposed`);
     };
     const module: NativeImageCodec = {
       frameCount,
@@ -395,9 +397,9 @@ export class FemtovgViewResources {
   /** Pixels of an image the store holds. A capture has none until it is read from the GPU. */
   imagePixels(resource: ResourceId): WebImagePixels {
     const image = this.images.get(resourceKey(resource));
-    if (!image) throw new Error('femtovg image retired');
+    if (!image) throw new Error(`${this.engine.name} image retired`);
     if (image.kind === 'capture')
-      throw new Error('A femtovg capture is a GPU texture; read it with toByteData');
+      throw new Error(`A ${this.engine.name} capture is a GPU texture; read it with toByteData`);
     return {
       width: image.width,
       height: image.height,
@@ -412,9 +414,10 @@ export class FemtovgViewResources {
    * fails the frame that first shows the image, or the read that first asks for its bytes.
    */
   rasterize(capture: PictureCapture, width: number, height: number): NativeImageFrame {
-    if (this.closed) throw new Error('The resources of the femtovg view are closed');
+    if (this.closed) throw new Error(`The resources of the ${this.engine.name} view are closed`);
     const registry = this.registry;
-    if (!registry) throw new Error('femtovg captures need the resource registry of their view');
+    if (!registry)
+      throw new Error(`${this.engine.name} captures need the resource registry of their view`);
     imageTargetSize(width, height);
     const cost = width * height * 4;
     this.reserve(cost);
@@ -442,10 +445,12 @@ export class FemtovgViewResources {
       height,
       duration: 0,
       readBytes: async (format) => {
-        if (retired) throw new Error('femtovg capture retired');
+        if (retired) throw new Error(`${this.engine.name} capture retired`);
         const target = this.target;
         if (!target)
-          throw new Error('A femtovg capture is read from the GPU surface of its view, not open');
+          throw new Error(
+            `A ${this.engine.name} capture is read from the GPU surface of its view, not open`,
+          );
         const pixels = await target.read(resource);
         return converted(format, pixels, () => this.held.encodePng(width, height, pixels));
       },
@@ -465,7 +470,7 @@ export class FemtovgViewResources {
           } catch (error) {
             errors.push(error);
           }
-        failed(errors, 'femtovg capture retirement failed');
+        failed(errors, `${this.engine.name} capture retirement failed`);
       },
     };
   }
@@ -486,7 +491,10 @@ export class FemtovgViewResources {
       try {
         frame.retire();
       } catch (cleanup) {
-        throw new AggregateError([error, cleanup], 'femtovg capture drawing and retirement failed');
+        throw new AggregateError(
+          [error, cleanup],
+          `${this.engine.name} capture drawing and retirement failed`,
+        );
       }
       throw error;
     }
@@ -499,7 +507,9 @@ export class FemtovgViewResources {
   rasterPlatformView(frame: PaintFrame, range: PlatformViewDrawRange, bounds: Rect): Uint8Array {
     const target = this.target;
     if (!target)
-      throw new Error('femtovg draws a native foreground on the GPU surface of its view, not open');
+      throw new Error(
+        `${this.engine.name} draws a native foreground on the GPU surface of its view, not open`,
+      );
     return target.drawNow(frame, range, bounds);
   }
 
@@ -516,16 +526,27 @@ export class FemtovgViewResources {
     return this.images.has(resourceKey(resource));
   }
 
-  /** What a surface registers an image from. */
-  source(resource: ResourceId): FemtovgImageSource {
+  /** The identity in the store of an image it holds the pixels of. */
+  storedImage(resource: ResourceId): number {
     const image = this.images.get(resourceKey(resource));
-    if (!image) throw new Error('femtovg image retired');
+    if (!image) throw new Error(`${this.engine.name} image retired`);
+    if (image.kind === 'capture')
+      throw new Error(
+        `A ${this.engine.name} capture is a GPU texture, which no paint of a text can sample`,
+      );
+    return image.stored;
+  }
+
+  /** What a surface registers an image from. */
+  source(resource: ResourceId): EngineImageSource {
+    const image = this.images.get(resourceKey(resource));
+    if (!image) throw new Error(`${this.engine.name} image retired`);
     return image.kind === 'stored'
       ? { kind: 'stored', resources: this.held, stored: image.stored, bytes: image.cost }
       : { kind: 'capture', frame: image.frame, width: image.width, height: image.height };
   }
 
-  setCaptureTarget(target: FemtovgCaptureTarget | undefined): void {
+  setCaptureTarget(target: EngineCaptureTarget | undefined): void {
     this.target = target;
   }
 

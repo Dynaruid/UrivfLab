@@ -60,7 +60,8 @@
     "renderer": {
       "enum": [
         "skia-ganesh",
-        "femtovg-wgpu"
+        "femtovg-wgpu",
+        "skia-graphite"
       ]
     },
     "entry": {
@@ -294,6 +295,28 @@
                 "identity": {
                   "properties": {
                     "renderer": {
+                      "const": "skia-ganesh"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "nativeAbi": {
+                  "required": [
+                    "skia"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "identity": {
+                  "properties": {
+                    "renderer": {
                       "const": "femtovg-wgpu"
                     }
                   }
@@ -308,12 +331,25 @@
                   ]
                 }
               }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "identity": {
+                  "properties": {
+                    "renderer": {
+                      "const": "skia-graphite"
+                    }
+                  }
+                }
+              }
             },
-            "else": {
+            "then": {
               "properties": {
                 "nativeAbi": {
                   "required": [
-                    "skia"
+                    "graphite"
                   ]
                 }
               }
@@ -494,7 +530,8 @@
         "renderer": {
           "enum": [
             "skia-ganesh",
-            "femtovg-wgpu"
+            "femtovg-wgpu",
+            "skia-graphite"
           ]
         },
         "gpuBackend": {
@@ -513,7 +550,8 @@
           "enum": [
             "ganesh-webgl2",
             "femtovg-webgpu",
-            "femtovg-webgl2"
+            "femtovg-webgl2",
+            "graphite-webgpu"
           ]
         }
       }
@@ -541,6 +579,9 @@
         },
         "femtovg": {
           "const": 9
+        },
+        "graphite": {
+          "const": 1
         }
       },
       "oneOf": [
@@ -552,6 +593,11 @@
         {
           "required": [
             "femtovg"
+          ]
+        },
+        {
+          "required": [
+            "graphite"
           ]
         }
       ]
@@ -569,7 +615,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^@urivf/(sdk|skia-web|femtovg-web)/[A-Za-z0-9_./-]+\\.json$"
+              "pattern": "^@urivf/(sdk|skia-web|femtovg-web|graphite-web)/[A-Za-z0-9_./-]+\\.json$"
             },
             {
               "type": "null"

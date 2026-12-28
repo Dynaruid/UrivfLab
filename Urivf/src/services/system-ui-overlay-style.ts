@@ -179,3 +179,23 @@ export class SystemUiOverlayStyle extends Diagnosticable(class {}) {
     );
   }
 }
+
+const appOverlayStyles = {
+  light: SystemUiOverlayStyle.dark.copyWith({
+    systemNavigationBarColor: new Color(0),
+    systemNavigationBarIconBrightness: 'dark',
+  }),
+  dark: SystemUiOverlayStyle.light.copyWith({
+    systemNavigationBarColor: new Color(0),
+    systemNavigationBarIconBrightness: 'light',
+  }),
+};
+
+/**
+ * @internal The style of an app whose theme has this brightness. The app covers the whole screen,
+ * so its navigation bar is clear. `SystemUiOverlayStyle.light` and `.dark` paint a black bar over
+ * the app before Android 15.
+ */
+export function appSystemUiOverlayStyle(theme: 'light' | 'dark'): SystemUiOverlayStyle {
+  return appOverlayStyles[theme];
+}

@@ -54,6 +54,7 @@ import {
   Expanded,
   Padding,
   Text,
+  ColoredBox,
   DecoratedBox,
   SizedBox,
   safeArea,
@@ -241,15 +242,20 @@ class SampleState extends SingleTickerProviderStateMixin<SampleApp> {
     }
   }
   build(): Widget {
-    const media = mediaFromView(this.context);
+    const media = mediaFromView(this.context),
+      theme = this.light ? lightAppTheme : darkAppTheme;
     return new MediaQuery(
       media,
       new MaterialApp(
-        safeArea(
-          new Navigator(this.navigator, new Route((context) => this.home(context), 'home')),
-          media,
-        ),
-        this.light ? lightAppTheme : darkAppTheme,
+        // The app fills the screen: its colour shows behind the system bars, its content avoids them.
+        new ColoredBox({
+          color: theme.background,
+          child: safeArea(
+            new Navigator(this.navigator, new Route((context) => this.home(context), 'home')),
+            media,
+          ),
+        }),
+        theme,
         this.locale,
         {
           ko: { list: '목록', theme: '테마 전환', locale: 'English' },

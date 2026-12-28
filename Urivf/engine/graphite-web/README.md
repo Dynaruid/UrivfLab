@@ -1,0 +1,84 @@
+# Urivf Skia Graphite for Web
+
+**English** | [한국어](README.ko.md)
+
+`@urivf/graphite-web` draws Urivf Web frames with [Skia Graphite](https://skia.org/) on a browser canvas, through WebGPU alone. The [SDK](../../sdk/README.md) selects it with the `graphite-webgpu` render profile. The module lays text out with SkParagraph, decodes images, draws captures and answers path queries itself. A Graphite view loads no CanvasKit and no femtovg, and opens no WebGL2 context.
+
+The renderer is optional; `ganesh-webgl2` is the default profile. The Ganesh renderer ([`replay.ts`](../skia-web/src/replay.ts)) is its reference, and each kind of frame has been compared with it pixel by pixel. What it draws differently is listed under [differences from Ganesh](#differences-from-ganesh), and what it refuses in [`graphite/support.ts`](../../sdk/src/backends/browser/graphite/support.ts).
+
+## Browsers
+
+The module needs WebGPU, WebAssembly tail calls and WebAssembly exception handling with `exnref`: Chrome and Edge 137, Firefox 131 with WebGPU, Safari 18.4 with WebGPU, or later. An older browser fails at `module` before it downloads the module, and one without WebGPU fails at `webgpu-unavailable`. The SDK never opens another profile in its place. An app that must open there lists `ganesh-webgl2` too and chooses the profile itself.
+
+## Contents
+
+- [`rust/`](rust/lib.rs) is the crate: rust-skia 0.159.0 (Skia m159) with its `wgpu-31` feature, wgpu 31.0.1 with its `webgpu` backend, and SkParagraph with ICU's data. Skia draws on the device wgpu opened and straight into the texture of the canvas; no pixels are copied between the two. `curve`, `effect`, `program` and `spec` read what the SDK writes and do not know Skia, so `cargo test` runs them on the host without building it.
+- [`../frame-wire/`](../frame-wire/rust/lib.rs) reads Web wire v2. This crate and [`@urivf/femtovg-web`](../femtovg-web/README.md) compile the same reader.
+- [`src/loader.ts`](src/loader.ts) is the loader, exported as `@urivf/graphite-web/loader`. It fetches the runtime, checks each file against the manifest, starts the module once per page and opens surfaces and view resource stores. Its functions are those of the femtovg loader, and [one set of SDK classes](../../sdk/src/backends/browser/engine/backend.ts) drives either.
+
+## Runtime
+
+The build writes these files to `runtime/`. An app that lists `graphite-webgpu` in `urivf.renderProfiles` serves them from `runtime/graphite/`; other apps receive none of them.
+
+| File | Content |
+| --- | --- |
+| `manifest.json` | Schema `urivf.graphite/v1`, loader ABI, package version, pinned engine versions (`skia`, `skiaSafe`, `wgpu`, `wasmBindgen`) and the SHA-256 of both files below |
+| `graphite-web.mjs` | wasm-bindgen JavaScript bindings |
+| `graphite-web.wasm` | The module, 9.4 MB (3.6 MB with gzip) |
+| `THIRD_PARTY_LICENSES.txt` | Skia, the libraries built with it, the C and C++ runtime and every Rust crate linked into the module |
+
+`loadGraphite` rejects with a `GraphiteError` whose `stage` is one of `manifest`, `missing-file`, `integrity`, `module`, `webgpu-unavailable`, `webgpu-adapter`, `webgpu-device` and `webgpu-surface`.
+
+## Frames
+
+A surface reads the bytes of `encodeFrame(frame, resolve, { format: 'web', sksl: true })`: the femtovg wire, in which an SkSL effect keeps its source.
+
+1. `stage` reads every command, builds the Skia objects and prepares what needs the GPU: images, captures and WGSL pipelines. A command the renderer does not draw fails here with `frame-unsupported`, which names the commands, their pictures and the profile. The canvas keeps what it shows.
+2. `present` takes the texture of the canvas, records the scene and submits it. A canvas shows whatever its texture holds when the task ends, so nothing that can be refused is left for this step. If Skia still refuses a recording, the surface reports `surface-lost` and the SDK opens another.
+3. `poll` returns each frame once its work on the queue is done.
+
+`submit` does the first two. A closed surface keeps its Skia context until the queue has finished with it, as Skia ends the module when a context goes while work is outstanding.
+
+The limits and the capture calls are those of the femtovg module. The image textures of a surface share 256 MiB; a view holds at most 1024 images, 256 MiB of them, and 64 fonts. [View resources](../femtovg-web/README.md#view-resources) · [Captures](../femtovg-web/README.md#captures)
+
+## Effects
+
+- **SkSL** runs in Skia: shaders of a paint with float uniforms and child images, and layer or backdrop effects of the SDK and of an app.
+- **WGSL** runs in a render pass of its own on the same queue. What Skia recorded so far is submitted, the pass reads it, and the recording goes on with the result as an image. An effect that has both runs its SkSL.
+- An effect that has only a WebGL2 program is refused before the frame reaches the GPU.
+- `blur`, bounded `blur`, `variableBlur`, color, matrix, morphology and composed filters draw as in Ganesh, the variable blur with the same SkSL and levels.
+
+## Differences from Ganesh
+
+Text, emoji, color layers and turned text have the same pixels. The rest differs by rounding, apart from these:
+
+- **Edges** — Graphite smooths the edge of every slanted line and curve, also when `isAntiAlias` is false. The coverage of slopes, thin curves, hairlines and path clips differs slightly.
+- **Scene filters** — A bounded blur, a variable blur or a runtime filter on a command that saves no layer, such as `drawImageRect`, is refused. Ganesh draws the command without the filter.
+- **WGSL paints** — A shader that has only WGSL is refused on the paint of a layer and of a text.
+- **Text** — This module carries a newer Skia than CanvasKit 0.42. The caret inside an `fi` ligature and the position beside an ellipsis differ. A text whose paint samples a capture fails when it is laid out.
+- **Shadows** — The module cuts the curves of an outline into lines before Skia draws its shadow. Without its GL code Skia takes the control points of a curve for points of the outline, which made shadows darker.
+
+## Build and test
+
+Skia is compiled from source, so `npm run build:sdk` leaves the module alone. An app that lists `graphite-webgpu` builds it through `npm run build` or `npm run prepare:sample`; to build it alone, run at the repository root:
+
+```powershell
+npm run build --workspace @urivf/graphite-web
+```
+
+It needs, and names when absent, [WASI SDK 33](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-33) in `Urivf/.cache/wasi-sdk` or at `WASI_SDK_PATH`, libclang (the one of the WASI SDK does), Python 3, ninja and the `wasm32-unknown-unknown` target of Rust. The first build downloads and compiles Skia, about six minutes on a 16-thread laptop. Later builds take seconds: Skia is compiled again only when its version, its features or the tools change.
+
+```powershell
+cargo test --locked --manifest-path Urivf/engine/graphite-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo
+node --test Urivf/tests/engine-display.test.mjs Urivf/tests/engine-resources.test.mjs Urivf/tests/engine-text.test.mjs Urivf/tests/graphite-text.test.mjs
+node Urivf/tests/femtovg-surfaces.browser.mjs --renderer graphite
+node Urivf/tests/femtovg-ganesh.browser.mjs --renderer graphite
+node Urivf/tests/render-backends.browser.mjs
+node Urivf/tests/femtovg-apps.browser.mjs cupertino --profiles ganesh-webgl2,graphite-webgpu
+```
+
+The Node tests start the built module without a GPU and are skipped when it is not built; [`graphite-text.test.mjs`](../../tests/graphite-text.test.mjs) compares paragraph layouts with those of CanvasKit. The browser checks need a GPU that headless Chromium can use. The last one needs samples built with both profiles.
+
+## License
+
+Urivf-authored code uses BSD-3-Clause. The module links Skia, wgpu and their dependencies under their own licenses, listed in the generated `THIRD_PARTY_LICENSES.txt`. [Urivf license](LICENSE.md)

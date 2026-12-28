@@ -53,7 +53,7 @@ npm run deploy "--" --target android --app Testbed3 --mode release
 
 ## 렌더 프로필
 
-샘플의 `urivf.renderProfiles`에 프로필이 둘 이상 있으면 모든 플랫폼에서 샘플 앱을 고른 뒤 **Render profiles** 메뉴가 나타납니다. `--profile ganesh-webgl2`, `--profile femtovg-webgpu`, `--profile femtovg-webgl2`로 지정하면 메뉴를 건너뜁니다. 목록의 첫 항목이 앱 기본값입니다. 프로필이 하나뿐인 샘플과 `--profile` 없이 비대화형 터미널에서 실행할 때는 앱 기본값을 씁니다. `--list`는 샘플별 프로필을 보여 줍니다.
+샘플의 `urivf.renderProfiles`에 프로필이 둘 이상 있으면 모든 플랫폼에서 샘플 앱을 고른 뒤 **Render profiles** 메뉴가 나타납니다. `--profile`에 `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2`, `graphite-webgpu` 중 하나를 지정하면 메뉴를 건너뜁니다. 목록의 첫 항목이 앱 기본값입니다. 프로필이 하나뿐인 샘플과 `--profile` 없이 비대화형 터미널에서 실행할 때는 앱 기본값을 씁니다. `--list`는 샘플별 프로필을 보여 줍니다.
 
 - **Web.** 헬퍼는 미리보기를 `?profile=<id>` URL로 열고 그 URL을 출력합니다. URL에 `profile`이 없으면 페이지는 앱 기본값을 씁니다. Build only는 게시본이 프로필과 무관하므로 프로필을 받지 않습니다.
 - **Tauri.** 빌드는 앱의 모든 창을 `index.html?profile=<id>`로 열고 패키지의 `package.json`에 프로필을 기록합니다. `urivf run`은 다른 프로필로 빌드한 패키지를 거부하므로 프로필을 바꾸면 네이티브 패키지를 다시 빌드합니다. Windows에서 Linux를 배포할 때는 WSL 안의 빌드에 프로필을 넘깁니다.

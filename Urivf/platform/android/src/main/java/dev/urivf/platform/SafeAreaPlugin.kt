@@ -15,83 +15,104 @@ import com.fasterxml.jackson.databind.JsonNode
 import org.json.JSONArray
 
 @TauriPlugin
-class SafeAreaPlugin(private val activity: Activity) : Plugin(activity) {
-    private val safeArea = SafeAreaObserver(activity)
-    private val processors = ProcessTextController(activity)
-    private val selection = TextSelectionController(activity, processors) { invoke, intent ->
-        startActivityForResult(invoke, intent, "processedText")
-    }
-    private val backDispatcher = DefaultBackDispatcher(activity, selection::hasMenu, selection::dismiss)
-    private val chrome = SystemChromeController(activity)
-    private val fileNames = DeviceFileNameResolver(activity)
-    private var attachedView: WebView? = null
+class SafeAreaPlugin(activity: Activity) : Plugin(activity) {
+    /**
+     * The controllers of one activity. Android replaces the activity and its WebView when, for
+     * example, the font size or the navigation mode changes, but Tauri creates the plugin once.
+     */
+    private inner class Host(val activity: Activity) {
+        val safeArea = SafeAreaObserver(activity)
+        val processors = ProcessTextController(activity)
+        val selection = TextSelectionController(activity, processors) { invoke, intent ->
+            startActivityForResult(invoke, intent, "processedText")
+        }
+        val backDispatcher = DefaultBackDispatcher(activity, selection::hasMenu, selection::dismiss)
+        val chrome = SystemChromeController(activity)
+        val fileNames = DeviceFileNameResolver(activity)
+        val ended get() = activity.isFinishing || activity.isDestroyed
+        private var attachedView: WebView? = null
 
-    override fun load(webView: WebView) {
-        if (attachedView === webView) return
-        attachedView = webView
-        configureWebView(webView, getConfig(JsonNode::class.java))
-        selection.attach(webView)
-        backDispatcher.attach(webView)
-        safeArea.attach(webView)
+        fun attach(webView: WebView) {
+            if (attachedView === webView) return
+            attachedView = webView
+            configureWebView(webView, getConfig(JsonNode::class.java))
+            selection.attach(webView)
+            backDispatcher.attach(webView)
+            safeArea.attach(webView)
+        }
+
+        fun attachHostView() {
+            if (attachedView == null) attachedHostWebView(activity)?.let(::attach)
+        }
+
+        fun close() {
+            attachedView = null
+            backDispatcher.close()
+            selection.close()
+            fileNames.close()
+            safeArea.close()
+        }
     }
+
+    private var host = Host(activity)
+
+    override fun load(webView: WebView) = host.attach(webView)
 
     @Command
-    fun textSelection(invoke: Invoke) = withHostView(invoke) { selection.apply(invoke) }
+    fun textSelection(invoke: Invoke) = withHost(invoke) { selection.apply(invoke) }
 
     @ActivityCallback
-    fun processedText(invoke: Invoke, result: ActivityResult) = processors.result(invoke, result)
+    fun processedText(invoke: Invoke, result: ActivityResult) = host.processors.result(invoke, result)
 
     @Command
-    fun watchSafeArea(invoke: Invoke) = withHostView(invoke) { safeArea.watch(invoke) }
+    fun watchSafeArea(invoke: Invoke) = withHost(invoke) { safeArea.watch(invoke) }
 
     @Command
-    fun unwatchSafeArea(invoke: Invoke) = safeArea.unwatch(invoke)
+    fun unwatchSafeArea(invoke: Invoke) = withHost(invoke) { safeArea.unwatch(invoke) }
 
     @Command
-    fun dispatchDefaultBack(invoke: Invoke) = backDispatcher.dispatch(invoke)
+    fun dispatchDefaultBack(invoke: Invoke) = withHost(invoke) { backDispatcher.dispatch(invoke) }
 
     @Command
-    fun setBackHandler(invoke: Invoke) = withHostView(invoke) { backDispatcher.setHandler(invoke) }
+    fun setBackHandler(invoke: Invoke) = withHost(invoke) { backDispatcher.setHandler(invoke) }
 
-    private fun withHostView(invoke: Invoke, run: () -> Unit) {
-        activity.runOnUiThread {
-            if (invoke.isContextual && invoke.activity !== activity) {
+    @Command
+    fun systemChrome(invoke: Invoke) = withHost(invoke) { chrome.apply(invoke) }
+
+    @Command
+    fun preferredLocales(invoke: Invoke) = withHost(invoke) {
+        val locales = activity.resources.configuration.locales
+        val tags = (0 until locales.size()).mapNotNull { locales[it]?.toLanguageTag() }
+        invoke.resolve(JSObject().apply { put("locales", JSONArray(tags)) })
+    }
+
+    @Command
+    fun deviceFileName(invoke: Invoke) = withHost(invoke) { fileNames.resolve(invoke) }
+
+    /** Runs a command in the activity that sent it, which takes over when the current one has ended. */
+    private fun withHost(invoke: Invoke, run: Host.() -> Unit) {
+        val origin = if (invoke.isContextual) invoke.activity else host.activity
+        (origin ?: host.activity).runOnUiThread {
+            if (origin != null && origin !== host.activity && host.ended && !origin.isDestroyed) {
+                host.close()
+                host = Host(origin)
+            }
+            if (origin !== host.activity) {
                 invoke.reject("Android host Activity is unavailable")
                 return@runOnUiThread
             }
-            if (attachedView == null && invoke.activity === activity)
-                attachedHostWebView(activity)?.let(::load)
-            run()
+            host.attachHostView()
+            host.run()
         }
     }
-
-    @Command
-    fun systemChrome(invoke: Invoke) = chrome.apply(invoke)
-
-    @Command
-    fun preferredLocales(invoke: Invoke) {
-        activity.runOnUiThread {
-            val locales = activity.resources.configuration.locales
-            val tags = (0 until locales.size()).mapNotNull { locales[it]?.toLanguageTag() }
-            invoke.resolve(JSObject().apply { put("locales", JSONArray(tags)) })
-        }
-    }
-
-    @Command
-    fun deviceFileName(invoke: Invoke) = fileNames.resolve(invoke)
 
     override fun onPause(activity: AppCompatActivity) {
-        if (activity != this.activity) return
-        backDispatcher.cancelGesture()
-        selection.dismiss()
+        if (activity !== host.activity) return
+        host.backDispatcher.cancelGesture()
+        host.selection.dismiss()
     }
 
     override fun onDestroy(activity: AppCompatActivity) {
-        if (activity != this.activity) return
-        attachedView = null
-        backDispatcher.close()
-        selection.close()
-        fileNames.close()
-        safeArea.close()
+        if (activity === host.activity) host.close()
     }
 }

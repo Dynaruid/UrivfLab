@@ -10,6 +10,7 @@
     "Urivf/sdk/tooling/cli",
     "Urivf/engine/skia-web",
     "Urivf/engine/femtovg-web",
+    "Urivf/engine/graphite-web",
     "packages/material",
     "packages/cupertino",
     "packages/example-counter",

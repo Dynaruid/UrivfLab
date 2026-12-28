@@ -14,10 +14,12 @@ import { resolveAppAssetManifest, verifyAppAssets } from '@urivf/tooling-contrac
 import { assertInstalledSupply } from '@urivf/tooling-contracts/installed-supply';
 import { featureNames } from '@urivf/tooling-contracts/feature-packages';
 import {
+  femtovgRuntime,
+  graphiteRuntime,
   readFemtovgRuntime,
+  readGraphiteRuntime,
   readWebRuntime,
   rendererPackages,
-  femtovgRuntime,
 } from '@urivf/tooling-contracts/web-runtime';
 import { supplyVersions } from '@urivf/tooling-contracts/supply-versions';
 import { fileTree, localFile } from '@urivf/tooling-contracts/node-files';
@@ -30,11 +32,29 @@ export const viteVersion = supplyVersions.vite;
 export const canvasKitDirectory = 'runtime/';
 /** Where a build that supplies a femtovg profile serves the femtovg runtime, under the app root. */
 export const femtovgDirectory = 'runtime/femtovg/';
+/** Where a build that supplies the Graphite profile serves its runtime, under the app root. */
+export const graphiteDirectory = 'runtime/graphite/';
+/**
+ * The runtimes of the renderers that draw without CanvasKit, by their name in `renderSupply` and
+ * in what `inspectRunner` returns: where a build serves each and where it puts its notices.
+ */
+export const engineRuntimes = Object.freeze({
+  femtovg: {
+    runtime: femtovgRuntime,
+    directory: femtovgDirectory,
+    notices: 'licenses/femtovg-web-' + femtovgRuntime.notices,
+  },
+  graphite: {
+    runtime: graphiteRuntime,
+    directory: graphiteDirectory,
+    notices: 'licenses/graphite-web-' + graphiteRuntime.notices,
+  },
+});
 
 /**
  * The render profiles a build supplies, the app default first; whether one draws with Ganesh
- * (the build ships CanvasKit) and whether one draws with femtovg (it ships the femtovg runtime);
- * and the renderer packages the app installs for them, which are the only ones it resolves.
+ * (the build ships CanvasKit), with femtovg or with Graphite (it ships that runtime); and the
+ * renderer packages the app installs for them, which are the only ones it resolves.
  */
 export function renderSupply(config) {
   const profiles = config.renderProfiles ?? [defaultWebRenderProfile];
@@ -44,6 +64,7 @@ export function renderSupply(config) {
     profiles,
     ganesh: renderers.has('skia-ganesh'),
     femtovg: renderers.has('femtovg-wgpu'),
+    graphite: renderers.has('skia-graphite'),
     packages: Object.entries(rendererPackages)
       .filter(([renderer]) => renderers.has(renderer))
       .map(([, name]) => name),
@@ -165,6 +186,7 @@ export function inspectRunner(app) {
     cohort,
     ...(render.ganesh ? { runtime: readWebRuntime(runner) } : {}),
     ...(render.femtovg ? { femtovg: readFemtovgRuntime(runner) } : {}),
+    ...(render.graphite ? { graphite: readGraphiteRuntime(runner) } : {}),
     vite: () => import(pathToFileURL(load.resolve('vite')).href),
   };
 }
@@ -207,10 +229,11 @@ export function readIcons(app, pwa) {
 }
 
 export function appFiles(value, prepare, target) {
-  const { app, config, runtime, femtovg } = value;
+  const { app, config, runtime } = value;
   const render = renderSupply(config);
-  if (render.femtovg !== !!femtovg)
-    throw new Error('femtovg runtime does not match urivf.renderProfiles');
+  for (const [name, { runtime }] of Object.entries(engineRuntimes))
+    if (render[name] !== !!value[name])
+      throw new Error(runtime.name + ' runtime does not match urivf.renderProfiles');
   if (render.ganesh !== !!runtime)
     throw new Error('CanvasKit runtime does not match urivf.renderProfiles');
   const verified = prepare
@@ -278,16 +301,12 @@ export function appFiles(value, prepare, target) {
     );
     publish('licenses/canvaskit-BSD-3-Clause.txt', fs.readFileSync(runtime.license));
   }
-  if (femtovg) {
-    for (const { file, bytes } of femtovg.runtime) publish(femtovgDirectory + file.path, bytes);
-    publish(
-      femtovgDirectory + femtovgRuntime.manifest,
-      Buffer.from(JSON.stringify(femtovg.manifest) + '\n'),
-    );
-    publish(
-      'licenses/femtovg-web-' + femtovgRuntime.notices,
-      fs.readFileSync(femtovg.licenses.notices),
-    );
+  for (const [name, { runtime, directory, notices }] of Object.entries(engineRuntimes)) {
+    const supplied = value[name];
+    if (!supplied) continue;
+    for (const { file, bytes } of supplied.runtime) publish(directory + file.path, bytes);
+    publish(directory + runtime.manifest, Buffer.from(JSON.stringify(supplied.manifest) + '\n'));
+    publish(notices, fs.readFileSync(supplied.licenses.notices));
   }
   const metadata = {
     name: config.name,
@@ -324,6 +343,8 @@ export function prepareRunnerFiles(value, target) {
     canvasKitRuntime?: string;
     /** Directory of the femtovg runtime under the app root, when a femtovg profile is supplied. */
     femtovgRuntime?: string;
+    /** Directory of the Graphite runtime under the app root, when its profile is supplied. */
+    graphiteRuntime?: string;
     assets: readonly import('@urivf/sdk/runtime/config').ResolvedAppAsset[];
   };
   export const featurePlugins: readonly import('@urivf/sdk/platform-plugin').AppPlugin[];

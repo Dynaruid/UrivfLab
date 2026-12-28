@@ -21,7 +21,8 @@ mod spares;
 mod stamps;
 mod store;
 mod text;
-mod wire;
+
+use urivf_frame_wire as wire;
 
 #[cfg(target_arch = "wasm32")]
 mod passes;

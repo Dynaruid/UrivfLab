@@ -36,10 +36,10 @@ Compatible `build()` edits in app-owned TypeScript widgets reload in the current
 
 ### Compare render profiles
 
-Append `?profile=femtovg-webgpu&renderMode=direct` or `?profile=femtovg-webgl2&renderMode=direct` to the Testbed 3 Web URL. Clear the query and reload to return to Ganesh. In another app, set `urivf.renderProfiles` in package.json and rebuild. The first entry is the default. Omitting the list ships Ganesh alone.
+Append `?profile=femtovg-webgpu&renderMode=direct` or `?profile=femtovg-webgl2&renderMode=direct` to the Testbed 3 Web URL. Clear the query and reload to return to Ganesh. In another app, set `urivf.renderProfiles` in package.json and rebuild. The first entry is the default. Omitting the list ships Ganesh alone. The samples do not list `graphite-webgpu`, because building it compiles Skia and needs [more tools](Urivf/engine/graphite-web/README.md#build-and-test); add it to the list to try it.
 
 ```json
-{ "renderProfiles": ["ganesh-webgl2", "femtovg-webgpu", "femtovg-webgl2"] }
+{ "renderProfiles": ["ganesh-webgl2", "femtovg-webgpu", "femtovg-webgl2", "graphite-webgpu"] }
 ```
 
 | Profile | Execution | Browser requirement | Tested scope |
@@ -47,10 +47,13 @@ Append `?profile=femtovg-webgpu&renderMode=direct` or `?profile=femtovg-webgl2&r
 | ganesh-webgl2 | direct, auto, worker | WebGL2 | Existing default |
 | femtovg-webgpu | direct, auto resolves to direct | WebGPU | Windows Chromium and WebView2. Requires a secure context and adapter |
 | femtovg-webgl2 | direct, auto resolves to direct | WebGL2 | Windows Chromium and WebView2. Dialogs stay in the app |
+| graphite-webgpu | direct, auto resolves to direct | WebGPU, WebAssembly tail calls and `exnref` | Windows Chromium and WebView2. Requires a secure context and adapter |
 
-Android 13 x64 emulator testing with WebView 109 covered Ganesh. WebGPU was unavailable there. Physical Android devices remain unverified. The femtovg profiles have run in Windows Chromium and in WebView2, not on Android.
+`ganesh-webgl2` and `femtovg-webgl2` have run in WebView 109 of an Android 13 x64 emulator, where WebGPU is unavailable. One physical Android device, a Galaxy S25 with WebView 159, has run all four profiles; Graphite was checked there with one sample app, Testbed 3. Neither femtovg nor Graphite has been tested on Apple platforms or Linux.
 
 A femtovg view loads no CanvasKit. The femtovg runtime decodes images, draws captures, answers path queries and lays out paragraphs, and it draws text as glyphs. It reads TrueType, OpenType, WOFF and WOFF2 fonts. Text stands and breaks where Ganesh puts it. Small dark text comes out heavier than with Ganesh, and small light text on a dark ground thinner. Over an OS control in Tauri, a femtovg profile shows only the foreground that can be sent as shapes. An app that lists only femtovg profiles neither installs nor ships CanvasKit or any Skia package, and therefore cannot place OS controls in Tauri. An effect that has SkSL or GLSL and no WGSL stops the view, and so does a gradient that repeats or mirrors. There is no automatic profile switch, and a profile whose API is missing does not open on the other API. [Configuration](Urivf/sdk/tooling/cli/README.md) · [Device results](history/26/12/19/work5-summary.md#플랫폼별-확인-결과)
+
+Graphite is optional as well. Without CanvasKit or femtovg, it handles text, images, captures and effects with Skia, and it can place OS controls in Tauri. Glyphs and line breaks match Ganesh, while the edges of slanted lines and curves differ slightly. It refuses a bounded blur on a command that saves no layer, a WGSL-only shader on a layer or on text, and an effect with only a WebGL2 program. It does not open in browsers older than Chrome and Edge 137, and no other profile opens in its place. [Differences from Ganesh](Urivf/engine/graphite-web/README.md#differences-from-ganesh) · [Comparison, in Korean](work5.md#결과)
 
 ### Sample deployment helper
 
@@ -84,6 +87,7 @@ For SDK workspaces with a `public-entries.json`, add each public TypeScript file
 | [Urivf/engine](Urivf/engine/) and [Urivf/eng](Urivf/eng/)                                                                                                                                               | Shared CanvasKit renderer for browsers and Tauri WebViews, and SDK and sample build scripts |
 | [Urivf/engine/skia-web](Urivf/engine/skia-web/README.md)                                                                                                                                                 | Pinned CanvasKit supply and rendering          |
 | [Urivf/engine/femtovg-web](Urivf/engine/femtovg-web/README.md)                                                                                                                                               | Optional femtovg WebGPU and WebGL2 rendering     |
+| [Urivf/engine/graphite-web](Urivf/engine/graphite-web/README.md)                                                                                                                                             | Optional Skia Graphite WebGPU rendering          |
 | [CLI](Urivf/sdk/tooling/cli/README.md)                                                                                                                                                                   | Starter, supply and platform commands          |
 | [Material](packages/material/README.md) and [Cupertino](packages/cupertino/README.md)                                                                                                                    | Design packages                                |
 | [Testbed 3](sample/urivf-testbed-app-3/README.md), [Cupertino App 2](sample/urivf-cupertino-app-2/README.md), [Shallow water](sample/urivf-shallow-water-app/README.md), [Backdrop opacity](sample/urivf-backdrop-opacity-app/README.md) | Sample applications                            |

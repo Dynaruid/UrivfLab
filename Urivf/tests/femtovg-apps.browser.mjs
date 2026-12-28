@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// node Urivf/tests/femtovg-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier|overscroll|frames|gpu
-// Compares the built samples on the femtovg profiles with Ganesh. Build the corresponding
-// release Web samples first (see history/26/12/19/work5-summary.md). Cupertino must be built
-// with all three profiles for its comparison. Images and counters stay in memory.
+// node Urivf/tests/femtovg-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier|overscroll|screen|frames|gpu
+// Compares the built samples on the femtovg profiles with Ganesh, or on those that
+// `--profiles <id>,<id>` names: `--profiles ganesh-webgl2,graphite-webgpu`. The first is the
+// reference. Build the corresponding release Web samples with those profiles first (see
+// history/26/12/19/work5-summary.md). Images and counters stay in memory.
 // `frames [home|blur|testbed]` prints the cost of a drawn frame (see
 // history/26/12/20/work6-summary.md).
-// `gpu [home|still|blur|testbed]` prints what the WebGPU profile asks of the GPU for a frame,
+// `gpu [home|still|blur|testbed]` prints what the first WebGPU profile asks of the GPU for a frame,
 // and with `--targets` the size of the texture each of its render passes draws and of the
 // part of a single-channel texture each upload fills.
 // `frames ... --top <count>` also prints the functions a drawn frame spends the most time in.
@@ -22,7 +23,6 @@ import http from 'node:http';
 import { chromium } from 'playwright';
 import { createRequire } from 'node:module';
 const { PNG, mime } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
-const profiles = ['ganesh-webgl2', 'femtovg-webgpu', 'femtovg-webgl2'];
 const apps = {
   test: 'testbed-app-3',
   cupertino: 'cupertino-app-2',
@@ -39,6 +39,11 @@ const servers = new Map();
 // The word after a `--name` on the command line, and the first word that is no such option.
 const option = (name) => process.argv[process.argv.indexOf(name) + 1 || -1];
 const against = option('--against');
+const profiles = option('--profiles')?.split(',') ?? [
+  'ganesh-webgl2',
+  'femtovg-webgpu',
+  'femtovg-webgl2',
+];
 const chosenScene = () => (process.argv[3]?.startsWith('--') ? undefined : process.argv[3]);
 /** The samples the pages opened from here on show: the built ones, or those of `--against`. */
 let elsewhere = false;
@@ -282,14 +287,14 @@ async function cupertino() {
         if (!parts) return void (differences[name] = diff(ref.get(name), a).percent);
         for (const [part, region] of Object.entries(parts)) {
           differences[name + ' ' + part] = diff(ref.get(name), a, region).percent;
-          if (profile === profiles[2])
+          if (profile === 'femtovg-webgl2' && femtovg.has(name))
             differences[name + ' ' + part + ' on both APIs'] = diff(
               femtovg.get(name),
               a,
               region,
             ).percent;
         }
-        if (profile === profiles[1]) femtovg.set(name, a);
+        if (profile === 'femtovg-webgpu') femtovg.set(name, a);
       }
       await compare('home');
       // Scrolled as far as the home goes, both bars blur what lies under them, and the shadows
@@ -482,6 +487,62 @@ async function overscroll() {
     await p.close();
   }
 }
+// A phone's system bars lie over the app, which paints behind them and keeps its content clear.
+async function screen() {
+  const insets = { top: 43, bottom: 24, left: 0, right: 0 };
+  for (const profile of profiles) {
+    const p = await open('test', profile, 2, '', undefined, phone);
+    const cdp = await p.context().newCDPSession(p);
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets });
+    await p.evaluate(() => window.dispatchEvent(new Event('resize')));
+    await delay(600);
+    const { width, height } = phone.viewport;
+    const canvas = await p.locator('canvas').first().locator('..').boundingBox();
+    assert.deepEqual(canvas, { x: 0, y: 0, width, height }, profile + ' covers the screen');
+    const tab = (await labels(p)).find((x) => x[0] === 'Color');
+    assert.ok(tab[2] < height - insets.bottom, profile + ' tabs stay above the bottom bar');
+    const toggle = (await labels(p)).find((x) => x[0] === 'Toggle brightness');
+    assert.ok(toggle[2] > insets.top, profile + ' actions stay below the status bar');
+    for (const theme of ['first', 'other']) {
+      const image = await shot(p);
+      const at = (x, y) => [...image.data.subarray((y * 2 * image.width + x * 2) * 4).slice(0, 3)];
+      const colors = {
+        status: at(4, 4),
+        appBar: at(4, insets.top + 8),
+        tabs: at(4, height - insets.bottom - 76),
+        gestures: at(4, height - 14),
+      };
+      console.log(profile, 'screen', theme, JSON.stringify(colors));
+      assert.deepEqual(colors.status, colors.appBar, profile + ' behind the status bar');
+      assert.deepEqual(colors.gestures, colors.tabs, profile + ' behind the bottom bar');
+      if (theme === 'first') await click(p, toggle[1], toggle[2], 700);
+    }
+    await tap(p, 'Typography');
+    await delay(400);
+    await tap(p, 'Platform views', 900);
+    // The label of a focused field floats half above its border.
+    const field = p.locator('[aria-label="Urivf IME / native focus return"]').first();
+    for (let i = 0; i < 6 && !((await field.boundingBox())?.y < 500); i++) {
+      await p.mouse.move(8, 400);
+      await p.mouse.wheel(0, 150);
+      await delay(400);
+    }
+    const before = await field.boundingBox();
+    await click(p, before.x + before.width / 2, before.y + before.height / 2, 700);
+    // The accessible box is the line of text. The border lies 16 above it, the label across that.
+    const box = await field.boundingBox();
+    const border = box.y - 16;
+    const image = await shot(p);
+    const red = (x, y) => image.data[(Math.round(y * 2) * image.width + Math.round(x * 2)) * 4];
+    let above = 0;
+    for (let y = border - 7; y < border - 2; y += 0.5)
+      for (let x = box.x; x < box.x + 180; x += 0.5)
+        if (Math.abs(red(x, y) - red(box.x - 24, y)) > 48) above++;
+    console.log(profile, 'screen', 'label pixels above the border', above);
+    assert.ok(above > 100, profile + ' floating label');
+    await p.close();
+  }
+}
 async function effects() {
   const refs = new Map();
   for (const profile of profiles) {
@@ -560,8 +621,21 @@ async function effects() {
   }
 }
 async function paths() {
-  // Script chunks each renderer's runs fetched, to see that neither fetches the other's code.
-  const chunks = { ganesh: new Set(), femtovg: new Set() };
+  // Script chunks each renderer's runs fetched, to see that none fetches another's code.
+  const chunks = {};
+  const rendererOf = (profile) => (profile || 'ganesh').split('-')[0];
+  const withoutWebGl = () => {
+    for (const c of [HTMLCanvasElement, OffscreenCanvas]) {
+      const original = c.prototype.getContext;
+      c.prototype.getContext = function (type, ...args) {
+        if (type.includes('webgl')) {
+          window.glRequests = (window.glRequests ?? 0) + 1;
+          return null;
+        }
+        return original.call(this, type, ...args);
+      };
+    }
+  };
   const alone = process.argv[3] === 'ganesh';
   for (const [profile, mode, init] of [
     ['', 'direct'],
@@ -578,46 +652,34 @@ async function paths() {
         };
       },
     ],
-    [
-      profiles[1],
-      'direct',
-      () => {
-        for (const c of [HTMLCanvasElement, OffscreenCanvas]) {
-          const original = c.prototype.getContext;
-          c.prototype.getContext = function (type, ...args) {
-            if (type.includes('webgl')) {
-              window.glRequests = (window.glRequests ?? 0) + 1;
-              return null;
-            }
-            return original.call(this, type, ...args);
-          };
-        }
-      },
-    ],
-    [profiles[2], 'auto', () => Object.defineProperty(navigator, 'gpu', { value: undefined })],
-  ].filter(([profile]) => !alone || !profile)) {
+    ['femtovg-webgpu', 'direct', withoutWebGl],
+    ['femtovg-webgl2', 'auto', () => Object.defineProperty(navigator, 'gpu', { value: undefined })],
+    ['graphite-webgpu', 'auto', withoutWebGl],
+  ].filter(([profile]) => !profile || (!alone && profiles.includes(profile)))) {
     const p = await open('test', profile, 1, 'renderMode=' + mode, init);
     let s = await state(p);
-    const requests = await p.evaluate(() => [
-      window.glRequests ?? 0,
-      performance.getEntriesByType('resource').filter((e) => e.name.includes('femtovg')).length,
-      performance
-        .getEntriesByType('resource')
-        .filter((e) => /canvaskit|native-manifest/.test(e.name)).length,
-    ]);
+    const requests = await p.evaluate(() => {
+      const names = performance.getEntriesByType('resource').map((entry) => entry.name);
+      const count = (pattern) => names.filter((name) => pattern.test(name)).length;
+      return {
+        webgl: window.glRequests ?? 0,
+        ganesh: count(/canvaskit|native-manifest/),
+        femtovg: count(/femtovg/),
+        graphite: count(/graphite/),
+      };
+    });
     assert.equal(s.profile, profile || profiles[0]);
-    assert.equal(requests[0], 0);
-    if (!profile) assert.equal(requests[1], 0);
-    // A femtovg view asks nothing of the CanvasKit its build supplies, text and fonts included.
-    else assert.equal(requests[2], 0, profile + ' requests of CanvasKit');
+    // A view asks nothing of the other renderers its build supplies, text and fonts included.
+    const renderer = rendererOf(profile);
+    for (const [other, count] of Object.entries(requests))
+      if (other !== renderer) assert.equal(count, 0, `${profile} requests of ${other}`);
     assert.equal(
       s.path,
       profile || mode === 'worker-shared' ? 'direct' : mode === 'auto' ? 'worker-shared' : mode,
     );
     if (mode === 'worker-shared') assert.equal(s.failures[0].stage, 'worker-script');
     console.log(profile, mode, s.path, s.profile, s.failures, requests);
-    // Every service of a view is its own renderer's: femtovg takes nothing from the CanvasKit
-    // this build supplies.
+    // Every service of a view is its own renderer's.
     assert.deepEqual(s.borrowedServices, []);
     assert.deepEqual(s.unavailableServices, []);
     for (const name of await p.evaluate(() =>
@@ -626,7 +688,7 @@ async function paths() {
         .map((entry) => new URL(entry.name).pathname)
         .filter((name) => name.endsWith('.js')),
     ))
-      chunks[profile ? 'femtovg' : 'ganesh'].add(name);
+      (chunks[renderer] ??= new Set()).add(name);
     if (profile) {
       const cdp = await p.context().newCDPSession(p);
       await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
@@ -646,12 +708,13 @@ async function paths() {
     await p.close();
   }
   if (alone) return;
-  const only = (from, other) => [...chunks[from]].filter((name) => !chunks[other].has(name));
   // Each renderer's backend is a chunk of its own, fetched only by the views that draw with it.
-  assert.ok(only('femtovg', 'ganesh').length > 0, 'the femtovg backend is its own chunk');
-  assert.ok(only('ganesh', 'femtovg').length > 0, 'the Ganesh display is its own chunk');
-  console.log('chunks only femtovg views fetched', only('femtovg', 'ganesh').length);
-  console.log('chunks only Ganesh views fetched', only('ganesh', 'femtovg').length);
+  for (const [renderer, names] of Object.entries(chunks)) {
+    const others = Object.entries(chunks).filter(([other]) => other !== renderer);
+    const only = [...names].filter((name) => others.every(([, set]) => !set.has(name)));
+    assert.ok(only.length > 0, `the ${renderer} backend is its own chunk`);
+    console.log(`chunks only ${renderer} views fetched`, only.length);
+  }
 }
 async function benchmark() {
   function measure() {
@@ -666,7 +729,7 @@ async function benchmark() {
           Object.values(args[1] ?? {})
             .flatMap((x) => Object.values(x))
             .find((x) => x instanceof WebAssembly.Memory);
-        if (memory) window.memories.push([Object.keys(e).slice(0, 5), memory]);
+        if (memory) window.memories.push([Object.keys(e), memory]);
         return v;
       };
     }
@@ -765,9 +828,11 @@ async function benchmark() {
           window.memories.map(([keys, m]) => [
             keys.includes('open_webgl2')
               ? 'femtovg'
-              : keys.includes('bind_browser_devices')
-                ? 'host'
-                : 'ck',
+              : keys.includes('open_webgpu')
+                ? 'graphite'
+                : keys.includes('bind_browser_devices')
+                  ? 'host'
+                  : 'ck',
             m.buffer.byteLength,
           ]),
         ),
@@ -790,7 +855,8 @@ async function benchmark() {
       await p.close();
     }
   }
-  for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) await bench(profiles[(i + k) % 3]);
+  for (let i = 0; i < 3; i++)
+    for (let k = 0; k < profiles.length; k++) await bench(profiles[(i + k) % profiles.length]);
 }
 // Main-thread time of one drawn frame while the page scrolls: `frames [scene]`.
 //
@@ -862,7 +928,8 @@ async function scrollFor(p, cdp, ms) {
   return step;
 }
 /**
- * Milliseconds of a CPU profile by kind, and under the femtovg module's `stage` and `present`.
+ * Milliseconds of a CPU profile by kind, and under the `stage` and `present` of a femtovg or
+ * Graphite module.
  * `top` gets those of each function by itself, the ones of a WebAssembly module marked.
  */
 function profileCost(profile, top) {
@@ -872,13 +939,13 @@ function profileCost(profile, top) {
   );
   const nodes = new Map(profile.nodes.map((node) => [node.id, node]));
   const named = (node, pattern) => pattern.test(node.callFrame.functionName);
-  // CanvasKit's module comes from a blob and has that URL; femtovg's is compiled from bytes.
+  // CanvasKit's module comes from a blob and has that URL; the others are compiled from bytes.
   const wasm = (node) =>
     /^wasm:|\.wasm$/.test(node.callFrame.url) ||
     named(node, /^wasm-function\[|^wasm-to-js|^js-to-wasm/);
   // V8 shares the wrappers between modules, so their URL may be another module's.
   const wrapper = (node) => named(node, /^wasm-to-js|^js-to-wasm/);
-  // The loader imports the femtovg glue from a blob too; `stage` in it calls into femtovg's module.
+  // The loader imports the glue of such a module from a blob too; `stage` in it calls into it.
   const glueUrl = profile.nodes.find(
     (node) =>
       !wasm(node) &&
@@ -886,7 +953,7 @@ function profileCost(profile, top) {
       named(node, /^stage$/) &&
       (node.children ?? []).some((id) => wasm(nodes.get(id))),
   )?.callFrame.url;
-  const cost = { total: 0, js: 0, wasm: 0, femtovgWasm: 0, browser: 0, stage: 0, present: 0 };
+  const cost = { total: 0, js: 0, wasm: 0, engineWasm: 0, browser: 0, stage: 0, present: 0 };
   const modules = new Map();
   const called = new Map();
   const add = (map, key, ms) => map.set(key, (map.get(key) ?? 0) + ms);
@@ -910,9 +977,9 @@ function profileCost(profile, top) {
     for (const id of node.children ?? []) visit(nodes.get(id), call);
   };
   visit(profile.nodes[0]);
-  // femtovg's module is the one `stage` and `present` spend their time in.
-  const [femtovg] = [...called].sort((a, b) => b[1] - a[1])[0] ?? [];
-  cost.femtovgWasm = modules.get(femtovg) ?? 0;
+  // The renderer's module is the one `stage` and `present` spend their time in.
+  const [engine] = [...called].sort((a, b) => b[1] - a[1])[0] ?? [];
+  cost.engineWasm = modules.get(engine) ?? 0;
   return cost;
 }
 async function frames() {
@@ -961,8 +1028,8 @@ async function frames() {
         assert.equal(info.path, 'direct');
         assert.deepEqual(info.failures, []);
         // What the display measured itself, where the app shows it.
-        result.stageP95 = info.p95Ms.femtovgStage && +info.p95Ms.femtovgStage.toFixed(2);
-        result.presentP95 = info.p95Ms.femtovgPresent && +info.p95Ms.femtovgPresent.toFixed(2);
+        result.stageP95 = info.p95Ms.engineStage && +info.p95Ms.engineStage.toFixed(2);
+        result.presentP95 = info.p95Ms.enginePresent && +info.p95Ms.enginePresent.toFixed(2);
       }
       return result;
     } finally {
@@ -975,10 +1042,10 @@ async function frames() {
   for (const scene of chosen ? [chosen] : Object.keys(frameScenes)) {
     const runs = new Map(kinds.map(([profile, build]) => [profile + build, []]));
     for (let i = 0; i < 3; i++)
-      for (let k = 0; k < 3; k++)
+      for (let k = 0; k < profiles.length; k++)
         // A profile of one build right after the same profile of the other.
         for (const build of i % 2 ? builds.toReversed() : builds) {
-          const profile = profiles[(i + k) % 3];
+          const profile = profiles[(i + k) % profiles.length];
           elsewhere = build !== '';
           const { top, ...result } = await measure(scene, profile).finally(
             () => (elsewhere = false),
@@ -1003,7 +1070,7 @@ async function frames() {
       );
   }
 }
-// What a frame asks of the GPU on the WebGPU profile: `gpu [scene]`.
+// What a frame asks of the GPU on the first WebGPU profile: `gpu [scene]`.
 //
 // The wrappers cost time, so these counts are kept apart from the times of `frames`. A frame is
 // what was submitted since the `onSubmittedWorkDone` before, which the surface asks for once a
@@ -1153,6 +1220,7 @@ function countGpu() {
 async function gpu() {
   const chosen = chosenScene();
   assert.ok(!chosen || Object.hasOwn(gpuScenes, chosen), 'Choose ' + Object.keys(gpuScenes));
+  const profile = profiles.find((id) => id.endsWith('-webgpu'));
   const at = (values, share) =>
     values.toSorted((a, b) => a - b)[
       Math.min(values.length - 1, Math.floor(values.length * share))
@@ -1162,7 +1230,7 @@ async function gpu() {
       const [key, go, scrolls = true] = gpuScenes[name];
       const scene = name + build;
       elsewhere = build !== '';
-      const p = await open(key, profiles[1], 2, 'renderMode=direct', countGpu, {
+      const p = await open(key, profile, 2, 'renderMode=direct', countGpu, {
         viewport: { width: 1280, height: 800 },
       }).finally(() => (elsewhere = false));
       try {
@@ -1238,6 +1306,7 @@ try {
     cupertino,
     magnifier,
     overscroll,
+    screen,
     effects,
     paths,
     benchmark,

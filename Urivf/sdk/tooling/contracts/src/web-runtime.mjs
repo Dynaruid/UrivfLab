@@ -10,6 +10,7 @@ export const webProfileRenderers = Object.freeze({
   'ganesh-webgl2': 'skia-ganesh',
   'femtovg-webgpu': 'femtovg-wgpu',
   'femtovg-webgl2': 'femtovg-wgpu',
+  'graphite-webgpu': 'skia-graphite',
 });
 /** The profile of an app that does not list `urivf.renderProfiles`. */
 export const defaultWebProfile = 'ganesh-webgl2';
@@ -17,11 +18,13 @@ export const defaultWebProfile = 'ganesh-webgl2';
 export const rendererPackages = Object.freeze({
   'skia-ganesh': '@urivf/skia-web',
   'femtovg-wgpu': '@urivf/femtovg-web',
+  'skia-graphite': '@urivf/graphite-web',
 });
 
 /**
  * The renderers an app's build supplies, from the profiles it declares: whether it ships
- * CanvasKit for Ganesh and the femtovg runtime, and the renderer packages it installs.
+ * CanvasKit for Ganesh, the femtovg runtime and the Graphite runtime, and the renderer packages
+ * it installs.
  */
 export function suppliedRenderers(config) {
   const profiles = config?.renderProfiles ?? [defaultWebProfile];
@@ -35,6 +38,7 @@ export function suppliedRenderers(config) {
     profiles,
     ganesh: renderers.has('skia-ganesh'),
     femtovg: renderers.has('femtovg-wgpu'),
+    graphite: renderers.has('skia-graphite'),
     packages: Object.entries(rendererPackages)
       .filter(([renderer]) => renderers.has(renderer))
       .map(([, name]) => name),
@@ -99,59 +103,91 @@ export function readWebRuntime(runnerRoot) {
 
 /** What `@urivf/femtovg-web` ships under `dist/runtime` and an app serves from `runtime/femtovg`. */
 export const femtovgRuntime = Object.freeze({
+  name: 'femtovg',
+  package: '@urivf/femtovg-web',
   schema: 'urivf.femtovg/v1',
   abi: 9,
+  engine: Object.freeze(['femtovg', 'wgpu', 'parley', 'wasmBindgen']),
   manifest: 'manifest.json',
   files: Object.freeze(['femtovg-web.mjs', 'femtovg-web.wasm']),
   notices: 'THIRD_PARTY_LICENSES.txt',
+  build: 'npm run build:sdk',
 });
 
-export function checkFemtovgRuntimeManifest(manifest) {
+/** What `@urivf/graphite-web` ships under `runtime` and an app serves from `runtime/graphite`. */
+export const graphiteRuntime = Object.freeze({
+  name: 'Graphite',
+  package: '@urivf/graphite-web',
+  schema: 'urivf.graphite/v1',
+  abi: 1,
+  engine: Object.freeze(['skia', 'skiaSafe', 'wgpu', 'wasmBindgen']),
+  manifest: 'manifest.json',
+  files: Object.freeze(['graphite-web.mjs', 'graphite-web.wasm']),
+  notices: 'THIRD_PARTY_LICENSES.txt',
+  build: 'npm run build --workspace @urivf/graphite-web',
+});
+
+function checkRuntimeManifest(runtime, manifest) {
   if (
-    manifest?.schema !== femtovgRuntime.schema ||
-    manifest.abi !== femtovgRuntime.abi ||
+    manifest?.schema !== runtime.schema ||
+    manifest.abi !== runtime.abi ||
     !/^\d+\.\d+\.\d+$/.test(manifest.version ?? '') ||
-    !['femtovg', 'wgpu', 'parley', 'wasmBindgen'].every((name) =>
-      /^\d+\.\d+\.\d+$/.test(manifest.engine?.[name] ?? ''),
-    ) ||
+    !runtime.engine.every((name) => /^\d+\.\d+(?:\.\d+)?$/.test(manifest.engine?.[name] ?? '')) ||
     !Array.isArray(manifest.files) ||
-    manifest.files.length !== femtovgRuntime.files.length ||
-    femtovgRuntime.files.some((id, index) => {
+    manifest.files.length !== runtime.files.length ||
+    runtime.files.some((id, index) => {
       const file = manifest.files[index];
       return file?.id !== id || file.path !== id || !/^[a-f0-9]{64}$/.test(file.sha256);
     })
   )
-    throw new Error('Invalid femtovg runtime manifest');
+    throw new Error('Invalid ' + runtime.name + ' runtime manifest');
 }
+export const checkFemtovgRuntimeManifest = (manifest) =>
+  checkRuntimeManifest(femtovgRuntime, manifest);
+export const checkGraphiteRuntimeManifest = (manifest) =>
+  checkRuntimeManifest(graphiteRuntime, manifest);
 
-/** Read the femtovg binaries of the installed renderer package and check them against its manifest. */
-export function readFemtovgRuntime(runnerRoot) {
+/** Read the binaries of an installed renderer package and check them against its manifest. */
+function readRuntime(runtime, runnerRoot) {
   const load = createRequire(path.resolve(runnerRoot, 'package.json'));
+  const missing = (cause) =>
+    new Error(
+      `${runtime.package} is not installed with its runtime; run ${runtime.build} and supply the app again`,
+      { cause },
+    );
   let manifestPath;
   try {
-    manifestPath = load.resolve('@urivf/femtovg-web/runtime/manifest.json');
+    manifestPath = load.resolve(runtime.package + '/runtime/manifest.json');
   } catch (error) {
-    throw new Error(
-      '@urivf/femtovg-web is not installed with its runtime; run npm run build:sdk and supply the app again',
-      { cause: error },
-    );
+    throw missing(error);
   }
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  checkFemtovgRuntimeManifest(manifest);
+  let text;
+  try {
+    text = fs.readFileSync(manifestPath, 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    throw missing(error);
+  }
+  const manifest = JSON.parse(text);
+  checkRuntimeManifest(runtime, manifest);
   const runtimeRoot = path.dirname(manifestPath);
-  const runtime = manifest.files.map((file) => ({
+  const binaries = manifest.files.map((file) => ({
     file,
     bytes: fs.readFileSync(localFile(runtimeRoot, file.path)),
   }));
-  for (const { file, bytes } of runtime)
+  for (const { file, bytes } of binaries)
     if (createHash('sha256').update(bytes).digest('hex') !== file.sha256)
-      throw new Error('femtovg build artifact hash mismatch: ' + file.id);
-  const notices = localFile(runtimeRoot, femtovgRuntime.notices);
-  if (!fs.readFileSync(notices).length) throw new Error('Missing femtovg third-party licenses');
+      throw new Error(runtime.name + ' build artifact hash mismatch: ' + file.id);
+  const notices = localFile(runtimeRoot, runtime.notices);
+  if (!fs.readFileSync(notices).length)
+    throw new Error('Missing ' + runtime.name + ' third-party licenses');
   const packageRoot = path.dirname(
-    createRequire(manifestPath).resolve('@urivf/femtovg-web/package.json'),
+    createRequire(manifestPath).resolve(runtime.package + '/package.json'),
   );
   const license = localFile(packageRoot, 'LICENSE.md');
-  if (!fs.readFileSync(license).length) throw new Error('Missing femtovg renderer license');
-  return { manifest, runtime, licenses: { package: license, notices } };
+  if (!fs.readFileSync(license).length)
+    throw new Error('Missing ' + runtime.name + ' renderer license');
+  return { manifest, runtime: binaries, licenses: { package: license, notices } };
 }
+export const readFemtovgRuntime = (runnerRoot) => readRuntime(femtovgRuntime, runnerRoot);
+export const readGraphiteRuntime = (runnerRoot) => readRuntime(graphiteRuntime, runnerRoot);

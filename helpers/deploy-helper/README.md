@@ -53,7 +53,7 @@ After choosing an app, select **Debug** or **Release**. Pass `--mode debug` or `
 
 ## Render profile
 
-When the sample lists more than one profile in `urivf.renderProfiles`, the helper shows a **Render profiles** menu after the sample on every platform. Pass `--profile ganesh-webgl2`, `--profile femtovg-webgpu`, or `--profile femtovg-webgl2` to skip it. The first entry is the app default. A sample with one profile and a non-interactive terminal without `--profile` use the app default. `--list` shows each sample's profiles.
+When the sample lists more than one profile in `urivf.renderProfiles`, the helper shows a **Render profiles** menu after the sample on every platform. Pass `--profile` with `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2` or `graphite-webgpu` to skip it. The first entry is the app default. A sample with one profile and a non-interactive terminal without `--profile` use the app default. `--list` shows each sample's profiles.
 
 - **Web.** The helper opens and prints the preview URL with `?profile=<id>`. The page uses the app default when the URL has no `profile`. Build only does not take a profile, because the published build is the same for every profile.
 - **Tauri.** The build opens every app window at `index.html?profile=<id>` and records the profile in the package's `package.json`. `urivf run` refuses a package built with a different profile, so changing the profile rebuilds the native package. On Linux from Windows, the profile is passed to the build in WSL.

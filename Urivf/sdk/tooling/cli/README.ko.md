@@ -93,19 +93,22 @@ npx.cmd --no-install urivf run --app . --target web --base /demo/
 
 웹의 기본 렌더링 모드는 `direct`입니다. 검증할 앱에서 URL에 `?renderMode=auto`를 붙이거나 SDK의 `ApplicationSurface` 옵션에 `renderMode: 'auto'`를 지정하면, 해당 화면의 전용 워커와 WebGL2를 먼저 검사합니다. 격리된 문서와 워커에서 공유 메모리 왕복 검사가 통과하면 공유 슬롯을 사용합니다. 그 외에 워커 WebGL2 검사가 통과하면 전송 버퍼를 사용합니다. 워커를 열 수 없으면 메인 스레드에서 렌더링합니다. `worker-transfer`와 `worker-shared`는 경로 비교에 사용할 수 있으며 실패 시 사용 가능한 경로로 복구합니다.
 
-렌더 프로필은 렌더러와 GPU API를 고릅니다. 앱의 `package.json`에서 `urivf.renderProfiles`에 `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2` 중 빌드에 넣을 프로필을 나열합니다. 첫 항목이 앱의 기본값이고, 생략하면 `ganesh-webgl2`만 들어갑니다. femtovg 프로필을 넣은 빌드만 [femtovg 런타임](../../../engine/femtovg-web/README.ko.md)을 `runtime/femtovg/`에 담습니다. URL의 `?profile=femtovg-webgpu`나 SDK 옵션 `profile`은 빌드에 있는 프로필 중 하나를 고르며, 빌드에 없는 프로필은 오류입니다. femtovg 프로필은 메인 스레드에서 그리므로 `renderMode`는 `direct`나 `auto`만 받습니다. GPU 표면을 열지 못하면 요청한 프로필, 실패 단계, 원인, 빌드에 있는 다른 프로필을 알리고 다른 렌더러로 자동 전환하지 않습니다. URL의 profile과 SDK의 명시적 선택을 제거하고 새로 열면 앱 기본값으로 돌아갑니다. Ganesh만 배포하려면 공급 목록을 삭제하고 다시 빌드합니다. Tauri 앱에서는 `urivf build|pack --target <os> --profile femtovg-webgpu`가 패키지의 모든 창을 `index.html?profile=femtovg-webgpu`로 열고 패키지의 `package.json`에 프로필을 기록합니다. `urivf run`에는 같은 `--profile`을 지정하고, 프로필 없이 빌드한 패키지에는 지정하지 않습니다.
+렌더 프로필은 렌더러와 GPU API를 고릅니다. 앱의 `package.json`에서 `urivf.renderProfiles`에 `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2`, `graphite-webgpu` 중 빌드에 넣을 프로필을 나열합니다. 첫 항목이 앱의 기본값이고, 생략하면 `ganesh-webgl2`만 들어갑니다. femtovg 프로필을 넣은 빌드만 [femtovg 런타임](../../../engine/femtovg-web/README.ko.md)을 `runtime/femtovg/`에, `graphite-webgpu`를 넣은 빌드만 [Graphite 런타임](../../../engine/graphite-web/README.ko.md)을 `runtime/graphite/`에 담습니다. URL의 `?profile=femtovg-webgpu`나 SDK 옵션 `profile`은 빌드에 있는 프로필 중 하나를 고르며, 빌드에 없는 프로필은 오류입니다. femtovg와 Graphite 프로필은 메인 스레드에서 그리므로 `renderMode`는 `direct`나 `auto`만 받습니다. GPU 표면을 열지 못하면 요청한 프로필, 실패 단계, 원인, 빌드에 있는 다른 프로필을 알리고 다른 렌더러로 자동 전환하지 않습니다. URL의 profile과 SDK의 명시적 선택을 제거하고 새로 열면 앱 기본값으로 돌아갑니다. Ganesh만 배포하려면 공급 목록을 삭제하고 다시 빌드합니다. Tauri 앱에서는 `urivf build|pack --target <os> --profile femtovg-webgpu`가 패키지의 모든 창을 `index.html?profile=femtovg-webgpu`로 열고 패키지의 `package.json`에 프로필을 기록합니다. `urivf run`에는 같은 `--profile`을 지정하고, 프로필 없이 빌드한 패키지에는 지정하지 않습니다.
 
-앱은 선언한 프로필의 렌더러 패키지만 설치합니다. Ganesh는 `@urivf/skia-web`(CanvasKit 포함), femtovg는 `@urivf/femtovg-web`입니다. `urivf supply`가 프로필에 맞춰 둘을 넣고 빼며, `urivf create --render-profiles femtovg-webgpu,femtovg-webgl2`로 처음부터 femtovg만 쓰는 앱을 만들 수 있습니다. femtovg 프로필만 선언한 빌드에는 `canvaskit.js`, `canvaskit.wasm`, `runtime/native-manifest.json`, Ganesh 렌더 워커와 SDK의 Ganesh 백엔드 코드가 들어가지 않고, `build.json`에도 CanvasKit 항목이 없습니다. Ganesh만 선언한 빌드에는 femtovg가 들어가지 않습니다. 선언하지 않은 렌더러 패키지를 앱 코드에서 가져오면 빌드가 실패합니다. `@urivf/widget-test`는 설치된 렌더러로 텍스트를 조판합니다. femtovg 프로필만 선언한 앱은 Tauri에서 OS 컨트롤(`windowsPlatformViews`, `androidPlatformViews`, `linuxPlatformViews`, `applePlatformViews`)을 쓸 수 없습니다. 그 위의 전경은 Skia를 링크하는 `@urivf/skia-foreground`가 그리고 femtovg 전경은 아직 없기 때문이며, `urivf doctor|prepare|build`가 이유를 알립니다. `ganesh-webgl2`를 함께 선언하면 전과 같이 동작합니다.
+앱은 선언한 프로필의 렌더러 패키지만 설치합니다. Ganesh는 `@urivf/skia-web`(CanvasKit 포함), femtovg는 `@urivf/femtovg-web`, Graphite는 `@urivf/graphite-web`입니다. `urivf supply`가 프로필에 맞춰 넣고 빼며, `urivf create --render-profiles femtovg-webgpu,femtovg-webgl2`나 `--render-profiles graphite-webgpu`로 처음부터 Ganesh 없는 앱을 만들 수 있습니다. Ganesh 프로필이 없는 빌드에는 `canvaskit.js`, `canvaskit.wasm`, `runtime/native-manifest.json`, Ganesh 렌더 워커와 SDK의 Ganesh 백엔드 코드가 들어가지 않고, `build.json`에도 CanvasKit 항목이 없습니다. Ganesh만 선언한 빌드에는 femtovg와 Graphite가 들어가지 않습니다. 선언하지 않은 렌더러 패키지를 앱 코드에서 가져오면 빌드가 실패합니다. `@urivf/widget-test`는 설치된 렌더러로 텍스트를 조판합니다. femtovg 프로필만 선언한 앱은 Tauri에서 OS 컨트롤(`windowsPlatformViews`, `androidPlatformViews`, `linuxPlatformViews`, `applePlatformViews`)을 쓸 수 없습니다. 그 위의 전경은 Skia를 링크하는 `@urivf/skia-foreground`가 그리고 femtovg 전경은 아직 없기 때문이며, `urivf doctor|prepare|build`가 이유를 알립니다. `ganesh-webgl2`나 `graphite-webgpu`를 함께 선언하면 쓸 수 있습니다.
 
 | 프로필 | Windows에서 확인한 경로 | 제약 |
 | --- | --- | --- |
 | ganesh-webgl2 | Chromium과 WebView2의 direct, 브라우저 worker | worker는 환경 검사 후 결정 |
 | femtovg-webgpu | Chromium과 WebView2의 direct | HTTPS 또는 localhost, WebGPU 어댑터 필요 |
 | femtovg-webgl2 | Chromium과 WebView2의 direct | HTML canvas 필요, 앱 안에서 대화상자 표시 |
+| graphite-webgpu | Chromium과 WebView2의 direct | HTTPS 또는 localhost, WebGPU 어댑터, WebAssembly tail call과 `exnref` 예외 처리 필요 |
 
-Android 13 x64 에뮬레이터의 WebView 109에서는 Ganesh가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 미확인입니다. femtovg 프로필은 Android에서 실행해 보지 않았습니다.
+Android 13 x64 에뮬레이터의 WebView 109에서는 `ganesh-webgl2`와 `femtovg-webgl2`가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 Galaxy S25(WebView 159) 한 대에서 네 프로필을 모두 확인했습니다. Graphite는 이 기기에서 샘플 앱 Testbed 3으로만 확인했습니다. Apple과 Linux에서는 femtovg와 Graphite를 실행해 보지 않았습니다.
 
 femtovg 뷰는 CanvasKit을 사용하지 않습니다. 이미지 디코딩, `toImage`·`toImageSync` 캡처, `Path.contains`와 문단 조판을 femtovg 런타임이 처리하고 글자는 글리프로 그립니다. 폰트 자산과 대체 폰트는 TrueType, OpenType, WOFF, WOFF2 파일을 16 MiB까지, 뷰 하나에 64개까지 받습니다. 줄바꿈, 기준선과 커서 위치는 Ganesh와 같은 값을 냅니다. 작고 어두운 글자는 더 진하고 작고 밝은 글자는 더 옅습니다. 문단의 전경이나 배경 paint에 셰이더, 필터, 블렌드 모드를 쓰면 제출 전에 거절하고, 밑줄은 descender를 피하지 않습니다. 캡처는 GPU 텍스처로 남고 `toByteData()`를 부를 때만 읽어 오며, 읽기 전에 뷰가 닫히거나 GPU 표면을 잃으면 그 요청은 실패합니다. 네이티브 플랫폼 뷰의 전경은 프레임 안에서 픽셀이 필요한데 femtovg는 GPU에서 나중에 읽으므로, 도형으로 보낼 수 없는 전경은 femtovg 프로필에서 지원하지 않습니다. femtovg만 쓰는 앱은 `ImageFilter.shader({ effect, uniforms }, { bounds })`와 `new RuntimeShader(effect, uniforms)`에 WGSL 자산을 넘길 수 있습니다. Ganesh도 쓰는 앱은 SkSL 소스를 함께 제공합니다. femtovg 프로필은 WGSL이 없는 SkSL·GLSL 효과, `repeated`·`mirror`·`decal` 그라디언트, `mirror`·`decal` 이미지 셰이더, 파괴적 합성과 blur 마스크의 조합, 원근 변환을 제출 전에 거절합니다. 프로필의 API가 없으면 그 단계 이름으로 실패하고 다른 API로 열지 않습니다. [femtovg가 그리는 것](../../../engine/femtovg-web/README.ko.md) · [명령별 지원](../../src/backends/browser/femtovg/support.ts)
+
+Graphite 뷰는 텍스트, 이미지, 캡처와 경로 질의를 Skia로 처리하며 CanvasKit과 femtovg를 불러오지 않습니다. SkSL 효과를 그대로 실행하고, WGSL만 있는 효과는 WGSL로 그립니다. 글자의 모양과 줄바꿈은 Ganesh와 같고, 기울어진 선과 곡선의 가장자리는 조금 다릅니다. WebGL2 프로그램만 있는 효과, 레이어나 글자의 paint에 쓴 WGSL 전용 셰이더, `drawImageRect`처럼 레이어를 만들지 않는 명령에 쓴 범위가 있는 blur는 제출 전에 거절합니다. 필요한 WebAssembly 기능이 없는 브라우저에서는 모듈을 받기 전에 `module` 단계로 실패합니다. [Ganesh와 다른 점](../../../engine/graphite-web/README.ko.md#ganesh와-다른-점) · [명령별 지원](../../src/backends/browser/graphite/support.ts)
 
 
 앱의 `package.json`에서 `urivf.crossOriginIsolated`를 설정합니다. 기본값인 `true`는 웹 개발·미리보기 서버와 Tauri 앱에 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp` 응답 헤더를 추가합니다. 격리를 끄려면 `false`를 지정한 뒤 서버를 다시 시작하거나 Tauri 앱을 다시 빌드합니다. 웹에서 잠시 켜려면 `urivf dev` 또는 `urivf run`에 `--cross-origin-isolated`를 추가합니다. 실행 환경에 따라 격리된 문서에서도 공유 버퍼를 사용할 수 있는지 별도로 검사합니다.
@@ -133,19 +136,20 @@ npx.cmd --no-install urivf run --app . --target windows
 
 `dev --target windows`는 Vite에 연결한 WebView를 엽니다. CI에서는 `build --target windows --frontend-only`로 `.urivf/tauri/frontend/`를 게시한 뒤, 같은 앱 소스와 SDK 공급본으로 `pack --target <os> --frontend <directory>`를 실행합니다. CLI가 `.urivf/tauri/host/`를 생성하고 Cargo.lock을 복원해 앱에 설치한 Tauri CLI를 실행합니다. 패키지는 `.urivf/tauri/<os>-<architecture>/`에 게시하며 내장한 프런트엔드 빌드 ID와 Rust 타깃을 기록합니다.
 
-앱 식별자, 창 크기와 권한은 `targets.native`에 선언합니다. 아래 항목을 `targets.native.windows`에 추가하면 `main` WebView에서 텍스트 클립보드, Android 화면 여백, 모바일 햅틱, Android 시스템 뒤로 가기를 사용할 수 있습니다.
+앱 식별자, 창 크기와 권한은 `targets.native`에 선언합니다. 아래 항목을 `targets.native.windows`에 추가하면 `main` WebView에서 텍스트 클립보드, 모바일 햅틱, Android 시스템 뒤로 가기를 사용할 수 있습니다.
 
 ```json
 {
   "label": "main",
   "clipboard": { "read": true, "write": true },
-  "safeArea": true,
   "haptics": true,
   "androidBack": true
 }
 ```
 
 `clipboard`를 생략하면 WebView 클립보드를 사용합니다. 읽기·쓰기에 명시한 `false`는 해당 작업을 끕니다. `haptics`를 생략하면 WebView 진동을 사용하고 `false`는 햅틱을 끕니다. `haptics: true`이면 Android·iOS에서 네이티브 플러그인을 사용하고 데스크톱 호출은 조용히 완료됩니다. Android는 뒤로 가기를 요청한 프레임워크 소유자가 있는 동안 시스템 리스너를 등록합니다. 생성한 권한은 지정된 WebView 라벨에만 적용됩니다. 플러그인을 도입할 때 `prepare --target <os> --update-lock`을 실행합니다.
+
+Android와 iOS에서 앱은 화면 전체를 차지하고 상태 표시줄과 내비게이션 바가 그 위에 겹칩니다. 따로 설정할 것은 없습니다. 겹치는 크기는 `MediaQuery`로 전달됩니다. Material `AppBar`·`NavigationBar` 같은 위젯은 배경을 시스템 바 뒤까지 칠하고 내용만 안쪽에 둡니다. 직접 만든 화면은 배경색을 먼저 칠하고 내용을 `SafeArea`로 감쌉니다. 시스템 바의 아이콘 색은 테마와 `AppBar`의 밝기를 따르며 `SystemChrome`이나 `AppBar`의 `systemOverlayStyle`로 바꿀 수 있습니다. 창에 `systemChrome: false`를 지정하면 앱이 시스템 바를 바꾸지 않습니다. `safeArea: false`를 지정하면 Android에서 WebView의 `env(safe-area-inset-*)` 값을 쓰는데, 오래된 WebView는 이 값을 0으로 줍니다. 앱을 시스템 바 안쪽에만 그리려면 `src/style.css`의 `#app`에 `padding: env(safe-area-inset-top) …`을 지정합니다. 이전 템플릿으로 만든 앱에는 이 여백이 들어 있으므로, 전체 화면을 쓰려면 지웁니다.
 
 Android WebView를 길게 눌렀을 때 WebView가 내는 햅틱은 위젯 햅틱과 별개이며 기본적으로 꺼져 있습니다. 켜려면 `targets.native.androidWebViewHaptics`를 `true`로 설정하고 Android 앱을 다시 빌드합니다.
 

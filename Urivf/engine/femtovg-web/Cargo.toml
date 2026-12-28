@@ -10,6 +10,8 @@ path = "rust/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+# Reads the frames; the Graphite renderer reads them with the same code.
+urivf-frame-wire = { path = "../frame-wire" }
 # Fills and strokes shapes with the wgpu device of a surface. Its own text layout stays out:
 # Parley lays text out, and `swash` rasterizes the glyphs it places. `debug_inspector` tells how
 # many textures the glyph atlas has, which nothing else of femtovg does.
@@ -59,6 +61,9 @@ web-sys = { version = "=0.3.107", features = [
   "OffscreenCanvasRenderingContext2d",
   "WebGl2RenderingContext",
 ] }
+
+[dev-dependencies]
+urivf-frame-wire = { path = "../frame-wire", features = ["testing"] }
 
 [profile.release]
 # Speed over size: a frame's paths are cut into triangles on the CPU.

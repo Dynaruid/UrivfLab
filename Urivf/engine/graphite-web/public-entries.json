@@ -1,0 +1,9 @@
+{
+  "modules": [
+    "loader.ts"
+  ],
+  "exports": {
+    "./runtime/manifest.json": "./runtime/manifest.json",
+    "./package.json": "./package.json"
+  }
+}

@@ -4,10 +4,10 @@ import { resourceKey } from '@urivf/core/ui/frame';
 import type { PaintFrame, ResourceId } from '@urivf/core/ui/types';
 
 /**
- * The frames recorded for pictures, kept without a native picture. femtovg draws a picture from
- * its frame, so a view that borrows nothing from CanvasKit still records and draws pictures.
+ * The frames recorded for pictures, kept without a native picture. A renderer's module draws a
+ * picture from its frame, so a view that borrows nothing from CanvasKit still has pictures.
  */
-export class FemtovgPictureFrames {
+export class EnginePictureFrames {
   private readonly frames = new Map<string, PaintFrame>();
   private retired: ((key: string) => void) | undefined;
 
@@ -36,7 +36,7 @@ export class FemtovgPictureFrames {
 
   frame(resource: ResourceId): PaintFrame {
     const frame = this.frames.get(resourceKey(resource));
-    if (!frame) throw new Error('femtovg picture retired');
+    if (!frame) throw new Error('Web frame picture retired');
     return frame;
   }
 

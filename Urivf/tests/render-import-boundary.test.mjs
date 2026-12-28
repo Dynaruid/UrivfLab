@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Which renderer code a page fetches. App start reaches a renderer only through the dynamic
 // import of the selected backend module, so the static imports of the built SDK are followed
-// here and must stay clear of both renderers.
+// here and must stay clear of every renderer.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,7 +21,12 @@ const packages = Object.fromEntries(
     { root, exports: JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).exports },
   ]),
 );
-const renderers = ['@urivf/skia-web', 'canvaskit-wasm', '@urivf/femtovg-web'];
+const renderers = [
+  '@urivf/skia-web',
+  'canvaskit-wasm',
+  '@urivf/femtovg-web',
+  '@urivf/graphite-web',
+];
 
 const staticImport =
   /(?:^|[\n;])\s*(?:import|export)\s*(?:[\w*${}\s,]+?\s*from\s*)?(['"])([^'"\n]+)\1/g;
@@ -76,13 +81,21 @@ const reaches = ({ files, externals }, { folders = [], modules = [] }) => [
 ];
 const ganesh = path.join(browser, 'ganesh');
 const femtovg = path.join(browser, 'femtovg');
+const graphite = path.join(browser, 'graphite');
+/** What the two renderers that ship as Wasm modules share. Ganesh takes nothing of it. */
+const engine = path.join(browser, 'engine');
+const rendererFolders = [ganesh, femtovg, graphite, engine];
 const skia = ['@urivf/skia-web', 'canvaskit-wasm'];
+const backendModules = ['femtovg/backend.js', 'ganesh/backend.js', 'graphite/backend.js'];
 
 test('the import scanner sees static and dynamic imports', () => {
   const application = specifiers(path.join(sdk, 'frontend/dom/application.js'));
   assert.ok(application.fixed.includes('../../backends/browser/renderer.js'));
   const backend = specifiers(path.join(browser, 'render-backends.js'));
-  assert.deepEqual(backend.dynamic.sort(), ['./femtovg/backend.js', './ganesh/backend.js']);
+  assert.deepEqual(
+    backend.dynamic.sort(),
+    backendModules.map((name) => './' + name),
+  );
   const worker = specifiers(path.join(ganesh, 'render-worker-port.js'));
   assert.deepEqual(worker.dynamic, ['./renderer-worker.js?worker&url']);
 });
@@ -90,12 +103,12 @@ test('the import scanner sees static and dynamic imports', () => {
 test('app start loads no renderer before a profile is selected', () => {
   const start = closure(path.join(sdk, 'frontend/dom/application.js'));
   assert.ok(start.files.size > 50, 'the closure follows the SDK');
-  assert.deepEqual(reaches(start, { folders: [ganesh, femtovg], modules: renderers }), []);
-  // The two backend modules are all it may import later for rendering.
+  assert.deepEqual(reaches(start, { folders: rendererFolders, modules: renderers }), []);
+  // The backend modules are all it may import later for rendering.
   const later = [...start.dynamic.values()]
     .filter((target) => target.file && inFolder(browser)(target.file))
     .map((target) => path.relative(browser, target.file).replaceAll('\\', '/'));
-  assert.deepEqual(later.sort(), ['femtovg/backend.js', 'ganesh/backend.js']);
+  assert.deepEqual(later.sort(), backendModules);
 });
 
 test('the common renderer modules name no renderer', () => {
@@ -112,64 +125,83 @@ test('the common renderer modules name no renderer', () => {
   ]) {
     const module = closure(path.join(browser, name));
     assert.deepEqual(
-      reaches(module, { folders: [ganesh, femtovg], modules: renderers }),
+      reaches(module, { folders: rendererFolders, modules: renderers }),
       [],
       name + ' reaches a renderer',
     );
   }
 });
 
-test('the Ganesh backend loads nothing of femtovg', () => {
+test('the Ganesh backend loads nothing of another renderer', () => {
+  const others = {
+    folders: [femtovg, graphite, engine],
+    modules: ['@urivf/femtovg-web', '@urivf/graphite-web'],
+  };
   const backend = closure(path.join(ganesh, 'backend.js'));
-  assert.deepEqual(reaches(backend, { folders: [femtovg], modules: ['@urivf/femtovg-web'] }), []);
+  assert.deepEqual(reaches(backend, others), []);
   // Its one later import is its own render worker.
   assert.deepEqual([...backend.dynamic.keys()], ['./renderer-worker.js?worker&url']);
   const worker = closure(path.join(ganesh, 'renderer-worker.js'));
-  assert.deepEqual(reaches(worker, { folders: [femtovg], modules: ['@urivf/femtovg-web'] }), []);
+  assert.deepEqual(reaches(worker, others), []);
   assert.ok(backend.externals.has('@urivf/skia-web/library'));
 });
 
-test('the femtovg backend reaches nothing of Skia, now or later', () => {
-  const backend = closure(path.join(femtovg, 'backend.js'));
-  assert.deepEqual(reaches(backend, { folders: [ganesh], modules: skia }), []);
-  // Its one later import is the loader of its own runtime.
-  assert.deepEqual([...backend.dynamic.keys()], ['@urivf/femtovg-web/loader']);
-  // No module of the folder borrows from Skia, statically or dynamically.
-  for (const name of fs.readdirSync(femtovg).filter((name) => name.endsWith('.js'))) {
-    const module = closure(path.join(femtovg, name));
-    assert.deepEqual(
-      reaches(module, { folders: [ganesh], modules: skia }),
-      [],
-      name + ' reaches Skia',
-    );
-    for (const [specifier, target] of module.dynamic)
-      assert.deepEqual(
-        target.file
-          ? reaches(closure(target.file), { folders: [ganesh], modules: skia })
-          : reaches({ files: [], externals: [target.external] }, { modules: skia }),
-        [],
-        name + ' imports Skia through ' + specifier,
-      );
+for (const { name, folder, loader, other, otherModule } of [
+  {
+    name: 'femtovg',
+    folder: femtovg,
+    loader: '@urivf/femtovg-web/loader',
+    other: graphite,
+    otherModule: '@urivf/graphite-web',
+  },
+  {
+    name: 'Graphite',
+    folder: graphite,
+    loader: '@urivf/graphite-web/loader',
+    other: femtovg,
+    otherModule: '@urivf/femtovg-web',
+  },
+]) {
+  const foreign = { folders: [ganesh, other], modules: [...skia, otherModule] };
+  test(`the ${name} backend reaches nothing of CanvasKit or the other module, now or later`, () => {
+    const backend = closure(path.join(folder, 'backend.js'));
+    assert.deepEqual(reaches(backend, foreign), []);
+    // Its one later import is the loader of its own runtime.
+    assert.deepEqual([...backend.dynamic.keys()], [loader]);
+    // No module of either folder borrows from them, statically or dynamically.
+    for (const directory of [folder, engine])
+      for (const file of fs.readdirSync(directory).filter((entry) => entry.endsWith('.js'))) {
+        const module = closure(path.join(directory, file));
+        assert.deepEqual(reaches(module, foreign), [], file + ' reaches another renderer');
+        for (const [specifier, target] of module.dynamic)
+          assert.deepEqual(
+            target.file
+              ? reaches(closure(target.file), foreign)
+              : reaches({ files: [], externals: [target.external] }, foreign),
+            [],
+            file + ' imports another renderer through ' + specifier,
+          );
+      }
+  });
+}
+
+test('the sources of the Wasm backends name no CanvasKit package, not even for types', () => {
+  const named =
+    /(?:from\s*|import\(\s*|import\s+)['"](?:@urivf\/skia-web|canvaskit-wasm)(?:\/|['"])/;
+  for (const folder of ['femtovg', 'graphite', 'engine']) {
+    const sources = path.join(urivf, 'sdk/src/backends/browser', folder);
+    for (const name of fs.readdirSync(sources).filter((name) => name.endsWith('.ts')))
+      assert.doesNotMatch(fs.readFileSync(path.join(sources, name), 'utf8'), named, name);
+    const built = path.join(browser, folder);
+    for (const name of fs.readdirSync(built).filter((name) => /\.(?:js|d\.ts)$/.test(name)))
+      assert.doesNotMatch(fs.readFileSync(path.join(built, name), 'utf8'), named, name);
   }
 });
 
-test('the femtovg backend sources name no Skia package, not even for types', () => {
-  // The module that lent CanvasKit services to femtovg views is gone, with its build output.
-  const sources = path.join(urivf, 'sdk/src/backends/browser/femtovg');
-  assert.equal(fs.existsSync(path.join(sources, 'borrowed.ts')), false);
-  assert.equal(fs.existsSync(path.join(femtovg, 'borrowed.js')), false);
-  const named =
-    /(?:from\s*|import\(\s*|import\s+)['"](?:@urivf\/skia-web|canvaskit-wasm)(?:\/|['"])/;
-  for (const name of fs.readdirSync(sources).filter((name) => name.endsWith('.ts')))
-    assert.doesNotMatch(fs.readFileSync(path.join(sources, name), 'utf8'), named, name);
-  for (const name of fs.readdirSync(femtovg).filter((name) => /\.(?:js|d\.ts)$/.test(name)))
-    assert.doesNotMatch(fs.readFileSync(path.join(femtovg, name), 'utf8'), named, name);
-});
-
-test('the SDK depends on no renderer, and declares both as optional peers', () => {
+test('the SDK depends on no renderer, and declares each as an optional peer', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(urivf, 'sdk/package.json'), 'utf8'));
   assert.equal(manifest.dependencies['canvaskit-wasm'], undefined);
-  for (const name of ['@urivf/skia-web', '@urivf/femtovg-web']) {
+  for (const name of ['@urivf/skia-web', '@urivf/femtovg-web', '@urivf/graphite-web']) {
     assert.equal(manifest.dependencies[name], undefined);
     assert.equal(typeof manifest.peerDependencies[name], 'string');
     assert.equal(manifest.peerDependenciesMeta[name]?.optional, true);

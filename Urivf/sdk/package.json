@@ -14,6 +14,7 @@
     "react-dom": "19.3.1",
     "@urivf/skia-web": "0.6.0",
     "@urivf/femtovg-web": "0.1.0",
+    "@urivf/graphite-web": "0.1.0",
     "@tauri-apps/api": "2.13.0"
   },
   "peerDependenciesMeta": {
@@ -21,6 +22,9 @@
       "optional": true
     },
     "@urivf/femtovg-web": {
+      "optional": true
+    },
+    "@urivf/graphite-web": {
       "optional": true
     },
     "@tauri-apps/api": {
@@ -79,6 +83,7 @@
     "./backends/tauri-fetch": "./dist/backends/tauri-fetch.js",
     "./backends/backend-contract": "./dist/backends/backend-contract.js",
     "./testing/femtovg-backend": "./dist/backends/browser/femtovg/backend.js",
+    "./testing/graphite-backend": "./dist/backends/browser/graphite/backend.js",
     "./bindings": {
       "types": "./bindings/client.d.ts",
       "default": "./bindings/client.js"

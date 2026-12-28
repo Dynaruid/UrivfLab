@@ -26,6 +26,7 @@ import { createApp } from '../sdk/tooling/cli/src/create-app.mjs';
 const urivf = fileURLToPath(new URL('..', import.meta.url));
 const ganesh = ['ganesh-webgl2'];
 const femtovg = ['femtovg-webgpu', 'femtovg-webgl2'];
+const graphite = ['graphite-webgpu'];
 
 test("the tooling's profile table is the SDK's", () => {
   assert.deepEqual(
@@ -33,7 +34,11 @@ test("the tooling's profile table is the SDK's", () => {
     Object.fromEntries(Object.entries(webRenderProfiles).map(([id, p]) => [id, p.renderer])),
   );
   assert.equal(defaultWebProfile, 'ganesh-webgl2');
-  assert.deepEqual(Object.keys(rendererPackages).sort(), ['femtovg-wgpu', 'skia-ganesh']);
+  assert.deepEqual(Object.keys(rendererPackages).sort(), [
+    'femtovg-wgpu',
+    'skia-ganesh',
+    'skia-graphite',
+  ]);
 });
 
 test('an app installs the renderer packages of its profiles and no other', () => {
@@ -47,12 +52,22 @@ test('an app installs the renderer packages of its profiles and no other', () =>
       ['femtovg-webgl2', 'ganesh-webgl2'],
       ['@urivf/skia-web', '@urivf/femtovg-web'],
     ],
+    [graphite, ['@urivf/graphite-web']],
+    [
+      ['graphite-webgpu', 'ganesh-webgl2'],
+      ['@urivf/skia-web', '@urivf/graphite-web'],
+    ],
+    [
+      [...ganesh, ...femtovg, ...graphite],
+      ['@urivf/skia-web', '@urivf/femtovg-web', '@urivf/graphite-web'],
+    ],
   ]) {
     const config = profiles ? { renderProfiles: profiles } : {};
     const supplied = suppliedRenderers(config);
     assert.deepEqual(supplied.packages, packages, String(profiles));
     assert.equal(supplied.ganesh, packages.includes('@urivf/skia-web'));
     assert.equal(supplied.femtovg, packages.includes('@urivf/femtovg-web'));
+    assert.equal(supplied.graphite, packages.includes('@urivf/graphite-web'));
     const build = renderSupply(config);
     assert.deepEqual(build.packages, packages);
     assert.deepEqual(
@@ -77,6 +92,13 @@ test('a femtovg-only app gets no Skia foreground, and its native build says why'
   assert.ok(featureNames(both).includes(foregroundName));
   assert.ok(!featureNames(both, 'web').includes(foregroundName));
   assert.equal(nativeForegroundRefusal(both), undefined);
+  // Skia records the foreground of a Graphite view as it does that of a Ganesh one.
+  for (const profiles of [graphite, [...femtovg, ...graphite]]) {
+    const app = viewApp(profiles, windows);
+    assert.ok(featureNames(app).includes(foregroundName));
+    assert.ok(!featureNames(app, 'web').includes(foregroundName));
+    assert.equal(nativeForegroundRefusal(app), undefined);
+  }
   // The default profile is Ganesh.
   assert.ok(featureNames(viewApp(undefined, windows)).includes(foregroundName));
 
@@ -89,7 +111,7 @@ test('a femtovg-only app gets no Skia foreground, and its native build says why'
   assert.match(reason, /only femtovg profiles/);
   assert.match(reason, /android, macos, ios/);
   assert.match(reason, /@urivf\/skia-foreground/);
-  assert.match(reason, /ganesh-webgl2/);
+  assert.match(reason, /ganesh-webgl2 or graphite-webgpu/);
 
   // Views on a platform the app does not build for are no reason to refuse.
   assert.equal(nativeForegroundRefusal(viewApp(femtovg, windows, ['web', 'android'])), undefined);
@@ -133,5 +155,8 @@ test('urivf create installs the renderer of the profiles it is given', (t) => {
   assert.deepEqual(renderers(gpu), ['@urivf/femtovg-web']);
   const mixed = created('Mixed', ['femtovg-webgpu', 'ganesh-webgl2']);
   assert.deepEqual(renderers(mixed), ['@urivf/skia-web', '@urivf/femtovg-web']);
+  const own = created('Graphite', graphite);
+  assert.deepEqual(own.urivf.renderProfiles, graphite);
+  assert.deepEqual(renderers(own), ['@urivf/graphite-web']);
   assert.throws(() => created('Unknown', ['femtovg-metal']));
 });

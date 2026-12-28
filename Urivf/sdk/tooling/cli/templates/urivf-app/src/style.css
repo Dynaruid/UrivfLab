@@ -13,5 +13,10 @@ body {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+[role='alert'] {
+  margin: 0;
+  padding: calc(12px + env(safe-area-inset-top)) 12px 12px;
+  color: #e8eef8;
 }

@@ -3,7 +3,8 @@
 //
 // A runtime effect is written inline, with its SkSL and WebGL2 sources, or, for a receiver
 // that holds the effect's GPU program, as a reference to the program and its inputs: the
-// Web frame wire's program references, which renderers without SkSL read.
+// Web frame wire's program references. A renderer without SkSL reads every effect that way, one
+// with SkSL those that have none.
 import type { PaintSnapshot } from './paint.ts';
 import { blendModeValues as blendModes } from './blend-mode-data.ts';
 import {
@@ -30,12 +31,27 @@ export interface EffectWireRecord {
 export type EffectProgramResolver = (gpu: string) => number;
 /** Effect codes of program references. */
 export const effectReference = Object.freeze({ filter: 31, shader: 6 });
+/** How the receiver of a frame takes runtime effects. */
+export interface EffectReceiver {
+  /** Names the GPU programs the receiver holds. Absent for one that holds none. */
+  readonly programs?: EffectProgramResolver;
+  /**
+   * The receiver runs SkSL itself. An effect with SkSL is written inline even when it has a GPU
+   * program, except one that takes parameter bytes: only its program reads those.
+   */
+  readonly sksl?: boolean;
+}
 const payloadRows = (count: number) => Math.ceil(count / 6);
+/** Whether an effect is written as a reference. Counting and writing records both ask this. */
 function referenced(
-  value: { readonly gpu?: string },
-  program: EffectProgramResolver | undefined,
-): value is { readonly gpu: string } {
-  return program !== undefined && value.gpu !== undefined;
+  value: { readonly gpu?: string; readonly source: string; readonly gpuInput?: unknown },
+  receiver: EffectReceiver | undefined,
+): value is { readonly gpu: string; readonly source: string } {
+  return (
+    receiver?.programs !== undefined &&
+    value.gpu !== undefined &&
+    !(receiver.sksl && value.source && !value.gpuInput)
+  );
 }
 /** Parameter bytes travel four to a value. */
 function packedBytes(bytes: readonly number[]): number[] {
@@ -64,16 +80,16 @@ export function paintHasEffects(value: PaintSnapshot): boolean {
 function colorCount(value: ColorFilterSnapshot): number {
   return value.kind === 'colorMatrix' ? 5 : 1;
 }
-function imageCount(value: ImageFilterSnapshot, program?: EffectProgramResolver): number {
+function imageCount(value: ImageFilterSnapshot, receiver?: EffectReceiver): number {
   switch (value.kind) {
     case 'compose':
-      return 1 + imageCount(value.outer, program) + imageCount(value.inner, program);
+      return 1 + imageCount(value.outer, receiver) + imageCount(value.inner, receiver);
     case 'matrix':
       return 4;
     case 'blur':
       return value.bounds ? 2 : 1;
     case 'runtimeFilter':
-      if (referenced(value, program))
+      if (referenced(value, receiver))
         return (
           2 +
           payloadRows(
@@ -95,8 +111,8 @@ function imageCount(value: ImageFilterSnapshot, program?: EffectProgramResolver)
       return colorCount(value);
   }
 }
-function shaderCount(value: ShaderSnapshot, program?: EffectProgramResolver): number {
-  if (value.kind === 'runtime' && referenced(value, program))
+function shaderCount(value: ShaderSnapshot, receiver?: EffectReceiver): number {
+  if (value.kind === 'runtime' && referenced(value, receiver))
     return 1 + payloadRows(value.uniforms.length);
   return value.kind === 'runtime'
     ? 1 + Math.ceil(value.source.length / 18) + Math.ceil(value.uniforms.length / 6)
@@ -104,15 +120,12 @@ function shaderCount(value: ShaderSnapshot, program?: EffectProgramResolver): nu
       ? 4
       : 1 + value.colors.length + (value.matrix ? 3 : 0);
 }
-export function paintEffectRecordCount(
-  value: PaintSnapshot,
-  program?: EffectProgramResolver,
-): number {
+export function paintEffectRecordCount(value: PaintSnapshot, receiver?: EffectReceiver): number {
   return paintHasEffects(value)
     ? 1 +
-        (value.shader ? shaderCount(value.shader, program) : 0) +
+        (value.shader ? shaderCount(value.shader, receiver) : 0) +
         (value.colorFilter ? colorCount(value.colorFilter) : 0) +
-        (value.imageFilter ? imageCount(value.imageFilter, program) : 0) +
+        (value.imageFilter ? imageCount(value.imageFilter, receiver) : 0) +
         (value.maskFilter ? 1 : 0)
     : 0;
 }
@@ -120,7 +133,7 @@ export function encodePaintEffects(
   value: PaintSnapshot,
   resolve: (resource: ResourceId) => { id: number; generation: number },
   preserveImplicitStops = false,
-  programs?: EffectProgramResolver,
+  receiver?: EffectReceiver,
 ): readonly EffectWireRecord[] {
   if (!paintHasEffects(value)) return [];
   const rows: EffectWireRecord[] = [],
@@ -136,7 +149,7 @@ export function encodePaintEffects(
     for (let at = 0; at < values.length; at += 6) record(30, 0, values.slice(at, at + 6));
   };
   const program = (source: string, uniforms: readonly number[]) => {
-    if (!source) throw new TypeError('A WGSL-only effect requires a femtovg program reference');
+    if (!source) throw new TypeError('A WGSL-only effect requires a GPU program reference');
     const packed: number[] = [];
     for (let n = 0; n < source.length; n += 3)
       packed.push(
@@ -167,7 +180,7 @@ export function encodePaintEffects(
   const image = (filter: ImageFilterSnapshot): void => {
     switch (filter.kind) {
       case 'runtimeFilter':
-        if (referenced(filter, programs)) {
+        if (referenced(filter, receiver)) {
           // Payload kind in the flags: 0 for float uniforms, 1 for std140 parameter bytes.
           const input = filter.gpuInput;
           const payload = input ? packedBytes(input.bytes) : filter.uniforms;
@@ -176,7 +189,7 @@ export function encodePaintEffects(
             effectReference.filter,
             [filter.samplingRadius, input?.time ?? 0, input?.resolutionScale ?? 1],
             input ? 1 : 0,
-            programs!(filter.gpu),
+            receiver!.programs!(filter.gpu),
             input ? input.bytes.length : filter.uniforms.length,
           );
           record(30, 0, [
@@ -254,9 +267,9 @@ export function encodePaintEffects(
     27,
     0,
     [
-      value.shader ? shaderCount(value.shader, programs) : 0,
+      value.shader ? shaderCount(value.shader, receiver) : 0,
       value.colorFilter ? colorCount(value.colorFilter) : 0,
-      value.imageFilter ? imageCount(value.imageFilter, programs) : 0,
+      value.imageFilter ? imageCount(value.imageFilter, receiver) : 0,
       value.maskFilter ? 1 : 0,
     ],
     filterQualities.indexOf(value.filterQuality ?? 'none') |
@@ -265,8 +278,15 @@ export function encodePaintEffects(
   );
   if (value.shader) {
     const shader = value.shader;
-    if (shader.kind === 'runtime' && referenced(shader, programs)) {
-      record(28, effectReference.shader, [], 0, programs!(shader.gpu), shader.uniforms.length);
+    if (shader.kind === 'runtime' && referenced(shader, receiver)) {
+      record(
+        28,
+        effectReference.shader,
+        [],
+        0,
+        receiver!.programs!(shader.gpu),
+        shader.uniforms.length,
+      );
       matrix(shader.uniforms);
     } else if (shader.kind === 'runtime') {
       record(28, 5, [], 0, shader.source.length, shader.uniforms.length);

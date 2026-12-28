@@ -62,13 +62,17 @@ const definitions = {
       host: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] },
       skia: { const: abiOf('skia') },
       femtovg: { const: abiOf('femtovg') },
+      graphite: { const: abiOf('graphite') },
     },
-    oneOf: [{ required: ['skia'] }, { required: ['femtovg'] }],
+    oneOf: [{ required: ['skia'] }, { required: ['femtovg'] }, { required: ['graphite'] }],
   },
   artifact: object({
     entry: {
       anyOf: [
-        { type: 'string', pattern: '^@urivf/(sdk|skia-web|femtovg-web)/[A-Za-z0-9_./-]+\\.json$' },
+        {
+          type: 'string',
+          pattern: '^@urivf/(sdk|skia-web|femtovg-web|graphite-web)/[A-Za-z0-9_./-]+\\.json$',
+        },
         { type: 'null' },
       ],
     },
@@ -131,13 +135,14 @@ const profile = object({
 });
 /* oxlint-disable unicorn/no-thenable -- The then property is schema/IR data, not a callable Promise hook. */
 profile.allOf = [
-  {
-    if: {
-      properties: { identity: { properties: { renderer: { const: 'femtovg-wgpu' } } } },
-    },
-    then: { properties: { nativeAbi: { required: ['femtovg'] } } },
-    else: { properties: { nativeAbi: { required: ['skia'] } } },
-  },
+  ...Object.entries({
+    'skia-ganesh': 'skia',
+    'femtovg-wgpu': 'femtovg',
+    'skia-graphite': 'graphite',
+  }).map(([renderer, abi]) => ({
+    if: { properties: { identity: { properties: { renderer: { const: renderer } } } } },
+    then: { properties: { nativeAbi: { required: [abi] } } },
+  })),
   {
     if: { properties: { status: { const: 'unsupported' } } },
     then: {

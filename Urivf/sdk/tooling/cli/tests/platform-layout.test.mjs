@@ -13,7 +13,7 @@ import { createApp } from '../src/create-app.mjs';
 import { changePlatforms } from '../src/platform-changes.mjs';
 import { platformFiles, selectPlatforms } from '../src/platform-projects.mjs';
 import { androidManifest, writeDeviceAndroidLinks } from '../src/tauri-device-host.mjs';
-import { androidIsolated } from '../src/tauri-host.mjs';
+import { androidIsolated, windowFeatures } from '../src/tauri-host.mjs';
 import { publishDirectoryWithRetry, removeDirectory } from '../src/publication.mjs';
 import { supplyVersions } from '@urivf/tooling-contracts/supply-versions';
 import { parse as toml } from 'smol-toml';
@@ -223,6 +223,30 @@ test('an Android app is isolated unless it or the whole app opts out', { timeout
   );
   assert.equal(isolated({}, {}, 'windows'), false);
 });
+
+test(
+  'an app covers the screen of a phone and can style its system bars by default',
+  { timeout },
+  () => {
+    const features = (platform, windows) =>
+      windowFeatures(
+        { config: { name: 'Screen', targets: { native: { windows } } } },
+        { app: { windows: [{}] } },
+        platform,
+        false,
+      ).map(({ safeArea, systemChrome }) => [safeArea, systemChrome]);
+    for (const platform of ['android', 'ios']) {
+      assert.deepEqual(features(platform), [[true, true]]);
+      assert.deepEqual(features(platform, [{ label: 'main' }]), [[true, true]]);
+      assert.deepEqual(
+        features(platform, [{ label: 'main', safeArea: false, systemChrome: false }]),
+        [[false, false]],
+      );
+    }
+    for (const platform of ['windows', 'macos', 'linux'])
+      assert.deepEqual(features(platform, [{ label: 'main' }]), [[false, false]]);
+  },
+);
 
 test('generated apps keep the component entry for every design selection', { timeout }, (t) => {
   const { app } = fixture(t);

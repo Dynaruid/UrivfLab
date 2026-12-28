@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Page half of femtovg-ganesh.browser.mjs: draws frames with Ganesh and with femtovg on both GPU
-// APIs. Publishes how the pixels differ on `window.ganeshResults`.
+// APIs, or with Graphite. Publishes how the pixels differ on `window.ganeshResults`.
 import { Canvas } from '@urivf/core/ui/canvas';
+import { ColorFilter } from '@urivf/core/ui/color-filter';
 import { freezeFrame, resourceKey } from '@urivf/core/ui/frame';
 import { encodeFrame } from '@urivf/core/ui/frame-wire';
 import { ImageFilter } from '@urivf/core/ui/image-filter';
@@ -17,10 +18,13 @@ import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { WebSkiaLibrary } from '/Urivf/engine/skia-web/dist/library.js';
 import { createRuntimeShaderCache } from '/Urivf/engine/skia-web/dist/paint-effects.js';
 import { WebSkiaReplay } from '/Urivf/engine/skia-web/dist/replay.js';
-import { FemtovgViewResources } from '/Urivf/sdk/dist/backends/browser/femtovg/resources.js';
-import { FemtovgTextService } from '/Urivf/sdk/dist/backends/browser/femtovg/text.js';
+import { EngineViewResources } from '/Urivf/sdk/dist/backends/browser/engine/resources.js';
+import { EngineTextService } from '/Urivf/sdk/dist/backends/browser/engine/text.js';
+import { femtovg } from '/Urivf/sdk/dist/backends/browser/femtovg/backend.js';
+import { graphite } from '/Urivf/sdk/dist/backends/browser/graphite/backend.js';
 import { builtinEffectPrograms } from '@urivf/core/internal/ui/builtin-effects';
 import { loadFemtovg } from '@urivf/femtovg-web/loader';
+import { loadGraphite } from '@urivf/graphite-web/loader';
 
 const width = 96,
   height = 64;
@@ -898,6 +902,81 @@ groups['color layers'] = {
 const apart = new Set(['star']);
 
 const grounds = { light: 0xffffffff, dark: 0xff141218 };
+/** Canvases that show the page: nothing drawn, and a clear with a translucent color. */
+const seeThrough = { nothing: 0x00000000, translucent: 0x801e88e5 };
+/** A column-major matrix that leans away from the viewer, about the middle of the canvas. */
+const leaning = (x, y) => {
+  // x' = x / w with w = 1 + px * (x - 48) + py * (y - 32), and the same for y.
+  const w = 1 - x * 48 - y * 32;
+  return [
+    ...[1 + 48 * x, 32 * x, 0, x],
+    ...[48 * y, 1 + 32 * y, 0, y],
+    ...[0, 0, 1, 0],
+    ...[48 * (w - 1), 32 * (w - 1), 0, w],
+  ];
+};
+const inPerspective = (x, y, draw) => (c, text) => {
+  c.transform(leaning(x, y));
+  draw(c, text);
+};
+const swapped = [0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+// What femtovg refuses, or composites in its own way, where Graphite does as Ganesh does.
+groups.perspective = {
+  only: 'graphite',
+  frames: {
+    shapes: inPerspective(0.004, 0.006, over),
+    grid: inPerspective(-0.003, 0.005, (c) => {
+      for (let line = 0; line <= 8; line++) {
+        c.drawLine(at(line * 12, 0), at(line * 12, 64), stroke(blue, 1));
+        c.drawLine(at(0, line * 8), at(96, line * 8), stroke(red, 0));
+      }
+    }),
+    'rounded and turned': inPerspective(0.005, 0, (c) => {
+      c.transform(turned(0.3, 48, 32));
+      c.drawRRect(round(20, 14, 56, 36, 10), fill(green));
+    }),
+    clip: inPerspective(0.004, -0.004, (c) => {
+      c.clipRRect(round(12, 8, 72, 48, 12));
+      over(c);
+    }),
+    image: inPerspective(0.004, 0.004, (c) =>
+      drawImageRect(c, 'squares', whole('squares'), box(16, 8, 64, 48)),
+    ),
+    text: inPerspective(0.003, 0.004, write(['Leaning text', 6, 20, { fontSize: 16 }])),
+  },
+};
+groups['see-through'] = {
+  only: 'graphite',
+  grounds: seeThrough,
+  frames: {
+    shapes: over,
+    'opacity layer': (c) => layer(c, null, fill(0x80000000), over),
+    // The bounds of a layer are a hint, and its blend mode reaches what its content leaves.
+    'layer replacing what it covers'(c) {
+      c.drawRect(box(0, 0, 96, 64), fill(red));
+      layer(c, box(24, 16, 32, 32), new Paint({ blendMode: 'src' }), () =>
+        c.drawRect(box(32, 24, 16, 16), fill(blue)),
+      );
+    },
+    cleared(c) {
+      over(c);
+      c.drawRect(box(30, 10, 30, 30), new Paint({ blendMode: 'clear' }));
+    },
+    // The filtered backdrop lies over the backdrop itself.
+    'filtered backdrop'(c) {
+      c.drawRect(box(0, 0, 60, 20), fill(0x800000ff));
+      c.drawRect(box(0, 20, 60, 20), fill(0xff00ff00));
+      c.saveBackdropFilter(new Paint({ imageFilter: ColorFilter.matrix(swapped) }));
+      c.restore();
+    },
+    'blurred backdrop'(c) {
+      over(c);
+      c.clipRect(box(20, 10, 50, 40));
+      c.saveBackdropFilter(new Paint({ imageFilter: ImageFilter.blur({ sigmaX: 4, sigmaY: 4 }) }));
+      c.restore();
+    },
+  },
+};
 let sequence = 0;
 /** One frame at a whole and at a fractional pixel ratio needs a canvas of each size. */
 function sized(scale) {
@@ -1030,7 +1109,23 @@ GPUCommandEncoder.prototype.beginRenderPass = function (...parameters) {
   return beginRenderPass.apply(this, parameters);
 };
 
-async function femtovg(runtime, api, canvas, service) {
+/** The renderers compared with Ganesh: where the runtime of each is, and the APIs it draws with. */
+const renderers = {
+  femtovg: {
+    engine: femtovg,
+    root: '/Urivf/engine/femtovg-web/dist/runtime/',
+    load: loadFemtovg,
+    apis: ['webgpu', 'webgl2'],
+  },
+  graphite: {
+    engine: graphite,
+    root: '/Urivf/engine/graphite-web/runtime/',
+    load: loadGraphite,
+    apis: ['webgpu'],
+  },
+};
+
+async function opened(engine, runtime, api, canvas, service) {
   const surface = await runtime.open(canvas, api);
   for (const [id, program] of builtinEffectPrograms)
     surface.registerProgram(id, JSON.parse(program));
@@ -1053,7 +1148,7 @@ async function femtovg(runtime, api, canvas, service) {
   return {
     surface,
     draw(frame, scale) {
-      const bytes = encodeFrame(frame, resolve, { format: 'web' });
+      const bytes = encodeFrame(frame, resolve, { format: 'web', sksl: engine.sksl });
       const target = { width: right, height: bottom, scale, left: 0, right, bottom };
       begun = 0;
       const { passes } = surface.submit(bytes, target);
@@ -1100,52 +1195,59 @@ const wanted = parameters.get('group');
 const results = { frames: [], images: {} };
 try {
   const ck = await CanvasKitInit({ locateFile: (file) => '/canvaskit/' + file });
-  const root = new URL('/Urivf/engine/femtovg-web/dist/runtime/', location.href);
+  const renderer = parameters.get('renderer') ?? 'femtovg';
+  const { engine, load, apis, ...place } = renderers[renderer];
+  const root = new URL(place.root, location.href);
   const manifest = await (await fetch(new URL('manifest.json', root))).json();
-  const runtime = await loadFemtovg(root, manifest);
+  const runtime = await load(root, manifest);
   const library = new WebSkiaLibrary(ck, () => document.createElement('canvas'), owner);
-  const viewResources = new FemtovgViewResources(owner, () => runtime.openResources());
-  const service = new FemtovgTextService(owner, viewResources.shared);
-  const texts = { ganesh: layouts(library), femtovg: layouts(service) };
-  const scales = [2, 1.25];
+  const viewResources = new EngineViewResources(engine, owner, () => runtime.openResources());
+  const service = new EngineTextService(engine, owner, viewResources.shared, (image) =>
+    viewResources.storedImage(image),
+  );
+  const texts = { ganesh: layouts(library), own: layouts(service) };
+  const scales = parameters.has('scales')
+    ? parameters.get('scales').split(',').map(Number)
+    : [2, 1.25];
   for (const scale of scales) {
     const { metrics, canvas } = sized(scale);
     const reference = ganesh(ck, canvas(), library);
-    const webgpu = await femtovg(runtime, 'webgpu', canvas(), service);
-    const webgl2 = await femtovg(runtime, 'webgl2', canvas(), service);
-    for (const [group, { once, ink = plainInk, frames }] of Object.entries(groups)) {
-      if (wanted && group !== wanted) continue;
+    const surfaces = [];
+    for (const api of apis)
+      surfaces.push({ api, ...(await opened(engine, runtime, api, canvas(), service)) });
+    for (const [group, details] of Object.entries(groups)) {
+      const { once, only, ink = plainInk, frames, grounds: behind = grounds } = details;
+      if ((wanted && group !== wanted) || (only && only !== renderer)) continue;
       for (const [name, draw] of Object.entries(frames))
-        for (const [ground, color] of Object.entries(grounds)) {
+        for (const [ground, color] of Object.entries(behind)) {
           const entry = { group, name, ground, scale, once: Boolean(once) && !apart.has(name) };
           results.frames.push(entry);
           try {
             // Each renderer lays text out itself, so its frame names layouts of its own.
             const expected = reference(
-              record(metrics, draw, color, texts.ganesh(ink[ground])),
+              record(metrics, draw, color, texts.ganesh(ink[ground] ?? ink.light)),
               scale,
             );
-            const frame = record(metrics, draw, color, texts.femtovg(ink[ground]));
-            const gpu = webgpu.draw(frame, scale);
-            const gl = webgl2.draw(frame, scale);
-            entry.passes = [gpu.passes, gl.passes];
-            // What the browser was asked for, which counts the passes inside femtovg too.
-            entry.rendered = gpu.rendered;
-            entry.webgpu = difference(expected, gpu.pixels);
-            entry.webgl2 = difference(expected, gl.pixels);
-            entry.apis = difference(gpu.pixels, gl.pixels).max;
+            const frame = record(metrics, draw, color, texts.own(ink[ground] ?? ink.light));
+            const drawn = surfaces.map((surface) => surface.draw(frame, scale));
+            entry.passes = drawn.map(({ passes }) => passes);
+            // What the browser was asked for, which counts the passes inside the renderer too.
+            entry.rendered = drawn[0].rendered;
+            entry.by = Object.fromEntries(
+              surfaces.map(({ api }, index) => [api, difference(expected, drawn[index].pixels)]),
+            );
+            if (drawn.length > 1) entry.apis = difference(drawn[0].pixels, drawn[1].pixels).max;
             if (parameters.has('images'))
               results.images[`${group} ${name} ${ground} ${scale}`] = [
                 url(expected),
-                url(gpu.pixels),
-                url(gl.pixels),
+                ...drawn.map(({ pixels }) => url(pixels)),
               ];
           } catch (error) {
             entry.error = `${error?.stage ?? ''} ${error?.message ?? error}`;
           }
         }
     }
-    for (const { surface } of [webgpu, webgl2]) {
+    for (const { surface } of surfaces) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       surface.poll();
       results.fault ??= surface.takeFault();

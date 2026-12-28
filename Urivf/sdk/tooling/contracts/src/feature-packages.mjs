@@ -21,21 +21,29 @@ export function platformViewSystems(config) {
 }
 
 /**
+ * Whether a build of the app may link Skia. One that lists Ganesh or Graphite ships Skia
+ * already; one that lists only femtovg profiles must not.
+ */
+function suppliesSkia(config) {
+  const { ganesh, graphite } = suppliedRenderers(config);
+  return ganesh || graphite;
+}
+
+/**
  * Why a native build of the app has no foreground to draw over its OS controls, or undefined.
- * That foreground is drawn natively by `@urivf/skia-foreground`, which links Skia. A build
- * that lists Ganesh already ships Skia; one that lists only femtovg profiles must not, and no
- * platform draws the foreground with femtovg yet, so such an app cannot place OS controls.
+ * That foreground is drawn natively by `@urivf/skia-foreground`, which links Skia, and no
+ * platform draws it with femtovg yet, so an app of femtovg alone cannot place OS controls.
  */
 export function nativeForegroundRefusal(config) {
   const systems = platformViewSystems(config);
-  if (!systems.length || suppliedRenderers(config).ganesh) return;
+  if (!systems.length || suppliesSkia(config)) return;
   return (
     'urivf.renderProfiles lists only femtovg profiles, and a window places OS controls on ' +
     systems.join(', ') +
     '. The foreground over OS controls is drawn by ' +
     foregroundName +
-    ', which links Skia, and no platform draws it with femtovg yet. Add ganesh-webgl2 to ' +
-    'urivf.renderProfiles, or remove windowsPlatformViews, androidPlatformViews, ' +
+    ', which links Skia, and no platform draws it with femtovg yet. Add ganesh-webgl2 or ' +
+    'graphite-webgpu to urivf.renderProfiles, or remove windowsPlatformViews, androidPlatformViews, ' +
     'linuxPlatformViews and applePlatformViews.'
   );
 }
@@ -43,7 +51,7 @@ export function nativeForegroundRefusal(config) {
 export function featureNames(config, route) {
   const names = new Set(config.packages ?? []);
   // A femtovg-only app gets no Skia foreground; its native build reports why instead.
-  if (route !== 'web' && platformViewSystems(config).length && suppliedRenderers(config).ganesh)
+  if (route !== 'web' && platformViewSystems(config).length && suppliesSkia(config))
     names.add(foregroundName);
   return [...names];
 }

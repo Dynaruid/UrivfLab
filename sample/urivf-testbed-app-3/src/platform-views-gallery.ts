@@ -372,15 +372,19 @@ class PlatformViewsGalleryState extends State<PlatformViewsGallery> {
               }),
             ),
 
+            // The clip keeps this text off the native views. The floating label rises above the field.
             new ClipRect(
-              new RepaintBoundary(
-                new M.TextField({
-                  id: 'platform-gallery-focus',
-                  decoration: new M.InputDecoration({
-                    labelText: 'Urivf IME / native focus return',
-                    border: new M.OutlineInputBorder(),
+              new Padding(
+                EdgeInsets.only({ top: 10 }),
+                new RepaintBoundary(
+                  new M.TextField({
+                    id: 'platform-gallery-focus',
+                    decoration: new M.InputDecoration({
+                      labelText: 'Urivf IME / native focus return',
+                      border: new M.OutlineInputBorder(),
+                    }),
                   }),
-                }),
+                ),
               ),
             ),
             new ClipRect(new Wrap(this.widget.galleryActions, { spacing: 8 })),

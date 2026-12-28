@@ -28,6 +28,8 @@ export interface ProviderAbi {
   readonly skia?: number;
   /** Loader ABI of a profile that draws with femtovg. */
   readonly femtovg?: number;
+  /** Loader ABI of a profile that draws with Skia Graphite. */
+  readonly graphite?: number;
 }
 export interface ProviderCapabilities {
   readonly rendering: Readonly<{
@@ -112,6 +114,7 @@ export interface ProviderCompatibility {
   readonly protocolVersion: number;
   readonly skiaAbi: number;
   readonly femtovgAbi: number;
+  readonly graphiteAbi: number;
   readonly wireAbi: number;
 }
 const targets: readonly PlatformId[] = ['web'];
@@ -125,6 +128,7 @@ const compatibility: ProviderCompatibility = {
   protocolVersion: 1,
   skiaAbi: 1,
   femtovgAbi: 9,
+  graphiteAbi: 1,
   wireAbi: 10,
 };
 function record(value: unknown, label: string): Record<string, unknown> {
@@ -182,19 +186,21 @@ function equal(left: unknown, right: unknown): boolean {
     names.every((name) => Object.hasOwn(r, name) && equal(l[name], r[name]))
   );
 }
+/** The key of each renderer's runtime in `nativeAbi`, and what an error calls it. */
+const rendererAbis = {
+  'skia-ganesh': { name: 'skia', label: 'Skia', expected: 'skiaAbi' },
+  'femtovg-wgpu': { name: 'femtovg', label: 'femtovg loader', expected: 'femtovgAbi' },
+  'skia-graphite': { name: 'graphite', label: 'Graphite loader', expected: 'graphiteAbi' },
+} as const;
 /** The ABI of the one runtime `renderer` draws with. A profile declares no other. */
-function abi(
-  value: unknown,
-  renderer: unknown,
-  expected: Pick<ProviderCompatibility, 'skiaAbi' | 'femtovgAbi'>,
-): ProviderAbi {
+function abi(value: unknown, renderer: unknown, compatible: ProviderCompatibility): ProviderAbi {
   const input = record(value, 'nativeAbi');
-  const femtovg = renderer === 'femtovg-wgpu';
-  const name = femtovg ? 'femtovg' : 'skia';
+  if (typeof renderer !== 'string' || !Object.hasOwn(rendererAbis, renderer))
+    throw new Error('Invalid provider renderer');
+  const { name, label, expected } = rendererAbis[renderer as keyof typeof rendererAbis];
   keys(input, ['host', name], 'nativeAbi');
-  const declared = integer(input[name], femtovg ? 'femtovg loader ABI' : 'Skia ABI');
-  if (declared !== (femtovg ? expected.femtovgAbi : expected.skiaAbi))
-    throw new Error(`Incompatible provider ${femtovg ? 'femtovg loader' : 'Skia'} ABI`);
+  const declared = integer(input[name], label + ' ABI');
+  if (declared !== compatible[expected]) throw new Error(`Incompatible provider ${label} ABI`);
   return Object.freeze({
     host: input.host === null ? null : integer(input.host, 'host ABI'),
     [name]: declared,
@@ -207,7 +213,9 @@ function artifact(value: unknown): ProviderArtifactReference {
     !['binary', 'recipe'].includes(input.kind as string) ||
     (input.entry !== null &&
       (typeof input.entry !== 'string' ||
-        !/^@urivf\/(sdk|skia-web|femtovg-web)\/[A-Za-z0-9_./-]+\.json$/.test(input.entry) ||
+        !/^@urivf\/(sdk|skia-web|femtovg-web|graphite-web)\/[A-Za-z0-9_./-]+\.json$/.test(
+          input.entry,
+        ) ||
         input.entry.includes('..')))
   )
     throw new Error('Invalid artifact manifest entry/kind');
@@ -783,6 +791,31 @@ export function createProviderRegistry(): ProviderRegistry {
       ],
     },
   });
+  // Skia Graphite does the same with a module of its own, on WebGPU alone.
+  const graphite = {
+    id: 'graphite-webgpu',
+    cohorts: [cohort.id],
+    identity: identify('graphite-webgpu'),
+    status: 'implemented',
+    reason: 'React DOM and Skia Graphite WebGPU implementation',
+    executionOperatingSystems: ['browser'],
+    ...resources,
+    artifactManifest: {
+      entry: '@urivf/graphite-web/runtime/manifest.json',
+      kind: 'binary',
+      required: ['graphite-web.mjs', 'graphite-web.wasm'],
+    },
+    nativeAbi: { host: null, graphite: compatibility.graphiteAbi },
+    qualification: {
+      ...qualification,
+      scope: 'Browser Skia Graphite/WebGPU implementation',
+      limitations: [
+        'Needs WebGPU, WebAssembly tail calls and WebAssembly exception handling with exnref',
+        'Direct presentation only; the Ganesh render worker does not run it',
+        'Filters that read the scene are refused on commands that save no layer',
+      ],
+    },
+  };
   return new ProviderRegistry([
     {
       schema: 'urivf.provider/v4',
@@ -829,6 +862,7 @@ export function createProviderRegistry(): ProviderRegistry {
         },
         femtovg('femtovg-webgpu', 'WebGPU'),
         femtovg('femtovg-webgl2', 'WebGL2'),
+        graphite,
       ],
     },
   ]);
