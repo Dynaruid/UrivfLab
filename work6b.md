@@ -1,4 +1,4 @@
-# work6. Graphite 프레임 비용 줄이기와 Skia 바이너리 공급
+# work6b. Graphite 프레임 비용 줄이기와 Skia 바이너리 공급
 
 2026-12-29 KST · UrivfLab `main` · 검토 기준 `c5ffa11` · **기획 · 구현 전** · [검토 결과](#검토-결과) · [Graphite 도입](work5.md) · [스크롤 성능](work2.md)
 
