@@ -20,7 +20,7 @@ import { sha256 } from '@urivf/tooling-contracts/node-files';
 import { capture, execute } from '../sdk/tooling/cli/src/commands.mjs';
 import { cargoBuildEnvironment, runCargoBuild } from '../sdk/tooling/cli/src/backend-project.mjs';
 import { buildStage } from '../sdk/tooling/cli/src/build-cache.mjs';
-import { withSdkLock } from './sdk-lock.mjs';
+import { withSdkLock, workspaceRoot } from './sdk-lock.mjs';
 import { workspacePackages } from './workspace-packages.mjs';
 import { expectedBindgen, wasmBindgenCommand } from './wasm-bindgen.mjs';
 import {
@@ -30,7 +30,7 @@ import {
   withSignals,
 } from '../sdk/tooling/cli/src/publication.mjs';
 
-const root = path.resolve(import.meta.dirname, '../platform');
+const root = path.join(workspaceRoot, 'Urivf/platform');
 const manifest = path.join(root, 'Cargo.toml');
 const lock = path.join(root, 'Cargo.lock');
 const options = ['build', '--locked', '--release', '--lib', '--target', wasmTarget];

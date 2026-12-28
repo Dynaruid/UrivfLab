@@ -6,6 +6,23 @@ import { createHash } from 'node:crypto';
 export function sha256(file) {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
+/**
+ * `file` as the file system spells it. Windows opens a path under any case of its drive letter
+ * and names, and a shell keeps the case it was given: Cargo, Gradle, TypeScript and Node's module
+ * cache take each spelling for another place.
+ */
+export function canonicalPath(file) {
+  const resolved = path.resolve(file);
+  let real;
+  try {
+    real = fs.realpathSync.native(resolved);
+  } catch (error) {
+    if (error.code === 'ENOENT') return resolved;
+    throw error;
+  }
+  // A link or a substituted drive leads elsewhere, and the path given stays the one in use.
+  return real.toLowerCase() === resolved.toLowerCase() ? real : resolved;
+}
 export function relativeFile(value) {
   /* oxlint-disable no-control-regex -- Control code points are deliberately matched for input validation or normalization. */
   if (

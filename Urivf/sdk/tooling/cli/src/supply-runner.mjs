@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { t as readTar } from 'tar';
+import { listSync } from 'tar';
 import { capture } from './commands.mjs';
 import { archiveIntegrity, currentArchiveIntegrity, legacyPackName } from './supply-archives.mjs';
 import { backendCrates } from '@urivf/tooling-contracts/backend-supply';
@@ -116,13 +116,12 @@ export function packageReferences(directory) {
 }
 function archiveManifest(archive, name) {
   const chunks = [];
-  readTar({
+  listSync({
     file: archive,
-    sync: true,
     strict: true,
     filter: (file) => file === 'package/package.json',
-    onReadEntry(entry) {
-      entry.on('data', (chunk) => chunks.push(chunk));
+    onEntry(entry) {
+      chunks.push(entry.bytes());
     },
   });
   const manifest = JSON.parse(Buffer.concat(chunks).toString('utf8'));

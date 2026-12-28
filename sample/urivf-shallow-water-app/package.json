@@ -27,7 +27,8 @@
     "@tauri-apps/api": "2.13.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "@urivf/femtovg-web": "file:.urivf/supply/urivf-femtovg-web-0.1.0.tgz"
+    "@urivf/femtovg-web": "file:.urivf/supply/urivf-femtovg-web-0.1.0.tgz",
+    "@urivf/graphite-web": "file:.urivf/supply/urivf-graphite-web-0.1.0.tgz"
   },
   "devDependencies": {
     "@urivf/vite": "file:.urivf/supply/urivf-vite-0.1.0.tgz",
@@ -61,7 +62,8 @@
     "renderProfiles": [
       "ganesh-webgl2",
       "femtovg-webgpu",
-      "femtovg-webgl2"
+      "femtovg-webgl2",
+      "graphite-webgpu"
     ],
     "assets": [
       {

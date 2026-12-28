@@ -3,14 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execute } from '../sdk/tooling/cli/src/commands.mjs';
 import { withSignals } from '../sdk/tooling/cli/src/publication.mjs';
+import { canonicalPath } from '../sdk/tooling/contracts/src/node-files.mjs';
 import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
 
 const args = process.argv.slice(2);
 const option = args.indexOf('--app');
 if (option !== -1 && (!args[option + 1] || args[option + 1].startsWith('--')))
   throw new Error('--app requires a sample path');
-const app = fs.realpathSync(
-  option < 0 ? path.join(root, 'sample/urivf-testbed-app-3') : args[option + 1],
+// The app's own build starts in this folder and takes its spelling.
+const app = canonicalPath(
+  fs.realpathSync(option < 0 ? path.join(root, 'sample/urivf-testbed-app-3') : args[option + 1]),
 );
 if (option !== -1) args.splice(option, 2);
 

@@ -6,21 +6,22 @@ import path from 'node:path';
 import { capture } from '../sdk/tooling/cli/src/commands.mjs';
 import { bindgenVersion, wasmTarget } from '@urivf/tooling-contracts/backend-supply';
 import { sha256 } from '@urivf/tooling-contracts/node-files';
+import { workspaceRoot } from './sdk-lock.mjs';
 import { expectedBindgen, findWasmBindgen } from './wasm-bindgen.mjs';
 
 /** The Cargo target directory every engine shares. */
-export const cargoTarget = path.resolve(import.meta.dirname, '../platform/.cache/cargo');
+export const cargoTarget = path.join(workspaceRoot, 'Urivf/platform/.cache/cargo');
 
-export const cargoArguments = Object.freeze([
+/** How Cargo builds an engine, which is in its cache key. Where it builds is not. */
+export const cargoBuild = Object.freeze([
   'build',
   '--locked',
   '--release',
   '--lib',
   '--target',
   wasmTarget,
-  '--target-dir',
-  cargoTarget,
 ]);
+export const cargoArguments = Object.freeze([...cargoBuild, '--target-dir', cargoTarget]);
 const bindgenArguments = (name) => [
   '--target',
   'web',
@@ -44,7 +45,7 @@ export const bindingInputs = (name) => [
   sha256(import.meta.filename),
   sha256(path.join(import.meta.dirname, 'wasm-bindgen.mjs')),
   bindgenVersion,
-  cargoArguments,
+  cargoBuild,
   bindgenArguments(name),
   metadataArguments,
 ];

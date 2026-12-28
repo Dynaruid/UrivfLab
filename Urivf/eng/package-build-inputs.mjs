@@ -72,13 +72,18 @@ export function packageBuildInputs(root, directory, scripts) {
     },
   );
   const shaders = path.join(directory, 'assets', 'shaders');
+  // The key names its files from the workspace: it is the same wherever the workspace is and
+  // however the path to it is spelled.
+  const name = (file) => path.relative(root, file).replaceAll('\\', '/');
   const inputs = {
     tools,
     node: process.version,
     typescript: ts.version,
-    config: [...configs].sort(([a], [b]) => a.localeCompare(b)),
+    config: [...configs]
+      .map(([file, text]) => [name(file), text])
+      .sort(([a], [b]) => a.localeCompare(b)),
     manifest,
-    sources: parsed.fileNames.sort().map((file) => [file, sha256(file)]),
+    sources: parsed.fileNames.sort().map((file) => [name(file), sha256(file)]),
     dependencies: [...typeInputs].sort(([a], [b]) => a.localeCompare(b)),
     shaders: fs.existsSync(shaders) ? hashTree(shaders) : [],
     scripts: scripts.map((file) => sha256(file)),

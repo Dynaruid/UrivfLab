@@ -16,8 +16,9 @@ import {
   rustToolchain,
   thirdPartyLicenses,
 } from './rust-wasm.mjs';
+import { workspaceRoot } from './sdk-lock.mjs';
 
-const engine = path.resolve(import.meta.dirname, '../engine/femtovg-web');
+const engine = path.join(workspaceRoot, 'Urivf/engine/femtovg-web');
 const wire = path.resolve(engine, '../frame-wire');
 const name = 'femtovg-web';
 

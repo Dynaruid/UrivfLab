@@ -53,7 +53,7 @@ After choosing an app, select **Debug** or **Release**. Pass `--mode debug` or `
 
 ## Render profile
 
-When the sample lists more than one profile in `urivf.renderProfiles`, the helper shows a **Render profiles** menu after the sample on every platform. Pass `--profile` with `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2` or `graphite-webgpu` to skip it. The first entry is the app default. A sample with one profile and a non-interactive terminal without `--profile` use the app default. `--list` shows each sample's profiles.
+When the sample lists more than one profile in `urivf.renderProfiles`, the helper shows a **Render profiles** menu after the sample on every platform. Pass `--profile` with `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2` or `graphite-webgpu` to skip it. The first entry is the app default. A sample with one profile and a non-interactive terminal without `--profile` use the app default. `--list` shows each sample's profiles. The samples list all four. Because `graphite-webgpu` is among them, building a sample needs [WASI SDK 33 and other tools](../../Urivf/engine/graphite-web/README.md#build-and-test), and the first build compiles Skia.
 
 - **Web.** The helper opens and prints the preview URL with `?profile=<id>`. The page uses the app default when the URL has no `profile`. Build only does not take a profile, because the published build is the same for every profile.
 - **Tauri.** The build opens every app window at `index.html?profile=<id>` and records the profile in the package's `package.json`. `urivf run` refuses a package built with a different profile, so changing the profile rebuilds the native package. On Linux from Windows, the profile is passed to the build in WSL.
@@ -61,6 +61,7 @@ When the sample lists more than one profile in `urivf.renderProfiles`, the helpe
 ```powershell
 npm run deploy "--" --target windows --app Cupertino2 --profile femtovg-webgpu
 npm run deploy "--" --target android --app Testbed3 --mode debug --profile femtovg-webgl2
+npm run deploy "--" --target web --app Testbed3 --mode release --profile graphite-webgpu
 ```
 
 [Render profiles](../../Urivf/sdk/tooling/cli/README.md#web-rendering-and-cross-origin-isolation)

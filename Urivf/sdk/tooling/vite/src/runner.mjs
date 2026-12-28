@@ -22,7 +22,7 @@ import {
   rendererPackages,
 } from '@urivf/tooling-contracts/web-runtime';
 import { supplyVersions } from '@urivf/tooling-contracts/supply-versions';
-import { fileTree, localFile } from '@urivf/tooling-contracts/node-files';
+import { canonicalPath, fileTree, localFile } from '@urivf/tooling-contracts/node-files';
 import { generateAppLocalizations } from './localizations.mjs';
 
 export { generateAppLocalizations };
@@ -85,7 +85,8 @@ export const appPath = (app, file) => localFile(app, file.slice(2));
 export const relative = (directory, file) => path.relative(directory, file).replaceAll('\\', '/');
 
 export function readApp(app) {
-  app = fs.realpathSync(app);
+  // Every path of a build comes from this one, in the spelling of the file system.
+  app = canonicalPath(fs.realpathSync(app));
   const { urivf, name, version } = readJson(path.join(app, 'package.json'));
   const config = defineConfig(urivf);
   if (typeof name !== 'string' || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name))

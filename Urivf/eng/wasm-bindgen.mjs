@@ -3,8 +3,9 @@ import path from 'node:path';
 import { bindgenVersion } from '@urivf/tooling-contracts/backend-supply';
 import { capture, execute } from '../sdk/tooling/cli/src/commands.mjs';
 import { ensureDirectory } from '../sdk/tooling/cli/src/publication.mjs';
+import { workspaceRoot } from './sdk-lock.mjs';
 
-const root = path.resolve(import.meta.dirname, '../platform');
+const root = path.join(workspaceRoot, 'Urivf/platform');
 const directory = path.resolve(root, '../.cache/wasm-bindgen-cli');
 const local = path.join(
   directory,

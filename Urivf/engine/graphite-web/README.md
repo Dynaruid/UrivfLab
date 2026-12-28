@@ -60,7 +60,7 @@ Text, emoji, color layers and turned text have the same pixels. The rest differs
 
 ## Build and test
 
-Skia is compiled from source, so `npm run build:sdk` leaves the module alone. An app that lists `graphite-webgpu` builds it through `npm run build` or `npm run prepare:sample`; to build it alone, run at the repository root:
+Skia is compiled from source, so `npm run build:sdk` leaves the module alone. An app that lists `graphite-webgpu` builds it through `npm run build` or `npm run prepare:sample`. Every sample in this repository lists it, so building a sample needs the tools below. To build the module alone, run at the repository root:
 
 ```powershell
 npm run build --workspace @urivf/graphite-web

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { t as readTar } from 'tar';
+import { listSync } from 'tar';
 import { backendCrates } from '../sdk/tooling/contracts/src/backend-supply.mjs';
 import { assertInstalledSupply } from '../sdk/tooling/contracts/src/installed-supply.cjs';
 import {
@@ -51,20 +51,18 @@ function currentInstall(app, expected, installed) {
 function archiveInventory(archive) {
   const files = [];
   const seen = new Set();
-  readTar({
+  listSync({
     file: archive,
-    sync: true,
     strict: true,
-    onReadEntry(entry) {
+    onEntry(entry) {
       if (!entry.path.startsWith('package/') || entry.type !== 'File')
         throw Error('Unexpected SDK archive entry: ' + entry.path);
       const name = relativeFile(entry.path.slice('package/'.length));
       if (seen.has(name.toLowerCase())) throw Error('Duplicate SDK archive entry: ' + name);
       seen.add(name.toLowerCase());
       const hash = createHash('sha256');
-      entry.on('data', (chunk) => hash.update(chunk));
-      entry.on('end', () => files.push([name, entry.size, hash.digest('hex')]));
-      entry.resume();
+      for (const chunk of entry.body) hash.update(chunk);
+      files.push([name, entry.size, hash.digest('hex')]);
     },
   });
   if (!files.some(([name]) => name === 'package.json'))

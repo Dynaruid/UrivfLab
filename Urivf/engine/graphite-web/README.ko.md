@@ -60,7 +60,7 @@
 
 ## 빌드와 테스트
 
-Skia를 소스에서 컴파일하므로 `npm run build:sdk`는 이 모듈을 빌드하지 않습니다. `graphite-webgpu`를 선언한 앱은 `npm run build`나 `npm run prepare:sample`에서 함께 빌드합니다. 모듈만 빌드하려면 저장소 루트에서 실행합니다.
+Skia를 소스에서 컴파일하므로 `npm run build:sdk`는 이 모듈을 빌드하지 않습니다. `graphite-webgpu`를 선언한 앱은 `npm run build`나 `npm run prepare:sample`에서 함께 빌드합니다. 저장소의 샘플은 모두 이 프로필을 선언하므로 샘플을 빌드하려면 아래 도구가 필요합니다. 모듈만 빌드하려면 저장소 루트에서 실행합니다.
 
 ```powershell
 npm run build --workspace @urivf/graphite-web

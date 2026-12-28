@@ -147,9 +147,13 @@ test('urivf create installs the renderer of the profiles it is given', (t) => {
     Object.keys(manifest.dependencies).filter((name) =>
       Object.values(rendererPackages).includes(name),
     );
+  // The template lists Ganesh, which stays the default, and Graphite.
   const plain = created('Default');
-  assert.equal(plain.urivf.renderProfiles, undefined);
-  assert.deepEqual(renderers(plain), ['@urivf/skia-web']);
+  assert.deepEqual(plain.urivf.renderProfiles, [...ganesh, ...graphite]);
+  assert.deepEqual(renderers(plain), ['@urivf/skia-web', '@urivf/graphite-web']);
+  const single = created('Ganesh', ganesh);
+  assert.deepEqual(single.urivf.renderProfiles, ganesh);
+  assert.deepEqual(renderers(single), ['@urivf/skia-web']);
   const gpu = created('femtovg', femtovg);
   assert.deepEqual(gpu.urivf.renderProfiles, femtovg);
   assert.deepEqual(renderers(gpu), ['@urivf/femtovg-web']);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
 import path from 'node:path';
-import { x as extract } from 'tar';
+import { extractSync } from 'tar';
 import {
   backendCrates,
   backendHash,
@@ -122,10 +122,9 @@ export function supplyRust(app, names, archives) {
       const output = ensureDirectory(path.join(unpack, name));
       let total = 0;
       const seen = new Set();
-      extract({
+      extractSync({
         cwd: output,
         file: archives[name],
-        sync: true,
         strict: true,
         strip: 1,
         filter(file, entry) {

@@ -36,7 +36,7 @@ Compatible `build()` edits in app-owned TypeScript widgets reload in the current
 
 ### Compare render profiles
 
-Append `?profile=femtovg-webgpu&renderMode=direct` or `?profile=femtovg-webgl2&renderMode=direct` to the Testbed 3 Web URL. Clear the query and reload to return to Ganesh. In another app, set `urivf.renderProfiles` in package.json and rebuild. The first entry is the default. Omitting the list ships Ganesh alone. The samples do not list `graphite-webgpu`, because building it compiles Skia and needs [more tools](Urivf/engine/graphite-web/README.md#build-and-test); add it to the list to try it.
+Append `?profile=femtovg-webgpu&renderMode=direct`, `?profile=femtovg-webgl2&renderMode=direct` or `?profile=graphite-webgpu&renderMode=direct` to the Testbed 3 Web URL. Clear the query and reload to return to Ganesh. In another app, set `urivf.renderProfiles` in package.json and rebuild. The first entry is the default. Omitting the list ships Ganesh alone. The samples list all four profiles, and an app made by `urivf create` lists `ganesh-webgl2` and `graphite-webgpu`. Building a sample that lists `graphite-webgpu` compiles Skia and needs [the WASI SDK and other tools](Urivf/engine/graphite-web/README.md#build-and-test). Remove `graphite-webgpu` from the sample's list to build without them.
 
 ```json
 { "renderProfiles": ["ganesh-webgl2", "femtovg-webgpu", "femtovg-webgl2", "graphite-webgpu"] }

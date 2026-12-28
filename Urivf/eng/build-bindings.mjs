@@ -17,10 +17,10 @@ import {
   removeDirectory,
   withSignals,
 } from '../sdk/tooling/cli/src/publication.mjs';
-import { withSdkLock } from './sdk-lock.mjs';
+import { withSdkLock, workspaceRoot } from './sdk-lock.mjs';
 import { wasmBindgenCommand } from './wasm-bindgen.mjs';
 
-const root = path.resolve(import.meta.dirname, '../sdk/bindings');
+const root = path.join(workspaceRoot, 'Urivf/sdk/bindings');
 const dist = path.join(root, 'dist');
 const stateFile = path.resolve(root, '../.cache/binding-parser.json');
 const inputs = () =>

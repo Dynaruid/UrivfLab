@@ -28,6 +28,7 @@ npm run run:web "--" --port 5393
 | Ganesh WebGL2 | `http://127.0.0.1:5393/?profile=ganesh-webgl2` |
 | femtovg WebGPU | `http://127.0.0.1:5393/?profile=femtovg-webgpu&renderMode=direct` |
 | femtovg WebGL2 | `http://127.0.0.1:5393/?profile=femtovg-webgl2&renderMode=direct` |
+| Graphite WebGPU | `http://127.0.0.1:5393/?profile=graphite-webgpu&renderMode=direct` |
 
 ## 레이어 합성과 확인값
 

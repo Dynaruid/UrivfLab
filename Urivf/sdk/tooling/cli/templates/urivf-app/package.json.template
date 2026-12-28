@@ -45,6 +45,7 @@
     "schema": "urivf.app/v4",
     "packages": ["@urivf/material", "@urivf/cupertino", "@urivf/example-counter"],
     "name": "UrivfTestbed",
+    "renderProfiles": ["ganesh-webgl2", "graphite-webgpu"],
     "appEntry": "./src/index.tsx",
     "appEntryExport": "App",
     "assets": [

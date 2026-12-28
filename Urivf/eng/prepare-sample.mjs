@@ -14,7 +14,7 @@ import { checkRustPackages } from './build-supply.mjs';
 import { backendCrates } from '../sdk/tooling/contracts/src/backend-supply.mjs';
 import { featureNames, foregroundName } from '../sdk/tooling/contracts/src/feature-packages.mjs';
 import { rustPackages } from '../sdk/tooling/cli/src/rust-supply.mjs';
-import { sha256 } from '../sdk/tooling/contracts/src/node-files.mjs';
+import { canonicalPath, sha256 } from '../sdk/tooling/contracts/src/node-files.mjs';
 import { currentArchiveIntegrity } from '../sdk/tooling/cli/src/supply-archives.mjs';
 import {
   buildStage,
@@ -29,14 +29,13 @@ import {
   graphiteRuntimeProblem,
 } from './build-graphite.mjs';
 import { bindingParserCurrent, sdkBindings } from './build-bindings.mjs';
-import { withSdkLock } from './sdk-lock.mjs';
+import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
 import {
   workspaceBindings,
   workspaceDependencies,
   workspacePackages,
 } from './workspace-packages.mjs';
 
-const root = path.resolve(import.meta.dirname, '../..');
 const featureWorkspaces = [...workspacePackages]
   .filter(([, pkg]) => pkg.manifest.urivf?.schema === 'urivf.package/v1')
   .map(([name]) => name);
@@ -54,6 +53,8 @@ const supply = [
   'tooling-contracts',
   ...Object.keys(backendCrates),
 ];
+/** Supply leaves these out of an app that does not declare them. */
+const optional = ['widget-test'];
 const args = process.argv.slice(2);
 
 function pack(directory, names = supply) {
@@ -193,7 +194,7 @@ function currentArchive(app, manifest, name, lock) {
 }
 
 export function prepareSample(app, install, buildSignal) {
-  app = fs.realpathSync(app);
+  app = canonicalPath(fs.realpathSync(app));
   return withSdkLock(async () => {
     if (buildSignal) await buildSdk(buildSignal);
     // Both tooling modules load the SDK config validator from the current dist.
@@ -213,12 +214,15 @@ export function prepareSample(app, install, buildSignal) {
       ]);
       const selected = new Set([...rustPackages(config.targets), ...features]);
       const renderers = suppliedRenderers(config);
+      const declared = { ...manifest.devDependencies, ...manifest.dependencies };
+      // Only what supply takes: an archive it leaves out has no record to be current against,
+      // and would be packed again by every build.
       const names = supply.filter((name) =>
         Object.hasOwn(backendCrates, name) || featureWorkspaces.includes(name)
           ? selected.has(name)
           : Object.hasOwn(rendererNames, name)
             ? renderers[rendererNames[name]]
-            : true,
+            : !optional.includes(name) || Object.hasOwn(declared, fullName(name)),
       );
       if (!buildSignal) verifySource(names);
       // Skia compiles only for an app that lists its profile, once the config is known to be valid.

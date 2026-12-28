@@ -36,7 +36,7 @@ npm run run "--" --target windows
 
 ### 렌더 프로필 비교
 
-Testbed 3의 웹 주소에 `?profile=femtovg-webgpu&renderMode=direct` 또는 `?profile=femtovg-webgl2&renderMode=direct`를 붙입니다. 쿼리를 지우고 다시 열면 기본 Ganesh로 돌아갑니다. 다른 앱은 package.json의 `urivf.renderProfiles`를 아래처럼 지정하고 다시 빌드합니다. 첫 항목이 기본값이며 설정을 생략하면 Ganesh만 공급합니다. `graphite-webgpu`는 Skia를 컴파일하는 데 [도구가 더 필요해서](Urivf/engine/graphite-web/README.ko.md#빌드와-테스트) 샘플 목록에 없습니다. 써 보려면 목록에 추가합니다.
+Testbed 3의 웹 주소에 `?profile=femtovg-webgpu&renderMode=direct`, `?profile=femtovg-webgl2&renderMode=direct` 또는 `?profile=graphite-webgpu&renderMode=direct`를 붙입니다. 쿼리를 지우고 다시 열면 기본 Ganesh로 돌아갑니다. 다른 앱은 package.json의 `urivf.renderProfiles`를 아래처럼 지정하고 다시 빌드합니다. 첫 항목이 기본값이며 설정을 생략하면 Ganesh만 공급합니다. 샘플은 네 프로필을 모두 선언하고, `urivf create`로 만든 앱은 `ganesh-webgl2`와 `graphite-webgpu`를 선언합니다. `graphite-webgpu`가 있는 샘플을 빌드하면 Skia를 컴파일하므로 [WASI SDK를 비롯한 도구](Urivf/engine/graphite-web/README.ko.md#빌드와-테스트)가 필요합니다. 이 도구 없이 빌드하려면 샘플 목록에서 `graphite-webgpu`를 지웁니다.
 
 ```json
 { "renderProfiles": ["ganesh-webgl2", "femtovg-webgpu", "femtovg-webgl2", "graphite-webgpu"] }

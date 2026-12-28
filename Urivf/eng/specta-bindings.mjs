@@ -7,8 +7,9 @@ import {
   removeDirectory,
   withSignals,
 } from '../sdk/tooling/cli/src/publication.mjs';
+import { workspaceRoot } from './sdk-lock.mjs';
 
-const root = path.resolve(import.meta.dirname, '../platform');
+const root = path.join(workspaceRoot, 'Urivf/platform');
 const output = path.resolve(root, '../sdk/src/backends/generated/tauri.ts');
 const cache = ensureDirectory(path.join(root, '.cache'));
 const read = (file) => fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n');

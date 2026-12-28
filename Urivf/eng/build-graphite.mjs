@@ -18,7 +18,7 @@ import {
   rustInputFiles,
   wasmTarget,
 } from '@urivf/tooling-contracts/backend-supply';
-import { sha256 } from '@urivf/tooling-contracts/node-files';
+import { canonicalPath, sha256 } from '@urivf/tooling-contracts/node-files';
 import {
   checkGraphiteRuntimeManifest,
   graphiteRuntime,
@@ -35,17 +35,17 @@ import {
   thirdPartyLicenses,
 } from './rust-wasm.mjs';
 import { wasmBindgenCommand } from './wasm-bindgen.mjs';
-import { withSdkLock } from './sdk-lock.mjs';
+import { withSdkLock, workspaceRoot } from './sdk-lock.mjs';
 
-const engine = path.resolve(import.meta.dirname, '../engine/graphite-web');
+const engine = path.join(workspaceRoot, 'Urivf/engine/graphite-web');
 const wire = path.resolve(engine, '../frame-wire');
 const name = 'graphite-web';
 const windows = process.platform === 'win32';
 /** The release of the WASI SDK whose C++ library Skia is built with. */
 const wasiSdk = '33';
 /** Where a build looks for the WASI SDK unless `WASI_SDK_PATH` names another place. */
-const wasiSdkCache = path.resolve(import.meta.dirname, '../.cache/wasi-sdk');
-const tools = path.resolve(import.meta.dirname, '../.cache/graphite-tools');
+const wasiSdkCache = path.join(workspaceRoot, 'Urivf/.cache/wasi-sdk');
+const tools = path.join(workspaceRoot, 'Urivf/.cache/graphite-tools');
 /**
  * The runtime stays out of `dist`, which holds what TypeScript emits: neither build takes the
  * files of the other for changed output.
@@ -106,7 +106,8 @@ function version(command, args) {
  */
 function toolchain() {
   const problems = [];
-  const sdk = path.resolve(process.env.WASI_SDK_PATH ?? wasiSdkCache);
+  // Skia's build runs again when the spelling of this path changes.
+  const sdk = canonicalPath(process.env.WASI_SDK_PATH ?? wasiSdkCache);
   const release = readText(path.join(sdk, 'VERSION'))?.split('\n')[0].trim();
   const clang = path.join(sdk, 'bin', windows ? 'clang.exe' : 'clang');
   if (!release?.startsWith(wasiSdk + '.') || !fs.existsSync(clang))

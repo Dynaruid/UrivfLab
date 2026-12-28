@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util';
 import { buildModes, buildOutput } from '../../Urivf/sdk/tooling/cli/src/build-mode.mjs';
 import { execute, startOwnedCommand } from '../../Urivf/sdk/tooling/cli/src/commands.mjs';
 import { withPublicationLock, withSignals } from '../../Urivf/sdk/tooling/cli/src/publication.mjs';
+import { canonicalPath } from '../../Urivf/sdk/tooling/contracts/src/node-files.mjs';
 import {
   androidAdb,
   androidDeviceArchitecture,
@@ -20,7 +21,8 @@ import { androidTargets, iosTargets, macArchitecture } from './devices.mjs';
 import { deployWsl, wslDistributions } from './wsl-linux.mjs';
 import { configuredIosDevelopmentTeam, iosSigningTeams } from './ios-signing.mjs';
 
-const root = path.resolve(import.meta.dirname, '../..');
+// The builds start in this folder and take its spelling, which a shell may give as `c:\` or `C:\`.
+const root = canonicalPath(path.resolve(import.meta.dirname, '../..'));
 const platforms = ['web', 'windows', 'android', 'ios', 'macos', 'linux'];
 const apps = {
   Testbed3: 'sample/urivf-testbed-app-3',
