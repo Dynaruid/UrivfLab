@@ -33,7 +33,7 @@ npm run deploy "--" --target android --app Testbed3 --mode release
 
 From another directory, run `node <path-to-UrivfLab>/helpers/deploy-helper/deploy.mjs` with the same options. Use `--target` and `--app` to skip their menus. A single available mobile destination is selected automatically. For several destinations, use the menu or pass the ID from `--list` to `--device`. Use `q` or Ctrl+C to cancel, and `--dry-run` to print the commands and output location. Mobile dry runs read the destination list before printing the plan.
 
-After choosing an app, select **Debug** or **Release**. Pass `--mode debug` or `--mode release` to skip the menu. In non-interactive terminals, the default is Debug for Android and Release elsewhere. Debug builds include frontend source maps and use an output directory ending in `-debug`. The paths below show Release output except where both modes are indicated.
+After choosing an app, select **Debug** or **Release**. Press Enter for Release. Pass `--mode debug` or `--mode release` to skip the menu. In non-interactive terminals, the default is Debug for Android and Release elsewhere. Debug builds include frontend source maps and use an output directory ending in `-debug`. The paths below show Release output except where both modes are indicated.
 
 | Platform | Build and run | `--no-launch` |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ After choosing an app, select **Debug** or **Release**. Pass `--mode debug` or `
 
 ## Render profile
 
-When the sample lists more than one profile in `urivf.renderProfiles`, the helper shows a **Render profiles** menu after the sample on every platform. Pass `--profile` with `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2` or `graphite-webgpu` to skip it. The first entry is the app default. A sample with one profile and a non-interactive terminal without `--profile` use the app default. `--list` shows each sample's profiles. The samples list all four. Because `graphite-webgpu` is among them, the first build of a sample downloads the WASI SDK when it is absent and compiles Skia. It needs [a few other tools](../../Urivf/engine/graphite-web/README.md#build-and-test).
+When the sample lists more than one profile in `urivf.renderProfiles`, the helper shows a **Render profiles** menu after the sample on every platform. Pass `--profile` with `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2` or `graphite-webgpu` to skip it. The first entry is the app default, and Enter selects it. A sample with one profile and a non-interactive terminal without `--profile` use the app default. `--list` shows each sample's profiles. The samples list all four. Because `graphite-webgpu` is among them, the first build of a sample downloads the WASI SDK when it is absent and compiles Skia. It needs [a few other tools](../../Urivf/engine/graphite-web/README.md#build-and-test).
 
 - **Web.** The helper opens and prints the preview URL with `?profile=<id>`. The page uses the app default when the URL has no `profile`. Build only does not take a profile, because the published build is the same for every profile.
 - **Tauri.** The build opens every app window at `index.html?profile=<id>` and records the profile in the package's `package.json`. `urivf run` refuses a package built with a different profile, so changing the profile rebuilds the native package. On Linux from Windows, the profile is passed to the build in WSL.

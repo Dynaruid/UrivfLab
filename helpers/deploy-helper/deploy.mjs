@@ -103,7 +103,8 @@ function optionName(requested, values, flag) {
   return value;
 }
 
-async function select(items, title, flag, signal, label = String) {
+/** Ask for one of the items. An empty answer takes `fallback` when the menu has one. */
+async function select(items, title, flag, signal, label = String, fallback) {
   if (!items.length) throw new Error(`No available ${title.toLowerCase()}. Check --list.`);
   if (items.length === 1) return items[0];
   console.log(title);
@@ -113,11 +114,13 @@ async function select(items, title, flag, signal, label = String) {
   const input = createInterface({ input: process.stdin, output: process.stdout });
   const close = () => input.close();
   signal.addEventListener('abort', close, { once: true });
+  const enter = items.includes(fallback) ? `Enter for ${items.indexOf(fallback) + 1}, ` : '';
   try {
-    input.setPrompt(`Select 1-${items.length} (q to cancel) `);
+    input.setPrompt(`Select 1-${items.length} (${enter}q to cancel) `);
     input.prompt();
     for await (const answer of input) {
       const value = answer.trim();
+      if (!value && enter) return fallback;
       if (value.toLowerCase() === 'q') break;
       const index = Number(value) - 1;
       if (/^\d+$/.test(value) && index >= 0 && index < items.length) return items[index];
@@ -495,8 +498,13 @@ async function main(signal) {
     options.profile =
       optionName(options.profile, profiles, '--profile') ??
       (process.stdin.isTTY && profiles.length > 1
-        ? await select(profiles, 'Render profiles', '--profile', signal, (id) =>
-            id === profiles[0] ? `${id} (app default)` : id,
+        ? await select(
+            profiles,
+            'Render profiles',
+            '--profile',
+            signal,
+            (id) => (id === profiles[0] ? `${id} (app default)` : id),
+            profiles[0],
           )
         : undefined);
     if (options.profile) console.log(`Render profile ${options.profile}`);
@@ -504,8 +512,13 @@ async function main(signal) {
   if (options.tunnel) return deployTunnel(apps[app], options, signal);
   let device;
   options.mode ??= process.stdin.isTTY
-    ? await select(buildModes, 'Build mode', '--mode', signal, (mode) =>
-        mode === 'debug' ? 'Debug' : 'Release',
+    ? await select(
+        buildModes,
+        'Build mode',
+        '--mode',
+        signal,
+        (mode) => (mode === 'debug' ? 'Debug' : 'Release (default)'),
+        'release',
       )
     : platform === 'android'
       ? 'debug'
