@@ -15,7 +15,9 @@
 | [w7.5](#w75) | 그리기 명령과 SkSL·WGSL 효과를 완성한다. | 한 프레임에서 Skia → WGSL → Skia로 이어 그린다. 기존에 지원한 명령과 네 샘플에서 누락이 없다. |
 | [w7.6](#w76) | 공급, 화면과 성능을 비교하고 기존 구현을 제거한다. | 설치부터 배포까지 npm의 Skia만 쓰고 다른 프로필과 네이티브 앞 그림이 정상이다. |
 
-먼저 w7.1에서 로더와 한 장면을 끝까지 연결한다. 이때 기존 샘플을 실행할 수 있다면 w7.6에 쓸 기준 수치도 남긴다. w7.2에서 WGSL 앞뒤의 중간 제출도 작은 장면으로 확인한다. w7.3과 w7.4는 같은 뷰 저장소를 쓰며, w7.5에서 그 자원들을 함께 그린다. 기존 구현은 비교 근거로 쓰고 새 프로필이나 런타임 전환 스위치를 추가하지 않는다.
+**[작업 중 확인](#검증)은 Windows 타깃(`--target windows`)으로 한다.** 각 단계에서 바뀐 화면, 입력과 GPU 동작은 Tauri 앱의 WebView2에서 확인한다. Web 타깃과 독립 Chromium 검사는 w7.6의 최종 회귀 검사로 분리한다.
+
+먼저 w7.1에서 로더와 한 장면을 끝까지 연결한다. 이때 기존 Windows 샘플을 실행할 수 있다면 w7.6에서 같은 호스트와 비교할 기준 수치도 남긴다. w7.2에서 WGSL 앞뒤의 중간 제출도 작은 장면으로 확인한다. w7.3과 w7.4는 같은 뷰 저장소를 쓰며, w7.5에서 그 자원들을 함께 그린다. 기존 구현은 비교 근거로 쓰고 새 프로필이나 런타임 전환 스위치를 추가하지 않는다.
 
 <a id="선택과-범위"></a>
 
@@ -74,7 +76,7 @@
 - [`engine-module.ts`](Urivf/src/hosting/engine-module.ts)의 파일 목록 2개 가정과 `module_or_path` 초기화를 분리한다. 해시, 크기, 경로, 리디렉션 거절과 동일 런타임 중복 시작 방지는 재사용한다. femtovg는 현재의 두 파일과 wasm-bindgen 초기화를 그대로 쓴다. Graphite는 검증된 바이트를 이름으로 찾아 두 JS 모듈을 로드한다.
 - [Emscripten 팩터리](https://github.com/wcandillon/skia-wasm/blob/v0.3.0/src/ts/module.ts)에 `wasmBinary`를 넘긴다. 0.3.0 글루는 바이트가 있어도 Wasm URL을 계산한다. `blob:`에 상대 URL을 붙이지 않도록 `locateFile`도 앱의 검증된 파일 URL로 지정한다. `Skia.init`에는 같은 모듈을 반환하는 팩터리를 준다. 기본 동적 import와 중복 fetch를 피하고 임시 URL은 `finally`에서 해제한다.
 - 예전 WASI 모듈의 tail call·`exnref` 사전 검사는 제거한다. 새 모듈의 컴파일 실패와 WebGPU 미지원, 어댑터·장치·표면 오류를 분리한다. 브라우저 최저 버전은 새 배포물에서 확인한 범위만 적는다.
-- **첫 화면은 SDK로 그린다.** `graphite-webgpu`만 선언한 앱에서 실제 뷰를 열고 `clear`, 반투명 사각형, RGBA 색상표를 `stage → present → poll`까지 보낸다. DPR 1과 2에서 색과 위치, 요청 파일, 실제 WebGPU 제출을 확인한다. `index.js` 예제만 실행한 결과로 완료 처리하지 않는다.
+- **첫 화면은 SDK로 그린다.** `graphite-webgpu`만 선언한 Windows Tauri 앱에서 WebView2 뷰를 열고 `clear`, 반투명 사각형, RGBA 색상표를 `stage → present → poll`까지 보낸다. DPR 1과 2에서 색과 위치, 요청 파일, 실제 WebGPU 제출을 확인한다. `index.js` 예제만 실행한 결과로 완료 처리하지 않는다.
 
 <a id="w72"></a>
 
@@ -173,7 +175,7 @@
 | 화면과 입력 | [work5 화면 비교](history/26/12/28/work5-summary.md#화면-비교)와 같은 그룹, 네 샘플, DPR 1·1.25·2에서 픽셀 차이와 빠진 명령을 확인한다. 글자·그림자·효과의 새 차이는 원인과 영향 범위를 적는다. 기존 허용치를 바꾸어 통과시키지 않는다. |
 | 프레임 | Windows Chromium에서 Cupertino 홈, Variable Blur, Testbed 3을 1280×800, DPR 2로 각 4초씩 3회 번갈아 재고 중앙값을 쓴다. 같은 실행의 Ganesh와 비교한다. 교체 직전 실행 가능한 기존 Graphite가 있으면 해당 장면의 웹 출력만 임시로 두고 `--against`로 대조한다. 과거 수치와 당일 측정을 구분한다. |
 | 비용의 원인 | 그린 장수/rAF, 메인 스레드 ms/그린 프레임, 긴 프레임과 큐 완료 p50·p95를 나눠 적는다. 호출 수는 별도 실행으로 `createBindGroup`, draw, pass, submit, R8 업로드, `mapAsync`와 프레임 디코딩 비용을 본다. 시작 시간, 전체 런타임 raw·gzip 크기와 두 Wasm의 메모리도 비교한다. |
-| 실제 호스트 | Chromium과 Windows Tauri WebView2에서 프로필 선택, 팝업, DOM과 네이티브 앞 그림, 숨김·복구를 본다. Android Chrome과 WebView, Firefox·Safari 등은 실제로 확인한 조합만 기록한다. 데스크톱 결과를 모바일 근거로 쓰지 않는다. |
+| 실제 호스트 | Windows Tauri WebView2에서 프로필 선택, 팝업, DOM과 네이티브 앞 그림, 숨김·복구를 본다. 최종 Chromium 비교와 다른 호스트의 결과는 Windows 앱과 구분해 실제로 확인한 조합만 기록한다. |
 
 [work6b의 성능 목표](history/26/12/29/work6b-summary.md#결과)인 Ganesh 대비 메인 스레드 시간 +20% 이내, 그린 비율 차이 1%p 이내는 별도 판정한다. 공급 개선, 기능 동등성, 성능 목표 달성을 각각 보고한다. 성능 회귀는 어느 장면에서 무엇이 늘었는지 먼저 좁힌다. 업스트림의 벤치마크를 Urivf의 개선 수치로 쓰지 않는다.
 
@@ -185,15 +187,36 @@
 
 <a id="검증"></a>
 
-## 구현 후 검증
+## 검증
 
-작업 중에는 바꾼 단계에 해당하는 검사만 실행한다. 아래는 저장소 루트의 PowerShell에서 실행할 순서다. 테스트별 제한 시간은 20분이다. 브라우저 검사는 실행 도구에도 명령당 1,200,000 ms를 지정한다. 반복은 기본 3회로 하고 차이가 흔들리는 항목만 늘린다. 비교용 임시 폴더와 실행한 프로세스는 성공·실패·중단 모두 `finally`에서 정리한다. 수치와 미확인 항목은 이 문서에 요약한다.
+아래 명령은 저장소 루트의 PowerShell에서 실행한다. 테스트별 제한 시간은 20분이며 실행 도구에도 명령당 1,200,000 ms를 지정한다. 반복은 기본 3회로 하고 차이가 흔들리는 항목만 늘린다. 비교용 임시 폴더와 실행한 프로세스는 성공·실패·중단 모두 `finally`에서 정리한다. 수치와 미확인 항목은 이 문서에 요약한다.
+
+### 작업 중 Windows 앱 확인
+
+코드와 호출 경로를 먼저 검토하고 변경한 장면만 실행한다. w7.1의 Graphite 단독 앱과 별개로, 샘플을 확인할 때는 [배포 도구](helpers/deploy-helper/deploy.mjs)로 해당 앱 하나를 빌드하고 실행한다.
+
+```powershell
+npm run deploy "--" --target windows --app Testbed3 --mode release --profile graphite-webgpu
+```
+
+장면에 따라 `--app`을 `Cupertino2` 또는 `ShallowWater`로 바꾼다. Ganesh와 비교할 때는 같은 Windows 명령에서 `--profile`만 `ganesh-webgl2`로 바꾼다. 실제 창에서 선택된 렌더러와 실행 모드(Graphite는 `direct`)를 확인한다. 빌드만 성공했거나 WebView2에서 WebGPU를 열지 못했다면 해당 화면은 미확인으로 남긴다.
+
+### 빌드와 단위 검사
+
+작업 중에는 변경한 부분에 해당하는 검사만 실행한다. GPU 없는 Node 조판 등은 Windows 앱 실행과 구분해 기록한다.
 
 ```powershell
 npm run build:sdk
 npm run build --workspace @urivf/graphite-web
 node --test --test-timeout=1200000 Urivf/tests/render-profiles.test.mjs Urivf/tests/render-supply.test.mjs Urivf/tests/render-import-boundary.test.mjs Urivf/sdk/tooling/vite/tests/service-worker.test.mjs
 node --test --test-timeout=1200000 Urivf/tests/engine-display.test.mjs Urivf/tests/graphite-text.test.mjs Urivf/tests/engine-text.test.mjs Urivf/tests/webp-resize.test.mjs
+```
+
+### w7.6 최종 Web 회귀 검사
+
+Windows 앱 확인을 마친 뒤 [Web 전용 BackdropOpacity](sample/urivf-backdrop-opacity-app/package.json)를 포함한 네 샘플과 기존 Chromium 성능 기준을 비교한다. 아래 결과로 Windows 앱 확인을 대신하지 않는다.
+
+```powershell
 node Urivf/tests/femtovg-surfaces.browser.mjs --renderer graphite
 node Urivf/tests/femtovg-ganesh.browser.mjs --renderer graphite --scales 1,1.25,2
 node Urivf/tests/render-backends.browser.mjs
@@ -221,7 +244,7 @@ foreach ($scene in "home", "blur", "testbed") {
 | 단계 | 상태 | 남은 확인 |
 | --- | --- | --- |
 | 기획 | 완료 | `b6185be`의 SDK·엔진·공급 코드와 npm 0.3.0 배포 파일·타입·업스트림 소스를 대조했다. |
-| w7.1 | 미착수 | 버전 고정, 새 매니페스트, SDK 첫 화면 |
+| w7.1 | 미착수 | 버전 고정, 새 매니페스트, Windows WebView2에서 SDK 첫 화면 |
 | w7.2 | 미착수 | 제출과 반환, 다중 뷰, 장치 복구 |
 | w7.3 | 미착수 | 글자 그리기·편집, GPU 없는 조판 |
 | w7.4 | 미착수 | 이미지 코덱과 경로, 그림·캡처 수명 |
