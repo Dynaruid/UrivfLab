@@ -17,6 +17,10 @@ export const femtovg: WebEngine = Object.freeze<WebEngine>({
     surface: { webgpu: 'femtovg-webgpu', webgl2: 'femtovg-webgl2' },
   },
   sksl: false,
+  // A frame of the home of a sample is reported 6 to 12 ms after it is submitted, on WebGL2
+  // through a fence wgpu looks at when asked, and a 165 Hz display asks for a frame every
+  // 6 ms (work6a.md).
+  lateCompletion: ['webgpu', 'webgl2'],
   textInks: () => femtovgTextInks,
 });
 

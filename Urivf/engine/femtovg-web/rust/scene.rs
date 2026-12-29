@@ -16,12 +16,13 @@ use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
-use kurbo::{Affine, BezPath, Point, Rect, Shape as _, Stroke};
+use kurbo::{Affine, BezPath, Point, Rect, Shape as _, Stroke, Vec2};
 use peniko::{BlendMode, Compose, Extend, ImageQuality, Mix};
 
 use crate::effect::{self, Effect, Filter, Payload, Programs};
 use crate::geometry::{self, FillRule, PathShape, RoundedRect, Simple};
 use crate::paint::{self, BlurStyle, Brush, MaskBlur, Paint};
+use crate::pictures::{Choice, Fit, Ledger, Left, Limits, Made, Note, Probe, Uses};
 use crate::shadow::{self, BlurredShape, Shadow};
 use crate::text::{self, Paragraph};
 use crate::wire::{op, Command, Frame, Record, MAX_RECORDS};
@@ -151,6 +152,18 @@ pub trait Sink {
     /// Fills the shadow of a rectangle, a circle or a rounded rectangle, source-over.
     fn shadow(&mut self, transform: Affine, shadow: &Shadow);
     fn push_clip(&mut self, transform: Affine, shape: &Shape, rule: FillRule, anti_alias: bool);
+    /// `push_clip` for a path known to be no rectangle, rounded rectangle or oval: femtovg
+    /// cuts it from a mask of its coverage, which a surface helps it find again in the next
+    /// frame (`clips.rs`).
+    fn push_outline_clip(
+        &mut self,
+        transform: Affine,
+        shape: &Shape,
+        rule: FillRule,
+        anti_alias: bool,
+    ) {
+        self.push_clip(transform, shape, rule, anti_alias);
+    }
     fn pop_clip(&mut self);
     /// A group composited with `blend` and `opacity`, clipped to `clip` when given.
     fn push_layer(
@@ -174,6 +187,9 @@ pub trait Sink {
         sigmas: (f64, f64),
     );
     fn pop_layer(&mut self);
+    /// Puts the texture the surface keeps of a picture on these whole pixels of the target, a
+    /// pixel of it on each. Only a frame built with the ledger of those textures draws one.
+    fn picture(&mut self, _picture: u32, _bounds: Rect) {}
 }
 
 /// Glyphs of one font at one size, each `[id, x, y]` in the run's local space.
@@ -409,7 +425,8 @@ impl fmt::Display for PictureError {
 
 #[derive(Debug, Default)]
 pub struct Pictures {
-    entries: HashMap<u32, (f64, Frame)>,
+    /// Each with what a frame found out about keeping a texture of it.
+    entries: HashMap<u32, (f64, Frame, RefCell<Option<Note>>)>,
     records: usize,
 }
 
@@ -425,13 +442,14 @@ impl Pictures {
             return Err(PictureError::Budget { records });
         }
         self.records = records;
-        self.entries.insert(id, (generation, frame));
+        self.entries
+            .insert(id, (generation, frame, RefCell::new(None)));
         Ok(())
     }
 
     pub fn remove(&mut self, id: u32) -> bool {
         match self.entries.remove(&id) {
-            Some((_, frame)) => {
+            Some((_, frame, _)) => {
                 self.records -= frame.records.len();
                 true
             }
@@ -451,8 +469,20 @@ impl Pictures {
     fn get(&self, id: u32, generation: f64) -> Option<&Frame> {
         self.entries
             .get(&id)
-            .filter(|(current, _)| *current == generation)
-            .map(|(_, frame)| frame)
+            .filter(|(current, ..)| *current == generation)
+            .map(|(_, frame, _)| frame)
+    }
+
+    /// What is known of the picture drawn at `scale`.
+    fn note(&self, id: u32, scale: f64) -> Option<Note> {
+        let (.., note) = self.entries.get(&id)?;
+        note.borrow().clone().filter(|note| note.scale == scale)
+    }
+
+    fn set_note(&self, id: u32, note: Note) {
+        if let Some((.., kept)) = self.entries.get(&id) {
+            *kept.borrow_mut() = Some(note);
+        }
     }
 }
 
@@ -573,15 +603,35 @@ struct Builder<'a, S: Composer> {
     glyph_fault: Option<(u32, String)>,
     /// Whether a picture needs its containing layer isolated, by identity.
     picture_targets: RefCell<HashMap<u32, bool>>,
+    /// The textures the surface keeps of pictures, and what this frame may keep.
+    keeping: Option<(&'a Ledger, Limits)>,
+    /// What the frame does with those textures.
+    uses: Uses,
+    /// The images drawn so far, each as the surface holds it.
+    sampled: RefCell<Vec<(u32, ImageInfo)>>,
 }
 
 /// Draws `frame` into `sink`, or explains why it cannot.
+#[cfg(test)]
 pub fn build<S: Composer>(
     frame: &Frame,
     library: &Library,
     placement: Placement,
     sink: &mut S,
 ) -> Result<Outcome, SceneError> {
+    build_keeping(frame, library, placement, sink, None).map(|(outcome, _)| outcome)
+}
+
+/// Draws `frame` as `build` does, and its unchanged pictures from the textures `keeping` has
+/// of them (`pictures.rs`). Returns what the frame did with those textures too, for the
+/// ledger to take when the frame is drawn.
+pub fn build_keeping<S: Composer>(
+    frame: &Frame,
+    library: &Library,
+    placement: Placement,
+    sink: &mut S,
+    keeping: Option<(&Ledger, Limits)>,
+) -> Result<(Outcome, Uses), SceneError> {
     let mut builder = Builder {
         sink,
         library,
@@ -602,6 +652,12 @@ pub fn build<S: Composer>(
         unsupported: Unsupported::default(),
         glyph_fault: None,
         picture_targets: RefCell::new(HashMap::new()),
+        keeping,
+        uses: Uses {
+            bytes: keeping.map_or(0, |(_, limits)| limits.bytes),
+            ..Uses::default()
+        },
+        sampled: RefCell::new(Vec::new()),
     };
     if !placement.whole {
         builder.sink.push_clip(
@@ -626,7 +682,8 @@ pub fn build<S: Composer>(
     }
     builder.outcome.paragraphs.sort_unstable();
     builder.outcome.paragraphs.dedup();
-    Ok(builder.outcome)
+    builder.uses.records += builder.expanded;
+    Ok((builder.outcome, builder.uses))
 }
 
 /// Cuts cannot cross a femtovg layer. Isolate a parent if any descendant needs a snapshot.
@@ -733,12 +790,188 @@ impl<S: Composer> Builder<'_, S> {
     }
 
     fn texture(&self, id: u32, generation: f64) -> Result<ImageInfo, SceneError> {
-        self.library
+        let image = self
+            .library
             .images
             .get(&id)
             .filter(|image| image.generation == generation)
             .copied()
-            .ok_or(SceneError::MissingImage { id, generation })
+            .ok_or(SceneError::MissingImage { id, generation })?;
+        self.sampled.borrow_mut().push((id, image));
+        Ok(image)
+    }
+
+    /// Draws a picture apart: through `transform` into a texture of `size` pixels, or, without
+    /// a size, onto any pixels to learn which it covers. Returns its draws, what they came to
+    /// and the images among them, or `None` for a picture that holds what only a frame draws.
+    fn record(
+        &mut self,
+        id: u32,
+        picture: &Frame,
+        depth: usize,
+        transform: Affine,
+        size: Option<(u32, u32)>,
+    ) -> Result<Option<(crate::draws::DrawList, Outcome, Vec<(u32, ImageInfo)>)>, SceneError> {
+        let mut probe = Probe::new(size);
+        let content = size.map_or(Rect::new(-1e9, -1e9, 1e9, 1e9), |(width, height)| {
+            Rect::new(0.0, 0.0, width.into(), height.into())
+        });
+        let mut path = self.path.clone();
+        path.push(id);
+        let mut builder = Builder {
+            sink: &mut probe,
+            library: self.library,
+            space: Space {
+                content,
+                clip_bounds: Vec::new(),
+            },
+            whole: false,
+            largest: self.largest,
+            transform,
+            clips: 0,
+            // A clear in a picture is never the first draw of its frame.
+            root_clips: usize::MAX,
+            blocked: false,
+            saves: Vec::new(),
+            expanded: 0,
+            path,
+            outcome: Outcome::default(),
+            unsupported: Unsupported::default(),
+            glyph_fault: None,
+            picture_targets: RefCell::new(HashMap::new()),
+            keeping: None,
+            uses: Uses::default(),
+            sampled: RefCell::new(Vec::new()),
+        };
+        let result = builder.run(picture, depth + 1);
+        builder.unwind(0, 0);
+        self.uses.records += builder.expanded;
+        result?;
+        let whole = builder.unsupported.count == 0 && builder.glyph_fault.is_none();
+        let (outcome, sampled) = (builder.outcome, builder.sampled.into_inner());
+        Ok((whole && !probe.refused).then(|| (probe.list, outcome, sampled)))
+    }
+
+    /// What a texture of the picture at `scale` would hold, found out the first time a frame
+    /// draws the picture again, or why the picture is drawn command by command.
+    fn fit(
+        &mut self,
+        id: u32,
+        picture: &Frame,
+        depth: usize,
+        scale: f64,
+    ) -> Result<Result<Rc<Fit>, Left>, SceneError> {
+        if let Some(note) = self.library.pictures.note(id, scale) {
+            return Ok(note.fit);
+        }
+        let recorded = self.record(id, picture, depth, Affine::scale(scale), None)?;
+        let fit = recorded.ok_or(Left::Framed).and_then(|(list, mut outcome, mut images)| {
+            outcome.paragraphs.sort_unstable();
+            outcome.paragraphs.dedup();
+            let paragraphs = outcome.paragraphs.iter().filter_map(|id| {
+                let (generation, _) = self.library.paragraphs.get(id)?;
+                Some((*id, *generation))
+            });
+            images.sort_unstable_by_key(|(id, _)| *id);
+            images.dedup_by_key(|(id, _)| *id);
+            Fit::of(&list, outcome.drawn, outcome.glyphs, paragraphs.collect(), images)
+        });
+        let fit = fit.map(Rc::new);
+        let note = Note {
+            scale,
+            fit: fit.clone(),
+        };
+        self.library.pictures.set_note(id, note);
+        Ok(fit)
+    }
+
+    /// Draws a picture from the texture the surface keeps of it, or into the texture the frame
+    /// makes of it. `false` leaves the picture to be drawn command by command.
+    fn paste(&mut self, id: u32, picture: &Frame, depth: usize) -> Result<bool, SceneError> {
+        if self.keeping.is_none() || self.blocked || !self.drawing() {
+            return Ok(false);
+        }
+        match self.kept(id, picture, depth)? {
+            Ok(()) => Ok(true),
+            Err(why) => {
+                self.uses.left[why as usize] += 1;
+                Ok(false)
+            }
+        }
+    }
+
+    fn kept(
+        &mut self,
+        id: u32,
+        picture: &Frame,
+        depth: usize,
+    ) -> Result<Result<(), Left>, SceneError> {
+        let Some((ledger, limits)) = self.keeping else {
+            return Ok(Err(Left::New));
+        };
+        // A texture stands for a picture that only moves and grows alike both ways.
+        let [a, b, c, d, e, f] = self.transform.as_coeffs();
+        let upright = b == 0.0 && c == 0.0 && a > 0.0 && (a - d).abs() <= 1e-9 * a;
+        if !upright || !(e.abs() < 1e7 && f.abs() < 1e7) {
+            return Ok(Err(Left::Turned));
+        }
+        let (scale, at) = (a, Vec2::new(e, f));
+        self.uses.seen.push((id, scale, at));
+        if !ledger.drew(id, scale) {
+            return Ok(Err(Left::New));
+        }
+        let fit = match self.fit(id, picture, depth, scale)? {
+            Ok(fit) => fit,
+            Err(why) => return Ok(Err(why)),
+        };
+        // What it draws must still be what the surface holds: drawn command by command, a
+        // picture without one of them fails the frame.
+        let library = self.library;
+        let held = fit.paragraphs.iter().all(|(id, generation)| {
+            library
+                .paragraphs
+                .get(id)
+                .is_some_and(|(current, _)| current == generation)
+        }) && fit
+            .images
+            .iter()
+            .all(|(id, image)| library.images.get(id) == Some(image));
+        if !held {
+            return Ok(Err(Left::New));
+        }
+        let bounds = match ledger.choose(id, &fit, scale, at, limits, &self.uses) {
+            Choice::Draw(why) => return Ok(Err(why)),
+            Choice::Paste(bounds, exact) => {
+                self.uses.pasted.push(id);
+                self.uses.shifted += u32::from(!exact);
+                bounds
+            }
+            Choice::Make(phase, bounds) => {
+                let size = (fit.bounds.width() as u32, fit.bounds.height() as u32);
+                let corner = Vec2::new(fit.bounds.x0, fit.bounds.y0);
+                let transform = Affine::translate(phase - corner) * Affine::scale(scale);
+                let Some((list, ..)) = self.record(id, picture, depth, transform, Some(size))?
+                else {
+                    return Ok(Err(Left::Framed));
+                };
+                self.uses.made.push(Made {
+                    picture: id,
+                    scale,
+                    phase,
+                    bounds: fit.bounds,
+                    list,
+                });
+                bounds
+            }
+        };
+        self.uses.pixels += bounds.area();
+        self.sink.picture(id, bounds);
+        self.outcome.drawn += fit.drawn;
+        self.outcome.glyphs += fit.glyphs;
+        self.outcome
+            .paragraphs
+            .extend(fit.paragraphs.iter().map(|(id, _)| *id));
+        Ok(Ok(()))
     }
 
     /// The style a paint draws with over `bounds` (local), its image shader resolved to a
@@ -1101,8 +1334,13 @@ impl<S: Composer> Builder<'_, S> {
             shape
         };
         if self.drawing() {
-            self.sink
-                .push_clip(self.transform, &shape, rule, anti_alias);
+            if simple.is_none() && matches!(shape, Shape::Path(_)) {
+                self.sink
+                    .push_outline_clip(self.transform, &shape, rule, anti_alias);
+            } else {
+                self.sink
+                    .push_clip(self.transform, &shape, rule, anti_alias);
+            }
             self.clips += 1;
             let bounds = self.transform.transform_rect_bbox(shape.bounds());
             self.space.clip_bounds.push(self.visible().intersect(bounds));
@@ -1269,7 +1507,7 @@ impl<S: Composer> Builder<'_, S> {
             }
             // A backdrop inside needs the layer drawn apart, so its blur is an effect pass.
             Some(Filter::Blur(x, y)) if reads => Some(Effect {
-                steps: effect::gaussian(x, y),
+                steps: effect::gaussian(x, y, self.transform.as_coeffs()[0]),
                 added: Vec::new(),
                 bounds: None,
                 padding: 3.0 * x.max(y),
@@ -1486,7 +1724,7 @@ impl<S: Composer> Builder<'_, S> {
             // Without a filter it is a plain layer of its children.
             None => return self.save_layer(frame, index, records, command),
             Some(Filter::Blur(x, y)) => Source::Effect(Effect {
-                steps: effect::gaussian(x, y),
+                steps: effect::gaussian(x, y, self.transform.as_coeffs()[0]),
                 added: Vec::new(),
                 bounds: None,
                 padding: 3.0 * x.max(y),
@@ -2248,6 +2486,9 @@ impl<S: Composer> Builder<'_, S> {
                             id: record.id,
                             generation: record.generation,
                         })?;
+                    if self.paste(record.id, nested, depth)? {
+                        continue;
+                    }
                     let (saves, clips) = (self.saves.len(), self.clips);
                     self.save(Layer::None);
                     self.path.push(record.id);

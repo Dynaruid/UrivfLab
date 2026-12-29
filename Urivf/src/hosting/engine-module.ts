@@ -234,6 +234,34 @@ export interface EngineTextureStats {
   /** Textures made of images since the surface was opened, where a draw makes them. */
   readonly uploads: number;
   readonly uploadBytes: number;
+  /**
+   * Textures the surface keeps of pictures that frames draw again unchanged, such as the cards
+   * of a list, and the bytes they take with a stencil each. A frame puts such a texture in
+   * place instead of drawing what the picture holds.
+   */
+  readonly keptPictures: number;
+  readonly keptPictureBytes: number;
+  /**
+   * Since the surface was opened: pictures drawn from such a texture, textures made, and
+   * pictures drawn at the whole pixel nearest to where they lay while they moved.
+   */
+  readonly keptPicturesDrawn: number;
+  readonly keptPicturesMade: number;
+  readonly keptPicturesShifted: number;
+  /**
+   * Since the surface was opened: clips that are no rectangle and moved by a part of a pixel,
+   * which femtovg cuts from the mask of the frame before, put the nearest whole pixels away.
+   */
+  readonly clipsShifted: number;
+  /**
+   * Of the last frame: pictures a texture could stand for, those an earlier frame drew at the
+   * same size, those drawn from a texture, textures made, pictures drawn off their place,
+   * pixels drawn from textures, and records of the frame and its pictures that were read.
+   * Then the pictures drawn command by command, by why: turned or stretched, new at this size,
+   * holding what only a frame draws, blending with what is under them, too plain to be worth
+   * a texture, and too large.
+   */
+  readonly framePictures: readonly number[];
 }
 
 /** A rectangle of a laid-out text and the direction of the text in it. */
@@ -1135,6 +1163,13 @@ export function bindEngineModule(
             shapesBlurred = 0,
             uploads = 0,
             uploadBytes = 0,
+            keptPictures = 0,
+            keptPictureBytes = 0,
+            keptPicturesDrawn = 0,
+            keptPicturesMade = 0,
+            keptPicturesShifted = 0,
+            clipsShifted = 0,
+            ...framePictures
           ] = open ? call(() => surface.take_texture_stats()) : [];
           return {
             images,
@@ -1150,6 +1185,13 @@ export function bindEngineModule(
             shapesBlurred,
             uploads,
             uploadBytes,
+            keptPictures,
+            keptPictureBytes,
+            keptPicturesDrawn,
+            keptPicturesMade,
+            keptPicturesShifted,
+            clipsShifted,
+            framePictures,
           };
         },
         registerProgram(id, program) {

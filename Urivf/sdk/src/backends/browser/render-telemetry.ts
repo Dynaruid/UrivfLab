@@ -45,6 +45,20 @@ export class WebRenderTelemetry {
   private readonly unsupportedReasons = new Set<string>();
   /** Image texture bytes a femtovg or Graphite surface holds. */
   textureBytes = 0;
+  /**
+   * Textures a femtovg surface keeps of pictures that frames draw again unchanged: how many,
+   * their bytes, and since the surface was opened the pictures drawn from one, the textures
+   * made, the pictures drawn at the whole pixel nearest to where they lay, and the clips put
+   * whole pixels from where the frame before put them.
+   */
+  keptPictures: readonly number[] = Object.freeze([0, 0, 0, 0, 0, 0]);
+  /**
+   * Of the last frame of a femtovg surface: pictures a texture could stand for, those an
+   * earlier frame drew at the same size, those drawn from a texture, textures made, pictures
+   * drawn off their place, pixels drawn from textures, and records read; then the pictures
+   * drawn command by command, by why (see `EngineTextureStats.framePictures`).
+   */
+  framePictures: readonly number[] = Object.freeze([]);
   /** Distinct visible paragraphs summed over accepted frames and surfaces. */
   paragraphRequests = 0;
   /** Glyphs a femtovg surface drew from layouts, summed the same way. Graphite tells none. */
@@ -195,6 +209,8 @@ export class WebRenderTelemetry {
       unsupportedOpcodes: Object.freeze([...this.unsupportedOpcodes].sort((a, b) => a - b)),
       unsupportedReasons: Object.freeze([...this.unsupportedReasons].sort()),
       textureBytes: this.textureBytes,
+      keptPictures: this.keptPictures,
+      framePictures: this.framePictures,
       paragraphRequests: this.paragraphRequests,
       glyphs: this.glyphs,
       effects: Object.freeze({ ...this.effects }),

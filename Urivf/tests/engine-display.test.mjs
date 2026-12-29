@@ -141,6 +141,15 @@ class Surface {
       shapePicturesDrawn: 0,
       shapePicturesMade: 0,
       shapesBlurred: 0,
+      uploads: 0,
+      uploadBytes: 0,
+      keptPictures: 0,
+      keptPictureBytes: 0,
+      keptPicturesDrawn: 0,
+      keptPicturesMade: 0,
+      keptPicturesShifted: 0,
+      clipsShifted: 0,
+      framePictures: [],
     };
   }
   submit(bytes, target) {
@@ -282,9 +291,9 @@ engineTest(
     display.setVisible(false);
     assert.deepEqual(display.submit(frame(metrics), lease), { status: 'rejected', reason: 'busy' });
     display.setVisible(true);
-    // Two frames in flight fill the display.
-    display.submit(frame(metrics), new Lease());
-    display.submit(frame(metrics), new Lease());
+    // Two frames in flight fill the display, or three where completion is reported late.
+    const late = renderer.engine.lateCompletion?.includes(lastApi(renderer)) ? 1 : 0;
+    for (let i = 0; i < 2 + late; i++) display.submit(frame(metrics), new Lease());
     assert.deepEqual(display.submit(frame(metrics), lease), { status: 'rejected', reason: 'busy' });
     surfaces[0].complete();
     display.pollCompletedFrames();
@@ -294,9 +303,45 @@ engineTest(
       status: 'rejected',
       reason: 'oversize',
     });
-    assert.equal(surfaces[0].submits.length, 2);
+    assert.equal(surfaces[0].submits.length, 2 + late);
     assert.equal(lease.holder, 'caller');
     display.dispose();
+  },
+);
+
+engineTest(
+  'a late report of completion lets a third frame through only while the oldest is young',
+  async (_, renderer) => {
+    const late = renderer.engine.lateCompletion ?? [];
+    for (const api of Object.keys(renderer.profiles)) {
+      let now = 1000;
+      const { display, surfaces, metrics } = await open(renderer, api, { now: () => now });
+      // The frame clock asks every 6 ms, as a 165 Hz display does, and a frame takes 4 ms.
+      const tick = (time) => ((now = time), display.pollCompletedFrames());
+      for (let time = 1000; time <= 1036; time += 6) tick(time);
+      const submit = (time) => ((now = time), display.submit(frame(metrics), new Lease()).status);
+      const [surface] = surfaces;
+      assert.equal(submit(1040), 'accepted');
+      tick(1042);
+      assert.equal(submit(1046), 'accepted');
+      tick(1048);
+      // The first frame is 8 ms old: its report is late, not the GPU.
+      assert.equal(display.canBuildFrame(), late.includes(api), api);
+      if (late.includes(api)) {
+        // Built while there was room, the frame is taken although the first is now 12 ms old.
+        assert.equal(submit(1052), 'accepted');
+        tick(1054);
+        assert.equal(display.canBuildFrame(), false, 'three frames fill the display');
+        surface.done.push(surface.submits[0].sequence);
+        tick(1060);
+        // Two wait again, and the older of them for more than two intervals: the GPU is behind.
+        assert.equal(display.canBuildFrame(), false);
+        surface.done.push(surface.submits[1].sequence);
+        tick(1066);
+        assert.equal(display.canBuildFrame(), true);
+      } else assert.equal(submit(1052), 'rejected');
+      display.dispose();
+    }
   },
 );
 

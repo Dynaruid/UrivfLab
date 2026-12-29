@@ -22,11 +22,12 @@ export const cargoBuild = Object.freeze([
   wasmTarget,
 ]);
 export const cargoArguments = Object.freeze([...cargoBuild, '--target-dir', cargoTarget]);
-const bindgenArguments = (name) => [
+const bindgenArguments = (name, names = false) => [
   '--target',
   'web',
   '--no-typescript',
-  '--remove-name-section',
+  // A module that keeps its names is for a profiler: `named-runtime.mjs` makes one.
+  ...(names ? [] : ['--remove-name-section']),
   '--remove-producers-section',
   '--out-name',
   name,
@@ -142,9 +143,10 @@ export function thirdPartyLicenses(wasm, crates, libraries = []) {
 
 /**
  * Binds the compiled `crate` for the browser and moves its script and module into `output`,
- * which must not exist, under the two names of `files`.
+ * which must not exist, under the two names of `files`. With `names` the module keeps the
+ * names of its functions, and is larger for it; the script is the same either way.
  */
-export function bindModule({ engine, crate, name, files: [script, wasm], output }) {
+export function bindModule({ engine, crate, name, files: [script, wasm], output, names }) {
   const tool = findWasmBindgen();
   if (!tool) throw Error(expectedBindgen + ' is absent; run npm run build:sdk to install it');
   const staged = fs.mkdtempSync(path.join(path.dirname(output), 'bindgen-'));
@@ -152,7 +154,7 @@ export function bindModule({ engine, crate, name, files: [script, wasm], output 
     capture(
       tool,
       [
-        ...bindgenArguments(name),
+        ...bindgenArguments(name, names),
         '--out-dir',
         staged,
         path.join(cargoTarget, wasmTarget, 'release', crate + '.wasm'),

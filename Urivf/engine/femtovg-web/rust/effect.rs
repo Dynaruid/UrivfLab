@@ -357,7 +357,7 @@ pub fn image_filter(rows: &[Record], scale: f64) -> Result<Option<Filter>, Refus
         | code::DILATE
         | code::ERODE => {
             reader.at = 0;
-            let steps = reader.chain(0)?;
+            let steps = sized(reader.chain(0)?);
             let padding = steps
                 .iter()
                 .filter(|step| step.program == GAUSSIAN_BLUR)
@@ -525,18 +525,61 @@ pub fn variable_blur(blur: &VariableBlur, scale: f64, single: bool) -> Effect {
     effect
 }
 
-/// Blur steps along x, then y, for sigmas in local units.
-pub fn gaussian(sigma_x: f64, sigma_y: f64) -> Vec<Step> {
-    [(sigma_x, 0.0), (sigma_y, 1.0)]
+/// Device sigmas from which a Gaussian blur reads a quarter-size copy, and a sixteenth-size
+/// one. The copy still holds a sigma of two pixels, so enlarging it shows nothing of its size,
+/// and a pass reads a few pixels along its axis where it read six sigmas of them.
+const REDUCED_FROM: (f64, f64) = (8.0, 32.0);
+
+/// Blur steps along x, then y, for sigmas in local units drawn at `scale` device pixels each.
+/// A blur that is wide along both axes first draws its input smaller, as Skia does.
+pub fn gaussian(sigma_x: f64, sigma_y: f64, scale: f64) -> Vec<Step> {
+    let least = sigma_x.min(sigma_y) * scale.abs();
+    let sizes: &[f64] = match least {
+        least if least >= REDUCED_FROM.1 => &[0.25, 0.0625],
+        least if least >= REDUCED_FROM.0 => &[0.25],
+        _ => &[],
+    };
+    let resolution = sizes.last().copied().unwrap_or(1.0);
+    // No ramp, and the share of a level of a variable blur whole: see `variable_blur`.
+    let whole = [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0].into_iter().chain(WHOLE);
+    let whole: Vec<f32> = whole.map(|value| value as f32).collect();
+    let smaller = sizes.iter().map(|&resolution| Step {
+        program: RESAMPLE,
+        payload: Payload::Floats(whole.clone()),
+        time: 0.0,
+        resolution,
+    });
+    let blurs = [(sigma_x, 0.0), (sigma_y, 1.0)]
         .into_iter()
         .filter(|(sigma, _)| *sigma > 0.0)
         .map(|(sigma, axis)| Step {
             program: GAUSSIAN_BLUR,
             payload: Payload::Floats(vec![sigma as f32, axis]),
             time: 0.0,
-            resolution: 1.0,
-        })
-        .collect()
+            resolution,
+        });
+    smaller.chain(blurs).collect()
+}
+
+/// The steps of a composed filter at the sizes they run at: once a blur has drawn its input
+/// smaller, what follows stays that small. Morphology counts its radius in pixels of the
+/// content, so a chain with it runs at full size.
+fn sized(steps: Vec<Step>) -> Vec<Step> {
+    let full = steps.iter().any(|step| step.program == MORPHOLOGY);
+    let mut resolution = 1.0;
+    let mut sized = Vec::with_capacity(steps.len());
+    for mut step in steps {
+        let smaller = step.resolution < resolution;
+        if step.program == RESAMPLE && (full || !smaller) {
+            continue;
+        }
+        if smaller && !full {
+            resolution = step.resolution;
+        }
+        step.resolution = resolution;
+        sized.push(step);
+    }
+    sized
 }
 
 fn refusal(code: u32) -> Refusal {
@@ -623,7 +666,7 @@ impl<'a> Reader<'a> {
                 Ok(steps)
             }
             code::BLUR if head.flags & 8 == 0 => {
-                Ok(gaussian(head.values[0].max(0.0), head.values[1].max(0.0)))
+                Ok(gaussian(head.values[0].max(0.0), head.values[1].max(0.0), self.scale))
             }
             code::DILATE | code::ERODE => {
                 let mut steps = Vec::new();
@@ -814,6 +857,63 @@ mod tests {
         assert_eq!(programs, [COLOR_MATRIX, GAUSSIAN_BLUR, GAUSSIAN_BLUR]);
         assert_eq!(effect.padding, 30.0);
         assert_eq!(effect.bounds, None);
+    }
+
+    #[test]
+    fn wide_blurs_read_a_smaller_copy_and_what_follows_them_stays_that_small() {
+        let sizes = |steps: &[Step]| -> Vec<(u32, f64)> {
+            steps.iter().map(|step| (step.program, step.resolution)).collect()
+        };
+        let (blur, small) = (GAUSSIAN_BLUR, RESAMPLE);
+        assert_eq!(sizes(&gaussian(3.0, 3.0, 2.0)), [(blur, 1.0), (blur, 1.0)]);
+        assert_eq!(sizes(&gaussian(4.0, 5.0, 2.0)), [(small, 0.25), (blur, 0.25), (blur, 0.25)]);
+        assert_eq!(
+            sizes(&gaussian(30.0, 30.0, 2.0)),
+            [(small, 0.25), (small, 0.0625), (blur, 0.0625), (blur, 0.0625)]
+        );
+        // One axis alone keeps the other as sharp as it is.
+        assert_eq!(sizes(&gaussian(30.0, 0.0, 2.0)), [(blur, 1.0)]);
+        assert_eq!(sizes(&gaussian(30.0, 2.0, 2.0)), [(blur, 1.0), (blur, 1.0)]);
+        let Payload::Floats(whole) = &gaussian(30.0, 30.0, 2.0)[0].payload else {
+            panic!("a copy takes floats");
+        };
+        assert_eq!(whole.len(), 11);
+
+        // A matrix over a wide blur under a narrow one, then with a dilation between.
+        let matrix = || {
+            let mut rows = vec![row(11, &[], 0, 0, 0.0)];
+            rows.extend((0..4).map(|_| data(&[1.0; 6])));
+            rows
+        };
+        let blur_of = |sigma: f64| row(20, &[sigma, sigma], 4, 0, 0.0);
+        let compose = || row(24, &[], 0, 0, 0.0);
+        let mut rows = vec![compose(), blur_of(1.0), compose()];
+        rows.extend(matrix());
+        rows.push(blur_of(30.0));
+        let Some(Filter::Effect(effect)) = super::image_filter(&rows, 2.0).unwrap() else {
+            panic!("expected an effect");
+        };
+        assert_eq!(
+            sizes(&effect.steps),
+            [
+                (small, 0.25),
+                (small, 0.0625),
+                (blur, 0.0625),
+                (blur, 0.0625),
+                (COLOR_MATRIX, 0.0625),
+                (blur, 0.0625),
+                (blur, 0.0625)
+            ]
+        );
+        assert_eq!(effect.padding, 186.0);
+        let rows = [compose(), row(22, &[1.0, 1.0], 0, 0, 0.0), blur_of(30.0)];
+        let Some(Filter::Effect(effect)) = super::image_filter(&rows, 2.0).unwrap() else {
+            panic!("expected an effect");
+        };
+        assert_eq!(
+            sizes(&effect.steps),
+            [(blur, 1.0), (blur, 1.0), (MORPHOLOGY, 1.0), (MORPHOLOGY, 1.0)]
+        );
     }
 
     #[test]

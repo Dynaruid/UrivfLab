@@ -46,6 +46,9 @@ pub struct Area {
     pub y1: i32,
 }
 
+/// The pixels the edges of what a backdrop effect of a whole clip reads are moved out to.
+const READ_GRID: i32 = 64;
+
 impl Area {
     pub const EMPTY: Self = Self {
         x0: 0,
@@ -92,6 +95,17 @@ impl Area {
 
     pub fn overlaps(&self, other: Self) -> bool {
         !self.intersect(other).is_empty()
+    }
+
+    /// The area with its edges moved out to multiples of `grid` pixels.
+    fn outward(&self, grid: i32) -> Self {
+        let up = |edge: i32| -(-edge).div_euclid(grid) * grid;
+        Self {
+            x0: self.x0.div_euclid(grid) * grid,
+            y0: self.y0.div_euclid(grid) * grid,
+            x1: up(self.x1),
+            y1: up(self.y1),
+        }
     }
 
     /// The smallest area holding both. Neither is empty.
@@ -172,6 +186,9 @@ pub struct Plan {
     pub passes: Vec<Pass>,
     /// Each plan texture's width and height.
     pub textures: Vec<(u32, u32)>,
+    /// What the frame does with the textures the surface keeps of pictures. `None` for what
+    /// is drawn without them: an image, a native foreground.
+    pub pictures: Option<crate::pictures::Uses>,
 }
 
 impl Plan {
@@ -204,8 +221,23 @@ struct Clip {
     shape: Shape,
     rule: FillRule,
     anti_alias: bool,
+    /// The shape is known to be no box (`Sink::push_outline_clip`).
+    outline: bool,
     /// The target pixels the clips up to this one leave.
     area: Area,
+}
+
+impl Clip {
+    /// Opens the clip in `scene`, whose pixels `offset` maps the target's to.
+    fn open(&self, scene: &mut DrawList, offset: Affine) {
+        let transform = offset * self.transform;
+        if self.outline {
+            let smooth = self.anti_alias;
+            Sink::push_outline_clip(scene, transform, &self.shape, self.rule, smooth);
+        } else {
+            Sink::push_clip(scene, transform, &self.shape, self.rule, self.anti_alias);
+        }
+    }
 }
 
 /// A backdrop whose result the open part of a target draws, read from the target's base.
@@ -322,6 +354,35 @@ impl<'a> Planner<'a> {
         (!self.overflow && self.plan.passes.len() <= MAX_PASSES).then_some(self.plan)
     }
 
+    /// Opens a clip in the open target. `outline` tells that the shape is known to be no box.
+    fn clip(
+        &mut self,
+        transform: Affine,
+        shape: &Shape,
+        rule: FillRule,
+        anti_alias: bool,
+        outline: bool,
+    ) {
+        let target = self.top();
+        let offset = target.offset();
+        let area = target
+            .clip_area()
+            .intersect(Area::around(transform.transform_rect_bbox(shape_bounds(shape))));
+        let clip = Clip {
+            difference: None,
+            transform,
+            shape: shape.clone(),
+            rule,
+            anti_alias,
+            outline,
+            area,
+        };
+        if let Some(scene) = target.scene.as_mut() {
+            clip.open(scene, offset);
+        }
+        target.clips.push(clip);
+    }
+
     fn top(&mut self) -> &mut Target {
         self.targets.last_mut().unwrap()
     }
@@ -391,13 +452,7 @@ impl<'a> Planner<'a> {
         );
         let offset = target.offset();
         for clip in target.clips.iter().filter(|clip| clip.difference.is_none()) {
-            Sink::push_clip(
-                &mut next,
-                offset * clip.transform,
-                &clip.shape,
-                clip.rule,
-                clip.anti_alias,
-            );
+            clip.open(&mut next, offset);
         }
         target.scene = Some(next);
         target.base = Some(texture);
@@ -475,13 +530,7 @@ impl<'a> Planner<'a> {
         let mut mask = source.clone();
         for clip in target.clips.iter().filter(|c| c.difference.is_none()) {
             for scene in [&mut source, &mut mask] {
-                Sink::push_clip(
-                    scene,
-                    offset * clip.transform,
-                    &clip.shape,
-                    clip.rule,
-                    clip.anti_alias,
-                );
+                clip.open(scene, offset);
             }
         }
         let mut ink = style.clone();
@@ -582,19 +631,39 @@ impl<'a> Planner<'a> {
         let root = self.targets.len() == 1;
         let target = self.top();
         let clip = target.clip_area();
-        let (write, read) = match effect.bounds {
-            Some(bounds) => (
-                clip.intersect(Area::around(transform.transform_rect_bbox(bounds))),
-                Area::around(
+        // `reach` is what the pixels written come from, and `read` what is copied out.
+        let (write, read, reach) = match effect.bounds {
+            Some(bounds) => {
+                let read = Area::around(
                     transform.transform_rect_bbox(bounds.inflate(effect.padding, effect.padding)),
-                ),
-            ),
+                );
+                (
+                    clip.intersect(Area::around(transform.transform_rect_bbox(bounds))),
+                    read,
+                    read,
+                )
+            }
             None => {
                 let (x, y) = effect.read_padding(transform.as_coeffs()[0]);
-                (clip, Area::around(clip.rect().inflate(x, y)))
+                // A pixel of a smaller copy mixes those under it, and one read between two
+                // of them mixes both.
+                let coarse = effect
+                    .chains()
+                    .flatten()
+                    .map(|step| step.resolution)
+                    .filter(|resolution| *resolution < 1.0)
+                    .fold(0.0, |most: f64, resolution| most.max(2.0 / resolution));
+                // What grows or shrinks from frame to frame reads the same pixels for some
+                // frames, so the passes of those frames draw textures of one size.
+                (
+                    clip,
+                    Area::around(clip.rect().inflate(x, y)).outward(READ_GRID),
+                    Area::around(clip.rect().inflate(x + coarse, y + coarse)),
+                )
             }
         };
         let read = read.intersect(target.area);
+        let reach = reach.intersect(read);
         if write.is_empty() || read.is_empty() || target.scene.is_none() {
             return None;
         }
@@ -610,14 +679,14 @@ impl<'a> Planner<'a> {
             && d > 0.0
             && target.clips.iter().all(|clip| clip.difference.is_none());
         let untouched = !target.drew
-            || (bounded && target.touched.is_none_or(|touched| !touched.overlaps(read)));
+            || (bounded && target.touched.is_none_or(|touched| !touched.overlaps(reach)));
         let joins = target.base.is_some()
             && untouched
             && !target.pending.is_empty()
             && target
                 .pending
                 .iter()
-                .all(|pending| !pending.write.overlaps(read));
+                .all(|pending| !pending.write.overlaps(reach));
         let source = if joins { target.base } else { self.cut() };
         let source = self.clipped_input(source?);
         let covers = self.top().area;
@@ -738,22 +807,17 @@ impl Sink for Planner<'_> {
     }
 
     fn push_clip(&mut self, transform: Affine, shape: &Shape, rule: FillRule, anti_alias: bool) {
-        let target = self.top();
-        let offset = target.offset();
-        let area = target
-            .clip_area()
-            .intersect(Area::around(transform.transform_rect_bbox(shape_bounds(shape))));
-        if let Some(scene) = target.scene.as_mut() {
-            Sink::push_clip(scene, offset * transform, shape, rule, anti_alias);
-        }
-        target.clips.push(Clip {
-            difference: None,
-            transform,
-            shape: shape.clone(),
-            rule,
-            anti_alias,
-            area,
-        });
+        self.clip(transform, shape, rule, anti_alias, false);
+    }
+
+    fn push_outline_clip(
+        &mut self,
+        transform: Affine,
+        shape: &Shape,
+        rule: FillRule,
+        anti_alias: bool,
+    ) {
+        self.clip(transform, shape, rule, anti_alias, true);
     }
 
     fn pop_clip(&mut self) {
@@ -816,6 +880,15 @@ impl Sink for Planner<'_> {
             Sink::pop_layer(scene);
         }
     }
+
+    fn picture(&mut self, picture: u32, bounds: Rect) {
+        let target = self.top();
+        let offset = target.offset();
+        if let Some(scene) = target.scene.as_mut() {
+            Sink::picture(scene, picture, offset.transform_rect_bbox(bounds));
+            target.touch();
+        }
+    }
 }
 
 fn shape_bounds(shape: &Shape) -> Rect {
@@ -865,6 +938,7 @@ impl Composer for Planner<'_> {
             shape: shape.clone(),
             rule,
             anti_alias,
+            outline: false,
             area,
         });
     }
@@ -1447,6 +1521,30 @@ mod tests {
     }
 
     #[test]
+    fn a_backdrop_of_a_whole_clip_reads_out_to_a_grid_that_frames_share() {
+        let read = |clip: Rect| {
+            let programs = programs();
+            let mut planner = Planner::new(1000, 800, &programs);
+            solid(&mut planner, Rect::new(0.0, 0.0, 50.0, 50.0));
+            planner.push_clip(Affine::IDENTITY, &Shape::Rect(clip), FillRule::NonZero, false);
+            let mut whole = effect(Rect::ZERO, 10.0);
+            whole.bounds = None;
+            planner.backdrop(Backdrop {
+                effect: whole,
+                transform: Affine::IDENTITY,
+                mode: BackdropMode::Mix(1.0),
+            });
+            planner.pop_layer();
+            planner.pop_clip();
+            kinds(&planner.finish().unwrap())[1].clone()
+        };
+        // A clip that grows by a few pixels reads the same pixels, to the edge of the target.
+        assert_eq!(read(Rect::new(300.0, 200.0, 500.0, 420.0)), "capture 0 256,128,512,448 -> 1");
+        assert_eq!(read(Rect::new(296.0, 195.0, 502.0, 425.0)), "capture 0 256,128,512,448 -> 1");
+        assert_eq!(read(Rect::new(10.0, 700.0, 990.0, 790.0)), "capture 0 0,640,1000,800 -> 1");
+    }
+
+    #[test]
     fn byte_effects_get_the_ganesh_origin() {
         let programs = programs();
         let mut planner = Planner::new(100, 80, &programs);
@@ -1622,6 +1720,47 @@ mod tests {
             .0
         };
         assert_eq!([between(65.0), between(65.5)], [2, 3]);
+    }
+
+    #[test]
+    fn bars_of_whole_clips_share_a_part_by_what_they_come_from_not_what_they_copy() {
+        // The second bar copies rows 0 to 64 out, and comes from those `padding` around it.
+        let scenes = |rows: (f64, f64), resolution: f64| {
+            let programs = programs();
+            let mut planner = Planner::new(100, 80, &programs);
+            solid(&mut planner, Rect::new(0.0, 0.0, 100.0, 80.0));
+            for rows in [(0.0, 10.0), rows] {
+                let clip = Rect::new(0.0, rows.0, 100.0, rows.1);
+                Sink::push_clip(&mut planner, Affine::IDENTITY, &Shape::Rect(clip), FillRule::NonZero, true);
+                let mut whole = effect(Rect::ZERO, 4.0);
+                whole.bounds = None;
+                whole.steps[0].resolution = resolution;
+                planner.backdrop(Backdrop {
+                    effect: whole,
+                    transform: Affine::IDENTITY,
+                    mode: BackdropMode::Mix(1.0),
+                });
+                solid(&mut planner, clip);
+                Sink::pop_clip(&mut planner);
+            }
+            let plan = planner.finish().unwrap();
+            let captures: Vec<_> = kinds(&plan)
+                .into_iter()
+                .filter(|kind| kind.starts_with("capture"))
+                .collect();
+            let scenes = plan
+                .passes
+                .iter()
+                .filter(|pass| matches!(pass, Pass::Scene { .. }))
+                .count();
+            (scenes, captures)
+        };
+        let (shared, captures) = scenes((30.0, 40.0), 1.0);
+        assert_eq!(shared, 2);
+        assert_eq!(captures, ["capture 0 0,0,100,64 -> 1", "capture 0 0,0,100,64 -> 3"]);
+        // Two pixels of a quarter-size copy further: rows 8 to 42 meet what the first wrote.
+        assert_eq!(scenes((20.0, 30.0), 1.0).0, 2);
+        assert_eq!(scenes((20.0, 30.0), 0.25).0, 3);
     }
 
     #[test]

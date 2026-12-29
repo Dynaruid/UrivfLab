@@ -9,6 +9,16 @@ import { ApplicationSurface } from '@urivf/sdk/frontend/dom/surface';
 import type { FrontendProps } from '@urivf/vite/client';
 import { CupertinoSample } from './app.ts';
 
+declare global {
+  interface Window {
+    /** A test reads the view's metrics and what its renderer counted through this. */
+    urivfTestbedMetricsProbe?: (
+      read: () => WebApplication['view']['currentMetrics'],
+      rendering: () => WebApplication['rendering'],
+    ) => void;
+  }
+}
+
 const activeApplication = new ValueNotifier<WebApplication | undefined>(undefined);
 const definition = defineApp({
   id: 'urivf.cupertino-app-2',
@@ -27,6 +37,10 @@ export function App({ options }: FrontendProps) {
         style={{ flex: 1, minHeight: 0, width: '100%' }}
         onReady={(application) => {
           activeApplication.value = application;
+          window.urivfTestbedMetricsProbe?.(
+            () => application.view.currentMetrics,
+            () => application.rendering,
+          );
         }}
         onError={(failure) => {
           const message = describeError(failure);

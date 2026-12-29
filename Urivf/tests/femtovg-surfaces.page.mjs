@@ -2814,6 +2814,311 @@ async function shadows(runtime, api) {
   return out;
 }
 
+/**
+ * Pictures a surface keeps as textures. A frame draws a picture command by command the first
+ * time, makes a texture of it when a later frame draws it again at the same size, and from then
+ * on puts the texture in place. Every frame is also drawn by a surface that has kept nothing:
+ * a picture that lies where its texture was made, or whole pixels from there, is the same
+ * pixels within what rounding once more takes, and one that moves by a part of a pixel is put
+ * at the nearest whole pixel until it rests.
+ */
+async function keptPictures(runtime, api, fonts) {
+  // The textures, which only WebGPU names.
+  const textures = [];
+  const device = api === 'webgpu' ? globalThis.GPUDevice?.prototype : undefined;
+  const create = device?.createTexture;
+  if (create)
+    device.createTexture = function (descriptor) {
+      const texture = create.call(this, descriptor);
+      if (descriptor.label === 'Urivf femtovg picture') {
+        const entry = { destroyed: 0, pixels: descriptor.size.width * descriptor.size.height };
+        const destroy = texture.destroy;
+        texture.destroy = function () {
+          entry.destroyed++;
+          return destroy.call(this);
+        };
+        textures.push(entry);
+      }
+      return texture;
+    };
+  const metrics = viewMetrics(200, 150);
+  const sized = (width) => ({ width, height: 300, scale: 2, left: 0, right: width, bottom: 300 });
+  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
+  const { text, input, close } = textOf(resources, fonts);
+  const layout = text.layout(input('Kept as it is', 80, { fontSize: 10 }));
+  const source = text.source(layout.resource);
+  // What the frames name, by the identity the surface knows it by.
+  const ids = new Map([[layout.resource.id, { id: 90, generation: layout.resource.generation }]]);
+  const encodeNamed = (frame) =>
+    encodeFrame(frame, (resource) => ids.get(resource.id), { format: 'web', sksl: engine.sksl });
+  const paragraph = (to) =>
+    to.registerStoredParagraph(90, layout.resource.generation, source.resources, source.stored);
+  const pictures = new Map();
+  const define = (id, draw) => {
+    ids.set('kept ' + id, { id, generation: 1 });
+    pictures.set(id, encodeNamed(record(metrics, draw)));
+  };
+  const give = (to) => {
+    paragraph(to);
+    for (const [id, bytes] of pictures) to.registerPicture(id, 1, bytes);
+  };
+  // A card: translucent shapes over one another, a clip of curves, a stroke and a line of text.
+  const card = (color) => (c) => {
+    c.drawRRect(Rect.fromLTWH(0.5, 0.5, 79, 49), 9.5, fill(color));
+    c.drawCircle(new Offset(16.25, 16.5), 9.75, fill(0x80ff4020));
+    c.save();
+    const curved = new Path();
+    curved.moveTo(40, 6);
+    curved.cubicTo(72, 6, 74, 8, 74, 22);
+    curved.cubicTo(74, 36, 72, 38, 40, 38);
+    curved.cubicTo(34, 38, 32, 36, 32, 22);
+    curved.cubicTo(32, 8, 34, 6, 40, 6);
+    curved.close();
+    c.clipPath(curved);
+    c.drawRect(Rect.fromLTWH(28, 2, 30, 40), fill(0xc02060ff));
+    c.drawCircle(new Offset(66, 14), 12, fill(0xa0ffe040));
+    c.restore();
+    c.drawLine(new Offset(6, 44.25), new Offset(74, 40.75), new Paint({ color: 0xff204020 }));
+    c.paragraph(layout.resource, 6, 30);
+  };
+  define(1, card(0xe0f4f0ff));
+  // One shape, which a texture saves nothing for, and a mode that reads what is under it.
+  define(2, (c) => c.drawRect(Rect.fromLTWH(0, 0, 30.5, 12.5), fill(0xff40a060)));
+  define(3, (c) => {
+    for (const x of [0, 12, 24])
+      c.drawRect(
+        Rect.fromLTWH(x, 0, 10, 10),
+        new Paint({ color: 0xffc0ffc0, blendMode: 'multiply' }),
+      );
+  });
+  const ground = (c) => {
+    c.drawRect(Rect.fromLTWH(0, 0, 100, 150), fill(0xffd0e0ff));
+    c.drawRect(Rect.fromLTWH(100, 0, 100, 75), fill(0xffffe0c0));
+  };
+  const put = (c, id, x, y, scale = 1) => {
+    c.save();
+    c.translate(x, y);
+    if (scale !== 1) c.scale(scale);
+    c.addCommands([{ op: 'drawPicture', resource: { id: 'kept ' + id, generation: 1 } }]);
+    c.restore();
+  };
+  /** The card at (`x`, `y`), with the two pictures a surface never keeps unless `alone`. */
+  const view = (x, y, { alone = false, scale = 1, draw = () => {} } = {}) =>
+    record(
+      metrics,
+      (c) => {
+        ground(c);
+        put(c, 1, x, y, scale);
+        if (!alone) {
+          put(c, 2, 110, 100);
+          put(c, 3, 110, 120);
+        }
+        draw(c);
+      },
+      [],
+      0xffffffff,
+    );
+  const counts = (surface) => {
+    const stats = surface.takeTextureStats();
+    return [stats.keptPicturesDrawn, stats.keptPicturesMade, stats.keptPicturesShifted];
+  };
+  /** What a surface that has kept nothing draws. */
+  const fresh = async (bytes, target) => {
+    const canvas = canvasOf(target.width, 300);
+    const surface = await runtime.open(canvas, api);
+    try {
+      give(surface);
+      surface.submit(bytes, target);
+      const data = read(canvas);
+      const [drawn, made] = counts(surface);
+      await completion(surface);
+      if (drawn || made) throw Error('a new surface drew from a texture');
+      return data;
+    } finally {
+      surface.dispose();
+      canvas.remove();
+    }
+  };
+  const out = { steps: {}, unlike: {} };
+  const canvas = canvasOf(400, 300);
+  let surface;
+  try {
+    surface = await runtime.open(canvas, api);
+    give(surface);
+    let target = sized(400);
+    const draw = async (name, frame) => {
+      const bytes = encodeNamed(frame);
+      const before = counts(surface);
+      surface.submit(bytes, target);
+      const data = read(canvas);
+      out.steps[name] = counts(surface).map((count, index) => count - before[index]);
+      // The largest difference of a channel, and the pixels that differ by more than one level.
+      const plain = await fresh(bytes, target);
+      let [most, pixels] = [0, 0];
+      for (let at = 0; at < data.length; at += 4) {
+        let worst = 0;
+        for (let channel = 0; channel < 4; channel++)
+          worst = Math.max(worst, Math.abs(data[at + channel] - plain[at + channel]));
+        most = Math.max(most, worst);
+        if (worst > 1) pixels++;
+      }
+      out.unlike[name] = [most, pixels];
+      return data;
+    };
+    const first = await draw('first', view(20, 10));
+    await draw('second', view(20, 10));
+    await draw('third', view(20, 10));
+    // The card is there: its ground, the clipped blue, and the ground of the view beside it.
+    const at = (x, y) => Array.from(first.subarray((y * 400 + x) * 4, (y * 400 + x) * 4 + 4));
+    out.ink = [at(60, 100), at(120, 56), at(210, 60)];
+    await draw('whole pixels away', view(23, 8));
+    // Between two pixels the texture is put at the nearest, and made again where it rests.
+    await draw('part of a pixel away', view(23.2, 8.3));
+    await draw('at rest there', view(23.2, 8.3));
+    await draw('at rest there again', view(23.2, 8.3));
+    await draw('past the edge', view(-16.8, 120.3));
+    await draw('twice', view(23.2, 8.3, { draw: (c) => put(c, 1, 103.2, 60.3) }));
+    // Under a round clip and half as opaque: the texture is cut and faded where it is put.
+    const under = (c) => {
+      c.save();
+      c.clipRRect(Rect.fromLTWH(96, 54, 60, 40), 14);
+      c.saveLayer(null, new Paint({ color: 0x80000000 }));
+      put(c, 1, 103.2, 60.3);
+      c.restore();
+      c.restore();
+    };
+    await draw('under a clip and a layer', view(23.2, 8.3, { draw: under }));
+    // A clip of curves among the frame's own commands is a mask femtovg works out on the CPU.
+    // Moved by a part of a pixel it is put whole pixels from where the frame before put it,
+    // and where it rests it lies exactly.
+    const cut = (x) => (c) => {
+      c.save();
+      c.translate(x, 0);
+      const curved = new Path();
+      curved.moveTo(120, 82);
+      curved.cubicTo(176, 82, 186, 86, 186, 110);
+      curved.cubicTo(186, 134, 176, 138, 120, 138);
+      curved.cubicTo(104, 138, 100, 134, 100, 110);
+      curved.cubicTo(100, 86, 104, 82, 120, 82);
+      curved.close();
+      c.clipPath(curved);
+      c.drawRect(Rect.fromLTWH(90, 70, 110, 80), fill(0xff3050a0));
+      c.restore();
+    };
+    out.clips = {};
+    for (const [name, x] of [
+      ['a curved clip', 0],
+      ['a curved clip again', 0],
+      ['a curved clip whole pixels away', 3],
+      ['a curved clip a part of a pixel away', 3.2],
+      ['a curved clip at rest there', 3.2],
+    ]) {
+      const before = surface.takeTextureStats().clipsShifted;
+      await draw(name, view(23.2, 8.3, { draw: cut(x) }));
+      out.clips[name] = surface.takeTextureStats().clipsShifted - before;
+    }
+    // Another size is another texture, in place of the one before.
+    await draw('larger', view(20, 10, { scale: 1.5 }));
+    await draw('larger again', view(20, 10, { scale: 1.5 }));
+    await draw('larger once more', view(20, 10, { scale: 1.5 }));
+    const kept = surface.takeTextureStats();
+    out.kept = [kept.keptPictures, kept.keptPictureBytes];
+    out.textures = [
+      textures.filter((texture) => !texture.destroyed).length,
+      textures.reduce((sum, { destroyed, pixels }) => sum + (destroyed ? 0 : pixels * 5), 0),
+    ];
+    // A frame that is staged and dropped draws nothing and keeps nothing.
+    const before = counts(surface);
+    surface.stage(encodeNamed(view(40, 40)), target);
+    surface.discard();
+    out.staged = counts(surface).map((count, index) => count - before[index]);
+    // A picture the view lets go of takes its texture along, and the one that follows it
+    // under the same name is new to the surface.
+    surface.releasePicture(1);
+    out.released = [
+      surface.takeTextureStats().keptPictures,
+      textures.filter((texture) => !texture.destroyed).length,
+    ];
+    define(1, card(0xe0fff0d0));
+    surface.registerPicture(1, 1, pictures.get(1));
+    await draw('another picture', view(20, 10));
+    await draw('another picture again', view(20, 10));
+    await draw('another picture once more', view(20, 10));
+    // Without the paragraph it draws, a picture is not drawn from its texture either: the
+    // frame is refused as a surface that keeps nothing refuses it.
+    surface.releaseParagraph(90);
+    try {
+      surface.submit(encodeNamed(view(20, 10)), target);
+      out.refused = 'accepted';
+    } catch (error) {
+      out.refused = error.stage;
+    }
+    paragraph(surface);
+    await draw('with its paragraph back', view(20, 10));
+    // More pictures than the bytes a surface keeps for a target of this size: 2 400 000, of
+    // which one picture takes at most half. These take 304 by 164 pixels each.
+    for (let id = 10; id < 26; id++) {
+      const hue = 0xff000000 + (id - 9) * 0x0f0a05;
+      define(id, (c) => {
+        c.drawRRect(Rect.fromLTWH(0, 0, 150, 80), 12, fill(0xffe8e8e8));
+        c.drawCircle(new Offset(40, 40), 30, fill(hue));
+        c.drawRect(Rect.fromLTWH(80, 20, 60, 40), fill(0x80ffffff - hue + 0xff000000));
+      });
+      surface.registerPicture(id, 1, pictures.get(id));
+    }
+    const range = (from, to) => (c) => {
+      for (let id = from; id < to; id++) put(c, id, (id - from) * 3, (id - from) * 4);
+    };
+    await draw('many', view(20, 10, { alone: true, draw: range(10, 26) }));
+    await draw('many again', view(20, 10, { alone: true, draw: range(10, 26) }));
+    await draw('many once more', view(20, 10, { alone: true, draw: range(10, 26) }));
+    // A frame makes four textures, so the tenth comes with the fourth frame.
+    await draw('many yet again', view(20, 10, { alone: true, draw: range(10, 26) }));
+    await draw('many at last', view(20, 10, { alone: true, draw: range(10, 26) }));
+    const most = surface.takeTextureStats();
+    out.most = [most.keptPictures, most.keptPictureBytes];
+    // A frame that draws few of them lets those drawn longest ago make room.
+    await draw('few', view(20, 10, { alone: true, draw: range(10, 12) }));
+    const few = surface.takeTextureStats();
+    out.few = [few.keptPictures, few.keptPictureBytes];
+    // One that is wider than twice the target is drawn command by command.
+    define(30, (c) => {
+      c.drawRect(Rect.fromLTWH(0, 0, 420, 20), fill(0xff203040));
+      c.drawCircle(new Offset(30, 10), 8, fill(0xffffffff));
+      c.drawCircle(new Offset(60, 10), 8, fill(0xffffffff));
+    });
+    surface.registerPicture(30, 1, pictures.get(30));
+    const wide = (c) => put(c, 30, -200, 120);
+    await draw('wide', view(20, 10, { alone: true, draw: wide }));
+    await draw('wide again', view(20, 10, { alone: true, draw: wide }));
+    // A canvas of another size starts over.
+    target = sized(404);
+    await draw('resized', view(20, 10));
+    const resized = surface.takeTextureStats();
+    out.resized = [resized.keptPictures, textures.filter((texture) => !texture.destroyed).length];
+    await draw('resized again', view(20, 10));
+    await draw('resized once more', view(20, 10));
+    out.last = surface.takeTextureStats().framePictures;
+  } catch (error) {
+    out.error = `${error.stage}: ${error.message}`;
+  }
+  try {
+    if (surface) {
+      await completion(surface);
+      out.fault = surface.takeFault();
+      surface.dispose();
+    }
+  } finally {
+    canvas.remove();
+    close();
+    resources.dispose();
+    if (create) device.createTexture = create;
+  }
+  // Each texture was destroyed, and only once.
+  out.left = [textures.length, textures.filter((texture) => texture.destroyed !== 1).length];
+  return out;
+}
+
 // Squares of the page behind the canvases of `composite`, 20 pixels a side.
 const checker = { light: [255, 255, 255], dark: [64, 64, 64], square: 20 };
 const cell = { width: 160, height: 100 };
@@ -3062,6 +3367,7 @@ try {
     effects: (api) => effects(runtime, api, probe, quadrants),
     bars: (api) => bars(runtime, api),
     ...(engine === femtovg ? { shadows: (api) => shadows(runtime, api) } : {}),
+    ...(engine === femtovg ? { pictures: (api) => keptPictures(runtime, api, fonts) } : {}),
     filters: (api) => filterPixels(runtime, api, probe, quadrants),
     captures: (api) => captures(runtime, api, fonts, probe),
     pixels: (api) => pixels(runtime, api),

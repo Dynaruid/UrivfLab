@@ -77,6 +77,11 @@ const runtimeStages = ['manifest', 'missing-file', 'integrity', 'module'];
 const uncertainStages = ['panic'];
 /** A frame the GPU reports no completion of for this long has failed. */
 const completionTimeoutMs = 5000;
+/** Frames the GPU holds at once before the display stops taking more. */
+const framesInFlight = 2;
+/** The display intervals a view's frames are told apart by: 240 Hz to 30 Hz. */
+const shortestIntervalMs = 1000 / 240;
+const longestIntervalMs = 1000 / 30;
 /** A device or context lost more often than this in the window is not opened again. */
 const recoveryLimit = 3;
 const recoveryWindowMs = 60_000;
@@ -156,6 +161,8 @@ export interface EngineDisplayOptions {
   readonly maxRasterScale?: number;
   /** Keep a larger backing across resizes, as the Ganesh surface does in a retained WebView. */
   readonly retainedBackingPixelLimit?: number;
+  /** Milliseconds as `performance.now` gives them, which a test moves by itself. */
+  readonly now?: () => number;
 }
 
 export interface EngineDisplayReport {
@@ -183,7 +190,9 @@ export interface EngineDisplayReport {
  *
  * `submit` checks a frame before anything reaches the GPU and keeps its lease only once the
  * GPU has the frame. The lease returns when every surface that drew the frame reports it
- * complete, which is the one thing that tells on either API. A loss discards the frames in
+ * complete, which is the one thing that tells on either API. Two frames wait for that at once;
+ * where the renderer says the report comes late, a third is taken while the oldest is younger
+ * than two display intervals, and a GPU that is behind gets no more than two. A loss discards the frames in
  * flight, opens a new surface of the same API on the same canvas and registers resources
  * again; completions of an earlier surface never reach the view, because each surface reports
  * only the frames it received.
@@ -228,6 +237,12 @@ export class EngineDisplay implements DirectDisplay {
   private failed = false;
   private closed = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly now: () => number;
+  /** When the frame clock last asked for completions, and the times between the last of those. */
+  private asked: number | undefined;
+  private readonly gaps: number[] = [];
+  /** The display's interval as those times tell it, 60 Hz until they do. */
+  private interval = 1000 / 60;
 
   constructor(
     private readonly engine: Omit<WebEngine, 'textInks'>,
@@ -241,7 +256,11 @@ export class EngineDisplay implements DirectDisplay {
     const stage = engine.stages.surface[api];
     if (!stage) throw new Error(`${engine.name} does not draw with ${api}`);
     this.failureStage = stage;
-    this.events = new RendererEvents(owner);
+    this.now = options.now ?? (() => performance.now());
+    this.events = new RendererEvents(
+      owner,
+      framesInFlight + (engine.lateCompletion?.includes(api) ? 1 : 0),
+    );
   }
 
   /** The stage a profile error names when this display could not open. */
@@ -537,14 +556,20 @@ export class EngineDisplay implements DirectDisplay {
   }
 
   canBuildFrame(): boolean {
-    return (
-      !!this.surface &&
-      !this.closed &&
-      !this.lost &&
-      !this.failed &&
-      this.visible &&
-      this.pending.size < this.events.capacity
-    );
+    return this.draws() && this.hasRoom();
+  }
+
+  private draws(): boolean {
+    return !!this.surface && !this.closed && !this.lost && !this.failed && this.visible;
+  }
+
+  /** Whether the GPU may be given another frame beside the ones it holds. */
+  private hasRoom(): boolean {
+    if (this.pending.size < framesInFlight) return true;
+    if (this.pending.size >= this.events.capacity) return false;
+    // A frame this young has likely left the GPU already: only the report of it is late.
+    const [oldest] = this.pending.values();
+    return this.now() - oldest!.started < 2 * this.interval;
   }
 
   private readonly resolve = (resource: ResourceId): Entry => {
@@ -705,7 +730,9 @@ export class EngineDisplay implements DirectDisplay {
       return { status: 'rejected', reason: 'zero-size' };
     const surface = this.surface,
       sequence = frame.token.sequence;
-    if (!surface || !this.canBuildFrame() || this.pending.has(sequence))
+    // A frame that was built while there was room is taken, however long building it took.
+    const full = this.pending.size >= this.events.capacity;
+    if (!surface || !this.draws() || full || this.pending.has(sequence))
       return { status: 'rejected', reason: 'busy' };
     if (frame.estimatedBytes > paintFrameLimits.bytes)
       return { status: 'rejected', reason: 'oversize' };
@@ -795,7 +822,7 @@ export class EngineDisplay implements DirectDisplay {
     timing.present = performance.now() - presenting;
     this.backing = { width: target.width, height: target.height, scale: target.scale };
     lease.transfer();
-    this.pending.set(sequence, { lease, started: performance.now(), waiting });
+    this.pending.set(sequence, { lease, started: this.now(), waiting });
     this.events.accepted(sequence, frame.token);
     this.report.frame(combined(results), encodedBytes, timing);
     this.report.resources(this.bytes, uploadBytes);
@@ -900,7 +927,7 @@ export class EngineDisplay implements DirectDisplay {
     if (this.timer !== undefined || this.closed || !(this.pending.size || this.reads.size)) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      this.pollCompletedFrames();
+      this.poll();
     }, 5);
   }
 
@@ -910,7 +937,20 @@ export class EngineDisplay implements DirectDisplay {
     this.timer = undefined;
   }
 
+  /** The frame clock asks before each frame, which also tells how often the display shows one. */
   pollCompletedFrames(): void {
+    const now = this.now();
+    if (this.asked !== undefined && now - this.asked < 4 * longestIntervalMs) {
+      // The middle one of the last few: a callback that came late shortens the next.
+      if (this.gaps.push(now - this.asked) > 9) this.gaps.shift();
+      const middle = [...this.gaps].sort((a, b) => a - b)[this.gaps.length >> 1]!;
+      this.interval = Math.min(longestIntervalMs, Math.max(shortestIntervalMs, middle));
+    }
+    this.asked = now;
+    this.poll();
+  }
+
+  private poll(): void {
     const surface = this.surface;
     if (this.closed || this.lost || this.failed || !surface) return;
     if (!this.pending.size && !this.reads.size) return;
@@ -966,7 +1006,7 @@ export class EngineDisplay implements DirectDisplay {
         this.events.retired(sequence, 'gpu-retired');
       }
     }
-    const now = performance.now();
+    const now = this.now();
     for (const [sequence, pending] of this.pending)
       if (now - pending.started > completionTimeoutMs) {
         this.failed = true;

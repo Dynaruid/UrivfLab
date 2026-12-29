@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::sync::{Arc, Mutex};
 
-use femtovg::renderer::WGPURenderer;
+use femtovg::renderer::{SubmissionSlicing, WGPURenderer};
 use femtovg::Canvas;
 use kurbo::{Affine, Rect};
 use wasm_bindgen::prelude::*;
@@ -21,6 +21,7 @@ use web_sys::{
 
 use crate::effect::{Program, Wgsl};
 use crate::passes::{self, GpuFrame, GpuPasses, LAYER_BYTES};
+use crate::pictures::Limits;
 use crate::plan::{Plan, Planner, MAX_PASSES};
 use crate::resources::FemtovgResources;
 use crate::scene::{self, ImageInfo, Library, Placement, SceneError};
@@ -369,11 +370,19 @@ impl FemtovgSurface {
         width: u32,
         height: u32,
         placement: Placement,
+        keeps: bool,
     ) -> Result<(Plan, Vec<f64>), JsValue> {
         let mut planner = Planner::new(width, height, &self.library.programs);
-        let outcome =
-            scene::build(frame, &self.library, placement, &mut planner).map_err(scene_failure)?;
-        let plan = self.finished(planner)?;
+        // Only a frame of the canvas draws its pictures from the textures kept of them.
+        let keeping = keeps.then(|| {
+            let limits = Limits::of(width, height, self.max_dimension);
+            (self.gpu.passes.ledger(), limits)
+        });
+        let (outcome, uses) =
+            scene::build_keeping(frame, &self.library, placement, &mut planner, keeping)
+                .map_err(scene_failure)?;
+        let mut plan = self.finished(planner)?;
+        plan.pictures = keeps.then_some(uses);
         let effects = outcome.effects;
         let result = vec![
             frame.header.sequence,
@@ -473,6 +482,20 @@ fn webgpu_available() -> Result<(), JsValue> {
         ));
     }
     Ok(())
+}
+
+/// Whether the browser names a phone or a tablet. The WebGPU of an Adreno drew frames with
+/// triangles missing by how their buffers were filled (`GpuFrame::scene_held`), so what has
+/// been tried on desktop adapters alone is kept to them.
+fn handheld() -> bool {
+    js_sys::Reflect::get(&global("navigator"), &"userAgent".into())
+        .ok()
+        .and_then(|agent| agent.as_string())
+        .is_some_and(|agent| {
+            ["Android", "iPhone", "iPad", "Mobile"]
+                .iter()
+                .any(|name| agent.contains(name))
+        })
 }
 
 /// The WebGL2 context of `canvas`, created with the attributes the surface relies on.
@@ -661,9 +684,17 @@ async fn open(canvas: HtmlCanvasElement, api: Api) -> Result<FemtovgSurface, JsV
     }
     target_size(width, height, max_dimension)?;
     let passes = GpuPasses::new(&device, info.backend == wgpu::Backend::Gl);
+    let mut renderer = WGPURenderer::new(device.clone(), queue.clone());
+    // femtovg then fills its vertex, index and uniform buffers through the queue, where it
+    // otherwise maps a buffer for each frame and waits for the browser to hand it back. It
+    // asks that the commands of a flush are submitted before the next one, as each scene of
+    // a WebGPU frame is (`GpuFrame::scene`); WebGL2 submits the scenes of a frame together.
+    if api == Api::WebGpu && !handheld() {
+        renderer.set_submission_slicing(Some(SubmissionSlicing::default()));
+    }
     let renderer = passes
         .fonts
-        .canvas(WGPURenderer::new(device.clone(), queue.clone()))
+        .canvas(renderer)
         .map_err(|error| fail(&api.stage("device"), error))?;
     // Browsers leave the WebGPU adapter name empty unless the page may see it. GL names its
     // renderer and version.
@@ -746,6 +777,16 @@ impl FemtovgSurface {
     }
 
     pub fn release_picture(&mut self, id: u32) -> bool {
+        // A staged frame may draw with the texture kept of it.
+        let names = |staged: &Staged| {
+            let uses = staged.plan.pictures.as_ref();
+            uses.is_some_and(|uses| uses.names(id))
+        };
+        if self.staged.as_ref().is_some_and(names) {
+            self.discard();
+        }
+        let gpu = &mut *self.gpu;
+        gpu.passes.forget_picture(&mut gpu.renderer, id);
         self.library.pictures.remove(id)
     }
 
@@ -819,6 +860,7 @@ impl FemtovgSurface {
                 whole: true,
                 largest: self.max_dimension,
             },
+            false,
         )?;
         self.gpu
             .render_image(u64::from(id), &plan, &self.library.programs, width, height)?;
@@ -886,6 +928,7 @@ impl FemtovgSurface {
                 whole: true,
                 largest: self.max_dimension,
             },
+            false,
         )?;
         self.gpu
             .draw_now(&plan, &self.library.programs, width, height)
@@ -960,7 +1003,10 @@ impl FemtovgSurface {
     }
 
     /// `[image textures, image bytes, paragraphs, glyph pictures, glyph picture bytes, bytes of
-    /// the glyph atlas]`, then what `GpuPasses::stamp_stats` tells of blurred shapes.
+    /// the glyph atlas]`, then what `GpuPasses::stamp_stats` tells of blurred shapes, two
+    /// places another renderer counts its uploads in, what `GpuPasses::picture_stats` tells
+    /// of the textures kept of pictures up to the numbers of the last frame, the clips put
+    /// off their place (`clips.rs`), and those numbers.
     pub fn take_texture_stats(&mut self) -> Vec<f64> {
         let mut stats = vec![
             self.library.images.len() as f64,
@@ -971,6 +1017,11 @@ impl FemtovgSurface {
             passes::atlas_bytes(&self.gpu.renderer) as f64,
         ];
         stats.extend(self.gpu.passes.stamp_stats());
+        stats.extend([0.0, 0.0]);
+        let pictures = self.gpu.passes.picture_stats();
+        stats.extend(&pictures[..5]);
+        stats.push(self.gpu.passes.clips_shifted());
+        stats.extend(&pictures[5..]);
         stats
     }
 
@@ -1018,6 +1069,7 @@ impl FemtovgSurface {
         }
         let frame = decode(bytes)?;
         target_size(width, height, self.max_dimension)?;
+        self.gpu.settle(width, height)?;
         if !(scale.is_finite() && scale > 0.0) || left >= right || right > width || bottom > height
         {
             return Err(fail(
@@ -1038,6 +1090,7 @@ impl FemtovgSurface {
                 whole: content == Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
                 largest: self.max_dimension,
             },
+            true,
         )?;
         let sequence = frame.header.sequence;
         self.staged = Some(Staged {
@@ -1071,6 +1124,7 @@ impl FemtovgSurface {
     /// Drops a staged frame without drawing it.
     pub fn discard(&mut self) {
         self.staged = None;
+        self.gpu.passes.ledger().release();
     }
 
     /// Keeps an effect program frames name by `id`, replacing the one before. `wgsl` is
@@ -1204,6 +1258,18 @@ impl FemtovgSurface {
 }
 
 impl Gpu {
+    /// Before a frame of the canvas is staged: lets go of what it must not choose to draw
+    /// with, the textures kept for a target of another size and a canvas that outgrew its
+    /// bounds. Nothing is let go of between staging a frame and drawing it.
+    fn settle(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
+        self.passes.ledger().release();
+        if (self.config.width, self.config.height) != (width, height) {
+            self.passes.drop_pictures(&mut self.renderer);
+        }
+        self.passes
+            .renew(&mut self.renderer, &self.device, &self.queue)
+    }
+
     fn upload(&mut self, id: u64, width: u32, height: u32, pixels: &[u8]) {
         let size = wgpu::Extent3d {
             width,

@@ -164,6 +164,15 @@ export function engineBackend(
           textures: (stats) => {
             telemetry.textureBytes =
               stats.imageBytes + stats.glyphPictureBytes + stats.glyphAtlasBytes;
+            telemetry.keptPictures = Object.freeze([
+              stats.keptPictures,
+              stats.keptPictureBytes,
+              stats.keptPicturesDrawn,
+              stats.keptPicturesMade,
+              stats.keptPicturesShifted,
+              stats.clipsShifted,
+            ]);
+            telemetry.framePictures = Object.freeze([...stats.framePictures]);
           },
           recovered,
           lost,

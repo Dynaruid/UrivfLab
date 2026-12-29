@@ -6,8 +6,9 @@
 //
 // Needs `npm run build:sdk` first and a GPU that Chromium can use headless. It checks which
 // wgpu backend each API opened, pixels, partial targets, refusals before the GPU, paragraphs
-// laid out with fixed fonts and drawn as glyphs, and the display's submission lifetime through
-// continuous frames, resizes, a device or context loss and closing with frames in flight. Last
+// laid out with fixed fonts and drawn as glyphs, the textures a surface keeps of pictures that
+// do not change and where it puts them and their clips, and the display's submission lifetime
+// through continuous frames, resizes, a device or context loss and closing with frames in flight. Last
 // it takes a screenshot of canvases on a checkered page, for the alpha the browser composites:
 // transparent, half and opaque pixels drawn straight to the canvas and through textures, a
 // resized backing and a platform-view foreground.
@@ -379,6 +380,96 @@ try {
         // The square's corner lies on the round corner of the clip, which leaves little of it.
         assert.ok(corner[0] > 150 && corner[0] < 208, api + ' the clip cuts the picture ' + corner);
         assert.ok(round[0] > 150 && round[0] < 175, api + ' blurred circle in a clip ' + round);
+      }
+      const pictures = result.pictures;
+      assert.equal(pictures.error, undefined, api + ' pictures');
+      assert.equal(pictures.fault, undefined, api + ' pictures raise no GPU error');
+      // Pictures put in place from a texture, textures made, pictures put off their place.
+      assert.deepEqual(
+        pictures.steps,
+        {
+          first: [0, 0, 0],
+          second: [0, 1, 0],
+          third: [1, 0, 0],
+          'whole pixels away': [1, 0, 0],
+          'part of a pixel away': [1, 0, 1],
+          'at rest there': [0, 1, 0],
+          'at rest there again': [1, 0, 0],
+          'past the edge': [1, 0, 0],
+          twice: [2, 0, 0],
+          'under a clip and a layer': [2, 0, 0],
+          'a curved clip': [1, 0, 0],
+          'a curved clip again': [1, 0, 0],
+          'a curved clip whole pixels away': [1, 0, 0],
+          'a curved clip a part of a pixel away': [1, 0, 0],
+          'a curved clip at rest there': [1, 0, 0],
+          // Another size is drawn anew, then kept in place of the size before.
+          larger: [0, 0, 0],
+          'larger again': [0, 1, 0],
+          'larger once more': [1, 0, 0],
+          'another picture': [0, 0, 0],
+          'another picture again': [0, 1, 0],
+          'another picture once more': [1, 0, 0],
+          'with its paragraph back': [1, 0, 0],
+          // Nine of the sixteen fit beside the card, and the others are drawn as before.
+          many: [1, 0, 0],
+          'many again': [1, 4, 0],
+          'many once more': [5, 4, 0],
+          'many yet again': [9, 1, 0],
+          'many at last': [10, 0, 0],
+          few: [3, 0, 0],
+          wide: [1, 0, 0],
+          'wide again': [1, 0, 0],
+          resized: [0, 0, 0],
+          'resized again': [0, 1, 0],
+          'resized once more': [1, 0, 0],
+        },
+        api + ' pictures put in place, textures made and pictures put off their place',
+      );
+      for (const [name, [most, pixels]] of Object.entries(pictures.unlike)) {
+        // Half a pixel off, an edge is another pixel; in place, a texture is the same picture
+        // rounded to eight bits once more, which a few pixels of 120 000 show by two levels.
+        if (name.endsWith('part of a pixel away'))
+          assert.ok(pixels > 100, api + ' moved ' + pixels);
+        else assert.ok(most <= 2 && pixels <= 40, `${api} ${name} differs by ${most}, ${pixels}`);
+      }
+      for (const name of ['first', 'larger', 'another picture', 'many', 'resized'])
+        assert.deepEqual(pictures.unlike[name], [0, 0], api + ' draws without a texture: ' + name);
+      {
+        const [ground, clipped, beside] = pictures.ink;
+        assert.ok(ground[2] > 240 && ground[0] > 225, api + ' ground of the card ' + ground);
+        assert.ok(clipped[2] > 240 && clipped[0] < 110, api + ' blue in the clip ' + clipped);
+        assert.deepEqual(beside, [255, 224, 192, 255], api + ' beside the card');
+      }
+      // Clips put off their place: only the one that moved by a part of a pixel.
+      assert.deepEqual(
+        Object.values(pictures.clips),
+        [0, 0, 0, 1, 0],
+        api + ' a curved clip is put whole pixels from where it was',
+      );
+      assert.equal(pictures.kept[0], 1, api + ' one texture for the picture kept');
+      assert.deepEqual(pictures.staged, [0, 0, 0], api + ' a dropped frame keeps no texture');
+      assert.equal(pictures.released[0], 0, api + ' a released picture keeps no texture');
+      assert.equal(pictures.refused, 'frame-scene', api + ' a picture without its paragraph');
+      // 400 by 300 pixels let the textures take 2 400 000 bytes, and three quarters of that
+      // once a frame leaves some of them out.
+      assert.equal(pictures.most[0], 10, api + ' textures kept at most');
+      assert.ok(pictures.most[1] <= 2_400_000, api + ' bytes of textures ' + pictures.most[1]);
+      assert.equal(pictures.few[0], 7, api + ' textures kept beside those drawn');
+      assert.ok(pictures.few[1] <= 1_800_000, api + ' bytes of textures ' + pictures.few[1]);
+      assert.equal(pictures.resized[0], 0, api + ' a canvas of another size keeps no texture');
+      // Seen, seen before, put in place, made, off their place, then by why not: one blends
+      // with what is under it and one is a single shape.
+      assert.deepEqual(
+        [...pictures.last.slice(0, 5), ...pictures.last.slice(7)],
+        [3, 3, 1, 0, 0, 0, 0, 0, 1, 1, 0],
+        api + ' pictures of the last frame',
+      );
+      if (api === 'webgpu') {
+        assert.deepEqual(pictures.textures, pictures.kept, api + ' textures of the pictures kept');
+        assert.equal(pictures.released[1], 0, api + ' the texture goes with its picture');
+        assert.equal(pictures.resized[1], 0, api + ' every texture went with the old size');
+        assert.deepEqual(pictures.left, [14, 0], api + ' each texture destroyed once');
       }
     }
     // Bars apart read one part of the frame: a scene pass fewer for each bar after the first,

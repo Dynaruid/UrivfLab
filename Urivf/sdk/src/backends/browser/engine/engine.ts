@@ -25,6 +25,12 @@ export interface WebEngine {
    * renderer takes the effect's GPU program.
    */
   readonly sksl: boolean;
+  /**
+   * The GPU APIs on which the browser tells that a frame is finished about a display interval
+   * after the GPU finished it. A display takes a third frame there while the oldest one in
+   * flight is younger than two intervals, so that a late report does not cost a frame.
+   */
+  readonly lateCompletion?: readonly EngineApi[];
   /** Starts the inks of one text. */
   textInks(stored: (image: ResourceId) => number): EngineTextInks;
 }

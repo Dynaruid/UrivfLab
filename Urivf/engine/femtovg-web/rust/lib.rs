@@ -14,6 +14,8 @@ mod effect;
 mod geometry;
 mod outline;
 mod paint;
+mod clips;
+mod pictures;
 mod plan;
 mod scene;
 mod shadow;

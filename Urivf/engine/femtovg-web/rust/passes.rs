@@ -14,6 +14,10 @@
 //! (`stamps.rs`). The picture is what femtovg would have composited: the same layer, drawn at
 //! the same place among its pixels.
 //!
+//! A picture that a later frame draws again without a change is drawn once more, into a texture
+//! the surface keeps, and from then on a frame puts that texture in place (`pictures.rs`). The
+//! frame chose so while it was staged; here the textures are made, drawn and destroyed.
+//!
 //! Effects follow the contract `urivf-wgsl` compiles for: input texture at 0/0, its sampler at
 //! 0/1, the 32-byte frame block at 0/2 and the parameter block at 1/0; `uv` runs bottom-up over
 //! the output, and input and output textures hold the region bottom-up. The WGSL runs with the
@@ -34,9 +38,11 @@ use peniko::{BlendMode, Compose, FontData, Mix, WeakBlob};
 use wasm_bindgen::prelude::{Closure, JsValue};
 use wasm_bindgen::JsCast;
 
-use crate::draws::{reads_backdrop, Draw, DrawList, Ink, Layer, Stamp, Step, Stop, Text};
+use crate::draws::{reads_backdrop, Draw, DrawList, Ink, Layer, Paste, Stamp, Step, Stop, Text};
 use crate::effect::{Program, Programs, Wgsl};
 use crate::geometry::FillRule;
+use crate::clips::{self, Around, Clips};
+use crate::pictures::{Ledger, Made};
 use crate::plan::{Area, Pass, Plan, PLAN_TEXTURES};
 use crate::scene::Shape;
 use crate::spares::Spares;
@@ -57,6 +63,8 @@ const KEEP_STAMPS: u64 = 120;
 /// Bytes of texture the layers of one scene may take at one time. A scene that needs more is
 /// refused: femtovg would draw it without some of its layers.
 pub const LAYER_BYTES: usize = 1 << 30;
+/// The format of the texture a surface keeps of a picture.
+const PICTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Pixels to a side of a texture of femtovg's glyph atlas.
 const ATLAS_PAGE: u32 = 512;
 const ATLAS_PAGE_BYTES: usize = (ATLAS_PAGE * ATLAS_PAGE * 4) as usize;
@@ -206,6 +214,15 @@ struct Replay<'a> {
     lost: u32,
     /// The picture each blurred shape that has one is drawn from, by the step of its layer.
     kept: HashMap<usize, ImageId>,
+    /// The textures the surface keeps of pictures, by the picture's identity.
+    pictures: &'a HashMap<u32, Picture>,
+    /// Puts the clips of a frame of the canvas by those of the frame before; `None` puts
+    /// each where it lies.
+    clips: Option<&'a mut Clips<Path>>,
+    /// The size of the target the list is drawn into.
+    size: (u32, u32),
+    /// The clips that are steps and open.
+    cuts: u32,
 }
 
 /// A texture registered with femtovg, and its size.
@@ -243,16 +260,47 @@ impl Replay<'_> {
             match step {
                 Step::Draw(draw) => self.draw(draw),
                 Step::Text(text) => self.text(text),
+                Step::Picture(paste) => self.paste(paste),
                 Step::Clip {
                     transform,
                     shape,
                     rule: fill,
+                    outline,
                 } => {
                     self.canvas.save();
-                    self.place(*transform);
-                    self.canvas.clip_path(&path(shape), rule(*fill));
+                    let store = self.stores.last().copied().unwrap_or(Affine::IDENTITY);
+                    let whole = store * *transform;
+                    // An outline femtovg cuts from a mask is put by where the frame before
+                    // put it, as lines femtovg finds the mask of again.
+                    let around = Around {
+                        target: self.size,
+                        alone: self.cuts == 0 && self.stores.is_empty(),
+                    };
+                    self.cuts += 1;
+                    let lines = |lines: &kurbo::BezPath| path(&Shape::Path(lines.clone()));
+                    let settled = match self.clips.as_deref_mut().filter(|_| *outline) {
+                        Some(clips) => clips.settle(whole, shape, *fill, around, lines),
+                        // What is kept is cut by the same lines as what is drawn each frame.
+                        None if *outline => clips::still(whole, shape)
+                            .map(|(base, still)| (base, Rc::new(lines(&still)))),
+                        None => None,
+                    };
+                    self.canvas.reset_transform();
+                    match settled {
+                        Some((base, lines)) => {
+                            self.canvas.set_transform(&matrix(Affine::translate(base)));
+                            self.canvas.clip_path(&lines, rule(*fill));
+                        }
+                        None => {
+                            self.canvas.set_transform(&matrix(whole));
+                            self.canvas.clip_path(&path(shape), rule(*fill));
+                        }
+                    }
                 }
-                Step::Unclip => self.canvas.restore(),
+                Step::Unclip => {
+                    self.cuts -= 1;
+                    self.canvas.restore();
+                }
                 Step::Layer(layer) => match self.kept.get(&(next - 1)) {
                     Some(&picture) => {
                         self.stamp(layer, picture);
@@ -330,6 +378,53 @@ impl Replay<'_> {
         let mut path = Path::new();
         path.rect(x, y, width, height);
         self.canvas.fill_path(&path, &paint.with_anti_alias(false));
+    }
+
+    /// Puts the texture kept of a picture on its pixels, a pixel of it on each, under the cut
+    /// and the clips around it.
+    fn paste(&mut self, paste: &Paste) {
+        let Some(picture) = self.pictures.get(&paste.picture) else {
+            return;
+        };
+        self.cut(paste.scissor);
+        self.place(Affine::IDENTITY);
+        self.canvas.set_global_alpha(paste.alpha);
+        join(self.canvas, paste.blend);
+        let bounds = paste.bounds;
+        let [x, y, width, height] =
+            [bounds.x0, bounds.y0, bounds.width(), bounds.height()].map(|value| value as f32);
+        let paint = Paint::image(picture.image, x, y, width, height, 0.0, 1.0);
+        let mut path = Path::new();
+        path.rect(x, y, width, height);
+        self.canvas.fill_path(&path, &paint.with_anti_alias(false));
+    }
+
+    /// Asks femtovg once more for the masks the scenes before this one clipped with, which
+    /// it would let go of when this scene is flushed without them (`clips.rs`). Nothing is
+    /// drawn under them.
+    fn ask_again(&mut self) {
+        let Some(clips) = self.clips.as_deref_mut() else {
+            return;
+        };
+        self.canvas.reset_scissor();
+        for (base, lines, fill) in clips.again(self.size) {
+            self.canvas.save();
+            self.canvas.reset_transform();
+            self.canvas.set_transform(&matrix(Affine::translate(base)));
+            self.canvas.clip_path(&lines, rule(fill));
+            self.canvas.restore();
+        }
+        clips.end_scene();
+    }
+
+    /// Draws a picture into the texture the frame makes of it, and goes back to the target of
+    /// the scene.
+    fn keep(&mut self, steps: &[Step], picture: ImageId, size: (u32, u32)) {
+        self.canvas.set_render_target(RenderTarget::Image(picture));
+        self.canvas
+            .clear_rect(0, 0, size.0, size.1, Color::rgba(0, 0, 0, 0));
+        self.run(steps);
+        self.canvas.set_render_target(RenderTarget::Screen);
     }
 
     fn open(&mut self, effects: &LayerEffects) {
@@ -782,6 +877,17 @@ pub fn execute(
 ) -> Result<(), JsValue> {
     let last = plan.last_uses();
     let mut slots: Vec<Option<usize>> = vec![None; plan.textures.len()];
+    // The textures the frame makes of pictures, which its first scene draws.
+    let mut making: Vec<&Made> = Vec::new();
+    // Only a frame of the canvas follows the one before it.
+    let settles = plan.pictures.is_some();
+    if let Some(uses) = &plan.pictures {
+        let passes = &mut *executor.passes;
+        for picture in passes.ledger.begin(uses) {
+            passes.left.extend(passes.pictures.remove(&picture));
+        }
+        making.extend(&uses.made);
+    }
     let mut run = |executor: &mut GpuFrame<'_>| -> Result<(), JsValue> {
         for (index, pass) in plan.passes.iter().enumerate() {
             let (reads, write) = pass.textures();
@@ -819,7 +925,8 @@ pub fn execute(
                     for id in &reads {
                         plan.insert(*id, texture(&slots, executor, *id)?);
                     }
-                    executor.scene(scene, target.as_ref(), color(*clear), &plan)?;
+                    let made = std::mem::take(&mut making);
+                    executor.scene(scene, target.as_ref(), color(*clear), &plan, made, settles)?;
                 }
                 Pass::Capture {
                     source,
@@ -891,7 +998,15 @@ pub fn execute(
         executor.destroy(texture);
     }
     // A picture made in a frame that failed may hold only a part of its shape.
-    let gone = executor.passes.stamps.end_frame(result.is_ok());
+    let mut gone = executor.passes.stamps.end_frame(result.is_ok());
+    let passes = &mut *executor.passes;
+    if settles {
+        for picture in passes.ledger.end_frame(result.is_ok()) {
+            passes.left.extend(passes.pictures.remove(&picture));
+        }
+        passes.clips.end_frame();
+    }
+    gone.append(&mut passes.left);
     destroy_pictures(gone, Some(executor.renderer));
     executor.passes.images.end_frame(executor.renderer);
     if let Some(layers) = &executor.passes.layers {
@@ -981,7 +1096,8 @@ pub struct GpuTexture {
     view: wgpu::TextureView,
 }
 
-/// The picture of a blurred shape: a texture of the surface's, and femtovg's name for it.
+/// The picture of a blurred shape, or the texture kept of a picture of the view: a texture of
+/// the surface's, and femtovg's name for it.
 struct Picture {
     texture: wgpu::Texture,
     image: ImageId,
@@ -1011,6 +1127,12 @@ pub struct GpuPasses {
     pub images: Images,
     layers: Option<LayerTextures>,
     stamps: Stamps<Stamp, Picture>,
+    /// What is kept of the view's pictures, the texture of each, and the textures no longer
+    /// kept that the frame being drawn may still use.
+    ledger: Ledger,
+    pictures: HashMap<u32, Picture>,
+    left: Vec<Picture>,
+    clips: Clips<Path>,
     programs: HashMap<u32, GpuProgram>,
     vertex: Option<wgpu::ShaderModule>,
     capture: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
@@ -1029,6 +1151,10 @@ impl GpuPasses {
             images: Images::default(),
             layers: LayerTextures::new(device),
             stamps: Stamps::new(STAMPS, STAMP_BYTES, KEEP_STAMPS),
+            ledger: Ledger::default(),
+            pictures: HashMap::new(),
+            left: Vec::new(),
+            clips: Clips::default(),
             programs: HashMap::new(),
             vertex: None,
             capture: None,
@@ -1049,6 +1175,10 @@ impl GpuPasses {
         if atlas_bytes(canvas) <= ATLAS_BYTES && self.fonts.left_bytes() <= LEFT_FONT_BYTES {
             return Ok(());
         }
+        // A staged frame draws with textures of the old canvas: the frame after it renews.
+        if self.ledger.promised() {
+            return Ok(());
+        }
         self.fonts = Fonts::default();
         *canvas = self
             .fonts
@@ -1057,6 +1187,7 @@ impl GpuPasses {
         // The names were the old canvas's.
         self.images.ids.clear();
         destroy_pictures(self.stamps.clear(), None);
+        destroy_pictures(self.all_pictures(), None);
         Ok(())
     }
 
@@ -1064,6 +1195,43 @@ impl GpuPasses {
     /// Call it between frames.
     pub fn drop_stamps(&mut self, canvas: &mut Canvas<WGPURenderer>) {
         destroy_pictures(self.stamps.clear(), Some(canvas));
+    }
+
+    /// Lets go of the textures kept of the view's pictures, before a frame for a target of
+    /// another size is staged: the bytes they may take are another count.
+    pub fn drop_pictures(&mut self, canvas: &mut Canvas<WGPURenderer>) {
+        destroy_pictures(self.all_pictures(), Some(canvas));
+    }
+
+    /// The textures kept of the view's pictures, which the ledger forgets.
+    fn all_pictures(&mut self) -> Vec<Picture> {
+        self.ledger.clear();
+        let mut all = std::mem::take(&mut self.left);
+        all.extend(self.pictures.drain().map(|(_, picture)| picture));
+        all
+    }
+
+    /// What frames read to choose how they draw their pictures.
+    pub fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+
+    /// Lets go of the texture kept of a picture the view released. Call it between frames:
+    /// the frames the GPU has keep what they draw with.
+    pub fn forget_picture(&mut self, canvas: &mut Canvas<WGPURenderer>, picture: u32) {
+        self.ledger.forget(picture);
+        let gone = self.pictures.remove(&picture).into_iter().collect();
+        destroy_pictures(gone, Some(canvas));
+    }
+
+    /// What `Ledger::stats` tells of the textures kept of the view's pictures.
+    pub fn picture_stats(&self) -> [f64; 18] {
+        self.ledger.stats()
+    }
+
+    /// Clips put off their place since the surface was opened (`clips.rs`).
+    pub fn clips_shifted(&self) -> f64 {
+        self.clips.shifted() as f64
     }
 
     /// `[pictures of blurred shapes kept, their bytes, shapes drawn from a picture, pictures
@@ -1083,6 +1251,7 @@ impl Drop for GpuPasses {
     fn drop(&mut self) {
         // The canvas goes with the surface.
         destroy_pictures(self.stamps.clear(), None);
+        destroy_pictures(self.all_pictures(), None);
     }
 }
 
@@ -1405,17 +1574,74 @@ impl GpuFrame<'_> {
     }
 
     /// Draws a scene into `target`, or the canvas. `plan` holds the plan textures it samples.
+    /// `made` are the pictures whose texture the frame makes, which ride on this scene's
+    /// flush: each is drawn into its texture before the scene, which may then draw with it.
+    /// `settles` puts the clips that moved since the frame before by where that frame put them
+    /// (`clips.rs`).
     fn scene(
         &mut self,
         scene: &DrawList,
         target: Option<&GpuTexture>,
         clear: Color,
         plan: &HashMap<u32, GpuTexture>,
+        made: Vec<&Made>,
+        settles: bool,
     ) -> Result<(), JsValue> {
         let mut images = Vec::new();
         for step in scene.steps() {
             if let Step::Draw(Draw { ink, .. }) = step {
                 images.extend(self.sampled(ink, plan)?);
+            }
+        }
+        let mut keeps = Vec::with_capacity(made.len());
+        for made in made {
+            let mut images = Vec::new();
+            for step in made.list.steps() {
+                if let Step::Draw(Draw { ink, .. }) = step {
+                    // A picture kept draws no texture of the frame's own.
+                    images.extend(self.sampled(ink, &HashMap::new())?);
+                }
+            }
+            let size = (made.bounds.width() as u32, made.bounds.height() as u32);
+            keeps.push((made, self.picture(made.picture, size)?, size, images));
+        }
+        let mut lost = 0;
+        // WebGL2 links a program for each pair of femtovg's vertex and fragment functions the
+        // first time a draw needs it, and waits for it: a tenth of a second, or half of one
+        // where the browser has not kept the program. Drawing into an image takes another
+        // vertex function than drawing a frame, so each texture is drawn there as a frame of
+        // its own, top-down, with the programs the scenes have linked.
+        if self.passes.gl {
+            for (made, _, size, images) in keeps.drain(..) {
+                let Some(view) = self.passes.pictures.get(&made.picture).map(|kept| {
+                    kept.texture
+                        .create_view(&wgpu::TextureViewDescriptor::default())
+                }) else {
+                    continue;
+                };
+                let canvas = &mut *self.renderer;
+                canvas.set_size(size.0, size.1, 1.0);
+                canvas.clear_rect(0, 0, size.0, size.1, Color::rgba(0, 0, 0, 0));
+                let mut replay = Replay {
+                    canvas,
+                    images: images.into_iter(),
+                    fonts: &mut self.passes.fonts,
+                    stores: Vec::new(),
+                    lost: 0,
+                    kept: HashMap::new(),
+                    pictures: &self.passes.pictures,
+                    clips: None,
+                    size,
+                    cuts: 0,
+                };
+                replay.run(made.list.steps());
+                lost += replay.lost;
+                self.held.extend(self.renderer.flush_to_output(WGPURenderOutput {
+                    view,
+                    width: size.0,
+                    height: size.1,
+                    format: PICTURE_FORMAT,
+                }));
             }
         }
         let (view, (width, height)) = match target {
@@ -1437,6 +1663,24 @@ impl GpuFrame<'_> {
             clear
         };
         canvas.clear_rect(0, 0, width, height, ground);
+        for (made, picture, size, images) in keeps {
+            let mut replay = Replay {
+                canvas: &mut *canvas,
+                images: images.into_iter(),
+                fonts: &mut self.passes.fonts,
+                stores: Vec::new(),
+                lost: 0,
+                // Its blurred shapes are blurred this once.
+                kept: HashMap::new(),
+                pictures: &self.passes.pictures,
+                // And its clips lie where they lie: the texture is the picture at rest.
+                clips: None,
+                size,
+                cuts: 0,
+            };
+            replay.keep(made.list.steps(), picture, size);
+            lost += replay.lost;
+        }
         let mut replay = Replay {
             canvas,
             images: images.into_iter(),
@@ -1444,6 +1688,10 @@ impl GpuFrame<'_> {
             stores: Vec::new(),
             lost: 0,
             kept,
+            pictures: &self.passes.pictures,
+            clips: settles.then_some(&mut self.passes.clips),
+            size: (width, height),
+            cuts: 0,
         };
         for step in made {
             if let [Step::Layer(layer), Step::Draw(draw), ..] = &scene.steps()[step..] {
@@ -1462,7 +1710,8 @@ impl GpuFrame<'_> {
         if apart {
             replay.canvas.end_layer();
         }
-        let lost = replay.lost;
+        replay.ask_again();
+        lost += replay.lost;
         if self.scene_held && !self.passes.gl {
             self.flush();
         }
@@ -1559,6 +1808,45 @@ impl GpuFrame<'_> {
             made.push(index);
         }
         Ok((kept, made))
+    }
+
+    /// Makes the texture a frame keeps of a picture, which the ledger already counts, and
+    /// returns femtovg's name for it.
+    fn picture(&mut self, picture: u32, size: (u32, u32)) -> Result<ImageId, JsValue> {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            // A name keeps it apart from the textures femtovg makes for its layers.
+            label: Some("Urivf femtovg picture"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: PICTURE_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        // femtovg draws into an image bottom-up, and a pixel of the texture is a pixel of the
+        // target. WebGL2 draws the texture as a frame, top-down (`scene`).
+        let mut flags = ImageFlags::PREMULTIPLIED | ImageFlags::NEAREST;
+        flags.set(ImageFlags::FLIP_Y, !self.passes.gl);
+        let info = ImageInfo::new(flags, size.0 as usize, size.1 as usize, PixelFormat::Rgba8);
+        let named = self
+            .renderer
+            .create_image_from_native_texture(texture.clone(), info);
+        let image = match named {
+            Ok(image) => image,
+            Err(error) => {
+                texture.destroy();
+                return Err(fail("frame-render", error));
+            }
+        };
+        let kept = Picture { texture, image };
+        self.passes.left.extend(self.passes.pictures.insert(picture, kept));
+        Ok(image)
     }
 
     /// The image a textured ink samples, registered with femtovg.

@@ -23,6 +23,8 @@
 //! - Upright text comes from femtovg's glyph atlas, placed in pixels of the target. femtovg
 //!   copies the atlas pixel by pixel, so a transform would only move glyphs off their pixels.
 //!   Large, turned, leaning, widened and stroked text is a path (`outline.rs`).
+//! - A picture the surface keeps a texture of is that texture, put at whole pixels
+//!   (`pictures.rs`).
 
 use kurbo::{Affine, Cap, Join, Point, Rect, Shape as _, Stroke, Vec2};
 use peniko::{BlendMode, Compose, Extend, FontData, GradientKind, ImageQuality, Mix};
@@ -191,15 +193,30 @@ pub struct Stamp {
     anti_alias: bool,
 }
 
+/// The texture a surface keeps of a picture, put pixel for pixel on the target.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Paste {
+    pub picture: u32,
+    /// The whole pixels of the target the texture covers.
+    pub bounds: Rect,
+    pub alpha: f32,
+    pub scissor: Option<Rect>,
+    /// Never one that reads the content under it.
+    pub blend: BlendMode,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     Draw(Draw),
     Text(Text),
+    Picture(Paste),
     /// Keeps the steps up to its `Unclip` to a shape.
     Clip {
         transform: Affine,
         shape: Shape,
         rule: FillRule,
+        /// The shape is known to be no box, so femtovg cuts it from a mask.
+        outline: bool,
     },
     Unclip,
     /// Holds the steps up to its `EndLayer`.
@@ -240,6 +257,8 @@ pub struct DrawList {
     layers: Vec<Open>,
     reads_target: bool,
     layer_bytes: f64,
+    /// What was drawn outside every layer so far.
+    ink: Option<Rect>,
 }
 
 impl Default for DrawList {
@@ -251,6 +270,7 @@ impl Default for DrawList {
             layers: Vec::new(),
             reads_target: false,
             layer_bytes: 0.0,
+            ink: None,
         }
     }
 }
@@ -277,6 +297,41 @@ impl DrawList {
     /// Bytes of texture the layers take, the most at one time.
     pub fn layer_bytes(&self) -> f64 {
         self.layer_bytes
+    }
+
+    /// The pixels the list may draw in, once every layer is closed. `None` for an empty list.
+    pub fn ink(&self) -> Option<Rect> {
+        self.ink
+    }
+
+    /// Whether the list looks the same drawn into a transparent texture that is then put on
+    /// the target as it looks drawn on the target: outside a layer everything is source-over.
+    /// A mode of the GPU's blend stage scales what is under it, and a layer's blend reads it.
+    pub fn stands_apart(&self) -> bool {
+        if self.reads_target {
+            return false;
+        }
+        let mut depth = 0;
+        for step in &self.steps {
+            let (blend, outside) = match step {
+                Step::Draw(draw) => (draw.blend, depth == 0),
+                Step::Text(text) => (text.blend, depth == 0),
+                Step::Picture(paste) => (paste.blend, depth == 0),
+                Step::Layer(layer) => {
+                    depth += 1;
+                    (layer.blend, depth == 1)
+                }
+                Step::EndLayer => {
+                    depth -= 1;
+                    continue;
+                }
+                Step::Clip { .. } | Step::Unclip => continue,
+            };
+            if outside && blend != BlendMode::default() {
+                return false;
+            }
+        }
+        true
     }
 
     /// Fills glyphs with a color, source-over, or strokes them `stroke` local units wide.
@@ -385,9 +440,11 @@ impl DrawList {
 
     /// Notes that the innermost layer shows something in `ink`.
     fn mark(&mut self, ink: Rect) {
-        if let Some(open) = self.layers.last_mut() {
-            open.ink = Some(open.ink.map_or(ink, |before| before.union(ink)));
-        }
+        let inked = match self.layers.last_mut() {
+            Some(open) => &mut open.ink,
+            None => &mut self.ink,
+        };
+        *inked = Some(inked.map_or(ink, |before| before.union(ink)));
     }
 
     fn open_layer(
@@ -457,6 +514,9 @@ impl DrawList {
             let draw = match self.steps.last_mut() {
                 Some(Step::Draw(draw)) => Some((&mut draw.scissor, &mut draw.alpha, &mut draw.blend)),
                 Some(Step::Text(text)) => Some((&mut text.scissor, &mut text.alpha, &mut text.blend)),
+                Some(Step::Picture(paste)) => {
+                    Some((&mut paste.scissor, &mut paste.alpha, &mut paste.blend))
+                }
                 _ => None,
             };
             if let Some((scissor, alpha, blend)) = draw {
@@ -553,6 +613,7 @@ impl DrawList {
             let (blend, cut) = match inside {
                 Step::Draw(draw) => (draw.blend, &mut draw.scissor),
                 Step::Text(text) => (text.blend, &mut text.scissor),
+                Step::Picture(paste) => (paste.blend, &mut paste.scissor),
                 Step::Layer(layer) => {
                     depth += 1;
                     (layer.blend, &mut layer.scissor)
@@ -578,6 +639,59 @@ impl DrawList {
         }
         self.steps.remove(step);
         true
+    }
+
+    /// Opens a clip. `outline` tells that the shape is known to be no box.
+    fn clip(
+        &mut self,
+        transform: Affine,
+        shape: &Shape,
+        rule: FillRule,
+        anti_alias: bool,
+        outline: bool,
+    ) {
+        let (scissor, area) = self.open();
+        let clip = match upright(transform, shape) {
+            Some(mut rect) => {
+                if !anti_alias {
+                    // Without smoothing an edge lies between two pixels.
+                    rect = Rect::new(
+                        (rect.x0 + 0.5).floor(),
+                        (rect.y0 + 0.5).floor(),
+                        (rect.x1 + 0.5).floor(),
+                        (rect.y1 + 0.5).floor(),
+                    );
+                }
+                let scissor = scissor.map_or(rect, |outer| outer.intersect(rect));
+                Clip {
+                    scissor: Some(scissor),
+                    area: area.intersect(rect.expand()),
+                    step: false,
+                }
+            }
+            None => {
+                let covers = transform.transform_rect_bbox(bounds(shape)).expand();
+                Clip {
+                    scissor,
+                    area: area.intersect(covers),
+                    step: true,
+                }
+            }
+        };
+        // Inside a clip that leaves nothing no draw is recorded, so it needs no step.
+        let clip = Clip {
+            step: clip.step && !clip.area.is_zero_area(),
+            ..clip
+        };
+        if clip.step {
+            self.steps.push(Step::Clip {
+                transform,
+                shape: shape.clone(),
+                rule,
+                outline,
+            });
+        }
+        self.clips.push(clip);
     }
 }
 
@@ -964,47 +1078,17 @@ impl Sink for DrawList {
     }
 
     fn push_clip(&mut self, transform: Affine, shape: &Shape, rule: FillRule, anti_alias: bool) {
-        let (scissor, area) = self.open();
-        let clip = match upright(transform, shape) {
-            Some(mut rect) => {
-                if !anti_alias {
-                    // Without smoothing an edge lies between two pixels.
-                    rect = Rect::new(
-                        (rect.x0 + 0.5).floor(),
-                        (rect.y0 + 0.5).floor(),
-                        (rect.x1 + 0.5).floor(),
-                        (rect.y1 + 0.5).floor(),
-                    );
-                }
-                let scissor = scissor.map_or(rect, |outer| outer.intersect(rect));
-                Clip {
-                    scissor: Some(scissor),
-                    area: area.intersect(rect.expand()),
-                    step: false,
-                }
-            }
-            None => {
-                let covers = transform.transform_rect_bbox(bounds(shape)).expand();
-                Clip {
-                    scissor,
-                    area: area.intersect(covers),
-                    step: true,
-                }
-            }
-        };
-        // Inside a clip that leaves nothing no draw is recorded, so it needs no step.
-        let clip = Clip {
-            step: clip.step && !clip.area.is_zero_area(),
-            ..clip
-        };
-        if clip.step {
-            self.steps.push(Step::Clip {
-                transform,
-                shape: shape.clone(),
-                rule,
-            });
-        }
-        self.clips.push(clip);
+        self.clip(transform, shape, rule, anti_alias, false);
+    }
+
+    fn push_outline_clip(
+        &mut self,
+        transform: Affine,
+        shape: &Shape,
+        rule: FillRule,
+        anti_alias: bool,
+    ) {
+        self.clip(transform, shape, rule, anti_alias, true);
     }
 
     fn pop_clip(&mut self) {
@@ -1050,6 +1134,22 @@ impl Sink for DrawList {
 
     fn pop_layer(&mut self) {
         self.close_layer();
+    }
+
+    fn picture(&mut self, picture: u32, bounds: Rect) {
+        let (scissor, area) = self.open();
+        let shown = bounds.intersect(area);
+        if shown.is_zero_area() {
+            return;
+        }
+        self.mark(shown);
+        self.steps.push(Step::Picture(Paste {
+            picture,
+            bounds,
+            alpha: 1.0,
+            scissor,
+            blend: BlendMode::default(),
+        }));
     }
 }
 
@@ -1103,6 +1203,7 @@ mod tests {
                     None => "draw".to_owned(),
                 },
                 Step::Text(text) => format!("text {}", text.glyphs.len()),
+                Step::Picture(paste) => format!("picture {} {}", paste.picture, rect(paste.bounds)),
                 Step::Clip { .. } => "clip".to_owned(),
                 Step::Unclip => "unclip".to_owned(),
                 Step::Layer(layer) => format!("layer {}", rect(layer.bounds)),
