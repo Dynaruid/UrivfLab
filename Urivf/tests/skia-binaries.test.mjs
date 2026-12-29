@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { once } from 'node:events';
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { list } from 'tar';
 import {
-  downloadSkiaArchive,
   findSkiaArchive,
-  pinnedSkiaArchive,
   settleSkiaBuild,
   skiaArchiveAddress,
   skiaBinariesDirectory,
@@ -197,78 +192,6 @@ test('a broken archive is removed and Skia is archived again', async (context) =
   fs.writeFileSync(path.join(output, 'skia/libskshaper.a'), 'again');
   const settled = await settleSkiaBuild({ output, directory, inputs, licenses });
   assert.equal(await findSkiaArchive(directory, id), settled.archive);
-});
-
-test('a pinned archive is kept only when it is the pinned bytes', async (context) => {
-  const root = folder(context);
-  const { engine, sdk } = crate(root);
-  const inputs = skiaInputs(engine, sdk, {});
-  const id = skiaFingerprint(inputs);
-  const made = await settleSkiaBuild({
-    output: built(root),
-    directory: path.join(root, 'made'),
-    inputs,
-    licenses,
-  });
-  const content = fs.readFileSync(made.archive);
-  let served = content;
-  const server = http.createServer((request, response) => response.end(served));
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  context.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  const name = path.basename(made.archive);
-  const pins = path.join(root, 'pins.json');
-  fs.writeFileSync(
-    pins,
-    JSON.stringify({
-      schema: 'urivf.skia-binaries/v1',
-      archives: {
-        [id]: {
-          url: `http://127.0.0.1:${server.address().port}/releases/${name}`,
-          bytes: content.byteLength,
-          sha256: createHash('sha256').update(content).digest('hex'),
-        },
-      },
-    }),
-  );
-  assert.equal(pinnedSkiaArchive('0'.repeat(32), pins), undefined);
-  const pinned = pinnedSkiaArchive(id, pins);
-  assert.equal(pinned.name, name);
-  const directory = path.join(root, 'kept');
-  fs.mkdirSync(directory);
-  // One byte changed.
-  served = Buffer.from(content);
-  served[served.byteLength >> 1] ^= 1;
-  await assert.rejects(downloadSkiaArchive(pinned, directory), /pinned digest/);
-  assert.deepEqual(fs.readdirSync(directory, { recursive: true }), []);
-  served = content;
-  const file = await downloadSkiaArchive(pinned, directory);
-  assert.equal(file, path.join(directory, name));
-  assert.equal(await findSkiaArchive(directory, id), file);
-  assert.deepEqual(fs.readFileSync(file), content);
-});
-
-test('the archives of this repository are pinned by address, size and digest', () => {
-  const pinned = JSON.parse(
-    fs.readFileSync(new URL('../eng/skia-binaries.json', import.meta.url), 'utf8'),
-  );
-  assert.equal(pinned.schema, 'urivf.skia-binaries/v1');
-  for (const [id, archive] of Object.entries(pinned.archives)) {
-    assert.match(id, /^[0-9a-f]{32}$/);
-    assert.match(
-      archive.url,
-      new RegExp(
-        '^https://github\\.com/Dynaruid/UrivfLab/releases/download/skia-binaries-[\\w.-]+/skia-binaries-[\\w.-]+-' +
-          id +
-          '\\.tar\\.gz$',
-      ),
-    );
-    assert.ok(Number.isSafeInteger(archive.bytes) && archive.bytes > 0);
-    assert.match(archive.sha256, /^[0-9a-f]{64}$/);
-  }
 });
 
 test('archives are kept outside the workspace unless a folder is named', (context) => {

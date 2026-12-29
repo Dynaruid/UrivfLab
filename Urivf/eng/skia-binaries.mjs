@@ -3,13 +3,12 @@
 //
 // rust-skia's build script installs such an archive in place of compiling Skia when
 // `SKIA_BINARIES_URL` names one, and compiles Skia when the file is not there. It checks
-// nothing of what it unpacks, so it is only ever given the path of a file: an archive this
-// machine built, or one downloaded here and found to be the bytes `skia-binaries.json` pins.
+// nothing of what it unpacks, so it is only ever given the path of an archive this machine
+// built.
 //
-// node Urivf/eng/skia-binaries.mjs [--github]
-//   prints what the Graphite build on this machine looks for, as JSON, or with `--github` as
-//   the outputs of a workflow step.
-import { createHash, randomUUID } from 'node:crypto';
+// node Urivf/eng/skia-binaries.mjs
+//   prints what the Graphite build on this machine looks for, as JSON.
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,7 +34,6 @@ const built = [
   'libskia-bindings.a',
   'bindings.rs',
 ];
-const pins = path.join(import.meta.dirname, 'skia-binaries.json');
 
 /**
  * Where archives are kept: outside the workspace, so that removing its caches keeps them.
@@ -176,14 +174,6 @@ export async function findSkiaArchive(directory, id) {
   }
 }
 
-/** The pinned archive of this build, when the repository names one. */
-export function pinnedSkiaArchive(id, file = pins) {
-  const pinned = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (pinned.schema !== schema) throw Error('Unknown Skia archive list: ' + file);
-  const archive = pinned.archives[id];
-  if (archive) return { name: path.posix.basename(new URL(archive.url).pathname), ...archive };
-}
-
 /** Writes a file of `directory` elsewhere first and moves it in, so no build reads half of one. */
 async function keep(directory, name, write) {
   const temporary = path.join(ensureDirectory(directory), '.' + randomUUID());
@@ -194,28 +184,6 @@ async function keep(directory, name, write) {
     fs.rmSync(temporary, { force: true });
   }
   return path.join(directory, name);
-}
-
-/**
- * Downloads a pinned archive into `directory`. Bytes of another size or digest are refused
- * and nothing is kept.
- */
-export async function downloadSkiaArchive({ url, name, bytes, sha256 }, directory, signal) {
-  const limit = AbortSignal.timeout(600_000);
-  const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, limit]) : limit });
-  if (!response.ok) throw Error(`Download failed with status ${response.status}: ${url}`);
-  const content = Buffer.from(await response.arrayBuffer());
-  if (content.byteLength !== bytes || createHash('sha256').update(content).digest('hex') !== sha256)
-    throw Error('Download does not match its pinned digest: ' + url);
-  const file = await keep(directory, name, (temporary) =>
-    fs.writeFileSync(temporary, content, { flag: 'wx' }),
-  );
-  const problem = await archiveProblem(file);
-  if (problem) {
-    fs.rmSync(file, { force: true });
-    throw Error(`The pinned Skia archive ${url} cannot be used: ${problem}`);
-  }
-  return file;
 }
 
 /** What rust-skia's build said of the archive it looked for: the key in its name. */
@@ -290,21 +258,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename)
     const id = skiaFingerprint(inputs);
     const directory = skiaBinariesDirectory();
     const archive = await findSkiaArchive(directory, id);
-    const pinned = pinnedSkiaArchive(id);
-    if (process.argv.includes('--github'))
-      print(
-        [
-          'fingerprint=' + id,
-          'version=' + inputs.crates['skia-bindings'].version,
-          'pinned=' + Boolean(pinned),
-        ].join('\n'),
-      );
-    else
-      print(
-        JSON.stringify(
-          { fingerprint: id, inputs, directory, archive: archive ?? null, pinned: pinned ?? null },
-          null,
-          2,
-        ),
-      );
+    print(
+      JSON.stringify({ fingerprint: id, inputs, directory, archive: archive ?? null }, null, 2),
+    );
   });

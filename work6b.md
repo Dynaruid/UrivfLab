@@ -1,11 +1,11 @@
 # work6b. Graphite 프레임 비용 줄이기와 Skia 바이너리 공급
 
-2026-12-29 KST · UrivfLab `main` · 검토 기준 `c5ffa11` · **w6.1~w6.5 구현 · w6.6은 코드까지(릴리스와 고정 전)** · [결과](#결과) · [검토 결과](#검토-결과) · [Graphite 도입](work5.md) · [스크롤 성능](work2.md)
+2026-12-29 KST · UrivfLab `main` · 검토 기준 `c5ffa11` · **w6.1~w6.5 구현 · w6.6은 하지 않기로 함** · [결과](#결과) · [검토 결과](#검토-결과) · [Graphite 도입](work5.md) · [스크롤 성능](work2.md)
 
 **두 가지를 한다.** `graphite-webgpu`의 프레임 비용을 Ganesh에 가깝게 줄이고, Skia를 소스에서 컴파일하는 약 11분을 검증된 바이너리로 대체한다.
 
 - **성능.** Cupertino 홈 스크롤에서 Graphite는 그린 프레임당 메인 스레드를 5.04 ms 쓴다. Ganesh는 3.18 ms다. Graphite는 165 Hz에서 rAF의 93.7%만 그렸다. 원인 둘은 소스에서 확인했다. Skia가 프레임마다 글리프 아틀라스를 비우고 다시 채우며, 모듈 전체가 Wasm SIMD 없이 빌드된다. 나머지 차이는 WebGPU 호출 수에 있다.
-- **바이너리.** 이 타깃(`wasm32-unknown-unknown`, WASI SDK 33, Graphite + wgpu)에 맞는 Skia를 배포하는 곳은 없다. rust-skia 공식 바이너리를 포함해 조사한 Wasm 빌드는 모두 Emscripten용이다. **직접 빌드한 것을 rust-skia의 바이너리 형식으로 보관하고, 이 저장소의 GitHub Actions에서 출처 증명과 함께 배포하기를 권한다.** 받는 쪽은 저장소에 고정한 SHA-256으로 검증한다. [네이티브 앞 그림](Urivf/sdk/tooling/cli/src/native-skia-supply.mjs)이 이미 쓰는 방식이다.
+- **바이너리.** 이 타깃(`wasm32-unknown-unknown`, WASI SDK 33, Graphite + wgpu)에 맞는 Skia를 배포하는 곳은 없다. rust-skia 공식 바이너리를 포함해 조사한 Wasm 빌드는 모두 Emscripten용이다. **직접 빌드한 것을 rust-skia의 바이너리 형식으로 보관하고, 이 저장소의 GitHub Actions에서 출처 증명과 함께 배포하기를 권한다.** 받는 쪽은 저장소에 고정한 SHA-256으로 검증한다. [네이티브 앞 그림](Urivf/sdk/tooling/cli/src/native-skia-supply.mjs)이 이미 쓰는 방식이다. 이 권고 중 배포(w6.6)는 하지 않기로 했다. 직접 빌드한 것을 이 기기에 보관해 다시 쓰는 데까지만 한다(w6.5).
 
 | 순서 | 작업 | 완료를 판단할 결과 |
 | --- | --- | --- |
@@ -14,7 +14,7 @@
 | [w6.3](#w63) | Skia와 Rust를 Wasm SIMD로 빌드한다. | 모듈이 `simd128`을 선언한다. 세 장면의 Wasm 시간이 줄거나, 줄지 않아 되돌린 근거가 있다. |
 | [w6.4](#w64) | 패스, 바인드 그룹, 버퍼 매핑, 그림자의 비용을 측정 순서대로 줄인다. | 프레임당 WebGPU 호출 시간과 패스 수가 줄고 그린 프레임 비율이 Ganesh와 1%p 안이다. |
 | [w6.5](#w65) | Skia 빌드 결과를 아카이브로 묶어 `cleanup` 밖에 둔다. | `npm run cleanup` 뒤의 Graphite 빌드가 Skia를 컴파일하지 않는다. |
-| [w6.6](#w66) | CI에서 같은 아카이브를 빌드, 증명, 배포하고 빌드가 받아 쓴다. | Skia를 빌드한 적 없는 Windows에서 증명을 확인한 아카이브로 모듈이 빌드되고 테스트를 통과한다. |
+| [w6.6](#w66) | **하지 않는다.** CI에서 같은 아카이브를 빌드, 증명, 배포하고 빌드가 받아 쓴다. | Skia를 빌드한 적 없는 Windows에서 증명을 확인한 아카이브로 모듈이 빌드되고 테스트를 통과한다. |
 
 w6.2는 Skia를 다시 컴파일하지 않는다. w6.3은 Skia 빌드 구성을 바꾸므로 w6.5와 w6.6의 아카이브보다 먼저 확정한다.
 
@@ -177,6 +177,8 @@ WASI SDK(Windows 655 MB)는 계속 받는다. 같은 폴더에 두어 `cleanup` 
 
 ## w6.6. CI 빌드, 증명, 내려받기
 
+**하지 않는다.** 2026-12-29에 CI 배포를 빼기로 정했다. 워크플로, 고정 목록, 내려받기 코드는 저장소에서 지웠다. 아래는 당시의 기획이다.
+
 1. **워크플로.** `.github/workflows/skia-binaries.yml`을 추가한다. 수동 실행과 지문 입력 파일의 변경에서 돈다. `ubuntu-24.04`에서 WASI SDK 33을 [고정된 다이제스트](Urivf/eng/wasi-sdk.mjs#L27)로 받고 `build-graphite.mjs`와 같은 코드로 빌드해 w6.5의 아카이브를 만든다. 액션은 커밋 해시로 고정하고 권한은 `contents: write`, `id-token: write`, `attestations: write`만 준다.
 2. **증명과 릴리스.** `actions/attest`로 아카이브의 출처 증명을 만든다. 제품 릴리스(`Urivf v0.21.0`)와 섞이지 않게 `skia-binaries-0.159.0-<n>` 태그의 사전 릴리스에 올린다. 변경 불가 릴리스를 쓸 수 있으면 켠다.
 3. **고정.** 릴리스 뒤 `gh attestation verify`로 확인한 아카이브의 주소, 크기, SHA-256을 지문과 함께 저장소에 커밋한다. [`foregroundSupply`](Urivf/sdk/tooling/cli/src/native-skia-supply.mjs)와 같은 모양이다. 이 커밋이 어느 바이너리를 믿을지 정한다.
@@ -204,15 +206,15 @@ rust-skia [#1259](https://github.com/rust-skia/rust-skia/issues/1259)에 이 타
 - [x] w6.3 Wasm SIMD는 PC와 Galaxy에서 이득이 없어 되돌렸다.
 - [ ] w6.4 코드 변경 없음. 남은 비용의 원인이 Skia 안쪽이라 보고 초안만 있다. 목표(그린 프레임 1%p, +20%)에 못 미친다.
 - [x] w6.5 로컬 Skia 아카이브
-- [ ] w6.6 워크플로, 고정 목록, 내려받기와 검증 코드, 교차 확인까지 했다. 워크플로 실행, 증명 확인, 고정 커밋은 하지 않았다.
+- [ ] w6.6 하지 않기로 했다. 워크플로, 고정 목록, 내려받기와 검증 코드를 지웠다.
 
 <a id="결과"></a>
 
 ## 결과
 
-2026-12-29에 `3a1df1f` 위에서 했다. 커밋하지 않은 작업 트리의 결과다.
+2026-12-29에 `3a1df1f` 위에서 했고 `132d891`에 커밋했다. CI 배포(w6.6)는 그 뒤에 뺐다.
 
-**채택한 것은 둘이다.** 아틀라스를 프레임 사이에 유지하는 Graphite 옵션(w6.2)과, Skia 빌드를 아카이브로 보관해 다시 쓰는 빌드(w6.5, w6.6의 코드)다. PC의 홈 스크롤에서 Graphite의 그린 프레임당 메인 스레드 시간이 4.85 ms에서 3.91 ms로 줄었다. `cleanup` 뒤의 Graphite 빌드는 Skia를 컴파일하지 않고 3분 7초에 끝난다. 그중 Graphite 모듈은 47초다.
+**채택한 것은 둘이다.** 아틀라스를 프레임 사이에 유지하는 Graphite 옵션(w6.2)과, Skia 빌드를 아카이브로 보관해 다시 쓰는 빌드(w6.5)다. PC의 홈 스크롤에서 Graphite의 그린 프레임당 메인 스레드 시간이 4.85 ms에서 3.91 ms로 줄었다. `cleanup` 뒤의 Graphite 빌드는 Skia를 컴파일하지 않고 3분 7초에 끝난다. 그중 Graphite 모듈은 47초다.
 
 **목표에는 못 미쳤다.** 같은 실행의 Ganesh는 2.9 ms이므로 차이는 +34%다(목표 +20%). 그린 프레임은 97.7%이고 Ganesh는 99.8%다(목표 1%p 안). 남은 차이에서 확인한 원인은 모두 Skia 안쪽이라 w6.4에서 바꾼 코드는 없다. Galaxy S25(60 Hz)에서는 두 프로필이 처음부터 같았다(7.8 ms).
 
@@ -318,12 +320,13 @@ PC 측정은 사용자의 다른 프로그램이 CPU를 쓰던 두 번을 버리
 
 ### w6.6 결과
 
-- **워크플로.** [`skia-binaries.yml`](.github/workflows/skia-binaries.yml)을 썼다. `ubuntu-24.04`, 커밋 해시로 고정한 액션, 작업에만 준 세 권한, `actions/attest`, `skia-binaries-<버전>-<실행 번호>` 사전 릴리스다. 지문이 이미 고정돼 있으면 아무것도 빌드하지 않는다. 컴파일한 뒤 아카이브만으로 한 번 더 빌드해 본다. **한 번도 실행하지 않았다.** 이 파일을 `main`에 푸시하면 실행되어 사전 릴리스가 생긴다.
-- **고정과 내려받기.** [`skia-binaries.json`](Urivf/eng/skia-binaries.json)은 비어 있다. 로컬에 아카이브가 없고 지문이 고정돼 있으면 받아서 크기와 SHA-256을 대조하고, 다르면 버리고 소스에서 빌드한다. `URIVF_SKIA_DOWNLOAD=0`은 받지 않는다. 한 바이트가 다른 파일의 거절과 고정되지 않은 지문은 단위 테스트로만 확인했다.
-- **호스트 교차 확인.** SIMD 구성일 때 Linux 컨테이너(ubuntu 24.04)에서 워크플로와 같은 순서로 했다. 소스 빌드 684초, 아카이브만으로 다시 빌드 66초였다. 그 아카이브를 Cargo 캐시를 비운 Windows에 넣으니 69초에 Skia 컴파일 없이 끝났고 고지가 같았다. Node 테스트 108개, `femtovg-surfaces --renderer graphite`가 통과했고 `femtovg-ganesh --renderer graphite`의 표가 Windows 소스 빌드와 같았다. 모듈은 128바이트 다르다.
-- **`bindings.rs`.** Linux의 것은 rustfmt가 없어 한 줄이었다. 토큰으로 비교하면 끝 쉼표만 다르다. 워크플로가 rustfmt를 설치하게 고쳤다. 그 뒤의 출력이 Windows와 같은지와 최종 구성의 Linux 빌드는 다시 확인하지 않았다.
-- **WASI SDK의 링크.** Linux와 macOS용 SDK 아카이브는 `clang++ → clang → clang-22` 링크를 담고 있어 node-tar가 풀기를 거절했다. 지금까지 Windows에서만 빌드해 드러나지 않은 문제다. [`wasi-sdk.mjs`](Urivf/eng/wasi-sdk.mjs)가 링크를 직접 만들고, 아카이브 밖을 가리키는 링크는 거절한다.
-- **완성된 런타임 배포(6번).** 하지 않았다.
+**하지 않기로 했다.** `132d891`에는 워크플로(`skia-binaries.yml`), 고정 목록(`skia-binaries.json`), 내려받기와 검증 코드가 있었다. 그 푸시로 시작된 워크플로 실행은 작업을 하나도 시작하지 못하고 실패했다. 작업 단위 `env`에서 `runner.temp`를 쓴 것이 원인으로 보인다. 릴리스와 증명은 만들어지지 않았다. 그 뒤 이 셋과 README의 배포 절차, 해당 테스트 둘을 지웠다. Skia 아카이브는 이 기기에서 빌드한 것만 쓰고, 빌드는 Skia를 받으러 네트워크에 나가지 않는다.
+
+지우기 전에 확인한 것 중 지금도 유효한 것은 다음과 같다.
+
+- **호스트 교차 확인.** SIMD 구성일 때 Linux 컨테이너(ubuntu 24.04)에서 했다. 소스 빌드 684초, 아카이브만으로 다시 빌드 66초였다. 그 아카이브를 Cargo 캐시를 비운 Windows에 넣으니 69초에 Skia 컴파일 없이 끝났고 고지가 같았다. Node 테스트 108개, `femtovg-surfaces --renderer graphite`가 통과했고 `femtovg-ganesh --renderer graphite`의 표가 Windows 소스 빌드와 같았다. 모듈은 128바이트 다르다. 아카이브를 다른 기기로 직접 옮겨 쓸 수 있다는 뜻이다.
+- **`bindings.rs`.** Linux의 것은 rustfmt가 없어 한 줄이었다. 토큰으로 비교하면 끝 쉼표만 다르다.
+- **WASI SDK의 링크.** Linux와 macOS용 SDK 아카이브는 `clang++ → clang → clang-22` 링크를 담고 있어 node-tar가 풀기를 거절했다. 지금까지 Windows에서만 빌드해 드러나지 않은 문제다. [`wasi-sdk.mjs`](Urivf/eng/wasi-sdk.mjs)가 링크를 직접 만들고, 아카이브 밖을 가리키는 링크는 거절한다. 이 수정은 남아 있다.
 
 ### 기획과 달라진 것
 
@@ -336,8 +339,7 @@ PC 측정은 사용자의 다른 프로그램이 CPU를 쓰던 두 번을 버리
 
 ### 확인하지 않은 것
 
-- GitHub에서의 모든 것: 워크플로 실행, 증명, 릴리스, 고정된 아카이브를 받는 빌드.
-- 최종 구성(SIMD 없음)의 Linux 빌드와 rustfmt를 둔 `bindings.rs`.
+- 최종 구성(SIMD 없음)의 Linux 빌드.
 - Galaxy에서 Testbed 3의 화면. 페이지는 `graphite-webgpu`로 열리고 오류가 없었지만 화면을 보지 못했다. Galaxy의 Variable Blur 전후도 재지 않았다.
 - 시작 비용, 이미지 디코드와 캡처 시간.
 - Firefox, Safari, Apple, Linux 데스크톱.
@@ -346,10 +348,8 @@ PC 측정은 사용자의 다른 프로그램이 CPU를 쓰던 두 번을 버리
 
 사용자가 정할 일이다. 어느 것도 하지 않았다.
 
-1. 커밋과 푸시. 푸시하면 워크플로가 돌아 사전 릴리스가 생긴다.
-2. 릴리스의 아카이브를 `gh attestation verify`로 확인하고 `skia-binaries.json`에 주소, 크기, SHA-256을 커밋한다. 순서는 [README](Urivf/engine/graphite-web/README.ko.md)의 "Skia 아카이브 배포"에 있다.
-3. 아래 초안을 rust-skia와 Skia에 보낸다.
-4. 홈 화면의 화면 크기 `saveLayer`를 찾는다. 프레임 비용의 다음 후보다.
+1. 아래 초안을 rust-skia와 Skia에 보낸다.
+2. 홈 화면의 화면 크기 `saveLayer`를 찾는다. 프레임 비용의 다음 후보다.
 
 ### 업스트림에 보낼 초안
 
@@ -391,7 +391,7 @@ PC 측정은 사용자의 다른 프로그램이 CPU를 쓰던 두 번을 버리
 >
 > - A `file://` address with `{key}` works, and a missing file falls through to the source build, so the variable can stay set.
 > - The key does not cover the WASI SDK version, `SKIA_GN_ARGS`, bindgen or compiler flags, so we add our own hash of those to the file name.
-> - Nothing checks the unpacked files (`TODO: verify key`), so we verify size and SHA-256 ourselves before handing the build a local path.
+> - Nothing checks the unpacked files (`TODO: verify key`), so we only ever hand the build the path of an archive the same machine built.
 >
 > An archive built on Linux linked on Windows: the module passed our tests, and `bindings.rs` differed only in formatting when rustfmt was absent on one side. With an archive the build takes about a minute instead of eleven. Official binaries for this target, or a checksum the build script verifies, would let us drop this.
 

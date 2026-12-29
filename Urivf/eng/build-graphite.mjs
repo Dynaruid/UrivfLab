@@ -36,9 +36,7 @@ import {
   thirdPartyLicenses,
 } from './rust-wasm.mjs';
 import {
-  downloadSkiaArchive,
   findSkiaArchive,
-  pinnedSkiaArchive,
   settleSkiaBuild,
   skiaArchiveAddress,
   skiaBinariesDirectory,
@@ -129,26 +127,11 @@ async function wasiSdk(signal) {
   return wasiSdkDirectory(signal);
 }
 
-/**
- * The archive of Skia this build links: the one kept here, or the pinned one, downloaded.
- * Nothing when Skia has to be compiled.
- */
-async function skiaArchive(directory, id, signal) {
+/** The archive of Skia this build links, kept here. Nothing when Skia has to be compiled. */
+async function skiaArchive(directory, id) {
   // Set, rust-skia compiles whatever archive there is.
   if (process.env.FORCE_SKIA_BUILD !== undefined) return;
-  const kept = await findSkiaArchive(directory, id);
-  if (kept) return kept;
-  const pinned = pinnedSkiaArchive(id);
-  if (!pinned || process.env.URIVF_SKIA_DOWNLOAD === '0') return;
-  const start = performance.now();
-  try {
-    const file = await downloadSkiaArchive(pinned, directory, signal);
-    buildStage('skia-binaries', start, { reason: 'the pinned archive was not here', file });
-    return file;
-  } catch (error) {
-    signal?.throwIfAborted();
-    console.error(`Skia is compiled from source: ${error.message}`);
-  }
+  return findSkiaArchive(directory, id);
 }
 
 /**
@@ -277,7 +260,7 @@ export async function buildGraphiteRuntime(signal) {
     return;
   }
   const kept = skiaBinariesDirectory();
-  const archive = await skiaArchive(kept, skia, signal);
+  const archive = await skiaArchive(kept, skia);
   const environment = toolchain(sdk, skiaArchiveAddress(kept, skia), !archive);
   const locked = lockedVersions(engine, 'Graphite');
   if (locked('wasm-bindgen') !== bindgenVersion)
