@@ -11,10 +11,10 @@
       "./internal/framework/widgets/text-input": "framework/widgets/text-input.ts"
     },
     "framework/rendering/layout-result.ts",
-    { "./internal/framework/rendering/taffy-tree": "framework/rendering/taffy-tree.ts" },
-    "hosting/taffy.ts",
-    "hosting/taffy.generated.ts",
-    "hosting/taffy-web.ts",
+    { "./internal/framework/rendering/bento-tree": "framework/rendering/bento-tree.ts" },
+    "hosting/bento.ts",
+    "hosting/bento.generated.ts",
+    "hosting/bento-web.ts",
     "hosting/pointer-targets.ts",
     "hosting/error-report.ts",
     "hosting/section-lifetime.ts",
@@ -689,6 +689,6 @@
     "framework/rendering/sliver-fill.ts"
   ],
   "exports": {
-    "./hosting/taffy.wasm": "./dist/hosting/taffy.wasm"
+    "./hosting/bento.wasm": "./dist/hosting/bento.wasm"
   }
 }

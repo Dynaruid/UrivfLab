@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import { PublishedLayoutValue } from './layout-context.ts';
-import { layoutMeasurements } from '../../hosting/taffy.ts';
+import { layoutMeasurements } from '../../hosting/bento.ts';
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Core paragraph painting and selected line/caret responsibilities from pinned rendering/editable.dart.
-import { taffyBounds } from './taffy-tree.ts';
+import { bentoBounds } from './bento-tree.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { RenderObject as NumericGeometryRenderObject } from './object.ts';
 import { Offset } from '../../ui/offset.ts';
@@ -146,7 +146,7 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
   RenderBox as abstract new () => RenderBox,
 ) {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderEditable';
+  static readonly bentoBoundaryLabel: string = 'RenderEditable';
   private static readonly caretGeometry = RenderEditable.prototype.getLocalRectForCaret;
   private static readonly selectionGeometry = RenderEditable.prototype.getBoxesForSelection;
   private preferredHeight: number;
@@ -1167,7 +1167,7 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
   private preferredTextHeight(width: number): LayoutResult<number> {
     return layoutSteps(this, function* () {
       const session = this.layoutSession;
-      invariant(session, 'missing-taffy-session', 'EditableText requires a Taffy layout session');
+      invariant(session, 'missing-bento-session', 'EditableText requires a Bento layout session');
       const policy = this.layoutValue;
       const request = {
         width,
@@ -1257,10 +1257,10 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
   }
   private layoutWidth(constraints: BoxConstraints): LayoutResult<number> {
     const session = this.layoutSession;
-    invariant(session, 'missing-taffy-session', 'EditableText requires a Taffy layout session');
+    invariant(session, 'missing-bento-session', 'EditableText requires a Bento layout session');
     const force = this.layoutValue?.forceLine !== false;
     return layoutMeasurements(session).editorWidth({
-      bounds: taffyBounds(constraints),
+      bounds: bentoBounds(constraints),
       force_line: force,
       cursor: this.visual.cursorWidth ?? 1,
       intrinsic: force ? 0 : (this.geometry(Infinity)?.maxIntrinsicWidth ?? 0),
@@ -1273,7 +1273,7 @@ export class RenderEditable extends RelayoutWhenSystemFontsChangeMixin(
           ? constraints.maxHeight
           : yield* readLayout(this.preferredTextHeight(width));
       return layoutMeasurements(this.layoutSession!).measuredSize({
-        bounds: taffyBounds(constraints),
+        bounds: bentoBounds(constraints),
         natural: { width, height },
       });
     });

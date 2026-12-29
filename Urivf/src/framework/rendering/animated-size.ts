@@ -11,7 +11,7 @@ import {
 import { RenderAligningShiftedBox } from './shifted-box.ts';
 import type { RenderAligningShiftedBoxOptions } from './shifted-box.ts';
 import type { PipelineOwner, TextBaseline } from './object.ts';
-import { BoxConstraints, taffyBounds } from './constraints.ts';
+import { BoxConstraints, bentoBounds } from './constraints.ts';
 import { AnimationController } from '../animation/animation-controller.ts';
 import { CurvedAnimation } from '../animation/animations.ts';
 import { AnimationStatus } from '../animation/animation.ts';
@@ -25,7 +25,7 @@ import type { Clip } from '../../ui/clip.ts';
 import { FoundationBuildMode } from '../../foundation/constants.ts';
 export class RenderAnimatedSizeState {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderAnimatedSizeState';
+  static readonly bentoBoundaryLabel: string = 'RenderAnimatedSizeState';
   static readonly start = new RenderAnimatedSizeState(0, 'start');
   static readonly stable = new RenderAnimatedSizeState(1, 'stable');
   static readonly changed = new RenderAnimatedSizeState(2, 'changed');
@@ -53,7 +53,7 @@ const equal = (a: Size | null, b: Size) =>
   a !== null && a.width === b.width && a.height === b.height;
 export class RenderAnimatedSize extends RenderAligningShiftedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderAnimatedSize';
+  static readonly bentoBoundaryLabel: string = 'RenderAnimatedSize';
   private readonly controller: AnimationController;
   private readonly animation: CurvedAnimation;
   private readonly clipLayer = new LayerHandle<ClipRectLayer>();
@@ -175,7 +175,7 @@ export class RenderAnimatedSize extends RenderAligningShiftedBox {
   }
   private animatedMeasure(c: BoxConstraints, child: Size | null, dry: boolean) {
     return this.requiredLayoutSession.animatedSize({
-      bounds: taffyBounds(c),
+      bounds: bentoBounds(c),
       begin: this.begin,
       end: this.end,
       current: this.current,

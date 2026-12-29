@@ -163,7 +163,7 @@ class NativeSelectionOverlay extends RenderObjectWidget {
 }
 class RenderNativeSelectionOverlay extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderNativeSelectionOverlay';
+  static readonly bentoBoundaryLabel: string = 'RenderNativeSelectionOverlay';
   private binding: NativeSelectionContextMenuBinding | null = null;
   private bindingEpoch = 0;
   constructor(

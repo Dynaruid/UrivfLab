@@ -4,8 +4,8 @@
 // Revision: 71e4717a61786faab4c7aa39825989305ed29e8a
 import {
   managedBoxLayout,
-  registerTaffyBox,
-} from '@urivf/core/internal/framework/rendering/taffy-tree';
+  registerBentoBox,
+} from '@urivf/core/internal/framework/rendering/bento-tree';
 import {
   layoutSteps,
   readLayout,
@@ -15,7 +15,7 @@ import { SingleChildRenderObjectWidget } from '@urivf/core/framework/widgets/fra
 import type { Widget, BuildContext } from '@urivf/core/framework/widgets/framework';
 import { RenderShiftedBox } from '@urivf/core/framework/rendering/shifted-box';
 import type { HitTestEntry, TextBaseline } from '@urivf/core/framework/rendering/object';
-import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, bentoBounds } from '@urivf/core/framework/rendering/constraints';
 import type { Size, Offset, TransformMatrix } from '@urivf/core/ui/geometry';
 import { contains, identity, multiply } from '@urivf/core/ui/geometry';
 type PaddingAxis = 'horizontal' | 'vertical';
@@ -38,9 +38,9 @@ export class ButtonInputPadding extends SingleChildRenderObjectWidget {
 }
 export class RenderButtonInputPadding extends RenderShiftedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderButtonInputPadding';
+  static readonly bentoBoundaryLabel: string = 'RenderButtonInputPadding';
   static {
-    registerTaffyBox(this.prototype, (node) => ({
+    registerBentoBox(this.prototype, (node) => ({
       minimum: { width: node.minSize.width, height: node.minSize.height },
     }));
   }
@@ -117,7 +117,7 @@ export class RenderButtonInputPadding extends RenderShiftedBox {
   }
   private placement(constraints: BoxConstraints, child: Size) {
     return this.requiredLayoutSession.buttonPadding({
-      bounds: taffyBounds(constraints),
+      bounds: bentoBounds(constraints),
       minimum: this.minimum,
       child,
     });

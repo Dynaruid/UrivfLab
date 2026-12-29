@@ -13,7 +13,7 @@ import {
 } from '../../ui/geometry.ts';
 import type { Size, Offset, TransformMatrix } from '../../ui/geometry.ts';
 import { Paint } from '../../ui/paint.ts';
-import { BoxConstraints, taffyBounds } from './constraints.ts';
+import { BoxConstraints, bentoBounds } from './constraints.ts';
 import { RenderBox, ContainerBoxParentData } from './object.ts';
 import type { RenderObject, PipelineOwner, HitTestEntry } from './object.ts';
 import type { PaintingContext } from '../painting/context.ts';
@@ -74,7 +74,7 @@ export abstract class FlowDelegate {
 const transforms = new WeakMap<FlowParentData, TransformMatrix | null>();
 export class FlowParentData extends ContainerBoxParentData<RenderBox<RenderObject>> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'FlowParentData';
+  static readonly bentoBoundaryLabel: string = 'FlowParentData';
   override detach(): void {
     transforms.delete(this);
     super.detach();
@@ -119,7 +119,7 @@ function clip(value: FlowClipBehavior): FlowClipBehavior {
 function measuredSize(
   delegate: FlowDelegate,
   constraints: BoxConstraints,
-  session: import('../../hosting/taffy.ts').TaffySession,
+  session: import('../../hosting/bento.ts').BentoSession,
 ): LayoutResult<Size> {
   return afterLayout(delegate.getSize(constraints), (size) => {
     invariant(
@@ -128,7 +128,7 @@ function measuredSize(
       'invalid-flow-size',
       'Flow size must be nonnegative without NaN',
     );
-    return session.measuredSize({ bounds: taffyBounds(constraints), natural: size });
+    return session.measuredSize({ bounds: bentoBounds(constraints), natural: size });
   });
 }
 
@@ -139,7 +139,7 @@ export interface RenderFlowOptions {
 /** Paint-time child placement; records value commands and never owns GPU objects. */
 export class RenderFlow extends RenderBox implements FlowPaintingContext {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderFlow';
+  static readonly bentoBoundaryLabel: string = 'RenderFlow';
   private current: FlowDelegate;
   private clipping: FlowClipBehavior;
   private subscription: Subscription | undefined;

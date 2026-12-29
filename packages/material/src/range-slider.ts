@@ -71,7 +71,7 @@ import {
   RelayoutWhenSystemFontsChangeMixin,
 } from '@urivf/core/framework/rendering/object';
 import type { RenderObject } from '@urivf/core/framework/rendering/object';
-import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, bentoBounds } from '@urivf/core/framework/rendering/constraints';
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import { SemanticsConfiguration } from '@urivf/core/framework/semantics/semantics';
 import type { SemanticsTransportProperties } from '@urivf/core/internal/framework/rendering/semantics-transport';
@@ -90,8 +90,8 @@ import { clampDouble } from '@urivf/core/ui/math';
 import { PointerDeviceKind } from '@urivf/core/ui/pointer';
 import { captureSourceSize } from '@urivf/core/ui/size-source';
 import { FoundationBuildMode } from '@urivf/core/foundation/constants';
-import type { TaffySession } from '@urivf/core/hosting/taffy';
-import type { RangeThumbRequest } from '@urivf/core/hosting/taffy.generated';
+import type { BentoSession } from '@urivf/core/hosting/bento';
+import type { RangeThumbRequest } from '@urivf/core/hosting/bento.generated';
 import { invariant } from '@urivf/core/foundation/errors';
 import { Theme } from './theme.ts';
 import { SliderTheme, SliderThemeData, ShowValueIndicator, Thumb } from './slider-theme.ts';
@@ -267,7 +267,7 @@ export function materialRangeThumbCenters(
   direction: 'ltr' | 'rtl',
   enabled: boolean,
   discrete: boolean,
-  session: TaffySession,
+  session: BentoSession,
 ): LayoutResult<readonly [Offset, Offset]> {
   return afterLayout(
     session.rangeThumbs(thumbRequest(theme, rect, values, direction, enabled, discrete)),
@@ -1051,7 +1051,7 @@ class RangePaintWidget extends MultiChildRenderObjectWidget {
 abstract class RangeRenderBase extends RenderBox {}
 class MaterialRangeSliderRender extends RelayoutWhenSystemFontsChangeMixin(RangeRenderBase) {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'MaterialRangeSliderRender';
+  static readonly bentoBoundaryLabel: string = 'MaterialRangeSliderRender';
   private startLabel: TextPainter;
   private endLabel: TextPainter;
   private tickGeometry?: {
@@ -1167,7 +1167,7 @@ class MaterialRangeSliderRender extends RelayoutWhenSystemFontsChangeMixin(Range
   private sliderSize(constraints: BoxConstraints | null) {
     return this.requiredLayoutSession.rangeSliderSize({
       ...this.model.preferred,
-      bounds: constraints ? taffyBounds(constraints) : null,
+      bounds: constraints ? bentoBounds(constraints) : null,
     });
   }
   protected override computeMinIntrinsicWidth(): LayoutResult<number> {
@@ -1545,7 +1545,7 @@ class RangeIndicatorWidget extends LeafRenderObjectWidget {
 }
 class RangeIndicatorRender extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RangeIndicatorRender';
+  static readonly bentoBoundaryLabel: string = 'RangeIndicatorRender';
   constructor(readonly slider: MaterialRangeSliderState) {
     super();
   }

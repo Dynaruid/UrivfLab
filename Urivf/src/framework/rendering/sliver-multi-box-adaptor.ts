@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
-import type { ChildSpan, ProjectedSpan } from '../../hosting/taffy.generated.ts';
+import type { ChildSpan, ProjectedSpan } from '../../hosting/bento.generated.ts';
 import {
   PublishedLayoutValue,
   layoutSteps,
@@ -23,7 +23,7 @@ import type { PaintingContext } from '../painting/context.ts';
 import type { BoxConstraints } from './constraints.ts';
 
 export interface EstimateMaxScrollOffsetOptions {
-  readonly session?: import('../../hosting/taffy.ts').TaffySession;
+  readonly session?: import('../../hosting/bento.ts').BentoSession;
   readonly firstIndex?: number | null;
   readonly lastIndex?: number | null;
   readonly leadingScrollOffset?: number | null;
@@ -31,7 +31,7 @@ export interface EstimateMaxScrollOffsetOptions {
 }
 export abstract class RenderSliverBoxChildManager {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverBoxChildManager';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverBoxChildManager';
   /** Count from a built-in grid child delegate whose estimate can be projected. */
   _frameGridCount?(): number | null;
   abstract createChild(index: number, options: { readonly after: RenderBox | null }): void;
@@ -145,7 +145,7 @@ export abstract class RenderSliverMultiBoxAdaptor extends RenderSliverWithKeepAl
   RenderSliver,
 ) {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverMultiBoxAdaptor';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverMultiBoxAdaptor';
   private collectingGarbage = false;
   /** @internal Off-cache local Elements can retire before replacement layout.
    * GlobalKey subtrees retain the BuildOwner end-of-frame retake window. */

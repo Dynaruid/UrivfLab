@@ -8,12 +8,12 @@ export type FrameDiagnosticStage =
   | 'layout'
   | 'layout-wait'
   | 'layout-publish'
-  | 'taffy-result-apply'
-  | 'taffy-request'
-  | 'taffy-response'
-  | 'taffy-command'
-  | 'taffy-boundary'
-  | 'taffy-text-model'
+  | 'bento-result-apply'
+  | 'bento-request'
+  | 'bento-response'
+  | 'bento-command'
+  | 'bento-boundary'
+  | 'bento-text-model'
   | SectionDiagnosticStage
   | 'section-scroll-offset'
   | 'input-decoration-size'
@@ -128,12 +128,12 @@ export interface FrameDiagnosticSample {
   readonly scrollOffset?: number;
   readonly decorationSlot?: string;
   readonly dry?: boolean;
-  /** `taffy-boundary`: the render class measured by a JS callback.
-   * `taffy-command`: the host operation. */
+  /** `bento-boundary`: the render class measured by a JS callback.
+   * `bento-command`: the host operation. */
   readonly name?: string;
-  /** `taffy-boundary`: host calls made while its callbacks ran (inclusive of nested boundaries). */
+  /** `bento-boundary`: host calls made while its callbacks ran (inclusive of nested boundaries). */
   readonly calls?: number;
-  /** `taffy-boundary`: tree resume round trips that carried a demand for this class. */
+  /** `bento-boundary`: tree resume round trips that carried a demand for this class. */
   readonly rounds?: number;
 }
 
@@ -196,7 +196,7 @@ export class FrameDiagnostics {
   /** One aggregated row per frame. `count` is callbacks for a boundary, calls for a command. */
   recordNamed(
     token: FrameBuildToken,
-    stage: 'taffy-boundary' | 'taffy-command',
+    stage: 'bento-boundary' | 'bento-command',
     name: string,
     duration: number,
     count: number,
@@ -212,7 +212,7 @@ export class FrameDiagnostics {
       end,
       count,
       bytes,
-      stage === 'taffy-boundary' ? { name, calls, rounds } : { name },
+      stage === 'bento-boundary' ? { name, calls, rounds } : { name },
     );
   }
   /** Native monotonic duration; its epoch is not mixed with the JS clock. */

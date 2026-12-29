@@ -429,7 +429,7 @@ export async function bootstrapApplication<TText extends TextLayoutService>(
       },
       ...(services.reportError ? { reportError: services.reportError } : {}),
       services: {
-        ...(services.taffy ? { taffy: services.taffy } : {}),
+        ...(services.bento ? { bento: services.bento } : {}),
         assets,
         text,
         ...(defaultFont ? { defaultFont } : {}),

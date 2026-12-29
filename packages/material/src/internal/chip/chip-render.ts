@@ -21,7 +21,7 @@ import type {
   TextBaseline,
 } from '@urivf/core/framework/rendering/object';
 import { RenderConstrainedBox, RenderProxyBox } from '@urivf/core/framework/rendering/boxes';
-import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, bentoBounds } from '@urivf/core/framework/rendering/constraints';
 import { LayerHandle, type OpacityLayer } from '@urivf/core/framework/rendering/layer';
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import type { SemanticsConfiguration } from '@urivf/core/framework/semantics/semantics';
@@ -102,7 +102,7 @@ export function hitIsOnDeleteIcon(
 }
 export class RenderChip extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderChip';
+  static readonly bentoBoundaryLabel: string = 'RenderChip';
   private options: ChipRenderOptions;
   private direction: 'ltr' | 'rtl';
   private readonly deleteRect = new PublishedLayoutValue(Rect.zero);
@@ -274,7 +274,7 @@ export class RenderChip extends RenderBox {
         delete_progress: o.deleteDrawerAnimation.value,
       };
       const input = {
-        bounds: taffyBounds(constraints),
+        bounds: bentoBounds(constraints),
         style,
         raw,
         avatar: null as Size | null,
@@ -506,7 +506,7 @@ export class ChipRedirectingHitDetectionWidget extends SingleChildRenderObjectWi
 }
 class RenderChipRedirectingHitDetection extends RenderConstrainedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderChipRedirectingHitDetection';
+  static readonly bentoBoundaryLabel: string = 'RenderChipRedirectingHitDetection';
   override hitTest(
     position: {
       readonly x: number;
@@ -553,7 +553,7 @@ export class EnsureMinSemanticsSize extends SingleChildRenderObjectWidget {
 }
 class RenderEnsureMinSemanticsSize extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderEnsureMinSemanticsSize';
+  static readonly bentoBoundaryLabel: string = 'RenderEnsureMinSemanticsSize';
   constructor(private minimum: Size) {
     super();
   }

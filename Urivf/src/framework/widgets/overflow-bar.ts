@@ -8,7 +8,7 @@ import { VerticalDirection } from '../painting/basic-types.ts';
 import type { MainAxisAlignment } from '../rendering/boxes.ts';
 import { RenderBox } from '../rendering/object.ts';
 import type { RenderObject, TextBaseline } from '../rendering/object.ts';
-import { type BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
+import { type BoxConstraints, bentoBounds } from '../rendering/constraints.ts';
 import type { Size } from '../../ui/geometry.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { DoubleProperty, EnumProperty } from '../../foundation/diagnostic-properties.ts';
@@ -92,7 +92,7 @@ const wireAlignment = {
 } as const;
 class RenderOverflowBar extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderOverflowBar';
+  static readonly bentoBoundaryLabel: string = 'RenderOverflowBar';
   private options: OverflowBar;
   private direction: 'ltr' | 'rtl';
   constructor(options: OverflowBar, direction: 'ltr' | 'rtl') {
@@ -154,7 +154,7 @@ class RenderOverflowBar extends RenderBox {
           : options.mainAxisSize === 'max' && constraints.hasBoundedWidth;
       const result = yield* readLayout(
         session.overflowBar({
-          bounds: taffyBounds(constraints),
+          bounds: bentoBounds(constraints),
           run,
           sizes,
           expand,

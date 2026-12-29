@@ -2,7 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Generated from packages/flutter/lib/src/rendering/sliver_tree.dart; SHA256 8296931c4f365bf4dee6fb15ddf7d3281beeb604364c2c2b56384323319672f5
 // Adopted product owner: nominal checks use the classes declared here.
-import type { AnimatedRow, TreeClipEdge } from '../../hosting/taffy.generated.ts';
+import type { AnimatedRow, TreeClipEdge } from '../../hosting/bento.generated.ts';
 import {
   afterLayout,
   PublishedLayoutValue,

@@ -5,9 +5,9 @@
 ## 구현
 
 - Testbed 3 Elevation에서 제목과 `SliverPadding(SliverGrid.count)`을 세 쌍 배치하는 원형 화면을 복원했다. 3열·6열 전환, 18개 타일의 스타일, 그룹을 잇는 접근성 인덱스 0~17을 유지했다. 이전 작업에서 화면을 목록으로 바꿔 측정한 40→120 FPS 결과는 별도 기록에 있다. [Elevation 화면](../../../../sample/urivf-testbed-app-3/src/theme-screens.ts) · [그리드에서 목록으로 바꾼 측정](../05/work-summary.md#testbed-3-elevation-및-color-후속-측정)
-- 뷰포트의 정방향 배치에서 실측한 제목과 자식 수가 알려진 고정 열 그리드를 예약한다. Rust 세션에 뷰포트별 구성 리비전과 이전 타일 페이지를 저장하고 `scroll_frame` 한 번으로 Sliver별 커서 변경분, 화면·캐시 범위, 타일 좌표, 최종 스크롤 한계를 받는다. 같은 페이지의 타일 좌표는 WebView가 재사용한다. [Rust 계산](../../../../Urivf/engine/taffy/src/scroll_frame.rs) · [결과 적용](../../../../Urivf/src/framework/rendering/taffy-scroll-frame.ts)
+- 뷰포트의 정방향 배치에서 실측한 제목과 자식 수가 알려진 고정 열 그리드를 예약한다. Rust 세션에 뷰포트별 구성 리비전과 이전 타일 페이지를 저장하고 `scroll_frame` 한 번으로 Sliver별 커서 변경분, 화면·캐시 범위, 타일 좌표, 최종 스크롤 한계를 받는다. 같은 페이지의 타일 좌표는 WebView가 재사용한다. [Rust 계산](../../../../Urivf/engine/bento/src/scroll_frame.rs) · [결과 적용](../../../../Urivf/src/framework/rendering/bento-scroll-frame.ts)
 - 새 타일이나 미확정 제목은 기존 자식 생성·측정 순서로 처리한 뒤 `resume_scroll_frame`에서 같은 커서를 이어간다. 구성당 Sliver 128개, 응답당 완료 Sliver 8개로 제한하고 활성 타일 128개를 넘는 그리드는 기존 페이지 조회를 사용한다. 세션은 구성 32개와 재개 커서 16개까지 보관한다.
-- `LayoutDraft`가 예약의 수명을 소유하며 전송 대기 중에는 최신 스크롤 오프셋을 읽는다. 초안 폐기·구성 불일치·세션 종료 후 응답은 폐기한다. 준비된 Box 트리는 시작·재개 또는 가변 높이 목록의 `finishInnerList` 요청에 실어 함께 승인한다. [초안 수명](../../../../Urivf/src/framework/rendering/layout-context.ts) · [Box 트리 승인](../../../../Urivf/src/framework/rendering/taffy-tree.ts)
+- `LayoutDraft`가 예약의 수명을 소유하며 전송 대기 중에는 최신 스크롤 오프셋을 읽는다. 초안 폐기·구성 불일치·세션 종료 후 응답은 폐기한다. 준비된 Box 트리는 시작·재개 또는 가변 높이 목록의 `finishInnerList` 요청에 실어 함께 승인한다. [초안 수명](../../../../Urivf/src/framework/rendering/layout-context.ts) · [Box 트리 승인](../../../../Urivf/src/framework/rendering/bento-tree.ts)
 
 ## Galaxy S25 ARM64 Release
 

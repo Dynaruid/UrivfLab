@@ -10,8 +10,8 @@ import type { TextScaler } from '@urivf/core/framework/painting/text-scaler';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import {
   BoxConstraints,
-  boxConstraintsFromTaffy,
-  taffyBounds,
+  boxConstraintsFromBento,
+  bentoBounds,
 } from '@urivf/core/framework/rendering/constraints';
 import {
   afterLayout,
@@ -166,12 +166,12 @@ export class CupertinoMenuLayout extends SingleChildLayoutDelegate {
       afterLayout(
         this.layoutEngine.cupertinoMenuBounds({
           region,
-          bounds: taffyBounds(constraints),
+          bounds: bentoBounds(constraints),
           horizontal: this.padding.horizontal,
           vertical: this.padding.vertical,
           limited: this.constrainWidth,
         }),
-        boxConstraintsFromTaffy,
+        boxConstraintsFromBento,
       ),
     );
   }

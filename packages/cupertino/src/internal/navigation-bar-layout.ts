@@ -17,7 +17,7 @@ import { BoxDecoration } from '@urivf/core/framework/painting/box-decoration';
 import { EdgeInsetsDirectional } from '@urivf/core/framework/painting/edge-insets';
 import { TextScaler } from '@urivf/core/framework/painting/text-scaler';
 import type { TextStyle } from '@urivf/core/framework/painting/text-style';
-import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, bentoBounds } from '@urivf/core/framework/rendering/constraints';
 import type { RenderObject, TextBaseline } from '@urivf/core/framework/rendering/object';
 import { RenderShiftedBox } from '@urivf/core/framework/rendering/shifted-box';
 import {
@@ -184,7 +184,7 @@ class LargeTitle extends SingleChildRenderObjectWidget {
 
 class RenderLargeTitle extends RenderShiftedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderLargeTitle';
+  static readonly bentoBoundaryLabel: string = 'RenderLargeTitle';
   private readonly titleScale = new PublishedLayoutValue(1);
 
   constructor(
@@ -204,7 +204,7 @@ class RenderLargeTitle extends RenderShiftedBox {
 
   private titleGeometry(constraints: BoxConstraints, child: Size) {
     return this.requiredLayoutSession.largeTitle({
-      bounds: taffyBounds(constraints),
+      bounds: bentoBounds(constraints),
       child,
       height: this.height,
       bottom: navBarBottomPadding,

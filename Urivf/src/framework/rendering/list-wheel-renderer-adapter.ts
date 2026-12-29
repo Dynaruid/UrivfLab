@@ -70,7 +70,7 @@ export function registerWheelLayoutWork(render: WheelRenderHost, work: () => voi
 }
 export abstract class WheelRenderHost extends RenderAbstractViewport<RenderBox> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'WheelRenderHost';
+  static readonly bentoBoundaryLabel: string = 'WheelRenderHost';
   constructor() {
     super({ childType: RenderBox });
   }

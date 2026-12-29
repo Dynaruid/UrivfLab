@@ -101,7 +101,7 @@ export class RenderTapRegionSurface
   implements TapRegionRegistry
 {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderTapRegionSurface';
+  static readonly bentoBoundaryLabel: string = 'RenderTapRegionSurface';
   private cachedResults = new WeakMap<SourceHitTestEntry, readonly HitTestEntry[]>();
   private readonly registeredRegions = new Set<RenderTapRegion>();
   private readonly groupIdToRegions = new KeyMap<Set<RenderTapRegion>>();
@@ -273,7 +273,7 @@ export interface RenderTapRegionOptions extends TapRegionOptions {
 }
 export class RenderTapRegion extends RenderProxyBoxWithHitTestBehavior {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderTapRegion';
+  static readonly bentoBoundaryLabel: string = 'RenderTapRegion';
   private isRegistered = false;
   private enabledValue: boolean;
   private consumeOutsideTapsValue: boolean;

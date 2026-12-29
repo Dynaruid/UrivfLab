@@ -2,12 +2,12 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter: packages/flutter/lib/src/material/input_decorator.dart
 // Revision: 71e4717a61786faab4c7aa39825989305ed29e8a
-import { isEngineLayoutSession, type TaffySession } from '@urivf/core/hosting/taffy';
+import { isEngineLayoutSession, type BentoSession } from '@urivf/core/hosting/bento';
 import type {
   ChildDemand,
   DecorationGeometry,
   DecorationInput,
-} from '@urivf/core/hosting/taffy.generated';
+} from '@urivf/core/hosting/bento.generated';
 import {
   PublishedLayoutValue,
   layoutSteps,
@@ -30,7 +30,7 @@ import type {
   PipelineOwner,
 } from '@urivf/core/framework/rendering/object';
 import type { ValueListenable } from '@urivf/core/foundation/notifier';
-import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, bentoBounds } from '@urivf/core/framework/rendering/constraints';
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import type { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import type { TextAlignVertical } from '@urivf/core/framework/painting/text-align-vertical';
@@ -121,7 +121,7 @@ export class DecorationBorder extends LeafRenderObjectWidget {
 }
 class RenderDecorationBorder extends RenderRepaintBoundary {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderDecorationBorder';
+  static readonly bentoBoundaryLabel: string = 'RenderDecorationBorder';
   private listening = false;
   private readonly animationChanged = () => {
     if (this.attached) this.markNeedsPaintOnly();
@@ -285,7 +285,7 @@ interface DecorationPlan {
   slots: MeasuredDecorationSlot[];
   result: DecorationGeometry;
 }
-const decorationPlans = new WeakMap<TaffySession, Map<string, DecorationPlan[]>>();
+const decorationPlans = new WeakMap<BentoSession, Map<string, DecorationPlan[]>>();
 function decorationPlanKey({ bounds: b, style: s, present }: DecorationInput): string {
   const p = s.padding;
   return [
@@ -342,7 +342,7 @@ const captureLayout = (value: DecorationLayoutConfiguration): DecorationLayoutCo
   Object.freeze({ ...value, density: Object.freeze({ ...value.density }) });
 export class RenderInputDecoration extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderInputDecoration';
+  static readonly bentoBoundaryLabel: string = 'RenderInputDecoration';
   private readonly applied = new PublishedLayoutValue<Measurement | null>(null);
   private get measured() {
     return this.applied.value;
@@ -448,7 +448,7 @@ export class RenderInputDecoration extends RenderBox {
       };
       const present = decorationOrder.map((slot) => !!this.childFor(slot));
       const request = {
-        bounds: taffyBounds(constraints),
+        bounds: bentoBounds(constraints),
         present,
         style: {
           padding: c.padding,

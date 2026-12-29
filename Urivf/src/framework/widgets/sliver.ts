@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 import { afterLayout, type LayoutResult } from '../rendering/layout-result.ts';
-import type { TaffySession } from '../../hosting/taffy.ts';
+import type { BentoSession } from '../../hosting/bento.ts';
 import { Widget, RenderObjectWidget, RenderObjectElement, BuildScope } from './framework.ts';
 import type { BuildContext, BuildOwner, Element, WidgetOptions } from './framework.ts';
 import { RenderBox } from '../rendering/object.ts';
@@ -154,7 +154,7 @@ export abstract class SliverMultiBoxAdaptorWidget extends SliverWithKeepAliveWid
     lastIndex: number,
     leadingScrollOffset: number,
     trailingScrollOffset: number,
-    _session?: TaffySession,
+    _session?: BentoSession,
   ): LayoutResult<number | null> {
     return this.delegate.estimateMaxScrollOffset(
       firstIndex,
@@ -1448,7 +1448,7 @@ export class SliverGrid extends SliverMultiBoxAdaptorWidget {
     lastIndex: number,
     leadingScrollOffset: number,
     trailingScrollOffset: number,
-    session?: TaffySession,
+    session?: BentoSession,
   ): LayoutResult<number> {
     const estimate = super.estimateMaxScrollOffset(
       constraints,
@@ -1464,7 +1464,7 @@ export class SliverGrid extends SliverMultiBoxAdaptorWidget {
         'missing-grid-estimate-inputs',
         'Grid total estimate requires constraints and a finite child count',
       );
-      invariant(session, 'missing-taffy-session', 'Grid estimate requires a Taffy layout session');
+      invariant(session, 'missing-bento-session', 'Grid estimate requires a Bento layout session');
       const count = this.delegate.estimatedChildCount;
       return afterLayout(this.gridDelegate.getLayout(constraints, session), (layout) =>
         layout.computeMaxScrollOffset(count),

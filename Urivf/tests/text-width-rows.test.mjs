@@ -5,11 +5,11 @@ import test from 'node:test';
 import CanvasKitInit from 'canvaskit-wasm';
 import { WebSkiaLibrary } from '@urivf/skia-web/library';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
-import { webTaffySession } from '@urivf/core/hosting/taffy-web';
+import { webBentoSession } from '@urivf/core/hosting/bento-web';
 import { PipelineOwner } from '@urivf/core/framework/rendering/object';
 import { RenderFlex } from '@urivf/core/framework/rendering/boxes';
 import { RenderParagraph } from '@urivf/core/framework/rendering/paragraph';
-import { taffyTextLeafStats } from '../dist/framework/rendering/taffy-tree.js';
+import { bentoTextLeafStats } from '../dist/framework/rendering/bento-tree.js';
 import { TextSpan } from '@urivf/core/framework/painting/text-span';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
 
@@ -18,7 +18,7 @@ const asset = (name) =>
     new URL('../sdk/tooling/cli/templates/urivf-app/assets/' + name, import.meta.url),
   );
 const module = new WebAssembly.Module(
-  fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/taffy.wasm'))),
+  fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/bento.wasm'))),
 );
 const hebrew = new TextStyle({ fontFamily: 'Noto Sans Hebrew' });
 const paragraphs = {
@@ -122,14 +122,14 @@ function column(context, shared) {
     { textDirection: 'ltr' },
   );
   flex.setChildren(leaves);
-  const engine = webTaffySession(module);
+  const engine = webBentoSession(module);
   let demands = 0;
   const count = (result) => {
     demands += result.demands.length;
     return result;
   };
   const owner = new PipelineOwner({
-    taffy: {
+    bento: {
       ...engine,
       layoutTree: (q) => count(engine.layoutTree(q)),
       layoutPreparedTree: (q) => count(engine.layoutPreparedTree(q)),
@@ -180,7 +180,7 @@ test('paragraphs sized from shared width rows match paragraphs measured by callb
   const measured = column(context, false);
   t.after(() => (shared.dispose(), measured.dispose()));
   const names = Object.keys(paragraphs);
-  const before = taffyTextLeafStats();
+  const before = bentoTextLeafStats();
   const asked = [];
   for (const width of widths) {
     await shared.owner.flushLayout({ width, height: 4000 });
@@ -193,7 +193,7 @@ test('paragraphs sized from shared width rows match paragraphs measured by callb
       );
     asked.push([shared.takeDemands(), measured.takeDemands()]);
   }
-  const after = taffyTextLeafStats();
+  const after = bentoTextLeafStats();
   assert.equal(after.mismatches, before.mismatches);
   assert.ok(after.answered > before.answered);
   // A width seen before needs no measurement request at all.

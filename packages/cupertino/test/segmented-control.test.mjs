@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import { testLayoutSession } from '../../../Urivf/tests/taffy-test-session.mjs';
+import { testLayoutSession } from '../../../Urivf/tests/bento-test-session.mjs';
 import { BorderRadius } from '@urivf/core/framework/painting/border-radius';
 import { RoundedSuperellipseBorder } from '@urivf/core/framework/painting/rounded-superellipse-border';
 import { Radius } from '@urivf/core/ui/radius';
@@ -77,7 +77,7 @@ async function exercise(widget, verify, { rtl = false, width, height } = {}) {
     async () => {},
     (callback) => scheduler.addPostFrame(callback),
   );
-  const pipeline = new PipelineOwner({ accessibilityEnabled: false, taffy: testLayoutSession() });
+  const pipeline = new PipelineOwner({ accessibilityEnabled: false, bento: testLayoutSession() });
   const gestures = new GestureBinding({
     devicePixelRatioForView: () => 1,
     gestureArena: owner.gestures,

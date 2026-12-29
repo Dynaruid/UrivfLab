@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
-import { frameChildren, type GridFrame } from './taffy-scroll-frame.ts';
-import { sameFields } from './taffy-scroll.ts';
-import type { FrameViewport, GridPolicy } from '../../hosting/taffy.generated.ts';
+import { frameChildren, type GridFrame } from './bento-scroll-frame.ts';
+import { sameFields } from './bento-scroll.ts';
+import type { FrameViewport, GridPolicy } from '../../hosting/bento.generated.ts';
 import { PublishedLayoutValue } from './layout-context.ts';
-import type { TaffySession } from '../../hosting/taffy.ts';
-import type { GridPage, TileMetrics } from '../../hosting/taffy.generated.ts';
+import type { BentoSession } from '../../hosting/bento.ts';
+import type { GridPage, TileMetrics } from '../../hosting/bento.generated.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
   RenderSliverMultiBoxAdaptor,
@@ -93,7 +93,7 @@ export class SliverGridRegularTileLayout
       childCrossAxisExtent,
       reverseCrossAxis,
     }: SliverGridRegularTileLayoutOptions,
-    private readonly session: TaffySession,
+    private readonly session: BentoSession,
     private readonly frame?: GridFrame,
   ) {
     super();
@@ -226,12 +226,12 @@ const regularTileGeometry = SliverGridRegularTileLayout.prototype.getGeometryFor
 export abstract class SliverGridDelegate {
   abstract getLayout(
     constraints: SliverConstraints,
-    session: TaffySession,
+    session: BentoSession,
   ): LayoutResult<SliverGridLayout>;
   abstract shouldRelayout(oldDelegate: SliverGridDelegate): boolean;
 }
 function regularLayout(
-  session: TaffySession,
+  session: BentoSession,
   constraints: SliverConstraints,
   policy: SliverGridDelegateWithFixedCrossAxisCount | SliverGridDelegateWithMaxCrossAxisExtent,
 ): LayoutResult<SliverGridLayout> {
@@ -315,7 +315,7 @@ export class SliverGridDelegateWithFixedCrossAxisCount extends SliverGridDelegat
       'mainAxisExtent',
     ]);
   }
-  getLayout(constraints: SliverConstraints, session: TaffySession): LayoutResult<SliverGridLayout> {
+  getLayout(constraints: SliverConstraints, session: BentoSession): LayoutResult<SliverGridLayout> {
     if (FoundationBuildMode.debug)
       invariant(
         this.crossAxisCount > 0 &&
@@ -379,7 +379,7 @@ export class SliverGridDelegateWithMaxCrossAxisExtent extends SliverGridDelegate
       'mainAxisExtent',
     ]);
   }
-  getLayout(constraints: SliverConstraints, session: TaffySession): LayoutResult<SliverGridLayout> {
+  getLayout(constraints: SliverConstraints, session: BentoSession): LayoutResult<SliverGridLayout> {
     if (FoundationBuildMode.debug)
       invariant(
         constraints.crossAxisExtent > 0 &&
@@ -421,7 +421,7 @@ export class SliverGridParentData extends SliverMultiBoxAdaptorParentData {
 }
 export class RenderSliverGrid extends RenderSliverMultiBoxAdaptor {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverGrid';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverGrid';
   _frameGrid(view: FrameViewport) {
     const d = this.gridDelegate;
     if (
@@ -508,7 +508,7 @@ export class RenderSliverGrid extends RenderSliverMultiBoxAdaptor {
         'Grid cache offset and extent must be nonnegative',
       );
       const session = this.layoutSession;
-      invariant(session, 'missing-taffy-session', 'Grid requires a Taffy layout session');
+      invariant(session, 'missing-bento-session', 'Grid requires a Bento layout session');
       const layout = yield* readLayout(this.gridDelegate.getLayout(constraints, session));
       const finiteEnd = Number.isFinite(targetEndScrollOffset);
       const page =

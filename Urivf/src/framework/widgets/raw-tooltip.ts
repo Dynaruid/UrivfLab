@@ -2,7 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter widgets/raw_tooltip.dart at 71e4717a61786faab4c7aa39825989305ed29e8a.
 // Existing bounded OverlayEntry transports the overlay; the State owns its lifetime.
-import type { TaffySession } from '../../hosting/taffy.ts';
+import type { BentoSession } from '../../hosting/bento.ts';
 import {
   afterLayout,
   PublishedLayoutValue,
@@ -77,7 +77,7 @@ export type TooltipComponentBuilder = (
 export type TooltipPositionDelegate = (context: TooltipPositionContext) => LayoutResult<Offset>;
 export type TooltipTriggeredCallback = () => void;
 export class TooltipPositionContext {
-  readonly #session: TaffySession | undefined;
+  readonly #session: BentoSession | undefined;
   readonly target: Offset;
   readonly targetSize: Size;
   readonly tooltipSize: Size;
@@ -101,7 +101,7 @@ export class TooltipPositionContext {
       readonly preferBelow?: boolean;
       readonly overlaySize?: Size;
     },
-    session?: TaffySession,
+    session?: BentoSession,
   ) {
     this.#session = session;
     this.target = target;
@@ -125,7 +125,7 @@ export class TooltipPositionContext {
   defaultPosition(): LayoutResult<Offset> {
     invariant(
       this.#session,
-      'missing-taffy-session',
+      'missing-bento-session',
       'Default tooltip placement requires a layout session',
     );
     return afterLayout(
@@ -339,7 +339,7 @@ class ExclusiveMouseRegion extends MouseRegion {
 }
 class RenderExclusiveMouseRegion extends RenderMouseRegion {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderExclusiveMouseRegion';
+  static readonly bentoBoundaryLabel: string = 'RenderExclusiveMouseRegion';
   private static outermost = true;
   private static found = false;
   override hitTest(
@@ -395,7 +395,7 @@ class TooltipPositionWidget extends SingleChildRenderObjectWidget {
 }
 class RenderTooltipPosition extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderTooltipPosition';
+  static readonly bentoBoundaryLabel: string = 'RenderTooltipPosition';
   private readonly placement = new PublishedLayoutValue<{
     key: readonly unknown[];
     offset: Offset;

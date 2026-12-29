@@ -20,7 +20,7 @@ import type { BuildOwner, Widget } from './framework.ts';
 
 class PreparationRenderBox extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'PreparationRenderBox';
+  static readonly bentoBoundaryLabel: string = 'PreparationRenderBox';
   constructor(private readonly sliverChild: boolean) {
     super();
   }

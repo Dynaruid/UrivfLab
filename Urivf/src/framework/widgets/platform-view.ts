@@ -14,7 +14,7 @@ import type { Size } from '../../ui/geometry.ts';
 import { NativeHitTestTarget } from '../gestures/hit-test.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
-import { BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
+import { BoxConstraints, bentoBounds } from '../rendering/constraints.ts';
 import { PlatformViewLayer } from '../rendering/layer.ts';
 import type { SemanticsConfiguration } from '../semantics/semantics.ts';
 import { SingleChildRenderObjectWidget, State, StatefulWidget } from './framework.ts';
@@ -128,7 +128,7 @@ export class RenderPlatformView extends NativeHitTestTarget(
   (target) => (target as { platformViewId?: number }).platformViewId !== undefined,
 ) {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderPlatformView';
+  static readonly bentoBoundaryLabel: string = 'RenderPlatformView';
   private readonly presentation = new PublishedLayoutValue<{
     reservation: PlatformViewReservation | undefined;
     visible: boolean;
@@ -181,7 +181,7 @@ export class RenderPlatformView extends NativeHitTestTarget(
     const parentPerformLayout = super.performLayout.bind(this);
     return layoutSteps(this, function* () {
       const { size } = yield* readLayout(
-        this.requiredLayoutSession.platformSize(taffyBounds(constraints)),
+        this.requiredLayoutSession.platformSize(bentoBounds(constraints)),
       );
       const bounded = size !== null;
       const old = this.presentation.value;
@@ -202,7 +202,7 @@ export class RenderPlatformView extends NativeHitTestTarget(
     const parentComputeDryLayout = super.computeDryLayout.bind(this);
     return layoutSteps(this, function* () {
       const { size } = yield* readLayout(
-        this.requiredLayoutSession.platformSize(taffyBounds(constraints)),
+        this.requiredLayoutSession.platformSize(bentoBounds(constraints)),
       );
       return size ?? (yield* readLayout(parentComputeDryLayout(constraints)));
     });

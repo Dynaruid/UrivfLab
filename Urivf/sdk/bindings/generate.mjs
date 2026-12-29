@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
-import { renderTaffy } from './taffy.mjs';
+import { renderBento } from './bento.mjs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -287,21 +287,21 @@ export function generateBindings(crate, { check = false, optional = false } = {}
   return directory;
 }
 
-export function generateTaffyBindings({
+export function generateBentoBindings({
   check = false,
   workspace = path.resolve(import.meta.dirname, '../..'),
 } = {}) {
   const urivf = fs.realpathSync(workspace);
-  const root = fs.realpathSync(path.join(urivf, 'engine/taffy'));
+  const root = fs.realpathSync(path.join(urivf, 'engine/bento'));
   const { contract, sources } = readContract(root);
   validateContract(contract);
-  const generated = renderTaffy(contract, { declarations, file, rustType, tsName, tsType });
+  const generated = renderBento(contract, { declarations, file, rustType, tsName, tsType });
   publish(
     [
       [path.join(bindingsDirectory(root, check), 'packet.rs'), generated.rust],
-      [path.join(urivf, 'src/hosting/taffy.generated.ts'), generated.client],
-      [path.join(urivf, 'src/hosting/taffy-web.generated.ts'), generated.wasmAdapter],
-      [path.join(urivf, 'src/hosting/taffy-session.generated.ts'), generated.session],
+      [path.join(urivf, 'src/hosting/bento.generated.ts'), generated.client],
+      [path.join(urivf, 'src/hosting/bento-web.generated.ts'), generated.wasmAdapter],
+      [path.join(urivf, 'src/hosting/bento-session.generated.ts'), generated.session],
     ],
     sources,
     check,

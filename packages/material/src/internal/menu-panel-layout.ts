@@ -8,8 +8,8 @@ import type { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import { afterLayout, type LayoutResult } from '@urivf/core/framework/rendering/layout-result';
 import {
   BoxConstraints,
-  taffyBounds,
-  boxConstraintsFromTaffy,
+  bentoBounds,
+  boxConstraintsFromBento,
 } from '@urivf/core/framework/rendering/constraints';
 import { SingleChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
 import type { RawMenuOverlayInfo } from '@urivf/core/framework/widgets/raw-menu-anchor';
@@ -59,10 +59,10 @@ export class MenuPanelLayout extends SingleChildLayoutDelegate {
       return afterLayout(
         this.layoutEngine.menuPanelBounds({
           region,
-          limits: taffyBounds(this.limits),
+          limits: bentoBounds(this.limits),
           width: this.anchoredWidth ? this.info.anchorRect.width : null,
         }),
-        boxConstraintsFromTaffy,
+        boxConstraintsFromBento,
       );
     });
   }

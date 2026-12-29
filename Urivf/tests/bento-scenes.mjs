@@ -11,9 +11,9 @@ import {
   elevationLabels,
   endFrameIntervals,
   summarizeFrameIntervals,
-} from './taffy-frame-intervals.mjs';
+} from './bento-frame-intervals.mjs';
 import { chromium } from 'playwright';
-import { frameBreakdown, installFrameProbe } from './taffy-frame-intervals.mjs';
+import { frameBreakdown, installFrameProbe } from './bento-frame-intervals.mjs';
 
 const root = fs.realpathSync(process.argv[2]);
 const built = JSON.parse(fs.readFileSync(path.join(root, 'build.json'), 'utf8'));
@@ -165,8 +165,8 @@ try {
         layoutOverBudget: trials.filter((s) => s.layout > (s.refreshInterval ?? 1000 / 60)).length,
         binaryRequestBytes: wire.sent - start.sent,
         binaryResponseBytes: wire.received - start.received,
-        taffyCalls: wire.calls - start.calls,
-        taffyMs: wire.millis - start.millis,
+        bentoCalls: wire.calls - start.calls,
+        bentoMs: wire.millis - start.millis,
         layoutWaitP95: percentile(
           trials.map((sample) => sample.wait),
           0.95,
@@ -176,7 +176,7 @@ try {
           0.95,
         ),
         wasmFileBytes:
-          fs.statSync(path.join(root, 'runtime', 'taffy.wasm'), { throwIfNoEntry: false })?.size ??
+          fs.statSync(path.join(root, 'runtime', 'bento.wasm'), { throwIfNoEntry: false })?.size ??
           0,
         javascriptHeapBytes: (await cdp.send('Runtime.getHeapUsage')).usedSize,
       }),

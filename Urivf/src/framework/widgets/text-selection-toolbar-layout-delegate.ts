@@ -65,7 +65,7 @@ class ToolbarItemFocus extends SingleChildRenderObjectWidget {
 /** @internal The toolbar calls this after determining which children it can display. */
 export class RenderTextSelectionToolbarItem extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderTextSelectionToolbarItem';
+  static readonly bentoBoundaryLabel: string = 'RenderTextSelectionToolbarItem';
   private readonly visible = new PublishedLayoutValue(false, (visible) => {
     this.focusNode.descendantsAreFocusable = visible;
   });

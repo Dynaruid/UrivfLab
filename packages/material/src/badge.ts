@@ -24,7 +24,7 @@ import { StadiumBorder } from '@urivf/core/framework/painting/stadium-border';
 import { ColorShapeDecoration } from '@urivf/core/framework/painting/color-shape-decoration';
 import { RenderAligningShiftedBox } from '@urivf/core/framework/rendering/shifted-box';
 import { RenderProxyBox } from '@urivf/core/framework/rendering/boxes';
-import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, bentoBounds } from '@urivf/core/framework/rendering/constraints';
 import type { RenderBox, RenderObject, TextBaseline } from '@urivf/core/framework/rendering/object';
 import type { Size } from '@urivf/core/ui/geometry';
 import { Offset } from '@urivf/core/ui/offset';
@@ -202,7 +202,7 @@ class BadgePosition extends SingleChildRenderObjectWidget {
 }
 class RenderBadge extends RenderAligningShiftedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderBadge';
+  static readonly bentoBoundaryLabel: string = 'RenderBadge';
   constructor(
     alignment: AlignmentGeometry,
     private badgeOffset: Offset,
@@ -295,7 +295,7 @@ class IntrinsicHorizontalStadium extends SingleChildRenderObjectWidget {
 }
 class RenderIntrinsicHorizontalStadium extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderIntrinsicHorizontalStadium';
+  static readonly bentoBoundaryLabel: string = 'RenderIntrinsicHorizontalStadium';
   constructor(private minimum: number) {
     super();
   }
@@ -335,7 +335,7 @@ class RenderIntrinsicHorizontalStadium extends RenderProxyBox {
       const width = yield* readLayout(child.getMaxIntrinsicWidth(constraints.maxHeight));
       const b = yield* readLayout(
         this.requiredLayoutSession.stadiumBounds({
-          bounds: taffyBounds(constraints),
+          bounds: bentoBounds(constraints),
           minimum: this.minimum,
           height,
           width,

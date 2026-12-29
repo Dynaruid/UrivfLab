@@ -8,7 +8,7 @@ import type { BrowserGeolocation } from './browser/devices.ts';
 import type { ClipboardIO, ClipboardPermission } from './browser/clipboard.ts';
 import { wasmBuiltins } from './generated/builtins.ts';
 import { sha256 } from './sha256.ts';
-import { loadWebTaffy } from '@urivf/core/hosting/taffy-web';
+import { loadWebBento } from '@urivf/core/hosting/bento-web';
 
 type WasmModule = typeof import('./generated/wasm/backend.js');
 
@@ -54,10 +54,10 @@ export async function openWasmBackend(
 ): Promise<BackendConnection> {
   const moduleUrl = new URL('runtime/backend/backend.js', root).href;
   const wasmUrl = new URL('runtime/backend/backend_bg.wasm', root);
-  const [module, response, openTaffy] = await Promise.all([
+  const [module, response, openBento] = await Promise.all([
     import(/* @vite-ignore */ moduleUrl) as Promise<WasmModule>,
     fetch(wasmUrl, { signal, redirect: 'error' }),
-    loadWebTaffy(new URL('runtime/taffy.wasm', root), signal),
+    loadWebBento(new URL('runtime/bento.wasm', root), signal),
   ]);
   if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/wasm')
     throw new Error(
@@ -88,7 +88,7 @@ export async function openWasmBackend(
   }
   const builtins = wasmBuiltins(module, () => signal.throwIfAborted());
   return {
-    openTaffy,
+    openBento,
     host: { target: 'web', os: new BrowserPlatformEnvironment(navigator).operatingSystem, backend },
     async invoke(command, input = null) {
       signal.throwIfAborted();

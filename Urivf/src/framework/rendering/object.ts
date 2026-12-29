@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed port of selected Doroti Rendering/object.cs and box.cs ownership/layout semantics.
-import { flushTaffyTrees, forgetTaffyBox, markTaffyChange } from './taffy-tree.ts';
+import { flushBentoTrees, forgetBentoBox, markBentoChange } from './bento-tree.ts';
 import { failedExtent, isLocalFailure, type ErrorSurface } from './layout-failure.ts';
 import {
   decideLayout,
   prepareLayoutPolicy,
   type LayoutPolicy,
-} from '../../hosting/taffy-pipeline.ts';
-import type { BoxGeometry } from '../../hosting/taffy.generated.ts';
+} from '../../hosting/bento-pipeline.ts';
+import type { BoxGeometry } from '../../hosting/bento.generated.ts';
 import {
   captureLayout,
   execution,
@@ -101,7 +101,7 @@ import type { PointerEvent } from '../../ui/input.ts';
 import type { PointerEvent as SourcePointerEvent } from '../gestures/events.ts';
 import type { HitTestEntry as SourceHitTestEntry } from '../gestures/hit-test.ts';
 import type { HitTestTarget } from '../gestures/hit-test.ts';
-import { boxConstraintsFromTaffy, BoxConstraints } from './constraints.ts';
+import { boxConstraintsFromBento, BoxConstraints } from './constraints.ts';
 import type { Constraints } from './constraints.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import type { Curve } from '../animation/curves.ts';
@@ -366,7 +366,7 @@ export abstract class PipelineManifold extends Listenable {
   abstract requestVisualUpdate(): void;
 }
 export interface PipelineOwnerOptions {
-  readonly taffy?: import('../../hosting/taffy.ts').TaffySession;
+  readonly bento?: import('../../hosting/bento.ts').BentoSession;
   /** @internal Isolated CPU production; never a View's published pipeline. */
   readonly detachedPreparation?: boolean;
   /** Hard startup opt-out; explicit semantics requests cannot override it. */
@@ -454,9 +454,9 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
     }
   }
   private readonly detachedPreparation: boolean;
-  private readonly ownTaffy?: import('../../hosting/taffy.ts').TaffySession | undefined;
-  get taffy(): import('../../hosting/taffy.ts').TaffySession | undefined {
-    return this.ownTaffy ?? this.parentOwner?.taffy;
+  private readonly ownBento?: import('../../hosting/bento.ts').BentoSession | undefined;
+  get bento(): import('../../hosting/bento.ts').BentoSession | undefined {
+    return this.ownBento ?? this.parentOwner?.bento;
   }
   pointerTargets?: import('../../hosting/pointer-targets.ts').PointerTargetsService;
   private currentRoot: RenderObject | undefined;
@@ -586,7 +586,7 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
     return (
       !this.dead &&
       !this.detachedPreparation &&
-      !this.taffy?.closed &&
+      !this.bento?.closed &&
       !execution.draft?.interrupted(error) &&
       isLocalFailure(error)
     );
@@ -618,7 +618,7 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
     super();
     const settings: PipelineOwnerOptions =
       typeof options === 'function' ? { onNeedVisualUpdate: options, systemFonts } : options;
-    this.ownTaffy = settings.taffy;
+    this.ownBento = settings.bento;
     this.detachedPreparation = settings.detachedPreparation === true;
     this.accessibilityEnabled = settings.accessibilityEnabled !== false;
     this.onNeedVisualUpdate = settings.onNeedVisualUpdate ?? null;
@@ -931,7 +931,7 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
   }
   flushLayout(size?: Size, current: () => boolean = () => true): LayoutResult<void> {
     if (execution.draft) return this.flushLayoutSteps(size);
-    if (this.pendingDraft) throw new Error('Reentrant Taffy layout');
+    if (this.pendingDraft) throw new Error('Reentrant Bento layout');
     const draft = new LayoutDraft(current);
     this.pendingDraft = draft;
     const scope = { ...captureLayout(), draft };
@@ -1043,10 +1043,10 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
               const key = depths.length <= 256 ? depths.join(',') : undefined;
               let order = key === undefined ? undefined : this.layoutOrders.get(key);
               if (!order) {
-                const engine = this.taffy;
+                const engine = this.bento;
                 invariant(
                   engine,
-                  'missing-taffy-session',
+                  'missing-bento-session',
                   'Scheduling multiple layout boundaries requires a view session',
                 );
                 order = yield* readLayout(engine.layoutOrder(depths));
@@ -1100,7 +1100,7 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
               yield* readLayout(observe());
         // A branch may have queued prepared trees in the mirror. Publish them
         // before discarding this generation's JS draft.
-        yield* readLayout(flushTaffyTrees(this.taffy));
+        yield* readLayout(flushBentoTrees(this.bento));
         if (deferred && !draft.obsolete) {
           if (![...this.dirtyLayout].every((node) => deferred.has(node)))
             invariant(
@@ -1110,7 +1110,7 @@ export class PipelineOwner extends DiagnosticableTreeMixin(class {}) {
             );
         }
       } catch (error) {
-        if (draft.interrupted(error)) yield* readLayout(flushTaffyTrees(this.taffy));
+        if (draft.interrupted(error)) yield* readLayout(flushBentoTrees(this.bento));
         throw error;
       } finally {
         this.layoutBatch.length = 0;
@@ -1193,7 +1193,7 @@ const renderChildReverse = Array.prototype.reverse;
  * backing table or separate ChildEntry. Only real siblings promote to a Map. */
 class RenderChildStore implements ChildEntry {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderChildStore';
+  static readonly bentoBoundaryLabel: string = 'RenderChildStore';
   first: RenderObject | undefined;
   last: RenderObject | undefined;
   snapshot: readonly RenderObject[] | undefined = emptyRenderChildren;
@@ -1251,7 +1251,7 @@ export interface LayoutOptions {
 /** Shared render ownership/tree contract. Geometry belongs to RenderBox or a specialized renderer. */
 export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderObject';
+  static readonly bentoBoundaryLabel: string = 'RenderObject';
   /** @internal Bypass public owner getters while selecting a pure numeric phase. */
   static _pointerTargetsFor(node: RenderObject) {
     return node.pipelineOwner?.pointerTargets;
@@ -1659,7 +1659,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
   private doingLayoutCallback = false;
   private layoutRevision = 0;
   /** @internal Revision consumed by the per-view Rust tree mirror. */
-  get _taffyRevision(): number {
+  get _bentoRevision(): number {
     return this.layoutRevision;
   }
   private inputGeometryOwnWork = 0;
@@ -1766,9 +1766,9 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
   get debugDoingThisLayout(): boolean {
     return this.doingLayout;
   }
-  private standaloneLayout: import('../../hosting/taffy.ts').TaffySession | undefined;
+  private standaloneLayout: import('../../hosting/bento.ts').BentoSession | undefined;
   /** Attach an engine to a standalone Core render tree before its first query. */
-  setLayoutSession(session: import('../../hosting/taffy.ts').TaffySession): void {
+  setLayoutSession(session: import('../../hosting/bento.ts').BentoSession): void {
     this.assertCanMutateLayoutProperty();
     invariant(
       !this.owner && !this.parent,
@@ -1783,13 +1783,13 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     };
     invalidate(this);
   }
-  protected get layoutSession(): import('../../hosting/taffy.ts').TaffySession | undefined {
-    if (this.owner) return this.owner.taffy;
+  protected get layoutSession(): import('../../hosting/bento.ts').BentoSession | undefined {
+    if (this.owner) return this.owner.bento;
     return this.parent?.layoutSession ?? this.standaloneLayout;
   }
-  protected get requiredLayoutSession(): import('../../hosting/taffy.ts').TaffySession {
+  protected get requiredLayoutSession(): import('../../hosting/bento.ts').BentoSession {
     const session = this.layoutSession;
-    invariant(session, 'missing-taffy-session', 'Layout requires a Taffy session');
+    invariant(session, 'missing-bento-session', 'Layout requires a Bento session');
     return session;
   }
   protected get hasLayoutConstraints(): boolean {
@@ -2549,7 +2549,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     let errors: unknown[] | undefined;
     if (owner) owner[treeTransitionDepth]++;
     try {
-      if (this instanceof RenderBox) forgetTaffyBox(this);
+      if (this instanceof RenderBox) forgetBentoBox(this);
       for (const clear of [() => this.clearLayoutFailure(), () => this._clearPaintFailure()])
         try {
           clear();
@@ -2625,7 +2625,7 @@ export abstract class RenderObject extends DiagnosticableTreeMixin(class {}) {
     const wasDirty = this.layoutDirty;
     this.layoutDirty = true;
     this.layoutRevision++;
-    if (this instanceof RenderBox) markTaffyChange(this);
+    if (this instanceof RenderBox) markBentoChange(this);
     this.paintVersion++;
     try {
       this.clearCachedLayoutData();
@@ -4126,7 +4126,7 @@ export abstract class RenderBox<
   Child extends RenderObject = RenderBox<RenderObject>,
 > extends RenderObject {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderBox';
+  static readonly bentoBoundaryLabel: string = 'RenderBox';
   private static readonly pointerInstances = new WeakSet<object>();
   private static readonly pointerDataPrototypes = new Set<object>([
     BoxParentData.prototype,
@@ -4648,7 +4648,7 @@ export abstract class RenderBox<
     this.layoutOffset = value;
   }
   /** @internal Install a built-in child result inside the current layout transaction. */
-  _acceptTaffyGeometry(
+  _acceptBentoGeometry(
     geometry: BoxGeometry,
     beforeSize?: (box: RenderBox<RenderObject>, size: Size) => void,
   ): void {
@@ -4662,7 +4662,7 @@ export abstract class RenderBox<
       !super.canReuseLayout(previous!, true)
     ) {
       const done = this.runLayout(
-        previous ?? boxConstraintsFromTaffy(b, true),
+        previous ?? boxConstraintsFromBento(b, true),
         { parentUsesSize: true },
         () => {
           beforeSize?.(this, geometry.size);

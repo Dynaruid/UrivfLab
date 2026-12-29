@@ -9,13 +9,13 @@ import type {
   ScrollFrameResult,
   SequenceResult,
   SliverShape,
-} from '../../hosting/taffy.generated.ts';
-import { requestScrollFrame, type TaffySession } from '../../hosting/taffy.ts';
+} from '../../hosting/bento.generated.ts';
+import { requestScrollFrame, type BentoSession } from '../../hosting/bento.ts';
 import { execution, PublishedLayoutValue } from './layout-context.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import type { RenderSliver, SliverConstraints } from './sliver.ts';
-import { sameFields } from './taffy-scroll.ts';
-import { submitScrollFrame } from './taffy-tree.ts';
+import { sameFields } from './bento-scroll.ts';
+import { submitScrollFrame } from './bento-tree.ts';
 
 export interface FrameSource {
   content: object;
@@ -24,10 +24,10 @@ export interface FrameSource {
 export interface GridFrame {
   grid: FrameGridPlacement;
   source: NonNullable<FrameSliver['grid']>;
-  session: TaffySession;
+  session: BentoSession;
 }
 interface FrameChild {
-  session: TaffySession;
+  session: BentoSession;
   item?: FramePlacement;
   grid?: GridFrame;
   resolveBoxExtent?(extent: number): LayoutResult<SliverShape>;
@@ -100,7 +100,7 @@ interface Member extends FrameSource {
   node: RenderSliver;
 }
 type Registration = {
-  session: TaffySession;
+  session: BentoSession;
   members: Member[];
   revision: number;
   basis: number;
@@ -119,7 +119,7 @@ export class ViewportFrames {
   readonly id = ++nextOwner;
   private readonly registered = new PublishedLayoutValue<readonly Registration[]>([]);
   start(
-    session: TaffySession,
+    session: BentoSession,
     view: FrameViewport,
     nodes: readonly RenderSliver[],
     sample: () => number | undefined,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import type { TaffySession } from './taffy.ts';
+import type { BentoSession } from './bento.ts';
 import type {
   DirtyRoute,
   PipelineRules,
@@ -7,7 +7,7 @@ import type {
   Bounds,
   ParagraphDemand,
   ParagraphWidthSource,
-} from './taffy.generated.ts';
+} from './bento.generated.ts';
 
 type Decision<T> = T | { fact: number; no: Decision<T>; yes: Decision<T> };
 type Outcome = boolean | DirtyRoute;
@@ -37,9 +37,9 @@ export function decideLayout<T extends Outcome, C, A>(
   while (typeof rule === 'object') rule = read(context, argument, rule.fact) ? rule.yes : rule.no;
   return rule;
 }
-const policies = new WeakMap<TaffySession, LayoutPolicy>();
-export function prepareLayoutPolicy(session: TaffySession): LayoutPolicy {
-  if (session.closed) throw Error('Taffy session is closed');
+const policies = new WeakMap<BentoSession, LayoutPolicy>();
+export function prepareLayoutPolicy(session: BentoSession): LayoutPolicy {
+  if (session.closed) throw Error('Bento session is closed');
   const known = policies.get(session);
   if (known) return known;
   const finish = (rules: PipelineRules): LayoutPolicy => {
@@ -48,7 +48,7 @@ export function prepareLayoutPolicy(session: TaffySession): LayoutPolicy {
       rules.boundary.length !== 16 ||
       rules.invalidate.length !== 32
     )
-      throw Error('Invalid Taffy layout policy');
+      throw Error('Invalid Bento layout policy');
     const policy = {
       paragraphs: rules.paragraphs,
       boundary: compile(rules.boundary),
@@ -75,7 +75,7 @@ export function hasProjectionBounds(b: Bounds): boolean {
   );
 }
 export function admittedParagraphDemand(
-  session: TaffySession,
+  session: BentoSession,
   q: ParagraphRequest,
 ): ParagraphDemand | undefined {
   const policy = policies.get(session);

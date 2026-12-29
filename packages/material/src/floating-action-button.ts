@@ -266,7 +266,7 @@ class FabChildOverflowBox extends ConstraintsTransformBox {
 
 class RenderFabChildOverflowBox extends RenderConstraintsTransformBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderFabChildOverflowBox';
+  static readonly bentoBoundaryLabel: string = 'RenderFabChildOverflowBox';
   protected override computeMinIntrinsicWidth(): number {
     return 0;
   }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed Flutter rendering/table.dart at the exact pin in upstream coverage.
-import type { TaffySession } from '../../hosting/taffy.ts';
-import { taffyBounds } from './taffy-tree.ts';
-import type { ColumnSizes, TableColumn, TableCell } from '../../hosting/taffy.generated.ts';
+import type { BentoSession } from '../../hosting/bento.ts';
+import { bentoBounds } from './bento-tree.ts';
+import type { ColumnSizes, TableColumn, TableCell } from '../../hosting/bento.generated.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { PublishedLayoutValue } from './layout-context.ts';
 import { invariant } from '../../foundation/errors.ts';
@@ -68,10 +68,10 @@ export class TableCellParentData extends BoxParentData {
     return `${super.toString()}; ${this.verticalAlignment ?? 'default vertical alignment'}`;
   }
 }
-function columnSession(session: TaffySession | undefined): TaffySession {
+function columnSession(session: BentoSession | undefined): BentoSession {
   invariant(
     session && !session.closed,
-    'missing-taffy-session',
+    'missing-bento-session',
     'A standalone table width query requires its layout session',
   );
   return session;
@@ -80,14 +80,14 @@ export abstract class TableColumnWidth {
   abstract minIntrinsicWidth(
     cells: Iterable<Box>,
     containerWidth: number,
-    session?: TaffySession,
+    session?: BentoSession,
   ): LayoutResult<number>;
   abstract maxIntrinsicWidth(
     cells: Iterable<Box>,
     containerWidth: number,
-    session?: TaffySession,
+    session?: BentoSession,
   ): LayoutResult<number>;
-  flex(_cells: Iterable<Box>, _session?: TaffySession): LayoutResult<number | null> {
+  flex(_cells: Iterable<Box>, _session?: BentoSession): LayoutResult<number | null> {
     return null;
   }
   toString(): string {
@@ -102,12 +102,12 @@ export class IntrinsicColumnWidth extends TableColumnWidth {
   minIntrinsicWidth(
     cells: Iterable<Box>,
     _containerWidth: number,
-    session?: TaffySession,
+    session?: BentoSession,
   ): LayoutResult<number> {
     return layoutSteps(this, function* () {
       const extents: number[] = [];
       for (const cell of cells) {
-        session ??= cell.owner?.taffy;
+        session ??= cell.owner?.bento;
         extents.push(yield* readLayout(cell.getMinIntrinsicWidth(Infinity)));
       }
       return extents.length ? columnSession(session).listIntrinsic({ sum: false, extents }) : 0;
@@ -116,12 +116,12 @@ export class IntrinsicColumnWidth extends TableColumnWidth {
   maxIntrinsicWidth(
     cells: Iterable<Box>,
     _containerWidth: number,
-    session?: TaffySession,
+    session?: BentoSession,
   ): LayoutResult<number> {
     return layoutSteps(this, function* () {
       const extents: number[] = [];
       for (const cell of cells) {
-        session ??= cell.owner?.taffy;
+        session ??= cell.owner?.bento;
         extents.push(yield* readLayout(cell.getMaxIntrinsicWidth(Infinity)));
       }
       return extents.length ? columnSession(session).listIntrinsic({ sum: false, extents }) : 0;
@@ -157,7 +157,7 @@ export class FractionColumnWidth extends TableColumnWidth {
   minIntrinsicWidth(
     _cells: Iterable<Box>,
     containerWidth: number,
-    session?: TaffySession,
+    session?: BentoSession,
   ): LayoutResult<number> {
     return columnSession(session).columnValue({
       op: 'Fraction',
@@ -168,7 +168,7 @@ export class FractionColumnWidth extends TableColumnWidth {
   maxIntrinsicWidth(
     cells: Iterable<Box>,
     containerWidth: number,
-    session?: TaffySession,
+    session?: BentoSession,
   ): LayoutResult<number> {
     return this.minIntrinsicWidth(cells, containerWidth, session);
   }
@@ -206,11 +206,11 @@ abstract class CombinedColumnWidth extends TableColumnWidth {
       'Combined column widths require two algorithms',
     );
   }
-  protected abstract combine(a: number, b: number, session?: TaffySession): LayoutResult<number>;
+  protected abstract combine(a: number, b: number, session?: BentoSession): LayoutResult<number>;
   minIntrinsicWidth(
     cells: Iterable<Box>,
     containerWidth: number,
-    session?: TaffySession,
+    session?: BentoSession,
   ): LayoutResult<number> {
     return layoutSteps(this, function* () {
       const values = [...cells];
@@ -224,7 +224,7 @@ abstract class CombinedColumnWidth extends TableColumnWidth {
   maxIntrinsicWidth(
     cells: Iterable<Box>,
     containerWidth: number,
-    session?: TaffySession,
+    session?: BentoSession,
   ): LayoutResult<number> {
     return layoutSteps(this, function* () {
       const values = [...cells];
@@ -235,7 +235,7 @@ abstract class CombinedColumnWidth extends TableColumnWidth {
       );
     });
   }
-  override flex(cells: Iterable<Box>, session?: TaffySession): LayoutResult<number | null> {
+  override flex(cells: Iterable<Box>, session?: BentoSession): LayoutResult<number | null> {
     return layoutSteps(this, function* () {
       const values = [...cells];
       const a = yield* readLayout(this.a.flex(values, session));
@@ -248,12 +248,12 @@ abstract class CombinedColumnWidth extends TableColumnWidth {
   }
 }
 export class MaxColumnWidth extends CombinedColumnWidth {
-  protected combine(a: number, b: number, session?: TaffySession): LayoutResult<number> {
+  protected combine(a: number, b: number, session?: BentoSession): LayoutResult<number> {
     return columnSession(session).columnValue({ op: 'Maximum', left: a, right: b });
   }
 }
 export class MinColumnWidth extends CombinedColumnWidth {
-  protected combine(a: number, b: number, session?: TaffySession): LayoutResult<number> {
+  protected combine(a: number, b: number, session?: BentoSession): LayoutResult<number> {
     return columnSession(session).columnValue({ op: 'Minimum', left: a, right: b });
   }
 }
@@ -275,7 +275,7 @@ interface Geometry {
 }
 export class RenderTable extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderTable';
+  static readonly bentoBoundaryLabel: string = 'RenderTable';
   private columnCount = 0;
   private rowCount = 0;
   private grid: readonly (Box | null)[] = Object.freeze([]);
@@ -597,7 +597,7 @@ export class RenderTable extends RenderBox {
   private computeColumnWidths(c: BoxConstraints): LayoutResult<ColumnSizes> {
     return layoutSteps(this, function* () {
       const session = this.layoutSession;
-      invariant(session, 'missing-taffy-session', 'Table requires a Taffy layout session');
+      invariant(session, 'missing-bento-session', 'Table requires a Bento layout session');
       const columns: TableColumn[] = [];
       for (let x = 0; x < this.columns; x++) {
         const algorithm = this.algorithm(x);
@@ -616,7 +616,7 @@ export class RenderTable extends RenderBox {
         columns.push({ minimum, maximum, flex });
       }
       return session.tableColumns({
-        bounds: taffyBounds(c),
+        bounds: bentoBounds(c),
         rtl: this.direction === 'rtl',
         columns,
       });
@@ -682,7 +682,7 @@ export class RenderTable extends RenderBox {
         return {
           size: yield* readLayout(
             this.requiredLayoutSession.measuredSize({
-              bounds: taffyBounds(c),
+              bounds: bentoBounds(c),
               natural: { width: 0, height: 0 },
             }),
           ),
@@ -764,7 +764,7 @@ export class RenderTable extends RenderBox {
       rowTops.push(top);
       return {
         size: yield* readLayout(
-          session.measuredSize({ bounds: taffyBounds(c), natural: { width: total, height: top } }),
+          session.measuredSize({ bounds: bentoBounds(c), natural: { width: total, height: top } }),
         ),
         widths: Object.freeze(widths),
         rowTops: Object.freeze(rowTops),

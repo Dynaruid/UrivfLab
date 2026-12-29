@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
-import { frameChildren, type FrameSource } from './taffy-scroll-frame.ts';
-import type { FrameViewport } from '../../hosting/taffy.generated.ts';
+import { frameChildren, type FrameSource } from './bento-scroll-frame.ts';
+import type { FrameViewport } from '../../hosting/bento.generated.ts';
 import { RenderSliverGrid } from './sliver-grid.ts';
 import { PublishedLayoutValue } from './layout-context.ts';
-import { sameFields } from './taffy-scroll.ts';
+import { sameFields } from './bento-scroll.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
   RenderSliver,
@@ -31,7 +31,7 @@ import type { DiagnosticPropertiesBuilder } from '../../foundation/diagnostics.t
 
 export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverEdgeInsetsPadding';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverEdgeInsetsPadding';
   abstract get resolvedPadding(): EdgeInsets | null;
   protected get supportsPreparedPadding(): boolean {
     return false;
@@ -314,7 +314,7 @@ export abstract class RenderSliverEdgeInsetsPadding extends RenderSliver {
 }
 export class RenderSliverPadding extends RenderSliverEdgeInsetsPadding {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverPadding';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverPadding';
   protected override get supportsPreparedPadding(): boolean {
     return Object.getPrototypeOf(this) === RenderSliverPadding.prototype;
   }

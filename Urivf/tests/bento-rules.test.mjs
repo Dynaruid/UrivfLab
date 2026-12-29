@@ -12,10 +12,10 @@ import {
   RenderPadding,
 } from '@urivf/core/framework/rendering/boxes';
 import { RenderOffstage } from '@urivf/core/framework/rendering/offstage';
-import { webTaffySession } from '@urivf/core/hosting/taffy-web';
+import { webBentoSession } from '@urivf/core/hosting/bento-web';
 
 const module = new WebAssembly.Module(
-  fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/taffy.wasm'))),
+  fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/bento.wasm'))),
 );
 
 class Leaf extends RenderBox {
@@ -154,7 +154,7 @@ const cases = {
 for (const [name, spec] of Object.entries(cases))
   test(name, async () => {
     const engines = [];
-    const open = () => (engines.push(webTaffySession(module)), engines.at(-1));
+    const open = () => (engines.push(webBentoSession(module)), engines.at(-1));
     try {
       for (const child of spec.children)
         for (const constraints of spec.constraints) {
@@ -189,7 +189,7 @@ for (const [name, spec] of Object.entries(cases))
   });
 
 test('a rule box inside a registered parent adds no measurement request of its own', async () => {
-  const engine = webTaffySession(module);
+  const engine = webBentoSession(module);
   try {
     const { session, calls } = counted(engine);
     const leaf = new Leaf(300, 300);

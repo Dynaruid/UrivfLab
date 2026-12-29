@@ -34,7 +34,7 @@ import type { DragUpdateDetails } from '../gestures/drag-details.ts';
 import { HitTestBehavior } from '../rendering/pointer-listener.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
 import type { RenderBox, RenderObject, HitTestEntry } from '../rendering/object.ts';
-import { BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
+import { BoxConstraints, bentoBounds } from '../rendering/constraints.ts';
 import { Semantics } from './semantics.ts';
 import { Directionality, MediaQuery } from './app-data.ts';
 import { GlobalKey } from './global-key.ts';
@@ -802,7 +802,7 @@ class SliderSurface extends SingleChildRenderObjectWidget {
 }
 class SliderSurfaceRender extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'SliderSurfaceRender';
+  static readonly bentoBoundaryLabel: string = 'SliderSurfaceRender';
   constructor(
     public geometry: SliderGeometry,
     public accepts: (position: Offset, size: Size) => boolean,
@@ -828,7 +828,7 @@ class SliderSurfaceRender extends RenderProxyBox {
   }
   protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return this.requiredLayoutSession.widgetBox({
-      bounds: taffyBounds(constraints),
+      bounds: bentoBounds(constraints),
       child: { width: this.geometry.width, height: this.geometry.height },
       scale: { width: 1, height: 1 },
       expand: this.geometry.expand ?? false,

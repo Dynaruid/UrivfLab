@@ -104,7 +104,7 @@ export class SliverOverlapAbsorberHandle extends ChangeNotifier {
 }
 export class RenderSliverOverlapAbsorber extends RenderProxySliver {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverOverlapAbsorber';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverOverlapAbsorber';
   private writing = false;
   private current: SliverOverlapAbsorberHandle;
   constructor({
@@ -220,7 +220,7 @@ export class RenderSliverOverlapAbsorber extends RenderProxySliver {
 }
 export class RenderSliverOverlapInjector extends RenderSliver {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverOverlapInjector';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverOverlapInjector';
   private observing = false;
   private current: SliverOverlapAbsorberHandle;
   private readonly changed = () => {

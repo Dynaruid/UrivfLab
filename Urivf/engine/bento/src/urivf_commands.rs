@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 use crate::BackendError;
 
-pub const NAMESPACE: &str = "urivf.taffy";
+pub const NAMESPACE: &str = "urivf.bento";
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Size {

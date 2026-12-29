@@ -7,7 +7,7 @@ import { DiagnosticsProperty } from '../../foundation/diagnostics.ts';
 import type { DiagnosticPropertiesBuilder } from '../../foundation/diagnostics.ts';
 export class RenderMetaData extends RenderProxyBoxWithHitTestBehavior {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderMetaData';
+  static readonly bentoBoundaryLabel: string = 'RenderMetaData';
   metaData: unknown;
   constructor({
     metaData = null,

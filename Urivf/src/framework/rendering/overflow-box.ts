@@ -17,7 +17,7 @@ import type { Rect } from '../../ui/types.ts';
 import type { Clip } from '../../ui/clip.ts';
 import { RenderAligningShiftedBox } from './shifted-box.ts';
 import type { RenderAligningShiftedBoxOptions } from './shifted-box.ts';
-import { BoxConstraints, taffyBounds } from './constraints.ts';
+import { BoxConstraints, bentoBounds } from './constraints.ts';
 import type { TextBaseline, RenderObject } from './object.ts';
 import type { PaintingContext } from '../painting/context.ts';
 
@@ -57,7 +57,7 @@ function requested(value: Size): SizeValue {
 
 export class RenderConstrainedOverflowBox extends RenderAligningShiftedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderConstrainedOverflowBox';
+  static readonly bentoBoundaryLabel: string = 'RenderConstrainedOverflowBox';
   private _minWidth: number | null;
   private _maxWidth: number | null;
   private _minHeight: number | null;
@@ -139,7 +139,7 @@ export class RenderConstrainedOverflowBox extends RenderAligningShiftedBox {
   private _getInnerConstraints(c: BoxConstraints) {
     return afterLayout(
       this.requiredLayoutSession.overflowBounds({
-        bounds: taffyBounds(c),
+        bounds: bentoBounds(c),
         min_width: this._minWidth,
         max_width: this._maxWidth,
         min_height: this._minHeight,
@@ -190,7 +190,7 @@ export class RenderConstrainedOverflowBox extends RenderAligningShiftedBox {
         if (this.fit === 'deferToChild')
           this.size = yield* readLayout(
             this.requiredLayoutSession.measuredSize({
-              bounds: taffyBounds(constraints),
+              bounds: bentoBounds(constraints),
               natural: child.size,
             }),
           );
@@ -206,7 +206,7 @@ export interface RenderSizedOverflowBoxOptions extends RenderAligningShiftedBoxO
 }
 export class RenderSizedOverflowBox extends RenderAligningShiftedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSizedOverflowBox';
+  static readonly bentoBoundaryLabel: string = 'RenderSizedOverflowBox';
   private _requestedSize: SizeValue;
   constructor(options: RenderSizedOverflowBoxOptions) {
     const size = requested(options.requestedSize);
@@ -269,7 +269,7 @@ export class RenderSizedOverflowBox extends RenderAligningShiftedBox {
   }
   protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return this.requiredLayoutSession.measuredSize({
-      bounds: taffyBounds(constraints),
+      bounds: bentoBounds(constraints),
       natural: this._requestedSize,
     });
   }
@@ -277,7 +277,7 @@ export class RenderSizedOverflowBox extends RenderAligningShiftedBox {
     return layoutSteps(this, function* () {
       this.size = yield* readLayout(
         this.requiredLayoutSession.measuredSize({
-          bounds: taffyBounds(constraints),
+          bounds: bentoBounds(constraints),
           natural: this._requestedSize,
         }),
       );
@@ -296,7 +296,7 @@ export interface RenderFractionallySizedOverflowBoxOptions extends RenderAlignin
 }
 export class RenderFractionallySizedOverflowBox extends RenderAligningShiftedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderFractionallySizedOverflowBox';
+  static readonly bentoBoundaryLabel: string = 'RenderFractionallySizedOverflowBox';
   private _widthFactor: number | null;
   private _heightFactor: number | null;
   constructor(options: RenderFractionallySizedOverflowBoxOptions = {}) {
@@ -331,7 +331,7 @@ export class RenderFractionallySizedOverflowBox extends RenderAligningShiftedBox
   private _getInnerConstraints(c: BoxConstraints) {
     return afterLayout(
       this.requiredLayoutSession.overflowBounds({
-        bounds: taffyBounds(c),
+        bounds: bentoBounds(c),
         min_width: null,
         max_width: null,
         min_height: null,
@@ -440,7 +440,7 @@ export class RenderFractionallySizedOverflowBox extends RenderAligningShiftedBox
       const natural = this.child
         ? yield* readLayout(this.child.getDryLayout(inner))
         : inner.smallest;
-      return this.requiredLayoutSession.measuredSize({ bounds: taffyBounds(constraints), natural });
+      return this.requiredLayoutSession.measuredSize({ bounds: bentoBounds(constraints), natural });
     });
   }
   protected override computeDryBaseline(
@@ -469,7 +469,7 @@ export class RenderFractionallySizedOverflowBox extends RenderAligningShiftedBox
         yield* readLayout(child.layout(inner, { parentUsesSize: true }));
         this.size = yield* readLayout(
           this.requiredLayoutSession.measuredSize({
-            bounds: taffyBounds(constraints),
+            bounds: bentoBounds(constraints),
             natural: child.size,
           }),
         );
@@ -477,7 +477,7 @@ export class RenderFractionallySizedOverflowBox extends RenderAligningShiftedBox
       } else
         this.size = yield* readLayout(
           this.requiredLayoutSession.measuredSize({
-            bounds: taffyBounds(constraints),
+            bounds: bentoBounds(constraints),
             natural: inner.smallest,
           }),
         );
@@ -492,7 +492,7 @@ export interface RenderConstraintsTransformBoxOptions extends RenderAligningShif
 }
 export class RenderConstraintsTransformBox extends RenderAligningShiftedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderConstraintsTransformBox';
+  static readonly bentoBoundaryLabel: string = 'RenderConstraintsTransformBox';
   private _constraintsTransform: BoxConstraintsTransform;
   private _clipBehavior: Clip;
   private _childConstraints: BoxConstraints | undefined;
@@ -581,7 +581,7 @@ export class RenderConstraintsTransformBox extends RenderAligningShiftedBox {
       const child = this.child;
       return child
         ? this.requiredLayoutSession.measuredSize({
-            bounds: taffyBounds(constraints),
+            bounds: bentoBounds(constraints),
             natural: yield* readLayout(child.getDryLayout(this.transformConstraints(constraints))),
           })
         : constraints.smallest;
@@ -600,7 +600,7 @@ export class RenderConstraintsTransformBox extends RenderAligningShiftedBox {
       const childSize = yield* readLayout(child.getDryLayout(inner)),
         size = yield* readLayout(
           this.requiredLayoutSession.measuredSize({
-            bounds: taffyBounds(constraints),
+            bounds: bentoBounds(constraints),
             natural: childSize,
           }),
         );
@@ -619,7 +619,7 @@ export class RenderConstraintsTransformBox extends RenderAligningShiftedBox {
         yield* readLayout(child.layout(inner, { parentUsesSize: true }));
         this.size = yield* readLayout(
           this.requiredLayoutSession.measuredSize({
-            bounds: taffyBounds(constraints),
+            bounds: bentoBounds(constraints),
             natural: child.size,
           }),
         );

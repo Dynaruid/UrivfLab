@@ -9,7 +9,7 @@ import {
   readLayout,
   type LayoutResult,
 } from './layout-result.ts';
-import type { TaffySession } from '../../hosting/taffy.ts';
+import type { BentoSession } from '../../hosting/bento.ts';
 import { invariant } from '../../foundation/errors.ts';
 import type { TextScaler } from '../painting/text-scaler.ts';
 import { Axis } from '../painting/basic-types.ts';
@@ -23,7 +23,7 @@ interface Configuration {
   readonly extents: Float64Array;
   readonly prefixes: Float64Array;
   lease?: {
-    session: TaffySession;
+    session: BentoSession;
     handle: number;
     ranks: Map<number, number>;
     edits: number;
@@ -144,11 +144,11 @@ export class SectionExtentIndex {
     if (this.current === null) return count * this.estimatedExtent;
     return this.current.prefixes[count]!;
   }
-  indexAtOffset(offset: number, session: TaffySession): LayoutResult<number> {
+  indexAtOffset(offset: number, session: BentoSession): LayoutResult<number> {
     invariant(Number.isFinite(offset), 'invalid-section-offset', 'Section offset must be finite');
     return afterLayout(this.ranks([offset], session), (ranks) => ranks[0]!);
   }
-  ranks(offsets: number[], session: TaffySession): LayoutResult<number[]> {
+  ranks(offsets: number[], session: BentoSession): LayoutResult<number[]> {
     const config = this.current;
     if (!config)
       return session.sectionRanks({
@@ -186,7 +186,7 @@ export class SectionExtentIndex {
       );
     });
   }
-  private ensureLease(config: Configuration, session: TaffySession): LayoutResult<number> {
+  private ensureLease(config: Configuration, session: BentoSession): LayoutResult<number> {
     if (config.lease?.session === session) return config.lease.handle;
     this.release(config);
     const epoch = this.epoch,
@@ -216,7 +216,7 @@ export class SectionExtentIndex {
     delete config.lease;
     if (lease && !lease.session.closed) this.closeLease(lease.session, lease.handle);
   }
-  private closeLease(session: TaffySession, handle: number): void {
+  private closeLease(session: BentoSession, handle: number): void {
     session.sectionClose(handle);
   }
   /** @internal Only the owning sliver may configure and measure this index. */
@@ -243,7 +243,7 @@ export class SectionExtentIndex {
     revision: object | null,
     environment: SectionExtentEnvironment | null = null,
     axis: Axis,
-    session: TaffySession,
+    session: BentoSession,
   ): LayoutResult<boolean> {
     invariant(
       Number.isFinite(width) && width >= 0,
@@ -289,7 +289,7 @@ export class SectionExtentIndex {
     return afterLayout(this.ensureLease(next, session), () => true);
   }
   /** @internal */
-  _measure(index: number, extent: number, session: TaffySession): LayoutResult<void> {
+  _measure(index: number, extent: number, session: BentoSession): LayoutResult<void> {
     this.checkIndex(index);
     const config = this.current;
     invariant(

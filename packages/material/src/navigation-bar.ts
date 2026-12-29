@@ -29,7 +29,7 @@ import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
 import {
   MultiChildLayoutDelegate,
-  registerTaffyDelegate,
+  registerBentoDelegate,
 } from '@urivf/core/framework/rendering/custom-layout';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import { MediaQuery } from '@urivf/core/framework/widgets/app-data';
@@ -433,7 +433,7 @@ class NavigationTileState extends SingleTickerProviderStateMixin<NavigationTile>
 
 class NavigationTileLayout extends MultiChildLayoutDelegate {
   static {
-    registerTaffyDelegate(this.prototype, (delegate) => ({
+    registerBentoDelegate(this.prototype, (delegate) => ({
       policy: { tile: delegate.visibility.value },
       children: ['icon', 'label'],
     }));

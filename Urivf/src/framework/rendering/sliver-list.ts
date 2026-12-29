@@ -18,7 +18,7 @@ import { invariant } from '../../foundation/errors.ts';
  * GlobalKey subtrees retain the source end-of-frame retake semantics. */
 export class RenderSliverList extends RenderSliverMultiBoxAdaptor {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverList';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverList';
   private streamingRetirement = false;
   /** @internal The real widget manager uses this scope for local owner retirement. */
   override get _retireInactiveChildrenDuringLayout(): boolean {

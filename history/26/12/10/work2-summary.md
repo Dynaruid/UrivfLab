@@ -24,7 +24,7 @@
 | 4. 순수 규칙 노드 | 일부 | LimitedBox, AspectRatio, Offstage만 이전 |
 | 5. 반영·정리 | 미착수 | [work4](work4-summary.md) 5단계에서 휴리스틱 정리를 이어받았다 |
 
-**계획에 없던 변경: 네이티브 호스트의 엔진을 WebView 안 WASM으로 옮겼다.** Tauri Windows·Android 앱이 `runtime/taffy.wasm`을 WebView에서 실행하고, 로드에 실패하면 경고 없이 호스트 IPC로 돌아간다. 앱 번들이 약 650KB 커졌다. 이 변경이 40fps 충족의 주된 원인이며 이후 [work3](work3-summary.md)·[work4](work4-summary.md)의 출발점이 됐다. [WebView 엔진](../../../../Urivf/src/hosting/taffy-web.ts)
+**계획에 없던 변경: 네이티브 호스트의 엔진을 WebView 안 WASM으로 옮겼다.** Tauri Windows·Android 앱이 `runtime/taffy.wasm`을 WebView에서 실행하고, 로드에 실패하면 경고 없이 호스트 IPC로 돌아간다. 앱 번들이 약 650KB 커졌다. 이 변경이 40fps 충족의 주된 원인이며 이후 [work3](work3-summary.md)·[work4](work4-summary.md)의 출발점이 됐다. [WebView 엔진](../../../../Urivf/src/hosting/bento-web.ts)
 
 ### 수치
 
@@ -36,7 +36,7 @@
 | Windows Elevation | 미측정 | 56.5 / 67 fps, layout p50 8.8 / 7.1 ms |
 | Windows Components | 미측정 | 40~43 / 49 fps, layout p50 9.6~10.2 / 8.2 ms |
 
-Windows 측정 도구 `Urivf/tests/taffy-windows-resize.mjs`를 추가했다. 앱은 `URIVF_WEBVIEW_DEVTOOLS=1`로 빌드해야 한다. [측정 도구](../../../../Urivf/tests/taffy-windows-resize.mjs)
+Windows 측정 도구 `Urivf/tests/taffy-windows-resize.mjs`를 추가했다. 앱은 `URIVF_WEBVIEW_DEVTOOLS=1`로 빌드해야 한다. [측정 도구](../../../../Urivf/tests/bento-windows-resize.mjs)
 
 ## 당시 남은 일
 

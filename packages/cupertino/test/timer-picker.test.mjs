@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import { testLayoutSession } from '../../../Urivf/tests/taffy-test-session.mjs';
+import { testLayoutSession } from '../../../Urivf/tests/bento-test-session.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ValueKey } from '@urivf/core/foundation/key';
@@ -97,7 +97,7 @@ async function mount(
     async () => {},
     (callback) => scheduler.addPostFrame(callback),
   );
-  const pipeline = new PipelineOwner({ accessibilityEnabled: false, taffy: session });
+  const pipeline = new PipelineOwner({ accessibilityEnabled: false, bento: session });
   const tree = (child) =>
     new MediaQuery(
       media,

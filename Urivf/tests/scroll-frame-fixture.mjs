@@ -20,15 +20,15 @@ import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import { AxisDirection } from '@urivf/core/framework/painting/basic-types';
 import { PipelineOwner } from '@urivf/core/framework/rendering/object';
 import { ViewportOffset } from '@urivf/core/framework/rendering/viewport-offset';
-import { webTaffySession } from '@urivf/core/hosting/taffy-web';
-import { createTaffySession } from '@urivf/core/hosting/taffy';
+import { webBentoSession } from '@urivf/core/hosting/bento-web';
+import { createBentoSession } from '@urivf/core/hosting/bento';
 import { sliverShape } from '@urivf/core/framework/rendering/sliver';
 
 export function scrollFrameFixture(columns, { reserved = true, intercept } = {}) {
   const module = new WebAssembly.Module(
-    fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/taffy.wasm'))),
+    fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/bento.wasm'))),
   );
-  const engine = webTaffySession(module),
+  const engine = webBentoSession(module),
     calls = [],
     commands = {};
   for (const [key, fn] of Object.entries(engine)) {
@@ -42,10 +42,10 @@ export function scrollFrameFixture(columns, { reserved = true, intercept } = {})
       return reply;
     };
   }
-  const session = createTaffySession(commands);
+  const session = createBentoSession(commands);
   const clock = { now: () => 0 },
     scheduler = new FrameScheduler(clock, () => {});
-  const pipeline = new PipelineOwner({ taffy: session }),
+  const pipeline = new PipelineOwner({ bento: session }),
     owner = new BuildOwner(
       { clock, scheduler },
       () => {},

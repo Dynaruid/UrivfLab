@@ -31,13 +31,13 @@ All four profiles have run in Windows Chromium and WebView2. `ganesh-webgl2` and
 
 femtovg and Graphite resolve auto to direct and reject explicit worker requests. femtovg refuses effects without WGSL, and each refuses what its support table names. No automatic renderer switching occurs. Native control overlays still use the Skia foreground package, which consumes the shape subset of Web wire v2. See [platform results](../../history/26/12/19/work5-summary.md#플랫폼별-확인-결과) and the support tables of [femtovg](../sdk/src/backends/browser/femtovg/support.ts) and [Graphite](../sdk/src/backends/browser/graphite/support.ts).
 
-## Taffy layout
+## Bento layout
 
-Every target runs the engine as `runtime/taffy.wasm` inside the browser or the native WebView. Web and native builds install it relative to the application base URL, and the SDK opens a separate layout session for each view. Each call returns its answer in the caller's stack. If the module cannot be loaded, the app stops with an error that names its URL and the cause. [Engine](taffy/src/lib.rs) · [WebView session](../src/hosting/taffy-web.ts)
+Every target runs the engine as `runtime/bento.wasm` inside the browser or the native WebView. Web and native builds install it relative to the application base URL, and the SDK opens a separate layout session for each view. Each call returns its answer in the caller's stack. If the module cannot be loaded, the app stops with an error that names its URL and the cause. [Engine](bento/src/lib.rs) · [WebView session](../src/hosting/bento-web.ts)
 
-Declare an operation in `taffy/src/urivf_commands.rs` and implement its calculation in the crate. From the repository root run `npm run generate:backend-bindings`, then `npm run check:backend-bindings`. These commands generate and check the packet codecs, session methods and WASM exports. Requests and replies use a versioned little-endian packet. [Rust declarations](taffy/src/urivf_commands.rs) · [Generator](../sdk/bindings/taffy.mjs)
+Declare an operation in `bento/src/urivf_commands.rs` and implement its calculation in the crate. From the repository root run `npm run generate:backend-bindings`, then `npm run check:backend-bindings`. These commands generate and check the packet codecs, session methods and WASM exports. Requests and replies use a versioned little-endian packet. [Rust declarations](bento/src/urivf_commands.rs) · [Generator](../sdk/bindings/bento.mjs)
 
-To check an engine change without building the SDK, run `npm run test:taffy`. It runs the crate's tests on the host and type-checks the WASM exports. When only the engine changed, `npm run build:sdk` recompiles the module and replaces `hosting/taffy.wasm` in the core output without emitting TypeScript again. [Engine build](../eng/build-taffy.mjs)
+To check an engine change without building the SDK, run `npm run test:bento`. It runs the crate's tests on the host and type-checks the WASM exports. When only the engine changed, `npm run build:sdk` recompiles the module and replaces `hosting/bento.wasm` in the core output without emitting TypeScript again. [Engine build](../eng/build-bento.mjs)
 
 The persistent box tree receives changed nodes and returns changed geometry. When a child needs external measurement, the engine returns its node ID and constraints. The frontend lays it out and resumes the originating request with the measured size. CanvasKit owns paragraph shaping and fonts. Regular grid requests return bounded pages of tile offsets while the element owns child creation, reuse and removal.
 

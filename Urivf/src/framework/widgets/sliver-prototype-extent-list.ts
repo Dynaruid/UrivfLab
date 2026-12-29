@@ -151,7 +151,7 @@ class _SliverPrototypeExtentListElement extends SliverMultiBoxAdaptorElement {
  * list/paint/hit/semantics data. Base attach/detach see it exactly once. */
 class _RenderSliverPrototypeExtentList extends RenderSliverFixedExtentBoxAdaptor {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = '_RenderSliverPrototypeExtentList';
+  static readonly bentoBoundaryLabel: string = '_RenderSliverPrototypeExtentList';
   private _child: RenderBox | null = null;
   protected override get supportsFixedChildLayoutReuse(): boolean {
     return this.constructor === _RenderSliverPrototypeExtentList;

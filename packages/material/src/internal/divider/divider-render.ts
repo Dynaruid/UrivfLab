@@ -16,7 +16,7 @@ import type { BuildContext } from '@urivf/core/framework/widgets/framework';
 import { Directionality, Localizations } from '@urivf/core/framework/widgets/app-data';
 import { RenderConstrainedBox, RenderDecoratedBox } from '@urivf/core/framework/rendering/boxes';
 import type { RenderObject, TextBaseline } from '@urivf/core/framework/rendering/object';
-import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, bentoBounds } from '@urivf/core/framework/rendering/constraints';
 import { ImageConfiguration } from '@urivf/core/framework/painting/image-configuration';
 import type { BoxDecoration } from '@urivf/core/framework/painting/box-decoration';
 import type { EdgeInsetsDirectional } from '@urivf/core/framework/painting/edge-insets';
@@ -61,7 +61,7 @@ export class DividerRenderWidget extends LeafRenderObjectWidget {
 }
 class RenderDivider extends RenderConstrainedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderDivider';
+  static readonly bentoBoundaryLabel: string = 'RenderDivider';
   private readonly line: RenderDecoratedBox;
   private direction: 'ltr' | 'rtl' | null = null;
   constructor(private configuration: Configuration) {
@@ -94,7 +94,7 @@ class RenderDivider extends RenderConstrainedBox {
       box = this.additionalConstraints.enforce(constraints);
     box.debugAssertIsValid({ isAppliedConstraint: true });
     return this.requiredLayoutSession.layoutDivider({
-      bounds: taffyBounds(box),
+      bounds: bentoBounds(box),
       vertical: c.vertical,
       extent: c.extent,
       thickness: c.thickness,

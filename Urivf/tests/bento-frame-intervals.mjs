@@ -95,7 +95,7 @@ export function frameBreakdown(frames) {
       callbacks: Object.values(frame.boundaries ?? {}).reduce((n, c) => n + c.callbacks, 0),
       commands: Object.fromEntries(
         Object.entries(frame.commands ?? {}).map(([name, c]) => [
-          name.replace(/^taffy_/, ''),
+          name.replace(/^bento_/, ''),
           c.calls,
         ]),
       ),
@@ -171,30 +171,30 @@ export function installFrameProbe() {
           case 'layout-wait':
             sample.wait += entry.duration;
             break;
-          case 'taffy-result-apply':
+          case 'bento-result-apply':
             sample.applied += entry.count;
           // fallthrough
           case 'layout-publish':
             sample.apply += entry.duration;
             break;
-          case 'taffy-request':
+          case 'bento-request':
             window.wire.sent += entry.bytes;
             window.wire.calls += entry.count;
             window.wire.millis += entry.duration;
             sample.ipc += entry.count;
             sample.roundTrip += entry.duration;
             break;
-          case 'taffy-text-model':
+          case 'bento-text-model':
             sample.modeled += entry.count;
             sample.mismatches += entry.bytes;
             break;
-          case 'taffy-command':
+          case 'bento-command':
             sample.commands[entry.name] = {
               calls: entry.count,
               ms: entry.duration,
             };
             break;
-          case 'taffy-boundary':
+          case 'bento-boundary':
             sample.boundaries[entry.name] = {
               callbacks: entry.count,
               calls: entry.calls,
@@ -202,7 +202,7 @@ export function installFrameProbe() {
               ms: entry.duration,
             };
             break;
-          case 'taffy-response':
+          case 'bento-response':
             window.wire.received += entry.bytes;
             break;
           case 'semantics-publish':

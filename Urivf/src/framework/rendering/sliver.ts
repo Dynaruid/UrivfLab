@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
-import { frameChildren, projectedGridList, type FrameSource } from './taffy-scroll-frame.ts';
+import { frameChildren, projectedGridList, type FrameSource } from './bento-scroll-frame.ts';
 import { execution, PublishedLayoutValue } from './layout-context.ts';
-import type { FrameViewport, ListGeometry, ListPlacement } from '../../hosting/taffy.generated.ts';
+import type { FrameViewport, ListGeometry, ListPlacement } from '../../hosting/bento.generated.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { Constraints, BoxConstraints, compareLayoutRecord } from './constraints.ts';
 import type { ConstraintValidation } from './constraints.ts';
@@ -214,7 +214,7 @@ export class SliverHitTestResult extends HitTestResult {
 }
 export class SliverHitTestEntry extends HitTestEntry<RenderSliver> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'SliverHitTestEntry';
+  static readonly bentoBoundaryLabel: string = 'SliverHitTestEntry';
   readonly mainAxisPosition: number;
   readonly crossAxisPosition: number;
   constructor(target: RenderSliver, { mainAxisPosition, crossAxisPosition }: SliverHitPosition) {
@@ -277,7 +277,7 @@ export class SliverPhysicalContainerParentData extends SliverPhysicalParentData 
 /** Genuine non-box layout protocol; a Viewport supplies SliverConstraints. */
 export abstract class RenderSliver extends RenderObject {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliver';
+  static readonly bentoBoundaryLabel: string = 'RenderSliver';
   /** @internal Allows a fixed carousel's first child sequence to share its viewport request. */
   _scrollFrameSource?(view: FrameViewport): FrameSource | undefined;
   protected override markNeedsPaintAfterLayout(): void {
@@ -459,9 +459,9 @@ export abstract class RenderSliver extends RenderObject {
   }
   protected listPaintSpans(_c: SliverConstraints):
     | {
-        children: import('../../hosting/taffy.generated.ts').ChildSpan[];
+        children: import('../../hosting/bento.generated.ts').ChildSpan[];
         apply: (
-          positions: import('../../hosting/taffy.generated.ts').ProjectedSpan[],
+          positions: import('../../hosting/bento.generated.ts').ProjectedSpan[],
           paint: number,
         ) => void;
       }
@@ -635,7 +635,7 @@ export abstract class RenderSliver extends RenderObject {
 }
 export abstract class RenderSliverSingleBoxAdapter extends RenderSliver {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverSingleBoxAdapter';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverSingleBoxAdapter';
   constructor({ child }: { readonly child?: RenderBox | null } = {}) {
     super();
     if (child) this.setChildren([child]);
@@ -723,7 +723,7 @@ export abstract class RenderSliverSingleBoxAdapter extends RenderSliver {
 }
 export class RenderSliverToBoxAdapter extends RenderSliverSingleBoxAdapter {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverToBoxAdapter';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverToBoxAdapter';
   private readonly measured = new PublishedLayoutValue<
     readonly {
       child: RenderBox;
@@ -740,7 +740,7 @@ export class RenderSliverToBoxAdapter extends RenderSliverSingleBoxAdapter {
       ? this.measured.value.find(
           (entry) =>
             entry.child === child &&
-            entry.revision === child._taffyRevision &&
+            entry.revision === child._bentoRevision &&
             entry.cross === view.cross &&
             entry.horizontal === view.axis.horizontal,
         )
@@ -768,14 +768,14 @@ export class RenderSliverToBoxAdapter extends RenderSliverSingleBoxAdapter {
       const [old, previous] = this.measured.value;
       const sameSlot = (entry: typeof old) =>
         entry?.child === child &&
-        entry.revision === child._taffyRevision &&
+        entry.revision === child._bentoRevision &&
         entry.cross === constraints.crossAxisExtent &&
         entry.horizontal === horizontal;
       if (!old || !sameSlot(old) || old.extent !== childExtent)
         this.measured.value = [
           {
             child,
-            revision: child._taffyRevision,
+            revision: child._bentoRevision,
             cross: constraints.crossAxisExtent,
             horizontal,
             extent: childExtent,
@@ -784,7 +784,7 @@ export class RenderSliverToBoxAdapter extends RenderSliverSingleBoxAdapter {
             .filter((entry): entry is NonNullable<typeof old> =>
               Boolean(
                 entry?.child === child &&
-                entry.revision === child._taffyRevision &&
+                entry.revision === child._bentoRevision &&
                 !sameSlot(entry),
               ),
             )
@@ -918,7 +918,7 @@ export class SliverConstraints extends Constraints implements SliverConstraintsO
   }
   override _compareLayout(
     other: Constraints | undefined,
-    session: import('../../hosting/taffy.ts').TaffySession,
+    session: import('../../hosting/bento.ts').BentoSession,
   ): LayoutResult<boolean> | undefined {
     const standard = (c: Constraints): boolean =>
       c.constructor === SliverConstraints &&
@@ -1261,7 +1261,7 @@ RenderObject._registerInputGeometryHooks(RenderSliverToBoxAdapter.prototype);
 /** Numeric fields shared by the host and WASM sliver layout policies. */
 export function sliverMetrics(
   c: SliverConstraints,
-): import('../../hosting/taffy.generated.ts').SliverMetrics {
+): import('../../hosting/bento.generated.ts').SliverMetrics {
   return {
     scroll: c.scrollOffset,
     paint: c.remainingPaintExtent,
@@ -1273,7 +1273,7 @@ export function sliverMetrics(
   };
 }
 export function sliverGeometry(
-  g: import('../../hosting/taffy.generated.ts').SliverShape,
+  g: import('../../hosting/bento.generated.ts').SliverShape,
 ): SliverGeometry {
   return new SliverGeometry({
     scrollExtent: g.scroll,
@@ -1290,7 +1290,7 @@ export function sliverGeometry(
 
 export function sliverShape(
   g: SliverGeometry,
-): import('../../hosting/taffy.generated.ts').SliverShape {
+): import('../../hosting/bento.generated.ts').SliverShape {
   return {
     scroll: g.scrollExtent,
     paint: g.paintExtent,

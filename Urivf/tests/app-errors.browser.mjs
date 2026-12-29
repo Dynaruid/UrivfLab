@@ -27,7 +27,7 @@ const canvasKit = createRequire(manifest).resolve('canvaskit-wasm/package.json')
 const files = {
   '/runtime/backend/backend.js': path.join(platform, 'default/backend.js'),
   '/runtime/backend/backend_bg.wasm': path.join(platform, 'default/backend_bg.wasm'),
-  '/runtime/taffy.wasm': fileURLToPath(import.meta.resolve('@urivf/core/hosting/taffy.wasm')),
+  '/runtime/bento.wasm': fileURLToPath(import.meta.resolve('@urivf/core/hosting/bento.wasm')),
   '/canvaskit/native-manifest.json': manifest,
   '/canvaskit/canvaskit.js': path.join(canvasKit, '../bin/canvaskit.js'),
   '/canvaskit/canvaskit.wasm': path.join(canvasKit, '../bin/canvaskit.wasm'),

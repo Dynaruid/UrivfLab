@@ -6,9 +6,9 @@
 
 ## 제품 경로와 이관 범위
 
-- 공통 Rust 엔진 `urivf-taffy`를 Web에서는 `taffy.wasm`으로 제공하고, 네이티브에서는 Tauri 앱 바이너리에 링크했다. WebView는 창 권한이 적용된 SDK 내장 명령을 `invoke`로 호출한다. 하나의 Rust 계약에서 TS·Rust 코덱과 타깃별 어댑터를 생성한다. 리틀엔디언 바이너리 패킷은 길이·버전·세대를 검사하고 `f64`의 `+Infinity`를 보존한다. 기존 Flex 서비스와 공개 엔트리를 제거하고 저장소의 호출부를 함께 갱신했다. [엔진과 바인딩](../../../../Urivf/engine/README.md#taffy-layout)
+- 공통 Rust 엔진 `urivf-taffy`를 Web에서는 `taffy.wasm`으로 제공하고, 네이티브에서는 Tauri 앱 바이너리에 링크했다. WebView는 창 권한이 적용된 SDK 내장 명령을 `invoke`로 호출한다. 하나의 Rust 계약에서 TS·Rust 코덱과 타깃별 어댑터를 생성한다. 리틀엔디언 바이너리 패킷은 길이·버전·세대를 검사하고 `f64`의 `+Infinity`를 보존한다. 기존 Flex 서비스와 공개 엔트리를 제거하고 저장소의 호출부를 함께 갱신했다. [엔진과 바인딩](../../../../Urivf/engine/README.md#bento-layout)
 - T1에서 Wrap의 실제 배치와 dry 질의를 연결했다. T2~T3에서 뷰별 지속 트리·변경분·재배치 경계와 Box·Flex·Stack·Table·Flow를 이관했다. 자식 측정과 사용자 delegate는 프런트엔드에서 호출 순서대로 실행하며, 새 계산은 `await`하고 게시된 크기와 좌표는 동기로 읽는다. 늦은 응답을 폐기하고 완료된 배치의 좌표를 paint·hit test·semantics·IME에서 읽는다. [레이아웃 세션과 사용자 delegate](../../../../Urivf/sdk/README.md#layout-sessions-and-custom-delegates)
-- T4는 CanvasKit 문단·편집, 이미지·플랫폼 뷰의 측정을 연결했다. T5는 뷰포트·Sliver·Grid·가변 높이 섹션·2차원 범위 계산과 기존 자식 생성·회수 순서를 연결했다. T6은 Core·Material·Cupertino의 전용 배치 정책을 이관했다. 날짜 선택기의 일·연도 배치와 Dart→TS 생성기가 같은 `calendar_grid`를 사용한다. T7은 설치 SDK와 타깃별 빌드에서 엔진과 계약을 확인했다. [Rust 명령 계약](../../../../Urivf/engine/taffy/src/urivf_commands.rs)
+- T4는 CanvasKit 문단·편집, 이미지·플랫폼 뷰의 측정을 연결했다. T5는 뷰포트·Sliver·Grid·가변 높이 섹션·2차원 범위 계산과 기존 자식 생성·회수 순서를 연결했다. T6은 Core·Material·Cupertino의 전용 배치 정책을 이관했다. 날짜 선택기의 일·연도 배치와 Dart→TS 생성기가 같은 `calendar_grid`를 사용한다. T7은 설치 SDK와 타깃별 빌드에서 엔진과 계약을 확인했다. [Rust 명령 계약](../../../../Urivf/engine/bento/src/urivf_commands.rs)
 
 ## 당시 배포본 검증
 
@@ -24,7 +24,7 @@
 
 ## 기존 TypeScript와의 성능 비교
 
-같은 콘텐츠·폰트·직접 렌더링 경로에서 장면마다 폭을 8회 바꿨다. Web과 Android 에뮬레이터 모두 네 장면의 layout p95가 늘었다. Android의 네 장면 모두 Taffy에서 8/8회 배치 예산을 초과했다. [Web 측정 도구](../../../../Urivf/tests/taffy-scenes.mjs) · [Android 측정 도구](../../../../Urivf/tests/taffy-android-scene.mjs)
+같은 콘텐츠·폰트·직접 렌더링 경로에서 장면마다 폭을 8회 바꿨다. Web과 Android 에뮬레이터 모두 네 장면의 layout p95가 늘었다. Android의 네 장면 모두 Taffy에서 8/8회 배치 예산을 초과했다. [Web 측정 도구](../../../../Urivf/tests/bento-scenes.mjs) · [Android 측정 도구](../../../../Urivf/tests/bento-android-scene.mjs)
 
 | 장면 | Web layout p95, TS → Taffy | Android layout p95, TS → Taffy | Android IPC 횟수 (8회 합계) |
 | --- | ---: | ---: | ---: |

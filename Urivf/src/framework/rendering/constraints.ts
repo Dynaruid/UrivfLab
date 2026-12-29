@@ -2,13 +2,13 @@
 // Reviewed Flutter rendering/box.dart at the pin in upstream/flutter-coverage.json.
 import { invariant } from '../../foundation/errors.ts';
 import type { Size, Insets } from '../../ui/geometry.ts';
-import type { TaffySession } from '../../hosting/taffy.ts';
-import type { ConstraintVerdict } from '../../hosting/taffy.generated.ts';
+import type { BentoSession } from '../../hosting/bento.ts';
+import type { ConstraintVerdict } from '../../hosting/bento.generated.ts';
 import { afterLayout, type LayoutResult } from './layout-result.ts';
-const acceptedConstraints = new WeakMap<TaffySession, Set<string>>();
-const acceptedBoxAxes = new WeakMap<TaffySession, Set<string>>();
+const acceptedConstraints = new WeakMap<BentoSession, Set<string>>();
+const acceptedBoxAxes = new WeakMap<BentoSession, Set<string>>();
 export function compareLayoutRecord(
-  session: TaffySession,
+  session: BentoSession,
   key: string,
   previousKey: string | undefined,
   check: () => LayoutResult<ConstraintVerdict>,
@@ -20,7 +20,7 @@ export function compareLayoutRecord(
   return afterLayout(check(), (result) => {
     if (!result.valid) {
       report();
-      throw new Error('Taffy rejected the layout constraints');
+      throw new Error('Bento rejected the layout constraints');
     }
     if (known.size >= 512) known.delete(known.values().next().value!);
     known.add(key);
@@ -40,7 +40,7 @@ export abstract class Constraints {
   /** @internal Standard records are checked by the view engine before custom layout starts. */
   _compareLayout(
     _previous: Constraints | undefined,
-    _session: TaffySession,
+    _session: BentoSession,
   ): LayoutResult<boolean> | undefined {
     return undefined;
   }
@@ -81,7 +81,7 @@ export class BoxConstraints extends Constraints {
   }
   override _compareLayout(
     other: Constraints | undefined,
-    session: TaffySession,
+    session: BentoSession,
   ): LayoutResult<boolean> | undefined {
     const certified = appliedBounds.has(this);
     if (
@@ -99,8 +99,8 @@ export class BoxConstraints extends Constraints {
           this.minHeight === prior.minHeight &&
           this.maxHeight === prior.maxHeight)
       );
-    const current = taffyBounds(this),
-      previous = other ? taffyBounds(other as BoxConstraints) : null;
+    const current = bentoBounds(this),
+      previous = other ? bentoBounds(other as BoxConstraints) : null;
     if (
       [current.min_width, current.max_width, current.min_height, current.max_height].some(
         Number.isNaN,
@@ -122,7 +122,7 @@ export class BoxConstraints extends Constraints {
     return afterLayout(session.compareBox({ current, previous }), (result) => {
       if (!result.valid) {
         this.debugAssertIsValid({ isAppliedConstraint: true });
-        throw Error('Taffy rejected the box bounds');
+        throw Error('Bento rejected the box bounds');
       }
       if (axes.size >= 512) axes.clear();
       axes.add(width);
@@ -425,7 +425,7 @@ function standardBox(c: Constraints): boolean {
     !Object.hasOwn(c, 'hasInfiniteHeight')
   );
 }
-export function taffyBounds(c: BoxConstraints): import('../../hosting/taffy.generated.ts').Bounds {
+export function bentoBounds(c: BoxConstraints): import('../../hosting/bento.generated.ts').Bounds {
   return {
     min_width: c.minWidth,
     max_width: c.maxWidth,
@@ -435,14 +435,14 @@ export function taffyBounds(c: BoxConstraints): import('../../hosting/taffy.gene
 }
 
 const certifiedBounds = new WeakMap<
-  import('../../hosting/taffy.generated.ts').Bounds,
+  import('../../hosting/bento.generated.ts').Bounds,
   BoxConstraints
 >();
 const appliedBounds = new WeakSet<BoxConstraints>();
 // Many siblings receive separate geometry records for the same immutable box.
 const recentApplied: BoxConstraints[] = [];
 let nextApplied = 0;
-function matchesBounds(c: BoxConstraints, b: ReturnType<typeof taffyBounds>): boolean {
+function matchesBounds(c: BoxConstraints, b: ReturnType<typeof bentoBounds>): boolean {
   return (
     Object.is(c.minWidth, b.min_width) &&
     Object.is(c.maxWidth, b.max_width) &&
@@ -450,8 +450,8 @@ function matchesBounds(c: BoxConstraints, b: ReturnType<typeof taffyBounds>): bo
     Object.is(c.maxHeight, b.max_height)
   );
 }
-export function boxConstraintsFromTaffy(
-  bounds: import('../../hosting/taffy.generated.ts').Bounds,
+export function boxConstraintsFromBento(
+  bounds: import('../../hosting/bento.generated.ts').Bounds,
   applied = false,
 ): BoxConstraints {
   let constraints = certifiedBounds.get(bounds);

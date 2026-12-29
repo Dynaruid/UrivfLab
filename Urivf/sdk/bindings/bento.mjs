@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 
 // Emit direct field accesses so packing a Vec<Size> doesn't interpret a schema per child.
-export function renderTaffy(contract, { declarations, file, rustType, tsName, tsType }) {
+export function renderBento(contract, { declarations, file, rustType, tsName, tsType }) {
   const { types, commands } = contract;
   const valueType = (t) =>
     Array.isArray(t)
@@ -24,22 +24,22 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
     '',
   ];
   const client = [
-    "import { PacketReader, PacketWriter, expandFramePacket } from './taffy-packet.ts';",
-    "export { PurePacketCache } from './taffy-packet.ts';",
+    "import { PacketReader, PacketWriter, expandFramePacket } from './bento-packet.ts';",
+    "export { PurePacketCache } from './bento-packet.ts';",
     '',
     ...declarations(types),
-    `export const taffyVersion = ${version};`,
+    `export const bentoVersion = ${version};`,
     '',
   ];
   const wasmAdapter = [
-    "import * as wire from './taffy.generated.ts';",
+    "import * as wire from './bento.generated.ts';",
     '',
     '/** An engine that answers each call before it returns: the WASM instance. */',
-    'export interface TaffyEngine {',
+    'export interface BentoEngine {',
     '  call(operation: string, packet: Uint8Array): Uint8Array;',
     '}',
     '',
-    'export function engineCommands(instance: TaffyEngine) {',
+    'export function engineCommands(instance: BentoEngine) {',
     '  const cached = new wire.PurePacketCache(512, 512 * 1024);',
     '  return {',
   ];
@@ -202,7 +202,7 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
   const minimum = (t) => {
     if (Array.isArray(t)) return 4;
     if (!t.ref) {
-      if (!['f64', 'u32', 'bool'].includes(t)) throw new Error('Unsupported Taffy scalar: ' + t);
+      if (!['f64', 'u32', 'bool'].includes(t)) throw new Error('Unsupported Bento scalar: ' + t);
       return t === 'f64' ? 8 : 4;
     }
     const d = types[t.ref];
@@ -227,7 +227,7 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
     function visit(t) {
       if (Array.isArray(t)) {
         if (!['Vec', 'Option'].includes(t[0]))
-          throw new Error('Unsupported Taffy container: ' + t[0]);
+          throw new Error('Unsupported Bento container: ' + t[0]);
         visit(t[1]);
       } else if (t.ref && !seen.has(t.ref)) {
         seen.add(t.ref);
@@ -242,7 +242,7 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
   for (const [name, d] of Object.entries(types)) {
     const n = tsName(name);
     const min = minimum({ ref: name });
-    if (!min) throw new Error('Empty Taffy packet type: ' + name);
+    if (!min) throw new Error('Empty Bento packet type: ' + name);
     const values = JSON.stringify(d.values);
     rust.push(
       `impl Wire for ${d.path} {`,
@@ -253,7 +253,7 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
       rust.push(
         '        match u32::read(bytes)? {',
         ...d.values.map((v, i) => `            ${i} => Ok(Self::${v}),`),
-        '            _ => Err("invalid Taffy enum"),',
+        '            _ => Err("invalid Bento enum"),',
         '        }',
       );
     } else {
@@ -310,13 +310,13 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
     );
     client.push(
       `export function encode_${name}(input: ${tsType(input)}, generation: number): Uint8Array {`,
-      '  const w = new PacketWriter(taffyVersion, generation);',
+      '  const w = new PacketWriter(bentoVersion, generation);',
       `  ${encode(input, 'input')};`,
       '  return w.finish();',
       '}',
       '',
       `export function decode_${name}(bytes: Uint8Array, generation: number): ${tsType(output)} {`,
-      `  const r = new PacketReader(${compactFrame ? 'expandFramePacket(bytes)' : 'bytes'}, taffyVersion, generation);`,
+      `  const r = new PacketReader(${compactFrame ? 'expandFramePacket(bytes)' : 'bytes'}, bentoVersion, generation);`,
       `  const result = ${decode(output)};`,
       '  r.finish();',
       '  return result;',
@@ -338,7 +338,7 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
     );
   }
   const session = [
-    "import type * as wire from './taffy.generated.ts';",
+    "import type * as wire from './bento.generated.ts';",
     '',
     'export interface Commands {',
   ];
@@ -358,7 +358,7 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
   session.push(
     '}',
     '',
-    'export interface TaffySession {',
+    'export interface BentoSession {',
     '  readonly closed: boolean;',
     '  measureHost?(): { finish(): { calls:number; requestBytes:number; responseBytes:number; roundTripMs:number; failures:number; commands:Record<string,{calls:number;requestBytes:number;responseBytes:number;roundTripMs:number;failures:number}> } };',
     ...methods,
@@ -370,7 +370,7 @@ export function renderTaffy(contract, { declarations, file, rustType, tsName, ts
     '  call: <T>(operation: (generation: number) => T) => T,',
     '  isClosed: () => boolean,',
     '  close: () => void,',
-    '): TaffySession {',
+    '): BentoSession {',
     '  return {',
     '    get closed() { return isClosed(); }, close,',
     ...implementation,

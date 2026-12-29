@@ -57,7 +57,7 @@ import { ClipRect } from '@urivf/core/framework/widgets/clip';
 import { BoxConstraints } from '@urivf/core/framework/rendering/constraints';
 import {
   MultiChildLayoutDelegate,
-  registerTaffyDelegate,
+  registerBentoDelegate,
 } from '@urivf/core/framework/rendering/custom-layout';
 import { CustomMultiChildLayout, LayoutId } from '@urivf/core/framework/widgets/custom-layout';
 import { DraggableScrollableNotification } from '@urivf/core/framework/widgets/draggable-scrollable-sheet';
@@ -1211,7 +1211,7 @@ class ScaffoldLayout extends MultiChildLayoutDelegate {
     // The engine lays out the bars, the banner, the body and its scrim. Objects
     // of the application position a floating action button, a snack bar and a
     // bottom sheet, and an extended body reads its constraints: those stay here.
-    registerTaffyDelegate(this.prototype, (delegate, has) => {
+    registerBentoDelegate(this.prototype, (delegate, has) => {
       if (
         delegate.extendBody ||
         delegate.extendBodyBehindAppBar ||

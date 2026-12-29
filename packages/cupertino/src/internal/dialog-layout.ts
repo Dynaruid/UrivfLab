@@ -7,7 +7,7 @@ import {
   type LayoutResult,
 } from '@urivf/core/framework/rendering/layout-result';
 import { invariant } from '@urivf/core/foundation/errors';
-import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, bentoBounds } from '@urivf/core/framework/rendering/constraints';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import { Directionality } from '@urivf/core/framework/widgets/app-data';
 import {
@@ -45,7 +45,7 @@ export class DialogActionsLayout extends MultiChildRenderObjectWidget {
 
 class RenderDialogActionsLayout extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderDialogActionsLayout';
+  static readonly bentoBoundaryLabel: string = 'RenderDialogActionsLayout';
   constructor(private direction: 'ltr' | 'rtl') {
     super();
   }
@@ -151,7 +151,7 @@ class RenderDialogActionsLayout extends RenderBox {
       for (const [index, child] of children.entries())
         child.layoutOffset = { x: 0, y: positions.offsets[index]! };
       return this.requiredLayoutSession.measuredSize({
-        bounds: taffyBounds(constraints),
+        bounds: bentoBounds(constraints),
         natural: { width, height: positions.height },
       });
     });
@@ -178,7 +178,7 @@ export class PriorityDialogColumn extends MultiChildRenderObjectWidget {
 
 class RenderPriorityDialogColumn extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderPriorityDialogColumn';
+  static readonly bentoBoundaryLabel: string = 'RenderPriorityDialogColumn';
   constructor(private bottomMinHeight: number) {
     super();
   }

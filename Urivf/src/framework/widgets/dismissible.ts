@@ -18,7 +18,7 @@ import { Listener } from './listener.ts';
 import { FractionalTranslation } from './fractional-translation.ts';
 import { KeyedSubtree } from './basic.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
-import { type BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
+import { type BoxConstraints, bentoBounds } from '../rendering/constraints.ts';
 import type { HitTestBehavior } from '../rendering/pointer-listener.ts';
 import type { Size } from '../../ui/geometry.ts';
 import { ClipRect } from './clip.ts';
@@ -468,7 +468,7 @@ class _DismissibleResize extends SingleChildRenderObjectWidget {
 }
 class _RenderDismissibleResize extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = '_RenderDismissibleResize';
+  static readonly bentoBoundaryLabel: string = '_RenderDismissibleResize';
   private verticalDismiss = false;
   private collapseFactor = 1;
   configure(vertical: boolean, factor: number): void {
@@ -485,7 +485,7 @@ class _RenderDismissibleResize extends RenderProxyBox {
   }
   private scaled(bounds: BoxConstraints, child: Size): LayoutResult<Size> {
     return this.requiredLayoutSession.widgetBox({
-      bounds: taffyBounds(bounds),
+      bounds: bentoBounds(bounds),
       child,
       scale: {
         width: this.verticalDismiss ? this.collapseFactor : 1,

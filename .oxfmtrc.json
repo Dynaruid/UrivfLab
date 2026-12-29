@@ -14,7 +14,7 @@
   // Files their generators write and compare byte for byte, and data tables.
   "ignorePatterns": [
     "Urivf/sdk/src/backends/generated/**",
-    "Urivf/src/hosting/taffy*.generated.ts",
+    "Urivf/src/hosting/bento*.generated.ts",
     "**/*.effect.ts",
     "**/*-arb.generated.ts",
     "**/internal/localizations/*-data.generated.ts",

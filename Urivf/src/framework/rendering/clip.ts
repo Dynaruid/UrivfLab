@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed Flutter rendering/proxy_box.dart at the exact upstream pin.
-import { registerTaffyBox } from './taffy-tree.ts';
+import { registerBentoBox } from './bento-tree.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import type { Listenable } from '../../foundation/notifier.ts';
@@ -138,9 +138,9 @@ function shouldReclip<T>(next: CustomClipper<T>, previous: CustomClipper<T>): bo
 
 abstract class RenderCustomClip<T, Captured extends T = T> extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderCustomClip';
+  static readonly bentoBoundaryLabel: string = 'RenderCustomClip';
   static {
-    registerTaffyBox(
+    registerBentoBox(
       this.prototype,
       () => ({}),
       undefined,
@@ -412,7 +412,7 @@ abstract class RenderCustomClip<T, Captured extends T = T> extends RenderProxyBo
 }
 export class RenderClipRect extends RenderCustomClip<Rect> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderClipRect';
+  static readonly bentoBoundaryLabel: string = 'RenderClipRect';
   protected defaultClip(): Rect {
     return { x: 0, y: 0, ...this.size };
   }
@@ -457,7 +457,7 @@ function textDirection(value: 'ltr' | 'rtl' | null): 'ltr' | 'rtl' | null {
 }
 export class RenderClipRRect extends RenderCustomClip<RRect | RoundedClip, RRect> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderClipRRect';
+  static readonly bentoBoundaryLabel: string = 'RenderClipRRect';
   private rounding: number | BorderRadiusGeometry;
   private direction: 'ltr' | 'rtl' | null;
   constructor(options: RenderClipRRectOptions = {}) {
@@ -538,7 +538,7 @@ export class RenderClipRRect extends RenderCustomClip<RRect | RoundedClip, RRect
 }
 export class RenderClipOval extends RenderCustomClip<Rect> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderClipOval';
+  static readonly bentoBoundaryLabel: string = 'RenderClipOval';
   private pathRect: Rect | undefined;
   private path: Path | undefined;
   protected defaultClip(): Rect {
@@ -596,7 +596,7 @@ export interface RenderClipPathOptions extends RenderClipOptions<Path> {
 }
 export class RenderClipPath extends RenderCustomClip<Path> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderClipPath';
+  static readonly bentoBoundaryLabel: string = 'RenderClipPath';
   private readonly queries: import('../../ui/path.ts').PathQueryService | undefined;
   constructor({ paths, ...options }: RenderClipPathOptions = {}) {
     super(options);
@@ -678,7 +678,7 @@ function physicalShape(value: BoxShape): BoxShape {
 /** Common physical value contract; retained clip ownership belongs to each shape. */
 abstract class RenderPhysicalModelBase<T> extends RenderCustomClip<T> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderPhysicalModelBase';
+  static readonly bentoBoundaryLabel: string = 'RenderPhysicalModelBase';
   private z: number;
   private background: number;
   private shadow: number;
@@ -755,7 +755,7 @@ abstract class RenderPhysicalModelBase<T> extends RenderCustomClip<T> {
 /** Source physical paint order and clipping, backed by actual SkShadowUtils. */
 export class RenderPhysicalModel extends RenderPhysicalModelBase<RRect> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderPhysicalModel';
+  static readonly bentoBoundaryLabel: string = 'RenderPhysicalModel';
   private currentShape: BoxShape;
   private rounding: BorderRadius | null;
   private readonly clippingLayer = new LayerHandle<ClipRRectLayer>();
@@ -895,7 +895,7 @@ export interface RenderPhysicalShapeOptions extends Omit<
 }
 export class RenderPhysicalShape extends RenderPhysicalModelBase<Path> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderPhysicalShape';
+  static readonly bentoBoundaryLabel: string = 'RenderPhysicalShape';
   private readonly queries: import('../../ui/path.ts').PathQueryService | undefined;
   private readonly clippingLayer = new LayerHandle<ClipPathLayer>();
   constructor({ paths, ...options }: RenderPhysicalShapeOptions) {

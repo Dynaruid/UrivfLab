@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The four stateless checks that every layout repeats, computed in this realm.
-// Each one mirrors its Rust command in engine/taffy/src/urivf_commands.rs bit
+// Each one mirrors its Rust command in engine/bento/src/urivf_commands.rs bit
 // for bit, including the inputs that the packet codec rejects before the engine
-// sees them. tests/taffy-local.test.mjs compares both on random inputs.
+// sees them. tests/bento-local.test.mjs compares both on random inputs.
 import type {
   Bounds,
   BoxComparison,
@@ -11,15 +11,15 @@ import type {
   Size,
   SliverComparison,
   SliverRecord,
-} from './taffy.generated.ts';
+} from './bento.generated.ts';
 
 function f64(value: number): number {
-  if (typeof value !== 'number' || Number.isNaN(value)) throw new RangeError('Invalid Taffy f64');
+  if (typeof value !== 'number' || Number.isNaN(value)) throw new RangeError('Invalid Bento f64');
   return value;
 }
 function u32(value: number): number {
   if (!Number.isInteger(value) || value < 0 || value > 0xffffffff)
-    throw new RangeError('Invalid Taffy u32');
+    throw new RangeError('Invalid Bento u32');
   return value;
 }
 function bounds(value: Bounds): Bounds {
@@ -80,7 +80,7 @@ export function compareBox(q: BoxComparison): ConstraintVerdict {
 export function compareSliver(q: SliverComparison): ConstraintVerdict {
   const c = sliver(q.current),
     p = q.previous === null ? null : sliver(q.previous);
-  if (typeof q.debug !== 'boolean') throw new TypeError('Invalid Taffy boolean');
+  if (typeof q.debug !== 'boolean') throw new TypeError('Invalid Bento boolean');
   return {
     valid:
       !q.debug ||
@@ -118,7 +118,7 @@ export function measuredSize(q: MeasuredSize): Size {
     width = f64(q.natural.width),
     height = f64(q.natural.height);
   if (!valid(b, true) || !(width >= 0 && height >= 0))
-    throw new Error('Taffy measured_size: invalid measured box size');
+    throw new Error('Bento measured_size: invalid measured box size');
   return constrain(b, q.natural);
 }
 
@@ -126,6 +126,6 @@ export function delegateSize(q: MeasuredSize): Size {
   const b = bounds(q.bounds);
   f64(q.natural.width);
   f64(q.natural.height);
-  if (!valid(b, false)) throw new Error('Taffy delegate_size: invalid custom layout dimensions');
+  if (!valid(b, false)) throw new Error('Bento delegate_size: invalid custom layout dimensions');
   return constrain(b, q.natural);
 }

@@ -34,7 +34,7 @@ import type { EdgeInsetsGeometry } from '@urivf/core/framework/painting/edge-ins
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import { valueEquals } from '@urivf/core/framework/painting/value-equality';
-import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, bentoBounds } from '@urivf/core/framework/rendering/constraints';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import type { RenderObject } from '@urivf/core/framework/rendering/object';
 import { ShapeBorderClipper } from '@urivf/core/framework/rendering/shape-border-clipper';
@@ -617,7 +617,7 @@ class SlidingStrip extends MultiChildRenderObjectWidget {
 
 class SlidingRender extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'SlidingRender';
+  static readonly bentoBoundaryLabel: string = 'SlidingRender';
   private readonly thumbFrom = new PublishedLayoutValue<Rect | null>(null);
   private readonly thumbTarget = new PublishedLayoutValue<Rect | null>(null);
   private readonly thumbStart = new PublishedLayoutValue(0);
@@ -660,7 +660,7 @@ class SlidingRender extends RenderBox {
       );
       const plan = yield* readLayout(
         session.slidingWidths({
-          bounds: taffyBounds(inner),
+          bounds: bentoBounds(inner),
           widths,
           proportional,
           separator: separatorWidth,
@@ -671,7 +671,7 @@ class SlidingRender extends RenderBox {
       );
       const result = yield* readLayout(
         session.slidingSlots({
-          bounds: taffyBounds(constraints),
+          bounds: bentoBounds(constraints),
           plan,
           heights,
           padding,

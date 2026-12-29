@@ -286,8 +286,8 @@ export function appFiles(value, prepare, target) {
   }
   // Every target runs the layout engine as WASM: the browser and each native WebView.
   publish(
-    'runtime/taffy.wasm',
-    fs.readFileSync(localFile(value.roots['@urivf/core'], 'dist/hosting/taffy.wasm')),
+    'runtime/bento.wasm',
+    fs.readFileSync(localFile(value.roots['@urivf/core'], 'dist/hosting/bento.wasm')),
   );
   const pwa = target === 'web' ? config.targets.web?.pwa : undefined;
   const icons = (pwa ? readIcons(app, pwa) : []).map(({ bytes, ...icon }) => {

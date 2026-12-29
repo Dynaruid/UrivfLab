@@ -21,7 +21,7 @@ import { Alignment, AlignmentGeometry } from '../painting/alignment.ts';
 import { applyBoxFit } from '../painting/box-fit.ts';
 import type { BoxFit } from '../painting/box-fit.ts';
 import type { PaintingContext } from '../painting/context.ts';
-import { BoxConstraints, taffyBounds } from './constraints.ts';
+import { BoxConstraints, bentoBounds } from './constraints.ts';
 import { RenderProxyBox } from './boxes.ts';
 import type { RenderBox, RenderObject, TextBaseline, HitTestEntry } from './object.ts';
 
@@ -48,7 +48,7 @@ function clip(value: Clip): void {
 }
 export class RenderFittedBox extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderFittedBox';
+  static readonly bentoBoundaryLabel: string = 'RenderFittedBox';
   private _fit: BoxFit;
   private _alignment: AlignmentGeometry;
   private _textDirection: 'ltr' | 'rtl' | null;
@@ -152,7 +152,7 @@ export class RenderFittedBox extends RenderProxyBox {
       if (!this.child) return c.smallest;
       const childSize = yield* readLayout(this.child.getDryLayout(new BoxConstraints()));
       return this.requiredLayoutSession.fittedSize({
-        bounds: taffyBounds(c),
+        bounds: bentoBounds(c),
         child: childSize,
         scale_down: this.fit === 'scaleDown',
       });
@@ -174,7 +174,7 @@ export class RenderFittedBox extends RenderProxyBox {
       this.child.layoutOffset = { x: 0, y: 0 };
       const size = yield* readLayout(
         this.requiredLayoutSession.fittedSize({
-          bounds: taffyBounds(c),
+          bounds: bentoBounds(c),
           child: this.child.size,
           scale_down: this.fit === 'scaleDown',
         }),

@@ -3,8 +3,8 @@
 import { layoutSteps, readLayout, type LayoutResult } from '../rendering/layout-result.ts';
 import type { Size } from '../../ui/geometry.ts';
 import type { TextDirection } from '../../ui/typography.ts';
-import { BoxConstraints, boxConstraintsFromTaffy } from '../rendering/constraints.ts';
-import { MultiChildLayoutDelegate, registerTaffyDelegate } from '../rendering/custom-layout.ts';
+import { BoxConstraints, boxConstraintsFromBento } from '../rendering/constraints.ts';
+import { MultiChildLayoutDelegate, registerBentoDelegate } from '../rendering/custom-layout.ts';
 import { Directionality } from './app-data.ts';
 import { CustomMultiChildLayout, LayoutId } from './custom-layout.ts';
 import { StatelessWidget } from './framework.ts';
@@ -56,7 +56,7 @@ export class NavigationToolbar extends StatelessWidget {
 
 class ToolbarLayout extends MultiChildLayoutDelegate {
   static {
-    registerTaffyDelegate(this.prototype, (delegate, has) => {
+    registerBentoDelegate(this.prototype, (delegate, has) => {
       const slots = (['leading', 'middle', 'trailing'] as const).filter(has);
       return {
         policy: {
@@ -121,7 +121,7 @@ class ToolbarLayout extends MultiChildLayoutDelegate {
       if (trailing) this.positionChild('trailing', plan.trailing);
       if (this.hasChild('middle')) {
         const middle = yield* readLayout(
-          this.layoutChild('middle', boxConstraintsFromTaffy(plan.slot)),
+          this.layoutChild('middle', boxConstraintsFromBento(plan.slot)),
         );
         const placed = yield* readLayout(this.layoutEngine.navigationToolbar({ ...input, middle }));
         this.positionChild('middle', placed.middle);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import { testLayoutSession } from '../../../Urivf/tests/taffy-test-session.mjs';
+import { testLayoutSession } from '../../../Urivf/tests/bento-test-session.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FoundationBuildMode } from '@urivf/core/foundation/constants';
@@ -71,7 +71,7 @@ async function exercise(options, verify, { physics = bouncing, rows = 1 } = {}) 
     async () => {},
     (callback) => scheduler.addPostFrame(callback),
   );
-  const pipeline = new PipelineOwner({ accessibilityEnabled: false, taffy: testLayoutSession() });
+  const pipeline = new PipelineOwner({ accessibilityEnabled: false, bento: testLayoutSession() });
   const gestures = new GestureBinding({
     devicePixelRatioForView: () => 1,
     gestureArena: owner.gestures,

@@ -5,13 +5,13 @@ import {
   type ChildMeasurement,
   type FlexPlacement,
   type FlexStart,
-} from '../../hosting/taffy.generated.ts';
-import { isEngineLayoutSession, type TaffySession } from '../../hosting/taffy.ts';
+} from '../../hosting/bento.generated.ts';
+import { isEngineLayoutSession, type BentoSession } from '../../hosting/bento.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 
 type Wave = { requests: ChildDemand[]; measured: ChildMeasurement[] };
 type Plan = { waves: Wave[]; result: FlexPlacement };
-const plans = new WeakMap<TaffySession, Map<string, Plan>>();
+const plans = new WeakMap<BentoSession, Map<string, Plan>>();
 function sameMeasurements(a: ChildMeasurement[], b: ChildMeasurement[]): boolean {
   return (
     a.length === b.length &&
@@ -29,7 +29,7 @@ function sameMeasurements(a: ChildMeasurement[], b: ChildMeasurement[]): boolean
 /** Rust determines every demand and placement. A repeated layout still visits
  * each child and baseline. A changed answer resumes with the measured prefix. */
 export function measureFlex(
-  session: TaffySession,
+  session: BentoSession,
   start: FlexStart,
   measure: (wave: ChildDemand[]) => LayoutResult<ChildMeasurement[]>,
 ): LayoutResult<FlexPlacement> {
@@ -55,7 +55,7 @@ export function measureFlex(
         }
       }
       if (matches) {
-        if (session.closed) throw Error('Taffy session is closed');
+        if (session.closed) throw Error('Bento session is closed');
         return plan.result;
       }
     }

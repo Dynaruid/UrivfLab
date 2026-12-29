@@ -113,7 +113,7 @@ Testbed 3과 Variable Blur는 휠 한 번에 한 장을 그리는 입력이라 �
 | 환경 | 여는 방법 | 쓰는 곳 |
 | --- | --- | --- |
 | Chromium | 지금의 Playwright(`channel: 'chromium'`, GPU 플래그). 빌드한 샘플의 `.urivf/web`을 연다. | 모든 단계의 전후 비교와 픽셀 검사. 배율과 창 크기를 바꿔 가며 잰다. |
-| WebView2 | 샘플의 Windows 패키지를 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<포트>`로 띄우고 CDP로 붙는다([`taffy-windows-resize.mjs`](Urivf/tests/taffy-windows-resize.mjs#L37)가 쓰는 방식). 프로필은 `?profile=`로 이동해 바꾼다. | 단계마다 채택을 정할 때 한 번, 그리고 마지막 판정. 창 크기와 배율은 이 장비의 것을 적는다. |
+| WebView2 | 샘플의 Windows 패키지를 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<포트>`로 띄우고 CDP로 붙는다([`bento-windows-resize.mjs`](Urivf/tests/bento-windows-resize.mjs#L37)가 쓰는 방식). 프로필은 `?profile=`로 이동해 바꾼다. | 단계마다 채택을 정할 때 한 번, 그리고 마지막 판정. 창 크기와 배율은 이 장비의 것을 적는다. |
 
 - 지금 저장소에는 Windows 패키지가 없다. Testbed 3과 Cupertino 2를 `--target windows`로 빌드해 쓴다.
 - WebView2는 실제 창이라 화면 주사율(165 Hz)과 창 합성의 영향을 그대로 받는다. Chromium과 수치가 다르면 둘 다 적고, 판정은 환경마다 Ganesh와 견준다.

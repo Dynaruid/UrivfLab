@@ -11,8 +11,8 @@ import type {
   CarouselPlan,
   CarouselQuery,
   ListGeometry,
-} from '@urivf/core/hosting/taffy.generated';
-import { boxConstraintsFromTaffy } from '@urivf/core/framework/rendering/constraints';
+} from '@urivf/core/hosting/bento.generated';
+import { boxConstraintsFromBento } from '@urivf/core/framework/rendering/constraints';
 import { precisionErrorTolerance } from '@urivf/core/foundation/constants';
 import { invariant } from '@urivf/core/foundation/errors';
 import { Curves } from '@urivf/core/framework/animation/curves';
@@ -359,7 +359,7 @@ class SliverFixedCarousel extends SliverMultiBoxAdaptorWidget {
 
 abstract class RenderCarouselLayout extends RenderSliverFixedExtentBoxAdaptor {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderCarouselLayout';
+  static readonly bentoBoundaryLabel: string = 'RenderCarouselLayout';
   private readonly profile = new PublishedLayoutValue<CarouselPlan | undefined>(undefined);
   protected abstract carouselInput(c: SliverConstraints): CarouselInput;
   protected override prepareExtentLayout(c: SliverConstraints): LayoutResult<void> {
@@ -429,7 +429,7 @@ abstract class RenderCarouselLayout extends RenderSliverFixedExtentBoxAdaptor {
 }
 class RenderFixedCarousel extends RenderCarouselLayout {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderFixedCarousel';
+  static readonly bentoBoundaryLabel: string = 'RenderFixedCarousel';
   constructor(
     childManager: RenderSliverBoxChildManager,
     private extent: number,
@@ -468,7 +468,7 @@ class RenderFixedCarousel extends RenderCarouselLayout {
   protected override getChildConstraints(index: number) {
     const plan = this.plan;
     const row = plan.page?.rows[index - plan.first];
-    return row ? boxConstraintsFromTaffy(row.bounds, true) : super.getChildConstraints(index);
+    return row ? boxConstraintsFromBento(row.bounds, true) : super.getChildConstraints(index);
   }
 
   protected override estimateMaxScrollOffset(
@@ -528,7 +528,7 @@ class SliverWeightedCarousel extends SliverMultiBoxAdaptorWidget {
 
 class RenderWeightedCarousel extends RenderCarouselLayout {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderWeightedCarousel';
+  static readonly bentoBoundaryLabel: string = 'RenderWeightedCarousel';
   constructor(
     childManager: RenderSliverBoxChildManager,
     private configuration: SliverWeightedCarousel,

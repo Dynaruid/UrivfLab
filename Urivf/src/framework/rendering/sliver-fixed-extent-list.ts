@@ -17,14 +17,14 @@ import type { BoxConstraints } from './constraints.ts';
 import { FoundationBuildMode, precisionErrorTolerance } from '../../foundation/constants.ts';
 import { invariant } from '../../foundation/errors.ts';
 
-type ExtentPage = import('../../hosting/taffy.generated.ts').ExtentPage;
+type ExtentPage = import('../../hosting/bento.generated.ts').ExtentPage;
 const maxExtentQueries = 1_000_000;
 /** Source fixed/explicit-varied extent algorithms. Extent queries remain
  * source-linear and can be numerous; only actual render children are bounded.
  * A nonterminating extent builder is rejected after a finite query budget. */
 export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMultiBoxAdaptor {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverFixedExtentBoxAdaptor';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverFixedExtentBoxAdaptor';
   /** @internal Actual fixed-extent constraints, without laying out a live child. */
   _preparationChildConstraints(index: number): BoxConstraints {
     invariant(
@@ -532,7 +532,7 @@ export abstract class RenderSliverFixedExtentBoxAdaptor extends RenderSliverMult
 }
 export class RenderSliverFixedExtentList extends RenderSliverFixedExtentBoxAdaptor {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverFixedExtentList';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverFixedExtentList';
   private _itemExtent: number;
   constructor({
     childManager,
@@ -559,7 +559,7 @@ export class RenderSliverFixedExtentList extends RenderSliverFixedExtentBoxAdapt
 }
 export class RenderSliverVariedExtentList extends RenderSliverFixedExtentBoxAdaptor {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverVariedExtentList';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverVariedExtentList';
   private _itemExtentBuilder: ItemExtentBuilder;
   constructor({
     childManager,

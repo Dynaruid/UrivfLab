@@ -8,8 +8,8 @@ import { test } from 'node:test';
 import { ValueKey } from '@urivf/core/foundation/key';
 import { Column, Text } from '@urivf/core/framework/widgets/basic';
 import { Icon } from '@urivf/core/framework/widgets/icon';
-import { _setTaffyFrameworkRules } from '@urivf/core/internal/framework/rendering/taffy-tree';
-import { webTaffySession } from '@urivf/core/hosting/taffy-web';
+import { _setBentoFrameworkRules } from '@urivf/core/internal/framework/rendering/bento-tree';
+import { webBentoSession } from '@urivf/core/hosting/bento-web';
 import { MaterialApp, Scaffold } from '@urivf/material/widgets';
 import { AppBar } from '@urivf/material/app-bar';
 import { IconButton } from '@urivf/material/icon-button';
@@ -20,7 +20,7 @@ import { ThemeData } from '@urivf/material/theme';
 import { mountWidget } from '@urivf/widget-test';
 
 const module = new WebAssembly.Module(
-  readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/taffy.wasm'))),
+  readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/bento.wasm'))),
 );
 const font = {
   family: 'UrivfSample',
@@ -79,7 +79,7 @@ const screens = {
 };
 
 async function layout(screen, centered, width, height, engineRules) {
-  _setTaffyFrameworkRules(engineRules);
+  _setBentoFrameworkRules(engineRules);
   const calls = Object.fromEntries(rules.map((name) => [name, 0]));
   const view = await mountWidget(
     new MaterialApp({
@@ -92,7 +92,7 @@ async function layout(screen, centered, width, height, engineRules) {
       font,
       platform: { kind: 'native', operatingSystem: 'android' },
       openLayout() {
-        const engine = webTaffySession(module);
+        const engine = webBentoSession(module);
         for (const name of rules) {
           const call = engine[name];
           engine[name] = (request) => (calls[name]++, call(request));
@@ -123,7 +123,7 @@ async function layout(screen, centered, width, height, engineRules) {
     return { boxes, calls };
   } finally {
     await view.dispose();
-    _setTaffyFrameworkRules(true);
+    _setBentoFrameworkRules(true);
   }
 }
 

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed Flutter custom_layout.dart and shifted_box.dart; exact selections and TS differences are in upstream coverage.
-import type { TaffySession } from '../../hosting/taffy.ts';
+import type { BentoSession } from '../../hosting/bento.ts';
 import { captureLayout, inLayout } from './layout-context.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { Key, ValueKey, KeyMap, sameKey } from '../../foundation/key.ts';
 import type { Listenable } from '../../foundation/notifier.ts';
 import type { Size, Offset } from '../../ui/geometry.ts';
-import { BoxConstraints, taffyBounds } from './constraints.ts';
+import { BoxConstraints, bentoBounds } from './constraints.ts';
 import { RenderBox, ContainerBoxParentData } from './object.ts';
-import { registerTaffyLayout } from './taffy-tree.ts';
-import type { DelegatePolicy } from '../../hosting/taffy.generated.ts';
+import { registerBentoLayout } from './bento-tree.ts';
+import type { DelegatePolicy } from '../../hosting/bento.generated.ts';
 import type { RenderObject, PipelineOwner, TextBaseline } from './object.ts';
 export type LayoutIdentifier = object | string | number | boolean | bigint | symbol;
 /** Ordinary objects use identity; Urivf Key values opt into explicit value equality/hash. */
@@ -47,7 +47,7 @@ function position(value: Offset): Offset {
   return Object.freeze({ x: value.x, y: value.y });
 }
 /** How the engine lays a framework-owned delegate out without calling it. */
-export interface TaffyDelegateRule {
+export interface BentoDelegateRule {
   /** The delegate's rule. Its size axes default to the incoming maximum. */
   readonly policy: Partial<DelegatePolicy>;
   /** A multi-child delegate: the layout IDs of its children, in the rule's order. */
@@ -58,22 +58,22 @@ export interface TaffyDelegateRule {
 type HasChild = (id: LayoutIdentifier) => boolean;
 const delegateRules = new WeakMap<
   object,
-  (delegate: never, has: HasChild) => TaffyDelegateRule | undefined
+  (delegate: never, has: HasChild) => BentoDelegateRule | undefined
 >();
 /** @internal Framework delegates only. The rule must equal the delegate's own
  * getSize, child constraints and positions; a subclass keeps calling its methods.
  * `has` tells which layout IDs the box currently holds. */
-export function registerTaffyDelegate<D extends object>(
+export function registerBentoDelegate<D extends object>(
   prototype: D,
-  rule: (delegate: D, has: HasChild) => TaffyDelegateRule | undefined,
+  rule: (delegate: D, has: HasChild) => BentoDelegateRule | undefined,
 ): void {
   delegateRules.set(prototype, rule);
 }
-function delegateRule(delegate: object, has: HasChild): TaffyDelegateRule | undefined {
+function delegateRule(delegate: object, has: HasChild): BentoDelegateRule | undefined {
   return delegateRules.get(Object.getPrototypeOf(delegate))?.(delegate as never, has);
 }
 const onlyChild: HasChild = () => true;
-function delegatePolicy(rule: TaffyDelegateRule): DelegatePolicy {
+function delegatePolicy(rule: BentoDelegateRule): DelegatePolicy {
   return {
     width: null,
     height: null,
@@ -102,11 +102,11 @@ abstract class SizeLayoutDelegate {
       'relayout must implement Listenable',
     );
   }
-  protected get layoutEngine(): TaffySession {
+  protected get layoutEngine(): BentoSession {
     const session = scopes.get(this)?.at(-1)?.session;
     invariant(
       session && !session.closed,
-      'missing-taffy-session',
+      'missing-bento-session',
       'Layout delegate requires an open view session',
     );
     return session;
@@ -127,7 +127,7 @@ export abstract class SingleChildLayoutDelegate extends SizeLayoutDelegate {
 }
 interface LayoutScope {
   readonly phase: 'size' | 'layout';
-  readonly session?: TaffySession | undefined;
+  readonly session?: BentoSession | undefined;
   readonly context?: ReturnType<typeof captureLayout>;
   readonly children?: KeyMap<RenderBox<RenderObject>>;
   readonly pending?: Set<RenderBox<RenderObject>>;
@@ -251,7 +251,7 @@ export abstract class MultiChildLayoutDelegate extends SizeLayoutDelegate {
 }
 export class MultiChildLayoutParentData extends ContainerBoxParentData<RenderBox<RenderObject>> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'MultiChildLayoutParentData';
+  static readonly bentoBoundaryLabel: string = 'MultiChildLayoutParentData';
   id: LayoutIdentifier | undefined;
   override toString(): string {
     return `${super.toString()}; id=${String(this.id)}`;
@@ -266,7 +266,7 @@ interface Subscription {
 }
 abstract class RenderDelegateBox<D extends SizeLayoutDelegate> extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderDelegateBox';
+  static readonly bentoBoundaryLabel: string = 'RenderDelegateBox';
   private current: D;
   private subscription: Subscription | undefined;
   private changingDelegate = false;
@@ -415,7 +415,7 @@ abstract class RenderDelegateBox<D extends SizeLayoutDelegate> extends RenderBox
         );
         if (constraints.constructor !== BoxConstraints) return constraints.constrain(size);
         return this.requiredLayoutSession.delegateSize({
-          bounds: taffyBounds(constraints),
+          bounds: bentoBounds(constraints),
           natural: size,
         });
       }),
@@ -445,9 +445,9 @@ abstract class RenderDelegateBox<D extends SizeLayoutDelegate> extends RenderBox
 }
 export class RenderCustomSingleChildLayoutBox extends RenderDelegateBox<SingleChildLayoutDelegate> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderCustomSingleChildLayoutBox';
+  static readonly bentoBoundaryLabel: string = 'RenderCustomSingleChildLayoutBox';
   static {
-    registerTaffyLayout(this.prototype, {
+    registerBentoLayout(this.prototype, {
       describe: (node) => ({ delegate: delegatePolicy(delegateRule(node.delegate, onlyChild)!) }),
       supports: (node) => node.children.length === 1 && !!delegateRule(node.delegate, onlyChild),
     });
@@ -534,13 +534,13 @@ export class RenderCustomSingleChildLayoutBox extends RenderDelegateBox<SingleCh
 }
 export class RenderCustomMultiChildLayoutBox extends RenderDelegateBox<MultiChildLayoutDelegate> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderCustomMultiChildLayoutBox';
+  static readonly bentoBoundaryLabel: string = 'RenderCustomMultiChildLayoutBox';
   static {
     const child = (node: RenderCustomMultiChildLayoutBox, id: LayoutIdentifier) =>
       node.children.find((child) => (child.parentData as MultiChildLayoutParentData).id === id);
     const rule = (node: RenderCustomMultiChildLayoutBox) =>
       delegateRule(node.delegate, (id) => !!child(node, id));
-    registerTaffyLayout(this.prototype, {
+    registerBentoLayout(this.prototype, {
       describe: (node) => ({ delegate: delegatePolicy(rule(node)!) }),
       // Every child is one the rule names, and the rule names no other.
       supports(node) {

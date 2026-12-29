@@ -13,7 +13,7 @@ import { KeyedSubtree } from '@urivf/core/framework/widgets/basic';
 import { ValueKey } from '@urivf/core/foundation/key';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import type { RenderObject, TextBaseline } from '@urivf/core/framework/rendering/object';
-import { type BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
+import { type BoxConstraints, bentoBounds } from '@urivf/core/framework/rendering/constraints';
 import type { Size } from '@urivf/core/ui/geometry';
 import type { TextAlignVertical } from '@urivf/core/framework/painting/text-align-vertical';
 import { invariant } from '@urivf/core/foundation/errors';
@@ -51,7 +51,7 @@ export class BaselineAlignedStack extends MultiChildRenderObjectWidget {
 }
 class RenderBaselineAlignedStack extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderBaselineAlignedStack';
+  static readonly bentoBoundaryLabel: string = 'RenderBaselineAlignedStack';
   constructor(
     private hasPlaceholder: boolean,
     private configuration: BaselineStackConfiguration,
@@ -120,7 +120,7 @@ class RenderBaselineAlignedStack extends RenderBox {
         };
       }
       return this.requiredLayoutSession.editorStack({
-        bounds: taffyBounds(constraints),
+        bounds: bentoBounds(constraints),
         editor: { size: editorSize, baseline: editorBaseline },
         hint,
         vertical: c.vertical.y,

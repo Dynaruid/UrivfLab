@@ -30,7 +30,7 @@ export class MenuItemMeasure extends SingleChildRenderObjectWidget {
 }
 class RenderMenuItemMeasure extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderMenuItemMeasure';
+  static readonly bentoBoundaryLabel: string = 'RenderMenuItemMeasure';
   constructor(public onLayout: (size: Size) => void) {
     super();
   }

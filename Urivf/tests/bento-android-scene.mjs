@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Measure an installed Testbed Release through the emulator's WebView DevTools socket.
-//   node Urivf/tests/taffy-android-scene.mjs <emulator-serial> [scene] [--block=<url pattern>]
+//   node Urivf/tests/bento-android-scene.mjs <emulator-serial> [scene] [--block=<url pattern>]
 //     [--apply-trace] [--startup-transport]
 // --apply-trace times the application of engine results to the render tree.
 import { execFileSync } from 'node:child_process';
@@ -13,7 +13,7 @@ import {
   summarizeFrameIntervals,
   frameBreakdown,
   installFrameProbe,
-} from './taffy-frame-intervals.mjs';
+} from './bento-frame-intervals.mjs';
 import assert from 'node:assert/strict';
 const serial = process.argv[2] ?? 'emulator-5554';
 if (!/^emulator-\d+$/.test(serial)) throw Error('Expected an Android emulator serial');
@@ -74,7 +74,7 @@ function elevationGrids(columns) {
 
 const option = (name) =>
   process.argv.find((arg) => arg.startsWith('--' + name + '='))?.slice(name.length + 3);
-// A URL pattern the WebView must fail to load, such as runtime/taffy.wasm.
+// A URL pattern the WebView must fail to load, such as runtime/bento.wasm.
 const blocked = option('block');
 const applyTrace = process.argv.includes('--apply-trace');
 const startupTransport = process.argv.includes('--startup-transport');
@@ -219,7 +219,7 @@ try {
       const samples = window.urivfLayoutSamples = [];
       const stats = window.urivfHostDurations = {};
       window.urivfSceneRoot = root;
-      const session = root.pipeline?.taffy;
+      const session = root.pipeline?.bento;
       let startupHost = ${startupTransport} && session?.measureHost?.();
       if (session && ${process.argv.includes('--profile-session')}) {
         for (const method of Object.keys(session)) {
@@ -267,7 +267,7 @@ try {
     await send('Page.addScriptToEvaluateOnNewDocument', {
       source:
         'window.urivfTestbedCheckpointProbe = () => ' +
-        JSON.stringify('taffy-elevation-' + process.pid + '-' + Date.now()),
+        JSON.stringify('bento-elevation-' + process.pid + '-' + Date.now()),
     });
   if (wideGrid) await metrics(width - 20);
   else await send('Page.reload', { ignoreCache: false });
@@ -398,12 +398,12 @@ try {
       await evaluate(() => {
         const pipeline = window.urivfSceneRoot.pipeline;
         let box = pipeline.rootNode;
-        while (box && !Object.hasOwn(box, '_acceptTaffyGeometry')) box = Object.getPrototypeOf(box);
+        while (box && !Object.hasOwn(box, '_acceptBentoGeometry')) box = Object.getPrototypeOf(box);
         if (!box) throw Error('Installed renderer is missing its box publication hook');
-        const original = box._acceptTaffyGeometry;
+        const original = box._acceptBentoGeometry;
         const metrics = { installCalls: 0, installMs: 0, finishCalls: 0, finishMs: 0 };
         let draft, finish;
-        box._acceptTaffyGeometry = function (...args) {
+        box._acceptBentoGeometry = function (...args) {
           if (!draft && pipeline.pendingDraft) {
             draft = Object.getPrototypeOf(pipeline.pendingDraft);
             finish = draft.finish;
@@ -426,7 +426,7 @@ try {
           }
         };
         window.urivfEndApply = () => {
-          box._acceptTaffyGeometry = original;
+          box._acceptBentoGeometry = original;
           if (draft) draft.finish = finish;
           delete window.urivfEndApply;
           return metrics;
@@ -434,7 +434,7 @@ try {
       });
     }
     await evaluate(() => {
-      window.urivfIpcMeasurement = window.urivfSceneRoot?.pipeline?.taffy?.measureHost?.();
+      window.urivfIpcMeasurement = window.urivfSceneRoot?.pipeline?.bento?.measureHost?.();
     });
     const samples = [],
       diagnosed = [],
@@ -532,7 +532,7 @@ try {
       const root = window.urivfSceneRoot;
       const submitted = root.frameSubmitted;
       const frames = (window.urivfSubmittedWidths = []);
-      const host = root.pipeline.taffy.measureHost();
+      const host = root.pipeline.bento.measureHost();
       root.frameSubmitted = function (token) {
         frames.push({ width: token.metrics.logicalWidth, time: performance.now() });
         return submitted.call(this, token);
@@ -633,7 +633,7 @@ try {
       await evaluate(() => {
         const root = window.urivfSceneRoot;
         const submit = root.frameSubmitted;
-        const host = root.pipeline.taffy.measureHost();
+        const host = root.pipeline.bento.measureHost();
         const frames = (window.urivfDragFrames = []);
         root.frameSubmitted = function (token) {
           frames.push({ time: performance.now(), input: token.inputSequence });

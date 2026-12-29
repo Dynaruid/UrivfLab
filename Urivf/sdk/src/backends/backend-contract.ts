@@ -53,9 +53,9 @@ export interface FrontendHost {
 }
 
 export interface BackendConnection {
-  openTaffy?():
-    | import('@urivf/core/hosting/taffy').TaffySession
-    | Promise<import('@urivf/core/hosting/taffy').TaffySession>;
+  openBento?():
+    | import('@urivf/core/hosting/bento').BentoSession
+    | Promise<import('@urivf/core/hosting/bento').BentoSession>;
   readonly host: FrontendHost;
   invoke(command: string, input?: unknown): Promise<unknown>;
   /** Reaches other servers without the page's CORS and content security policy. */

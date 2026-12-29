@@ -18,7 +18,7 @@ import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { SectionExtentIndex } from '@urivf/core/framework/rendering/section-extent-index';
 import {
   BoxConstraints,
-  boxConstraintsFromTaffy,
+  boxConstraintsFromBento,
 } from '@urivf/core/framework/rendering/constraints';
 import {
   RenderFlex,
@@ -47,16 +47,16 @@ import { PaintingContext } from '@urivf/core/framework/painting/context';
 import { Offset } from '@urivf/core/ui/offset';
 import { RenderSliverVariedExtentList } from '@urivf/core/framework/rendering/sliver-fixed-extent-list';
 import { RenderWrap } from '@urivf/core/framework/rendering/wrap';
-import { createTaffySession, layoutMeasurements } from '@urivf/core/hosting/taffy';
-import { webTaffySession } from '@urivf/core/hosting/taffy-web';
+import { createBentoSession, layoutMeasurements } from '@urivf/core/hosting/bento';
+import { webBentoSession } from '@urivf/core/hosting/bento-web';
 import {
   encode_layout_wrap,
   decode_layout_wrap,
-  taffyVersion,
-} from '@urivf/core/hosting/taffy.generated';
+  bentoVersion,
+} from '@urivf/core/hosting/bento.generated';
 
 const module = new WebAssembly.Module(
-  fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/taffy.wasm'))),
+  fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/bento.wasm'))),
 );
 
 function tracedNativeSession(engine, calls) {
@@ -69,7 +69,7 @@ function tracedNativeSession(engine, calls) {
       return run(input);
     };
   }
-  return createTaffySession(commands);
+  return createBentoSession(commands);
 }
 
 // An engine session whose named methods are observed or replaced by a test.
@@ -80,11 +80,11 @@ function engineSessionWith(engine, overrides) {
     const command = name.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
     commands[command] = overrides[name] ?? ((input) => run(input));
   }
-  return createTaffySession(commands);
+  return createBentoSession(commands);
 }
 
 test('a native box scroll steps its viewport and sliver and remeasures an edited box', async () => {
-  const wasm = webTaffySession(module),
+  const wasm = webBentoSession(module),
     calls = [];
   const session = tracedNativeSession(wasm, calls);
   const child = new Fixed(100, 400);
@@ -94,7 +94,7 @@ test('a native box scroll steps its viewport and sliver and remeasures an edited
     offset: ViewportOffset.zero(),
     children: [adapter],
   });
-  const owner = new PipelineOwner({ taffy: session });
+  const owner = new PipelineOwner({ bento: session });
   const size = { width: 100, height: 80 };
   try {
     owner.setRoot(root);
@@ -136,8 +136,8 @@ async function checkPrototypeScroll(padded) {
   const { SizedBox, SliverPadding } = await import('@urivf/core/framework/widgets/basic');
   const { LayoutBuilder } = await import('@urivf/core/framework/widgets/layout-builder');
   const { EdgeInsets } = await import('@urivf/core/framework/painting/edge-insets');
-  const session = webTaffySession(module);
-  const pipeline = new PipelineOwner({ taffy: session }),
+  const session = webBentoSession(module);
+  const pipeline = new PipelineOwner({ bento: session }),
     offset = ViewportOffset.zero();
   const owner = new BuildOwner(
     { clock: { now: () => 0 }, readStatus: () => 'open' },
@@ -244,10 +244,10 @@ test('TS packet bytes and installed Rust WASM agree on the same Wrap fixture', (
       '0000000000002040',
     'hex',
   );
-  expected.writeUInt32LE(taffyVersion, 0);
+  expected.writeUInt32LE(bentoVersion, 0);
   assert.deepEqual(Buffer.from(bytes), expected);
   assert.throws(() => decode_layout_wrap(bytes.subarray(0, 10), 7));
-  const engine = webTaffySession(module);
+  const engine = webBentoSession(module);
   assert.deepEqual(engine.layoutWrap(example), {
     size: { width: 22.5, height: 17.5 },
     overflow: false,
@@ -282,7 +282,7 @@ class Fixed extends RenderBox {
 }
 
 test('Wrap, Padding and constrained children share one persistent Rust tree', async () => {
-  const wasm = webTaffySession(module);
+  const wasm = webBentoSession(module);
   const calls = [];
   const session = {
     pipelineRules: wasm.pipelineRules,
@@ -309,7 +309,7 @@ test('Wrap, Padding and constrained children share one persistent Rust tree', as
   const sibling = new RenderConstrainedBox(BoxConstraints.tight({ width: 10, height: 8 }));
   const padded = new RenderPadding({ left: 3, right: 2, top: 1, bottom: 2 }, leaf);
   const root = new RenderWrap({ children: [padded, sibling], spacing: 1, textDirection: 'ltr' });
-  const owner = new PipelineOwner({ taffy: session });
+  const owner = new PipelineOwner({ bento: session });
   owner.setRoot(root);
   owner.flushLayout({ width: 30, height: 30 });
   assert.deepEqual(calls, [{ changed: 4, visited: 4, returned: 4, removed: 0 }]);
@@ -337,7 +337,7 @@ test('Wrap, Padding and constrained children share one persistent Rust tree', as
 });
 
 test('a paragraph leaf is sized from its width rows and asks only for an uncovered width', () => {
-  const engine = webTaffySession(module);
+  const engine = webBentoSession(module);
   const node = (id, children, extra = {}) => ({
     id,
     text: null,
@@ -439,7 +439,7 @@ test('a paragraph leaf is sized from its width rows and asks only for an uncover
 });
 
 test('laying out a registered subtree at other bounds invalidates its cached parent', () => {
-  const engine = webTaffySession(module);
+  const engine = webBentoSession(module);
   const bounds = { min_width: 0, max_width: 60, min_height: 0, max_height: 50 };
   const node = (id, children, constrained) => ({
     id,
@@ -482,7 +482,7 @@ test('laying out a registered subtree at other bounds invalidates its cached par
 });
 
 test('Rust Flex resumes in measurement order and preserves its caller after nested work', async () => {
-  const wasm = webTaffySession(module);
+  const wasm = webBentoSession(module);
   const start = {
     bounds: { min_width: 0, max_width: 100, min_height: 0, max_height: 40 },
     check_unbounded: true,
@@ -557,7 +557,7 @@ test('Rust Flex resumes in measurement order and preserves its caller after nest
 });
 
 test('mixed tree resumes after the external child and respects a clean second frame', async () => {
-  const wasm = webTaffySession(module);
+  const wasm = webBentoSession(module);
   const order = [];
   const session = {
     ...wasm,
@@ -580,7 +580,7 @@ test('mixed tree resumes after the external child and respects a clean second fr
   const child = new Measured(18, 12);
   const inner = new RenderConstrainedBox(new BoxConstraints(), child);
   const root = new RenderPadding({ left: 3, top: 2, right: 4, bottom: 1 }, inner);
-  const owner = new PipelineOwner({ taffy: session });
+  const owner = new PipelineOwner({ bento: session });
   try {
     owner.setRoot(root);
     await owner.flushLayout({ width: 35, height: 28 });
@@ -600,7 +600,7 @@ test('mixed tree resumes after the external child and respects a clean second fr
 });
 
 test('grid pages preserve reverse-axis tile positions, row boundaries and partial final rows', () => {
-  const session = webTaffySession(module);
+  const session = webBentoSession(module);
   try {
     const tile = session.gridMetrics({
       cross_extent: 150,
@@ -628,7 +628,7 @@ test('grid pages preserve reverse-axis tile positions, row boundaries and partia
 });
 
 test('retrying a discarded mixed-tree frame publishes offsets omitted from the second Rust diff', async () => {
-  const wasm = webTaffySession(module);
+  const wasm = webBentoSession(module);
   let current = true;
   const session = {
     ...wasm,
@@ -644,7 +644,7 @@ test('retrying a discarded mixed-tree frame publishes offsets omitted from the s
       { left: 12, right: 4, top: 7, bottom: 1 },
       new RenderConstrainedBox(new BoxConstraints(), child),
     );
-  const owner = new PipelineOwner({ taffy: session });
+  const owner = new PipelineOwner({ bento: session });
   try {
     owner.setRoot(padding);
     await owner.flushLayout({ width: 48, height: 24 }, () => current);
@@ -662,7 +662,7 @@ test('retrying a discarded mixed-tree frame publishes offsets omitted from the s
 });
 
 test('a mixed tree measures flex phases once and resumes the containing padding and alignment', async () => {
-  const wasm = webTaffySession(module),
+  const wasm = webBentoSession(module),
     operations = [],
     children = [];
   const session = {
@@ -702,7 +702,7 @@ test('a mixed tree measures flex phases once and resumes the containing padding 
   row.setChildren([flexible, fixed]);
   const align = new RenderPositionedBox({ child: row, widthFactor: 1, heightFactor: 1 });
   const root = new RenderPadding({ left: 5, top: 2, right: 5, bottom: 2 }, align);
-  const owner = new PipelineOwner({ taffy: session });
+  const owner = new PipelineOwner({ bento: session });
   try {
     owner.setRoot(root);
     await owner.flushLayout({ width: 74, height: 34 });
@@ -725,7 +725,7 @@ test('a mixed tree measures flex phases once and resumes the containing padding 
 });
 
 test('viewport sequences preserve reverse growth, cache clipping and scroll correction', () => {
-  const session = webTaffySession(module);
+  const session = webBentoSession(module);
   try {
     const centered = session.viewportPlan({
       main: 590,
@@ -864,9 +864,9 @@ test('one async delegate can serve two views and recover after a child throws', 
   const delegate = new Delegate();
   const errors = [];
   const view = (width) => {
-    const session = webTaffySession(module),
+    const session = webBentoSession(module),
       owner = new PipelineOwner({
-        taffy: session,
+        bento: session,
         reportError: ({ exception }) => errors.push(exception.message),
       });
     const a = new Fixed(width / 5, 4),
@@ -908,7 +908,7 @@ test('one async delegate can serve two views and recover after a child throws', 
 });
 
 test('new box constraints are checked by the engine before the layout hook and custom constraints keep their hooks', async () => {
-  const impl = webTaffySession(module),
+  const impl = webBentoSession(module),
     events = [];
   const session = {
     ...impl,
@@ -950,7 +950,7 @@ test('new box constraints are checked by the engine before the layout hook and c
 });
 
 test('external dry measurements can disagree with a published wet layout', () => {
-  const session = webTaffySession(module);
+  const session = webBentoSession(module);
   class Leaf extends Fixed {
     computeDryLayout(c) {
       return c.constrain({ width: 7, height: 9 });
@@ -972,7 +972,7 @@ test('external dry measurements can disagree with a published wet layout', () =>
 });
 
 test('a mixed Wrap preserves per-child intrinsic inputs and baseline types', () => {
-  const session = webTaffySession(module),
+  const session = webBentoSession(module),
     queries = [];
   class Leaf extends Fixed {
     computeMinIntrinsicWidth(value) {
@@ -1008,8 +1008,8 @@ test('a mixed Wrap preserves per-child intrinsic inputs and baseline types', () 
 });
 
 test('section offsets retain fractional boundaries and measured heights across width changes and reattachment', async () => {
-  const first = webTaffySession(module),
-    second = webTaffySession(module),
+  const first = webBentoSession(module),
+    second = webBentoSession(module),
     observer = () => {};
   const index = new SectionExtentIndex(4, { estimatedExtent: 3.2 });
   try {
@@ -1039,7 +1039,7 @@ test('section offsets retain fractional boundaries and measured heights across w
   }
 });
 test('list paint positions reflect leading gaps, reverse growth and fixed list overflow', () => {
-  const session = webTaffySession(module);
+  const session = webBentoSession(module);
   try {
     const query = {
       range: { scroll: 10, paint_extent: 20, cache_origin: -5, cache_extent: 40, from: 16, to: 41 },
@@ -1084,7 +1084,7 @@ test('list paint positions reflect leading gaps, reverse growth and fixed list o
 });
 
 test('finite grid windows keep partial leading cells, overscroll and zero-column windows bounded', () => {
-  const view = webTaffySession(module);
+  const view = webBentoSession(module);
   const axes = {
     viewport: { width: 90, height: 60 },
     cell: { width: 20, height: 15 },
@@ -1113,7 +1113,7 @@ test('finite grid windows keep partial leading cells, overscroll and zero-column
   }
 });
 test('pinned and stretched header geometry and reverse fill positions agree with their child constraints', () => {
-  const session = webTaffySession(module),
+  const session = webBentoSession(module),
     view = {
       scroll: 40,
       paint: 90,
@@ -1197,7 +1197,7 @@ function shapedTextFixture() {
 }
 
 test('sibling rows measure paragraphs when first laid out and resize them from shared width rows', async () => {
-  const engine = webTaffySession(module);
+  const engine = webBentoSession(module);
   const packets = [];
   const session = engineSessionWith(engine, {
     layoutTree(request) {
@@ -1262,7 +1262,7 @@ test('sibling rows measure paragraphs when first laid out and resize them from s
   const parent = new Parent();
   const rows = [row(12), row(12), row(27), row(27, 5)];
   parent.setChildren(rows);
-  const owner = new PipelineOwner({ taffy: session });
+  const owner = new PipelineOwner({ bento: session });
   try {
     owner.setRoot(parent);
     await owner.flushLayout({ width: 70, height: 24 });
@@ -1318,7 +1318,7 @@ test('sibling rows measure paragraphs when first laid out and resize them from s
 });
 
 test('a repeated linear policy sends its known external measurement with the tree request', async () => {
-  const wasm = webTaffySession(module),
+  const wasm = webBentoSession(module),
     calls = [];
   const session = {
     ...wasm,
@@ -1341,7 +1341,7 @@ test('a repeated linear policy sends its known external measurement with the tre
   const child = new Fixed(18, 8),
     inner = new RenderConstrainedBox(new BoxConstraints(), child),
     root = new RenderPadding({ left: 2, top: 1, right: 2, bottom: 1 }, inner),
-    owner = new PipelineOwner({ taffy: session });
+    owner = new PipelineOwner({ bento: session });
   try {
     owner.setRoot(root);
     await owner.flushLayout({ width: 40, height: 24 });
@@ -1362,7 +1362,7 @@ test('a repeated linear policy sends its known external measurement with the tre
   }
 });
 test('weighted carousel extents interpolate around the first maximum in both terminal and cached space', () => {
-  const view = webTaffySession(module);
+  const view = webBentoSession(module);
   try {
     const plan = view.carouselPlan({
       viewport: 120,
@@ -1446,8 +1446,8 @@ test('single-child delegate resumes each size, constraint and position callback 
   }
   const shared = new Shared();
   const views = [40, 60].map((width) => {
-    const session = webTaffySession(module),
-      owner = new PipelineOwner({ taffy: session });
+    const session = webBentoSession(module),
+      owner = new PipelineOwner({ bento: session });
     const child = new Fixed(8, 4);
     owner.setRoot(new RenderCustomSingleChildLayoutBox(shared, child));
     return { width, session, owner, child };
@@ -1474,7 +1474,7 @@ test('single-child delegate resumes each size, constraint and position callback 
 });
 
 test('toolbar overflow and page cursors preserve hidden actions, RTL and repeated item measurement', () => {
-  const session = webTaffySession(module);
+  const session = webBentoSession(module);
   const bounds = { min_width: 0, max_width: 100, min_height: 0, max_height: 50 };
   try {
     const children = [
@@ -1554,7 +1554,7 @@ test('toolbar overflow and page cursors preserve hidden actions, RTL and repeate
 });
 
 test('varied sliver search verifies current extents before advancing past a predicted rank', async () => {
-  const engine = webTaffySession(module);
+  const engine = webBentoSession(module);
   const calls = [];
   let lengths = [0, 15.5, 8, 12, null];
   const manager = {
@@ -1596,7 +1596,7 @@ test('varied sliver search verifies current extents before advancing past a pred
 });
 
 test('Material segment group resolves expanded and intrinsic axes before positioning vertical RTL children', () => {
-  const view = webTaffySession(module);
+  const view = webBentoSession(module);
   try {
     const bounds = { min_width: 10, max_width: 90, min_height: 30, max_height: 120 };
     const axis = { bounds, count: 3, horizontal: false, expanded: true, lengths: [] };
@@ -1627,7 +1627,7 @@ test('Material segment group resolves expanded and intrinsic axes before positio
 
 test('tree reparenting between native views registers new render handles and leaves a clean flush idle', async () => {
   function view() {
-    const engine = webTaffySession(module);
+    const engine = webBentoSession(module);
     const calls = [];
     const session = {
       ...engine,
@@ -1641,7 +1641,7 @@ test('tree reparenting between native views registers new render handles and lea
         return result;
       },
     };
-    const owner = new PipelineOwner({ taffy: session });
+    const owner = new PipelineOwner({ bento: session });
     const slot = new RenderPadding({ left: 2, right: 1, top: 3, bottom: 1 });
     const root = new RenderWrap({ children: [slot], textDirection: 'ltr' });
     owner.setRoot(root);
@@ -1684,7 +1684,7 @@ test('tree reparenting between native views registers new render handles and lea
 });
 
 test('two-dimensional paint plans retain leading-edge clipping, invisible cells and reverse-axis offsets', () => {
-  const engine = webTaffySession(module);
+  const engine = webBentoSession(module);
   try {
     const result = engine.viewportTiles({
       viewport: { width: 80, height: 50 },
@@ -1712,7 +1712,7 @@ test('two-dimensional paint plans retain leading-edge clipping, invisible cells 
 });
 
 test('a folded menu selects the screen before imposing anchor width and flipping a nested panel', () => {
-  const session = webTaffySession(module);
+  const session = webBentoSession(module);
   const area = { left: 0, top: 0, right: 400, bottom: 200 },
     hinge = { left: 195, top: 0, right: 205, bottom: 200 };
   const anchor = { left: 360, top: 140, right: 390, bottom: 160 };
@@ -1771,7 +1771,7 @@ test('a folded menu selects the screen before imposing anchor width and flipping
 });
 
 test('table combines builtin policies in Rust and calls custom maximum, minimum and flex in order', async () => {
-  const engine = webTaffySession(module),
+  const engine = webBentoSession(module),
     calls = [];
   class Custom extends TableColumnWidth {
     maxIntrinsicWidth() {
@@ -1803,8 +1803,8 @@ test('table combines builtin policies in Rust and calls custom maximum, minimum 
 });
 
 test('a platform view starts its reservation only when the bounded layout is published', async () => {
-  const wasm = webTaffySession(module);
-  const owner = new PipelineOwner({ taffy: wasm }),
+  const wasm = webBentoSession(module);
+  const owner = new PipelineOwner({ bento: wasm }),
     started = [];
   const reservation = (id) => ({ identity: { instanceId: id }, start: () => started.push(id) });
   const view = new RenderPlatformView(reservation(4), true, () => {});
@@ -1829,9 +1829,9 @@ test('a platform view starts its reservation only when the bounded layout is pub
 });
 
 test('a newly decoded image invalidates its natural size', async () => {
-  const wasm = webTaffySession(module),
+  const wasm = webBentoSession(module),
     resources = new ResourceRegistry();
-  const owner = new PipelineOwner({ taffy: wasm });
+  const owner = new PipelineOwner({ bento: wasm });
   const picture = new RenderImage(),
     parent = new RenderPositionedBox({ child: picture });
   owner.setRoot(parent);
@@ -1854,7 +1854,7 @@ test('a newly decoded image invalidates its natural size', async () => {
 });
 
 test('nested animated tree layout publishes row clip edges before painting and preserves the parent rows', async () => {
-  const wasm = webTaffySession(module);
+  const wasm = webBentoSession(module);
   const session = {
     ...wasm,
     treeRowOffset: (q) => wasm.treeRowOffset(q),
@@ -1914,7 +1914,7 @@ test('nested animated tree layout publishes row clip edges before painting and p
     children: [sliver],
     center: sliver,
   });
-  const owner = new PipelineOwner({ taffy: session });
+  const owner = new PipelineOwner({ bento: session });
   owner.setRoot(root);
   const paint = new PaintingContext();
   try {
@@ -1939,7 +1939,7 @@ test('nested animated tree layout publishes row clip edges before painting and p
 });
 
 test('revisited native Wrap branches verify both measured leaves before publication', async () => {
-  const engine = webTaffySession(module);
+  const engine = webBentoSession(module);
   const batches = [];
   const session = engineSessionWith(engine, {
     publishPreparedTrees(items) {
@@ -1952,7 +1952,7 @@ test('revisited native Wrap branches verify both measured leaves before publicat
     (child) => new RenderPadding({ left: 1, right: 1, top: 0, bottom: 0 }, child),
   );
   const root = new RenderWrap({ children, spacing: 2, textDirection: 'ltr' });
-  const owner = new PipelineOwner({ taffy: session });
+  const owner = new PipelineOwner({ bento: session });
   owner.setRoot(root);
   try {
     for (const width of [55, 35, 55]) await owner.flushLayout({ width, height: 30 });
@@ -1971,7 +1971,7 @@ test('revisited native Wrap branches verify both measured leaves before publicat
 });
 
 test('official menu and toolbar geometry respects safe areas, direction and a variable-height selected item', () => {
-  const session = webTaffySession(module);
+  const session = webBentoSession(module);
   try {
     const plan = session.contextMenuPlan({
       size: { width: 500, height: 300 },
@@ -2032,7 +2032,7 @@ test('official menu and toolbar geometry respects safe areas, direction and a va
 });
 
 test('alternating widths restore earlier Rust geometry while retaining child placement order', async () => {
-  const engine = webTaffySession(module);
+  const engine = webBentoSession(module);
   const runs = [];
   const observe = (result) => {
     runs.push(...result.restored);
@@ -2048,7 +2048,7 @@ test('alternating widths restore earlier Rust geometry while retaining child pla
     () => new RenderConstrainedBox(BoxConstraints.tightFor(21, 8)),
   );
   const root = new RenderWrap({ children, spacing: 2, textDirection: 'ltr' });
-  const owner = new PipelineOwner({ taffy: session });
+  const owner = new PipelineOwner({ bento: session });
   owner.setRoot(root);
   try {
     for (const width of [100, 50, 100, 50]) {
@@ -2068,7 +2068,7 @@ test('alternating widths restore earlier Rust geometry while retaining child pla
 test('a section viewport preserves the anchor inside its row when a leading section grows on resize', async () => {
   const { RenderSliverSectionList } =
     await import('@urivf/core/framework/rendering/sliver-section-list');
-  const wasm = webTaffySession(module);
+  const wasm = webBentoSession(module);
   const corrections = [];
   const session = {
     ...wasm,
@@ -2117,7 +2117,7 @@ test('a section viewport preserves the anchor inside its row when a leading sect
       center: sliver,
       cacheExtent: 80,
     });
-  const owner = new PipelineOwner({ taffy: session });
+  const owner = new PipelineOwner({ bento: session });
   owner.setRoot(root);
   try {
     await owner.flushLayout({ width: 100, height: 32 });
@@ -2153,10 +2153,10 @@ async function checkVariableRowScroll(padded) {
   const { FrameScheduler } = await import('@urivf/core/framework/scheduler/scheduler');
   const { registerTickerScheduler, unregisterTickerScheduler } =
     await import('@urivf/core/internal/framework/widgets/ticker-scheduler');
-  const engine = webTaffySession(module);
+  const engine = webBentoSession(module);
   const calls = [];
   const session = tracedNativeSession(engine, calls);
-  const pipeline = new PipelineOwner({ taffy: session }),
+  const pipeline = new PipelineOwner({ bento: session }),
     offset = ViewportOffset.zero();
   const rows = Array.from({ length: 24 }, (_, i) => ({ id: i, height: 14 + (i % 3) * 5 }));
   const dimensions = { width: 100, height: 50 },
@@ -2300,7 +2300,7 @@ test('padded variable rows validate their measured spans across boundary crossin
   checkVariableRowScroll(true));
 
 test('input decoration groups independent measurements in their original callback order', () => {
-  const session = webTaffySession(module);
+  const session = webBentoSession(module);
   const q = {
     bounds: { min_width: 0, max_width: 200, min_height: 0, max_height: 100 },
     style: {
@@ -2347,12 +2347,12 @@ test('input decoration groups independent measurements in their original callbac
 });
 
 test('a repeated native Flex plan measures each child once when a baseline or size changes', async () => {
-  const { measureFlex } = await import('../dist/framework/rendering/taffy-flex.js');
-  const wasm = webTaffySession(module);
+  const { measureFlex } = await import('../dist/framework/rendering/bento-flex.js');
+  const wasm = webBentoSession(module);
   let trips = 0,
     fixed = 26,
     base = 7;
-  const session = createTaffySession({
+  const session = createBentoSession({
     layout_flex: (q) => {
       trips++;
       return wasm.layoutFlex(q);
@@ -2412,7 +2412,7 @@ test('a repeated native Flex plan measures each child once when a baseline or si
 });
 
 test('session paragraph projections match Rust for every flag and retain unbounded probe validation', () => {
-  const w = webTaffySession(module);
+  const w = webBentoSession(module);
   const measure = layoutMeasurements(w);
   try {
     for (let flags = 0; flags < 8; flags++) {
@@ -2437,22 +2437,22 @@ test('session paragraph projections match Rust for every flag and retain unbound
 
 test('applied sibling constraints share validated values while mutable records and signed zero are distinct', () => {
   const b = { min_width: 0, max_width: 20, min_height: 4, max_height: Infinity };
-  const original = boxConstraintsFromTaffy(b, true);
-  assert.equal(boxConstraintsFromTaffy({ ...b }, true), original);
+  const original = boxConstraintsFromBento(b, true);
+  assert.equal(boxConstraintsFromBento({ ...b }, true), original);
   b.min_width = -0;
-  const signed = boxConstraintsFromTaffy(b, true);
+  const signed = boxConstraintsFromBento(b, true);
   assert.notEqual(signed, original);
   assert.ok(Object.is(signed.minWidth, -0));
   assert.ok(Object.isFrozen(signed));
   b.max_height = 2;
-  assert.throws(() => boxConstraintsFromTaffy(b, true), /cannot be applied/);
+  assert.throws(() => boxConstraintsFromBento(b, true), /cannot be applied/);
 });
 
 test('transparent single boxes forward measured children and keep Rust validation for exceptional sizes', async () => {
-  const { singleBoxLayout } = await import('../dist/framework/rendering/taffy-tree.js');
-  const wasm = webTaffySession(module);
+  const { singleBoxLayout } = await import('../dist/framework/rendering/bento-tree.js');
+  const wasm = webBentoSession(module);
   let calls = 0;
-  const session = createTaffySession({
+  const session = createBentoSession({
     layout_single: (q) => {
       calls++;
       return wasm.layoutSingle(q);
@@ -2566,7 +2566,7 @@ test('a new width measures the heading and resumes the reserved frame in the sam
 });
 
 test('scroll cursors split bounded packets and recover an undelivered handle for just the same viewport', () => {
-  const wasm = webTaffySession(module);
+  const wasm = webBentoSession(module);
   const start = (owner, slivers) =>
     wasm.scrollFrame({
       viewport: {

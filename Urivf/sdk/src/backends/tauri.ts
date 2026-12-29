@@ -17,7 +17,7 @@ import { tauriDeviceServices } from './tauri-devices.ts';
 import { fetch as nativeFetch } from './tauri-fetch.ts';
 import { tauriBuiltins } from './generated/builtins.ts';
 import { commands } from './generated/tauri.ts';
-import { loadWebViewTaffy } from '@urivf/core/hosting/taffy-web';
+import { loadWebViewBento } from '@urivf/core/hosting/bento-web';
 import type { SystemChromeHost } from '../runtime/os-services.ts';
 import type { TauriScrollEdgeEffects } from '../runtime/config.ts';
 import type { RestorationCheckpoint } from '../runtime/restoration-store.ts';
@@ -180,11 +180,11 @@ export async function openTauriBackend(
       : undefined;
   // Every target runs the layout engine as WASM in its WebView, as the Web does.
   // A module that fails to load stops the app when it opens the engine.
-  const webViewTaffy = loadWebViewTaffy(new URL('runtime/taffy.wasm', root), signal);
-  webViewTaffy.catch(() => {});
+  const webViewBento = loadWebViewBento(new URL('runtime/bento.wasm', root), signal);
+  webViewBento.catch(() => {});
   return {
     host: { target: 'native', os, backend },
-    openTaffy: async () => (await webViewTaffy)(),
+    openBento: async () => (await webViewBento)(),
     restoration(id, perWindow) {
       const checkpoint = (
         operation: { kind: 'read' } | { kind: 'write'; revision: number; data: string },

@@ -15,7 +15,7 @@ export class PacketWriter {
   private reserve(count: number): number {
     const offset = this.length;
     const needed = offset + count;
-    if (needed > limit) throw new RangeError('Taffy packet exceeds limit');
+    if (needed > limit) throw new RangeError('Bento packet exceeds limit');
     if (needed > this.bytes.length) {
       const next = new Uint8Array(Math.max(needed, this.bytes.length * 2));
       next.set(this.bytes);
@@ -28,19 +28,19 @@ export class PacketWriter {
 
   u32(value: number): void {
     if (!Number.isInteger(value) || value < 0 || value > 0xffffffff)
-      throw new RangeError('Invalid Taffy u32');
+      throw new RangeError('Invalid Bento u32');
     const offset = this.reserve(4);
     this.view.setUint32(offset, value, true);
   }
 
   f64(value: number): void {
-    if (typeof value !== 'number' || Number.isNaN(value)) throw new RangeError('Invalid Taffy f64');
+    if (typeof value !== 'number' || Number.isNaN(value)) throw new RangeError('Invalid Bento f64');
     const offset = this.reserve(8);
     this.view.setFloat64(offset, value, true);
   }
 
   bool(value: boolean): void {
-    if (typeof value !== 'boolean') throw new TypeError('Invalid Taffy boolean');
+    if (typeof value !== 'boolean') throw new TypeError('Invalid Bento boolean');
     this.u32(Number(value));
   }
 
@@ -96,10 +96,10 @@ export class PacketReader {
   private readonly view: DataView;
 
   constructor(bytes: Uint8Array, version: number, generation: number) {
-    if (bytes.length > limit) throw new RangeError('Taffy response exceeds limit');
+    if (bytes.length > limit) throw new RangeError('Bento response exceeds limit');
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (this.u32() !== version || this.u32() !== bytes.length || this.u32() !== generation)
-      throw new Error('Taffy response header mismatch');
+      throw new Error('Bento response header mismatch');
   }
 
   u32(): number {
@@ -111,26 +111,26 @@ export class PacketReader {
   f64(): number {
     const value = this.view.getFloat64(this.offset, true);
     this.offset += 8;
-    if (Number.isNaN(value)) throw new Error('Invalid Taffy f64');
+    if (Number.isNaN(value)) throw new Error('Invalid Bento f64');
     return value;
   }
 
   bool(): boolean {
     const value = this.u32();
-    if (value > 1) throw new Error('Invalid Taffy boolean');
+    if (value > 1) throw new Error('Invalid Bento boolean');
     return value === 1;
   }
 
   enumeration<T>(values: readonly T[]): T {
     const value = values[this.u32()];
-    if (value === undefined) throw new Error('Invalid Taffy enum');
+    if (value === undefined) throw new Error('Invalid Bento enum');
     return value;
   }
 
   list<T>(minimum: number, decode: (reader: PacketReader) => T): T[] {
     const count = this.u32();
     if (count > (this.view.byteLength - this.offset) / minimum)
-      throw new Error('Invalid Taffy vector length');
+      throw new Error('Invalid Bento vector length');
     const items: T[] = [];
     for (let i = 0; i < count; i++) items.push(decode(this));
     return items;
@@ -141,7 +141,7 @@ export class PacketReader {
   }
 
   finish(): void {
-    if (this.offset !== this.view.byteLength) throw new Error('Trailing Taffy response data');
+    if (this.offset !== this.view.byteLength) throw new Error('Trailing Bento response data');
   }
 }
 

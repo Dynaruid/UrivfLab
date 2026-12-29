@@ -2,7 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter rendering/error.dart at the recorded pin.
 import { RenderBox } from './object.ts';
-import { type BoxConstraints, taffyBounds } from './constraints.ts';
+import { type BoxConstraints, bentoBounds } from './constraints.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import type { Offset } from '../../ui/geometry.ts';
 import type { ErrorSurface } from './layout-failure.ts';
@@ -23,7 +23,7 @@ export interface ErrorBoxOptions {
 /** Emergency paragraph rendering uses the low-level text service, never TextPainter or widgets. */
 export class RenderErrorBox extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderErrorBox';
+  static readonly bentoBoundaryLabel: string = 'RenderErrorBox';
   static padding = EdgeInsets.fromLTRB(64, 96, 64, 12);
   static minimumWidth = 200;
   private static color: number | undefined;
@@ -68,7 +68,7 @@ export class RenderErrorBox extends RenderBox {
   }
   protected override computeDryLayout(c: BoxConstraints) {
     return this.requiredLayoutSession.measuredSize({
-      bounds: taffyBounds(c),
+      bounds: bentoBounds(c),
       natural: { width: 100000, height: 100000 },
     });
   }

@@ -4,6 +4,10 @@
 
 이력의 PASS·PARTIAL·NO_ADOPTION·notVerified·공급 식별은 **당시 범위**이며 현재 제품의 재검증 결과가 아니다. 같은 `workN.md` 이름을 재사용한 문서도 날짜와 주제로 구분한다.
 
+## 2026-12-29 레이아웃 엔진 이름 변경
+
+[DioxusLabs/taffy](https://github.com/DioxusLabs/taffy)와의 혼동을 피하려고 레이아웃 엔진 이름을 Taffy에서 Bento로 바꿨다. 이전 이력의 Taffy는 지금의 Bento다. [변경 범위와 검증](26/12/29/bento-rename.md)
+
 ## 2026-12-26 보관한 Vello 렌더러·오류 처리·네이티브 fetch 작업
 
 12월 19~26일에 작성한 작업 문서 다섯 개를 작성일 폴더에 보관했다. 원문은 Git 리비전 `7d79d95`에서 조회할 수 있다.

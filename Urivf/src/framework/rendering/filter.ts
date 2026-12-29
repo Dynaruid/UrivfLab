@@ -9,7 +9,7 @@ import type { RenderBox, RenderObject } from './object.ts';
 import type { PaintingContext } from '../painting/context.ts';
 export class RenderColorFiltered extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderColorFiltered';
+  static readonly bentoBoundaryLabel: string = 'RenderColorFiltered';
   private value: ColorFilter;
   private readonly retained = new LayerHandle<ColorFilterLayer>();
   constructor(options: {
@@ -73,7 +73,7 @@ export class RenderColorFiltered extends RenderProxyBox {
 }
 export class RenderImageFiltered extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderImageFiltered';
+  static readonly bentoBoundaryLabel: string = 'RenderImageFiltered';
   private value: ImageFilter;
   private active: boolean;
   private readonly retained = new LayerHandle<ImageFilterLayer>();

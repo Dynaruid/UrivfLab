@@ -27,17 +27,17 @@ const nodeGroups = [
   nodeTests('material', 'packages/material/test/*.test.mjs'),
   nodeTests('cupertino', 'packages/cupertino/test/*.test.mjs'),
 ];
-// `npm run test:taffy` and `npm run check:backend-bindings`, in parts that run together.
-const taffy = ['--locked', '--manifest-path', 'Urivf/engine/taffy/Cargo.toml'];
+// `npm run test:bento` and `npm run check:backend-bindings`, in parts that run together.
+const bento = ['--locked', '--manifest-path', 'Urivf/engine/bento/Cargo.toml'];
 const rustChecks = [
-  { name: 'taffy tests', command: 'cargo', args: ['test', ...taffy] },
+  { name: 'bento tests', command: 'cargo', args: ['test', ...bento] },
   {
-    name: 'taffy for the web',
+    name: 'bento for the web',
     command: 'cargo',
-    args: ['check', '--lib', '--target', 'wasm32-unknown-unknown', ...taffy],
+    args: ['check', '--lib', '--target', 'wasm32-unknown-unknown', ...bento],
   },
   {
-    name: 'SDK and Taffy bindings',
+    name: 'SDK and Bento bindings',
     command: process.execPath,
     args: ['Urivf/eng/build-bindings.mjs', '--check'],
   },

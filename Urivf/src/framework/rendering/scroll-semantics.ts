@@ -18,7 +18,7 @@ let nextScrollSemantics = 0;
 /** Source two-pane assembly; host list identities are separate snapshot metadata. */
 export class _RenderScrollSemantics extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = '_RenderScrollSemantics';
+  static readonly bentoBoundaryLabel: string = '_RenderScrollSemantics';
   private readonly id = 'source-scroll-semantics-' + ++nextScrollSemantics;
   private currentPosition: ScrollPosition;
   private implicitScrolling: boolean;

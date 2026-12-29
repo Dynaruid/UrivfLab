@@ -35,12 +35,12 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub extern "C" fn taffy_version() -> u32 {
+    pub extern "C" fn bento_version() -> u32 {
         super::packet::VERSION
     }
 
     #[no_mangle]
-    pub extern "C" fn taffy_reserve(length: u32) -> usize {
+    pub extern "C" fn bento_reserve(length: u32) -> usize {
         BUFFER.with_borrow_mut(|buf| {
             if length as usize > super::wire::MAX_PACKET {
                 return 0;
@@ -51,7 +51,7 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub extern "C" fn taffy_result() -> usize {
+    pub extern "C" fn bento_result() -> usize {
         BUFFER.with_borrow(|buf| buf.as_ptr() as usize)
     }
 
@@ -68,12 +68,12 @@ mod wasm {
         })
     }
     #[no_mangle]
-    pub extern "C" fn taffy_error_length() -> usize {
+    pub extern "C" fn bento_error_length() -> usize {
         BUFFER.with_borrow(Vec::len)
     }
 
     #[no_mangle]
-    pub extern "C" fn taffy_failed_node() -> u32 {
+    pub extern "C" fn bento_failed_node() -> u32 {
         super::tree::take_failed_node()
     }
 }

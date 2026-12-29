@@ -132,7 +132,7 @@ w6.2는 Skia를 다시 컴파일하지 않는다. w6.3은 Skia 빌드 구성을 
 브라우저 하한이 이미 Chrome 137, Firefox 131, Safari 18.4다. 이 브라우저는 모두 Wasm SIMD를 지원하므로 요건은 높아지지 않는다.
 
 1. **Skia.** [`build-graphite.mjs`](Urivf/eng/build-graphite.mjs#L135)의 환경에 `SKIA_GN_ARGS=skia_wasm_simd=true`를 넣는다. rust-skia가 GN 인자 뒤에 그대로 붙인다. 빌드 뒤 `args.gn`과 컴파일 명령에 `-msimd128`이 있는지 본다.
-2. **Rust와 바인딩.** `-C target-feature=+simd128`을 이 크레이트의 빌드에만 준다. femtovg와 taffy 모듈의 캐시 키와 출력이 바뀌지 않아야 한다. femtovg 모듈에 SIMD가 없음은 [`render-profiles.test.mjs`](Urivf/tests/render-profiles.test.mjs#L466)가 이미 검사한다. Graphite 모듈에는 반대로 `simd128`이 있음을 검사한다. rust-skia가 `cc`로 컴파일하는 바인딩에는 플래그가 가지 않는다. 링크가 되는지와 모듈의 `target_features`에 `simd128`이 들어가는지 확인한다.
+2. **Rust와 바인딩.** `-C target-feature=+simd128`을 이 크레이트의 빌드에만 준다. femtovg와 bento 모듈의 캐시 키와 출력이 바뀌지 않아야 한다. femtovg 모듈에 SIMD가 없음은 [`render-profiles.test.mjs`](Urivf/tests/render-profiles.test.mjs#L466)가 이미 검사한다. Graphite 모듈에는 반대로 `simd128`이 있음을 검사한다. rust-skia가 `cc`로 컴파일하는 바인딩에는 플래그가 가지 않는다. 링크가 되는지와 모듈의 `target_features`에 `simd128`이 들어가는지 확인한다.
 3. **캐시 키와 로더.** `SKIA_GN_ARGS`와 Rust 플래그를 [`sources()`](Urivf/eng/build-graphite.mjs#L64)에 넣는다. [로더의 사전 검사](Urivf/engine/graphite-web/src/loader.ts)에 SIMD를 추가해 지원하지 않는 브라우저가 9 MB를 받기 전에 이유를 알린다.
 4. **잰다.** 세 장면의 Wasm 시간, 첫 GPU 프레임, 이미지 디코드와 캡처 시간, 모듈 크기를 전후로 비교한다.
 
@@ -313,7 +313,7 @@ PC 측정은 사용자의 다른 프로그램이 CPU를 쓰던 두 번을 버리
 
 - **보관.** [`skia-binaries.mjs`](Urivf/eng/skia-binaries.mjs)가 맡는다. 위치는 `%LOCALAPPDATA%\Urivf\skia-binaries`(다른 OS는 같은 캐시 폴더)이고 `URIVF_SKIA_BINARIES`로 바꾼다. `cleanup`의 `Project` 범위는 남기고 `DeveloperCaches`와 `All`은 지운다. 아카이브는 9.7 MB다.
 - **지문.** `skia-bindings`, `skia-safe`, `bindgen`의 버전과 체크섬, 기능 목록, 최적화 수준, WASI SDK의 릴리스와 LLVM, libc 버전, 그리고 rust-skia와 bindgen, C++ 컴파일러가 읽는 환경 변수(`SKIA_GN_ARGS`, `CFLAGS_*` 등)다. 경로와 호스트는 없다. Linux 컨테이너와 Windows에서 같은 값이 나왔다.
-- **`cleanup` 뒤.** `npm run cleanup -- --execute`(70곳, 12.85 GiB) 뒤에 아카이브가 남았다. `npm ci` 뒤의 `npm run build --workspace @urivf/graphite-web`은 3분 7초 걸렸고 `"skia":"archive installed or build reused"`로 끝났다. 바인딩 파서 26초, `@urivf/core`(Taffy 포함) 28초, WASI SDK 받기 83초, Graphite 모듈 47초다. 모듈과 고지 파일이 `cleanup` 전의 것과 바이트까지 같다. 소스 빌드는 같은 기기에서 641~700초였다.
+- **`cleanup` 뒤.** `npm run cleanup -- --execute`(70곳, 12.85 GiB) 뒤에 아카이브가 남았다. `npm ci` 뒤의 `npm run build --workspace @urivf/graphite-web`은 3분 7초 걸렸고 `"skia":"archive installed or build reused"`로 끝났다. 바인딩 파서 26초, `@urivf/core`(Bento 포함) 28초, WASI SDK 받기 83초, Graphite 모듈 47초다. 모듈과 고지 파일이 `cleanup` 전의 것과 바이트까지 같다. 소스 빌드는 같은 기기에서 641~700초였다.
 - **고지.** 아카이브로 빌드한 `THIRD_PARTY_LICENSES.txt`가 소스 빌드의 것과 바이트까지 같다. 아카이브가 라이선스 글을 함께 담는다.
 - **지문이 바뀌면.** SIMD 구성과 최종 구성은 지문이 달랐고(`bc67f266…`, `45f4ffc7…`) 구성을 바꾼 빌드는 소스에서 컴파일했다. 입력별로는 단위 테스트가 본다.
 - **WASI SDK.** 계속 `cleanup`이 지우고 빌드가 다시 받는다. 이제 `cleanup` 뒤 빌드의 가장 큰 몫(187초 중 83초)이다. 풀면 1.6 GB라서 옮기지 않았다. `WASI_SDK_PATH`를 저장소 밖 폴더로 두면 지금도 남는다.

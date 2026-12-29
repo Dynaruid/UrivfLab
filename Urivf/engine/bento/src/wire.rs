@@ -15,7 +15,7 @@ macro_rules! scalar {
             fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
                 let (value, rest) = bytes
                     .split_at_checked($width)
-                    .ok_or("truncated Taffy packet")?;
+                    .ok_or("truncated Bento packet")?;
                 *bytes = rest;
                 Ok(Self::from_le_bytes(value.try_into().unwrap()))
             }
@@ -29,10 +29,10 @@ scalar!(u32, 4);
 impl Wire for f64 {
     const MIN: usize = 8;
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
-        let (head, rest) = bytes.split_at_checked(8).ok_or("truncated Taffy packet")?;
+        let (head, rest) = bytes.split_at_checked(8).ok_or("truncated Bento packet")?;
         let value = f64::from_le_bytes(head.try_into().unwrap());
         if value.is_nan() {
-            return Err("invalid Taffy f64");
+            return Err("invalid Bento f64");
         }
         *bytes = rest;
         Ok(value)
@@ -48,7 +48,7 @@ impl Wire for bool {
         match u32::read(bytes)? {
             0 => Ok(false),
             1 => Ok(true),
-            _ => Err("invalid Taffy boolean"),
+            _ => Err("invalid Bento boolean"),
         }
     }
     fn write(&self, bytes: &mut Vec<u8>) {
@@ -78,7 +78,7 @@ impl<T: Wire> Wire for Vec<T> {
     fn read(bytes: &mut &[u8]) -> Result<Self, BackendError> {
         let count = u32::read(bytes)? as usize;
         if T::MIN == 0 || count > bytes.len() / T::MIN {
-            return Err("invalid Taffy vector length");
+            return Err("invalid Bento vector length");
         }
         (0..count).map(|_| T::read(bytes)).collect()
     }
@@ -96,25 +96,25 @@ pub fn dispatch<I: Wire, O: Wire>(
     operation: fn(I) -> Result<O, BackendError>,
 ) -> Result<Vec<u8>, BackendError> {
     if packet.len() > MAX_PACKET {
-        return Err("Taffy packet exceeds limit");
+        return Err("Bento packet exceeds limit");
     }
     let mut cursor = packet;
     if u32::read(&mut cursor)? != crate::packet::VERSION {
-        return Err("Taffy contract version mismatch");
+        return Err("Bento contract version mismatch");
     }
     if u32::read(&mut cursor)? as usize != packet.len() {
-        return Err("invalid Taffy packet size");
+        return Err("invalid Bento packet size");
     }
     let generation = u32::read(&mut cursor)?;
     let input = I::read(&mut cursor)?;
     if !cursor.is_empty() {
-        return Err("trailing Taffy packet data");
+        return Err("trailing Bento packet data");
     }
     let result = operation(input)?;
     let mut bytes = Vec::from(&packet[..12]);
     result.write(&mut bytes);
     if bytes.len() > MAX_PACKET {
-        return Err("Taffy response exceeds limit");
+        return Err("Bento response exceeds limit");
     }
     let length = (bytes.len() as u32).to_le_bytes();
     bytes[4..8].copy_from_slice(&length);

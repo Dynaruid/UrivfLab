@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-use urivf_taffy::packet::{layout_wrap, VERSION};
+use urivf_bento::packet::{layout_wrap, VERSION};
 
 // Independent wire fixture. The numeric order here is also exercised by the TS client.
 fn request() -> Vec<u8> {

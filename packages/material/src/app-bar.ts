@@ -13,12 +13,12 @@ import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import { afterLayout, type LayoutResult } from '@urivf/core/framework/rendering/layout-result';
 import {
   BoxConstraints,
-  taffyBounds,
-  boxConstraintsFromTaffy,
+  bentoBounds,
+  boxConstraintsFromBento,
 } from '@urivf/core/framework/rendering/constraints';
 import {
   SingleChildLayoutDelegate,
-  registerTaffyDelegate,
+  registerBentoDelegate,
 } from '@urivf/core/framework/rendering/custom-layout';
 import { OrdinalSortKey } from '@urivf/core/framework/semantics/semantics';
 import {
@@ -142,7 +142,7 @@ class PreferredAppBarSize implements Size {
 
 class ToolbarContainerLayout extends SingleChildLayoutDelegate {
   static {
-    registerTaffyDelegate(this.prototype, (delegate) => ({
+    registerBentoDelegate(this.prototype, (delegate) => ({
       policy: {
         height: delegate.height,
         title: {
@@ -165,11 +165,11 @@ class ToolbarContainerLayout extends SingleChildLayoutDelegate {
       return constraints.tighten(undefined, this.height);
     return afterLayout(
       this.layoutEngine.titleBarBounds({
-        bounds: taffyBounds(constraints),
+        bounds: bentoBounds(constraints),
         height: this.height,
         padding: EdgeInsets.zero,
       }),
-      boxConstraintsFromTaffy,
+      boxConstraintsFromBento,
     );
   }
   override getPositionForChild(size: Size, child: Size): LayoutResult<Offset> {

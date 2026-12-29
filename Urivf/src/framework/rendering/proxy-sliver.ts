@@ -17,7 +17,7 @@ import type { Animation } from '../animation/animation.ts';
 
 export abstract class RenderProxySliver extends RenderSliver {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderProxySliver';
+  static readonly bentoBoundaryLabel: string = 'RenderProxySliver';
   constructor(child: RenderSliver | null = null) {
     super();
     this.child = child;
@@ -115,7 +115,7 @@ export interface RenderSliverSemanticsAnnotationsOptions {
 }
 export class RenderSliverSemanticsAnnotations extends SemanticsAnnotationsMixin(RenderProxySliver) {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverSemanticsAnnotations';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverSemanticsAnnotations';
   constructor({
     child = null,
     properties,
@@ -140,7 +140,7 @@ export class RenderSliverSemanticsAnnotations extends SemanticsAnnotationsMixin(
 }
 export class RenderSliverAnimatedOpacity extends RenderAnimatedOpacityMixin(RenderProxySliver) {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverAnimatedOpacity';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverAnimatedOpacity';
   constructor({
     opacity,
     alwaysIncludeSemantics = false,

@@ -8,16 +8,16 @@ import {
   type LayoutResult,
 } from './layout-result.ts';
 import type { Clip } from '../../ui/clip.ts';
-import { ViewportFrames, frameChildren, type FrameRun } from './taffy-scroll-frame.ts';
-import type { ScrollLimits } from '../../hosting/taffy.generated.ts';
-import { supportsScrollFrame } from '../../hosting/taffy.ts';
+import { ViewportFrames, frameChildren, type FrameRun } from './bento-scroll-frame.ts';
+import type { ScrollLimits } from '../../hosting/bento.generated.ts';
+import { supportsScrollFrame } from '../../hosting/bento.ts';
 import { RenderBox, RenderObject } from './object.ts';
 import type {
   PipelineOwner,
   HitTestEntry as LegacyHitTestEntry,
   ShowOnScreenOptions,
 } from './object.ts';
-import { BoxConstraints, taffyBounds } from './constraints.ts';
+import { BoxConstraints, bentoBounds } from './constraints.ts';
 import {
   RenderSliver,
   sliverShape,
@@ -94,7 +94,7 @@ export abstract class RenderAbstractViewport<
   Child extends RenderObject = RenderSliver,
 > extends RenderBox<Child> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderAbstractViewport';
+  static readonly bentoBoundaryLabel: string = 'RenderAbstractViewport';
   static maybeOf(object: RenderObject | null): RenderAbstractViewport<RenderObject> | null {
     for (let current: RenderObject | undefined | null = object; current; current = current.parent)
       if (current instanceof RenderAbstractViewport) return current;
@@ -213,7 +213,7 @@ export interface RenderViewportBaseOptions {
   readonly clipBehavior?: Clip;
 }
 // Only predict from a size actually read after child.layout(parentUsesSize: true).
-function sequenceOptions(plan: import('../../hosting/taffy.generated.ts').SequenceStart) {
+function sequenceOptions(plan: import('../../hosting/bento.generated.ts').SequenceStart) {
   return {
     scrollOffset: plan.scroll,
     overlap: plan.overlap,
@@ -239,7 +239,7 @@ export interface SliverChildSequence {
 /** Source sequence and offset protocol; this host enforces a finite View boundary. */
 export abstract class RenderViewportBase extends RenderAbstractViewport {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderViewportBase';
+  static readonly bentoBoundaryLabel: string = 'RenderViewportBase';
   override get isRepaintBoundary(): boolean {
     return true;
   }
@@ -930,7 +930,7 @@ export abstract class RenderViewportBase extends RenderAbstractViewport {
   protected abstract updateOutOfBandData(
     growthDirection: GrowthDirection,
     geometry: SliverGeometry,
-    cursor?: import('../../hosting/taffy.generated.ts').SequenceCursor,
+    cursor?: import('../../hosting/bento.generated.ts').SequenceCursor,
   ): void;
   protected abstract updateChildLayoutOffset(
     child: RenderSliver,
@@ -1066,7 +1066,7 @@ export interface RenderViewportOptions extends RenderViewportBaseOptions {
 }
 export class RenderViewport extends RenderViewportBase {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderViewport';
+  static readonly bentoBoundaryLabel: string = 'RenderViewport';
   static readonly useTwoPaneSemantics = new SemanticsTag('RenderViewport.twoPane');
   static readonly excludeFromScrolling = new SemanticsTag('RenderViewport.excludeFromScrolling');
   private _anchor: number;
@@ -1291,7 +1291,7 @@ export class RenderViewport extends RenderViewportBase {
   protected updateOutOfBandData(
     growth: GrowthDirection,
     geometry: SliverGeometry,
-    cursor?: import('../../hosting/taffy.generated.ts').SequenceCursor,
+    cursor?: import('../../hosting/bento.generated.ts').SequenceCursor,
   ): void {
     if (growth === GrowthDirection.forward)
       this._maxScrollExtent = cursor?.preceding ?? this._maxScrollExtent + geometry.scrollExtent;
@@ -1416,7 +1416,7 @@ export interface RenderShrinkWrappingViewportOptions extends RenderViewportBaseO
 /** Source shrink-wrap algorithm, with bounded all-mode layout convergence and existing live-node budgets. */
 export class RenderShrinkWrappingViewport extends RenderViewportBase {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderShrinkWrappingViewport';
+  static readonly bentoBoundaryLabel: string = 'RenderShrinkWrappingViewport';
   private maximumExtent = 0;
   private shrinkWrapExtent = 0;
   private readonly childPaintOffsets = new PublishedLayoutValue<ReadonlyMap<RenderSliver, Offset>>(
@@ -1485,7 +1485,7 @@ export class RenderShrinkWrappingViewport extends RenderViewportBase {
               : [],
             reverse:
               this.axisDirection === AxisDirection.left || this.axisDirection === AxisDirection.up,
-            bounds: taffyBounds(constraints),
+            bounds: bentoBounds(constraints),
             vertical,
             extent: this.shrinkWrapExtent,
             maximum: this.maximumExtent,
@@ -1567,7 +1567,7 @@ export class RenderShrinkWrappingViewport extends RenderViewportBase {
   protected updateOutOfBandData(
     growth: GrowthDirection,
     geometry: SliverGeometry,
-    cursor?: import('../../hosting/taffy.generated.ts').SequenceCursor,
+    cursor?: import('../../hosting/bento.generated.ts').SequenceCursor,
   ): void {
     invariant(
       growth === GrowthDirection.forward,

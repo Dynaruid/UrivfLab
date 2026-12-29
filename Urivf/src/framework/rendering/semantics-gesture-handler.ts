@@ -28,7 +28,7 @@ export interface RenderSemanticsGestureHandlerOptions {
 }
 export class RenderSemanticsGestureHandler extends RenderProxyBoxWithHitTestBehavior {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSemanticsGestureHandler';
+  static readonly bentoBoundaryLabel: string = 'RenderSemanticsGestureHandler';
   protected override markNeedsPaintAfterLayout(): void {
     const host = this.hasSourceSemanticsConfiguration ? null : this.hostMetadata();
     if (

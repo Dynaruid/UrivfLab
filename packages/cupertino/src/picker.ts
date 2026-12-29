@@ -367,7 +367,7 @@ type PickerDirection = 'ltr' | 'rtl';
 
 class RenderPickerSemantics extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderPickerSemantics';
+  static readonly bentoBoundaryLabel: string = 'RenderPickerSemantics';
   private selectedIndex: number;
 
   constructor(

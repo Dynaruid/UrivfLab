@@ -155,7 +155,7 @@ class ViewPipelineManifold extends PipelineManifold {
 }
 class RenderHitTestBuilder extends HitTestResult {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderHitTestBuilder';
+  static readonly bentoBoundaryLabel: string = 'RenderHitTestBuilder';
   addRenderEntry(entry: HitTestEntry): void {
     if (this.addCapturedLegacyEntry(entry)) return;
     this.pushTransform(entry.transform);
@@ -431,7 +431,7 @@ export class FrameworkRoot implements ViewController {
       systemFonts,
     );
     this.pipeline = new PipelineOwner({
-      ...(context.taffy ? { taffy: context.taffy } : {}),
+      ...(context.bento ? { bento: context.bento } : {}),
       accessibilityEnabled: options.accessibilityEnabled !== false,
       onNeedVisualUpdate: invalidatePipeline,
       onSemanticsUpdate: (update) => update.dispose(),
@@ -682,7 +682,7 @@ export class FrameworkRoot implements ViewController {
           | undefined,
         publishSemantics: (() => void) | undefined;
       const previousDiagnostics = this.pipeline._frameDiagnostics;
-      const transport = diagnostics && this.context.taffy?.measureHost?.();
+      const transport = diagnostics && this.context.bento?.measureHost?.();
       if (diagnostics)
         this.pipeline._frameDiagnostics = {
           recorder: diagnostics,
@@ -1291,14 +1291,14 @@ export class FrameworkRoot implements ViewController {
           const sample = transport.finish();
           diagnostics.recordDuration(
             scene.token,
-            'taffy-request',
+            'bento-request',
             sample.roundTripMs,
             sample.calls,
             sample.requestBytes,
           );
           diagnostics.recordDuration(
             scene.token,
-            'taffy-response',
+            'bento-response',
             0,
             sample.failures,
             sample.responseBytes,
@@ -1306,7 +1306,7 @@ export class FrameworkRoot implements ViewController {
           for (const [name, counts] of Object.entries(sample.commands))
             diagnostics.recordNamed(
               scene.token,
-              'taffy-command',
+              'bento-command',
               name,
               counts.roundTripMs,
               counts.calls,
@@ -1317,7 +1317,7 @@ export class FrameworkRoot implements ViewController {
             for (const [name, counts] of boundaries)
               diagnostics.recordNamed(
                 scene.token,
-                'taffy-boundary',
+                'bento-boundary',
                 name,
                 counts.ms,
                 counts.callbacks,

@@ -8,7 +8,7 @@ import test from 'node:test';
 import CanvasKitInit from 'canvaskit-wasm';
 import { WebSkiaLibrary } from '@urivf/skia-web/library';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
-import { webTaffySession } from '@urivf/core/hosting/taffy-web';
+import { webBentoSession } from '@urivf/core/hosting/bento-web';
 import { PipelineOwner } from '@urivf/core/framework/rendering/object';
 import { RenderFlex, RenderPadding } from '@urivf/core/framework/rendering/boxes';
 import { RenderIconGlyph } from '../dist/framework/rendering/icon-glyph.js';
@@ -19,7 +19,7 @@ import { TextScaler } from '@urivf/core/framework/painting/text-scaler';
 import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 
 const module = new WebAssembly.Module(
-  fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/taffy.wasm'))),
+  fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/bento.wasm'))),
 );
 const sizes = [24, 18, 40, 0, 96.5];
 
@@ -61,14 +61,14 @@ function row(context, fixed) {
     { textDirection: 'ltr' },
   );
   flex.setChildren(padded);
-  const engine = webTaffySession(module);
+  const engine = webBentoSession(module);
   const demands = [];
   const record = (result) => {
     demands.push(...result.demands.map((demand) => demand.kind));
     return result;
   };
   const owner = new PipelineOwner({
-    taffy: {
+    bento: {
       ...engine,
       layoutTree: (q) => record(engine.layoutTree(q)),
       layoutPreparedTree: (q) => record(engine.layoutPreparedTree(q)),

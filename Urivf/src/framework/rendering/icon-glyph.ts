@@ -7,8 +7,8 @@ import { RenderProxyBox } from './boxes.ts';
 import { RenderParagraph } from './paragraph.ts';
 import type { RichParagraphConfiguration } from './paragraph.ts';
 import type { RenderObject, TextBaseline } from './object.ts';
-import { BoxConstraints, taffyBounds } from './constraints.ts';
-import { registerTaffyFixedLeaf } from './taffy-tree.ts';
+import { BoxConstraints, bentoBounds } from './constraints.ts';
+import { registerBentoFixedLeaf } from './bento-tree.ts';
 import type { ParagraphContext } from '../../ui/paragraph.ts';
 import type { Size } from '../../ui/geometry.ts';
 import { multiply } from '../../ui/geometry.ts';
@@ -26,9 +26,9 @@ export interface IconGlyphConfiguration {
 /** @internal One private paragraph; its lifetime follows this render owner. */
 export class RenderIconGlyph extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderIconGlyph';
+  static readonly bentoBoundaryLabel: string = 'RenderIconGlyph';
   static {
-    registerTaffyFixedLeaf(this.prototype, (node) => taffyBounds(node.additional));
+    registerBentoFixedLeaf(this.prototype, (node) => bentoBounds(node.additional));
   }
   private readonly paragraph: RenderParagraph;
   private additional: BoxConstraints;
@@ -78,8 +78,8 @@ export class RenderIconGlyph extends RenderProxyBox {
   }
   private glyphPlan(c: BoxConstraints, glyph: Size | null = null) {
     return this.requiredLayoutSession.iconBox({
-      bounds: taffyBounds(c),
-      preferred: taffyBounds(this.additional),
+      bounds: bentoBounds(c),
+      preferred: bentoBounds(this.additional),
       glyph,
     });
   }

@@ -18,7 +18,7 @@ import { EdgeInsets, EdgeInsetsDirectional } from '@urivf/core/framework/paintin
 import type { EdgeInsetsGeometry } from '@urivf/core/framework/painting/edge-insets';
 import {
   BoxConstraints,
-  boxConstraintsFromTaffy,
+  boxConstraintsFromBento,
 } from '@urivf/core/framework/rendering/constraints';
 import { MultiChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
 import { Directionality } from '@urivf/core/framework/widgets/app-data';
@@ -158,7 +158,7 @@ class AccountDetailsLayout extends MultiChildLayoutDelegate {
       if (arrow) this.positionChild('arrow', plan.arrow);
       const bottom = this.hasChild('email') ? 'email' : this.hasChild('name') ? 'name' : null;
       if (!bottom) return;
-      const constraints = boxConstraintsFromTaffy(plan.labels);
+      const constraints = boxConstraintsFromBento(plan.labels);
       const bottomSize = yield* readLayout(this.layoutChild(bottom, constraints));
       const labels = { size, reserved: plan.reserved, bottom: bottomSize, rtl };
       const first = yield* readLayout(this.layoutEngine.accountLabels({ ...labels, name: null }));

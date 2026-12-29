@@ -3,7 +3,7 @@
 // Generated from packages/flutter/lib/src/widgets/two_dimensional_viewport.dart; SHA256 a3bca9a23d5367265ebb00bf6618ac912a74c4b008568ba0d0da1364a66cf69e
 // Adopted product owner: nominal checks use the classes declared here.
 import { PublishedLayoutValue } from '../rendering/layout-context.ts';
-import type { TilePainting, ViewportTile } from '../../hosting/taffy.generated.ts';
+import type { TilePainting, ViewportTile } from '../../hosting/bento.generated.ts';
 import {
   afterLayout,
   layoutSteps,

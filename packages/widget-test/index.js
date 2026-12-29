@@ -6,7 +6,7 @@ import { FoundationPlatform } from '@urivf/core/foundation/platform';
 import { widgetApplication } from '@urivf/core/framework/widgets/root';
 import { ImageService } from '@urivf/core/hosting/images';
 import { FramePictureService } from '@urivf/core/hosting/pictures';
-import { webTaffySession } from '@urivf/core/hosting/taffy-web';
+import { webBentoSession } from '@urivf/core/hosting/bento-web';
 import { MethodCall } from '@urivf/core/services/message-codec';
 import { JSONMethodCodec, StandardMethodCodec } from '@urivf/core/services/message-codecs';
 import { bootstrapApplication } from '@urivf/sdk/runtime/bootstrap';
@@ -123,11 +123,11 @@ async function openEngine(name) {
 
 export async function mountWidget(widget, options = {}) {
   const module = await (wasm ??= readFile(
-    new URL(import.meta.resolve('@urivf/core/hosting/taffy.wasm')),
+    new URL(import.meta.resolve('@urivf/core/hosting/bento.wasm')),
   ).then(WebAssembly.compile));
   const owner = { id: `widget-test-${++nextView}`, generation: 1 };
   const library = (await openRenderer())(owner);
-  const taffy = options.openLayout?.() ?? webTaffySession(module);
+  const bento = options.openLayout?.() ?? webBentoSession(module);
   const originalPlatform = FoundationPlatform.hostEnvironment;
   const target = options.platform ?? defaultPlatform;
   const metrics = {
@@ -200,7 +200,7 @@ export async function mountWidget(widget, options = {}) {
         };
       },
     },
-    taffy,
+    bento,
     assets: { resolve: async () => [], dispose: empty },
     surface: {
       owner,
@@ -295,7 +295,7 @@ export async function mountWidget(widget, options = {}) {
     reportError: options.reportError ?? (({ exception }) => errors.push(exception)),
   }).catch(async (error) => {
     await Promise.allSettled([
-      Promise.resolve().then(() => taffy.close()),
+      Promise.resolve().then(() => bento.close()),
       Promise.resolve().then(() => library.dispose()),
     ]);
     FoundationPlatform.configure(originalPlatform);
@@ -321,7 +321,7 @@ export async function mountWidget(widget, options = {}) {
       await application.dispose();
     } finally {
       try {
-        await taffy.close();
+        await bento.close();
         await library.dispose();
       } finally {
         FoundationPlatform.configure(originalPlatform);

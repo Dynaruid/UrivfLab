@@ -3,13 +3,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { webTaffyEngine } from '@urivf/core/hosting/taffy-web';
-import * as wire from '@urivf/core/hosting/taffy.generated';
-import { testLayoutSession } from './taffy-test-session.mjs';
+import { webBentoEngine } from '@urivf/core/hosting/bento-web';
+import * as wire from '@urivf/core/hosting/bento.generated';
+import { testLayoutSession } from './bento-test-session.mjs';
 
-const engine = webTaffyEngine(
+const engine = webBentoEngine(
   new WebAssembly.Module(
-    fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/taffy.wasm'))),
+    fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/bento.wasm'))),
   ),
 );
 let generation = 0;

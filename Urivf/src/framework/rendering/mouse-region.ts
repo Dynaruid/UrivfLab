@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
-import { registerTaffyBox } from './taffy-tree.ts';
+import { registerBentoBox } from './bento-tree.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { RenderProxyBox } from './boxes.ts';
 import type { RenderBox, RenderObject, HitTestEntry, PipelineOwner } from './object.ts';
@@ -30,9 +30,9 @@ export interface RenderMouseRegionOptions {
 }
 export class RenderMouseRegion extends RenderProxyBox implements MouseTrackerAnnotation {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderMouseRegion';
+  static readonly bentoBoundaryLabel: string = 'RenderMouseRegion';
   static {
-    registerTaffyBox(
+    registerBentoBox(
       this.prototype,
       () => ({}),
       undefined,

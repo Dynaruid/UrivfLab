@@ -29,8 +29,8 @@ import { RenderProxyBox } from '@urivf/core/framework/rendering/boxes';
 import type { RenderObject, HitTestEntry } from '@urivf/core/framework/rendering/object';
 import {
   BoxConstraints,
-  boxConstraintsFromTaffy,
-  taffyBounds,
+  boxConstraintsFromBento,
+  bentoBounds,
 } from '@urivf/core/framework/rendering/constraints';
 import { ClipPathLayer, LayerHandle } from '@urivf/core/framework/rendering/layer';
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
@@ -287,7 +287,7 @@ class Chevron extends SingleChildRenderObjectWidget {
 }
 class RenderChevron extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderChevron';
+  static readonly bentoBoundaryLabel: string = 'RenderChevron';
   constructor(
     private left: boolean,
     private color: number,
@@ -301,7 +301,7 @@ class RenderChevron extends RenderBox {
   }
   protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return this.requiredLayoutSession.measuredSize({
-      bounds: taffyBounds(constraints),
+      bounds: bentoBounds(constraints),
       natural: { width: chevronSize, height: chevronSize },
     });
   }
@@ -355,7 +355,7 @@ class ToolbarItems extends MultiChildRenderObjectWidget {
 }
 class RenderToolbarItems extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderToolbarItems';
+  static readonly bentoBoundaryLabel: string = 'RenderToolbarItems';
   private readonly visible = new PublishedLayoutValue(new Set<RenderObject>());
   constructor(
     private page: number,
@@ -382,12 +382,12 @@ class RenderToolbarItems extends RenderBox {
         return constraints.smallest;
       }
       const session = this.requiredLayoutSession;
-      const bounds = taffyBounds(constraints);
+      const bounds = bentoBounds(constraints);
       const heights: number[] = [];
       for (const child of this.children)
         heights.push(yield* readLayout(child.getMaxIntrinsicHeight(constraints.maxWidth)));
       const row = yield* readLayout(session.toolbarRow({ bounds, heights }));
-      const slot = boxConstraintsFromTaffy(row);
+      const slot = boxConstraintsFromBento(row);
       yield* readLayout(back.layout(slot, { parentUsesSize: true }));
       yield* readLayout(next.layout(slot, { parentUsesSize: true }));
       const input = {
@@ -409,7 +409,7 @@ class RenderToolbarItems extends RenderBox {
       while (step.slot) {
         const child = items[step.cursor.index]!;
         yield* readLayout(
-          child.layout(boxConstraintsFromTaffy(step.slot), { parentUsesSize: true }),
+          child.layout(boxConstraintsFromBento(step.slot), { parentUsesSize: true }),
         );
         step = yield* readLayout(
           session.toolbarPage({ ...input, cursor: step.cursor, measured: child.size.width }),
@@ -516,7 +516,7 @@ class ToolbarShape extends SingleChildRenderObjectWidget {
 }
 class RenderToolbarShape extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderToolbarShape';
+  static readonly bentoBoundaryLabel: string = 'RenderToolbarShape';
   private readonly pathLayer = new LayerHandle<ClipPathLayer>();
 
   constructor(
@@ -546,7 +546,7 @@ class RenderToolbarShape extends RenderProxyBox {
     baseline: number | null = null,
   ) {
     return this.requiredLayoutSession.arrowToolbar({
-      bounds: taffyBounds(constraints),
+      bounds: bentoBounds(constraints),
       minimum: toolbarMinimumWidth,
       arrow: toolbarArrowHeight,
       anchor: this.above.dy,
@@ -562,7 +562,7 @@ class RenderToolbarShape extends RenderProxyBox {
     return layoutSteps(this, function* () {
       const child = this.child;
       if (!child) return null;
-      const inner = boxConstraintsFromTaffy(
+      const inner = boxConstraintsFromBento(
         (yield* readLayout(this.arrowPlan(constraints))).bounds,
       );
       const result = yield* readLayout(child.getDryBaseline(inner, baseline));
@@ -575,7 +575,7 @@ class RenderToolbarShape extends RenderProxyBox {
   protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return layoutSteps(this, function* () {
       if (!this.child) return constraints.smallest;
-      const inner = boxConstraintsFromTaffy(
+      const inner = boxConstraintsFromBento(
         (yield* readLayout(this.arrowPlan(constraints))).bounds,
       );
       yield* readLayout(this.child.layout(inner, { parentUsesSize: true }));

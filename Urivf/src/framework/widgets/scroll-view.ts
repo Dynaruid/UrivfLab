@@ -11,7 +11,7 @@ import type { BuildContext, WidgetOptions } from './framework.ts';
 import type { Key } from '../../foundation/key.ts';
 import type { Clip } from '../../ui/clip.ts';
 import { Axis, AxisDirection } from '../painting/basic-types.ts';
-import { BoxConstraints, taffyBounds, boxConstraintsFromTaffy } from '../rendering/constraints.ts';
+import { BoxConstraints, bentoBounds, boxConstraintsFromBento } from '../rendering/constraints.ts';
 import { RenderSliverToBoxAdapter } from '../rendering/sliver.ts';
 import type { RenderBox } from '../rendering/object.ts';
 import type { ViewportOffset } from '../rendering/viewport-offset.ts';
@@ -363,7 +363,7 @@ class SingleBoxViewport extends ShrinkWrappingViewport {
 
 class RenderSingleBoxViewport extends RenderShrinkWrappingViewport {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSingleBoxViewport';
+  static readonly bentoBoundaryLabel: string = 'RenderSingleBoxViewport';
   private get box(): RenderBox | null {
     const sliver = this.firstChild;
     return sliver instanceof RenderSliverToBoxAdapter ? sliver.child : null;
@@ -394,10 +394,10 @@ class RenderSingleBoxViewport extends RenderShrinkWrappingViewport {
           ? constraints.tighten(constraints.constrainWidth(intrinsic))
           : constraints.tighten(undefined, constraints.constrainHeight(intrinsic));
       }
-      return boxConstraintsFromTaffy(
+      return boxConstraintsFromBento(
         yield* readLayout(
           this.requiredLayoutSession.viewportCross({
-            bounds: taffyBounds(constraints),
+            bounds: bentoBounds(constraints),
             vertical,
             intrinsic,
           }),
@@ -413,7 +413,7 @@ class RenderSingleBoxViewport extends RenderShrinkWrappingViewport {
         const width = bounded.maxWidth;
         const child = yield* readLayout(this.box?.getDryLayout(BoxConstraints.tightFor(width)));
         return this.requiredLayoutSession.measuredSize({
-          bounds: taffyBounds(bounded),
+          bounds: bentoBounds(bounded),
           natural: { width, height: child?.height ?? 0 },
         });
       }
@@ -422,7 +422,7 @@ class RenderSingleBoxViewport extends RenderShrinkWrappingViewport {
         this.box?.getDryLayout(BoxConstraints.tightFor(undefined, height)),
       );
       return this.requiredLayoutSession.measuredSize({
-        bounds: taffyBounds(bounded),
+        bounds: bentoBounds(bounded),
         natural: { width: child?.width ?? 0, height },
       });
     });

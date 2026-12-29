@@ -97,7 +97,7 @@ export interface DialogWindowHost extends Disposable {
   stop(): void;
 }
 export interface ViewServices {
-  readonly taffy?: import('./taffy.ts').TaffySession;
+  readonly bento?: import('./bento.ts').BentoSession;
   readonly platformViews?: import('./platform-views.ts').PlatformViewRegistry;
   readonly setViewLocale?: (locale: string, textDirection: 'ltr' | 'rtl') => void;
   readonly dialogWindows?: DialogWindowHost;

@@ -2,7 +2,7 @@ import type { FlutterErrorDetails } from '@urivf/core/foundation/assertions';
 import type { Key } from '@urivf/core/foundation/key';
 import type { FoundationPlatformEnvironment } from '@urivf/core/foundation/platform';
 import type { Element, Widget } from '@urivf/core/framework/widgets/framework';
-import type { TaffySession } from '@urivf/core/hosting/taffy';
+import type { BentoSession } from '@urivf/core/hosting/bento';
 import type { KeyEvent, PointerEvent } from '@urivf/core/ui/input';
 import type { SemanticsNode, ViewMetrics } from '@urivf/core/ui/types';
 
@@ -19,7 +19,7 @@ export interface WidgetTestOptions {
   readonly loadAsset?: (key: string) => Uint8Array | Promise<Uint8Array>;
   /** Receives errors the framework recovered from. When absent, the next `pump` throws them. */
   readonly reportError?: (details: FlutterErrorDetails) => void;
-  readonly openLayout?: () => TaffySession;
+  readonly openLayout?: () => BentoSession;
   readonly onUnhandledBack?: () => void;
 }
 

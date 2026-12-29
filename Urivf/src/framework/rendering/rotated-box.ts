@@ -16,7 +16,7 @@ import {
 import type { Size, Offset, TransformMatrix } from '../../ui/geometry.ts';
 import { RenderBox } from './object.ts';
 import type { RenderObject, TextBaseline, HitTestEntry } from './object.ts';
-import { BoxConstraints, taffyBounds } from './constraints.ts';
+import { BoxConstraints, bentoBounds } from './constraints.ts';
 import type { PaintingContext } from '../painting/context.ts';
 
 export interface RenderRotatedBoxOptions {
@@ -33,7 +33,7 @@ function turns(value: number): number {
 }
 export class RenderRotatedBox extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderRotatedBox';
+  static readonly bentoBoundaryLabel: string = 'RenderRotatedBox';
   private _quarterTurns: number;
   private readonly paintMatrix = new PublishedLayoutValue<TransformMatrix | undefined>(undefined);
   protected override get childCountLimit(): number {
@@ -65,7 +65,7 @@ export class RenderRotatedBox extends RenderBox {
   private rotation(c: BoxConstraints, child: Size | null = null) {
     return this.requiredLayoutSession.rotatedBox({
       turns: this.quarterTurns,
-      bounds: taffyBounds(c),
+      bounds: bentoBounds(c),
       child,
     });
   }

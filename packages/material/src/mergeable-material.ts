@@ -448,7 +448,7 @@ class MergeableMaterialBody extends ListBody {
 
 class RenderMergeableMaterialBody extends RenderListBody {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderMergeableMaterialBody';
+  static readonly bentoBoundaryLabel: string = 'RenderMergeableMaterialBody';
   private gaps: readonly boolean[] = [];
   private elevation = 0;
   private scale = 1;

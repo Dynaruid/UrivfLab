@@ -33,8 +33,8 @@ import { RenderBox } from '@urivf/core/framework/rendering/object';
 import type { RenderObject, HitTestEntry } from '@urivf/core/framework/rendering/object';
 import {
   BoxConstraints,
-  boxConstraintsFromTaffy,
-  taffyBounds,
+  boxConstraintsFromBento,
+  bentoBounds,
 } from '@urivf/core/framework/rendering/constraints';
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import { Offset } from '@urivf/core/ui/offset';
@@ -227,7 +227,7 @@ class TrailingEdgeAlign extends SingleChildRenderObjectWidget {
 }
 class RenderTrailingEdgeAlign extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderTrailingEdgeAlign';
+  static readonly bentoBoundaryLabel: string = 'RenderTrailingEdgeAlign';
   private readonly closedWidth = new PublishedLayoutValue<number | null>(null);
   constructor(
     private open: boolean,
@@ -251,7 +251,7 @@ class RenderTrailingEdgeAlign extends RenderProxyBox {
         this.closedWidth.value = this.child.size.width;
       const plan = yield* readLayout(
         this.requiredLayoutSession.trailingToolbar({
-          bounds: taffyBounds(constraints),
+          bounds: bentoBounds(constraints),
           child: this.child.size,
           closed_width: this.closedWidth.value ?? 0,
           rtl: this.direction === 'rtl',
@@ -282,7 +282,7 @@ class ToolbarItems extends MultiChildRenderObjectWidget {
 /** Source Material overflow layout; hidden children cannot paint, hit, or expose semantics. */
 class RenderToolbarItems extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderToolbarItems';
+  static readonly bentoBoundaryLabel: string = 'RenderToolbarItems';
   private readonly visible = new PublishedLayoutValue(new Set<RenderObject>());
   constructor(
     private open: boolean,
@@ -305,11 +305,11 @@ class RenderToolbarItems extends RenderBox {
       const children = this.children,
         nav = children[0];
       const session = this.requiredLayoutSession;
-      const bounds = taffyBounds(constraints);
+      const bounds = bentoBounds(constraints);
       const visible = new Set<RenderObject>();
       const sizes: Size[] = [];
       if (nav) {
-        const slot = boxConstraintsFromTaffy(
+        const slot = boxConstraintsFromBento(
           yield* readLayout(
             session.toolbarItemBounds({ bounds, height: this.open ? null : toolbarHeight }),
           ),
@@ -344,7 +344,7 @@ class RenderToolbarItems extends RenderBox {
       for (const index of plan.visible) visible.add(children[index]!);
       for (const { index, offset } of plan.positions) children[index]!.layoutOffset = offset;
       if (plan.stretch) {
-        const tight = boxConstraintsFromTaffy(plan.stretch);
+        const tight = boxConstraintsFromBento(plan.stretch);
         for (const index of plan.visible)
           if (index !== 0)
             yield* readLayout(children[index]!.layout(tight, { parentUsesSize: true }));

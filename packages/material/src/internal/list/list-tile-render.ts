@@ -15,7 +15,7 @@ import { SizedBox } from '@urivf/core/framework/widgets/basic';
 import { RenderBox as CoreRenderBox, RenderObject } from '@urivf/core/framework/rendering/object';
 import { RenderProxyBox } from '@urivf/core/framework/rendering/boxes';
 import type { TextBaseline, HitTestEntry } from '@urivf/core/framework/rendering/object';
-import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, bentoBounds } from '@urivf/core/framework/rendering/constraints';
 import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import type { Offset, Size, TransformMatrix } from '@urivf/core/ui/geometry';
 import {
@@ -54,7 +54,7 @@ interface TileSizes {
 }
 export class RenderListTile extends CoreRenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderListTile';
+  static readonly bentoBoundaryLabel: string = 'RenderListTile';
   constructor(private options: ListTileRenderOptions) {
     super();
   }
@@ -155,7 +155,7 @@ export class RenderListTile extends CoreRenderBox {
     return layoutSteps(this, function* () {
       const o = this.options,
         session = this.requiredLayoutSession;
-      const input = { bounds: taffyBounds(constraints), style: this.style };
+      const input = { bounds: bentoBounds(constraints), style: this.style };
       let plan = yield* readLayout(session.tilePlan({ ...input, leading: null, trailing: null }));
       const box = (b: typeof plan.icons) =>
         new BoxConstraints(b.min_width, b.max_width, b.min_height, b.max_height);

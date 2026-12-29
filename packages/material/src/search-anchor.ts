@@ -18,12 +18,12 @@ import type { EdgeInsetsGeometry } from '@urivf/core/framework/painting/edge-ins
 import { RoundedRectangleBorder } from '@urivf/core/framework/painting/rounded-rectangle-border';
 import { StadiumBorder } from '@urivf/core/framework/painting/stadium-border';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
-import type { TaffySession } from '@urivf/core/hosting/taffy';
+import type { BentoSession } from '@urivf/core/hosting/bento';
 import { afterLayout, type LayoutResult } from '@urivf/core/framework/rendering/layout-result';
 import {
   BoxConstraints,
-  taffyBounds,
-  boxConstraintsFromTaffy,
+  bentoBounds,
+  boxConstraintsFromBento,
 } from '@urivf/core/framework/rendering/constraints';
 import { SingleChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
@@ -1063,12 +1063,12 @@ class SearchViewLayout extends SingleChildLayoutDelegate {
   ) {
     super({ relayout: motion });
   }
-  plan(session: TaffySession, screen: Size, childHeight = 0, contentPadding = 0) {
+  plan(session: BentoSession, screen: Size, childHeight = 0, contentPadding = 0) {
     return session.searchPanel({
       screen,
       anchor: this.anchor,
       insets: this.insets,
-      limits: taffyBounds(this.limits),
+      limits: bentoBounds(this.limits),
       shrink: this.shrink,
       full: this.full,
       rtl: this.direction === 'rtl',
@@ -1079,7 +1079,7 @@ class SearchViewLayout extends SingleChildLayoutDelegate {
   }
   override getConstraintsForChild(c: BoxConstraints): LayoutResult<BoxConstraints> {
     return afterLayout(this.plan(this.layoutEngine, c.biggest), (p) =>
-      boxConstraintsFromTaffy(p.slot),
+      boxConstraintsFromBento(p.slot),
     );
   }
   override getPositionForChild(size: Size, child: Size): LayoutResult<Offset> {

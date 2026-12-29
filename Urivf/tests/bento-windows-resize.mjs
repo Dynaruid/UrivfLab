@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Drags the width of a Release Windows app window and reports every frame.
-//   node Urivf/tests/taffy-windows-resize.mjs <app.exe> [--from 900] [--to 1400] [--step 8]
+//   node Urivf/tests/bento-windows-resize.mjs <app.exe> [--from 900] [--to 1400] [--step 8]
 //     [--interval 16] [--label "<semantics label to open first>"] [--block <url pattern>]
 //     [--profile <file.cpuprofile>]  (a CPU profile of the first sweep)
 // The app must be built with URIVF_WEBVIEW_DEVTOOLS=1.
 import { spawn, execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { frameBreakdown, installFrameProbe } from './taffy-frame-intervals.mjs';
+import { frameBreakdown, installFrameProbe } from './bento-frame-intervals.mjs';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -20,7 +20,7 @@ const { values, positionals } = parseArgs({
     // Client coordinates to click first, as x,y. The semantics tree may be off on desktop.
     click: { type: 'string' },
     shot: { type: 'string' },
-    // URL patterns the WebView must fail to load, such as runtime/taffy.wasm.
+    // URL patterns the WebView must fail to load, such as runtime/bento.wasm.
     block: { type: 'string', multiple: true },
     rows: { type: 'boolean' },
     profile: { type: 'string' },

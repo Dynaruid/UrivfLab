@@ -171,7 +171,7 @@ export function twoDimensionalMoveTo(
 }
 export abstract class TwoDimensionalRenderHost extends RenderAbstractViewport<RenderBox> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'TwoDimensionalRenderHost';
+  static readonly bentoBoundaryLabel: string = 'TwoDimensionalRenderHost';
   private currentShowRequest: ShowRequest | null = null;
   constructor() {
     super({ childType: RenderBox });

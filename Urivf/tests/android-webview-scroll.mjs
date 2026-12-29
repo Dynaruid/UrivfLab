@@ -108,7 +108,7 @@ function observeDisplay(marker, eventType) {
 function instrumentLayout(key, pathMode, profile) {
   const root = window[key].root,
     pipeline = root.pipeline,
-    session = pipeline.taffy;
+    session = pipeline.bento;
   const restores = [],
     layouts = [];
   const wrap = (obj, name, make) => {
@@ -430,10 +430,10 @@ try {
         for (const [name, n] of Object.entries(row.commands))
           commands[name] = (commands[name] ?? 0) + n;
       if (pathMode === 'reserved')
-        assert.ok(commands.taffy_scroll_frame > 0, 'The reserved path did not run');
+        assert.ok(commands.bento_scroll_frame > 0, 'The reserved path did not run');
       if (pathMode === 'legacy')
         assert.equal(
-          commands.taffy_scroll_frame,
+          commands.bento_scroll_frame,
           undefined,
           'Reservation was active during the legacy comparison',
         );

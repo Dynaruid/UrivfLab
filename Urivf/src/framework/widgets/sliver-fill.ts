@@ -107,7 +107,7 @@ class SliverFractionalPadding extends SingleChildRenderObjectWidget {
 }
 class RenderSliverFractionalPadding extends RenderSliverEdgeInsetsPadding {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverFractionalPadding';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverFractionalPadding';
   private fraction: number;
   private resolvedExtent: number | undefined;
   private resolvedAxis: Axis | undefined;

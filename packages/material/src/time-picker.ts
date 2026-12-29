@@ -339,7 +339,7 @@ class DayPeriodInputPadding extends SingleChildRenderObjectWidget {
 
 class RenderDayPeriodInputPadding extends RenderButtonInputPadding {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderDayPeriodInputPadding';
+  static readonly bentoBoundaryLabel: string = 'RenderDayPeriodInputPadding';
   constructor(
     minimum: Size,
     public stacked: boolean,

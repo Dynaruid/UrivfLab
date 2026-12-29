@@ -53,7 +53,7 @@ import { ListenableBuilder } from './listenable-builder.ts';
 import { KeyedSubtree, Stack, Positioned, SizedBox } from './basic.ts';
 import { IgnorePointer } from './pointer-blocking.ts';
 import { RenderBox } from '../rendering/object.ts';
-import { type BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
+import { type BoxConstraints, bentoBounds } from '../rendering/constraints.ts';
 import type { ItemExtentBuilder } from '../rendering/sliver.ts';
 import { MatrixUtils } from '../painting/matrix-utils.ts';
 import { Matrix4 } from '../../math/matrix4.ts';
@@ -941,7 +941,7 @@ class _ReorderFeedback extends LeafRenderObjectWidget {
 }
 class _RenderReorderFeedback extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = '_RenderReorderFeedback';
+  static readonly bentoBoundaryLabel: string = '_RenderReorderFeedback';
   constructor(
     private target: Rect | null,
     private color: number,
@@ -955,7 +955,7 @@ class _RenderReorderFeedback extends RenderBox {
   }
   protected override performLayout(constraints: BoxConstraints) {
     return this.requiredLayoutSession.measuredSize({
-      bounds: taffyBounds(constraints),
+      bounds: bentoBounds(constraints),
       natural: { width: 0, height: 0 },
     });
   }

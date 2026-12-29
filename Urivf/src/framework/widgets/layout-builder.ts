@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from Flutter widgets/layout_builder.dart at the recorded pin.
-import { layoutMeasurements, type TaffySession } from '../../hosting/taffy.ts';
+import { layoutMeasurements, type BentoSession } from '../../hosting/bento.ts';
 import {
   afterLayout,
   layoutSteps,
@@ -10,7 +10,7 @@ import {
 } from '../rendering/layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import type { Constraints } from '../rendering/constraints.ts';
-import { BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
+import { BoxConstraints, bentoBounds } from '../rendering/constraints.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
 import { RenderBox } from '../rendering/object.ts';
 import type { RenderObject, TextBaseline } from '../rendering/object.ts';
@@ -267,7 +267,7 @@ abstract class BaseLayoutBuilderRender extends RenderAbstractLayoutBuilderMixin<
   RenderBox<RenderObject>
 >()(RenderObjectWithLayoutCallbackMixin(RenderProxyBox)) {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'BaseLayoutBuilderRender';
+  static readonly bentoBoundaryLabel: string = 'BaseLayoutBuilderRender';
   protected override computeMinIntrinsicWidth(_height: number): number {
     throw new Error(
       'LayoutBuilder cannot compute intrinsic dimensions without speculative tree mutation',
@@ -313,7 +313,7 @@ abstract class BaseLayoutBuilderRender extends RenderAbstractLayoutBuilderMixin<
       )
         return this.child ? constraints.constrain(natural) : constraints.biggest;
       return layoutMeasurements(this.requiredLayoutSession).measuredSize({
-        bounds: taffyBounds(constraints),
+        bounds: bentoBounds(constraints),
         natural,
       });
     });
@@ -321,12 +321,12 @@ abstract class BaseLayoutBuilderRender extends RenderAbstractLayoutBuilderMixin<
 }
 class _RenderLayoutBuilder extends BaseLayoutBuilderRender {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = '_RenderLayoutBuilder';
+  static readonly bentoBoundaryLabel: string = '_RenderLayoutBuilder';
   override get layoutInfo(): BoxConstraints {
     return this.constraints as BoxConstraints;
   }
 }
-type MeasureLayout<I> = (constraints: BoxConstraints, session: TaffySession) => LayoutResult<I>;
+type MeasureLayout<I> = (constraints: BoxConstraints, session: BentoSession) => LayoutResult<I>;
 /** Builds from a completed engine measurement within the ordinary layout builder scope. */
 export class MeasuredLayoutBuilder<I> extends AbstractLayoutBuilder<I> {
   constructor(
@@ -345,7 +345,7 @@ export class MeasuredLayoutBuilder<I> extends AbstractLayoutBuilder<I> {
 }
 class MeasuredBuilderRender<I> extends BaseLayoutBuilderRender {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'MeasuredBuilderRender';
+  static readonly bentoBoundaryLabel: string = 'MeasuredBuilderRender';
   private info!: I;
   constructor(public measure: MeasureLayout<I>) {
     super();

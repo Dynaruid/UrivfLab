@@ -593,7 +593,7 @@ class AutocompleteAnchor extends SingleChildRenderObjectWidget {
 
 class RenderAutocompleteAnchor extends RenderLeaderLayer {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderAutocompleteAnchor';
+  static readonly bentoBoundaryLabel: string = 'RenderAutocompleteAnchor';
   constructor(
     link: LayerLink,
     public onLayout: () => void,

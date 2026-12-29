@@ -19,7 +19,7 @@ import type { PaintingContext } from '@urivf/core/framework/painting/context';
 import { RoundedRectangleBorder } from '@urivf/core/framework/painting/rounded-rectangle-border';
 import { StadiumBorder } from '@urivf/core/framework/painting/stadium-border';
 import { valueEquals } from '@urivf/core/framework/painting/value-equality';
-import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, bentoBounds } from '@urivf/core/framework/rendering/constraints';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import type { RenderObject, TextBaseline } from '@urivf/core/framework/rendering/object';
 import { Directionality, MediaQuery } from '@urivf/core/framework/widgets/app-data';
@@ -539,7 +539,7 @@ class SegmentGroup extends MultiChildRenderObjectWidget {
 
 class SegmentGroupRender extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'SegmentGroupRender';
+  static readonly bentoBoundaryLabel: string = 'SegmentGroupRender';
   constructor(public options: GroupOptions) {
     super();
   }
@@ -547,7 +547,7 @@ class SegmentGroupRender extends RenderBox {
   private measure(constraints: BoxConstraints) {
     return layoutSteps(this, function* () {
       const session = this.requiredLayoutSession;
-      const bounds = taffyBounds(constraints);
+      const bounds = bentoBounds(constraints);
       const { horizontal, expanded, textDirection } = this.options;
       const input = { bounds, count: this.children.length, horizontal, expanded };
       let axis = yield* readLayout(session.segmentMain({ ...input, lengths: [] }));

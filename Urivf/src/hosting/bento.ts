@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import type { ScrollFrameRequest, ScrollFrameResult } from './taffy.generated.ts';
-import { bindSession, type Commands, type TaffySession } from './taffy-session.generated.ts';
-import { engineCommands, type TaffyEngine } from './taffy-web.generated.ts';
-import { admittedParagraphDemand, prepareLayoutPolicy } from './taffy-pipeline.ts';
-import { compareBox, compareSliver, delegateSize, measuredSize } from './taffy-local.ts';
-export { prepareLayoutPolicy } from './taffy-pipeline.ts';
-export type { TaffySession } from './taffy-session.generated.ts';
-export type { TaffyEngine } from './taffy-web.generated.ts';
+import type { ScrollFrameRequest, ScrollFrameResult } from './bento.generated.ts';
+import { bindSession, type Commands, type BentoSession } from './bento-session.generated.ts';
+import { engineCommands, type BentoEngine } from './bento-web.generated.ts';
+import { admittedParagraphDemand, prepareLayoutPolicy } from './bento-pipeline.ts';
+import { compareBox, compareSliver, delegateSize, measuredSize } from './bento-local.ts';
+export { prepareLayoutPolicy } from './bento-pipeline.ts';
+export type { BentoSession } from './bento-session.generated.ts';
+export type { BentoEngine } from './bento-web.generated.ts';
 /** The engine rejected a command. Its state is as it was before that command. */
-export class TaffyEngineError extends Error {
+export class BentoEngineError extends Error {
   constructor(
     message: string,
     /** The tree node whose rule or input was rejected, when a tree layout failed. */
     readonly node: number | null,
   ) {
     super(message);
-    this.name = 'TaffyEngineError';
+    this.name = 'BentoEngineError';
   }
 }
 
 /** Shared by the two transports. No timing or per-call allocation without a reader. */
-export function measureTaffyTransport(now: () => number) {
+export function measureBentoTransport(now: () => number) {
   const empty = () => ({
     calls: 0,
     requestBytes: 0,
@@ -73,7 +73,7 @@ export function measureTaffyTransport(now: () => number) {
 }
 
 type MeasurementOps = Pick<
-  TaffySession,
+  BentoSession,
   | 'prepareParagraph'
   | 'measuredSize'
   | 'editorWidth'
@@ -81,32 +81,32 @@ type MeasurementOps = Pick<
   | 'editorViewport'
   | 'editorBaseline'
 >;
-const measurementOps = new WeakMap<TaffySession, MeasurementOps>();
+const measurementOps = new WeakMap<BentoSession, MeasurementOps>();
 const frameSessions = new WeakMap<
-  TaffySession,
+  BentoSession,
   (read: () => ScrollFrameRequest) => ScrollFrameResult
 >();
-export function requestScrollFrame(session: TaffySession, read: () => ScrollFrameRequest) {
+export function requestScrollFrame(session: BentoSession, read: () => ScrollFrameRequest) {
   return frameSessions.get(session)!(read);
 }
-export function supportsScrollFrame(session: TaffySession) {
+export function supportsScrollFrame(session: BentoSession) {
   return !session.closed && frameSessions.has(session);
 }
 /** A session backed by the generated engine contract can reuse pure computation results. */
-export function isEngineLayoutSession(session: TaffySession): boolean {
+export function isEngineLayoutSession(session: BentoSession): boolean {
   return !session.closed && measurementOps.has(session);
 }
 
 // Renderers reuse a completed scalar Rust reply. Public session commands keep
 // their generation semantics, including for caller-supplied measurement hosts.
-export function layoutMeasurements(session: TaffySession): MeasurementOps {
+export function layoutMeasurements(session: BentoSession): MeasurementOps {
   return measurementOps.get(session) ?? session;
 }
 
-function cacheMeasurements(session: TaffySession): MeasurementOps {
+function cacheMeasurements(session: BentoSession): MeasurementOps {
   type Scalar = number | boolean | null;
   const coordinate = (n: Scalar) => (Object.is(n, -0) ? '-0' : String(n));
-  const limits = (b: import('./taffy.generated.ts').Bounds) => [
+  const limits = (b: import('./bento.generated.ts').Bounds) => [
     b.min_width,
     b.max_width,
     b.min_height,
@@ -119,7 +119,7 @@ function cacheMeasurements(session: TaffySession): MeasurementOps {
     const cache = new Map<string, T>();
     const copy = (value: T): T => (typeof value === 'number' ? value : Object.assign({}, value));
     return (input: I) => {
-      if (session.closed) throw new Error('Taffy session is closed');
+      if (session.closed) throw new Error('Bento session is closed');
       const key = fields(input).map(coordinate).join('/');
       const hit = cache.get(key);
       if (hit !== undefined) return copy(hit);
@@ -131,7 +131,7 @@ function cacheMeasurements(session: TaffySession): MeasurementOps {
       return save(operation(input));
     };
   }
-  const widths = new Map<string, import('./taffy.generated.ts').ParagraphDemand>();
+  const widths = new Map<string, import('./bento.generated.ts').ParagraphDemand>();
   const heights = new Map<string, boolean>();
   function remember<T>(cache: Map<string, T>, key: string, value: T) {
     if (cache.size >= 512 && !cache.has(key)) cache.delete(cache.keys().next().value!);
@@ -140,7 +140,7 @@ function cacheMeasurements(session: TaffySession): MeasurementOps {
   const axisKey = (min: number, max: number) => coordinate(min) + '/' + coordinate(max);
   return {
     prepareParagraph(q) {
-      if (session.closed) throw new Error('Taffy session is closed');
+      if (session.closed) throw new Error('Bento session is closed');
       const b = q.bounds;
       const width =
         axisKey(b.min_width, b.max_width) +
@@ -154,7 +154,7 @@ function cacheMeasurements(session: TaffySession): MeasurementOps {
       const known = widths.get(width);
       const heightRule = heights.get(height);
       if (known && heightRule !== undefined) return { ...known, accept_natural_height: heightRule };
-      const save = (value: import('./taffy.generated.ts').ParagraphDemand) => {
+      const save = (value: import('./bento.generated.ts').ParagraphDemand) => {
         remember(widths, width, { ...value });
         remember(heights, height, value.accept_natural_height);
         return value;
@@ -197,15 +197,15 @@ function cacheMeasurements(session: TaffySession): MeasurementOps {
 }
 
 /** A session over engine commands that answer before they return. */
-export function createTaffySession(
+export function createBentoSession(
   commands: Commands,
   release: () => void = () => {},
-): TaffySession {
+): BentoSession {
   let closed = false;
   let generation = 0;
   function nextGeneration() {
-    if (closed) throw new Error('Taffy session is closed');
-    if (generation === 0xffffffff) throw new Error('Taffy session exhausted its generations');
+    if (closed) throw new Error('Bento session is closed');
+    if (generation === 0xffffffff) throw new Error('Bento session exhausted its generations');
     return ++generation;
   }
   const call = <T>(operation: (generation: number) => T): T => operation(nextGeneration());
@@ -223,7 +223,7 @@ export function createTaffySession(
   const open =
     <I, O>(rule: (input: I) => O) =>
     (input: I) => {
-      if (closed) throw new Error('Taffy session is closed');
+      if (closed) throw new Error('Bento session is closed');
       return rule(input);
     };
   Object.assign(session, {
@@ -243,10 +243,10 @@ export function createTaffySession(
 
 /** A session over an engine instance: the WASM module in the page or WebView. */
 export function createEngineSession(
-  engine: TaffyEngine,
+  engine: BentoEngine,
   options: { readonly release?: () => void } = {},
-): TaffySession {
-  const session = createTaffySession(engineCommands(engine), options.release);
+): BentoSession {
+  const session = createBentoSession(engineCommands(engine), options.release);
   prepareLayoutPolicy(session);
   return session;
 }

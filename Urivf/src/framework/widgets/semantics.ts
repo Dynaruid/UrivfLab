@@ -344,7 +344,7 @@ export class SliverSemantics extends _SemanticsBase {
 }
 class RenderSemantics extends RenderSemanticsAnnotations {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSemantics';
+  static readonly bentoBoundaryLabel: string = 'RenderSemantics';
   protected override markNeedsPaintAfterLayout(): void {
     if (
       this.hasStaticLayoutSemantics(

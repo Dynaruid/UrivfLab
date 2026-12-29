@@ -31,7 +31,7 @@ import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import { RoundedSuperellipseBorder } from '@urivf/core/framework/painting/rounded-superellipse-border';
 import {
   BoxConstraints,
-  boxConstraintsFromTaffy,
+  boxConstraintsFromBento,
 } from '@urivf/core/framework/rendering/constraints';
 import { MultiChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
@@ -491,7 +491,7 @@ class ContextMenuLayout extends MultiChildLayoutDelegate {
         }),
       );
       const sheet = yield* readLayout(
-        this.layoutChild('sheet', boxConstraintsFromTaffy(plan.sheet)),
+        this.layoutChild('sheet', boxConstraintsFromBento(plan.sheet)),
       );
       const location = this.route.location;
       const placement = yield* readLayout(

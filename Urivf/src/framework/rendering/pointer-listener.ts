@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Flutter rendering/proxy_box.dart, with Urivf's logical render hit-test builder.
-import { registerTaffyBox } from './taffy-tree.ts';
+import { registerBentoBox } from './bento-tree.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { RenderProxyBox } from './boxes.ts';
 import { RenderBox } from './object.ts';
@@ -60,7 +60,7 @@ export class HitTestBehavior {
 }
 export abstract class RenderProxyBoxWithHitTestBehavior extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderProxyBoxWithHitTestBehavior';
+  static readonly bentoBoundaryLabel: string = 'RenderProxyBoxWithHitTestBehavior';
   private behaviorValue: HitTestBehavior;
   constructor({
     behavior = HitTestBehavior.deferToChild,
@@ -135,9 +135,9 @@ export interface RenderPointerListenerOptions extends PointerListenerCallbacks {
 }
 export class RenderPointerListener extends RenderProxyBoxWithHitTestBehavior {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderPointerListener';
+  static readonly bentoBoundaryLabel: string = 'RenderPointerListener';
   static {
-    registerTaffyBox(
+    registerBentoBox(
       this.prototype,
       () => ({}),
       undefined,

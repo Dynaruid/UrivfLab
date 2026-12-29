@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed Flutter rendering/wrap.dart; provenance and deliberate pin corrections are in upstream/flutter-coverage.json.
-import { managedBoxLayout, managedBoxQuery, registerTaffyBox } from './taffy-tree.ts';
+import { managedBoxLayout, managedBoxQuery, registerBentoBox } from './bento-tree.ts';
 import { execution } from './layout-context.ts';
 import { invariant } from '../../foundation/errors.ts';
-import type { TaffySession } from '../../hosting/taffy.ts';
+import type { BentoSession } from '../../hosting/bento.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import type { Size, Offset } from '../../ui/geometry.ts';
 import type { PaintingContext } from '../painting/context.ts';
@@ -22,7 +22,7 @@ export type WrapCrossAlignment = 'start' | 'end' | 'center';
 export type WrapClipBehavior = 'none' | 'antiAlias';
 export interface RenderWrapOptions {
   readonly children?: readonly RenderBox<RenderObject>[];
-  readonly taffy?: TaffySession;
+  readonly bento?: BentoSession;
   readonly direction?: 'horizontal' | 'vertical';
   readonly alignment?: WrapAlignment;
   readonly spacing?: number;
@@ -66,7 +66,7 @@ const wireAlignment = {
 } as const;
 export class RenderWrap extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderWrap';
+  static readonly bentoBoundaryLabel: string = 'RenderWrap';
   private axis: 'horizontal' | 'vertical';
   private mainAlignment: WrapAlignment;
   private gap: number;
@@ -77,7 +77,7 @@ export class RenderWrap extends RenderBox {
   private verticalFlow: 'up' | 'down';
   private clipping: WrapClipBehavior;
   static {
-    registerTaffyBox(
+    registerBentoBox(
       this.prototype,
       (node, dry) => {
         if (!dry) node.validateDirections();
@@ -109,7 +109,7 @@ export class RenderWrap extends RenderBox {
   private visualOverflow = false;
   constructor(options: RenderWrapOptions = {}) {
     super();
-    if (options.taffy) this.setLayoutSession(options.taffy);
+    if (options.bento) this.setLayoutSession(options.bento);
     this.axis = choice(options.direction ?? 'horizontal', ['horizontal', 'vertical']);
     this.mainAlignment = choice(options.alignment ?? 'start', alignments);
     this.gap = finite(options.spacing ?? 0);
@@ -243,7 +243,7 @@ export class RenderWrap extends RenderBox {
     return layoutSteps(this, function* () {
       if (position) this.validateDirections();
       const session = this.layoutSession;
-      invariant(session, 'missing-taffy-session', 'Wrap requires a Taffy layout session');
+      invariant(session, 'missing-bento-session', 'Wrap requires a Bento layout session');
       const horizontal = this.axis === 'horizontal';
       const inner = horizontal
         ? new BoxConstraints(0, constraints.maxWidth)
@@ -267,8 +267,8 @@ export class RenderWrap extends RenderBox {
       return afterLayout(result, (value) => {
         invariant(
           value.offsets.length === sizes.length,
-          'taffy-wrap-offsets',
-          'Taffy returned an incorrect number of Wrap offsets',
+          'bento-wrap-offsets',
+          'Bento returned an incorrect number of Wrap offsets',
         );
         return { ...value, constraints: inner };
       });

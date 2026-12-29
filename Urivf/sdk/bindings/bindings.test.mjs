@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { execute } from '../tooling/cli/src/commands.mjs';
-import { generateBindings, generateTaffyBindings } from './generate.mjs';
+import { generateBindings, generateBentoBindings } from './generate.mjs';
 import { invokeBinding } from './client.js';
 import { tauriBuiltins, wasmBuiltins } from '../src/backends/generated/builtins.ts';
 
@@ -236,33 +236,33 @@ test('the policy client binds the platform entry point and validates both transp
   assert.equal(checks, 2);
 });
 
-test('Taffy layout contract changes invalidate the generated packets and the engine adapter', () => {
-  const workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'urivf-taffy-schema-')));
+test('Bento layout contract changes invalidate the generated packets and the engine adapter', () => {
+  const workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'urivf-bento-schema-')));
   try {
-    for (const folder of ['engine/taffy/src', 'src/hosting'])
+    for (const folder of ['engine/bento/src', 'src/hosting'])
       fs.mkdirSync(path.join(workspace, folder), { recursive: true });
-    const input = path.join(workspace, 'engine/taffy/src/urivf_commands.rs');
+    const input = path.join(workspace, 'engine/bento/src/urivf_commands.rs');
     const declare = (field) =>
       fs.writeFileSync(
         input,
-        'pub const NAMESPACE:&str="urivf.taffy";\n' +
+        'pub const NAMESPACE:&str="urivf.bento";\n' +
           'pub struct Sample { pub ' +
           field +
           ': f64 }\n' +
           'pub fn measure(input:Sample)->Result<Sample,BackendError>{Ok(input)}\n',
       );
     declare('height');
-    generateTaffyBindings({ workspace });
-    generateTaffyBindings({ workspace, check: true });
+    generateBentoBindings({ workspace });
+    generateBentoBindings({ workspace, check: true });
     const read = (file) => fs.readFileSync(path.join(workspace, file), 'utf8');
-    const old = read('src/hosting/taffy.generated.ts');
+    const old = read('src/hosting/bento.generated.ts');
     declare('width');
-    assert.throws(() => generateTaffyBindings({ workspace, check: true }), /stale/);
-    generateTaffyBindings({ workspace });
-    assert.notEqual(read('src/hosting/taffy.generated.ts'), old);
-    assert.match(read('engine/taffy/bindings/packet.rs'), /width/);
-    assert.match(read('src/hosting/taffy-web.generated.ts'), /measure/);
-    generateTaffyBindings({ workspace, check: true });
+    assert.throws(() => generateBentoBindings({ workspace, check: true }), /stale/);
+    generateBentoBindings({ workspace });
+    assert.notEqual(read('src/hosting/bento.generated.ts'), old);
+    assert.match(read('engine/bento/bindings/packet.rs'), /width/);
+    assert.match(read('src/hosting/bento-web.generated.ts'), /measure/);
+    generateBentoBindings({ workspace, check: true });
   } finally {
     fs.rmSync(workspace, { recursive: true, force: true });
   }

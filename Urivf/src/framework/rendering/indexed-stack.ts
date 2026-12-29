@@ -25,7 +25,7 @@ export interface RenderIndexedStackOptions extends RenderStackOptions {
 }
 export class RenderIndexedStack extends RenderStack {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderIndexedStack';
+  static readonly bentoBoundaryLabel: string = 'RenderIndexedStack';
   private _index: number | null;
   constructor(options: RenderIndexedStackOptions = {}) {
     const { children, ...stackOptions } = options,

@@ -3,7 +3,7 @@
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import type { Size, Offset } from '../../ui/geometry.ts';
-import { BoxConstraints, taffyBounds } from './constraints.ts';
+import { BoxConstraints, bentoBounds } from './constraints.ts';
 import { RenderBox, ContainerBoxParentData } from './object.ts';
 import type { RenderObject, TextBaseline } from './object.ts';
 export type ListBodyAxisDirection = 'right' | 'left' | 'up' | 'down';
@@ -19,7 +19,7 @@ interface Measurement {
 }
 export class RenderListBody extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderListBody';
+  static readonly bentoBoundaryLabel: string = 'RenderListBody';
   private axis: ListBodyAxisDirection;
   constructor(options: RenderListBodyOptions = {}) {
     super();
@@ -67,7 +67,7 @@ export class RenderListBody extends RenderBox {
         'ListBody requires finite space along its cross axis',
       );
       const request = {
-        bounds: taffyBounds(constraints),
+        bounds: bentoBounds(constraints),
         horizontal,
         reverse: this.axis === 'up' || this.axis === 'left',
       };

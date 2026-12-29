@@ -344,7 +344,7 @@ impl BoxNode {
                     .any(|v| !v.is_finite() || *v < 0.0)
             })
         {
-            return Err("invalid Taffy box node");
+            return Err("invalid Bento box node");
         }
         Ok(())
     }
@@ -731,7 +731,7 @@ impl Pass<'_> {
     }
     fn measure_node(&mut self, id: u32, bounds: Bounds) -> Result<Size, Evaluation> {
         if self.removed.contains(&id) || !bounds.valid(true) {
-            return Err("invalid Taffy tree input".into());
+            return Err("invalid Bento tree input".into());
         }
         if !self.dry && !self.dirty.contains(&id) {
             if let Some(previous) = self.tree.measured.get(&id).filter(|g| g.bounds == bounds) {
@@ -739,14 +739,14 @@ impl Pass<'_> {
             }
         }
         if self.path.len() >= 512 || !self.path.insert(id) {
-            return Err("cyclic or excessively deep Taffy subtree".into());
+            return Err("cyclic or excessively deep Bento subtree".into());
         }
         self.visited += 1;
         let node = self
             .changed
             .get(&id)
             .or_else(|| self.tree.nodes.get(&id))
-            .ok_or("unknown Taffy node")?
+            .ok_or("unknown Bento node")?
             .clone();
         let mut overflow_extent = 0.0;
         let (size, overflow) = if node.external_revision.is_some() {
@@ -978,7 +978,7 @@ impl Pass<'_> {
             )
         };
         if !size.width.is_finite() || !size.height.is_finite() {
-            return Err("unbounded Taffy box size".into());
+            return Err("unbounded Bento box size".into());
         }
         self.path.remove(&id);
         let offset = self
@@ -1022,7 +1022,7 @@ impl Pass<'_> {
             return Ok(size);
         }
         if !size.width.is_finite() || !size.height.is_finite() {
-            return Err("unbounded Taffy box size".into());
+            return Err("unbounded Bento box size".into());
         }
         let Size { width, height } = size;
         let zero = Size {
@@ -1455,12 +1455,12 @@ impl Tree {
         } = self
             .pending
             .remove(&reply.handle)
-            .ok_or("invalid Taffy tree resume handle")?;
+            .ok_or("invalid Bento tree resume handle")?;
         if reply.cancel {
             return Ok(TreeResult::pending(0, Vec::new()));
         }
         if demands.len() != reply.measured.len() {
-            return Err("invalid Taffy tree resume count");
+            return Err("invalid Bento tree resume count");
         }
         for (d, s) in demands.into_iter().zip(reply.measured) {
             answers.entry(d.id).or_default().push((d, s));
@@ -1478,7 +1478,7 @@ impl Tree {
                 return Err(error);
             }
             if removed.contains(&node.id) || changed.insert(node.id, node).is_some() {
-                return Err("duplicate Taffy update");
+                return Err("duplicate Bento update");
             }
         }
         let mut dirty = self.measured_ancestors(&answers);
@@ -1501,7 +1501,7 @@ impl Tree {
                         *old != id && !changed.contains_key(old) && !removed.contains(old)
                     })
                 {
-                    return Err("invalid Taffy child ownership");
+                    return Err("invalid Bento child ownership");
                 }
             }
         }
@@ -1513,7 +1513,7 @@ impl Tree {
                     break;
                 };
                 if depth == 512 {
-                    return Err("cyclic or excessively deep Taffy tree");
+                    return Err("cyclic or excessively deep Bento tree");
                 }
                 current = attached
                     .get(&node)
@@ -1569,7 +1569,7 @@ impl Tree {
                 self.next_handle = self
                     .next_handle
                     .checked_add(1)
-                    .ok_or("Taffy tree handles exhausted")?;
+                    .ok_or("Bento tree handles exhausted")?;
                 self.pending.insert(
                     self.next_handle,
                     PendingTree {

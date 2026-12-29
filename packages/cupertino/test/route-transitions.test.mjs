@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import { testLayoutSession } from '../../../Urivf/tests/taffy-test-session.mjs';
+import { testLayoutSession } from '../../../Urivf/tests/bento-test-session.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FoundationPlatform } from '@urivf/core/foundation/platform';
@@ -60,7 +60,7 @@ for (const [Route, axis, finalPosition] of [
       );
       const pipeline = new PipelineOwner({
         accessibilityEnabled: false,
-        taffy: testLayoutSession(),
+        bento: testLayoutSession(),
       });
       const gestures = new GestureBinding({
         devicePixelRatioForView: () => media.scale,

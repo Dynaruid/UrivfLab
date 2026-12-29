@@ -12,8 +12,8 @@ import { Cubic } from '@urivf/core/framework/animation/curves';
 import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import {
   BoxConstraints,
-  taffyBounds,
-  boxConstraintsFromTaffy,
+  bentoBounds,
+  boxConstraintsFromBento,
 } from '@urivf/core/framework/rendering/constraints';
 import {
   RenderCustomSingleChildLayoutBox,
@@ -427,11 +427,11 @@ class ExpandedTitleLayout extends SingleChildLayoutDelegate {
       return constraints.widthConstraints().deflate(this.padding);
     return afterLayout(
       this.layoutEngine.titleBarBounds({
-        bounds: taffyBounds(constraints),
+        bounds: bentoBounds(constraints),
         height: null,
         padding: this.padding,
       }),
-      boxConstraintsFromTaffy,
+      boxConstraintsFromBento,
     );
   }
 
@@ -462,7 +462,7 @@ class ExpandedTitleBox extends CustomSingleChildLayout {
 
 class RenderExpandedTitleBox extends RenderCustomSingleChildLayoutBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderExpandedTitleBox';
+  static readonly bentoBoundaryLabel: string = 'RenderExpandedTitleBox';
   private get padding(): EdgeInsets {
     return (this.delegate as ExpandedTitleLayout).padding;
   }

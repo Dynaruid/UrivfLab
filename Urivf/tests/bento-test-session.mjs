@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import fs from 'node:fs';
 import { after } from 'node:test';
-import { webTaffySession } from '@urivf/core/hosting/taffy-web';
+import { webBentoSession } from '@urivf/core/hosting/bento-web';
 
 const module = new WebAssembly.Module(
-  fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/taffy.wasm'))),
+  fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/bento.wasm'))),
 );
 export function testLayoutSession() {
-  const view = webTaffySession(module);
+  const view = webBentoSession(module);
   after(() => view.close());
   return view;
 }

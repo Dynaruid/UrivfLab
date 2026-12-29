@@ -15,7 +15,7 @@ import type { Rect, SemanticsNode } from '../../ui/types.ts';
  * Native collection/reader announcements require their provider mappings. */
 export class RenderIndexedSemantics extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderIndexedSemantics';
+  static readonly bentoBoundaryLabel: string = 'RenderIndexedSemantics';
   protected override markNeedsPaintAfterLayout(): void {
     if (
       this.hasStaticLayoutSemantics(

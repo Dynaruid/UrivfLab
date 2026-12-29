@@ -6,12 +6,12 @@ import { sha256 } from '@urivf/tooling-contracts/node-files';
 import { cargoArguments, cargoBuild, cargoTarget } from './rust-wasm.mjs';
 import { workspaceRoot } from './sdk-lock.mjs';
 
-const engine = path.join(workspaceRoot, 'Urivf/engine/taffy');
+const engine = path.join(workspaceRoot, 'Urivf/engine/bento');
 
 /** Location of the engine inside the core package output. */
-export const taffyOutput = 'hosting/taffy.wasm';
+export const bentoOutput = 'hosting/bento.wasm';
 
-export function taffyBuildInputs() {
+export function bentoBuildInputs() {
   return [
     sha256(import.meta.filename),
     ...rustInputFiles(engine).map((file) => [path.relative(engine, file), sha256(file)]),
@@ -24,7 +24,7 @@ export function taffyBuildInputs() {
 }
 
 /** Compile the engine and return the built module. */
-export function buildWebTaffy() {
+export function buildWebBento() {
   capture('cargo', cargoArguments, { cwd: engine, timeout: 1_200_000 });
-  return path.join(cargoTarget, wasmTarget, 'release/urivf_taffy.wasm');
+  return path.join(cargoTarget, wasmTarget, 'release/urivf_bento.wasm');
 }

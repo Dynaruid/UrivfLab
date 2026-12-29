@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Reviewed Flutter custom_paint.dart semantics; exact selections are in upstream metadata.
-import { registerTaffyBox } from './taffy-tree.ts';
+import { registerBentoBox } from './bento-tree.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { invariant } from '../../foundation/errors.ts';
 import { Listenable } from '../../foundation/notifier.ts';
@@ -41,7 +41,7 @@ import { fullTransform } from '../../ui/geometry.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import { RenderProxyBox } from './boxes.ts';
 import type { RenderBox, RenderObject, HitTestEntry, PipelineOwner } from './object.ts';
-import { BoxConstraints, taffyBounds } from './constraints.ts';
+import { BoxConstraints, bentoBounds } from './constraints.ts';
 import { withRenderPaint, assertOutsideRenderPaint } from './phase.ts';
 
 export type CustomPainterProperties = Omit<SemanticsNode, 'id' | 'bounds' | 'children'>;
@@ -240,9 +240,9 @@ export interface RenderCustomPaintOptions {
 }
 export class RenderCustomPaint extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderCustomPaint';
+  static readonly bentoBoundaryLabel: string = 'RenderCustomPaint';
   static {
-    registerTaffyBox(
+    registerBentoBox(
       this.prototype,
       () => ({}),
       undefined,
@@ -919,7 +919,7 @@ export class RenderCustomPaint extends RenderProxyBox {
   }
   protected computeSizeForNoChild(constraints: BoxConstraints): LayoutResult<Size> {
     return this.requiredLayoutSession.measuredSize({
-      bounds: taffyBounds(constraints),
+      bounds: bentoBounds(constraints),
       natural: this.preference,
     });
   }

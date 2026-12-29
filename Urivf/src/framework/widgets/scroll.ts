@@ -16,7 +16,7 @@ import type { PointerSignalEvent } from '../gestures/events.ts';
 import type { Rect } from '../../ui/types.ts';
 import type { Key } from '../../foundation/key.ts';
 import { ValueKey } from '../../foundation/key.ts';
-import { BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
+import { BoxConstraints, bentoBounds } from '../rendering/constraints.ts';
 import { RenderBox } from '../rendering/object.ts';
 import type { PaintingContext } from '../painting/context.ts';
 import { Ticker } from '../animation/ticker.ts';
@@ -680,7 +680,7 @@ class PageViewport extends RenderObjectWidget {
 }
 class RenderPageViewport extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderPageViewport';
+  static readonly bentoBoundaryLabel: string = 'RenderPageViewport';
   protected override get childCountLimit(): number {
     return 1;
   }
@@ -714,7 +714,7 @@ class RenderPageViewport extends RenderBox {
       );
       const { size, maximum } = yield* readLayout(
         this.requiredLayoutSession.pageBox({
-          bounds: taffyBounds(constraints),
+          bounds: bentoBounds(constraints),
           child: child?.size ?? { width: 0, height: 0 },
         }),
       );
@@ -936,7 +936,7 @@ class SliverViewport extends RenderObjectWidget {
 }
 class RenderSliverList extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverList';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverList';
   configuration!: SliverViewport;
   override get clips(): boolean {
     return true;
@@ -960,7 +960,7 @@ class RenderSliverList extends RenderBox {
       // replacement. Every bounded live child needs valid geometry before paint.
       const plan = yield* readLayout(
         this.requiredLayoutSession.lazyItems({
-          bounds: taffyBounds(constraints),
+          bounds: bentoBounds(constraints),
           extent,
           height,
           offset,

@@ -19,7 +19,7 @@ import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import type { EdgeInsetsGeometry } from '@urivf/core/framework/painting/edge-insets';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import { valueEquals } from '@urivf/core/framework/painting/value-equality';
-import { BoxConstraints, taffyBounds } from '@urivf/core/framework/rendering/constraints';
+import { BoxConstraints, bentoBounds } from '@urivf/core/framework/rendering/constraints';
 import { RenderBox } from '@urivf/core/framework/rendering/object';
 import type { RenderObject } from '@urivf/core/framework/rendering/object';
 import { HitTestBehavior } from '@urivf/core/framework/rendering/pointer-listener';
@@ -345,7 +345,7 @@ class SegmentStrip extends MultiChildRenderObjectWidget {
 
 class RenderSegmentStrip extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSegmentStrip';
+  static readonly bentoBoundaryLabel: string = 'RenderSegmentStrip';
   private readonly paths = new PublishedLayoutValue<readonly (Path | null)[]>([]);
   constructor(private style: SegmentStrip) {
     super();
@@ -377,7 +377,7 @@ class RenderSegmentStrip extends RenderBox {
   }
   private measure(constraints: BoxConstraints) {
     return layoutSteps(this, function* () {
-      const bounds = taffyBounds(constraints);
+      const bounds = bentoBounds(constraints);
       const widths = yield* readLayout(
         mapLayout(this.children, (c) => c.getMaxIntrinsicWidth(Infinity)),
       );

@@ -2,7 +2,7 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from pinned rendering/image.dart; the setter takes ownership of its Image handle.
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
-import { taffyBounds } from './taffy-tree.ts';
+import { bentoBounds } from './bento-tree.ts';
 import { invariant } from '../../foundation/errors.ts';
 import type { ValueListenable } from '../../foundation/notifier.ts';
 import type { DiagnosticPropertiesBuilder } from '../../foundation/diagnostics.ts';
@@ -48,7 +48,7 @@ function failures(errors: unknown[], message: string): void {
 }
 export class RenderImage extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderImage';
+  static readonly bentoBoundaryLabel: string = 'RenderImage';
   private value: Image | null = null;
   private w: number | null = null;
   private h: number | null = null;
@@ -326,9 +326,9 @@ export class RenderImage extends RenderBox {
   }
   private sizeForConstraints(constraints: BoxConstraints): LayoutResult<Size> {
     const session = this.layoutSession;
-    invariant(session, 'missing-taffy-session', 'Image requires a Taffy layout session');
+    invariant(session, 'missing-bento-session', 'Image requires a Bento layout session');
     return session.layoutImage({
-      bounds: taffyBounds(constraints),
+      bounds: bentoBounds(constraints),
       width: this.w,
       height: this.h,
       pixels: this.value ? { width: this.value.width, height: this.value.height } : null,

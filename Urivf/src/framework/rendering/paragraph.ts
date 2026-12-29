@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import { layoutMeasurements } from '../../hosting/taffy.ts';
+import { layoutMeasurements } from '../../hosting/bento.ts';
 // Copyright 2014 The Flutter Authors. All rights reserved.
-import { registerTaffyTextLeaf, taffyBounds } from './taffy-tree.ts';
-import type { ParagraphDemand, TextPolicy, TextRow } from '../../hosting/taffy.generated.ts';
+import { registerBentoTextLeaf, bentoBounds } from './bento-tree.ts';
+import type { ParagraphDemand, TextPolicy, TextRow } from '../../hosting/bento.generated.ts';
 import { PublishedLayoutValue } from './layout-context.ts';
 import { layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import {
@@ -13,7 +13,7 @@ import {
   assertParentDataOffsetMutation,
 } from './object.ts';
 import type { RenderObject, HitTestEntry, TextBaseline } from './object.ts';
-import { BoxConstraints, boxConstraintsFromTaffy } from './constraints.ts';
+import { BoxConstraints, boxConstraintsFromBento } from './constraints.ts';
 import {
   setSemanticsTransportProperties,
   describeTransportActions,
@@ -205,7 +205,7 @@ export function RenderInlineChildrenContainerDefaults<
             }),
           }),
         );
-        const constraints = boxConstraintsFromTaffy(plan.child_bounds);
+        const constraints = boxConstraintsFromBento(plan.child_bounds);
         const dimensions: PlaceholderDimensions[] = [];
         for (const [index, child] of this.children.entries()) {
           const span = (child.parentData as TextParentData).span;
@@ -368,7 +368,7 @@ export function captureRichParagraphConfiguration(
 /** One engine paragraph with inline RenderBox children and scaled shared geometry. */
 export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(TransportParagraph) {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderRichParagraph';
+  static readonly bentoBoundaryLabel: string = 'RenderRichParagraph';
   protected override get childCountLimit(): number {
     return Infinity;
   }
@@ -627,8 +627,8 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
     return !this.textModelOff && !this.children.length && !this.configuration.placeholderCount;
   }
   private syncTextRows(): void {
-    if (this.textRowsRevision === this._taffyRevision) return;
-    this.textRowsRevision = this._taffyRevision;
+    if (this.textRowsRevision === this._bentoRevision) return;
+    this.textRowsRevision = this._bentoRevision;
     if (
       !this.textRows.length &&
       this.textMinIntrinsic === undefined &&
@@ -731,10 +731,10 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
     intrinsic: boolean,
   ): LayoutResult<ParagraphDemand> {
     const session = this.layoutSession;
-    invariant(session, 'missing-taffy-session', 'RichText requires a Taffy layout session');
+    invariant(session, 'missing-bento-session', 'RichText requires a Bento layout session');
     const options = this.configuration.paragraphOptions;
     return layoutMeasurements(session).prepareParagraph({
-      bounds: taffyBounds(constraints),
+      bounds: bentoBounds(constraints),
       soft_wrap: options?.softWrap !== false,
       ellipsis: options?.overflow === 'ellipsis',
       intrinsic,
@@ -851,7 +851,7 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
     return layoutSteps(this, function* () {
       const p = yield* readLayout(this.geometry(constraints, true));
       return layoutMeasurements(this.layoutSession!).measuredSize({
-        bounds: taffyBounds(constraints),
+        bounds: bentoBounds(constraints),
         natural: { width: p.width, height: p.height },
       });
     });
@@ -881,7 +881,7 @@ export class RenderRichParagraph extends RenderInlineChildrenContainerDefaults(T
       this.invalidateSelectionLayout();
       this.paragraph = (yield* readLayout(this.geometry(constraints, false))) as TextLayout;
       const boxes = this.painter.inlinePlaceholderBoxes ?? [];
-      const request = { bounds: taffyBounds(constraints), natural: this.painter.size };
+      const request = { bounds: bentoBounds(constraints), natural: this.painter.size };
       let size: Size;
       if (
         this.children.length &&
@@ -1598,9 +1598,9 @@ function sourceConfiguration(
 /** Source RenderParagraph API with explicit application text-engine ownership. */
 export class RenderParagraph extends RelayoutWhenSystemFontsChangeMixin(RenderRichParagraph) {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderParagraph';
+  static readonly bentoBoundaryLabel: string = 'RenderParagraph';
   static {
-    registerTaffyTextLeaf(this.prototype, {
+    registerBentoTextLeaf(this.prototype, {
       model: (node) => node._textModel(),
       version: (node) => node._textModelVersion(),
       disable: (node) => node._disableTextModel(),

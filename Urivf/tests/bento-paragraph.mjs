@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { runInThisContext } from 'node:vm';
 import { WebSkiaLibrary } from '@urivf/skia-web/library';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
-import { webTaffySession } from '@urivf/core/hosting/taffy-web';
+import { webBentoSession } from '@urivf/core/hosting/bento-web';
 import { PipelineOwner, RenderBox } from '@urivf/core/framework/rendering/object';
 import { RenderParagraph } from '@urivf/core/framework/rendering/paragraph';
 import { TextSpan } from '@urivf/core/framework/painting/text-span';
@@ -46,12 +46,12 @@ library.registerFont(
     new URL('../sdk/tooling/cli/templates/urivf-app/assets/NotoSansHebrew.ttf', import.meta.url),
   ),
 );
-const wasm = webTaffySession(
+const wasm = webBentoSession(
   new WebAssembly.Module(
-    fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/taffy.wasm'))),
+    fs.readFileSync(new URL(import.meta.resolve('@urivf/core/hosting/bento.wasm'))),
   ),
 );
-const owner = new PipelineOwner({ taffy: wasm });
+const owner = new PipelineOwner({ bento: wasm });
 const calls = [];
 class Inline extends RenderBox {
   performLayout(c) {

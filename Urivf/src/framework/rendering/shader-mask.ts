@@ -14,7 +14,7 @@ import type { PaintingContext } from '../painting/context.ts';
 export type ShaderCallback = (bounds: Rect) => Shader;
 export class RenderShaderMask extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderShaderMask';
+  static readonly bentoBoundaryLabel: string = 'RenderShaderMask';
   private callback: ShaderCallback;
   private mode: BlendMode;
   constructor({

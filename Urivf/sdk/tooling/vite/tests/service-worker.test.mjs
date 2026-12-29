@@ -191,7 +191,7 @@ test('the runtime of the renderer an app does not start with is optional', () =>
     'runtime/canvaskit.js',
     'runtime/canvaskit.wasm',
     'runtime/native-manifest.json',
-    'runtime/taffy.wasm',
+    'runtime/bento.wasm',
     'runtime/femtovg/manifest.json',
     'runtime/femtovg/femtovg-web.wasm',
     'runtime/graphite/manifest.json',

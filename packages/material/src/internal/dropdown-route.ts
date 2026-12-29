@@ -14,7 +14,7 @@ import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import { ImageConfiguration } from '@urivf/core/framework/painting/image-configuration';
 import type { TextStyle } from '@urivf/core/framework/painting/text-style';
 import { hashValues, valueEquals } from '@urivf/core/framework/painting/value-equality';
-import type { TaffySession } from '@urivf/core/hosting/taffy';
+import type { BentoSession } from '@urivf/core/hosting/bento';
 import {
   afterLayout,
   PublishedLayoutValue,
@@ -22,7 +22,7 @@ import {
 } from '@urivf/core/framework/rendering/layout-result';
 import {
   BoxConstraints,
-  boxConstraintsFromTaffy,
+  boxConstraintsFromBento,
 } from '@urivf/core/framework/rendering/constraints';
 import { CustomPainter } from '@urivf/core/framework/rendering/custom-paint';
 import { SingleChildLayoutDelegate } from '@urivf/core/framework/rendering/custom-layout';
@@ -80,7 +80,7 @@ const visible = new Threshold(0);
 class DropdownViewMetrics {
   constructor(
     readonly size: Size,
-    readonly session: TaffySession,
+    readonly session: BentoSession,
     readonly scroll: number,
   ) {}
   equals(other: unknown): boolean {
@@ -186,7 +186,7 @@ export class DropdownRoute<T> extends PageRoute<DropdownRouteResult<T>> {
 
   readonly selectedOffset = new PublishedLayoutValue(kMaterialListPadding.top);
   panel(
-    session: TaffySession,
+    session: BentoSession,
     screen: Size,
     button: Rect,
     direction: TextDirection,
@@ -265,7 +265,7 @@ class DropdownRouteLayout<T> extends SingleChildLayoutDelegate {
   override getConstraintsForChild(outer: BoxConstraints): LayoutResult<BoxConstraints> {
     return afterLayout(
       this.route.panel(this.layoutEngine, outer.biggest, this.button, this.direction),
-      (p) => boxConstraintsFromTaffy(p.slot),
+      (p) => boxConstraintsFromBento(p.slot),
     );
   }
   override getPositionForChild(size: Size, child: Size): LayoutResult<Offset> {
@@ -339,7 +339,7 @@ class DropdownRoutePage<T> extends StatefulWidget {
     readonly animation: Animation<number>,
     readonly button: Rect,
     readonly screen: Size,
-    readonly session: TaffySession,
+    readonly session: BentoSession,
     readonly direction: TextDirection,
     readonly initialScroll: number,
   ) {

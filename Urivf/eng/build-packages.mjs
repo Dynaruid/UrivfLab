@@ -2,7 +2,7 @@ import ts from 'typescript';
 import fs from 'node:fs';
 import path from 'node:path';
 import { shaderAssetImports } from './shader-assets.mjs';
-import { buildWebTaffy, taffyBuildInputs, taffyOutput } from './build-taffy.mjs';
+import { buildWebBento, bentoBuildInputs, bentoOutput } from './build-bento.mjs';
 import { buildWebFemtovg, femtovgBuildInputs } from './build-femtovg.mjs';
 import { buildBindingParser, sdkBindings } from './build-bindings.mjs';
 import { buildModeReads } from './build-mode-reads.mjs';
@@ -25,10 +25,10 @@ const engines = new Map([
   [
     '@urivf/core',
     {
-      name: 'Taffy',
-      stage: 'taffy-wasm',
-      inputs: taffyBuildInputs,
-      install: (directory) => fs.copyFileSync(buildWebTaffy(), path.join(directory, taffyOutput)),
+      name: 'Bento',
+      stage: 'bento-wasm',
+      inputs: bentoBuildInputs,
+      install: (directory) => fs.copyFileSync(buildWebBento(), path.join(directory, bentoOutput)),
     },
   ],
   [

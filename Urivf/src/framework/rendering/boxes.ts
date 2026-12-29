@@ -2,14 +2,14 @@
 // Copyright 2014 The Flutter Authors. All rights reserved.
 import {
   managedBoxLayout,
-  registerTaffyBox,
+  registerBentoBox,
   singleBoxLayout,
   singlePlacement,
-  taffyBounds,
-  taffyRule,
-} from './taffy-tree.ts';
-import { measureFlex } from './taffy-flex.ts';
-import { layoutMeasurements } from '../../hosting/taffy.ts';
+  bentoBounds,
+  bentoRule,
+} from './bento-tree.ts';
+import { measureFlex } from './bento-flex.ts';
+import { layoutMeasurements } from '../../hosting/bento.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 import { PublishedLayoutValue } from './layout-context.ts';
 import { invariant } from '../../foundation/errors.ts';
@@ -57,12 +57,12 @@ import { BoxDecoration } from '../painting/box-decoration.ts';
 import { BorderRadius } from '../painting/border-radius.ts';
 import { ImageConfiguration } from '../painting/image-configuration.ts';
 import { valueEquals } from '../painting/value-equality.ts';
-import type { StackSlot, FlexPolicy, ChildMeasurement } from '../../hosting/taffy.generated.ts';
+import type { StackSlot, FlexPolicy, ChildMeasurement } from '../../hosting/bento.generated.ts';
 export class RenderProxyBox extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderProxyBox';
+  static readonly bentoBoundaryLabel: string = 'RenderProxyBox';
   static {
-    registerTaffyBox(this.prototype, () => ({}));
+    registerBentoBox(this.prototype, () => ({}));
   }
   protected override get childCountLimit(): number {
     return 1;
@@ -108,9 +108,9 @@ export class RenderProxyBox extends RenderBox {
 }
 export class RenderConstrainedBox extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderConstrainedBox';
+  static readonly bentoBoundaryLabel: string = 'RenderConstrainedBox';
   static {
-    registerTaffyBox(this.prototype, (node) => ({ constrained: taffyBounds(node.extra) }));
+    registerBentoBox(this.prototype, (node) => ({ constrained: bentoBounds(node.extra) }));
   }
   private extra: BoxConstraints;
   constructor(additional: BoxConstraints = new BoxConstraints(), child?: RenderBox<RenderObject>) {
@@ -169,7 +169,7 @@ export class RenderConstrainedBox extends RenderProxyBox {
   }
   protected override computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return singleBoxLayout(this, this.child, constraints, true, this.layoutSession, {
-      constrained: taffyBounds(this.extra),
+      constrained: bentoBounds(this.extra),
     });
   }
   protected override computeDryBaseline(
@@ -180,15 +180,15 @@ export class RenderConstrainedBox extends RenderProxyBox {
   }
   protected override performLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return singleBoxLayout(this, this.child, constraints, false, this.layoutSession, {
-      constrained: taffyBounds(this.extra),
+      constrained: bentoBounds(this.extra),
     });
   }
 }
 export class RenderPadding extends RenderShiftedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderPadding';
+  static readonly bentoBoundaryLabel: string = 'RenderPadding';
   static {
-    registerTaffyBox(this.prototype, (node) => {
+    registerBentoBox(this.prototype, (node) => {
       const { left, top, right, bottom } = node._resolvedPadding;
       return { padding: { left, top, right, bottom } };
     });
@@ -311,7 +311,7 @@ export class RenderPadding extends RenderShiftedBox {
       if (!child) return null;
       const plan = yield* readLayout(
         singlePlacement(this.requiredLayoutSession, {
-          bounds: taffyBounds(constraints),
+          bounds: bentoBounds(constraints),
           padding: this._resolvedPadding,
           constrained: null,
           child: null,
@@ -335,9 +335,9 @@ export interface RenderPositionedBoxOptions extends RenderAligningShiftedBoxOpti
 }
 export class RenderPositionedBox extends RenderAligningShiftedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderPositionedBox';
+  static readonly bentoBoundaryLabel: string = 'RenderPositionedBox';
   static {
-    registerTaffyBox(
+    registerBentoBox(
       this.prototype,
       (node) => {
         const alignment = !node.child ? Alignment.center : node.resolvedAlignment;
@@ -497,7 +497,7 @@ export class RenderPositionedBox extends RenderAligningShiftedBox {
       }
       const size = yield* readLayout(
         this.requiredLayoutSession.alignSize({
-          bounds: taffyBounds(constraints),
+          bounds: bentoBounds(constraints),
           child: measured,
           width_factor: this.factorX ?? (this.shrinkToChild ? 1 : null),
           height_factor: this.factorY ?? (this.shrinkToChild ? 1 : null),
@@ -538,7 +538,7 @@ export class RenderPositionedBox extends RenderAligningShiftedBox {
 /** W5 constructor compatibility; new widgets use RenderPositionedBox. */
 export class RenderAlign extends RenderPositionedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderAlign';
+  static readonly bentoBoundaryLabel: string = 'RenderAlign';
 }
 export interface SizingChildOptions {
   readonly child?: RenderBox<RenderObject>;
@@ -591,10 +591,10 @@ const wetChild: ChildLayouter = (child, constraints) => {
 /** Limits only axes that arrive with an unbounded maximum. */
 export class RenderLimitedBox extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderLimitedBox';
+  static readonly bentoBoundaryLabel: string = 'RenderLimitedBox';
   static {
-    registerTaffyBox(this.prototype, (node) => ({
-      rule: taffyRule({
+    registerBentoBox(this.prototype, (node) => ({
+      rule: bentoRule({
         limit: { width: node.maxWidth, height: node.maxHeight },
       }),
     }));
@@ -645,7 +645,7 @@ export class RenderLimitedBox extends RenderProxyBox {
     return layoutSteps(this, function* () {
       const b = yield* readLayout(
         this.requiredLayoutSession.limitBounds({
-          bounds: taffyBounds(c),
+          bounds: bentoBounds(c),
           maximum: { width: this.maxWidth, height: this.maxHeight },
         }),
       );
@@ -654,7 +654,7 @@ export class RenderLimitedBox extends RenderProxyBox {
         ? yield* readLayout(layoutChild(this.child, inner))
         : inner.smallest;
       return layoutMeasurements(this.requiredLayoutSession).measuredSize({
-        bounds: taffyBounds(c),
+        bounds: bentoBounds(c),
         natural,
       });
     });
@@ -676,10 +676,10 @@ export interface RenderAspectRatioOptions extends SizingChildOptions {
 }
 export class RenderAspectRatio extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderAspectRatio';
+  static readonly bentoBoundaryLabel: string = 'RenderAspectRatio';
   static {
-    registerTaffyBox(this.prototype, (node) => ({
-      rule: taffyRule({ aspect: node.aspectRatio }),
+    registerBentoBox(this.prototype, (node) => ({
+      rule: bentoRule({ aspect: node.aspectRatio }),
     }));
   }
   private _aspectRatio: number;
@@ -749,7 +749,7 @@ export class RenderAspectRatio extends RenderProxyBox {
   protected override computeDryLayout(c: BoxConstraints): LayoutResult<Size> {
     c.debugAssertIsValid();
     return this.requiredLayoutSession.aspectSize({
-      bounds: taffyBounds(c),
+      bounds: bentoBounds(c),
       ratio: this._aspectRatio,
     });
   }
@@ -781,7 +781,7 @@ export interface RenderIntrinsicWidthOptions extends SizingChildOptions {
 }
 export class RenderIntrinsicWidth extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderIntrinsicWidth';
+  static readonly bentoBoundaryLabel: string = 'RenderIntrinsicWidth';
   private _stepWidth: number | null;
   private _stepHeight: number | null;
   constructor(options?: RenderIntrinsicWidthOptions);
@@ -934,7 +934,7 @@ export class RenderIntrinsicWidth extends RenderProxyBox {
 
 export class RenderIntrinsicHeight extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderIntrinsicHeight';
+  static readonly bentoBoundaryLabel: string = 'RenderIntrinsicHeight';
   constructor(options?: SizingChildOptions);
   constructor(child?: RenderBox<RenderObject>);
   constructor(value: SizingChildOptions | RenderBox<RenderObject> = {}) {
@@ -1009,7 +1009,7 @@ export class RenderIntrinsicHeight extends RenderProxyBox {
 
 export class RenderIgnoreBaseline extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderIgnoreBaseline';
+  static readonly bentoBoundaryLabel: string = 'RenderIgnoreBaseline';
   constructor(options?: SizingChildOptions);
   constructor(child?: RenderBox<RenderObject>);
   constructor(value: SizingChildOptions | RenderBox<RenderObject> = {}) {
@@ -1029,7 +1029,7 @@ export interface RenderBaselineOptions extends SizingChildOptions {
 }
 export class RenderBaseline extends RenderShiftedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderBaseline';
+  static readonly bentoBoundaryLabel: string = 'RenderBaseline';
   private _baseline: number;
   private _baselineType: TextBaseline;
   constructor(options: RenderBaselineOptions);
@@ -1090,7 +1090,7 @@ export class RenderBaseline extends RenderShiftedBox {
               )) ?? childSize.height;
       const geometry = yield* readLayout(
         this.requiredLayoutSession.baselineBox({
-          bounds: taffyBounds(c),
+          bounds: bentoBounds(c),
           child: childSize,
           target: this.baseline,
           baseline: childBaseline,
@@ -1136,7 +1136,7 @@ export interface FlexItem {
 }
 export class FlexParentData extends ContainerBoxParentData<RenderBox> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'FlexParentData';
+  static readonly bentoBoundaryLabel: string = 'FlexParentData';
   flex = 0;
   fit: 'tight' | 'loose' = 'tight';
 }
@@ -1190,9 +1190,9 @@ const wetFlexBaseline = (
 ): LayoutResult<number | null> => child.getDistanceToBaseline(baseline, { onlyReal: true });
 export class RenderFlex extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderFlex';
+  static readonly bentoBoundaryLabel: string = 'RenderFlex';
   static {
-    registerTaffyBox(
+    registerBentoBox(
       this.prototype,
       (node) => ({
         flex: node.flexPolicy(
@@ -1525,7 +1525,7 @@ export class RenderFlex extends RenderBox {
     return layoutSteps(this, function* () {
       const snapshot = this.children;
       const session = this.layoutSession;
-      invariant(session, 'missing-taffy-session', 'Flex requires a Taffy layout session');
+      invariant(session, 'missing-bento-session', 'Flex requires a Bento layout session');
       const children: FlexChildMeasure[] = snapshot.map((child, index) => ({
         child,
         item: this.item(child, index),
@@ -1544,7 +1544,7 @@ export class RenderFlex extends RenderBox {
           session,
           {
             policy,
-            bounds: taffyBounds(constraints),
+            bounds: bentoBounds(constraints),
             check_unbounded: checkDirections,
           },
           (requests) =>
@@ -1573,7 +1573,7 @@ export class RenderFlex extends RenderBox {
       invariant(
         result.offsets.length === children.length,
         'invalid-flex-result',
-        'Taffy returned the wrong number of Flex offsets',
+        'Bento returned the wrong number of Flex offsets',
       );
       for (let i = 0; i < children.length; i++) {
         children[i]!.x = result.offsets[i]!.x;
@@ -1655,7 +1655,7 @@ export class RenderFlex extends RenderBox {
     return layoutSteps(this, function* () {
       if (axis === this.axis) {
         const session = this.layoutSession;
-        invariant(session, 'missing-taffy-session', 'Flex requires a Taffy layout session');
+        invariant(session, 'missing-bento-session', 'Flex requires a Bento layout session');
         const items = [];
         const extents = [];
         for (const [index, child] of this.children.entries()) {
@@ -1845,8 +1845,8 @@ export class RelativeRect {
 }
 export class StackParentData extends ContainerBoxParentData<RenderBox> {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'StackParentData';
-  _taffySlot(): StackSlot {
+  static readonly bentoBoundaryLabel: string = 'StackParentData';
+  _bentoSlot(): StackSlot {
     return {
       positioned: this.isPositioned,
       left: this.left ?? null,
@@ -1889,7 +1889,7 @@ export class StackParentData extends ContainerBoxParentData<RenderBox> {
   }
   positionedChildConstraints(
     size: Size,
-    session: import('../../hosting/taffy.ts').TaffySession,
+    session: import('../../hosting/bento.ts').BentoSession,
   ): LayoutResult<BoxConstraints> {
     invariant(
       this.isPositioned,
@@ -1899,10 +1899,10 @@ export class StackParentData extends ContainerBoxParentData<RenderBox> {
     return afterLayout(
       session.stackChild({
         parent: size,
-        bounds: taffyBounds(new BoxConstraints()),
+        bounds: bentoBounds(new BoxConstraints()),
         fit: 'Loose',
         alignment: { x: 0, y: 0 },
-        child: this._taffySlot(),
+        child: this._bentoSlot(),
       }),
       ({ bounds: b }) => new BoxConstraints(b.min_width, b.max_width, b.min_height, b.max_height),
     );
@@ -1918,9 +1918,9 @@ export interface RenderStackOptions {
 }
 export class RenderStack extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderStack';
+  static readonly bentoBoundaryLabel: string = 'RenderStack';
   static {
-    registerTaffyBox(
+    registerBentoBox(
       this.prototype,
       (node) => {
         const alignment = node._resolvedAlignment;
@@ -1929,7 +1929,7 @@ export class RenderStack extends RenderBox {
             alignment: { x: alignment.x, y: alignment.y },
             fit: node.wireFit,
             slots: node.stackLayoutChildren.map((child) =>
-              (child.parentData as StackParentData)._taffySlot(),
+              (child.parentData as StackParentData)._bentoSlot(),
             ),
           },
         };
@@ -2094,7 +2094,7 @@ export class RenderStack extends RenderBox {
   private stackSize(constraints: BoxConstraints, dry: boolean): LayoutResult<Size> {
     return layoutSteps(this, function* () {
       const session = this.layoutSession;
-      invariant(session, 'missing-taffy-session', 'Stack requires a Taffy layout session');
+      invariant(session, 'missing-bento-session', 'Stack requires a Bento layout session');
       // An empty Stack has no retained child dependencies. Its ordinary Rust
       // Stack result is reusable for every instance with the same constraints.
       if (!dry && this.children.length) {
@@ -2102,10 +2102,10 @@ export class RenderStack extends RenderBox {
         if (managed !== undefined) return managed;
       }
       const children = this.stackLayoutChildren;
-      const slots = children.map((child) => (child.parentData as StackParentData)._taffySlot());
+      const slots = children.map((child) => (child.parentData as StackParentData)._bentoSlot());
       const alignment = dry ? null : this._resolvedAlignment;
       const request = {
-        bounds: taffyBounds(constraints),
+        bounds: bentoBounds(constraints),
         fit: this.wireFit,
         alignment: { x: alignment?.x ?? 0, y: alignment?.y ?? 0 },
         positions: !dry,
@@ -2129,7 +2129,7 @@ export class RenderStack extends RenderBox {
         }
         step = yield* readLayout(session.layoutStack(request));
       }
-      invariant(step.size, 'invalid-stack-result', 'Taffy did not return the Stack size');
+      invariant(step.size, 'invalid-stack-result', 'Bento did not return the Stack size');
       if (!dry) {
         this.visualOverflow = step.overflow;
         for (let i = 0; i < children.length; i++) {
@@ -2176,7 +2176,7 @@ export class RenderStack extends RenderBox {
         if (!(child.parentData as StackParentData).isPositioned)
           extents.push(yield* readLayout(childSize(child)));
       const session = this.layoutSession;
-      invariant(session, 'missing-taffy-session', 'Stack requires a Taffy layout session');
+      invariant(session, 'missing-bento-session', 'Stack requires a Bento layout session');
       return session.stackIntrinsic(extents);
     });
   }
@@ -2200,17 +2200,17 @@ export class RenderStack extends RenderBox {
     return layoutSteps(this, function* () {
       const parent = yield* readLayout(this.getDryLayout(constraints));
       const session = this.layoutSession;
-      invariant(session, 'missing-taffy-session', 'Stack requires a Taffy layout session');
+      invariant(session, 'missing-bento-session', 'Stack requires a Bento layout session');
       const alignment = this._resolvedAlignment;
       const slots = [];
       for (const child of children) {
         const data = child.parentData as StackParentData;
         const query = {
           parent,
-          bounds: taffyBounds(constraints),
+          bounds: bentoBounds(constraints),
           fit: this.wireFit,
           alignment: { x: alignment.x, y: alignment.y },
-          child: data._taffySlot(),
+          child: data._bentoSlot(),
         };
         const { bounds: b } = yield* readLayout(session.stackChild(query));
         const inner =
@@ -2283,7 +2283,7 @@ export class RenderStack extends RenderBox {
 }
 export class RenderDecoratedBox extends RenderConstrainedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderDecoratedBox';
+  static readonly bentoBoundaryLabel: string = 'RenderDecoratedBox';
   private value: Decoration;
   private placement: DecorationPosition = 'background';
   private config = ImageConfiguration.empty;
@@ -2430,7 +2430,7 @@ export class RenderDecoratedBox extends RenderConstrainedBox {
 }
 export class RenderClip extends RenderConstrainedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderClip';
+  static readonly bentoBoundaryLabel: string = 'RenderClip';
   override get clips(): boolean {
     return true;
   }
@@ -2450,7 +2450,7 @@ export interface TransformOptions {
 }
 export class RenderTransform extends RenderConstrainedBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderTransform';
+  static readonly bentoBoundaryLabel: string = 'RenderTransform';
   private value: TransformMatrix;
   private pivot: Offset | null = null;
   private aligned: AlignmentGeometry | null = null;
@@ -2685,7 +2685,7 @@ export class RenderTransform extends RenderConstrainedBox {
 }
 export class RenderImage extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderImage';
+  static readonly bentoBoundaryLabel: string = 'RenderImage';
   protected override get childCountLimit(): number {
     return 0;
   }
@@ -2702,7 +2702,7 @@ export class RenderImage extends RenderBox {
   }
   protected computeDryLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return layoutMeasurements(this.requiredLayoutSession).measuredSize({
-      bounds: taffyBounds(constraints),
+      bounds: bentoBounds(constraints),
       natural: { width: this.width, height: this.height },
     });
   }
@@ -2720,7 +2720,7 @@ export class RenderImage extends RenderBox {
   }
   protected performLayout(constraints: BoxConstraints): LayoutResult<Size> {
     return layoutMeasurements(this.requiredLayoutSession).measuredSize({
-      bounds: taffyBounds(constraints),
+      bounds: bentoBounds(constraints),
       natural: { width: this.width, height: this.height },
     });
   }
@@ -2755,7 +2755,7 @@ RenderBox._registerGeometryLayoutSemantics(
 /** Shared selection identity; concrete paragraphs own their source configuration and layout. */
 export abstract class RenderParagraph extends RenderBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderParagraph';
+  static readonly bentoBoundaryLabel: string = 'RenderParagraph';
   protected override get childCountLimit(): number {
     return 0;
   }

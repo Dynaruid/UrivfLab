@@ -84,7 +84,7 @@ export class RenderSliverPersistentHeader extends RenderObjectWithLayoutCallback
   RenderSliverSingleBoxAdapter,
 ) {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderSliverPersistentHeader';
+  static readonly bentoBoundaryLabel: string = 'RenderSliverPersistentHeader';
   private minimum = 0;
   private maximum = 0;
   private pinnedHeader = false;

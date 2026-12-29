@@ -490,10 +490,10 @@ async function openWebApplication(
   let clipboard: ReturnType<BackendConnection['clipboard']> | undefined;
   const deviceScope = new DeviceScope();
   let deviceServices;
-  let taffy: Awaited<ReturnType<NonNullable<BackendConnection['openTaffy']>>> | undefined;
+  let bento: Awaited<ReturnType<NonNullable<BackendConnection['openBento']>>> | undefined;
   try {
-    taffy = await options.backend?.openTaffy?.();
-    if (taffy) deviceScope.own(() => taffy!.close());
+    bento = await options.backend?.openBento?.();
+    if (bento) deviceScope.own(() => bento!.close());
     const persistent = definition.restoration;
     const windowScoped = persistent?.scope === 'window';
     const restorationKey = persistent
@@ -603,7 +603,7 @@ async function openWebApplication(
   const initializing = bootstrapApplication(binding.definition, {
     ...binding.services,
     ...(frameDiagnostics ? { frameDiagnostics } : {}),
-    ...(taffy ? { taffy } : {}),
+    ...(bento ? { bento } : {}),
     // A backend that cannot draw in another window shows dialogs inside the view.
     ...(options.enableDialogWindows && backend.dialogWindows
       ? {

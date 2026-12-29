@@ -46,7 +46,7 @@ export class PlatformEffect extends SingleChildRenderObjectWidget {
 
 class RenderPlatformEffect extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderPlatformEffect';
+  static readonly bentoBoundaryLabel: string = 'RenderPlatformEffect';
   constructor(private style: PlatformEffect['style']) {
     super();
   }

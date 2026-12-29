@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /** Frame diagnostics name of a render class. Release builds minify constructor names,
- * so built-in classes declare a static `taffyBoundaryLabel`. A subclass without its
+ * so built-in classes declare a static `bentoBoundaryLabel`. A subclass without its
  * own label reports its nearest labeled ancestor followed by `+`. */
-export function taffyBoundaryLabel(box: object): string {
+export function bentoBoundaryLabel(box: object): string {
   const concrete = Object.getPrototypeOf(box);
   for (
     let prototype = concrete;
@@ -10,8 +10,8 @@ export function taffyBoundaryLabel(box: object): string {
     prototype = Object.getPrototypeOf(prototype)
   ) {
     const type = prototype.constructor;
-    if (type && Object.hasOwn(type, 'taffyBoundaryLabel')) {
-      const label = String(type.taffyBoundaryLabel);
+    if (type && Object.hasOwn(type, 'bentoBoundaryLabel')) {
+      const label = String(type.bentoBoundaryLabel);
       return prototype === concrete ? label : label + '+';
     }
   }

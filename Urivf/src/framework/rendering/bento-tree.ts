@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-import { hasProjectionBounds } from '../../hosting/taffy-pipeline.ts';
+import { hasProjectionBounds } from '../../hosting/bento-pipeline.ts';
 import { captureLayout, execution, inLayout } from './layout-context.ts';
-import { isEngineLayoutSession, TaffyEngineError, type TaffySession } from '../../hosting/taffy.ts';
+import { isEngineLayoutSession, BentoEngineError, type BentoSession } from '../../hosting/bento.ts';
 import type {
   AlignPolicy,
   Bounds,
@@ -24,12 +24,12 @@ import type {
   SingleBox,
   SinglePlacement,
   TextPolicy,
-} from '../../hosting/taffy.generated.ts';
+} from '../../hosting/bento.generated.ts';
 import type { RenderBox, RenderObject } from './object.ts';
-import { taffyBoundaryLabel } from './boundary-label.ts';
+import { bentoBoundaryLabel } from './boundary-label.ts';
 import { failedExtent } from './layout-failure.ts';
 import type { Size } from '../../ui/geometry.ts';
-import { BoxConstraints, boxConstraintsFromTaffy, taffyBounds as bounds } from './constraints.ts';
+import { BoxConstraints, boxConstraintsFromBento, bentoBounds as bounds } from './constraints.ts';
 import { afterLayout, layoutSteps, readLayout, type LayoutResult } from './layout-result.ts';
 
 type Box = RenderBox<RenderObject>;
@@ -45,13 +45,13 @@ type Policy = {
   delegate?: DelegatePolicy;
 };
 /** One fixed sizing rule of a single-child box. Name exactly one rule. */
-export function taffyRule(rule: Partial<RulePolicy>): RulePolicy {
+export function bentoRule(rule: Partial<RulePolicy>): RulePolicy {
   return { limit: null, aspect: null, offstage: false, ...rule };
 }
 type LinearShape = { policy: string; id: number; box: Box; boxes: Box[] };
 /** A paragraph leaf that shares its measured width rows with the engine. The
  * leaf stays a measurement boundary: an uncovered width is still measured here. */
-export interface TaffyTextLeaf<T extends Box = Box> {
+export interface BentoTextLeaf<T extends Box = Box> {
   /** Measurements for the node's current input, or undefined when it has none to share. */
   model(node: T): TextPolicy | undefined;
   /** Changes whenever `model` would return different measurements. */
@@ -59,11 +59,11 @@ export interface TaffyTextLeaf<T extends Box = Box> {
   /** The engine's size differed from the frontend layout. Measure this node here from now on. */
   disable(node: T): void;
 }
-const textLeaves = new WeakMap<object, TaffyTextLeaf>();
-export function registerTaffyTextLeaf<T extends Box>(prototype: T, leaf: TaffyTextLeaf<T>): void {
-  textLeaves.set(prototype, leaf as unknown as TaffyTextLeaf);
+const textLeaves = new WeakMap<object, BentoTextLeaf>();
+export function registerBentoTextLeaf<T extends Box>(prototype: T, leaf: BentoTextLeaf<T>): void {
+  textLeaves.set(prototype, leaf as unknown as BentoTextLeaf);
 }
-function textLeaf(box: Box): TaffyTextLeaf | undefined {
+function textLeaf(box: Box): BentoTextLeaf | undefined {
   const leaf = textLeaves.get(Object.getPrototypeOf(box));
   return leaf && !box.children.length && !layoutHooks.some((key) => Object.hasOwn(box, key))
     ? leaf
@@ -74,7 +74,7 @@ function textLeaf(box: Box): TaffyTextLeaf | undefined {
  * runs here once the placement is known. */
 const fixedLeaves = new WeakMap<object, (node: Box) => Bounds>();
 const unmodeledLeaves = new WeakSet<Box>();
-export function registerTaffyFixedLeaf<T extends Box>(
+export function registerBentoFixedLeaf<T extends Box>(
   prototype: T,
   fixed: (node: T) => Bounds,
 ): void {
@@ -91,7 +91,7 @@ function fixedLeaf(box: Box): ((node: Box) => Bounds) | undefined {
 }
 const textStats = { answered: 0, mismatches: 0 };
 /** Totals for this realm: engine answers taken from paragraph rows, and rejected answers. */
-export function taffyTextLeafStats(): Readonly<typeof textStats> {
+export function bentoTextLeafStats(): Readonly<typeof textStats> {
   return { ...textStats };
 }
 const coordinate = (n: number) => (Object.is(n, -0) ? '-0' : String(n));
@@ -132,7 +132,7 @@ type Adapter = {
 
 const adapters = new WeakMap<object, Adapter>();
 /** Register concrete built-ins only. A subclass can implement just one hook. */
-export function registerTaffyBox<T extends Box>(
+export function registerBentoBox<T extends Box>(
   prototype: T,
   describe: (node: T, dry: boolean) => Policy,
   overflow?: (node: T, value: boolean, extent: number) => void,
@@ -151,7 +151,7 @@ export function registerTaffyBox<T extends Box>(
 
 /** A subclass keeps its base class's rule and changes which children it lays out,
  * or learns of a placement. Its own layout hooks no longer make it a boundary. */
-export function extendTaffyBox<T extends Box>(
+export function extendBentoBox<T extends Box>(
   prototype: T,
   base: object,
   hooks: {
@@ -160,18 +160,18 @@ export function extendTaffyBox<T extends Box>(
   },
 ): void {
   const adapter = adapters.get(base);
-  if (!adapter) throw new Error('The base box has no Taffy policy');
+  if (!adapter) throw new Error('The base box has no Bento policy');
   adapters.set(prototype, { ...adapter, ...(hooks as Partial<Adapter>), framework: true });
 }
 let frameworkRules = true;
 /** @internal Rule tests lay a framework-owned class out both by its engine
  * rule and as the measurement boundary it was, and compare the two. Fixed
  * leaves follow the same switch. */
-export function _setTaffyFrameworkRules(enabled: boolean): void {
+export function _setBentoFrameworkRules(enabled: boolean): void {
   frameworkRules = enabled;
 }
 /** A box whose policy, children and support all follow its current state. */
-export function registerTaffyLayout<T extends Box>(
+export function registerBentoLayout<T extends Box>(
   prototype: T,
   adapter: {
     describe(node: T, dry: boolean): Policy;
@@ -238,12 +238,12 @@ const failedBounds: Bounds = Object.freeze({
   min_height: failedExtent.height,
   max_height: failedExtent.height,
 });
-const mirrors = new WeakMap<TaffySession, Mirror>();
+const mirrors = new WeakMap<BentoSession, Mirror>();
 const handles = new WeakMap<Box, Mirror>();
-export function markTaffyChange(box: Box): void {
+export function markBentoChange(box: Box): void {
   handles.get(box)?.invalidate(box);
 }
-export function forgetTaffyBox(box: Box): void {
+export function forgetBentoBox(box: Box): void {
   handles.get(box)?.remove(box);
 }
 
@@ -251,25 +251,25 @@ export function managedBoxLayout(
   root: Box,
   constraints: BoxConstraints,
   dry: boolean,
-  session: TaffySession,
+  session: BentoSession,
 ): LayoutResult<Size> | undefined {
   const result = treeFor(session).run(root, constraints, dry ? 'Dry' : 'Layout', 0, session);
   return result === undefined ? undefined : afterLayout(result, (value) => value.size);
 }
 
 /** Await all verified placements before the draft can become visible to input or paint. */
-export function flushTaffyTrees(session: TaffySession | undefined): LayoutResult<void> {
+export function flushBentoTrees(session: BentoSession | undefined): LayoutResult<void> {
   return session && mirrors.get(session)?.flush(session);
 }
 
 export function submitScrollFrame(
-  session: TaffySession,
+  session: BentoSession,
   send: (items: PreparedBoxTree[]) => LayoutResult<ScrollFrameResult>,
 ) {
   return treeFor(session).scrollFrame(send);
 }
 
-function treeFor(session: TaffySession): Mirror {
+function treeFor(session: BentoSession): Mirror {
   let mirror = mirrors.get(session);
   if (!mirror) mirrors.set(session, (mirror = new Mirror()));
   return mirror;
@@ -280,27 +280,27 @@ export function managedBoxQuery(
   constraints: BoxConstraints,
   kind: 'Baseline' | 'DryBaseline',
   argument: number,
-  session: TaffySession,
+  session: BentoSession,
 ): LayoutResult<number | null> | undefined;
 export function managedBoxQuery(
   root: Box,
   constraints: BoxConstraints,
   kind: 'MinWidth' | 'MaxWidth' | 'MinHeight' | 'MaxHeight',
   argument: number,
-  session: TaffySession,
+  session: BentoSession,
 ): LayoutResult<number> | undefined;
 export function managedBoxQuery(
   root: Box,
   constraints: BoxConstraints,
   kind: TreeQuery,
   argument: number,
-  session: TaffySession,
+  session: BentoSession,
 ): LayoutResult<number | null> | undefined {
   const result = treeFor(session).run(root, constraints, kind, argument, session);
   return result === undefined ? undefined : afterLayout(result, (value) => value.scalar);
 }
 
-export { bounds as taffyBounds };
+export { bounds as bentoBounds };
 
 function equalPolicy(a: object | null, b: object | null): boolean {
   if (!a || !b) return a === b;
@@ -356,14 +356,14 @@ function boundaryCounts(counts: BoundaryCounts, name: string) {
 function externalMeasurement(
   child: Box,
   d: NodeDemand,
-  session?: TaffySession,
+  session?: BentoSession,
 ): LayoutResult<NodeMeasurement> {
   const timings = child.owner?._frameDiagnostics;
   const counts = timings?.boundaries;
   if (!counts) return measureOrReport(child, d);
-  const entry = boundaryCounts(counts, taffyBoundaryLabel(child));
+  const entry = boundaryCounts(counts, bentoBoundaryLabel(child));
   const host = (
-    session as (TaffySession & { measureHost?: () => { finish(): { calls: number } } }) | undefined
+    session as (BentoSession & { measureHost?: () => { finish(): { calls: number } } }) | undefined
   )?.measureHost?.();
   const begin = timings.recorder.now();
   const finish = () => {
@@ -393,7 +393,7 @@ function measureOrReport(child: Box, d: NodeDemand): LayoutResult<NodeMeasuremen
     if (!owner?._canContinueAfter(error)) throw error;
     owner._reportRenderError(error, 'measurement', child);
     if (d.kind === 'Dry')
-      return { size: boxConstraintsFromTaffy(d.bounds, false).smallest, scalar: null };
+      return { size: boxConstraintsFromBento(d.bounds, false).smallest, scalar: null };
     return { size: null, scalar: d.kind === 'Baseline' || d.kind === 'DryBaseline' ? null : 0 };
   };
   try {
@@ -405,7 +405,7 @@ function measureOrReport(child: Box, d: NodeDemand): LayoutResult<NodeMeasuremen
 }
 function measureExternal(child: Box, d: NodeDemand): LayoutResult<NodeMeasurement> {
   const b = d.bounds,
-    inner = boxConstraintsFromTaffy(b, d.kind === 'Layout');
+    inner = boxConstraintsFromBento(b, d.kind === 'Layout');
   const baseline = d.argument === 1 ? 'ideographic' : 'alphabetic';
   switch (d.kind) {
     case 'Layout':
@@ -420,7 +420,7 @@ function measureExternal(child: Box, d: NodeDemand): LayoutResult<NodeMeasuremen
       return afterLayout(
         fixedLeaves.has(Object.getPrototypeOf(child))
           ? afterLayout(
-              child.layout(boxConstraintsFromTaffy(b, true), { parentUsesSize: true }),
+              child.layout(boxConstraintsFromBento(b, true), { parentUsesSize: true }),
               () => child.getDistanceToActualBaseline(baseline),
             )
           : child.getDistanceToActualBaseline(baseline),
@@ -456,7 +456,7 @@ function measureExternal(child: Box, d: NodeDemand): LayoutResult<NodeMeasuremen
 
 function mergeGeometry(change: GeometryChange, previous: BoxGeometry | undefined): BoxGeometry {
   if (change.whole) return change.whole;
-  if (!previous) throw new Error('Missing previous Taffy geometry for a partial update');
+  if (!previous) throw new Error('Missing previous Bento geometry for a partial update');
   const result = {
     ...previous,
     bounds: { ...previous.bounds },
@@ -557,7 +557,7 @@ class Mirror {
   }
 
   private prepareGeometry(
-    session: TaffySession,
+    session: BentoSession,
     boxes: Box[],
     template: readonly BoxGeometry[],
     root: number,
@@ -621,12 +621,12 @@ class Mirror {
   }
   private publishing: Promise<unknown> | undefined;
 
-  flush(session: TaffySession): LayoutResult<void> {
+  flush(session: BentoSession): LayoutResult<void> {
     return afterLayout(
       this.submit<PreparedReceipt>((items) =>
         items.length
           ? afterLayout(session.publishPreparedTrees(items), (receipt) => {
-              if (receipt.count !== items.length) throw Error('Incomplete prepared Taffy batch');
+              if (receipt.count !== items.length) throw Error('Incomplete prepared Bento batch');
               return receipt;
             })
           : { count: 0 },
@@ -678,7 +678,7 @@ class Mirror {
     if (!leaf) return false;
     let matches = false;
     try {
-      const constraints = boxConstraintsFromTaffy(geometry.bounds, true);
+      const constraints = boxConstraintsFromBento(geometry.bounds, true);
       let size: { readonly width: number; readonly height: number } | undefined;
       if (box._canReuseSliverLayout(constraints, true)) size = box.size;
       else {
@@ -719,7 +719,7 @@ class Mirror {
   private settleFixedLeaf(box: Box, geometry: BoxGeometry): void {
     let size: { readonly width: number; readonly height: number } | undefined;
     try {
-      if (box._canReuseSliverLayout(boxConstraintsFromTaffy(geometry.bounds, true), true))
+      if (box._canReuseSliverLayout(boxConstraintsFromBento(geometry.bounds, true), true))
         size = box.size;
       else {
         const measured = measureExternal(box, {
@@ -789,13 +789,13 @@ class Mirror {
     constraints: BoxConstraints,
     query: TreeQuery,
     argument: number,
-    session: TaffySession,
+    session: BentoSession,
   ): LayoutResult<TreeResult> | undefined {
     const failed = new Map<Box, unknown>();
     const attempt = (): LayoutResult<TreeResult> | undefined => {
       const at: { box?: Box | undefined } = {};
       const retry = (error: unknown) => {
-        const id = error instanceof TaffyEngineError ? error.node : null;
+        const id = error instanceof BentoEngineError ? error.node : null;
         const box = at.box ?? (id === null ? undefined : this.nodes.get(id)?.deref());
         // The caller handles the failure of the root, and of a query, which publishes nothing.
         if (
@@ -829,7 +829,7 @@ class Mirror {
     constraints: BoxConstraints,
     query: TreeQuery,
     argument: number,
-    session: TaffySession,
+    session: BentoSession,
     failed: ReadonlyMap<Box, unknown>,
     at: { box?: Box | undefined },
   ): LayoutResult<TreeResult> | undefined {
@@ -850,7 +850,7 @@ class Mirror {
         !(dry && entry.mixed) &&
         entry.geometry &&
         entry.spec &&
-        entry.revision === box._taffyRevision &&
+        entry.revision === box._bentoRevision &&
         !box.needsLayout &&
         !entry.needsPublication &&
         entry.children === box.children;
@@ -861,7 +861,7 @@ class Mirror {
       const external = !adapter;
       if ((external && box === root) || (dry && adapter?.wetOnly)) return;
       if (!entry) {
-        if (this.next > 0xffffffff) throw new Error('Taffy node handles exhausted');
+        if (this.next > 0xffffffff) throw new Error('Bento node handles exhausted');
         this.entries.set(box, (entry = { id: this.next++, revision: -1 }));
         handles.set(box, this);
         this.nodes.set(entry.id, new WeakRef(box));
@@ -892,7 +892,7 @@ class Mirror {
         delegate: policy.delegate ?? null,
         rule: policy.rule ?? null,
         minimum: policy.minimum ?? null,
-        external_revision: external ? box._taffyRevision : null,
+        external_revision: external ? box._bentoRevision : null,
         children,
         align: policy.align ?? null,
         flex: policy.flex ?? null,
@@ -907,7 +907,7 @@ class Mirror {
         entry,
         spec,
         adapter,
-        revision: box._taffyRevision,
+        revision: box._bentoRevision,
         textVersion,
       });
       return entry.id;
@@ -1098,7 +1098,7 @@ class Mirror {
             for (const demand of result.demands) {
               execution.draft?.checkContinuation();
               const child = this.nodes.get(demand.id)?.deref();
-              if (!child) throw new Error('Taffy measurement child has been detached');
+              if (!child) throw new Error('Bento measurement child has been detached');
               at.box = child;
               measured.push(yield* readLayout(externalMeasurement(child, demand, session)));
               at.box = undefined;
@@ -1120,7 +1120,7 @@ class Mirror {
             const seen = new Set<string>();
             for (const demand of result.demands) {
               const child = this.nodes.get(demand.id)?.deref();
-              if (child) seen.add(taffyBoundaryLabel(child));
+              if (child) seen.add(bentoBoundaryLabel(child));
             }
             for (const name of seen) boundaryCounts(boundaries, name).rounds++;
           }
@@ -1159,12 +1159,12 @@ class Mirror {
           while (runIndex < result.restored.length && result.restored[runIndex]!.after === i) {
             const { first, last } = result.restored[runIndex++]!;
             if (!first || !last || first >= this.next || last >= this.next)
-              throw new Error('Invalid Taffy restore range');
+              throw new Error('Invalid Bento restore range');
             for (let id = first; ; id += first < last ? 1 : -1) {
               const box = this.nodes.get(id)?.deref();
               const entry = box && this.entries.get(box);
               if (box && entry) {
-                if (!entry.alternate) throw new Error('Missing previously returned Taffy geometry');
+                if (!entry.alternate) throw new Error('Missing previously returned Bento geometry');
                 [entry.geometry, entry.alternate] = [entry.alternate, entry.geometry];
                 apply.add(box);
               }
@@ -1213,12 +1213,12 @@ class Mirror {
           if (execution.draft) staged.push(entry);
           const adapter = entry.adapter;
           if (failed.has(box))
-            box._layoutFailed(boxConstraintsFromTaffy(geometry.bounds, true), failed.get(box));
+            box._layoutFailed(boxConstraintsFromBento(geometry.bounds, true), failed.get(box));
           else if (box !== root && entry.spec?.text) {
             if (this.settleTextLeaf(box, geometry)) settled++;
             else rejected++;
           } else if (box !== root && entry.spec?.fixed) this.settleFixedLeaf(box, geometry);
-          if (box !== root) box._acceptTaffyGeometry(geometry, adapter?.beforeSize);
+          if (box !== root) box._acceptBentoGeometry(geometry, adapter?.beforeSize);
           adapter?.overflow?.(box, geometry.overflow, geometry.overflow_extent);
           if (adapter?.placed) (placed ??= new Set()).add(box);
           const parent = box !== root && (box.parent as Box | undefined);
@@ -1238,8 +1238,8 @@ class Mirror {
         }
         this.measuredLeaves.clear();
         if ((settled || rejected) && timings)
-          timings.recorder.record(timings.token, 'taffy-text-model', applying!, settled, rejected);
-        timings?.recorder.record(timings.token, 'taffy-result-apply', applying!, apply.size);
+          timings.recorder.record(timings.token, 'bento-text-model', applying!, settled, rejected);
+        timings?.recorder.record(timings.token, 'bento-result-apply', applying!, apply.size);
         return result;
       },
     );
@@ -1250,13 +1250,13 @@ class Mirror {
 // pure single-box operations. Keep the Rust result local to its originating view.
 // Rust certifies the zero-padding case. Its child bounds and origin can be
 // forwarded unchanged for ordinary nonnegative (non-negative-zero) intervals.
-const proxyOrigins = new WeakMap<TaffySession, SinglePlacement['offset']>();
-const singleResults = new WeakMap<TaffySession, Map<string, SinglePlacement>>();
+const proxyOrigins = new WeakMap<BentoSession, SinglePlacement['offset']>();
+const singleResults = new WeakMap<BentoSession, Map<string, SinglePlacement>>();
 export function singlePlacement(
-  session: TaffySession,
+  session: BentoSession,
   request: SingleBox,
 ): LayoutResult<SinglePlacement> {
-  if (session.closed) throw new Error('Taffy session is closed');
+  if (session.closed) throw new Error('Bento session is closed');
   let cache = singleResults.get(session);
   if (!cache) singleResults.set(session, (cache = new Map()));
   const { bounds: b, padding: p, constrained: c, child } = request;
@@ -1303,10 +1303,10 @@ export function singleBoxLayout(
   child: Box | undefined,
   constraints: BoxConstraints,
   dry: boolean,
-  session: TaffySession | undefined,
+  session: BentoSession | undefined,
   policy: Pick<Policy, 'padding' | 'constrained'>,
 ): LayoutResult<Size> {
-  if (!session || session.closed) throw new Error('Box layout requires an open Taffy session');
+  if (!session || session.closed) throw new Error('Box layout requires an open Bento session');
   if (child && boxAdapter(child) && boxAdapter(box)) {
     const result = managedBoxLayout(box, constraints, dry, session);
     if (result !== undefined) return result;
@@ -1325,7 +1325,7 @@ export function singleBoxLayout(
         : yield* readLayout(singlePlacement(session, { ...request, child: null }));
     if (!child) return plan.size!;
     const b = plan.inner;
-    const inner = boxConstraintsFromTaffy(b);
+    const inner = boxConstraintsFromBento(b);
     let size: Size;
     if (dry) size = yield* readLayout(child.getDryLayout(inner));
     else {

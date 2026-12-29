@@ -44,7 +44,7 @@ import { TextParentData, PlaceholderSpanIndexSemanticsTag } from '../rendering/p
 import { Semantics } from './semantics.ts';
 import { RenderProxyBox } from '../rendering/boxes.ts';
 import type { RenderObject } from '../rendering/object.ts';
-import { BoxConstraints, taffyBounds } from '../rendering/constraints.ts';
+import { BoxConstraints, bentoBounds } from '../rendering/constraints.ts';
 import type { Size, TransformMatrix } from '../../ui/geometry.ts';
 import { multiply, fullTransform } from '../../ui/geometry.ts';
 import { LayerHandle, TransformLayer } from '../rendering/layer.ts';
@@ -329,7 +329,7 @@ class AutoScaleInlineWidget extends SingleChildRenderObjectWidget {
 }
 class RenderScaledInlineWidget extends RenderProxyBox {
   /** @internal Frame diagnostics name; constructor names are minified. */
-  static readonly taffyBoundaryLabel: string = 'RenderScaledInlineWidget';
+  static readonly bentoBoundaryLabel: string = 'RenderScaledInlineWidget';
   private readonly retained = new LayerHandle<TransformLayer>();
   constructor(
     private _alignment: PlaceholderAlignment,
@@ -439,7 +439,7 @@ class RenderScaledInlineWidget extends RenderProxyBox {
         }
       }
       return this.requiredLayoutSession.widgetBox({
-        bounds: taffyBounds(constraints),
+        bounds: bentoBounds(constraints),
         child: size,
         scale: { width: this.scale, height: this.scale },
         expand: false,
