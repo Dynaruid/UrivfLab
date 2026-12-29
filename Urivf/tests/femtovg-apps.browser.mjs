@@ -22,7 +22,10 @@
 // `frames|gpu|pacing ... --attach <app.exe>` measures the WebView2 of a Windows package instead
 // of a browser: the app is started with a debugging port, each profile is opened in its one
 // page, and the app is closed at the end. `--attach http://127.0.0.1:<port>` takes an app that
-// is running with such a port and leaves it open. Only the scenes of that app run.
+// is running with such a port and leaves it open. Only the scenes of that app run. A browser
+// with a debugging port is attached the same way, a phone's Chrome through `adb forward`: the
+// sample is the page it shows from this machine (`adb reverse` of a port that serves the built
+// `web` folder), and `--against http://127.0.0.1:<port>/` is the other build, served likewise.
 // `paths ganesh` is for a Testbed built with `renderProfiles: ["ganesh-webgl2"]` alone: it
 // runs the render modes and sees that no view asks for anything of femtovg.
 import assert from 'node:assert/strict';
@@ -72,13 +75,15 @@ async function attachedPage() {
     'No WebView answers at ' + address + ': build with URIVF_WEBVIEW_DEVTOOLS=1',
   );
   // The app's own page is still loading when the port opens.
+  // A browser has other pages open, which are left alone: the app is the one this machine
+  // serves, as a Tauri app is (`tauri.localhost`).
+  const local = (page) =>
+    /^https?:\/\/(?:127\.0\.0\.1|(?:[\w-]+\.)*localhost)[:/]/.test(page.url());
   let page;
   for (let i = 0; i < 80 && !page; i++) {
     await delay(250);
-    page = connected
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((each) => /^https?:/.test(each.url()));
+    const pages = connected.contexts().flatMap((context) => context.pages());
+    page = pages.find(local);
   }
   assert.ok(page, 'The app shows no page');
   await page.waitForLoadState('load');
@@ -178,7 +183,9 @@ async function open(key, profile = '', dpr = 1, extra = '', init, device = {}, i
       const added = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source });
       scripts.push(added.identifier);
     }
-    await p.goto(attached.base + query);
+    // The other build of an attached browser is the address `--against` names.
+    const base = elsewhere && /^https?:/.test(against) ? against : attached.base;
+    await p.goto(base + query);
   } else {
     p = await browser.newPage({
       viewport,

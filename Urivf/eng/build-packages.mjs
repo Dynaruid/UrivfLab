@@ -17,7 +17,7 @@ import {
 import { packageBuildInputs } from './package-build-inputs.mjs';
 import { verifyPublicOutput, writePackageExports } from './public-entries.mjs';
 import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
-import { workspacePackages } from './workspace-packages.mjs';
+import { workspaceDependencies, workspacePackages } from './workspace-packages.mjs';
 import { wasmBindgenCommand } from './wasm-bindgen.mjs';
 // Rust engines that ship inside a TypeScript package. `install` writes the built files
 // into a package output directory.
@@ -377,10 +377,18 @@ export function buildPackage(name, signal) {
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename)
   await withSdkLock(async () => {
     const name = process.argv[2] ?? 'core';
-    if (name === 'core' || name === '@urivf/core') {
-      await buildBindingParser();
-      sdkBindings();
+    const wanted = workspacePackages.has(name) ? name : '@urivf/' + name;
+    if (!workspacePackages.has(wanted)) throw new Error('Unknown workspace package: ' + name);
+    // The workspace packages it imports come first, as in the SDK build, so that it builds in
+    // a workspace where nothing is built yet. One that is current is left as it is.
+    for (const each of workspaceDependencies([wanted])) {
+      const { directory } = workspacePackages.get(each);
+      if (!fs.existsSync(path.join(directory, 'tsconfig.build.json'))) continue;
+      if (each === '@urivf/core') {
+        await buildBindingParser();
+        sdkBindings();
+      }
+      await preparePackageTools(each);
+      buildPackage(each);
     }
-    await preparePackageTools(name);
-    buildPackage(name);
   });

@@ -1172,6 +1172,109 @@ async function glyphs(runtime, api, fonts) {
   return result;
 }
 
+/**
+ * Text at many sizes, more glyphs than a surface keeps at once, scrolled through frame after
+ * frame: what the surface draws between and after them is what a surface that has drawn nothing
+ * else draws. A glyph that was dropped, or the place of one given to another, shows as a
+ * difference of most of a color's range; the edge of a large glyph may differ by one step, where
+ * Skia draws it from the mask it kept of an earlier place a part of a pixel away.
+ */
+async function atlas(runtime, api, fonts) {
+  const width = 480,
+    height = 360;
+  const target = { width, height, scale: 2, left: 0, right: width, bottom: height };
+  const metrics = viewMetrics(width / 2, height / 2);
+  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
+  const { text, input, close } = textOf(resources, fonts);
+  const content =
+    '다람쥐 헌 쳇바퀴에 타고파. 키스의 고유조건은 입술끼리 만나야 하고 특별한 기술은 필요치 ' +
+    '않다. 동틀 녘 햇빛 포근한 꿈결 속 붉은 팥죽을 쑤었네. 추운 겨울밤 얼음판 위 썰매를 탔다. ' +
+    'Sphinx of black quartz, judge my vow! THE QUICK BROWN FOX 0123456789.';
+  const layouts = [];
+  for (let size = 10; size <= 100; size += 2)
+    layouts.push(text.layout(input(content, 230, { fontSize: size })));
+  const indices = new Map(layouts.map((layout, index) => [layout.resource.id, index]));
+  const wire = (resource) => ({ id: indices.get(resource.id) + 1, generation: 1 });
+  const opened = async () => {
+    const canvas = canvasOf(width, height);
+    const surface = await runtime.open(canvas, api);
+    const given = new Set();
+    return {
+      surface,
+      /** Draws the paragraphs `[index, y]` and returns the pixels when `kept`. */
+      async draw(parts, kept = false) {
+        for (const [index] of parts) {
+          if (given.has(index)) continue;
+          given.add(index);
+          const { resources: store, stored } = text.source(layouts[index].resource);
+          surface.registerStoredParagraph(index + 1, 1, store, stored);
+        }
+        const frame = freezeFrame({ owner, sequence: ++sequence, metrics }, [
+          { op: 'clear', color: 0xffffffff },
+          ...parts.map(([index, y]) => ({
+            op: 'paragraph',
+            resource: layouts[index].resource,
+            x: 5,
+            y,
+          })),
+        ]);
+        surface.submit(encodeFrame(frame, wire, { format: 'web', sksl: engine.sksl }), target);
+        // Read in the task that drew it: a canvas is empty once its frame is shown.
+        const data = kept ? read(canvas) : undefined;
+        for (let turn = 0; turn < 2000 && !surface.poll().length; turn++)
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        return data;
+      },
+      close() {
+        surface.dispose();
+        canvas.remove();
+      },
+    };
+  };
+  const long = await opened();
+  let frames = 0;
+  const checks = [];
+  const check = async (parts) => {
+    const kept = await long.draw(parts, true);
+    const fresh = await opened();
+    const data = await fresh.draw(parts, true);
+    fresh.close();
+    let differing = 0,
+      most = 0;
+    for (let at = 0; at < data.length; at++) {
+      const difference = Math.abs(data[at] - kept[at]);
+      if (difference) differing++;
+      most = Math.max(most, difference);
+    }
+    checks.push({ frames, ink: count(kept, width, [0, 0, width, height], dark), differing, most });
+  };
+  // Small and middle sizes together, off the pixel grid, as a page of an application is.
+  const page = [
+    [1, 3.3],
+    [9, 96.6],
+  ];
+  for (const [index, layout] of layouts.entries()) {
+    const last = layout.lines.at(-1).bounds;
+    // Every line of the paragraph passes through the surface, a screen a frame.
+    for (let y = 0; y < last.y + last.height; y += 170) {
+      await long.draw([[index, -y - 0.3 * (frames % 3)]]);
+      frames++;
+    }
+    if (index % 9 === 8) await check(page);
+  }
+  await check(page);
+  // The sizes drawn first, whose glyphs made way for the later ones, and the last.
+  await check([
+    [0, 4],
+    [layouts.length - 1, 60],
+  ]);
+  const fault = long.surface.takeFault();
+  long.close();
+  close();
+  resources.dispose();
+  return { sizes: layouts.length, frames, checks, fault };
+}
+
 /** A registry and recordings that count what captures keep of them. */
 function captureOwners() {
   const held = { leases: 0, returned: 0, retained: 0, disposed: 0, twice: 0, ids: 0 };
@@ -3376,6 +3479,7 @@ try {
     refusals: (api) => refusals(runtime, api, probe),
     textures: (api) => textures(runtime, api, fonts),
     glyphs: (api) => glyphs(runtime, api, fonts),
+    atlas: (api) => atlas(runtime, api, fonts),
     lifetime: (api) => lifetime(runtime, api, fonts),
   };
   for (const api of apis) {

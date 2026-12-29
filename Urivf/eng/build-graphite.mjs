@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Builds the Skia Graphite module. Skia is compiled from source, which takes minutes and tools
-// the rest of the SDK does not need, so the normal SDK build leaves it alone: an app that lists
-// the Graphite profile builds it, and `npm run build --workspace @urivf/graphite-web` does.
+// Builds the Skia Graphite module. Skia is compiled from source unless its archive is there
+// (`skia-binaries.mjs`), which takes minutes and tools the rest of the SDK does not need, so
+// the normal SDK build leaves it alone: an app that lists the Graphite profile builds it, and
+// `npm run build --workspace @urivf/graphite-web` does.
 import fs from 'node:fs';
 import path from 'node:path';
 import { capture, execute } from '../sdk/tooling/cli/src/commands.mjs';
@@ -34,6 +35,16 @@ import {
   rustToolchain,
   thirdPartyLicenses,
 } from './rust-wasm.mjs';
+import {
+  downloadSkiaArchive,
+  findSkiaArchive,
+  pinnedSkiaArchive,
+  settleSkiaBuild,
+  skiaArchiveAddress,
+  skiaBinariesDirectory,
+  skiaFingerprint,
+  skiaInputs,
+} from './skia-binaries.mjs';
 import {
   findWasiSdk,
   wasiSdkDirectory,
@@ -76,6 +87,7 @@ function sources() {
   ];
   return fingerprint([
     sha256(import.meta.filename),
+    sha256(path.join(import.meta.dirname, 'skia-binaries.mjs')),
     ...files.map((file) => [path.relative(engine, file).replaceAll('\\', '/'), sha256(file)]),
     // The manifest carries the package version.
     packageVersion(),
@@ -103,24 +115,57 @@ function version(command, args) {
 }
 
 /**
- * The environment Skia is built in. Fails naming every tool that is absent, before anything is
- * downloaded or compiled. The WASI SDK is installed when only that is absent.
+ * The WASI SDK and the Rust target every build of the module needs. Fails naming each that is
+ * absent and cannot be installed, before anything is downloaded.
  */
-async function toolchain(signal) {
+async function wasiSdk(signal) {
   const problems = [];
   const sdkProblem = wasiSdkProblem();
   if (sdkProblem) problems.push(sdkProblem);
-  const python = ['python3', 'python'].find((command) =>
-    version(command, ['--version'])?.startsWith('Python 3.'),
-  );
-  if (!python) problems.push('Python 3 on PATH');
-  const ninja = version('ninja', ['--version']);
-  if (!ninja) problems.push('ninja on PATH');
   const target = version('rustc', ['--print', 'target-libdir', '--target', wasmTarget]);
   if (!target || !fs.existsSync(target))
     problems.push(`the Rust target: rustup target add ${wasmTarget}`);
   if (problems.length) throw Error('The Graphite runtime build needs:\n- ' + problems.join('\n- '));
-  const sdk = await wasiSdkDirectory(signal);
+  return wasiSdkDirectory(signal);
+}
+
+/**
+ * The archive of Skia this build links: the one kept here, or the pinned one, downloaded.
+ * Nothing when Skia has to be compiled.
+ */
+async function skiaArchive(directory, id, signal) {
+  // Set, rust-skia compiles whatever archive there is.
+  if (process.env.FORCE_SKIA_BUILD !== undefined) return;
+  const kept = await findSkiaArchive(directory, id);
+  if (kept) return kept;
+  const pinned = pinnedSkiaArchive(id);
+  if (!pinned || process.env.URIVF_SKIA_DOWNLOAD === '0') return;
+  const start = performance.now();
+  try {
+    const file = await downloadSkiaArchive(pinned, directory, signal);
+    buildStage('skia-binaries', start, { reason: 'the pinned archive was not here', file });
+    return file;
+  } catch (error) {
+    signal?.throwIfAborted();
+    console.error(`Skia is compiled from source: ${error.message}`);
+  }
+}
+
+/**
+ * The environment the crate is built in. Fails naming every tool that is absent: those that
+ * compile Skia are needed when `compiles` says there is no archive of it.
+ */
+function toolchain(sdk, address, compiles) {
+  const python = ['python3', 'python'].find((command) =>
+    version(command, ['--version'])?.startsWith('Python 3.'),
+  );
+  if (compiles) {
+    const problems = [];
+    if (!python) problems.push('Python 3 on PATH');
+    if (!version('ninja', ['--version'])) problems.push('ninja on PATH');
+    if (problems.length)
+      throw Error('Compiling Skia for the Graphite runtime needs:\n- ' + problems.join('\n- '));
+  }
   // The SDK keeps the library beside its programs on Windows and in `lib` elsewhere.
   const library = [process.env.LIBCLANG_PATH, path.join(sdk, 'bin'), path.join(sdk, 'lib')].find(
     (folder) =>
@@ -134,8 +179,9 @@ async function toolchain(signal) {
 
   const environment = {
     ...process.env,
-    // No published binary matches the features of this crate.
-    FORCE_SKIA_BUILD: '1',
+    // The same whether the archive is there or not, so that Cargo does not run rust-skia's
+    // build again once a build from source has left its archive.
+    SKIA_BINARIES_URL: address,
     WASI_SDK_PATH: sdk,
     LIBCLANG_PATH: library,
   };
@@ -147,10 +193,15 @@ async function toolchain(signal) {
       '-resource-dir=' + path.join(include, resources).replaceAll('\\', '/');
   if (windows) {
     // Skia names its interpreter `python3`, which Windows gives an app store alias.
-    const interpreter = capture(python, ['-c', 'import sys; print(sys.executable)'], {
-      cwd: engine,
-    }).trim();
-    fs.writeFileSync(path.join(ensureDirectory(tools), 'python3.cmd'), `@"${interpreter}" %*\r\n`);
+    if (python) {
+      const interpreter = capture(python, ['-c', 'import sys; print(sys.executable)'], {
+        cwd: engine,
+      }).trim();
+      fs.writeFileSync(
+        path.join(ensureDirectory(tools), 'python3.cmd'),
+        `@"${interpreter}" %*\r\n`,
+      );
+    }
     const key = Object.keys(environment).find((name) => name.toLowerCase() === 'path') ?? 'PATH';
     environment[key] = tools + path.delimiter + (environment[key] ?? '');
     // Skia's sources hold paths longer than Windows allows by default. Only this build sees it.
@@ -159,17 +210,17 @@ async function toolchain(signal) {
     environment['GIT_CONFIG_KEY_' + count] = 'core.longpaths';
     environment['GIT_CONFIG_VALUE_' + count] = 'true';
   }
-  return { environment, versions: [wasiSdkRelease(sdk), ninja, ...rustToolchain(engine)] };
+  return environment;
 }
 
-/** Skia itself, what its build links into the module, and the C and C++ libraries under it. */
-function libraries(skia) {
+/** The license texts of Skia and of what its build links into the module, from its sources. */
+function skiaLicenses(skia) {
+  const text = (file) => ({ name: path.basename(file), text: fs.readFileSync(file, 'utf8') });
   const external = (folder, ...files) =>
-    files.map((file) => path.join(skia, 'third_party/externals', folder, file));
-  const own = (...files) => files.map((file) => path.join(engine, 'licenses', file));
+    files.map((file) => text(path.join(skia, 'third_party/externals', folder, file)));
   return [
-    { name: 'Skia', files: [path.join(skia, 'LICENSE')] },
-    { name: 'skcms', files: [path.join(skia, 'modules/skcms/LICENSE')] },
+    { name: 'Skia', files: [text(path.join(skia, 'LICENSE'))] },
+    { name: 'skcms', files: [text(path.join(skia, 'modules/skcms/LICENSE'))] },
     { name: 'ICU', files: external('icu', 'LICENSE') },
     { name: 'HarfBuzz', files: external('harfbuzz', 'COPYING') },
     { name: 'FreeType', files: external('freetype', 'LICENSE.TXT', 'docs/FTL.TXT') },
@@ -180,6 +231,17 @@ function libraries(skia) {
     { name: 'libwebp', files: external('libwebp', 'COPYING') },
     { name: 'Wuffs', files: external('wuffs', 'LICENSE') },
     { name: 'zlib', files: external('zlib', 'LICENSE') },
+  ];
+}
+
+/** The C and C++ libraries of the WASI SDK under Skia, whose texts the package carries. */
+function sdkLicenses() {
+  const own = (...files) =>
+    files.map((name) => ({
+      name,
+      text: fs.readFileSync(path.join(engine, 'licenses', name), 'utf8'),
+    }));
+  return [
     {
       name: 'wasi-libc and musl',
       files: own(
@@ -205,13 +267,18 @@ export async function buildGraphiteRuntime(signal) {
     buildStage('graphite-wasm', start, { reason: 'verified output reused without the WASI SDK' });
     return;
   }
-  const { environment, versions } = await toolchain(signal);
-  const compiler = fingerprint(versions);
+  const sdk = await wasiSdk(signal);
+  const inputs = skiaInputs(engine, sdk);
+  const skia = skiaFingerprint(inputs);
+  const compiler = fingerprint([wasiSdkRelease(sdk), skia, ...rustToolchain(engine)]);
   const reason = problem ?? 'the compiler or its tools changed';
   if (!problem && readBuildState(state).compiler === compiler) {
     buildStage('graphite-wasm', start, { reason: 'verified output reused' });
     return;
   }
+  const kept = skiaBinariesDirectory();
+  const archive = await skiaArchive(kept, skia, signal);
+  const environment = toolchain(sdk, skiaArchiveAddress(kept, skia), !archive);
   const locked = lockedVersions(engine, 'Graphite');
   if (locked('wasm-bindgen') !== bindgenVersion)
     throw Error('Graphite crate wasm-bindgen differs from the SDK wasm-bindgen CLI');
@@ -221,15 +288,24 @@ export async function buildGraphiteRuntime(signal) {
   if (locked('wgpu') !== '31.0.1' || locked('skia-safe') !== locked('skia-bindings'))
     throw Error('Graphite module needs one skia-safe and the wgpu it is built for');
   await wasmBindgenCommand(signal);
-  await execute('cargo', cargoArguments, {
+  // Cargo tells where rust-skia's build script left Skia.
+  let skiaOutput;
+  await execute('cargo', [...cargoArguments, '--message-format=json-render-diagnostics'], {
     cwd: engine,
     env: environment,
     timeout: 3_600_000,
     signal,
+    onStdoutLine(line) {
+      if (!line.includes('"build-script-executed"')) return;
+      const message = JSON.parse(line);
+      if (/[#/]skia-bindings@/.test(message.package_id)) skiaOutput = message.out_dir;
+    },
   });
   signal?.throwIfAborted();
+  if (!skiaOutput) throw Error('Cargo did not tell where Skia was built');
   ensureDirectory(cache);
   const staged = fs.mkdtempSync(path.join(cache, 'runtime-'));
+  let settled;
   try {
     const built = path.join(staged, 'runtime');
     bindModule({
@@ -242,13 +318,16 @@ export async function buildGraphiteRuntime(signal) {
     const crates = linkedCrates(engine);
     const bindings = crates.find((crate) => crate.name === 'skia-bindings');
     if (!bindings) throw Error('Graphite module does not link skia-bindings');
+    settled = await settleSkiaBuild({
+      output: skiaOutput,
+      directory: kept,
+      inputs,
+      // Compiled here, Skia's sources are beside the crate that fetched them.
+      licenses: () => skiaLicenses(path.join(path.dirname(bindings.manifest_path), 'skia')),
+    });
     fs.writeFileSync(
       path.join(built, graphiteRuntime.notices),
-      thirdPartyLicenses(
-        graphiteRuntime.files[1],
-        crates,
-        libraries(path.join(path.dirname(bindings.manifest_path), 'skia')),
-      ),
+      thirdPartyLicenses(graphiteRuntime.files[1], crates, [...settled.licenses, ...sdkLicenses()]),
     );
     const manifest = {
       schema: graphiteRuntime.schema,
@@ -281,7 +360,11 @@ export async function buildGraphiteRuntime(signal) {
     compiler,
     output: fingerprint(hashTree(output)),
   });
-  buildStage('graphite-wasm', start, { reason });
+  buildStage('graphite-wasm', start, {
+    reason,
+    skia: settled.compiled ? 'compiled from source' : 'archive installed or build reused',
+    archive: settled.archive,
+  });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename)

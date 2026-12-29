@@ -29,6 +29,9 @@ skia-safe = { version = "=0.159.0", default-features = false, features = [
   "jpeg",
   "webp-decode",
 ] }
+# The crate skia-safe wraps, for the fields of Skia's options that skia-safe 0.159.0 has no
+# setter for (`gpu.rs`). Its features are those skia-safe turns on.
+skia-bindings = { version = "=0.159.0", default-features = false }
 # The version `skia_safe::wgpu` exports: its devices, queues and textures go to Skia as they are.
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "webgpu", "wgsl"] }
 wasm-bindgen = "=0.2.130"

@@ -60,13 +60,40 @@ Text, emoji, color layers and turned text have the same pixels. The rest differs
 
 ## Build and test
 
-Skia is compiled from source, so `npm run build:sdk` leaves the module alone. An app that lists `graphite-webgpu` builds it through `npm run build` or `npm run prepare:sample`. Every sample in this repository lists it, so building a sample needs the tools below. To build the module alone, run at the repository root:
+Skia takes about ten minutes to compile, so `npm run build:sdk` leaves the module alone. An app that lists `graphite-webgpu` builds it through `npm run build` or `npm run prepare:sample`. Every sample in this repository lists it, so building a sample needs the tools below. To build the module alone, run at the repository root:
 
 ```powershell
 npm run build --workspace @urivf/graphite-web
 ```
 
-When [WASI SDK 33](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-33) is absent, the build downloads it into `Urivf/.cache/wasi-sdk`: 655 MB on Windows, about 190 MB on Linux and macOS. `npm run cleanup` deletes that folder. To keep one SDK across cleanups, unpack it outside the repository and set `WASI_SDK_PATH` to its folder. The build also needs, and names when absent, libclang (the one of the WASI SDK does), Python 3, ninja and the `wasm32-unknown-unknown` target of Rust. The first build downloads and compiles Skia, about six minutes on a 16-thread laptop. Later builds take seconds: Skia is compiled again only when its version, its features or the tools change.
+When [WASI SDK 33](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-33) is absent, the build downloads it into `Urivf/.cache/wasi-sdk`: 655 MB on Windows, about 190 MB on Linux and macOS. `npm run cleanup -- --execute` deletes that folder. To keep one SDK across cleanups, unpack it outside the repository and set `WASI_SDK_PATH` to its folder. The build also needs, and names when absent, libclang (the one of the WASI SDK does) and the `wasm32-unknown-unknown` target of Rust.
+
+### Skia
+
+The build takes Skia from the first of these it finds:
+
+1. **An archive on this machine.** A build that compiles Skia keeps the libraries, the bindings and Skia's license texts as one archive of about 10 MB. The folder is `%LOCALAPPDATA%\Urivf\skia-binaries` on Windows, `~/Library/Caches/Urivf/skia-binaries` on macOS and `$XDG_CACHE_HOME/Urivf/skia-binaries` (`~/.cache` by default) on Linux; `URIVF_SKIA_BINARIES` names another. The cleanup leaves it unless it runs with `--scope DeveloperCaches` or `--scope All`.
+2. **The archive this repository pins.** [`skia-binaries.json`](../../eng/skia-binaries.json) lists an address, a size and a SHA-256 for each build of Skia that was [published](#publishing-a-skia-archive). The build downloads the one for its inputs, keeps it only if its bytes are the pinned ones, and compiles Skia if they are not. `URIVF_SKIA_DOWNLOAD=0` turns the download off.
+3. **The source.** This needs Python 3 and ninja as well, and takes about ten minutes on a 16-thread laptop. `FORCE_SKIA_BUILD=1` chooses it whatever is kept.
+
+With an archive, a build that has nothing else of Skia takes about a minute. Later builds take seconds.
+
+An archive is named for a fingerprint of what decides the libraries: the versions and checksums of `skia-bindings`, `skia-safe` and `bindgen` in [`Cargo.lock`](Cargo.lock), the features of the crate, its optimization level, the release of the WASI SDK with its LLVM and libc revisions, and what the environment adds to them (`SKIA_GN_ARGS`, `CXXFLAGS` and the like). No path and no host is in it: an archive made on Linux builds the module on Windows. When one of these changes, no archive has the name and Skia is compiled. `node Urivf/eng/skia-binaries.mjs` prints the inputs, the fingerprint and the archive the build would use.
+
+### Publishing a Skia archive
+
+[`skia-binaries.yml`](../../../.github/workflows/skia-binaries.yml) compiles Skia on `ubuntu-24.04` with the same script, builds the module once more from the archive alone, signs a provenance attestation for the archive and attaches it to a prerelease named `skia-binaries-<rust-skia version>-<run>`. It runs when it is started by hand and when a file the fingerprint comes from changes on `main`. A fingerprint that is already pinned builds nothing.
+
+A published archive is used only once this repository pins it:
+
+```powershell
+gh release download <tag> -R Dynaruid/UrivfLab -p "skia-binaries-*.tar.gz"
+gh attestation verify <file> -R Dynaruid/UrivfLab
+```
+
+The attestation names the workflow and the commit that built the file. Then copy the entry in the release notes into `archives` of `skia-binaries.json` and commit it. That commit decides which binary a build trusts; a build checks the size and the digest and needs neither `gh` nor a GitHub account.
+
+### Tests
 
 ```powershell
 cargo test --locked --manifest-path Urivf/engine/graphite-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo

@@ -1,6 +1,6 @@
 # work6b. Graphite 프레임 비용 줄이기와 Skia 바이너리 공급
 
-2026-12-29 KST · UrivfLab `main` · 검토 기준 `c5ffa11` · **기획 · 구현 전** · [검토 결과](#검토-결과) · [Graphite 도입](work5.md) · [스크롤 성능](work2.md)
+2026-12-29 KST · UrivfLab `main` · 검토 기준 `c5ffa11` · **w6.1~w6.5 구현 · w6.6은 코드까지(릴리스와 고정 전)** · [결과](#결과) · [검토 결과](#검토-결과) · [Graphite 도입](work5.md) · [스크롤 성능](work2.md)
 
 **두 가지를 한다.** `graphite-webgpu`의 프레임 비용을 Ganesh에 가깝게 줄이고, Skia를 소스에서 컴파일하는 약 11분을 검증된 바이너리로 대체한다.
 
@@ -199,15 +199,228 @@ rust-skia [#1259](https://github.com/rust-skia/rust-skia/issues/1259)에 이 타
 
 ## 진행 상태
 
-- [ ] w6.1 기준선, 이름 남긴 모듈, 두 의문의 답
-- [ ] w6.2 순서 보장과 Graphite 옵션
-- [ ] w6.3 Wasm SIMD
-- [ ] w6.4 패스, 바인드 그룹, 버퍼, 그림자
-- [ ] w6.5 로컬 Skia 아카이브
-- [ ] w6.6 CI 빌드, 증명, 내려받기
+- [x] w6.1 기준선, 이름 남긴 모듈, 두 의문의 답. 그리지 못한 rAF의 원인은 끝까지 나누지 못했다.
+- [x] w6.2 순서 보장을 켰다. 다른 옵션 셋은 재고 채택하지 않았다. rust-skia PR은 초안만 있다.
+- [x] w6.3 Wasm SIMD는 PC와 Galaxy에서 이득이 없어 되돌렸다.
+- [ ] w6.4 코드 변경 없음. 남은 비용의 원인이 Skia 안쪽이라 보고 초안만 있다. 목표(그린 프레임 1%p, +20%)에 못 미친다.
+- [x] w6.5 로컬 Skia 아카이브
+- [ ] w6.6 워크플로, 고정 목록, 내려받기와 검증 코드, 교차 확인까지 했다. 워크플로 실행, 증명 확인, 고정 커밋은 하지 않았다.
 
 <a id="결과"></a>
 
 ## 결과
 
-구현 뒤에 적는다.
+2026-12-29에 `3a1df1f` 위에서 했다. 커밋하지 않은 작업 트리의 결과다.
+
+**채택한 것은 둘이다.** 아틀라스를 프레임 사이에 유지하는 Graphite 옵션(w6.2)과, Skia 빌드를 아카이브로 보관해 다시 쓰는 빌드(w6.5, w6.6의 코드)다. PC의 홈 스크롤에서 Graphite의 그린 프레임당 메인 스레드 시간이 4.85 ms에서 3.91 ms로 줄었다. `cleanup` 뒤의 Graphite 빌드는 Skia를 컴파일하지 않고 3분 7초에 끝난다. 그중 Graphite 모듈은 47초다.
+
+**목표에는 못 미쳤다.** 같은 실행의 Ganesh는 2.9 ms이므로 차이는 +34%다(목표 +20%). 그린 프레임은 97.7%이고 Ganesh는 99.8%다(목표 1%p 안). 남은 차이에서 확인한 원인은 모두 Skia 안쪽이라 w6.4에서 바꾼 코드는 없다. Galaxy S25(60 Hz)에서는 두 프로필이 처음부터 같았다(7.8 ms).
+
+| | 결정 | 근거 |
+| --- | --- | --- |
+| `fRequireOrderedRecordings` | 채택 | 홈 4.85 → 3.91 ms. 글리프를 다시 넣는 함수와 프레임당 R8 업로드 113,376바이트가 사라졌다. |
+| `fUseDrawListLayer` | 채택 안 함 | `createBindGroup` 55 → 49. Skia의 실험 경로이고 이득이 1% 미만으로 추정된다. |
+| `fInternalMultisampleCount = 1` | 채택 안 함 | 화면 비교의 도형 그룹 평균이 1.68에서 1.93으로 나빠졌다. 호출 수는 늘고 준 것이 섞였다. |
+| `fMinimumPathSizeForMSAA = 256` | 채택 안 함 | 호출 수가 그대로이고 도형 그룹 평균이 같은 만큼 나빠졌다. |
+| Wasm SIMD | 채택 안 함, 되돌림 | Wasm 시간이 PC에서 −4.4%~+2.8%, Galaxy에서 +4%~+8%였다. 모듈은 165 KB 커진다. |
+| 그림자 외곽선 캐시 | 되돌림 | Skia는 Ganesh 없이 빌드하면 그림자 테셀레이션을 캐시하지 않는다. 우리 쪽 캐시로는 테셀레이션이 사라지지 않았다. |
+
+### w6.1 결과
+
+PC(16스레드 노트북, 하드웨어 GPU를 쓰는 Chromium, 1280×800, DPR 2, 165 Hz)에서 프로필을 번갈아 8회 잰 중앙값이다. 단위는 그린 프레임당 메인 스레드 ms다.
+
+| 장면 | Ganesh | Graphite | 그린 프레임 / rAF (Ganesh, Graphite) |
+| --- | ---: | ---: | --- |
+| 홈 스크롤 | 2.77 | 4.66 | 99.8%, 96.8% |
+| Variable Blur | 8.51 | 9.76 | 20.4%, 20.6% |
+| Testbed 3 | 6.82 | 8.31 | 42.7%, 43.9% |
+
+홈의 내역은 Ganesh가 JavaScript 1.23, WebAssembly 0.91, 브라우저 내부 0.63이고 Graphite가 2.36, 1.44, 0.85다.
+
+`gpu home`의 프레임당 호출이다. Graphite는 제출 1번, 패스 16개(효과가 적은 프레임은 9개), `createBindGroup` 56번, `mapAsync` 4번, `copyBufferToTexture` 3번이고 R8 텍스처로 113,376바이트를 올린다. 큐 완료까지 p50 6.6 ms, p95 8.8 ms다. Ganesh는 프레임버퍼 바인드 20번, 그리기 71번이고 완료까지 4.3 ms, 5.9 ms다.
+
+- **이름 남긴 모듈.** [`named-runtime.mjs`](Urivf/eng/named-runtime.mjs)가 Cargo의 마지막 출력을 이름 섹션과 함께 바인딩해 샘플 사본에 넣는다. 패키지와 샘플은 바뀌지 않는다.
+- **SDK JS가 Graphite에서만 무거운 이유.** `hitTest` 등의 rAF당 호출 횟수는 두 프로필에서 같다. 호출 한 번의 자체 시간이 1.3~1.6배이고, 샘플링 간격을 바꿔도 같다. 프로파일러의 귀속 문제가 아니라 같은 코드가 Graphite의 프레임 옆에서 느리게 실행된다는 뜻으로 읽었다. 왜 느린지는 증명하지 못했다. 따라서 JavaScript 차이를 WebGPU 호출 수만으로 줄일 수 있다고 볼 근거는 없다.
+- **그리지 못한 rAF.** Graphite의 큐 완료 p50(6.6 ms)이 rAF 간격(6.06 ms)보다 길다. GPU 완료를 기다리는 쪽이 의심되지만, 동시 제출 한도에 걸린 횟수를 프레임마다 세지는 않아서 CPU와 GPU로 나누지 못했다.
+
+### w6.2 결과
+
+[`context_options`](Urivf/engine/graphite-web/rust/gpu.rs)가 `fRequireOrderedRecordings`를 켠다. `unsafe`는 이 함수 하나에 있고, 두 구조체의 크기가 같은지 컴파일 때 확인한다. `skia-bindings`는 `=0.159.0`으로 직접 의존에 넣었다. `make_wgpu`는 옵션을 받으면 GL에서 하던 MSAA 끄기를 하지 않으므로 같은 함수가 대신 한다.
+
+이름 남긴 두 모듈(전, 후)을 같은 실행에서 8회 쟀다.
+
+| 홈 스크롤, Graphite | 전 | 후 |
+| --- | ---: | ---: |
+| 메인 스레드 합계 | 4.85 | 3.91 |
+| JavaScript | 2.46 | 1.96 |
+| WebAssembly | 1.50 | 1.08 |
+| 그린 프레임 / rAF | 97.1% | 97.7% |
+| `copyBufferToTexture` / 프레임 | 3 | 0 |
+| `mapAsync` / 프레임 | 4 | 2 |
+| R8 업로드 바이트 / 프레임 | 113,376 | 0 |
+| `createBindGroup` / 프레임 | 56 | 55 |
+| 패스 / 프레임 | 16 | 16 |
+
+같은 실행의 Ganesh는 2.90과 2.92다. `copySubImage`, `RectanizerSkyline::addRect`, `addGlyphToAtlas`, `prepareImages`는 8회 모두 상위 60개에 없다.
+
+- **화면.** `femtovg-ganesh --renderer graphite`의 그룹별 수치가 전과 같다. `femtovg-surfaces`에 `atlas` 단계를 더했다. 글자 크기 46가지(10~100 px)를 오래 쓴 표면 하나에서 790프레임 스크롤하고, 일곱 지점에서 새 표면이 그린 것과 비교한다. 여섯 지점은 같고, 마지막 지점은 321개 값이 1씩 다르다(200 px 글리프의 가장자리 한 열). 유지한 마스크를 픽셀의 소수 위치가 조금 다른 곳에 다시 쓰기 때문이다. 기준선 런타임에서는 0이었다. 허용치는 값 차이 2 이하, 4000개 미만이다.
+- **통과한 것.** `femtovg-surfaces --renderer graphite`, `femtovg-surfaces`(femtovg, 두 API), `render-backends.browser.mjs`.
+- **순서가 깨지는 경로.** 넣기나 제출이 실패하면 표면을 닫고 같은 `Recorder`를 다시 쓰지 않는다. 코드를 읽어 확인했다.
+- **Galaxy.** 홈 스크롤 8회에서 전 7.77, 후 7.86 ms로 차이가 보이지 않는다. Ganesh는 7.81, 7.93이다. 60 Hz에서는 Graphite가 이미 Ganesh와 같다.
+
+**옵션 셋은 프레임 시간을 재지 않고 판단했다.** 옵션마다 빌드 한 번, `gpu`의 호출 수 한 번, 화면 비교 한 번이다.
+
+| 옵션 | 홈의 호출 수 | 화면 비교 |
+| --- | --- | --- |
+| `fUseDrawListLayer` | `createBindGroup` 55 → 49, `setPipeline` 49 → 44, 그리기 57 → 51 | 같다 |
+| `fInternalMultisampleCount = 1` | 패스 16 → 15, `createBindGroup` 55 → 59, `setPipeline` 49 → 39 | 도형 평균 1.68 → 1.93, 글자 최대 112 → 64, 경로 클립의 32 초과 220 → 82 |
+| `fMinimumPathSizeForMSAA = 256` | 그대로 | 도형 평균 1.68 → 1.93, 글자 최대 112 → 64, 경로 클립은 그대로 |
+
+**홈 화면 전체가 레이어 하나에 그려진다.** `gpu home --targets`에서 3072×2048 오프스크린 패스 하나가 장면의 그리기 29번을 받고, 캔버스에는 그 결과만 올라간다. 따로 만든 장면으로 확인하니 배경 흐림만 있으면 캔버스에 바로 그리고, `saveLayer`가 있으면 이런 텍스처가 생긴다. 앱의 장면 어딘가에 화면 크기의 `saveLayer`가 있다는 뜻이고 두 프로필 모두에 해당한다. 어느 위젯인지는 찾지 않았다. 다음 후보다.
+
+### w6.3 결과
+
+`skia_wasm_simd=true`와 `+simd128`로 빌드했다. `args.gn`에 인자가 들어갔고 모듈이 `simd128`을 선언했다. 화면 비교는 이모지 최대 0 → 1, 색 레이어 최대 0 → 3만 달랐다. 모듈은 9,406,270바이트에서 9,571,096바이트로(gzip 3,594,183 → 3,655,701) 커졌다.
+
+| 그린 프레임당 Wasm ms, 8회 | SIMD 없음 | SIMD |
+| --- | ---: | ---: |
+| PC 홈 | 1.05 | 1.07 |
+| PC Variable Blur | 1.59 | 1.52 |
+| PC Testbed 3 | 2.15 | 2.21 |
+| Galaxy 홈 | 2.24 | 2.43 |
+| Galaxy Variable Blur | 3.92 | 4.08 |
+
+PC의 Variable Blur만 4.4% 줄었는데, 같은 실행에서 같은 Ganesh 모듈을 두 번 잰 값이 6% 달랐다. 기준(5% 넘는 감소)을 넘은 장면이 없어 되돌렸다. 빌드 스크립트, 로더의 사전 검사, 테스트에 SIMD 코드는 남아 있지 않다. 첫 GPU 프레임, 이미지 디코드, 캡처 시간은 재지 않았다.
+
+PC 측정은 사용자의 다른 프로그램이 CPU를 쓰던 두 번을 버리고 조용할 때 다시 잰 값이다. Galaxy는 SM-S931N, Chrome 159다.
+
+### w6.4 결과
+
+바꾼 코드가 없다. 후보마다 확인한 것은 다음과 같다.
+
+| 후보 | 확인한 것 | 조치 |
+| --- | --- | --- |
+| `createBindGroup` (프레임당 55번, Testbed에서 0.13 ms) | Skia의 `DawnCommandBuffer::syncUniformBuffers`는 push constant(immediate)를 쓸 때만 캐시된 바인드 그룹을 쓴다. 아니면 유니폼 바인딩이 바뀔 때마다 캐시 없이 `createBindGroup`을 부른다. wgpu 31의 WebGPU 백엔드에서는 뒤쪽 경로다. | 보고 초안 |
+| 버퍼 매핑 | 아틀라스 업로드가 사라져 `mapAsync`가 4 → 2번이 됐다. 남은 둘은 Skia의 Dawn 업로드 경로다. | 관찰만 있다. 보고하려면 코드 위치를 더 봐야 한다. |
+| 그림자 | Testbed 3에서 테셀레이션 함수(`clipUmbraPoint`, `addEdge`, `computeConvexShadow`, `addArc`, `computeClipAndPathPolygons`)가 7.5 ms 중 약 0.11 ms다. `SkShadowUtils.cpp`의 캐시 키는 Ganesh의 `GrStyledShape`에서 나오고, `SK_GANESH` 없이 빌드하면 `keyBytes()`가 −1을 돌려 캐시를 건너뛴다. 외곽선을 캐시해 같은 경로를 넘겨도 테셀레이션이 남았다. | 캐시 코드를 되돌림. 보고 초안 |
+| 프레임 중간 제출 | 홈은 프레임당 제출 1번이다. | 할 일 없음 |
+| 패스 수 | 16개 중 화면 크기 레이어 1개, 흐림 막대마다 오프스크린 6개와 캔버스 1개다. 레이어는 위의 `saveLayer`다. | 다음 후보 |
+| 시작 비용 | 재지 않았다. | |
+
+### w6.5 결과
+
+- **보관.** [`skia-binaries.mjs`](Urivf/eng/skia-binaries.mjs)가 맡는다. 위치는 `%LOCALAPPDATA%\Urivf\skia-binaries`(다른 OS는 같은 캐시 폴더)이고 `URIVF_SKIA_BINARIES`로 바꾼다. `cleanup`의 `Project` 범위는 남기고 `DeveloperCaches`와 `All`은 지운다. 아카이브는 9.7 MB다.
+- **지문.** `skia-bindings`, `skia-safe`, `bindgen`의 버전과 체크섬, 기능 목록, 최적화 수준, WASI SDK의 릴리스와 LLVM, libc 버전, 그리고 rust-skia와 bindgen, C++ 컴파일러가 읽는 환경 변수(`SKIA_GN_ARGS`, `CFLAGS_*` 등)다. 경로와 호스트는 없다. Linux 컨테이너와 Windows에서 같은 값이 나왔다.
+- **`cleanup` 뒤.** `npm run cleanup -- --execute`(70곳, 12.85 GiB) 뒤에 아카이브가 남았다. `npm ci` 뒤의 `npm run build --workspace @urivf/graphite-web`은 3분 7초 걸렸고 `"skia":"archive installed or build reused"`로 끝났다. 바인딩 파서 26초, `@urivf/core`(Taffy 포함) 28초, WASI SDK 받기 83초, Graphite 모듈 47초다. 모듈과 고지 파일이 `cleanup` 전의 것과 바이트까지 같다. 소스 빌드는 같은 기기에서 641~700초였다.
+- **고지.** 아카이브로 빌드한 `THIRD_PARTY_LICENSES.txt`가 소스 빌드의 것과 바이트까지 같다. 아카이브가 라이선스 글을 함께 담는다.
+- **지문이 바뀌면.** SIMD 구성과 최종 구성은 지문이 달랐고(`bc67f266…`, `45f4ffc7…`) 구성을 바꾼 빌드는 소스에서 컴파일했다. 입력별로는 단위 테스트가 본다.
+- **WASI SDK.** 계속 `cleanup`이 지우고 빌드가 다시 받는다. 이제 `cleanup` 뒤 빌드의 가장 큰 몫(187초 중 83초)이다. 풀면 1.6 GB라서 옮기지 않았다. `WASI_SDK_PATH`를 저장소 밖 폴더로 두면 지금도 남는다.
+
+### w6.6 결과
+
+- **워크플로.** [`skia-binaries.yml`](.github/workflows/skia-binaries.yml)을 썼다. `ubuntu-24.04`, 커밋 해시로 고정한 액션, 작업에만 준 세 권한, `actions/attest`, `skia-binaries-<버전>-<실행 번호>` 사전 릴리스다. 지문이 이미 고정돼 있으면 아무것도 빌드하지 않는다. 컴파일한 뒤 아카이브만으로 한 번 더 빌드해 본다. **한 번도 실행하지 않았다.** 이 파일을 `main`에 푸시하면 실행되어 사전 릴리스가 생긴다.
+- **고정과 내려받기.** [`skia-binaries.json`](Urivf/eng/skia-binaries.json)은 비어 있다. 로컬에 아카이브가 없고 지문이 고정돼 있으면 받아서 크기와 SHA-256을 대조하고, 다르면 버리고 소스에서 빌드한다. `URIVF_SKIA_DOWNLOAD=0`은 받지 않는다. 한 바이트가 다른 파일의 거절과 고정되지 않은 지문은 단위 테스트로만 확인했다.
+- **호스트 교차 확인.** SIMD 구성일 때 Linux 컨테이너(ubuntu 24.04)에서 워크플로와 같은 순서로 했다. 소스 빌드 684초, 아카이브만으로 다시 빌드 66초였다. 그 아카이브를 Cargo 캐시를 비운 Windows에 넣으니 69초에 Skia 컴파일 없이 끝났고 고지가 같았다. Node 테스트 108개, `femtovg-surfaces --renderer graphite`가 통과했고 `femtovg-ganesh --renderer graphite`의 표가 Windows 소스 빌드와 같았다. 모듈은 128바이트 다르다.
+- **`bindings.rs`.** Linux의 것은 rustfmt가 없어 한 줄이었다. 토큰으로 비교하면 끝 쉼표만 다르다. 워크플로가 rustfmt를 설치하게 고쳤다. 그 뒤의 출력이 Windows와 같은지와 최종 구성의 Linux 빌드는 다시 확인하지 않았다.
+- **WASI SDK의 링크.** Linux와 macOS용 SDK 아카이브는 `clang++ → clang → clang-22` 링크를 담고 있어 node-tar가 풀기를 거절했다. 지금까지 Windows에서만 빌드해 드러나지 않은 문제다. [`wasi-sdk.mjs`](Urivf/eng/wasi-sdk.mjs)가 링크를 직접 만들고, 아카이브 밖을 가리키는 링크는 거절한다.
+- **완성된 런타임 배포(6번).** 하지 않았다.
+
+### 기획과 달라진 것
+
+- `SKIA_BINARIES_URL`은 아카이브가 있든 없든 보관 위치의 주소로 준다. 아카이브가 없으면 rust-skia가 스스로 소스 빌드로 넘어간다. 기획대로 변수를 넣었다 뺐다 하면 Cargo가 소스 빌드 직후의 빌드에서 Skia 빌드 스크립트를 다시 돌린다.
+- rust-skia의 키는 빌드 로그가 아니라 Cargo가 알려 준 빌드 스크립트 출력 폴더에서 읽는다.
+- 지문에 `bindgen`을 더했다. `bindings.rs`가 그 버전에 달려 있다.
+- `skia-binaries.mjs`는 캐시 폴더가 없는 계정에서 멈추지 않고 워크스페이스의 캐시에 보관한다.
+- [`build-packages.mjs`](Urivf/eng/build-packages.mjs)가 패키지 하나를 빌드할 때 그 패키지가 가져오는 워크스페이스 패키지를 먼저 빌드한다. `cleanup` 직후의 `npm run build --workspace @urivf/graphite-web`이 `@urivf/core`의 `dist`가 없다는 TypeScript 오류로 멈췄기 때문이다.
+- 측정 도구가 디버깅 포트를 연 브라우저에 붙는다. 전화기의 Chrome을 이렇게 쟀다.
+
+### 확인하지 않은 것
+
+- GitHub에서의 모든 것: 워크플로 실행, 증명, 릴리스, 고정된 아카이브를 받는 빌드.
+- 최종 구성(SIMD 없음)의 Linux 빌드와 rustfmt를 둔 `bindings.rs`.
+- Galaxy에서 Testbed 3의 화면. 페이지는 `graphite-webgpu`로 열리고 오류가 없었지만 화면을 보지 못했다. Galaxy의 Variable Blur 전후도 재지 않았다.
+- 시작 비용, 이미지 디코드와 캡처 시간.
+- Firefox, Safari, Apple, Linux 데스크톱.
+
+### 남은 것
+
+사용자가 정할 일이다. 어느 것도 하지 않았다.
+
+1. 커밋과 푸시. 푸시하면 워크플로가 돌아 사전 릴리스가 생긴다.
+2. 릴리스의 아카이브를 `gh attestation verify`로 확인하고 `skia-binaries.json`에 주소, 크기, SHA-256을 커밋한다. 순서는 [README](Urivf/engine/graphite-web/README.ko.md)의 "Skia 아카이브 배포"에 있다.
+3. 아래 초안을 rust-skia와 Skia에 보낸다.
+4. 홈 화면의 화면 크기 `saveLayer`를 찾는다. 프레임 비용의 다음 후보다.
+
+### 업스트림에 보낼 초안
+
+보내지 않았다. 보내기 전에 프로젝트 이름과 링크를 넣을지 정한다.
+
+**rust-skia PR: Graphite 옵션 설정 함수**
+
+> **Graphite: setters for `ContextOptions` and `RecorderOptions`**
+>
+> `skia_safe::gpu::graphite::ContextOptions` exposes `use_draw_list_layer` only, and `RecorderOptions` only the image provider. This adds `ContextOptions::require_ordered_recordings`, `internal_multisample_count` and `gpu_budget`, and `RecorderOptions::gpu_budget` (the fields `fRequireOrderedRecordings`, `fInternalMultisampleCount`, `fGpuBudgetInBytes`).
+>
+> Why it matters: with `fRequireOrderedRecordings` at its default, `Recorder::snap` calls `AtlasProvider::invalidateAtlases()`, so an application that snaps once per frame places and uploads every visible glyph again each frame. An application with one `Recorder` that inserts its recordings in order can turn the option on. In our wgpu/WebGPU build that removed about 113 KB of R8 uploads and three `copyBufferToTexture` calls per frame, and about a fifth of the main thread time per frame. Today the only way is to cast the handle to `skia_bindings::skgpu_graphite_ContextOptions`.
+>
+> One more thing a caller meets: `make_wgpu` turns MSAA off for wgpu's GL backend only when it is given no options. With options the caller has to set `fInternalMultisampleCount` to 1 for GL itself. Applying that in `make_wgpu` when the caller left the default would keep the two paths alike.
+
+**Skia: 유니폼 바인드 그룹**
+
+> **Graphite/Dawn: a bind group is created for every dirty uniform binding when immediates are not used**
+>
+> m159, `src/gpu/graphite/dawn/DawnCommandBuffer.cpp`. `syncUniformBuffers` takes the cached single-uniform bind group only on the path that passes offsets as push constants (immediates). On the other path it calls `createBindGroup` each time a uniform binding is dirty, with no cache. The texture bind group and the compute path do the same.
+>
+> Seen through rust-skia's `skia-wgpu` on wgpu 31 in Chrome: a scrolling list frame of 57 draws makes 55 `createBindGroup` calls, each a JavaScript call into WebGPU. They take about 0.13 ms of a 7.5 ms frame on a laptop. Ganesh on WebGL2 draws the same frame with no such per-draw object.
+>
+> Would caching the bind group by buffer and binding size with dynamic offsets, as the immediates path does, be acceptable on this path too?
+
+**Skia: Ganesh 없는 빌드의 그림자 캐시**
+
+> **SkShadowUtils: tessellations are never cached in a build without Ganesh**
+>
+> m159, `src/utils/SkShadowUtils.cpp`. The key of the shadow tessellation cache is built from `GrStyledShape`. Without `SK_GANESH`, `ShadowedPath::keyBytes()` returns −1, so every `SkShadowUtils::DrawShadow` tessellates again, also for a non-volatile path drawn with the same matrix every frame.
+>
+> A Graphite-only build (`skia_enable_ganesh=false`) therefore tessellates every shadow of every frame. In a page with a few dozen elevated cards the tessellator (`SkBaseShadowTessellator::clipUmbraPoint`, `addEdge`, `computeConvexShadow`, `addArc`, `SkSpotShadowTessellator::computeClipAndPathPolygons`) shows in the profile of each frame of a scroll that only translates them.
+>
+> Could the key be built from the path's generation id and the stroke when Ganesh is absent?
+
+**rust-skia #1259 의견**
+
+> A data point for self-hosted binaries on `wasm32-unknown-unknown`: we build `skia-bindings` 0.159.0 for that target with the WASI SDK (features `wgpu-31`, `textlayout`, `embed-icudtl`, `freetype-woff2`, `jpeg`, `webp-decode`) and keep what the build script leaves (`libskia.a`, the paragraph, shaper and unicode libraries, `libskia-bindings.a`, `bindings.rs`) as an archive in the layout `SKIA_BINARIES_URL` expects. Three things we met:
+>
+> - A `file://` address with `{key}` works, and a missing file falls through to the source build, so the variable can stay set.
+> - The key does not cover the WASI SDK version, `SKIA_GN_ARGS`, bindgen or compiler flags, so we add our own hash of those to the file name.
+> - Nothing checks the unpacked files (`TODO: verify key`), so we verify size and SHA-256 ourselves before handing the build a local path.
+>
+> An archive built on Linux linked on Windows: the module passed our tests, and `bindings.rs` differed only in formatting when rustfmt was absent on one side. With an archive the build takes about a minute instead of eleven. Official binaries for this target, or a checksum the build script verifies, would let us drop this.
+
+### 재현
+
+```sh
+# 기준선과 호출 수
+node Urivf/tests/femtovg-apps.browser.mjs frames home --profiles ganesh-webgl2,graphite-webgpu --top 60 --runs 8
+node Urivf/tests/femtovg-apps.browser.mjs gpu home --targets
+
+# 전후 비교: 고치기 전의 빌드로 이름 남긴 사본을 만들고, 고친 빌드에서 그것과 비교한다
+node Urivf/eng/named-runtime.mjs <폴더> --renderer graphite
+node Urivf/tests/femtovg-apps.browser.mjs frames home --against <폴더> --profiles ganesh-webgl2,graphite-webgpu --top 60 --runs 8
+
+# 화면과 표면
+node Urivf/tests/femtovg-ganesh.browser.mjs --renderer graphite
+node Urivf/tests/femtovg-surfaces.browser.mjs --renderer graphite
+
+# 이 기기의 Skia 빌드가 찾는 지문과 아카이브
+node Urivf/eng/skia-binaries.mjs
+```
+
+장면 이름은 `home`, `blur`, `testbed`다. 전화기의 Chrome은 빌드된 `web` 폴더를 PC에서 정적 서버로 열고 이렇게 붙는다. 전화기에서 그 주소의 탭을 먼저 연다.
+
+```sh
+adb reverse tcp:8701 tcp:8701
+adb reverse tcp:8702 tcp:8702
+adb forward tcp:9333 localabstract:chrome_devtools_remote
+node Urivf/tests/femtovg-apps.browser.mjs frames home --attach http://127.0.0.1:9333 --against http://127.0.0.1:8702/ --profiles ganesh-webgl2,graphite-webgpu --runs 8
+```
+
+측정 도구는 이 PC가 내주는 주소의 탭에만 붙고 다른 탭은 건드리지 않는다. Testbed 3의 웹 빌드는 서비스 워커를 등록하므로, 런타임 파일만 바꾼 사본은 전화기에서 `missing-file`로 실패한다. 다시 빌드한 것을 써야 한다.

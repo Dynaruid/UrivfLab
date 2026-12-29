@@ -60,13 +60,40 @@
 
 ## 빌드와 테스트
 
-Skia를 소스에서 컴파일하므로 `npm run build:sdk`는 이 모듈을 빌드하지 않습니다. `graphite-webgpu`를 선언한 앱은 `npm run build`나 `npm run prepare:sample`에서 함께 빌드합니다. 저장소의 샘플은 모두 이 프로필을 선언하므로 샘플을 빌드하려면 아래 도구가 필요합니다. 모듈만 빌드하려면 저장소 루트에서 실행합니다.
+Skia 컴파일에 약 10분이 걸리므로 `npm run build:sdk`는 이 모듈을 빌드하지 않습니다. `graphite-webgpu`를 선언한 앱은 `npm run build`나 `npm run prepare:sample`에서 함께 빌드합니다. 저장소의 샘플은 모두 이 프로필을 선언하므로 샘플을 빌드하려면 아래 도구가 필요합니다. 모듈만 빌드하려면 저장소 루트에서 실행합니다.
 
 ```powershell
 npm run build --workspace @urivf/graphite-web
 ```
 
-[WASI SDK 33](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-33)이 없으면 빌드가 `Urivf/.cache/wasi-sdk`에 내려받습니다. Windows용은 655 MB, Linux와 macOS용은 약 190 MB입니다. `npm run cleanup`은 이 폴더를 지웁니다. 정리 후에도 계속 쓰려면 저장소 밖에 풀고 `WASI_SDK_PATH`로 그 폴더를 지정합니다. libclang(WASI SDK에 든 것을 씁니다), Python 3, ninja, Rust의 `wasm32-unknown-unknown` 타깃도 필요하며, 없으면 빌드가 이름을 알려 줍니다. 첫 빌드는 Skia를 받아 컴파일하며 16스레드 노트북에서 약 6분 걸렸습니다. 다음 빌드는 몇 초면 끝납니다. Skia는 버전, 기능이나 도구가 바뀔 때만 다시 컴파일합니다.
+[WASI SDK 33](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-33)이 없으면 빌드가 `Urivf/.cache/wasi-sdk`에 내려받습니다. Windows용은 655 MB, Linux와 macOS용은 약 190 MB입니다. `npm run cleanup -- --execute`는 이 폴더를 지웁니다. 정리 후에도 계속 쓰려면 저장소 밖에 풀고 `WASI_SDK_PATH`로 그 폴더를 지정합니다. libclang(WASI SDK에 든 것을 씁니다)과 Rust의 `wasm32-unknown-unknown` 타깃도 필요하며, 없으면 빌드가 이름을 알려 줍니다.
+
+### Skia
+
+빌드는 다음 순서로 Skia를 찾아 처음 찾은 것을 씁니다.
+
+1. **이 컴퓨터에 보관한 아카이브.** Skia를 컴파일한 빌드는 라이브러리, 바인딩, Skia의 라이선스 문서를 약 10 MB의 아카이브 하나로 보관합니다. 위치는 Windows에서 `%LOCALAPPDATA%\Urivf\skia-binaries`, macOS에서 `~/Library/Caches/Urivf/skia-binaries`, Linux에서 `$XDG_CACHE_HOME/Urivf/skia-binaries`(기본값 `~/.cache`)입니다. `URIVF_SKIA_BINARIES`로 다른 폴더를 지정할 수 있습니다. cleanup은 `--scope DeveloperCaches`나 `--scope All`로 실행할 때만 이 폴더를 지웁니다.
+2. **저장소가 고정한 아카이브.** [`skia-binaries.json`](../../eng/skia-binaries.json)에는 [배포한](#skia-아카이브-배포) Skia 빌드마다 주소, 크기, SHA-256이 있습니다. 빌드는 자기 입력에 맞는 것을 내려받아 바이트가 고정된 값과 같을 때만 보관하고, 다르면 Skia를 컴파일합니다. `URIVF_SKIA_DOWNLOAD=0`은 내려받기를 끕니다.
+3. **소스.** Python 3와 ninja도 필요하며 16스레드 노트북에서 약 10분 걸립니다. `FORCE_SKIA_BUILD=1`을 주면 보관한 것이 있어도 소스에서 컴파일합니다.
+
+아카이브가 있으면 Skia의 다른 산출물이 전혀 없는 빌드도 약 1분에 끝납니다. 그다음 빌드는 몇 초면 끝납니다.
+
+아카이브 이름에는 라이브러리를 결정하는 입력의 지문이 들어갑니다. [`Cargo.lock`](Cargo.lock)의 `skia-bindings`, `skia-safe`, `bindgen` 버전과 체크섬, 크레이트의 기능 목록과 최적화 수준, WASI SDK 릴리스와 그 LLVM, libc 리비전, 환경 변수가 더하는 값(`SKIA_GN_ARGS`, `CXXFLAGS` 등)입니다. 경로와 호스트는 들어가지 않으므로 Linux에서 만든 아카이브로 Windows에서 모듈을 빌드합니다. 이 중 하나가 바뀌면 같은 이름의 아카이브가 없으므로 Skia를 컴파일합니다. `node Urivf/eng/skia-binaries.mjs`는 입력, 지문, 빌드가 쓸 아카이브를 출력합니다.
+
+### Skia 아카이브 배포
+
+[`skia-binaries.yml`](../../../.github/workflows/skia-binaries.yml)은 `ubuntu-24.04`에서 같은 스크립트로 Skia를 컴파일하고, 아카이브만으로 모듈을 한 번 더 빌드한 뒤, 아카이브의 출처 증명에 서명해 `skia-binaries-<rust-skia 버전>-<실행 번호>` 사전 릴리스에 올립니다. 직접 실행할 때와, 지문의 입력 파일이 `main`에서 바뀔 때 실행됩니다. 이미 고정된 지문이면 아무것도 빌드하지 않습니다.
+
+배포한 아카이브는 저장소가 고정해야 쓰입니다.
+
+```powershell
+gh release download <태그> -R Dynaruid/UrivfLab -p "skia-binaries-*.tar.gz"
+gh attestation verify <파일> -R Dynaruid/UrivfLab
+```
+
+증명은 파일을 빌드한 워크플로와 커밋을 알려 줍니다. 확인한 뒤 릴리스 노트의 항목을 `skia-binaries.json`의 `archives`에 넣고 커밋합니다. 어느 바이너리를 믿을지는 이 커밋이 정합니다. 빌드는 크기와 다이제스트만 대조하므로 `gh`도 GitHub 계정도 필요 없습니다.
+
+### 테스트
 
 ```powershell
 cargo test --locked --manifest-path Urivf/engine/graphite-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo

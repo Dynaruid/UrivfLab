@@ -569,6 +569,17 @@ try {
     const { ink } = glyphs.page;
     assert.ok(ink > 5000 && ink < 80000, `${api} page ink ${ink}`);
     assert.equal(glyphs.textStats.fonts, 4);
+    // After frames of more glyphs than a surface keeps, it draws as one that drew nothing else.
+    const { checks } = result.atlas;
+    assert.equal(result.atlas.fault, undefined, api + ' text of many sizes raises no GPU error');
+    assert.ok(result.atlas.frames > 200 && checks.length >= 6, api + ' frames of many sizes');
+    for (const { frames, ink, differing, most } of checks) {
+      assert.ok(ink > 2000, `${api} text after ${frames} frames has ink ${ink}`);
+      assert.ok(
+        most <= 2 && differing < 4000,
+        `${api} after ${frames} frames ${differing} values differ from a new surface, by ${most}`,
+      );
+    }
     // A capture is an image at once and is drawn by the surface that first shows it.
     const captured = result.captures;
     assert.deepEqual(captured.failures, [], api + ' capture');

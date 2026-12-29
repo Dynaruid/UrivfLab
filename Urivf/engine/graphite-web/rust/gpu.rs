@@ -10,8 +10,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use skia_safe::gpu::graphite::{
-    self, BorrowedRecorder, Context, ImageProvider, InsertRecordingInfo, InsertStatus, Recorder,
-    RecorderOptions,
+    self, BorrowedRecorder, Context, ContextOptions, ImageProvider, InsertRecordingInfo,
+    InsertStatus, Recorder, RecorderOptions,
 };
 use skia_safe::image::RequiredProperties;
 use skia_safe::{AlphaType, Color4f, ColorSpace, ColorType, Image, Surface};
@@ -195,7 +195,9 @@ impl Gpu {
         format: wgpu::TextureFormat,
     ) -> Option<Self> {
         sweep();
-        let mut context = graphite::wgpu::context_factory::make_wgpu(&device, &queue, None)?;
+        let options = context_options(&device);
+        let mut context =
+            graphite::wgpu::context_factory::make_wgpu(&device, &queue, Some(&options))?;
         let textures = Textures::default();
         let mut options = RecorderOptions::new();
         options.set_image_provider(textures.clone());
@@ -367,6 +369,33 @@ impl Gpu {
         };
         [self.pool.len() as f64, self.pool.iter().map(bytes).sum()]
     }
+}
+
+/// Skia's options for the one recorder of a surface.
+///
+/// Every recording is inserted as soon as it is snapped (`Gpu::flush`), and a recording that
+/// is not ends the surface, so Skia is told the order holds. It then keeps its glyph, path and
+/// clip atlases from one recording to the next. Left to its default it empties them at every
+/// snap, and each frame places and uploads the glyphs on the screen again.
+fn context_options(device: &wgpu::Device) -> ContextOptions {
+    let mut options = ContextOptions::new();
+    // skia-safe 0.159.0 has a setter for `fUseDrawListLayer` alone. `Handle` is transparent
+    // over the struct bindgen writes, which the size below would not equal after a change of
+    // that.
+    const _: () = assert!(
+        size_of::<ContextOptions>() == size_of::<skia_bindings::skgpu_graphite_ContextOptions>()
+    );
+    // SAFETY: `ContextOptions` is `repr(transparent)` over this struct, and `options` is
+    // borrowed for the write alone.
+    let native =
+        unsafe { &mut *(&raw mut options).cast::<skia_bindings::skgpu_graphite_ContextOptions>() };
+    native.fRequireOrderedRecordings = true;
+    // What `make_wgpu` does by itself only when it gets no options: wgpu's GL has no
+    // multisampled textures to resolve.
+    if device.adapter_info().backend == wgpu::Backend::Gl {
+        native.fInternalMultisampleCount = skia_bindings::skgpu_graphite_SampleCount::k1;
+    }
+    options
 }
 
 impl Drop for Gpu {

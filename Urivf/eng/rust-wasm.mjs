@@ -99,7 +99,8 @@ export function linkedCrates(engine) {
 
 /**
  * One text file with every linked crate, its license expression and the license files it ships,
- * then those of `libraries`: `{ name, files }` of what is linked in other languages.
+ * then those of `libraries`: `{ name, files }` of what is linked in other languages, each file
+ * the `{ name, text }` of a license.
  */
 export function thirdPartyLicenses(wasm, crates, libraries = []) {
   const texts = new Map();
@@ -110,13 +111,14 @@ export function thirdPartyLicenses(wasm, crates, libraries = []) {
     'The license texts the crates ship follow the list; identical texts appear once.',
     '',
   ];
-  const read = (file, user) => {
-    const text = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n').trim();
+  const add = (content, user) => {
+    const text = content.replaceAll('\r\n', '\n').trim();
     if (!text) return;
     const entry = texts.get(text) ?? { users: [] };
     entry.users.push(user);
     texts.set(text, entry);
   };
+  const read = (file, user) => add(fs.readFileSync(file, 'utf8'), user);
   for (const crate of crates) {
     if (!crate.license) throw Error('Linked crate has no license expression: ' + crate.name);
     lines.push(
@@ -135,7 +137,7 @@ export function thirdPartyLicenses(wasm, crates, libraries = []) {
   if (libraries.length)
     lines.push('', 'Libraries:', '', ...libraries.map((library) => library.name));
   for (const { name, files } of libraries)
-    for (const file of files) read(file, name + ' (' + path.basename(file) + ')');
+    for (const file of files) add(file.text, name + ' (' + file.name + ')');
   for (const [text, { users }] of texts)
     lines.push('', '='.repeat(78), ...users, '='.repeat(78), '', text);
   return lines.join('\n') + '\n';

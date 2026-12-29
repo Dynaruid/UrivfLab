@@ -21,10 +21,11 @@ function writeSdk(directory, version) {
 }
 
 /** A folder, and a server of one archive that holds an SDK as its release does. */
-async function fixture(context, respond) {
+async function fixture(context, respond, prepare) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'urivf-wasi-')));
   context.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
   writeSdk(path.join(root, 'source/wasi-sdk-33.0-system'), '33.0+m');
+  prepare?.(path.join(root, 'source/wasi-sdk-33.0-system'));
   const file = path.join(root, 'source.tar.gz');
   await create({ file, gzip: true, cwd: path.join(root, 'source') }, ['wasi-sdk-33.0-system']);
   const content = fs.readFileSync(file);
@@ -58,6 +59,35 @@ test('an archive is installed without its top folder and replaces a partial one'
   assert.equal(wasiSdkRelease(destination), '33.0+m');
   assert.equal(fs.existsSync(path.join(destination, 'bin/partial')), false);
   assert.deepEqual(fs.readdirSync(cache), ['wasi-sdk']);
+});
+
+test('the links of an archive are made inside it, and one that leads outside is refused', async (context) => {
+  // The tools of the SDK for Linux and macOS: a link to a link to the program.
+  const chain = (sdk) => {
+    fs.renameSync(path.join(sdk, 'bin', clang), path.join(sdk, 'bin/clang-22'));
+    fs.symlinkSync('clang-22', path.join(sdk, 'bin', clang));
+    fs.symlinkSync(clang, path.join(sdk, 'bin/clang++'));
+  };
+  let linked;
+  try {
+    linked = await fixture(context, undefined, chain);
+  } catch (error) {
+    // Windows makes links only for an administrator or in developer mode; its SDK has none.
+    if (error.code === 'EPERM') return context.skip('this account cannot make symbolic links');
+    throw error;
+  }
+  await installArchive(linked.archive, linked.destination);
+  const bin = path.join(linked.destination, 'bin');
+  assert.equal(fs.readlinkSync(path.join(bin, 'clang++')), clang);
+  assert.equal(fs.readFileSync(path.join(bin, 'clang++'), 'utf8'), 'clang');
+
+  for (const target of ['../..', '../../..', path.resolve('/'), 'absent']) {
+    const { archive, cache, destination } = await fixture(context, undefined, (sdk) =>
+      fs.symlinkSync(target, path.join(sdk, 'bin/out')),
+    );
+    await assert.rejects(installArchive(archive, destination), /holds a link/, target);
+    assert.deepEqual(fs.readdirSync(cache), []);
+  }
 });
 
 test('an archive that differs from its pinned digest is refused', async (context) => {

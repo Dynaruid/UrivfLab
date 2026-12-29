@@ -99,6 +99,35 @@ export function wasiSdkProblem() {
 }
 
 /**
+ * Makes the symbolic links of an archive unpacked at `root`, each `[path in the archive, target]`.
+ * `tar` refuses a link to a link, and the tools of the SDK for Linux and macOS are such links
+ * (`clang++` to `clang` to `clang-22`). A link that stands or leads outside `root` is refused.
+ */
+function linkInside(root, links) {
+  const top = fs.realpathSync.native(root);
+  const inside = (file) => !/^\.\.(?:[\\/]|$)/.test(path.relative(top, file));
+  const made = [];
+  for (const [name, target] of links) {
+    const at = path.join(top, ...name.split('/').slice(1));
+    fs.mkdirSync(path.dirname(at), { recursive: true });
+    if (path.isAbsolute(target) || !inside(fs.realpathSync.native(path.dirname(at))))
+      throw Error('The archive holds a link outside itself: ' + name);
+    fs.symlinkSync(target, at);
+    made.push([name, at]);
+  }
+  // Once all stand, where each leads is known: a link may name one made after it.
+  for (const [name, at] of made) {
+    let end;
+    try {
+      end = fs.realpathSync.native(at);
+    } catch {
+      throw Error('The archive holds a link to nothing: ' + name);
+    }
+    if (!inside(end)) throw Error('The archive holds a link outside itself: ' + name);
+  }
+}
+
+/**
  * Downloads the archive, checks it against its pinned size and digest, and puts what it holds at
  * `destination`. Interrupted or refused, it leaves `destination` as it was.
  */
@@ -126,7 +155,16 @@ export async function installArchive({ url, bytes, sha256 }, destination, signal
     if (received !== bytes || hash.digest('hex') !== sha256)
       throw Error('Download does not match its pinned digest: ' + url);
     const input = fs.createReadStream(file, { signal });
-    await extract({ input, cwd: stage, strict: true, strip: 1 });
+    const links = [];
+    await extract({
+      input,
+      cwd: stage,
+      strict: true,
+      strip: 1,
+      filter: (name, entry) =>
+        entry.type !== 'SymbolicLink' || (links.push([name, entry.linkpath]), false),
+    });
+    linkInside(stage, links);
     await publishDirectoryWithRetry(stage, destination, signal);
   } finally {
     fs.rmSync(file, { force: true, maxRetries: 5, retryDelay: 100 });
