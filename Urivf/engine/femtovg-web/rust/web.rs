@@ -484,9 +484,7 @@ fn webgpu_available() -> Result<(), JsValue> {
     Ok(())
 }
 
-/// Whether the browser names a phone or a tablet. The WebGPU of an Adreno drew frames with
-/// triangles missing by how their buffers were filled (`GpuFrame::scene_held`), so what has
-/// been tried on desktop adapters alone is kept to them.
+/// Whether the browser names a phone or a tablet.
 fn handheld() -> bool {
     js_sys::Reflect::get(&global("navigator"), &"userAgent".into())
         .ok()
@@ -496,6 +494,50 @@ fn handheld() -> bool {
                 .iter()
                 .any(|name| agent.contains(name))
         })
+}
+
+/// Whether the browser's WebGPU adapter is Qualcomm's. wgpu passes on none of what a browser
+/// tells of its adapter but the description, which browsers leave empty, so the browser is
+/// asked once more. Any failure counts as another vendor.
+async fn qualcomm() -> bool {
+    let get = |target: &JsValue, name: &str| js_sys::Reflect::get(target, &name.into()).ok();
+    let Some(gpu) = get(&global("navigator"), "gpu") else {
+        return false;
+    };
+    let Some(request) =
+        get(&gpu, "requestAdapter").and_then(|value| value.dyn_into::<js_sys::Function>().ok())
+    else {
+        return false;
+    };
+    let Some(promise) = request
+        .call0(&gpu)
+        .ok()
+        .and_then(|value| value.dyn_into::<js_sys::Promise>().ok())
+    else {
+        return false;
+    };
+    let Ok(adapter) = wasm_bindgen_futures::JsFuture::from(promise).await else {
+        return false;
+    };
+    get(&adapter, "info")
+        .and_then(|info| get(&info, "vendor"))
+        .and_then(|vendor| vendor.as_string())
+        .is_some_and(|vendor| vendor.eq_ignore_ascii_case("qualcomm"))
+}
+
+/// Whether every render pass femtovg records goes to the queue in a submit of its own.
+///
+/// On the WebGPU of an Adreno 8xx (Android 17, WebView 159) a command buffer that holds
+/// several of femtovg's passes draws all but the last of them with the vertices and indices
+/// its buffers held before the flush that recorded it: with buffers made anew for the flush
+/// those passes draw nothing. A frame mostly repeats the one before, so a layer drawn with
+/// the vertices of that frame looks right. A picture kept as a texture is drawn in a frame
+/// unlike the one before and is then kept, with triangles of its glyphs and shapes missing.
+/// A command buffer of one pass is whole there, also with new buffers, and so is every pass
+/// given a submit of its own. Phones and tablets get that, and whatever else draws with a
+/// Qualcomm adapter; the adapters this was not seen on keep their passes together.
+async fn one_pass_a_submit() -> bool {
+    handheld() || qualcomm().await
 }
 
 /// The WebGL2 context of `canvas`, created with the attributes the surface relies on.
@@ -689,8 +731,14 @@ async fn open(canvas: HtmlCanvasElement, api: Api) -> Result<FemtovgSurface, JsV
     // otherwise maps a buffer for each frame and waits for the browser to hand it back. It
     // asks that the commands of a flush are submitted before the next one, as each scene of
     // a WebGPU frame is (`GpuFrame::scene`); WebGL2 submits the scenes of a frame together.
-    if api == Api::WebGpu && !handheld() {
-        renderer.set_submission_slicing(Some(SubmissionSlicing::default()));
+    // A flush of more passes than a slice holds submits the earlier ones itself.
+    if api == Api::WebGpu {
+        let slicing = if one_pass_a_submit().await {
+            SubmissionSlicing { passes: 1 }
+        } else {
+            SubmissionSlicing::default()
+        };
+        renderer.set_submission_slicing(Some(slicing));
     }
     let renderer = passes
         .fonts
@@ -1353,7 +1401,6 @@ impl Gpu {
             canvas: &view,
             size: (width, height),
             held: Vec::new(),
-            scene_held: false,
         };
         passes::execute(&mut frame, plan, programs)?;
         let done = self.done.clone();
@@ -1402,7 +1449,6 @@ impl Gpu {
             canvas: view,
             size,
             held: Vec::new(),
-            scene_held: false,
         };
         passes::execute(&mut frame, plan, programs)
     }

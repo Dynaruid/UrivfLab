@@ -1271,16 +1271,16 @@ pub struct GpuFrame<'a> {
     pub size: (u32, u32),
     /// Passes not yet submitted. They go to the queue together and in order: a submit of its
     /// own for each pass costs the GPU process more than the pass, and a frame with one
-    /// backdrop blur has five of them. On WebGPU at most one of them is a scene; see
-    /// `scene_held`.
+    /// backdrop blur has five of them.
+    ///
+    /// On WebGPU a scene is the first of them: what is held goes to the queue before femtovg
+    /// is flushed. femtovg fills the same vertex, index and uniform buffers for every flush,
+    /// so scenes submitted together should draw alike. On the WebGPU of an Adreno 8xx
+    /// (Android 17, WebView 159) they lose triangles of glyphs and shapes, and every scene
+    /// submitted apart is whole. So is each of a scene's own passes there, which is why
+    /// femtovg submits them one by one (`web.rs`, `one_pass_a_submit`), and those submits
+    /// must follow the passes the scene reads. WebGL2 draws the scenes whole as they are.
     pub held: Vec<wgpu::CommandBuffer>,
-    /// Whether `held` has a scene, which WebGPU then submits before the next one is added.
-    /// femtovg copies what each flush draws into the same vertex, index and uniform buffers,
-    /// in the commands it returns, so scenes submitted together should draw alike. On the
-    /// WebGPU of an Adreno 8xx (Android 17, WebView 159) they lose triangles of glyphs and
-    /// shapes, and every scene submitted apart, or given buffers of its own, is whole. WebGL2
-    /// draws them whole there as they are.
-    pub scene_held: bool,
 }
 
 /// `source` for a device that runs it as GLSL, or `None` when its blocks need no change or it
@@ -1570,7 +1570,6 @@ impl GpuFrame<'_> {
         if !self.held.is_empty() {
             self.queue.submit(self.held.drain(..));
         }
-        self.scene_held = false;
     }
 
     /// Draws a scene into `target`, or the canvas. `plan` holds the plan textures it samples.
@@ -1712,10 +1711,9 @@ impl GpuFrame<'_> {
         }
         replay.ask_again();
         lost += replay.lost;
-        if self.scene_held && !self.passes.gl {
+        if !self.passes.gl {
             self.flush();
         }
-        self.scene_held = true;
         self.held.extend(self.renderer.flush_to_output(WGPURenderOutput {
             view: view.clone(),
             width,
