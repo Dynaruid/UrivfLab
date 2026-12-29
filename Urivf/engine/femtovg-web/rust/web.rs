@@ -452,16 +452,22 @@ impl FemtovgSurface {
 }
 
 /// Opens the canvas with the browser's WebGPU. The canvas must not have another context.
+///
+/// `prepare` is called with the browser's `GPUDevice` before anything is made with it, so that
+/// the loader sees every shader, layout and pipeline the surface makes (`pipelines.ts`).
 #[wasm_bindgen]
-pub async fn open_webgpu(canvas: HtmlCanvasElement) -> Result<FemtovgSurface, JsValue> {
-    open(canvas, Api::WebGpu).await
+pub async fn open_webgpu(
+    canvas: HtmlCanvasElement,
+    prepare: Option<js_sys::Function>,
+) -> Result<FemtovgSurface, JsValue> {
+    open(canvas, Api::WebGpu, prepare).await
 }
 
 /// Opens the canvas with WebGL2, whether the browser has WebGPU or not. The canvas must not
 /// have a context of another kind.
 #[wasm_bindgen]
 pub async fn open_webgl2(canvas: HtmlCanvasElement) -> Result<FemtovgSurface, JsValue> {
-    open(canvas, Api::WebGl2).await
+    open(canvas, Api::WebGl2, None).await
 }
 
 fn webgpu_available() -> Result<(), JsValue> {
@@ -605,7 +611,11 @@ fn drawing_buffer_limit(gl: &Gl) -> u32 {
     .unwrap_or(0)
 }
 
-async fn open(canvas: HtmlCanvasElement, api: Api) -> Result<FemtovgSurface, JsValue> {
+async fn open(
+    canvas: HtmlCanvasElement,
+    api: Api,
+    prepare: Option<js_sys::Function>,
+) -> Result<FemtovgSurface, JsValue> {
     let context = match api {
         Api::WebGpu => {
             webgpu_available()?;
@@ -672,6 +682,10 @@ async fn open(canvas: HtmlCanvasElement, api: Api) -> Result<FemtovgSurface, JsV
     device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
         slot.lock().unwrap().get_or_insert(error.to_string());
     }));
+    // The surface draws the same whatever the loader does with the device, and without it.
+    if let (Some(prepare), Some(browser)) = (prepare, device.as_webgpu()) {
+        let _ = prepare.call1(&JsValue::NULL, browser.as_ref());
+    }
 
     let capabilities = surface.get_capabilities(&adapter);
     // femtovg writes sRGB-encoded values, as CanvasKit does, into a plain 8-bit target.
@@ -725,24 +739,22 @@ async fn open(canvas: HtmlCanvasElement, api: Api) -> Result<FemtovgSurface, JsV
         max_dimension = max_dimension.min(drawing_buffer_limit(gl));
     }
     target_size(width, height, max_dimension)?;
-    let passes = GpuPasses::new(&device, info.backend == wgpu::Backend::Gl);
-    let mut renderer = WGPURenderer::new(device.clone(), queue.clone());
+    let mut passes = GpuPasses::new(&device, info.backend == wgpu::Backend::Gl);
     // femtovg then fills its vertex, index and uniform buffers through the queue, where it
     // otherwise maps a buffer for each frame and waits for the browser to hand it back. It
     // asks that the commands of a flush are submitted before the next one, as each scene of
     // a WebGPU frame is (`GpuFrame::scene`); WebGL2 submits the scenes of a frame together.
     // A flush of more passes than a slice holds submits the earlier ones itself.
     if api == Api::WebGpu {
-        let slicing = if one_pass_a_submit().await {
+        passes.slicing = Some(if one_pass_a_submit().await {
             SubmissionSlicing { passes: 1 }
         } else {
             SubmissionSlicing::default()
-        };
-        renderer.set_submission_slicing(Some(slicing));
+        });
     }
     let renderer = passes
         .fonts
-        .canvas(renderer)
+        .canvas(passes.renderer(&device, &queue))
         .map_err(|error| fail(&api.stage("device"), error))?;
     // Browsers leave the WebGPU adapter name empty unless the page may see it. GL names its
     // renderer and version.

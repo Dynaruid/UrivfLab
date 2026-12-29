@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import { blendModes } from '@urivf/core/ui/paint';
 import type { PaintSnapshot } from '@urivf/core/ui/paint';
 import type { EngineTextInks } from '../engine/engine.ts';
 
@@ -9,23 +10,28 @@ import type { EngineTextInks } from '../engine/engine.ts';
 function refusal(paint: PaintSnapshot): number {
   if (paint.shader) return 1;
   if (paint.colorFilter || paint.imageFilter || paint.maskFilter || paint.invertColors) return 2;
-  return paint.blendMode === 'srcOver' ? 0 : 3;
+  return 0;
 }
 
 /**
- * femtovg draws glyphs with a color, filled or stroked. The last numbers of a style are the
- * width of its stroke, or NaN, and why it cannot be drawn, or zero.
+ * femtovg draws glyphs with a color, filled or stroked, and blends them as the paint says. The
+ * last numbers of a style are the width of its stroke, or NaN, and what the module reads of the
+ * paints: zero, why the style cannot be drawn, or eight and the index of the blend mode of the
+ * foreground.
  */
 export const femtovgTextInks: EngineTextInks = Object.freeze({
   add({ foreground, background, backgroundColor }, color) {
-    let unsupported = foreground ? refusal(foreground) : 0;
+    let paints = foreground ? refusal(foreground) : 0;
     // A background is a filled rectangle of one color behind the line.
-    if (!unsupported && background && (refusal(background) || background.style !== 'fill'))
-      unsupported = 4;
+    const plain = (paint: PaintSnapshot) =>
+      !refusal(paint) && paint.blendMode === 'srcOver' && paint.style === 'fill';
+    if (!paints && background && !plain(background)) paints = 4;
+    if (!paints && foreground && foreground.blendMode !== 'srcOver')
+      paints = 8 + blendModes.indexOf(foreground.blendMode);
     return {
       color: foreground ? foreground.color : color,
-      background: background ? (unsupported ? 0 : background.color) : (backgroundColor ?? 0),
-      last: [foreground?.style === 'stroke' ? foreground.strokeWidth : NaN, unsupported],
+      background: background ? (paints === 4 ? 0 : background.color) : (backgroundColor ?? 0),
+      last: [foreground?.style === 'stroke' ? foreground.strokeWidth : NaN, paints],
     };
   },
   paints: () => undefined,

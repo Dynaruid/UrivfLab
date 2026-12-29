@@ -61,6 +61,7 @@ const femtovgAllowed = {
   'text in ink': [1700, 5.3],
   'turned text': [12, 0.15],
   'text layers': [2, 0.6],
+  'blended text': [2, 0.6],
   emoji: [110, 0.5],
   'color layers': [120, 0.7],
 };
@@ -83,6 +84,7 @@ const graphiteAllowed = {
   'text in ink': [0, 0.05],
   'turned text': [0, 0.05],
   'text layers': [0, 0.05],
+  'blended text': [0, 0.1],
   emoji: [0, 0.05],
   'color layers': [0, 0.05],
   perspective: [100, 1.4],

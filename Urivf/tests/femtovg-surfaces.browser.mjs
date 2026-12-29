@@ -562,10 +562,12 @@ try {
     assert.equal(glyphs.rtl.left, 0, api + ' ink left of a right-to-left line');
     const [outlined, filled] = glyphs.stroke;
     assert.ok(outlined > 0 && outlined < filled, `${api} stroked ${outlined} of ${filled}`);
-    assert.deepEqual(
-      glyphs.refused,
-      graphite ? ['accepted'] : ['frame-unsupported', ['paragraph paint with a blend mode']],
-    );
+    assert.deepEqual(glyphs.refused, [
+      ['accepted'],
+      graphite
+        ? ['accepted']
+        : ['frame-unsupported', ['paragraph paint with a destructive blend mode']],
+    ]);
     const { ink } = glyphs.page;
     assert.ok(ink > 5000 && ink < 80000, `${api} page ink ${ink}`);
     assert.equal(glyphs.textStats.fonts, 4);
@@ -573,7 +575,14 @@ try {
     const { checks } = result.atlas;
     assert.equal(result.atlas.fault, undefined, api + ' text of many sizes raises no GPU error');
     assert.ok(result.atlas.frames > 200 && checks.length >= 6, api + ' frames of many sizes');
-    for (const { frames, ink, differing, most } of checks) {
+    assert.ok(result.atlas.renewed >= 1, api + ' glyphs outgrew the atlas of a canvas');
+    for (const { frames, ink, differing, most, asked } of checks) {
+      // The canvas a surface goes on with submits its frames as the first one did.
+      assert.deepEqual(
+        asked[0],
+        asked[1],
+        `${api} after ${frames} frames a surface asks of the queue what a new one does`,
+      );
       assert.ok(ink > 2000, `${api} text after ${frames} frames has ink ${ink}`);
       assert.ok(
         most <= 2 && differing < 4000,

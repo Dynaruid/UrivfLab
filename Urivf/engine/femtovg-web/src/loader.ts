@@ -13,6 +13,7 @@ import type {
   EngineRuntimeManifest,
   EngineUnsupported,
 } from '@urivf/core/hosting/engine-module';
+import { compileAhead } from './pipelines.ts';
 
 /** Written by the package build next to the files it describes. */
 export interface FemtovgRuntimeManifest extends EngineRuntimeManifest {
@@ -34,6 +35,37 @@ export class FemtovgError extends EngineError {
   }
 }
 
+/** Where the journal of render pipelines lasts between visits: one for the pages of an origin. */
+const pipelineKey = 'urivf:femtovg:pipelines';
+
+/**
+ * Has the device of a WebGPU surface compile ahead the render pipelines earlier surfaces drew
+ * with (`pipelines.ts`), where the browser is known to hand such a pipeline to the renderer
+ * when it makes the same one: Chromium and what is built on it. Elsewhere each pipeline would
+ * be compiled twice.
+ */
+function prepareDevice(device: unknown, identity: string): void {
+  if (!/Chrom(?:e|ium)\//.test(globalThis.navigator?.userAgent ?? '')) return;
+  const gpu = (navigator as { gpu?: { getPreferredCanvasFormat?(): string } }).gpu;
+  let storage: Storage | undefined;
+  try {
+    storage = globalThis.localStorage;
+  } catch {
+    // A page without storage keeps the journal while it is open.
+  }
+  compileAhead(device, {
+    identity,
+    store: storage && {
+      read: () => storage.getItem(pipelineKey),
+      write: (text) => storage.setItem(pipelineKey, text),
+    },
+    seed: () => import('./pipeline-seed.generated.ts').then((module) => module.pipelineSeed),
+    screen: gpu?.getPreferredCanvasFormat?.(),
+    // Half the cores, so that the page keeps the rest while it starts.
+    atOnce: Math.max(1, Math.min(4, (navigator.hardwareConcurrency ?? 2) >> 1)),
+  });
+}
+
 const definition: EngineModuleDefinition = {
   name: 'femtovg',
   Failure: FemtovgError,
@@ -44,6 +76,7 @@ const definition: EngineModuleDefinition = {
   maxFileBytes: 16 * 1024 * 1024,
   apis: ['webgpu', 'webgl2'],
   sha256,
+  prepareDevice,
 };
 
 /** Returns the identity of the runtime: the hashes of its two files. */

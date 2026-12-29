@@ -6,7 +6,14 @@ import { FutureBuilder } from '@urivf/core/framework/widgets/async';
 import type { BuildContext, Widget } from '@urivf/core/framework/widgets/framework';
 import { ListenableBuilder } from '@urivf/core/framework/widgets/listenable-builder';
 import { Color } from '@urivf/core/ui/color';
-import { CupertinoColors, CupertinoIcons, CupertinoListTile, Icon } from '@urivf/cupertino/widgets';
+import {
+  CupertinoColors,
+  CupertinoIcons,
+  CupertinoListTile,
+  CupertinoMenuAnchor,
+  CupertinoMenuItem,
+  Icon,
+} from '@urivf/cupertino/widgets';
 import {
   canShareArrayBuffer,
   type WebApplication,
@@ -65,30 +72,49 @@ function choose(query: URLSearchParams, name: string, value: string, isDefault: 
   else query.set(name, value);
 }
 
-/** One choice of a list. The one in use has a check mark, and one without `onTap` is refused. */
-function choice(
+/** One option of a pull-down menu. Its note says why it stands out or cannot be chosen. */
+interface Option {
+  readonly value: string;
+  readonly note: string | null;
+  /** Absent for an option that is refused. */
+  readonly choose: (() => void) | null;
+}
+
+/** A row that shows the option in use and opens a pull-down menu of all of them. */
+function dropdown(
   context: BuildContext,
   title: string,
-  subtitle: string | null,
-  active: boolean,
-  onTap: (() => void) | null,
+  current: string,
+  options: readonly Option[],
 ): Widget {
-  return new CupertinoListTile({
-    title: new Text(title),
-    subtitle: subtitle === null ? null : new Text(subtitle, { maxLines: 2 }),
-    trailing: active
-      ? new Icon(CupertinoIcons.check_mark, {
-          color: new Color(color(context, CupertinoColors.systemBlue)),
-        })
-      : null,
-    onTap: active ? null : onTap,
+  return new CupertinoMenuAnchor({
+    menuChildren: options.map(
+      ({ value, note, choose }) =>
+        new CupertinoMenuItem({
+          leading: value === current ? new Icon(CupertinoIcons.check_mark) : null,
+          subtitle: note === null ? null : new Text(note),
+          // The option in use only closes the menu.
+          onPressed: value === current ? () => {} : choose,
+          child: new Text(value),
+        }),
+    ),
+    builder: (_context, controller) =>
+      new CupertinoListTile({
+        title: new Text(title),
+        additionalInfo: new Text(current),
+        trailing: new Icon(CupertinoIcons.chevron_up_chevron_down, {
+          size: 18,
+          color: new Color(color(context, CupertinoColors.secondaryLabel)),
+        }),
+        onTap: () => (controller.isOpen ? controller.close() : controller.open()),
+      }),
   });
 }
 
 const renderModes: readonly (readonly [WebRenderMode, string])[] = [
   ['auto', 'The default: main thread'],
   ['direct', 'Main thread'],
-  ['worker-shared', 'A worker that reads shared memory, or the main thread without it'],
+  ['worker-shared', 'A worker on shared memory, else the main thread'],
 ];
 const isWorkerMode = (mode: string | null) => mode === 'worker-shared';
 
@@ -103,41 +129,36 @@ function renderChoices(
   if (!rendering) return [];
   // Only Ganesh runs the render worker, and the other renderers refuse a worker mode.
   const drawsInWorker = rendering.renderer === 'skia-ganesh';
+  const profiles = rendering.suppliedProfiles.map((profile, index) => {
+    const unavailable = profile.endsWith('-webgpu') && !('gpu' in navigator);
+    return {
+      value: profile,
+      note: unavailable ? 'This web engine has no WebGPU' : index === 0 ? 'App default' : null,
+      choose: unavailable
+        ? null
+        : () =>
+            reopen((query) => {
+              choose(query, 'profile', profile, index === 0);
+              if (!profile.startsWith('ganesh-') && isWorkerMode(query.get('renderMode')))
+                query.delete('renderMode');
+            }),
+    };
+  });
+  const modes = renderModes.map(([mode, description]) => {
+    const refused = !drawsInWorker && isWorkerMode(mode);
+    return {
+      value: mode,
+      note: refused ? 'Only Ganesh draws in a worker' : description,
+      choose: refused
+        ? null
+        : () => reopen((query) => choose(query, 'renderMode', mode, mode === 'auto')),
+    };
+  });
   return [
     section(
       'RENDERER (RELOADS THE APP)',
-      ...rendering.suppliedProfiles.map((profile, index) => {
-        const unavailable = profile.endsWith('-webgpu') && !('gpu' in navigator);
-        return choice(
-          context,
-          profile,
-          unavailable ? 'This web engine has no WebGPU' : index === 0 ? 'App default' : null,
-          profile === rendering.profile,
-          unavailable
-            ? null
-            : () =>
-                reopen((query) => {
-                  choose(query, 'profile', profile, index === 0);
-                  if (!profile.startsWith('ganesh-') && isWorkerMode(query.get('renderMode')))
-                    query.delete('renderMode');
-                }),
-        );
-      }),
-    ),
-    section(
-      'RENDER MODE (RELOADS THE APP)',
-      ...renderModes.map(([mode, description]) => {
-        const refused = !drawsInWorker && isWorkerMode(mode);
-        return choice(
-          context,
-          mode,
-          refused ? 'Only Ganesh draws in a worker' : description,
-          mode === rendering.requestedMode,
-          refused
-            ? null
-            : () => reopen((query) => choose(query, 'renderMode', mode, mode === 'auto')),
-        );
-      }),
+      dropdown(context, 'Renderer', rendering.profile, profiles),
+      dropdown(context, 'Render mode', rendering.requestedMode, modes),
     ),
   ];
 }

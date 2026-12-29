@@ -2082,8 +2082,17 @@ impl<S: Composer> Builder<'_, S> {
             for run in &runs {
                 let style = &paragraph.styles[run.style as usize];
                 let transform = on_device_rows(transform, run);
+                // Skia blends each glyph of a paint with a blend mode, and a layer blends the
+                // run as one: the same wherever no two glyphs of the run cover a pixel.
+                let blended = style.blend != BlendMode::default();
+                if blended {
+                    self.sink.push_layer(Affine::IDENTITY, None, style.blend, 1.0);
+                }
                 self.glyphs(record.id, transform, run, style.color, style.stroke.map(f64::from));
                 self.glyph_pictures(record.id, transform, run, style.color);
+                if blended {
+                    self.sink.pop_layer();
+                }
             }
             for run in &runs {
                 self.decorations(transform, run, &paragraph.styles[run.style as usize]);
@@ -3522,6 +3531,25 @@ mod tests {
         let unsupported = refused(run(&[paragraph_at(0.0, 0.0)], &library).0);
         assert_eq!(unsupported.first, op::PARAGRAPH);
         assert_eq!(unsupported.reasons, vec!["paragraph paint with a shader"]);
+    }
+
+    #[test]
+    fn glyphs_of_a_paint_with_a_blend_mode_are_drawn_in_a_layer_of_their_own() {
+        let input = text::tests::Input::new("ab", &["Roboto"]);
+        let (mut library, paragraph) = with_paragraph(&input, 200.0);
+        let plain = run(&[paragraph_at(0.0, 0.0)], &library).1;
+        assert!(matches!(plain[..], [Call::Glyphs(..)]), "{plain:?}");
+        let mut blended = (*paragraph).clone();
+        let mut styles = blended.styles.to_vec();
+        styles[0].blend = BlendMode::new(Mix::HardLight, Compose::SrcOver);
+        blended.styles = styles.into();
+        library.paragraphs.insert(4, (1.0, Rc::new(blended)));
+        let (outcome, calls) = run(&[paragraph_at(0.0, 0.0)], &library);
+        assert_eq!(outcome.unwrap().glyphs, 2);
+        assert!(
+            matches!(calls[..], [Call::Layer(1.0), Call::Glyphs(..), Call::PopLayer]),
+            "{calls:?}"
+        );
     }
 
     fn effect_row(color: u32, values: &[f64], id: u32, generation: f64) -> Record {

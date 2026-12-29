@@ -4,7 +4,7 @@
 
 An interactive beach built with Urivf. Sunlight catches the faces of long swells as they roll toward the foamy shoreline. Sand and shells show through the clear water.
 
-Run the command for your platform from the repository root. The browser and native apps use WebGL2.
+Run the command for your platform from the repository root. The browser and native apps start on Skia Ganesh over WebGL2. Choose another renderer under **Renderer** in the settings.
 
 ```powershell
 npm run deploy "--" --target web --app ShallowWater --mode release
@@ -22,12 +22,13 @@ Use a Linux host or WSLg on Windows for Linux. Building for macOS or iOS require
 - Change direction as you drag to leave a curved wake. Pushing slowly piles water up at the bow. A fast throw sends waves to either side, and a passing wake nudges the other float.
 - Tap the life ring in the water for a larger splash. Tap the lantern to switch its light on or off. Move it and its reflection follows across the surrounding waves.
 - Tap the **oyster** on the seabed to reveal its pearl. Tap it again to close it. The **bubble valve** on the right releases a plume while open and submerged.
-- Find **Water**, **Rendering**, and **Actions** on the sand at the bottom of the scene. Water moves over the controls as the shoreline shifts. Scroll within the settings area to reach each section. On wide screens, the sections appear side by side.
+- Find **Water**, **Rendering**, **Actions**, and **Renderer** on the sand at the bottom of the scene. Water moves over the controls as the shoreline shifts. Scroll within the settings area to reach each section. On wide screens, the sections appear side by side.
 - Drag **Water level** to move the shoreline, even while paused. At 0% the seabed is exposed, and at 100% the whole beach is underwater. The arrow keys also adjust the slider.
 - **Wave spacing** starts at the midpoint of 260 px. The endpoints are 141 and 480 px. Drag right to spread the crests farther apart.
 - **Rendering → Presets** applies a group of effects. **Low** uses simpler foam and reflections and draws up to four wakes. **Medium** adds detailed foam and reflections and draws up to 16 wakes. **High** also calculates refracted sunlight in a separate sand pass. Android and iOS start on Low and other platforms start on High.
 - **Rendering → Effects** lets you adjust foam detail, ripple reflections, and the number of rendered wakes individually. **Refracted sand light** selects the separate lighting pass. With that switch off, the water pass estimates sand lighting from wave curvature. **Sand light intensity** starts at 55%. Pause the waves and compare 0% with 100% to see where the same surface concentrates or spreads the light.
 - **Rendering → Resolution** sets the output resolution of the water surface, sand light pass, and touch ripples independently to 25%, 50%, 75%, or 100%. At 50%, an effect shades about a quarter of the pixels. Sand light resolution applies when **Refracted sand light** is on. Android and iOS default to 50%, other platforms to 100%. The app remembers the effect toggles, wake limit, and resolutions.
+- The **Renderer** dropdown lists the render profiles in the build: `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2`, and `graphite-webgpu`. Choosing one reloads the app with that renderer. The scene starts over and the saved rendering settings stay. WebGPU profiles are unavailable where the web engine has no WebGPU. The choice lasts until you open the app anew, which returns to `ganesh-webgl2`. If a renderer fails to start, the error message links back to the default.
 - The beach opens at 65% water level. The life ring and lantern float on the surface and cast shadows onto the sand. The title and seabed controls are visible through the waves.
 - **Reset sand** clears the grooves drawn in the sand and preserves the water level, shell count, seabed controls and float positions.
 - Activate **Collect shell** to add one shell. Tab and Enter also operate the shell button and both floats.

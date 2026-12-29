@@ -6,6 +6,7 @@ import { MaterialApp, ThemeData } from '@urivf/material/widgets';
 import { defineApp } from '@urivf/sdk/app';
 import { ApplicationSurface } from '@urivf/sdk/frontend/dom/surface';
 import type { FrontendProps } from '@urivf/vite/client';
+import { renderProfileURL } from './render-profile.ts';
 import { ShallowWaterScreen } from './shallow-water.ts';
 
 export function App({ options }: FrontendProps) {
@@ -22,12 +23,24 @@ export function App({ options }: FrontendProps) {
             title: 'Shallow water',
             theme: new ThemeData({ fontFamily: 'Roboto' }),
             debugShowCheckedModeBanner: false,
-            home: new ShallowWaterScreen(),
+            home: new ShallowWaterScreen(options.renderProfiles, options.profile),
           }),
       }),
-    [options.manifest],
+    [options],
   );
-  if (error) return <p role="alert">{error}</p>;
+  if (error)
+    return (
+      <p role="alert">
+        {error}
+        {/* The settings are gone with the scene, so offer the way back from a chosen renderer. */}
+        {options.profile && (
+          <>
+            {' '}
+            <a href={renderProfileURL(null).href}>Open with the default renderer</a>
+          </>
+        )}
+      </p>
+    );
   return (
     <ApplicationSurface
       definition={definition}

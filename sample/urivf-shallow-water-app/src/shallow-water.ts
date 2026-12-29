@@ -5,12 +5,14 @@ import { BorderSide } from '@urivf/core/framework/painting/borders';
 import { CircleBorder } from '@urivf/core/framework/painting/circle-border';
 import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
+import { CustomPainter } from '@urivf/core/framework/rendering/custom-paint';
 import { HitTestBehavior } from '@urivf/core/framework/rendering/pointer-listener';
 import { MediaQuery } from '@urivf/core/framework/widgets/app-data';
 import { BackdropFilter } from '@urivf/core/framework/widgets/backdrop-filter';
 import {
   Center,
   Column,
+  DecoratedBox,
   Expanded,
   Positioned,
   Row,
@@ -39,9 +41,12 @@ import { SingleBoxScrollView } from '@urivf/core/framework/widgets/scroll-view';
 import { MergeSemantics, Semantics } from '@urivf/core/framework/widgets/semantics';
 import { SingleTickerProviderStateMixin } from '@urivf/core/framework/widgets/ticker-provider';
 import { Wrap } from '@urivf/core/framework/widgets/wrap';
+import type { Canvas } from '@urivf/core/ui/canvas';
 import { Color } from '@urivf/core/ui/color';
 import type { Size } from '@urivf/core/ui/geometry';
 import { ImageFilter, type EffectAsset } from '@urivf/core/ui/image-filter';
+import { Paint } from '@urivf/core/ui/paint';
+import { Path } from '@urivf/core/ui/path';
 import type { Rect } from '@urivf/core/ui/types';
 import { FontWeight } from '@urivf/core/ui/typography';
 import * as M from '@urivf/material/widgets';
@@ -59,6 +64,7 @@ import {
   wakeLimits,
   type GLSettings,
 } from './gl-quality.ts';
+import { renderProfileAvailable, renderProfileURL } from './render-profile.ts';
 import { waveSpacingAt } from './swell.ts';
 import { bubblePlume, placeSeabedControl, seabedControl, seabedPosition } from './seabed.ts';
 
@@ -97,6 +103,8 @@ const pointerSamplingRadius = 3;
 const ink = new Color(0xff243c35);
 const titleStyle = new TextStyle({ color: ink, fontSize: 32, fontWeight: FontWeight.bold });
 const hintStyle = new TextStyle({ color: ink, fontSize: 15 });
+const noteStyle = new TextStyle({ color: ink, fontSize: 13 });
+const refusedStyle = new TextStyle({ color: new Color(0x80243c35), fontSize: 15 });
 const countStyle = new TextStyle({ color: ink, fontSize: 28, fontWeight: FontWeight.bold });
 const sectionStyle = new TextStyle({ color: ink, fontSize: 15, fontWeight: FontWeight.bold });
 const subsectionStyle = new TextStyle({ color: ink, fontSize: 13, fontWeight: FontWeight.bold });
@@ -108,6 +116,29 @@ const controlStyle = M.OutlinedButton.styleFrom({
   backgroundColor: new Color(controlSurface),
   side: new BorderSide({ color: 0xff65786a, width: 1 }),
 });
+// The app ships no icon font, so the dropdown draws its own arrow.
+class ChevronPainter extends CustomPainter {
+  override paint(canvas: Canvas, { width, height }: Size): void {
+    const path = new Path();
+    path.moveTo(width * 0.3, height * 0.42);
+    path.lineTo(width * 0.5, height * 0.62);
+    path.lineTo(width * 0.7, height * 0.42);
+    canvas.drawPath(
+      path,
+      new Paint({
+        color: ink.toARGB32(),
+        style: 'stroke',
+        strokeWidth: 2,
+        strokeCap: 'round',
+        strokeJoin: 'round',
+      }),
+    );
+  }
+  override shouldRepaint(): boolean {
+    return false;
+  }
+}
+const chevron = new SizedBox(24, 24, new CustomPaint(undefined, { painter: new ChevronPainter() }));
 const formatPercent = (value: number) => Math.round(value * 100) + '%';
 const sand = Positioned.fill(
   new RepaintBoundary(new CustomPaint(undefined, { painter: new SandPainter() })),
@@ -423,6 +454,14 @@ class BeachSceneState extends SingleTickerProviderStateMixin<BeachScene> {
 }
 
 export class ShallowWaterScreen extends StatefulWidget {
+  constructor(
+    /** Render profiles the build supplies, the app default first. */
+    readonly renderProfiles: readonly string[] = [],
+    /** The profile the page URL named. Absent when the app default applied. */
+    readonly renderProfile?: string,
+  ) {
+    super();
+  }
   override createState(): State<ShallowWaterScreen> {
     return new ShallowWaterState();
   }
@@ -585,6 +624,41 @@ class ShallowWaterState extends State<ShallowWaterScreen> {
     ];
   }
 
+  // The page opens again with the chosen profile. Saved rendering settings survive that, and
+  // the water, sand and floats start over.
+  private rendererControls(): Widget[] {
+    const profiles = this.widget.renderProfiles;
+    const active = this.widget.renderProfile ?? profiles[0]!;
+    const items = profiles.map((profile, index) => {
+      const available = renderProfileAvailable(profile);
+      const note = available ? (index === 0 ? ' (default)' : '') : ' (no WebGPU)';
+      return new M.DropdownMenuItem<string>({
+        value: profile,
+        enabled: available,
+        child: new Text(profile + note, { style: available ? hintStyle : refusedStyle }),
+      });
+    });
+    return [
+      new Semantics({
+        label: 'Renderer',
+        child: new M.DropdownButton<string>({
+          items,
+          value: active,
+          isExpanded: true,
+          style: hintStyle,
+          dropdownColor: new Color(controlSurface),
+          icon: chevron,
+          underline: new DecoratedBox(new SizedBox(undefined, 1), ink.toARGB32()),
+          onChanged: (profile) => {
+            if (profile !== null && profile !== active)
+              location.assign(renderProfileURL(profile === profiles[0] ? null : profile));
+          },
+        }),
+      }),
+      new Text('Choosing another reloads the app.', { style: noteStyle }),
+    ];
+  }
+
   private settingsSection(label: string, controls: Widget[], style = sectionStyle): Widget {
     return new Column(
       [new Semantics({ header: true, child: new Text(label, { style }) }), ...controls],
@@ -594,18 +668,24 @@ class ShallowWaterState extends State<ShallowWaterScreen> {
 
   private settingsContent(context: BuildContext, width: number, buttons: Widget): Widget {
     const padding = EdgeInsets.all(8);
-    const sections = [
-      this.settingsSection('Water', this.waterControls()),
-      this.settingsSection('Rendering', this.renderingControls()),
+    const stack = (sections: Widget[]) =>
+      new Column(sections, { mainSize: 'min', crossAlign: 'stretch', spacing: 20 });
+    const water = this.settingsSection('Water', this.waterControls());
+    const rendering = this.settingsSection('Rendering', this.renderingControls());
+    // A build with one render profile has nothing to choose.
+    const last = [
       this.settingsSection('Actions', [buttons]),
+      ...(this.widget.renderProfiles.length > 1
+        ? [this.settingsSection('Renderer', this.rendererControls())]
+        : []),
     ];
     const content =
       width - padding.horizontal >= 744
         ? new Row(
-            sections.map((section) => new Expanded(section)),
+            [water, rendering, stack(last)].map((column) => new Expanded(column)),
             { crossAlign: 'start', spacing: 24 },
           )
-        : new Column(sections, { mainSize: 'min', crossAlign: 'stretch', spacing: 20 });
+        : stack([water, rendering, ...last]);
     return new M.Scrollbar({
       controller: this.settingsScroll,
       thumbVisibility: true,

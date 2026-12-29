@@ -1080,19 +1080,22 @@ async function glyphs(runtime, api, fonts) {
   ];
 
   // A paint glyphs cannot take is refused by name before the GPU, and the next frame draws.
-  const blended = give(
-    text.layout(
-      input('refused', 200, {
-        style: { foreground: new Paint({ blendMode: 'multiply' }).snapshot() },
-      }),
-    ),
-  );
-  try {
-    surface.submit(encoded([at(blended, 10, 8)]), target);
-    result.refused = ['accepted'];
-  } catch (error) {
-    result.refused = [error.stage, error.unsupported?.reasons];
-  }
+  // femtovg blends glyphs as a paint says, but for the modes that change the target between
+  // the glyphs too.
+  const blended = (blendMode) =>
+    give(
+      text.layout(
+        input('refused', 200, { style: { foreground: new Paint({ blendMode }).snapshot() } }),
+      ),
+    );
+  result.refused = ['multiply', 'srcIn'].map((blendMode) => {
+    try {
+      surface.submit(encoded([at(blended(blendMode), 10, 8)]), target);
+      return ['accepted'];
+    } catch (error) {
+      return [error.stage, error.unsupported?.reasons];
+    }
+  });
 
   // A page of small text, first drawn, drawn again, then scrolled by parts of a pixel.
   const page = give(
@@ -1234,10 +1237,35 @@ async function atlas(runtime, api, fonts) {
   const long = await opened();
   let frames = 0;
   const checks = [];
+  /**
+   * What `run` asks of the queues of WebGPU: buffers written and command buffers submitted.
+   * A surface submits a frame the way it was opened to (`web.rs`, `open`), which shows in
+   * these and not in the pixels a desktop GPU draws.
+   */
+  const asked = async (run) => {
+    const counts = { writes: 0, submits: 0 };
+    const queue = globalThis.GPUQueue?.prototype;
+    const { writeBuffer, submit } = queue ?? {};
+    if (queue) {
+      queue.writeBuffer = function (...given) {
+        counts.writes++;
+        return writeBuffer.apply(this, given);
+      };
+      queue.submit = function (...given) {
+        counts.submits++;
+        return submit.apply(this, given);
+      };
+    }
+    try {
+      return [await run(), counts];
+    } finally {
+      if (queue) Object.assign(queue, { writeBuffer, submit });
+    }
+  };
   const check = async (parts) => {
-    const kept = await long.draw(parts, true);
+    const [kept, longAsked] = await asked(() => long.draw(parts, true));
     const fresh = await opened();
-    const data = await fresh.draw(parts, true);
+    const [data, freshAsked] = await asked(() => fresh.draw(parts, true));
     fresh.close();
     let differing = 0,
       most = 0;
@@ -1246,7 +1274,13 @@ async function atlas(runtime, api, fonts) {
       if (difference) differing++;
       most = Math.max(most, difference);
     }
-    checks.push({ frames, ink: count(kept, width, [0, 0, width, height], dark), differing, most });
+    checks.push({
+      frames,
+      ink: count(kept, width, [0, 0, width, height], dark),
+      differing,
+      most,
+      asked: [longAsked, freshAsked],
+    });
   };
   // Small and middle sizes together, off the pixel grid, as a page of an application is.
   const page = [
@@ -1263,16 +1297,36 @@ async function atlas(runtime, api, fonts) {
     if (index % 9 === 8) await check(page);
   }
   await check(page);
+  // Sizes between those, of the ones femtovg keeps masks of: with them the glyphs outgrow the
+  // atlas of one canvas, and the surface goes on with another (`GpuPasses::renew`). Four
+  // screens of a paragraph pass in a frame.
+  const sizes = layouts.length;
+  for (let size = 30.5; size < 46; size += 0.5)
+    if (size % 2) layouts.push(text.layout(input(content, 230, { fontSize: size })));
+  for (const [index, layout] of layouts.entries()) indices.set(layout.resource.id, index);
+  let atlasBytes = long.surface.takeTextureStats().glyphAtlasBytes;
+  let renewed = 0;
+  for (let index = sizes; index < layouts.length; index++) {
+    const last = layouts[index].lines.at(-1).bounds;
+    for (let y = 0; y < last.y + last.height; y += 680) {
+      await long.draw([0, 170, 340, 510].map((below) => [index, -y - below]));
+      frames++;
+      const bytes = long.surface.takeTextureStats().glyphAtlasBytes;
+      if (bytes < atlasBytes) renewed++;
+      atlasBytes = bytes;
+    }
+  }
+  await check(page);
   // The sizes drawn first, whose glyphs made way for the later ones, and the last.
   await check([
     [0, 4],
-    [layouts.length - 1, 60],
+    [sizes - 1, 60],
   ]);
   const fault = long.surface.takeFault();
   long.close();
   close();
   resources.dispose();
-  return { sizes: layouts.length, frames, checks, fault };
+  return { sizes, frames, checks, fault, renewed };
 }
 
 /** A registry and recordings that count what captures keep of them. */

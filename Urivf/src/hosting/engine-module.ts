@@ -39,6 +39,11 @@ export interface EngineModuleDefinition {
   readonly apis: readonly EngineApi[];
   /** SHA-256 for pages served without TLS, which have no SubtleCrypto. */
   readonly sha256: (bytes: Uint8Array) => Uint8Array;
+  /**
+   * Called with the `GPUDevice` of each WebGPU surface before the module makes anything with
+   * it, and with the identity of the runtime. What it throws is dropped.
+   */
+  readonly prepareDevice?: (device: unknown, identity: string) => void;
 }
 
 /**
@@ -721,7 +726,7 @@ interface WasmModule {
   default(input: { module_or_path: BufferSource }): Promise<unknown>;
   abi_version(): number;
   take_panic(): string | undefined;
-  open_webgpu(canvas: HTMLCanvasElement): Promise<WasmSurface>;
+  open_webgpu(canvas: HTMLCanvasElement, prepare?: (device: unknown) => void): Promise<WasmSurface>;
   open_webgl2?(canvas: HTMLCanvasElement): Promise<WasmSurface>;
   open_resources(): WasmResources;
   open_codec(bytes: Uint8Array): WasmCodec;
@@ -1054,9 +1059,17 @@ export function bindEngineModule(
       const start = api === 'webgpu' ? module.open_webgpu : module.open_webgl2;
       if (!start || !definition.apis.includes(api))
         throw new Failure('backend-mismatch', `${name} does not draw with ${api}`);
+      const { prepareDevice } = definition;
+      const prepare = (device: unknown) => {
+        try {
+          prepareDevice?.(device, identity);
+        } catch {
+          // The surface opens the same without it.
+        }
+      };
       let surface: WasmSurface;
       try {
-        surface = await start(canvas);
+        surface = await start(canvas, prepare);
       } catch (error) {
         throw failure(error);
       }

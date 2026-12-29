@@ -18,6 +18,7 @@
     "**/*.effect.ts",
     "**/*-arb.generated.ts",
     "**/internal/localizations/*-data.generated.ts",
-    "**/animated-icon-frames.generated.ts"
+    "**/animated-icon-frames.generated.ts",
+    "**/pipeline-seed.generated.ts"
   ]
 }

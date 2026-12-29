@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// node Urivf/tests/femtovg-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier|overscroll|screen|frames|gpu|pacing
+// node Urivf/tests/femtovg-apps.browser.mjs panels|testbed|effects|paths|benchmark|cupertino|magnifier|overscroll|screen|frames|gpu|pacing|pipelines
 // Compares the built samples on the femtovg profiles with Ganesh, or on those that
 // `--profiles <id>,<id>` names: `--profiles ganesh-webgl2,graphite-webgpu`. The first is the
 // reference. Build the corresponding release Web samples with those profiles first (see
@@ -2018,6 +2018,155 @@ async function pacing() {
       );
   }
 }
+// The render pipelines a tour of the samples makes on WebGPU: `pipelines`.
+//
+// A femtovg surface compiles ahead the pipelines of a journal (`pipelines.ts`), which starts
+// with the seed of the package. `pipelines` opens each sample with nothing kept, tours it, and
+// checks that the journal the page then keeps holds no pipeline the seed lacks: the seed is of
+// this renderer, and a first visit compiles ahead all the tour draws with. `pipelines --record`
+// writes the seed from the journals instead; build the SDK and the samples again after it.
+const seedFile = 'Urivf/engine/femtovg-web/src/pipeline-seed.generated.ts';
+const journalKey = 'urivf:femtovg:pipelines';
+/** Scrolls the page down and back. */
+const scrolled = async (p) => (await wheel(p, 700), await wheel(p, -300));
+const pipelineTours = {
+  cupertino: [
+    desk,
+    async (p) => {
+      await scrolled(p);
+      const tabs = ['Profile', 'Variable Blur', 'Fonts', 'Upload', 'Settings'];
+      for (const tab of ['Components', ...tabs]) {
+        await act(p, tab, 800);
+        await scrolled(p);
+        if (tab !== 'Components') continue;
+        await act(p, 'Show dialog', 900);
+        await act(p, 'Close', 700);
+      }
+    },
+  ],
+  test: [
+    { viewport },
+    async (p) => {
+      for (const tab of ['Components', 'Typography', 'Color']) {
+        await act(p, tab, 800);
+        for (let i = 0; i < 3; i++) await wheel(p, 3800);
+      }
+    },
+  ],
+};
+/** The pipelines of a kept journal, each as the visits since it was made and its JSON. */
+const journalPipelines = (journal, screen) =>
+  journal.pipelines.map(([age, ...members]) => [
+    age,
+    ('{' + members.map((member) => journal.parts[member]).join(',') + '}').replaceAll(
+      `"format":"${journal.screen ?? screen}"`,
+      `"format":"${screen}"`,
+    ),
+  ]);
+async function pipelines() {
+  const record = process.argv.includes('--record');
+  const seedUrl = new URL('../engine/femtovg-web/dist/pipeline-seed.generated.js', import.meta.url);
+  const { pipelineSeed } = await import(seedUrl.href);
+  const made = new Map();
+  const objects = {};
+  let screen;
+  for (const [key, [device, tour]] of Object.entries(pipelineTours)) {
+    if (!shows(key)) continue;
+    const errors = [];
+    const count = () => {
+      window.asked = 0;
+      const original = GPUDevice.prototype.createRenderPipelineAsync;
+      GPUDevice.prototype.createRenderPipelineAsync = function () {
+        window.asked++;
+        return original.apply(this, arguments);
+      };
+    };
+    const p = await open(key, 'femtovg-webgpu', 2, 'renderMode=direct', count, device);
+    p.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
+    /** Waits until the page has asked for as many pipelines as a journal holds. */
+    const asks = async (count, what) => {
+      let asked;
+      for (let i = 0; i < 80 && asked !== count; i++) {
+        await delay(250);
+        asked = await p.evaluate(() => window.asked);
+      }
+      assert.equal(asked, count, key + ' ' + what);
+    };
+    // The page of this run is new, and so is its storage: it began with the seed alone.
+    await asks(pipelineSeed?.pipelines.length ?? 0, 'compiles the seed ahead');
+    await tour(p);
+    // The journal is written two seconds after it last changed.
+    await delay(2600);
+    const read = ([name]) => [
+      JSON.parse(localStorage.getItem(name)),
+      navigator.gpu.getPreferredCanvasFormat(),
+    ];
+    const [journal, format] = await p.evaluate(read, [journalKey]);
+    assert.ok(journal, key + ' kept a journal');
+    screen = format;
+    const drawn = journalPipelines(journal, format).filter(([age]) => age === 0);
+    for (const [, text] of drawn) made.set(text, key);
+    Object.assign(objects, journal.objects);
+    // A second visit compiles ahead what the first one kept, and draws the same.
+    await p.reload();
+    await p.locator('[aria-label]').first().waitFor({ state: 'attached', timeout: 12000 });
+    await asks(journal.pipelines.length, 'compiles what it kept ahead');
+    assert.deepEqual(errors, [], key);
+    console.log(key, 'drew with', drawn.length, 'pipelines of', journal.pipelines.length);
+    await p.close();
+  }
+  if (record) {
+    // As `Journal.written` keeps one: the members of the pipelines once each, and the
+    // shaders and layouts they are made of.
+    const parts = new Map();
+    const kept = {};
+    const keep = (text) => {
+      for (const [, name] of text.matchAll(/"([mbl]:[^"]+)"/g)) {
+        if (name in kept) continue;
+        kept[name] = objects[name];
+        keep(kept[name]);
+      }
+    };
+    const list = [...made.keys()].map((text) => {
+      keep(text);
+      const members = Object.entries(JSON.parse(text)).map(
+        ([name, member]) => JSON.stringify(name) + ':' + JSON.stringify(member),
+      );
+      assert.equal('{' + members.join(',') + '}', text);
+      // An app that draws with none of a seed's pipelines for three visits is rid of it: the
+      // journal drops one after eight.
+      return [5, ...members.map((part) => parts.get(part) ?? parts.set(part, parts.size).size - 1)];
+    });
+    const seed = { identity: '', screen, objects: kept, parts: [...parts.keys()], pipelines: list };
+    fs.writeFileSync(
+      seedFile,
+      [
+        '// SPDX-License-Identifier: BSD-3-Clause',
+        '// Written by `node Urivf/tests/femtovg-apps.browser.mjs pipelines --record`: the render',
+        '// pipelines a tour of the samples draws with, which a surface compiles ahead where the',
+        '// page kept no journal of its own. The shaders are those of femtovg and of the module.',
+        "import type { PipelineJournal } from './pipelines.ts';",
+        '',
+        'export const pipelineSeed: PipelineJournal | undefined = ' +
+          JSON.stringify(seed, null, 1) +
+          ';',
+        '',
+      ].join('\n'),
+    );
+    console.log('wrote', seedFile, list.length, 'pipelines', Object.keys(kept).length, 'objects');
+    return;
+  }
+  const seeded = new Set(
+    pipelineSeed ? journalPipelines(pipelineSeed, screen).map(([, text]) => text) : [],
+  );
+  const missing = [...made].filter(([text]) => !seeded.has(text));
+  for (const [text, key] of missing.slice(0, 8)) console.log(key, text.slice(0, 400));
+  assert.equal(
+    missing.length,
+    0,
+    'The seed lacks ' + missing.length + ' pipelines of the tour: record it again',
+  );
+}
 /** Stops the app this run started, with the processes of its WebView. */
 const stop = () => {
   if (started?.pid)
@@ -2039,6 +2188,7 @@ try {
     frames,
     gpu,
     pacing,
+    pipelines,
   };
   const name = process.argv[2] ?? 'panels';
   assert.ok(Object.hasOwn(suites, name), 'Choose ' + Object.keys(suites).join(', '));

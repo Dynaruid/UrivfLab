@@ -25,6 +25,7 @@ use parley::{
     FontWeight, InlineBox, InlineBoxKind, Language, Layout, LayoutContext, OverflowWrap,
     PositionedLayoutItem, TextStyle, VerticalAlign, WhiteSpaceCollapse, YieldData,
 };
+use peniko::BlendMode;
 use skrifa::bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::raw::TableProvider;
@@ -32,6 +33,7 @@ use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use crate::codec::{self, Pixels};
 use crate::colr;
+use crate::paint;
 use crate::scene::Composer;
 
 /// Fonts a view holds at once, as CanvasKit bounded them.
@@ -116,6 +118,8 @@ pub struct Style {
     pub shadows: Vec<Shadow>,
     /// The width of the stroke that draws the glyphs, or `None` to fill them.
     pub stroke: Option<f32>,
+    /// How the glyphs blend with what is under them. Never a destructive mode.
+    pub blend: BlendMode,
     /// The style asks for a paint the renderer cannot give glyphs, by name.
     pub unsupported: Option<&'static str>,
 }
@@ -288,6 +292,24 @@ impl Spec {
             if fields.iter().take(10).any(|value| value.is_nan() && !std::ptr::eq(value, &fields[7])) {
                 return Err(TextError::Spec("a style holds a number that is not one"));
             }
+            // A refusal the SDK found, or eight and the index of the foreground's blend mode.
+            let mut blend = BlendMode::default();
+            let unsupported = match integer(fields[23], 8 + 28, "unknown paint refusal")? {
+                0 => None,
+                1 => Some("paragraph paint with a shader"),
+                2 => Some("paragraph paint with a filter"),
+                4 => Some("paragraph background paint"),
+                // A destructive mode changes the target between the glyphs too, which a group
+                // of glyphs blended as one cannot do.
+                mode @ 8.. => match paint::blend_mode(mode as u32 - 8) {
+                    Ok(mode) if !mode.is_destructive() => {
+                        blend = mode;
+                        None
+                    }
+                    _ => Some("paragraph paint with a destructive blend mode"),
+                },
+                _ => return Err(TextError::Spec("unknown paint refusal")),
+            };
             styles.push(Style {
                 color: color(fields[0])?,
                 background: color(fields[1])?,
@@ -308,13 +330,8 @@ impl Spec {
                 variations,
                 shadows,
                 stroke: optional(fields[22]),
-                unsupported: match integer(fields[23], 4, "unknown paint refusal")? {
-                    0 => None,
-                    1 => Some("paragraph paint with a shader"),
-                    2 => Some("paragraph paint with a filter"),
-                    3 => Some("paragraph paint with a blend mode"),
-                    _ => Some("paragraph background paint"),
-                },
+                blend,
+                unsupported,
             });
         }
         if styles.is_empty() {
@@ -2616,6 +2633,9 @@ pub mod tests {
         pub placeholders: Vec<[f64; 6]>,
         /// More styles, each `(end in UTF-16, size, color)`, after the first.
         pub runs: Vec<(f64, f64, f64)>,
+        /// What the SDK says of the foreground paint of every style: a refusal, or eight and
+        /// the index of its blend mode.
+        pub paint: f64,
     }
 
     impl Input {
@@ -2634,6 +2654,7 @@ pub mod tests {
                 decoration: 0.0,
                 placeholders: Vec::new(),
                 runs: Vec::new(),
+                paint: 0.0,
             }
         }
 
@@ -2695,7 +2716,7 @@ pub mod tests {
                     0.0,
                     0.0,
                     f64::NAN,
-                    0.0,
+                    self.paint,
                 ]);
             }
             for (index, &(end, ..)) in sizes.iter().enumerate() {
@@ -3347,5 +3368,23 @@ pub mod tests {
         let line = laid.boxes_for(0, 3, 1, false)[0];
         // The box of the line runs from where its ascent starts to its whole height.
         assert!(near(line.y, 0.125) && near(line.y + line.height, laid.lines[0].height()));
+    }
+
+    #[test]
+    fn a_style_keeps_the_blend_mode_of_its_paint_unless_the_mode_is_destructive() {
+        let mut text = store(&["roboto"]);
+        let mut input = Input::new("ab", ROBOTO);
+        // Twenty is `hardLight` among the blend modes, and five is `srcIn`.
+        input.paint = 8.0 + 20.0;
+        let hard = laid(&mut text, &input, 100.0);
+        let hard_light = BlendMode::new(peniko::Mix::HardLight, peniko::Compose::SrcOver);
+        assert_eq!(hard.styles[0].blend, hard_light);
+        assert_eq!(hard.unsupported(), None);
+        input.paint = 8.0 + 5.0;
+        let cut = laid(&mut text, &input, 100.0);
+        assert_eq!(cut.styles[0].blend, BlendMode::default());
+        assert_eq!(cut.unsupported(), Some("paragraph paint with a destructive blend mode"));
+        input.paint = 0.0;
+        assert_eq!(laid(&mut text, &input, 100.0).styles[0].blend, BlendMode::default());
     }
 }

@@ -27,7 +27,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use femtovg::renderer::{WGPURenderOutput, WGPURenderer};
+use femtovg::renderer::{SubmissionSlicing, WGPURenderOutput, WGPURenderer};
 use femtovg::{
     BlendFactor, Canvas, Color, CompositeOperation, ErrorKind, FillRule as Rule, FontId,
     ImageFilter, ImageFlags, ImageId, ImageInfo, LayerEffects, LineCap, LineJoin, Paint, Path,
@@ -1141,6 +1141,8 @@ pub struct GpuPasses {
     /// The device draws through GL: it runs programs as GLSL, whose uniform blocks std140 lays
     /// out.
     gl: bool,
+    /// How femtovg submits the frames of this surface (`web.rs`, `open`).
+    pub slicing: Option<SubmissionSlicing>,
 }
 
 impl GpuPasses {
@@ -1161,7 +1163,16 @@ impl GpuPasses {
             composite: None,
             sampler: None,
             gl,
+            slicing: None,
         }
+    }
+
+    /// A femtovg renderer that submits its frames as this surface does. Every canvas of the
+    /// surface draws with one of these: the one it opens with and those that take its place.
+    pub fn renderer(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> WGPURenderer {
+        let mut renderer = WGPURenderer::new(device.clone(), queue.clone());
+        renderer.set_submission_slicing(self.slicing);
+        renderer
     }
 
     /// Puts a new canvas in place of one whose glyph atlas or fonts outgrew their bounds. Call
@@ -1180,9 +1191,11 @@ impl GpuPasses {
             return Ok(());
         }
         self.fonts = Fonts::default();
+        // On a phone's GPU a canvas that submitted its passes together drew with the vertices
+        // of an earlier flush (`web.rs`, `one_pass_a_submit`).
         *canvas = self
             .fonts
-            .canvas(WGPURenderer::new(device.clone(), queue.clone()))
+            .canvas(self.renderer(device, queue))
             .map_err(|error| fail("frame-render", error))?;
         // The names were the old canvas's.
         self.images.ids.clear();

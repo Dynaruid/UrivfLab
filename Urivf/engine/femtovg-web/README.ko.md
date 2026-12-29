@@ -33,6 +33,24 @@
 
 WebGL2 경로는 런타임을 불러온 창이 만든 canvas가 필요합니다. 다른 창의 canvas는 `canvas-realm`으로 거절합니다. 모듈은 wgpu보다 먼저 `alpha`와 `premultipliedAlpha`를 켠 WebGL2 context를 만들고, wgpu는 같은 context를 받습니다. wgpu의 GL 표면은 합성 방식을 `Opaque`로만 알리지만 RGBA8 텍스처에 그려 alpha째 drawing buffer로 옮기므로, canvas는 WebGPU의 premultiplied 표면과 같이 뒤의 DOM 위에 합성됩니다.
 
+## 렌더 파이프라인 미리 컴파일
+
+WebGPU에서 브라우저는 렌더 파이프라인을 처음 만들 때 컴파일하고, 그동안 프레임을 보여 주지 않습니다. femtovg는 블렌드, 스텐실, 클립 상태의 조합마다 파이프라인을 따로 두고 그 조합으로 처음 그릴 때 만듭니다. 그래서 처음 보이는 화면에서 한꺼번에 여러 개가 만들어집니다. Galaxy S25(Adreno, WebView 159)에서는 하나에 약 150 ms가 걸려, Cupertino 2의 Profile 탭에 처음 들어가면 파이프라인 17개 때문에 0.9~1.3초 동안 프레임이 멈췄습니다. 두 번째부터는 멈추지 않습니다.
+
+`createRenderPipelineAsync`로 요청한 파이프라인은 프레임과 따로 컴파일되고, Chromium은 내용이 같은 파이프라인을 하나만 둡니다. 로더는 이 점을 써서 [`src/pipelines.ts`](src/pipelines.ts)의 저널을 둡니다.
+
+- 표면을 열 때 모듈이 device를 로더에 넘기고, 로더는 그 device의 `createShaderModule`, `createBindGroupLayout`, `createPipelineLayout`, `createRenderPipeline`이 받은 설정을 기록합니다. 셰이더와 레이아웃은 종류와 설정의 해시로 이름을 붙입니다. 그리는 결과는 저널이 있든 없든 같습니다.
+- 저널은 `localStorage`의 `urivf:femtovg:pipelines`에 남습니다. 셰이더 원문이 들어 있어 약 60 KB입니다. 다음에 표면을 열면 저널의 셰이더와 레이아웃을 다시 만들고 파이프라인을 `createRenderPipelineAsync`로 요청합니다. 앞의 20개는 첫 프레임이 기다리는 것이라 한꺼번에, 나머지는 코어 수의 절반(1~4개)씩 요청합니다. 컴파일된 파이프라인은 device가 살아 있는 동안 붙들어 둡니다. 놓으면 브라우저도 버리기 때문입니다.
+- 저장된 저널이 없는 첫 방문에는 패키지에 든 기본 저널 [`src/pipeline-seed.generated.ts`](src/pipeline-seed.generated.ts)로 시작합니다. 샘플을 둘러보며 기록한 파이프라인 63개이고, 기록한 브라우저의 canvas 형식을 여는 브라우저의 형식으로 바꿔 읽습니다.
+- 파이프라인은 여덟 번 방문하는 동안 한 번도 만들지 않으면 저널에서 빠지고, 기본 저널의 것은 세 번이면 빠집니다. 저널은 256개까지 두고, 이번 방문에 만든 것을 만든 순서대로 앞에 둡니다. 런타임이 바뀌면(매니페스트의 해시) 저장된 저널을 버리고 기본 저널부터 다시 시작합니다. 브라우저가 거절한 파이프라인은 저널에서 지웁니다.
+- Chromium 계열 브라우저와 WebView에서만 켭니다. 같은 파이프라인을 하나로 두는지 모르는 브라우저에서는 두 번 컴파일하게 될 수 있습니다.
+
+같은 기기에서 여섯 탭에 처음 들어갈 때 잃은 프레임 시간의 합은 1.3~3.6초에서 0.45~0.55초가 됐고(다시 들어갈 때 0.25초), 첫 프레임은 페이지를 열고 2.1~3.6초 뒤에서 1.2~1.3초 뒤로 당겨졌습니다. 처음 설치해 기본 저널만 있을 때도 같습니다.
+
+남는 경우는 셋입니다. 기본 저널에 없는 조합으로 그리는 앱의 화면은 처음 한 번은 전과 같이 멈추고, 다음 방문부터 미리 컴파일됩니다. 앱을 열고 저널을 다 컴파일하기 전(위 기기에서 약 4초)에 들어간 화면은 아직 컴파일되지 않은 파이프라인을 기다립니다. `femtovg-webgl2`는 저널을 쓰지 않습니다. WebGL2는 프로그램을 처음 쓸 때 링크하며, 같은 Profile 탭 첫 진입에 약 0.2초짜리 프레임이 하나 있습니다.
+
+셰이더나 파이프라인 상태를 바꾸면 기본 저널을 다시 기록합니다. 샘플 Cupertino 2와 Testbed 3을 웹으로 빌드하고 `node Urivf/tests/femtovg-apps.browser.mjs pipelines --record`를 실행한 뒤 SDK와 샘플을 다시 빌드합니다. `--record` 없이 실행하면 둘러보기가 만드는 파이프라인이 모두 기본 저널에 있는지, 두 번째 방문이 저장된 저널을 미리 컴파일하는지 확인합니다.
+
 ## 프레임
 
 표면은 `encodeFrame(frame, resolve, { format: 'web' })`의 바이트를 읽고 `decodeWebFrame`과 같은 구조를 검사합니다. 헤더와 길이, 최대 4096개 레코드, 유한수, 그리는 명령 앞의 paint, 각 명령이 선언한 연속 행, 자원 식별자, 플래그 마스크, save 균형과 최대 32단계 레이어 중첩입니다. 등록한 picture는 합쳐서 96 MiB 분량의 레코드까지 보관합니다.
@@ -60,11 +78,11 @@ WebGL2 경로는 런타임을 불러온 창이 만든 canvas가 필요합니다.
 
 `registerImage`는 premultiplied RGBA8 픽셀을 표면마다 한 번 올립니다. 표면의 이미지 텍스처는 캡처를 포함해 합쳐서 256 MiB까지입니다.
 
-문단은 픽셀로 받지 않습니다. 프레임의 문단 명령은 표면이 `registerStoredParagraph`로 받은 레이아웃을 ID와 세대로 가리킵니다. 장면은 레이아웃이 고른 폰트, 크기, 가변 좌표와 글리프 위치를 받습니다. 줄마다 배경, 그림자, 글리프, 장식 순서이고 클립과 대상 밖의 줄은 건너뜁니다. 없는 문단이나 다른 세대는 GPU에 보내기 전에 `frame-scene`으로 실패합니다. 전경이나 배경 paint에 셰이더, 필터, 블렌드 모드가 있는 문단과 원근 변환 아래의 문단은 `frame-unsupported`입니다.
+문단은 픽셀로 받지 않습니다. 프레임의 문단 명령은 표면이 `registerStoredParagraph`로 받은 레이아웃을 ID와 세대로 가리킵니다. 장면은 레이아웃이 고른 폰트, 크기, 가변 좌표와 글리프 위치를 받습니다. 줄마다 배경, 그림자, 글리프, 장식 순서이고 클립과 대상 밖의 줄은 건너뜁니다. 없는 문단이나 다른 세대는 GPU에 보내기 전에 `frame-scene`으로 실패합니다. 전경 paint에 블렌드 모드가 있으면 글리프를 run마다 그 모드의 레이어로 그리고, `hardLight`처럼 아래 픽셀을 읽는 모드는 오프스크린 텍스처를 하나 씁니다. 전경이나 배경 paint에 셰이더나 필터가 있는 문단, 배경 paint에 블렌드 모드가 있는 문단, 전경 paint가 `srcIn` 같은 파괴적 블렌드 모드인 문단, 원근 변환 아래의 문단은 `frame-unsupported`입니다.
 
 글리프는 SkParagraph가 그리는 자리에 놓습니다. 기준선은 줄 위쪽에서 ascent를 반올림한 만큼 내려온 위치입니다. 줄이 대상의 가로나 세로 축을 따르면 줄에 수직인 방향은 정수 픽셀, 줄 방향은 1/4픽셀에 맞추고, 그 밖에는 두 방향 모두 1/4픽셀에 맞춥니다. CanvasKit이 쓰는 FreeType의 light 힌팅처럼 자동 힌터만 쓰도록, 저장소는 폰트 사본에서 힌트 프로그램을 비워 둡니다. 밑줄은 descender를 피하지 않습니다.
 
-- **똑바로 선 글자**는 글자 크기가 기기 픽셀로 92 이하이면 femtovg의 글리프 아틀라스에서 그립니다. 아틀라스는 1 MiB짜리 장으로 늘고, 64 MiB를 넘으면 새로 만듭니다.
+- **똑바로 선 글자**는 글자 크기가 기기 픽셀로 92 이하이면 femtovg의 글리프 아틀라스에서 그립니다. 아틀라스는 1 MiB짜리 장으로 늘고, 64 MiB를 넘으면 새로 만듭니다. 새로 만든 캔버스도 표면을 열 때 정한 방식으로 제출합니다.
 - **그 밖의 글자**는 경로로 그립니다. 회전하거나 기울어지거나 한쪽으로 늘어난 글자, 외곽선 글자, 더 큰 글자, 합성 굵게와 기울임입니다. [`outline.rs`](rust/outline.rs)가 Skia와 같은 폭과 기울기로 윤곽선을 만듭니다. 축을 따르는 글자는 경로로 그릴 때도 픽셀 행에 맞추고, 합성 기울임과 글자 크기가 162픽셀 이상인 글자는 맞추지 않습니다.
 - **색 글리프**는 표면의 텍스처이고 합쳐서 64 MiB까지 가집니다. 비트맵 이모지는 절반씩 줄인 크기와 함께 올립니다. COLR 버전 0과 1의 글리프는 장면 변환기가 GPU에서 한 번 그립니다([`colr.rs`](rust/colr.rs)). 이때 반복·대칭 그라디언트는 끝 색을 늘여 그립니다.
 
@@ -118,14 +136,14 @@ SDK가 크기 변경 동안 더 큰 backing을 유지하면 프레임은 backing
 
 ```powershell
 cargo test --locked --manifest-path Urivf/engine/femtovg-web/Cargo.toml --target-dir Urivf/platform/.cache/cargo
-node --test Urivf/tests/femtovg-wire.test.mjs Urivf/tests/engine-display.test.mjs Urivf/tests/engine-resources.test.mjs Urivf/tests/engine-text.test.mjs
+node --test Urivf/tests/femtovg-wire.test.mjs Urivf/tests/femtovg-pipelines.test.mjs Urivf/tests/engine-display.test.mjs Urivf/tests/engine-resources.test.mjs Urivf/tests/engine-text.test.mjs
 node Urivf/tests/femtovg-surfaces.browser.mjs
 node Urivf/tests/femtovg-ganesh.browser.mjs
 ```
 
-[`femtovg-wire.test.mjs`](../../tests/femtovg-wire.test.mjs)는 빌드한 모듈을 Node에서 실행해 TypeScript decoder와 같은 프레임을 받고 거절하는지 확인합니다. [`engine-resources.test.mjs`](../../tests/engine-resources.test.mjs)는 같은 모듈로 [이미지 자료](../../tests/images)를 디코딩하고 경로 질의와 캡처의 참조 수명을 확인합니다. [`engine-text.test.mjs`](../../tests/engine-text.test.mjs)는 고정 폰트로 한글·영문 조판, 폭 변경, 커서 왕복, 오른쪽에서 왼쪽으로 쓰는 글, 이모지, 나중에 등록한 대체 폰트와 WOFF·WOFF2를 확인합니다. `engine-*` 검사는 [Graphite 모듈](../graphite-web/README.ko.md)이 빌드되어 있으면 같은 항목을 그 모듈로도 실행합니다. [`femtovg-surfaces.browser.mjs`](../../tests/femtovg-surfaces.browser.mjs)는 headless Chromium이 쓸 수 있는 GPU가 필요합니다. 같은 프레임을 WebGPU와 WebGL2에 그려 픽셀을 비교하고, 각 표면이 프로필의 wgpu 백엔드로 그리는지 확인하고, 체크무늬 DOM 위에서 투명·반투명·불투명 영역을 오프스크린 픽셀과 화면 캡처로 따로 비교한 뒤, SDK display를 크기 변경, GPU 프로세스 충돌이나 WebGL2 context 유실, 진행 중인 프레임이 있는 종료까지 실행합니다. 브라우저 디코더와 모듈 코덱의 픽셀을 비교하고, 캡처를 본 표면과 전경 표면에 그리고 읽는 검사도 여기서 합니다. 거절된 프레임이 canvas를 그대로 두는지도 확인합니다. [`femtovg-ganesh.browser.mjs`](../../tests/femtovg-ganesh.browser.mjs)도 같은 GPU가 필요합니다. 도형, 그라디언트, 이미지, 블렌드 모드, 클립, 레이어, blur, 그림자, 글자, 이모지 프레임 728개를 Ganesh, WebGPU, WebGL2로 그려 묶음마다 Ganesh와의 차이가 한도 안인지, 도형과 일반 글자 프레임이 패스 하나로 그려지는지 확인합니다. 인자로 묶음 이름을 주면 그 묶음만 돌리고, `--save <폴더>`는 그림을 저장합니다.
+[`femtovg-wire.test.mjs`](../../tests/femtovg-wire.test.mjs)는 빌드한 모듈을 Node에서 실행해 TypeScript decoder와 같은 프레임을 받고 거절하는지 확인합니다. [`femtovg-pipelines.test.mjs`](../../tests/femtovg-pipelines.test.mjs)는 호출만 세는 device로 파이프라인 저널의 기록, 방문마다의 정리, 컴파일 순서와 기본 저널을 확인합니다. [`engine-resources.test.mjs`](../../tests/engine-resources.test.mjs)는 같은 모듈로 [이미지 자료](../../tests/images)를 디코딩하고 경로 질의와 캡처의 참조 수명을 확인합니다. [`engine-text.test.mjs`](../../tests/engine-text.test.mjs)는 고정 폰트로 한글·영문 조판, 폭 변경, 커서 왕복, 오른쪽에서 왼쪽으로 쓰는 글, 이모지, 나중에 등록한 대체 폰트와 WOFF·WOFF2를 확인합니다. `engine-*` 검사는 [Graphite 모듈](../graphite-web/README.ko.md)이 빌드되어 있으면 같은 항목을 그 모듈로도 실행합니다. [`femtovg-surfaces.browser.mjs`](../../tests/femtovg-surfaces.browser.mjs)는 headless Chromium이 쓸 수 있는 GPU가 필요합니다. 같은 프레임을 WebGPU와 WebGL2에 그려 픽셀을 비교하고, 각 표면이 프로필의 wgpu 백엔드로 그리는지 확인하고, 체크무늬 DOM 위에서 투명·반투명·불투명 영역을 오프스크린 픽셀과 화면 캡처로 따로 비교한 뒤, SDK display를 크기 변경, GPU 프로세스 충돌이나 WebGL2 context 유실, 진행 중인 프레임이 있는 종료까지 실행합니다. 브라우저 디코더와 모듈 코덱의 픽셀을 비교하고, 캡처를 본 표면과 전경 표면에 그리고 읽는 검사도 여기서 합니다. 거절된 프레임이 canvas를 그대로 두는지도 확인합니다. [`femtovg-ganesh.browser.mjs`](../../tests/femtovg-ganesh.browser.mjs)도 같은 GPU가 필요합니다. 도형, 그라디언트, 이미지, 블렌드 모드, 클립, 레이어, blur, 그림자, 글자, 이모지 프레임 728개를 Ganesh, WebGPU, WebGL2로 그려 묶음마다 Ganesh와의 차이가 한도 안인지, 도형과 일반 글자 프레임이 패스 하나로 그려지는지 확인합니다. 인자로 묶음 이름을 주면 그 묶음만 돌리고, `--save <폴더>`는 그림을 저장합니다.
 
-`node Urivf/tests/femtovg-apps.browser.mjs <묶음>`은 빌드한 샘플을 Ganesh와 비교합니다. 묶음은 `panels`, `testbed`, `cupertino`, `effects`, `magnifier`, `paths`입니다. `frames`는 그린 프레임 하나에 드는 메인 스레드 시간을 잽니다. 먼저 샘플을 웹으로 빌드하고, 시간을 재는 동안에는 다른 작업을 돌리지 않습니다.
+`node Urivf/tests/femtovg-apps.browser.mjs <묶음>`은 빌드한 샘플을 Ganesh와 비교합니다. 묶음은 `panels`, `testbed`, `cupertino`, `effects`, `magnifier`, `paths`입니다. `frames`는 그린 프레임 하나에 드는 메인 스레드 시간을 잽니다. `pipelines`는 위의 기본 저널을 확인하거나 기록합니다. 먼저 샘플을 웹으로 빌드하고, 시간을 재는 동안에는 다른 작업을 돌리지 않습니다.
 
 ## 라이선스
 

@@ -877,6 +877,32 @@ groups.emoji = {
     ]),
   },
 };
+/** Words of a paint with a blend mode, over two bands of color they blend with. */
+const blendedWords = (blendMode, color = 0xff3f8fd0) =>
+  Object.assign(
+    (c, text) => {
+      c.drawRect(box(0, 0, width, 30), fill(0xffd9a441));
+      c.drawRect(box(0, 30, width, 34), fill(0xff5a4b8c));
+      const blended = styled(
+        { foreground: fill(color, { blendMode }).snapshot() },
+        { fontSize: 22 },
+      );
+      write(['Blend', 4, 1, blended], ['words', 4, 32, blended])(c, text);
+    },
+    { text: true },
+  );
+groups['blended text'] = {
+  frames: {
+    // Modes femtovg blends in a pass that reads what is under the words.
+    'hard light': blendedWords('hardLight'),
+    multiply: blendedWords('multiply'),
+    overlay: blendedWords('overlay'),
+    'half clear, hard light': blendedWords('hardLight', 0x80e0e0e0),
+    // And modes of the GPU's blend stage.
+    plus: blendedWords('plus'),
+    screen: blendedWords('screen'),
+  },
+};
 /** Letters of colored layers, one for each thing `fonts/color-layers.mjs` asks of a renderer. */
 const layered = { font: 'Color Layers', fontSize: 30, color: 0xff6750a4 };
 groups['color layers'] = {

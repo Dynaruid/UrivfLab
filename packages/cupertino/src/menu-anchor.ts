@@ -202,6 +202,9 @@ class CupertinoMenuAnchorState extends TickerProviderStateMixin<CupertinoMenuAnc
   private readonly swipe = new MenuSwipeRegion();
   private readonly swipeScale = new ValueNotifier(1);
   private motion!: AnimationController;
+  // An unbounded controller at rest reports `forward`, so the menu keeps the status of its own
+  // motion: dismissed until the first open.
+  private status = AnimationStatus.dismissed;
   private motionListenable!: Listenable;
   private swipeTicker: Ticker | null = null;
   private swipePosition = 0;
@@ -213,10 +216,7 @@ class CupertinoMenuAnchorState extends TickerProviderStateMixin<CupertinoMenuAnc
   }
 
   private get interactive(): boolean {
-    return (
-      this.motion.status === AnimationStatus.forward ||
-      this.motion.status === AnimationStatus.completed
-    );
+    return this.status === AnimationStatus.forward || this.status === AnimationStatus.completed;
   }
 
   override initState(): void {
@@ -232,12 +232,13 @@ class CupertinoMenuAnchorState extends TickerProviderStateMixin<CupertinoMenuAnc
     super.didUpdateWidget(old);
     if (old.options.enableSwipe !== this.widget.options.enableSwipe) {
       this.swipe.enabled =
-        this.widget.options.enableSwipe !== false && this.motion.status !== AnimationStatus.reverse;
+        this.widget.options.enableSwipe !== false && this.status !== AnimationStatus.reverse;
       if (!this.swipe.enabled) this.swipe.reset();
     }
   }
 
   private readonly statusChanged = (status: AnimationStatus): void => {
+    this.status = status;
     if (status === AnimationStatus.dismissed && this.pendingHide) {
       const hide = this.pendingHide;
       this.pendingHide = null;
@@ -282,7 +283,7 @@ class CupertinoMenuAnchorState extends TickerProviderStateMixin<CupertinoMenuAnc
   };
 
   private readonly closeRequested = (hide: () => void): void => {
-    if (this.motion.isDismissed) {
+    if (this.status === AnimationStatus.dismissed) {
       hide();
       return;
     }

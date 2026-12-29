@@ -495,6 +495,15 @@ test('a text names every style once, and a paint glyphs cannot take by its refus
   assert.deepEqual([styles[0][2], styles[1][2]], [15, 30], 'sizes carry the text scale');
   assert.equal(styles[1][0], 0xff112233);
   assert.deepEqual([styles[0][23], styles[1][23], styles[2][23]], [0, 0, 1], 'a shader is refused');
+  // A blend mode goes to the module by its index, after the codes of the refusals.
+  const blended = (blendMode, more) =>
+    femtovgTextInks.add({ foreground: new Paint({ blendMode }).snapshot(), ...more }, 0).last[1];
+  assert.deepEqual(
+    ['srcOver', 'plus', 'hardLight'].map((mode) => blended(mode)),
+    [0, 20, 28],
+  );
+  const stroked = new Paint({ style: 'stroke' }).snapshot();
+  assert.equal(blended('hardLight', { background: stroked }), 4, 'a refusal comes first');
   const runs = Array.from(spec.numbers.subarray(16 + 72, 16 + 72 + 10));
   assert.deepEqual(runs, [0, 1, 1, 3, 2, 4, 0, 6, 1, 8]);
   // Every style lists its own families, the primary font, then the catalog.
