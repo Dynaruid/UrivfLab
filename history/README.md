@@ -4,6 +4,20 @@
 
 이력의 PASS·PARTIAL·NO_ADOPTION·notVerified·공급 식별은 **당시 범위**이며 현재 제품의 재검증 결과가 아니다. 같은 `workN.md` 이름을 재사용한 문서도 날짜와 주제로 구분한다.
 
+## 2026-12-29 보관한 femtovg·Graphite 렌더러와 Android 네이티브 뷰 작업
+
+12월 26~29일에 작성한 작업 문서 일곱 개를 작성일 폴더에 보관했다. 원문은 Git 리비전 `b6185be`에서 조회할 수 있다.
+
+| 원문 | 작성·갱신 (KST) | 요약 | 당시 판정 |
+| --- | --- | --- | --- |
+| `work.md` | 12-26 작성 / 12-27 완료 | [Vello에서 femtovg로 교체](26/12/26/work-summary.md) | w1~w5 완료. Windows 세 장면의 프레임당 시간 단축, 홈 WebGPU의 그린 장수 감소 |
+| `work2.md` | 12-27 작성·측정 | [스크롤 중 배경 공유와 그림자 재사용](26/12/27/work2-summary.md) | 홈 WebGPU 71.0 → 93.7%, 95% 목표 미달. Testbed 3 회귀 여부 미확정 |
+| `work3.md` | 12-27 작성·수정 | [Galaxy S25의 멈춤·삼각형 누락·흐림 오류](26/12/27/work3-summary.md) | 세 문제 수정 후 Testbed 3 실기기 확인 |
+| `work4.md` | 12-27 작성·구현 | [Android 네이티브 뷰의 전경 그리기와 겹침 처리](26/12/27/work4-summary.md) | 에뮬레이터에서 느린 경로 0건. Galaxy의 10픽셀 기준 재측정 대기 |
+| `work5.md` | 12-28 작성·구현 | [rust-skia로 Graphite WebGPU 추가](26/12/28/work5-summary.md) | 네 번째 선택형 프로필 구현. Windows Chromium 네 샘플, WebView2·S25는 Testbed 3 확인 |
+| `work6a.md` | 12-29 작성·후속 수정 | [femtovg 프레임 재사용과 첫 화면 멈춤 개선](26/12/29/work6a-summary.md) | 홈·대화상자 개선, 일부 목표 미달. S25 WebGPU 예열 적용, 최종 165 Hz 측정 대기 |
+| `work6b.md` | 12-29 작성·구현 | [Graphite 아틀라스 유지와 Skia 빌드 재사용](26/12/29/work6b-summary.md) | PC 홈 4.85 → 3.91 ms/장, Ganesh 대비 목표 미달. 로컬 캐시 채택, CI 배포 철회 |
+
 ## 2026-12-29 레이아웃 엔진 이름 변경
 
 [DioxusLabs/taffy](https://github.com/DioxusLabs/taffy)와의 혼동을 피하려고 레이아웃 엔진 이름을 Taffy에서 Bento로 바꿨다. 이전 이력의 Taffy는 지금의 Bento다. [변경 범위와 검증](26/12/29/bento-rename.md)

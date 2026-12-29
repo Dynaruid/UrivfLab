@@ -27,7 +27,7 @@ Set `urivf.renderProfiles` to `["ganesh-webgl2", "femtovg-webgpu", "femtovg-webg
 | femtovg WebGL2 | direct | HTML canvas, in-app dialogs |
 | Graphite WebGPU | direct | Secure context and adapter, WebAssembly tail calls and `exnref` |
 
-All four profiles have run in Windows Chromium and WebView2. `ganesh-webgl2` and `femtovg-webgl2` have run in WebView 109 of an Android 13 x64 emulator, which has no WebGPU. One physical Android device, a Galaxy S25 with WebView 159, has run all four profiles; Graphite was checked there with one sample app, Testbed 3. Neither femtovg nor Graphite has been tested on Apple platforms or Linux. [Comparison of the four profiles, in Korean](../../work5.md#결과)
+All four profiles have run in Windows Chromium and WebView2. `ganesh-webgl2` and `femtovg-webgl2` have run in WebView 109 of an Android 13 x64 emulator, which has no WebGPU. One physical Android device, a Galaxy S25 with WebView 159, has run all four profiles; Graphite was checked there with one sample app, Testbed 3. Neither femtovg nor Graphite has been tested on Apple platforms or Linux. [Comparison of the four profiles, in Korean](../../history/26/12/28/work5-summary.md#결과)
 
 femtovg and Graphite resolve auto to direct and reject explicit worker requests. femtovg refuses effects without WGSL, and each refuses what its support table names. No automatic renderer switching occurs. Native control overlays still use the Skia foreground package, which consumes the shape subset of Web wire v2. See [platform results](../../history/26/12/19/work5-summary.md#플랫폼별-확인-결과) and the support tables of [femtovg](../sdk/src/backends/browser/femtovg/support.ts) and [Graphite](../sdk/src/backends/browser/graphite/support.ts).
 
