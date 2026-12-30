@@ -68,7 +68,7 @@ npm run deploy "--" --target web --app Testbed3 --mode release --profile graphit
 
 ## Web preview
 
-Pass `web` to go directly to the Web action menu and choose **Run on localhost**, **Cloudflare Quick Tunnel**, or **Build only**. For localhost or build only, choose a sample and build mode or pass `--app` and `--mode`. The localhost server serves the published build on `127.0.0.1` and opens the default browser. Use `--no-launch` to print the URL and keep serving for manual access. Ctrl+C stops the local server and the helper.
+Pass `web` to go directly to the Web action menu and choose **Run on localhost**, **Cloudflare Quick Tunnel**, **ngrok tunnel**, or **Build only**. For localhost or build only, choose a sample and build mode or pass `--app` and `--mode`. The localhost server serves the published build on `127.0.0.1` and opens the default browser. Use `--no-launch` to print the URL and keep serving for manual access. Ctrl+C stops the local server and the helper.
 
 ```powershell
 npm run deploy "--" web
@@ -80,13 +80,20 @@ npm run deploy "--" web --app Testbed3 --mode release --profile femtovg-webgpu
 
 **Build only** (`--build-only`) writes the app's `.urivf/web/` for Release or `.urivf/web-debug/` for Debug, then exits. The default local preview port is `0`, which chooses a free port. The default path is `/`. Use `web --list` to see the samples and actions, and `web --dry-run` to print the plan for a selected sample. You can also pass `web` to `node helpers/deploy-helper/deploy.mjs`.
 
-### Cloudflare Quick Tunnel
+### Public HTTPS tunnel
 
-Choose **Cloudflare Quick Tunnel** in the menu or pass `--tunnel`. The tunnel tool publishes the selected sample in Release mode at `/` and prints a public HTTPS URL. The helper opens the URL unless you pass `--no-launch`. The tunnel requires PowerShell 7 and Docker in Linux container mode. [Quick Tunnel setup and management](cloudflared/README.md)
+Choose **Cloudflare Quick Tunnel** in the menu or pass `--tunnel`. The tunnel tool publishes the selected sample in Release mode at `/` and prints a public HTTPS URL. The helper opens the URL unless you pass `--no-launch`. The tunnel requires PowerShell 7 and Docker in Linux container mode. [Tunnel setup and management](tunnel/README.md)
 
 ```powershell
 npm run deploy "--" web --app Testbed3 --tunnel
 npm run deploy "--" web --app Testbed3 --tunnel --profile femtovg-webgl2
+```
+
+If the Quick Tunnel URL does not answer, choose **ngrok tunnel** or pass `--ngrok`. It serves the same build and needs the authtoken of an ngrok account. Copy `tunnel/.env.example` to `tunnel/.env` once and put the [authtoken](https://dashboard.ngrok.com/get-started/your-authtoken) after `NGROK_AUTHTOKEN=`. Git ignores `.env`. With a free account, the browser shows an ngrok warning page on the first visit. Choose **Visit Site** to open the app.
+
+```powershell
+Copy-Item helpers/deploy-helper/tunnel/.env.example helpers/deploy-helper/tunnel/.env
+npm run deploy "--" web --app Testbed3 --ngrok
 ```
 
 The helper stays in the terminal while the tunnel runs. Press Ctrl+C in that terminal to remove the containers, network, and URL file. Anyone with the HTTPS URL can access the sample while the tunnel runs. Use `--port` to set the Nginx port on `127.0.0.1`.

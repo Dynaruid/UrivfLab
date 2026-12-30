@@ -61,7 +61,7 @@ Run `npm run deploy` to choose a platform (Web, Windows, Linux, macOS, Android, 
 
 Both modes consume the same Urivf ESM packages. When bundling the app, Debug keeps framework diagnostics and Release tree-shakes debug-only branches and unused exports. Apps can use `kDebugMode` to apply the same optimization to their own code. [Build modes](Urivf/sdk/tooling/cli/README.md#build-and-run-tauri)
 
-To open a Web Release build on another device over HTTPS, run `npm run deploy "--" web --app Testbed3 --tunnel`. [Cloudflare Quick Tunnel](helpers/deploy-helper/README.md#cloudflare-quick-tunnel)
+To open a Web Release build on another device over HTTPS, run `npm run deploy "--" web --app Testbed3 --tunnel`. Pass `--ngrok` instead of `--tunnel` to use ngrok. [Public HTTPS tunnel](helpers/deploy-helper/README.md#public-https-tunnel)
 
 ### Run Testbed 3 on Android
 

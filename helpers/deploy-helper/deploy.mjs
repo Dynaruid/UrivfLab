@@ -32,6 +32,7 @@ const apps = {
 const webActions = {
   local: 'Run on localhost',
   tunnel: 'Cloudflare Quick Tunnel (public HTTPS, Release)',
+  ngrok: 'ngrok tunnel (public HTTPS, Release, needs an authtoken)',
   'build-only': 'Build only',
 };
 const targetKinds = { android: ['device', 'emulator'], ios: ['device', 'simulator'] };
@@ -49,6 +50,7 @@ const cliOptions = {
   port: { type: 'string' },
   base: { type: 'string' },
   tunnel: { type: 'boolean' },
+  ngrok: { type: 'boolean' },
   'build-only': { type: 'boolean' },
   'no-launch': { type: 'boolean' },
   list: { type: 'boolean' },
@@ -71,6 +73,8 @@ const usage = `Usage: npm run deploy -- [--target ${platforms.join('|')}] [--app
   --port <0..65535>                       Web preview port (0 selects a free port)
   --base </path/>                         Web preview path (default /)
   --tunnel                               Serve the Web Release build through Cloudflare Quick Tunnel
+  --ngrok                                Serve the Web Release build through an ngrok tunnel
+                                         (NGROK_AUTHTOKEN in helpers/deploy-helper/tunnel/.env)
   --build-only                           Publish the Web build and exit
   --no-launch                            Serve Web and print its URL, package a desktop app,
                                          or build and install the app on mobile
@@ -164,12 +168,14 @@ function validateOptions(platform, options) {
     throw new Error('--base requires / or a path such as /demo/');
   if (options['build-only'] && platform !== 'web')
     throw new Error('--build-only requires --target web');
-  if (options.tunnel) {
-    if (options['build-only']) throw new Error('Choose either --tunnel or --build-only');
-    if (platform !== 'web') throw new Error('--tunnel requires --target web');
-    if (options.mode === 'debug') throw new Error('--tunnel requires a Web Release build');
+  if (options.tunnel && options.ngrok) throw new Error('Choose either --tunnel or --ngrok');
+  const tunnel = options.ngrok ? '--ngrok' : options.tunnel ? '--tunnel' : undefined;
+  if (tunnel) {
+    if (options['build-only']) throw new Error(`Choose either ${tunnel} or --build-only`);
+    if (platform !== 'web') throw new Error(`${tunnel} requires --target web`);
+    if (options.mode === 'debug') throw new Error(`${tunnel} requires a Web Release build`);
     if (options.base !== undefined && options.base !== '/')
-      throw new Error('--tunnel serves the app at /');
+      throw new Error(`${tunnel} serves the app at /`);
   }
 }
 
@@ -196,8 +202,9 @@ function openPreview(url) {
 }
 
 async function deployTunnel(app, options, signal) {
-  const script = 'helpers/deploy-helper/cloudflared/tunnel.ps1';
-  const args = ['-NoProfile', '-File', script, 'run', '-App', app];
+  const script = 'helpers/deploy-helper/tunnel/tunnel.ps1';
+  const provider = options.ngrok ? 'ngrok' : 'cloudflared';
+  const args = ['-NoProfile', '-File', script, 'run', '-Provider', provider, '-App', app];
   const port = options.port === undefined ? undefined : String(Number(options.port));
   const noLaunch = options['no-launch'];
   if (options['dry-run']) {
@@ -209,7 +216,7 @@ async function deployTunnel(app, options, signal) {
   if (options['dry-run']) {
     if (!noLaunch)
       console.log(
-        `Open the default browser${profileSuffix(options.profile)} after the Quick Tunnel starts`,
+        `Open the default browser${profileSuffix(options.profile)} after the tunnel starts`,
       );
     return 0;
   }
@@ -232,7 +239,8 @@ async function deployTunnel(app, options, signal) {
     child.stderr.pipe(process.stderr, { end: false });
     createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (line) => {
       const value = line.trim();
-      if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(value)) {
+      // The tool prints the public URL alone on a line: a trycloudflare.com or an ngrok name.
+      if (!/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(value)) {
         process.stderr.write(line + '\n');
         return;
       }
@@ -249,7 +257,7 @@ async function deployTunnel(app, options, signal) {
   const [exitCode] = await completed;
   if (exitCode !== 0) return exitCode ?? 1;
   signal.throwIfAborted();
-  if (!url) throw new Error('The Quick Tunnel tool did not report a public URL');
+  if (!url) throw new Error('The tunnel tool did not report a public URL');
   return 0;
 }
 
@@ -434,6 +442,7 @@ async function main(signal) {
   if (
     platform === 'web' &&
     !options.tunnel &&
+    !options.ngrok &&
     !options['build-only'] &&
     !options.list &&
     process.stdin.isTTY &&
@@ -442,11 +451,12 @@ async function main(signal) {
     const action = await select(
       Object.keys(webActions),
       'Web action',
-      '--tunnel or --build-only',
+      '--tunnel, --ngrok or --build-only',
       signal,
       (name) => webActions[name],
     );
     options.tunnel = action === 'tunnel';
+    options.ngrok = action === 'ngrok';
     options['build-only'] = action === 'build-only';
   }
   const names = Object.keys(apps).filter((name) => {
@@ -509,7 +519,7 @@ async function main(signal) {
         : undefined);
     if (options.profile) console.log(`Render profile ${options.profile}`);
   }
-  if (options.tunnel) return deployTunnel(apps[app], options, signal);
+  if (options.tunnel || options.ngrok) return deployTunnel(apps[app], options, signal);
   let device;
   options.mode ??= process.stdin.isTTY
     ? await select(

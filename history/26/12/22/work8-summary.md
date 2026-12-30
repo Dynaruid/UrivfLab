@@ -39,7 +39,7 @@ Testbed 3 `ganesh-webgl2`를 새 프로필에서 열었다. 느린 회선은 20 
 | 첫 방문, 로컬 | 1.4~1.5초 | 1.2~1.3초 |
 | 다시 방문 | 0.8~1.0초, 0 B | 0.8초, 0 B. 오프라인에서도 열린다. |
 
-- 빌드가 `.gz`를 만들고 nginx가 `gzip_static`으로 보낸다. 해시가 이름에 있는 `chunks/`는 `immutable`이다. [nginx.conf](../../../../helpers/deploy-helper/cloudflared/nginx.conf)
+- 빌드가 `.gz`를 만들고 nginx가 `gzip_static`으로 보낸다. 해시가 이름에 있는 `chunks/`는 `immutable`이다. [nginx.conf](../../../../helpers/deploy-helper/tunnel/nginx.conf)
 - 서비스 워커는 이미 받은 파일을 HTTP 캐시에서 읽고 해시가 다를 때만 다시 받는다. 고르지 않은 렌더러의 런타임은 처음 쓸 때 저장하므로, 한 번도 열지 않은 프로필은 오프라인에서 열 수 없다.
 - 첫 요청을 앞당기는 `preload`는 약 0.3초 줄었지만 다른 프로필을 고른 방문자가 쓰지 않을 WASM 3 MB를 받게 돼 넣지 않았다.
 

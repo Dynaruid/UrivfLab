@@ -23,9 +23,22 @@ services:
       interval: 5s
       timeout: 3s
 
+  # One tunnel service runs at a time: tunnel.ps1 names it on "up".
   cloudflared:
+    profiles: ["cloudflared"]
     image: cloudflare/cloudflared:latest
     command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://web:80"]
+    depends_on:
+      web:
+        condition: service_healthy
+
+  ngrok:
+    profiles: ["ngrok"]
+    image: ngrok/ngrok:latest
+    command: ["http", "http://web:80", "--log", "stdout", "--log-format", "logfmt"]
+    environment:
+      # From .env beside this file (see .env.example), or from the shell that runs tunnel.ps1.
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
     depends_on:
       web:
         condition: service_healthy

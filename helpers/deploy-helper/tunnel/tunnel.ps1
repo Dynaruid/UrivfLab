@@ -5,6 +5,10 @@ param(
     [ValidateSet('start', 'run', 'stop', 'url', 'status', 'logs', 'validate')]
     [string] $Command = 'start',
 
+    # The tunnel that start and run open. The other commands find the one that is running.
+    [ValidateSet('cloudflared', 'ngrok')]
+    [string] $Provider = 'cloudflared',
+
     [string] $App = 'sample/urivf-testbed-app-3',
 
     [switch] $SkipPublish,
@@ -20,6 +24,21 @@ $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $appRoot = [IO.Path]::GetFullPath($App, $repositoryRoot)
 $composePath = Join-Path $PSScriptRoot 'compose.yaml'
 $urlPath = Join-Path $PSScriptRoot 'generated-url.txt'
+# Each tunnel is a Compose service of the same name. LogUrl finds the public URL in its log.
+# ngrok answers a browser's first visit with a warning page unless the request carries the header.
+$tunnels = [ordered]@{
+    cloudflared = @{
+        Name = 'Cloudflare Quick Tunnel'
+        LogUrl = 'https://[a-zA-Z0-9-]+\.trycloudflare\.com'
+        Headers = @{}
+    }
+    ngrok = @{
+        Name = 'ngrok tunnel'
+        LogUrl = '(?<=msg="started tunnel"[^\n]*\burl=)https://[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+'
+        Headers = @{ 'ngrok-skip-browser-warning' = '1' }
+    }
+}
+$tunnel = $tunnels[$Provider]
 $webRoot = if ($PublishRoot) {
     [IO.Path]::GetFullPath($PublishRoot, $repositoryRoot)
 } else {
@@ -80,7 +99,9 @@ function Invoke-Compose {
     $previousWebRoot = $env:URIVF_PREVIEW_WEBROOT
     try {
         $env:URIVF_PREVIEW_WEBROOT = $webRoot.Replace('\', '/')
-        '' | & docker compose --project-name urivf-web-tunnel --project-directory $PSScriptRoot -f $composePath @args
+        # Every tunnel's profile is on, so that ps, logs and down see whichever one runs.
+        $profiles = @($tunnels.Keys | ForEach-Object { '--profile'; $_ })
+        '' | & docker compose --project-name urivf-web-tunnel --project-directory $PSScriptRoot -f $composePath @profiles @args
         if ($LASTEXITCODE -ne 0) {
             throw "Docker Compose failed (exit $LASTEXITCODE): $args"
         }
@@ -90,11 +111,21 @@ function Invoke-Compose {
     }
 }
 
+# Compose gives the ngrok container the token of the shell or, failing that, of .env beside compose.yaml.
+function Test-NgrokToken {
+    if (-not [string]::IsNullOrWhiteSpace($env:NGROK_AUTHTOKEN)) { return $true }
+    $settings = Join-Path $PSScriptRoot '.env'
+    return (Test-Path -LiteralPath $settings -PathType Leaf) -and
+        [bool](Select-String -LiteralPath $settings -Pattern '^\s*NGROK_AUTHTOKEN\s*=\s*["'']?[^\s"''#]' -Quiet)
+}
+
 function Get-TunnelUrl {
-    if (-not (Invoke-Compose ps --status running -q cloudflared)) { return }
-    $log = (Invoke-Compose logs --no-color cloudflared) -join ' '
-    $urls = [regex]::Matches($log, 'https://[a-zA-Z0-9-]+\.trycloudflare\.com')
-    if ($urls.Count -gt 0) { $urls[$urls.Count - 1].Value }
+    foreach ($service in $tunnels.Keys) {
+        if (-not (Invoke-Compose ps --status running -q $service)) { continue }
+        $log = (Invoke-Compose logs --no-color $service) -join "`n"
+        $urls = [regex]::Matches($log, $tunnels[$service].LogUrl)
+        if ($urls.Count -gt 0) { return $urls[$urls.Count - 1].Value }
+    }
 }
 
 function Save-TunnelUrl([string] $Url) {
@@ -103,14 +134,14 @@ function Save-TunnelUrl([string] $Url) {
 }
 
 function Confirm-TunnelResponse([string] $Url, $Build, [Threading.Tasks.Task] $StopRequest) {
-    $remote = Invoke-RestMethod -Uri "$Url/build.json" -TimeoutSec 10
+    $remote = Invoke-RestMethod -Uri "$Url/build.json" -Headers $tunnel.Headers -TimeoutSec 10
     if ($remote.buildId -cne $Build.BuildId) {
         throw 'The tunnel is serving a different web build.'
     }
     foreach ($asset in $Build.AssetTypes.GetEnumerator()) {
         if ($StopRequest -and $StopRequest.IsCompleted) { return }
         $assetPath = if ($asset.Key -eq 'index.html') { '' } else { $asset.Key }
-        $response = Invoke-WebRequest -Method Head -Uri "$Url/$assetPath" -TimeoutSec 10
+        $response = Invoke-WebRequest -Method Head -Uri "$Url/$assetPath" -Headers $tunnel.Headers -TimeoutSec 10
         $mime = $response.Headers['Content-Type'] -join ','
         if ($mime -notmatch "^$($asset.Value)(?:;|$)" -or
             $response.Headers['Cross-Origin-Opener-Policy'] -notcontains 'same-origin' -or
@@ -127,8 +158,8 @@ function Stop-Tunnel {
 
 function Wait-Tunnel([Threading.Tasks.Task] $StopRequest) {
     while (-not $StopRequest.Wait(5000)) {
-        if (@(Invoke-Compose ps --status running -q web cloudflared).Count -ne 2) {
-            throw 'A Quick Tunnel container stopped.'
+        if (@(Invoke-Compose ps --status running -q web $Provider).Count -ne 2) {
+            throw "A container of the $($tunnel.Name) stopped."
         }
     }
 }
@@ -138,6 +169,10 @@ function Start-Tunnel([Threading.Tasks.Task] $StopRequest) {
         $build = Read-WebBuild
     } elseif (-not (Test-Path -LiteralPath (Join-Path $appRoot 'package.json') -PathType Leaf)) {
         throw "Missing Urivf app: $appRoot"
+    }
+    # Check the token and Docker before spending time on the build.
+    if ($Provider -eq 'ngrok' -and -not (Test-NgrokToken)) {
+        throw "The ngrok tunnel needs NGROK_AUTHTOKEN. Copy $(Join-Path $PSScriptRoot '.env.example') to .env beside it and put the authtoken from https://dashboard.ngrok.com/get-started/your-authtoken there."
     }
     $containerOs = '' | & docker info --format '{{.OSType}}'
     if ($LASTEXITCODE -ne 0 -or $containerOs -ne 'linux') {
@@ -161,9 +196,9 @@ function Start-Tunnel([Threading.Tasks.Task] $StopRequest) {
 
     $ready = $false
     try {
-        Invoke-Compose up --detach --wait --wait-timeout $TimeoutSeconds
+        Invoke-Compose up --detach --wait --wait-timeout $TimeoutSeconds web $Provider
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-        $lastFailure = 'Waiting for the Quick Tunnel URL.'
+        $lastFailure = "Waiting for the URL of the $($tunnel.Name)."
         do {
             if ($StopRequest -and $StopRequest.IsCompleted) { return }
             $url = Get-TunnelUrl
@@ -177,14 +212,22 @@ function Start-Tunnel([Threading.Tasks.Task] $StopRequest) {
             if ($url) {
                 if ($StopRequest -and $StopRequest.IsCompleted) { return }
                 Save-TunnelUrl $url
+                if ($Provider -eq 'ngrok') {
+                    Write-Host 'A free ngrok account shows its warning page on the first visit from a browser; choose Visit Site.'
+                }
                 $ready = $true
                 if ($StopRequest) { Wait-Tunnel $StopRequest }
                 return
             }
             Start-Sleep -Seconds 2
         } while ([DateTime]::UtcNow -lt $deadline)
-        Invoke-Compose logs --no-color --tail 20 cloudflared
-        throw "Quick Tunnel did not become ready within $TimeoutSeconds seconds. $lastFailure"
+        throw "The $($tunnel.Name) did not become ready within $TimeoutSeconds seconds. $lastFailure"
+    }
+    catch {
+        # The tunnel's log names the cause, such as an authtoken that ngrok rejects.
+        try { Invoke-Compose logs --no-color --tail 20 $Provider }
+        catch { Write-Warning $_.Exception.Message }
+        throw
     }
     finally {
         if ($StopRequest -or -not $ready) {
@@ -226,7 +269,7 @@ try {
             $url = Get-TunnelUrl
             if (-not $url) {
                 Remove-Item -LiteralPath $urlPath -ErrorAction SilentlyContinue
-                throw 'No running Quick Tunnel URL found. Run tunnel.ps1 start first.'
+                throw 'No running tunnel URL found. Run tunnel.ps1 start first.'
             }
             Save-TunnelUrl $url
         }
