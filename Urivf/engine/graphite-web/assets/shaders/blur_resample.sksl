@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: BSD-3-Clause
+uniform shader inputImage;
+uniform float4 texel;
+uniform float upsample;
+half4 main(float2 point) {
+  float2 x = texel.xy;
+  float2 y = texel.zw;
+  float4 diagonals;
+  if (upsample < 0.5) {
+    diagonals = float4(inputImage.eval(point + x + y)) +
+                float4(inputImage.eval(point + x - y)) +
+                float4(inputImage.eval(point - x + y)) +
+                float4(inputImage.eval(point - x - y));
+    return half4((4.0 * float4(inputImage.eval(point)) + diagonals) / 8.0);
+  }
+  diagonals = float4(inputImage.eval(point + (x + y) * 0.5)) +
+              float4(inputImage.eval(point + (x - y) * 0.5)) +
+              float4(inputImage.eval(point - (x - y) * 0.5)) +
+              float4(inputImage.eval(point - (x + y) * 0.5));
+  float4 edges = float4(inputImage.eval(point + x)) + float4(inputImage.eval(point - x)) +
+                 float4(inputImage.eval(point + y)) + float4(inputImage.eval(point - y));
+  return half4((2.0 * diagonals + edges) / 12.0);
+}

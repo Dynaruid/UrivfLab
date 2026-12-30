@@ -22,18 +22,32 @@ import { EngineTextService } from '/Urivf/sdk/dist/backends/browser/engine/text.
 import { femtovg } from '/Urivf/sdk/dist/backends/browser/femtovg/backend.js';
 import { graphite } from '/Urivf/sdk/dist/backends/browser/graphite/backend.js';
 
-// The module's memory, taken as it is instantiated, for what text keeps in it.
-let wasmMemory;
+// The memory of each module, taken as it is instantiated, for what text keeps in it. Graphite
+// runs more than one: Skia, once for each device and once without one, whose memory is
+// exported under a shortened name, and the image codecs, which wasm-bindgen binds.
+const wasmMemories = [];
 for (const name of ['instantiate', 'instantiateStreaming']) {
   const original = WebAssembly[name];
   WebAssembly[name] = async (...parameters) => {
     const result = await original.apply(WebAssembly, parameters);
-    const memory = (result.instance ?? result).exports?.memory;
-    if (memory instanceof WebAssembly.Memory) wasmMemory = memory;
+    const exports = (result.instance ?? result).exports ?? {};
+    for (const value of Object.values(exports))
+      if (value instanceof WebAssembly.Memory)
+        wasmMemories.push({ bound: Object.hasOwn(exports, '__wbindgen_malloc'), memory: value });
     return result;
   };
 }
+/** The bytes of every module's memory now, by what the module is. */
+function memoryBytes() {
+  const bytes = {};
+  for (const { bound, memory } of wasmMemories) {
+    const kind = renderer === 'graphite' ? (bound ? 'codec' : 'skia') : renderer;
+    (bytes[kind] ??= []).push(memory.buffer.byteLength);
+  }
+  return bytes;
+}
 
+const renderer = new URL(location.href).searchParams.get('renderer') ?? 'femtovg';
 /** The renderers that ship as Wasm modules, by the `renderer` of the page's address. */
 const { engine, load, folder, apis } = {
   femtovg: {
@@ -48,7 +62,7 @@ const { engine, load, folder, apis } = {
     folder: '/Urivf/engine/graphite-web/runtime/',
     apis: ['webgpu'],
   },
-}[new URL(location.href).searchParams.get('renderer') ?? 'femtovg'];
+}[renderer];
 const owner = Object.freeze({ id: 'engine-surfaces', generation: 1 });
 let sequence = 0;
 
@@ -132,7 +146,7 @@ const scene = (metrics) =>
 
 async function pixels(runtime, api) {
   const canvas = canvasOf(120, 80);
-  const surface = await runtime.open(canvas, api);
+  const surface = await runtime.open(canvas, api, owner);
   surface.registerPicture(1, 1, encode(picture));
   const target = { width: 120, height: 80, scale: 2, left: 0, right: 120, bottom: 80 };
   let error;
@@ -235,7 +249,7 @@ const solidScene = (metrics) =>
 
 async function solidShapes(runtime, api) {
   const canvas = canvasOf(120, 80);
-  const surface = await runtime.open(canvas, api);
+  const surface = await runtime.open(canvas, api, owner);
   surface.registerPicture(1, 1, encode(picture));
   const metrics = viewMetrics(60, 40);
   const target = { width: 120, height: 80, scale: 2, left: 0, right: 120, bottom: 80 };
@@ -326,7 +340,7 @@ async function solidShapes(runtime, api) {
 /** A recording of solid shapes drawn into a texture of its own and read back from the GPU. */
 async function readBack(runtime, api) {
   const canvas = canvasOf(40, 40);
-  const surface = await runtime.open(canvas, api);
+  const surface = await runtime.open(canvas, api, owner);
   // 30 pixels are 120 bytes, which the GPU pads to 256 a row.
   const frame = record(viewMetrics(30, 20), (c) => {
     c.drawRect(Rect.fromLTWH(0, 0, 10, 10), fill(0xffff0000));
@@ -368,8 +382,10 @@ async function readBack(runtime, api) {
  */
 async function drawnNow(runtime, api, fonts) {
   const canvas = canvasOf(80, 40);
-  const surface = await runtime.open(canvas, api);
-  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
+  const surface = await runtime.open(canvas, api, owner);
+  const resources = new EngineViewResources(engine, owner, () =>
+    runtime.openResources(engine.textInkOwner),
+  );
   const { text, input, close } = textOf(resources, fonts);
   const layout = text.layout(input('한글 glyph', 80));
   const source = text.source(layout.resource);
@@ -491,7 +507,7 @@ async function drawnNow(runtime, api, fonts) {
 /** Frames that need what the renderer lacks: each is refused and leaves the canvas as it was. */
 async function undrawn(runtime, api) {
   const canvas = canvasOf(80, 40);
-  const surface = await runtime.open(canvas, api);
+  const surface = await runtime.open(canvas, api, owner);
   const metrics = viewMetrics(40, 20);
   const target = { width: 80, height: 40, scale: 2, left: 0, right: 80, bottom: 40 };
   surface.registerImage(3, 1, 2, 2, solid(2, 2, [255, 0, 0, 255]));
@@ -582,7 +598,7 @@ async function layerTextures(runtime, api) {
   const target = { width: 120, height: 80, scale: 2, left: 0, right: 120, bottom: 80 };
   const open = async () => {
     const canvas = canvasOf(120, 80);
-    const surface = await runtime.open(canvas, api);
+    const surface = await runtime.open(canvas, api, owner);
     return {
       draw(frame) {
         const before = made.length;
@@ -654,7 +670,7 @@ async function layerTextures(runtime, api) {
 /** The frame covers part of a larger backing; the rest stays transparent. */
 async function partial(runtime, api) {
   const canvas = canvasOf(150, 90);
-  const surface = await runtime.open(canvas, api);
+  const surface = await runtime.open(canvas, api, owner);
   const frame = record(
     viewMetrics(60, 40),
     (c) => c.drawRect(Rect.fromLTWH(0, 0, 10, 10), fill(0xff0000ff)),
@@ -688,7 +704,7 @@ async function partial(runtime, api) {
 
 async function refusals(runtime, api, probe) {
   const canvas = canvasOf(40, 40);
-  const surface = await runtime.open(canvas, api);
+  const surface = await runtime.open(canvas, api, owner);
   const target = { width: 40, height: 40, scale: 2, left: 0, right: 40, bottom: 40 };
   const unsupported = {};
   try {
@@ -807,14 +823,16 @@ function textOf(resources, fonts) {
 /** An image texture and a paragraph layout, each given to the surface once and kept there. */
 async function textures(runtime, api, fonts) {
   const canvas = canvasOf(80, 40);
-  const surface = await runtime.open(canvas, api);
+  const surface = await runtime.open(canvas, api, owner);
   const target = { width: 80, height: 40, scale: 2, left: 0, right: 80, bottom: 40 };
   const red = [255, 0, 0, 255],
     green = [0, 255, 0, 255],
     blue = [0, 0, 255, 255],
     white = [255, 255, 255, 255];
   surface.registerImage(1, 1, 4, 4, quadrants(2, [red, green, blue, white]));
-  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
+  const resources = new EngineViewResources(engine, owner, () =>
+    runtime.openResources(engine.textInkOwner),
+  );
   const { text, input, close } = textOf(resources, fonts);
   // A green letter on its own green background: the line box, whatever the glyph covers.
   const layout = text.layout(
@@ -902,10 +920,12 @@ async function glyphs(runtime, api, fonts) {
   const width = 480,
     height = 360;
   const canvas = canvasOf(width, height);
-  const surface = await runtime.open(canvas, api);
+  const surface = await runtime.open(canvas, api, owner);
   const target = { width, height, scale: 2, left: 0, right: width, bottom: height };
   const metrics = viewMetrics(width / 2, height / 2);
-  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
+  const resources = new EngineViewResources(engine, owner, () =>
+    runtime.openResources(engine.textInkOwner),
+  );
   const { text, input, close } = textOf(resources, fonts);
   const identities = new Map();
   const wire = (resource) => {
@@ -1138,7 +1158,7 @@ async function glyphs(runtime, api, fonts) {
     return { outcome, submitted, finished: performance.now() - start };
   };
   {
-    const memory = wasmMemory?.buffer.byteLength;
+    const memory = memoryBytes();
     const first = await timed(4);
     const repeats = [],
       scrolls = [];
@@ -1163,7 +1183,13 @@ async function glyphs(runtime, api, fonts) {
         median(scrolls.map((each) => each.finished)),
       ],
       memory,
-      grown: wasmMemory ? wasmMemory.buffer.byteLength - memory : undefined,
+      // Of each module there was at the start, in the same order.
+      grown: Object.fromEntries(
+        Object.entries(memoryBytes()).map(([kind, now]) => [
+          kind,
+          (memory[kind] ?? []).map((before, index) => now[index] - before),
+        ]),
+      ),
     };
   }
   result.fault = surface.takeFault();
@@ -1187,7 +1213,9 @@ async function atlas(runtime, api, fonts) {
     height = 360;
   const target = { width, height, scale: 2, left: 0, right: width, bottom: height };
   const metrics = viewMetrics(width / 2, height / 2);
-  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
+  const resources = new EngineViewResources(engine, owner, () =>
+    runtime.openResources(engine.textInkOwner),
+  );
   const { text, input, close } = textOf(resources, fonts);
   const content =
     '다람쥐 헌 쳇바퀴에 타고파. 키스의 고유조건은 입술끼리 만나야 하고 특별한 기술은 필요치 ' +
@@ -1200,7 +1228,7 @@ async function atlas(runtime, api, fonts) {
   const wire = (resource) => ({ id: indices.get(resource.id) + 1, generation: 1 });
   const opened = async () => {
     const canvas = canvasOf(width, height);
-    const surface = await runtime.open(canvas, api);
+    const surface = await runtime.open(canvas, api, owner);
     const given = new Set();
     return {
       surface,
@@ -1305,7 +1333,8 @@ async function atlas(runtime, api, fonts) {
     if (size % 2) layouts.push(text.layout(input(content, 230, { fontSize: size })));
   for (const [index, layout] of layouts.entries()) indices.set(layout.resource.id, index);
   let atlasBytes = long.surface.takeTextureStats().glyphAtlasBytes;
-  let renewed = 0;
+  // Skia tells no size of its glyph textures: whether it renewed them is not known.
+  let renewed = atlasBytes === undefined ? undefined : 0;
   for (let index = sizes; index < layouts.length; index++) {
     const last = layouts[index].lines.at(-1).bounds;
     for (let y = 0; y < last.y + last.height; y += 680) {
@@ -1313,6 +1342,7 @@ async function atlas(runtime, api, fonts) {
       frames++;
       const bytes = long.surface.takeTextureStats().glyphAtlasBytes;
       if (bytes < atlasBytes) renewed++;
+      else if (bytes === undefined) renewed = undefined;
       atlasBytes = bytes;
     }
   }
@@ -1374,11 +1404,18 @@ const fetched = async (name) =>
  * agree on everything the header says and, within what two JPEG decoders differ by, on pixels.
  */
 async function codecs(runtime) {
-  const browser = new EngineViewResources(engine, owner, () => runtime.openResources());
-  const module = new EngineViewResources(engine, owner, () => runtime.openResources(), {
-    browserDecoders: false,
-  });
-  const store = runtime.openResources();
+  const browser = new EngineViewResources(engine, owner, () =>
+    runtime.openResources(engine.textInkOwner),
+  );
+  const module = new EngineViewResources(
+    engine,
+    owner,
+    () => runtime.openResources(engine.textInkOwner),
+    {
+      browserDecoders: false,
+    },
+  );
+  const store = runtime.openResources(engine.textInkOwner);
   const result = {};
   for (const name of [
     'quad.png',
@@ -1445,7 +1482,9 @@ async function codecs(runtime) {
 async function captures(runtime, api, fonts, probe) {
   const result = { failures: [], uploads: [], sources: 0 };
   const { held, registry, captureOf } = captureOwners();
-  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
+  const resources = new EngineViewResources(engine, owner, () =>
+    runtime.openResources(engine.textInkOwner),
+  );
   resources.bind(registry);
   const red = [255, 0, 0, 255],
     green = [0, 255, 0, 255],
@@ -1701,7 +1740,9 @@ async function lifetime(runtime, api, fonts) {
   // the surface that follows the loss takes the pixels from the store and draws the
   // recording again.
   const { held, registry, captureOf } = captureOwners();
-  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
+  const resources = new EngineViewResources(engine, owner, () =>
+    runtime.openResources(engine.textInkOwner),
+  );
   resources.bind(registry);
   const magenta = [255, 0, 255, 255];
   // A paragraph every frame draws: black letters on blue, laid out once. The surface that
@@ -1899,7 +1940,7 @@ function wgslOnly({ webgl2, ...asset }) {
 
 async function filterPixels(runtime, api, probe, quadrants) {
   const canvas = canvasOf(7, 7);
-  const surface = await runtime.open(canvas, api);
+  const surface = await runtime.open(canvas, api, owner);
   const programs = programTable(surface);
   const metrics = { ...viewMetrics(7, 7), physicalWidth: 7, physicalHeight: 7, scale: 1 };
   const target = { width: 7, height: 7, scale: 1, left: 0, right: 7, bottom: 7 };
@@ -2422,7 +2463,7 @@ const swapRedGreen = [0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0
  */
 async function effects(runtime, api, probe, quadrants) {
   const canvas = canvasOf(120, 80);
-  const surface = await runtime.open(canvas, api);
+  const surface = await runtime.open(canvas, api, owner);
   const programs = programTable(surface);
   const swap = (bounds) =>
     new Paint({
@@ -2683,7 +2724,7 @@ async function effects(runtime, api, probe, quadrants) {
  */
 async function bars(runtime, api) {
   const canvas = canvasOf(120, 80);
-  const surface = await runtime.open(canvas, api);
+  const surface = await runtime.open(canvas, api, owner);
   const programs = programTable(surface);
   const target = { width: 120, height: 80, scale: 2, left: 0, right: 120, bottom: 80 };
   const blur = (bounds) => ImageFilter.blur({ sigmaX: 1.5, sigmaY: 1.5, bounds });
@@ -2875,7 +2916,7 @@ async function shadows(runtime, api) {
   /** What a surface that has kept nothing draws. */
   const fresh = async (bytes, target) => {
     const canvas = canvasOf(target.width, 300);
-    const surface = await runtime.open(canvas, api);
+    const surface = await runtime.open(canvas, api, owner);
     try {
       surface.submit(bytes, target);
       const data = read(canvas);
@@ -2892,7 +2933,7 @@ async function shadows(runtime, api) {
   const canvas = canvasOf(400, 300);
   let surface;
   try {
-    surface = await runtime.open(canvas, api);
+    surface = await runtime.open(canvas, api, owner);
     let target = sized(400);
     const draw = async (name, frame) => {
       const bytes = encode(frame);
@@ -3000,7 +3041,9 @@ async function keptPictures(runtime, api, fonts) {
     };
   const metrics = viewMetrics(200, 150);
   const sized = (width) => ({ width, height: 300, scale: 2, left: 0, right: width, bottom: 300 });
-  const resources = new EngineViewResources(engine, owner, () => runtime.openResources());
+  const resources = new EngineViewResources(engine, owner, () =>
+    runtime.openResources(engine.textInkOwner),
+  );
   const { text, input, close } = textOf(resources, fonts);
   const layout = text.layout(input('Kept as it is', 80, { fontSize: 10 }));
   const source = text.source(layout.resource);
@@ -3082,7 +3125,7 @@ async function keptPictures(runtime, api, fonts) {
   /** What a surface that has kept nothing draws. */
   const fresh = async (bytes, target) => {
     const canvas = canvasOf(target.width, 300);
-    const surface = await runtime.open(canvas, api);
+    const surface = await runtime.open(canvas, api, owner);
     try {
       give(surface);
       surface.submit(bytes, target);
@@ -3100,7 +3143,7 @@ async function keptPictures(runtime, api, fonts) {
   const canvas = canvasOf(400, 300);
   let surface;
   try {
-    surface = await runtime.open(canvas, api);
+    surface = await runtime.open(canvas, api, owner);
     give(surface);
     let target = sized(400);
     const draw = async (name, frame) => {
@@ -3357,7 +3400,7 @@ async function composite(runtime, api, row, stage) {
   {
     const { layer, expect } = place('direct');
     const canvas = layer();
-    const surface = await runtime.open(canvas, api);
+    const surface = await runtime.open(canvas, api, owner);
     surface.submit(encode(record(metrics, shapes)), whole);
     offscreen.direct = compare(read(canvas), cell.width, points(green));
     for (const [x, y, color] of points(green)) expect(x, y, color);
@@ -3365,7 +3408,7 @@ async function composite(runtime, api, row, stage) {
   {
     const { layer, expect } = place('layers');
     const canvas = layer();
-    const surface = await runtime.open(canvas, api);
+    const surface = await runtime.open(canvas, api, owner);
     const programs = programTable(surface);
     const frame = record(metrics, (c) => {
       shapes(c);
@@ -3386,7 +3429,7 @@ async function composite(runtime, api, row, stage) {
   {
     const { layer, expect } = place('resized');
     const canvas = layer();
-    const surface = await runtime.open(canvas, api);
+    const surface = await runtime.open(canvas, api, owner);
     surface.submit(encode(record(viewMetrics(50, 30), () => {}, [], 0xffff0000)), {
       width: 100,
       height: 60,
@@ -3506,6 +3549,9 @@ async function composite(runtime, api, row, stage) {
   return { samples, offscreen };
 }
 
+/** Ends a run of some steps alone before what needs them all. */
+class PartialRun extends Error {}
+
 const results = {};
 try {
   const root = new URL(folder, location.href);
@@ -3536,15 +3582,22 @@ try {
     atlas: (api) => atlas(runtime, api, fonts),
     lifetime: (api) => lifetime(runtime, api, fonts),
   };
+  // A run of some steps alone, while a renderer is brought up: the driver then prints what
+  // they gave and compares nothing.
+  const only = new URLSearchParams(location.search).get('steps')?.split(',');
+  for (const name of only ?? [])
+    if (!(name in steps)) throw new Error(`no step ${name}: ${Object.keys(steps).join(', ')}`);
   for (const api of apis) {
     const result = (results[api] = {});
     for (const [name, step] of Object.entries(steps)) {
+      if (only && !only.includes(name)) continue;
       window.engineStep = `${api} ${name}`;
       const value = await step(api);
       if (name === 'refusals') Object.assign(result, value);
       else result[name] = value;
     }
   }
+  if (only) throw new PartialRun();
   if (apis.length > 1) {
     const [a, b] = apis.map((api) => results[api].solid.data);
     results.maxDifference = a.reduce(
@@ -3564,6 +3617,7 @@ try {
     results[api].composite = await composite(runtime, api, row, stage);
   results.stage = { width: cell.width * 4, height: cell.height * 2 };
 } catch (error) {
-  results.error = `${window.engineStep}: ${error?.stage ?? ''} ${error?.stack ?? error}`;
+  if (error instanceof PartialRun) results.partial = true;
+  else results.error = `${window.engineStep}: ${error?.stage ?? ''} ${error?.stack ?? error}`;
 }
 window.engineResults = results;

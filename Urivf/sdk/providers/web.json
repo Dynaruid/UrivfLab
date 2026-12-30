@@ -352,13 +352,16 @@
         "entry": "@urivf/graphite-web/runtime/manifest.json",
         "kind": "binary",
         "required": [
-          "graphite-web.mjs",
-          "graphite-web.wasm"
+          "index.js",
+          "skia-wasm.js",
+          "skia-wasm.wasm",
+          "image-codec.mjs",
+          "image-codec.wasm"
         ]
       },
       "nativeAbi": {
         "host": null,
-        "graphite": 1
+        "graphite": 3
       },
       "wireAbi": 10,
       "capabilities": {
@@ -384,7 +387,7 @@
         "architectures": [],
         "evidence": [],
         "limitations": [
-          "Needs WebGPU, WebAssembly tail calls and WebAssembly exception handling with exnref",
+          "Needs WebGPU and WebAssembly exception handling",
           "Direct presentation only; the Ganesh render worker does not run it",
           "Filters that read the scene are refused on commands that save no layer"
         ]

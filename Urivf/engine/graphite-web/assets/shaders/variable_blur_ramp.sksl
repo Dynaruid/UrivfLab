@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Shared by the Gaussian and level blending shaders. Keep these uniforms first.
+uniform float4 region;
+uniform float2 sigmas;
+uniform float vertical;
+float sigmaAt(float2 point) {
+  float2 position = (point - region.xy) / max(region.zw, float2(0.001));
+  return mix(sigmas.x, sigmas.y, clamp(vertical > 0.5 ? position.y : position.x, 0.0, 1.0));
+}

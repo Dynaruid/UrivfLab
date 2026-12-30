@@ -27,7 +27,7 @@ import {
   writeBuildState,
 } from '../sdk/tooling/cli/src/build-cache.mjs';
 import { buildSdk } from './build-sdk.mjs';
-import { buildGraphiteRuntime } from './build-graphite.mjs';
+import { verifyGraphiteRuntime } from './build-graphite.mjs';
 import { bindingParserCurrent, sdkBindings } from './build-bindings.mjs';
 import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
 import {
@@ -101,8 +101,8 @@ const rendererNames = {
   'graphite-web': 'graphite',
 };
 
-/** Checks what the SDK build wrote. That build leaves Graphite alone, so it is built here. */
-async function verifySource(names, signal) {
+/** Checks what the SDK build wrote, which nothing here builds. */
+function verifySource(names) {
   if (!bindingParserCurrent())
     throw new Error('Run npm run build:sdk to build the Rust binding parser');
   sdkBindings(true);
@@ -115,9 +115,9 @@ async function verifySource(names, signal) {
     workspaceBindings(workspace, true);
     verifyPackageSourceInputs(workspace.directory);
   }
-  // Compiling Skia takes minutes, so everything else is known to be current first.
   if (names.includes('graphite-web')) {
-    await buildGraphiteRuntime(signal);
+    // The version, the inputs and what the build wrote, then the files against the contract.
+    verifyGraphiteRuntime();
     readGraphiteRuntime(root);
   }
 }
@@ -225,9 +225,7 @@ export function prepareSample(app, { build = false, install, signal } = {}) {
             ? renderers[rendererNames[name]]
             : !optional.includes(name) || Object.hasOwn(declared, fullName(name)),
       );
-      if (!build) await verifySource(names, signal);
-      // Skia compiles only for an app that lists its profile, once the config is known to be valid.
-      else if (renderers.graphite) await buildGraphiteRuntime(signal);
+      if (!build) verifySource(names);
       const state = path.join(app, '.urivf', 'sdk-archive-inputs.json');
       const previous = readBuildState(state);
       const lockPath = path.join(app, 'package-lock.json');

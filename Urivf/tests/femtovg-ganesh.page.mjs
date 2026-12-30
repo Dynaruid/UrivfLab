@@ -1152,7 +1152,7 @@ const renderers = {
 };
 
 async function opened(engine, runtime, api, canvas, service) {
-  const surface = await runtime.open(canvas, api);
+  const surface = await runtime.open(canvas, api, owner);
   for (const [id, program] of builtinEffectPrograms)
     surface.registerProgram(id, JSON.parse(program));
   const ids = Object.keys(images);
@@ -1227,7 +1227,9 @@ try {
   const manifest = await (await fetch(new URL('manifest.json', root))).json();
   const runtime = await load(root, manifest);
   const library = new WebSkiaLibrary(ck, () => document.createElement('canvas'), owner);
-  const viewResources = new EngineViewResources(engine, owner, () => runtime.openResources());
+  const viewResources = new EngineViewResources(engine, owner, () =>
+    runtime.openResources(engine.textInkOwner),
+  );
   const service = new EngineTextService(engine, owner, viewResources.shared, (image) =>
     viewResources.storedImage(image),
   );

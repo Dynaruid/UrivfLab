@@ -6,9 +6,12 @@ import type { EngineSupply, WebRenderChoice } from '../render-selection.ts';
 import { engineBackend, engineOf } from '../engine/backend.ts';
 import type { EngineBackendOptions } from '../engine/backend.ts';
 import type { WebEngine } from '../engine/engine.ts';
-import { graphiteTextInks } from './text-inks.ts';
+import { graphiteTextInkOwner, graphiteTextInks } from './text-inks.ts';
 
-/** Skia Graphite, which runs SkSL itself and lays out text with SkParagraph. */
+/**
+ * Skia Graphite, which runs SkSL itself and lays out text with SkParagraph. Its module reads
+ * frames in the page, so it is told whose frames a surface draws.
+ */
 export const graphite: WebEngine = Object.freeze<WebEngine>({
   name: 'Graphite',
   stages: {
@@ -18,6 +21,7 @@ export const graphite: WebEngine = Object.freeze<WebEngine>({
   },
   sksl: true,
   textInks: graphiteTextInks,
+  textInkOwner: graphiteTextInkOwner,
 });
 
 /**

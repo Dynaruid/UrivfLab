@@ -65,7 +65,8 @@ function combined(results: readonly EngineFrameResult[]): EngineFrameResult {
   for (const result of rest) {
     drawn += result.drawn;
     paragraphs += result.paragraphs;
-    glyphs += result.glyphs;
+    glyphs =
+      glyphs === undefined || result.glyphs === undefined ? undefined : glyphs + result.glyphs;
     passes += result.passes;
     for (const key of Object.keys(effects) as (keyof typeof effects)[])
       effects[key] += result.effects[key];
@@ -291,7 +292,7 @@ export class EngineDisplay implements DirectDisplay {
   async open(canvas: HTMLCanvasElement): Promise<void> {
     this.runtime = await this.loadRuntime();
     if (this.closed) throw new Error('Web surface opening cancelled');
-    const surface = await this.runtime.open(canvas, this.api);
+    const surface = await this.runtime.open(canvas, this.api, this.owner);
     if (this.closed) {
       surface.dispose();
       throw new Error('Web surface opening cancelled');
@@ -388,7 +389,7 @@ export class EngineDisplay implements DirectDisplay {
   private install(surface: EngineSurface): void {
     this.registeredPrograms.clear();
     for (const [id, program] of builtinEffectPrograms) {
-      surface.registerProgram(id, JSON.parse(program) as EngineEffectProgram);
+      surface.registerProgram(id, JSON.parse(program) as EngineEffectProgram, program);
       this.registeredPrograms.add(id);
     }
     this.surface = surface;
@@ -413,7 +414,7 @@ export class EngineDisplay implements DirectDisplay {
       this.programIds.set(gpu, id);
     }
     if (!registered.has(id)) {
-      surface.registerProgram(id, JSON.parse(gpu) as EngineEffectProgram);
+      surface.registerProgram(id, JSON.parse(gpu) as EngineEffectProgram, gpu);
       registered.add(id);
     }
     return id;
@@ -444,12 +445,12 @@ export class EngineDisplay implements DirectDisplay {
       opening.failure = `The ${this.engine.name} runtime is not loaded`;
       return opening;
     }
-    void runtime.open(canvas, this.api).then(
+    void runtime.open(canvas, this.api, this.owner).then(
       (surface) => {
         // A foreground released or lost while it opened never draws with it.
         if (this.closed || this.foregrounds.get(canvas) !== opening) return surface.dispose();
         for (const [id, program] of builtinEffectPrograms) {
-          surface.registerProgram(id, JSON.parse(program) as EngineEffectProgram);
+          surface.registerProgram(id, JSON.parse(program) as EngineEffectProgram, program);
           opening.programs.add(id);
         }
         opening.surface = surface;
@@ -1081,7 +1082,7 @@ export class EngineDisplay implements DirectDisplay {
     this.recoveries.push(now);
     const generation = this.generation;
     this.reopening = true;
-    void runtime.open(canvas, this.api).then(
+    void runtime.open(canvas, this.api, this.owner).then(
       (surface) => {
         this.reopening = false;
         // A display closed while the surface opened never draws with it.

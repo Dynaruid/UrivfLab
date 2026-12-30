@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// node Urivf/eng/named-runtime.mjs <directory> [--renderer femtovg|graphite] [--apps <app>,<app>]
+// node Urivf/eng/named-runtime.mjs <directory> [--apps <app>,<app>]
 //
-// Copies the built Web samples into `<directory>/urivf-<app>` with a renderer module that
+// Copies the built Web samples into `<directory>/urivf-<app>` with a femtovg module that
 // keeps the names of its functions, so that a CPU profile names them instead of
 // `wasm-function[857]`. `node Urivf/tests/femtovg-apps.browser.mjs frames <scene> --against
-// <directory> --top 60` then measures that copy as its `before` rows.
+// <directory> --top 60` then measures that copy as its `before` rows. Graphite is the module
+// of the `skia-wasm` npm package as it is published, which no build here binds with names.
 //
 // The module is bound from what Cargo last compiled for the renderer, which must be the build
 // the samples hold: the script wasm-bindgen writes beside it is compared with theirs. Nothing
@@ -12,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { sha256 } from '@urivf/tooling-contracts/node-files';
-import { femtovgRuntime, graphiteRuntime } from '@urivf/tooling-contracts/web-runtime';
+import { femtovgRuntime } from '@urivf/tooling-contracts/web-runtime';
 import { bindModule } from './rust-wasm.mjs';
 import { workspaceRoot } from './sdk-lock.mjs';
 
@@ -20,13 +21,10 @@ const option = (name) => process.argv[process.argv.indexOf(name) + 1 || -1];
 const directory = process.argv[2];
 if (!directory || directory.startsWith('--'))
   throw Error('Pass the directory the named samples go to');
-const renderers = {
-  femtovg: { runtime: femtovgRuntime, crate: 'urivf_femtovg_web', name: 'femtovg-web' },
-  graphite: { runtime: graphiteRuntime, crate: 'urivf_graphite_web', name: 'graphite-web' },
-};
-const renderer = option('--renderer') ?? 'femtovg';
-if (!Object.hasOwn(renderers, renderer)) throw Error('Choose ' + Object.keys(renderers));
-const { runtime, crate, name } = renderers[renderer];
+const renderer = 'femtovg',
+  runtime = femtovgRuntime,
+  crate = 'urivf_femtovg_web',
+  name = 'femtovg-web';
 const [script, wasm] = runtime.files;
 const engine = path.join(workspaceRoot, 'Urivf/engine', name);
 const root = path.resolve(directory);

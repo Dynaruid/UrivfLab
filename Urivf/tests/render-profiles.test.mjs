@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkFemtovgManifest, loadFemtovg } from '../engine/femtovg-web/dist/loader.js';
-import { checkGraphiteManifest, loadGraphite } from '../engine/graphite-web/dist/loader.js';
+import {
+  checkGraphiteManifest,
+  loadGraphite,
+  startGraphite,
+} from '../engine/graphite-web/dist/loader.js';
 import {
   selectWebRender,
   WebRenderProfileError,
@@ -19,8 +24,10 @@ import {
   checkFemtovgRuntimeManifest,
   checkGraphiteRuntimeManifest,
   graphiteRuntime,
+  imageCodec,
   readFemtovgRuntime,
   readGraphiteRuntime,
+  skiaWasm,
 } from '../sdk/tooling/contracts/src/web-runtime.mjs';
 import { graphiteMissing } from './engine-node-runtime.mjs';
 
@@ -28,13 +35,36 @@ const canvasKitManifest = { files: [{ id: 'canvaskit.js' }, { id: 'canvaskit.was
 const femtovgManifest = JSON.parse(
   fs.readFileSync(new URL('../engine/femtovg-web/dist/runtime/manifest.json', import.meta.url)),
 );
-// Skia is built only when it is asked for, so these cases bring a manifest of their own.
+// The manifest the package build writes, without the files: these cases fetch none.
 const graphiteManifest = {
   schema: graphiteRuntime.schema,
   abi: graphiteRuntime.abi,
   version: '0.1.0',
-  engine: { skia: '159.1', skiaSafe: '0.159.0', wgpu: '31.0.1', wasmBindgen: '0.2.130' },
+  engine: { ...graphiteRuntime.versions, image: '0.25.10', wasmBindgen: '0.2.130' },
+  origin: { ...graphiteRuntime.origin },
   files: graphiteRuntime.files.map((id, index) => ({
+    id,
+    path: id,
+    // The files of Skia are the published ones; the image codecs are built with the package.
+    sha256: skiaWasm.files[id]?.sha256 ?? String(index).repeat(64),
+  })),
+};
+/** What the package shipped while its Skia decoded no image: the three files of npm alone. */
+const graphiteManifestV2 = {
+  schema: 'urivf.graphite/v2',
+  abi: 2,
+  version: '0.1.0',
+  engine: { ...graphiteRuntime.versions },
+  origin: { ...graphiteRuntime.origin },
+  files: graphiteManifest.files.slice(0, 3),
+};
+/** What the package shipped before it took Skia from npm. */
+const graphiteManifestV1 = {
+  schema: 'urivf.graphite/v1',
+  abi: 1,
+  version: '0.1.0',
+  engine: { skia: '159.1', skiaSafe: '0.159.0', wgpu: '31.0.1', wasmBindgen: '0.2.130' },
+  files: ['graphite-web.mjs', 'graphite-web.wasm'].map((id, index) => ({
     id,
     path: id,
     sha256: String(index + 1).repeat(64),
@@ -126,12 +156,21 @@ test('a profile is selected with the files of its own runtime alone', () => {
         ...environment,
         artifacts: ['canvaskit.js', 'canvaskit.wasm', 'femtovg-web.mjs', 'femtovg-web.wasm'],
       }),
-    /Missing provider artifact: graphite-web\.mjs/,
+    /Missing provider artifact: index\.js/,
+  );
+  // Nor the two files of the Graphite it was before.
+  assert.throws(
+    () =>
+      registry.select('web', 'graphite-webgpu', {
+        ...environment,
+        artifacts: ['graphite-web.mjs', 'graphite-web.wasm'],
+      }),
+    /Missing provider artifact: index\.js/,
   );
   assert.deepEqual(
     registry.select('web', 'graphite-webgpu', {
       ...environment,
-      artifacts: ['graphite-web.mjs', 'graphite-web.wasm'],
+      artifacts: [...graphiteRuntime.files],
     }).identity.renderer,
     'skia-graphite',
   );
@@ -154,7 +193,7 @@ test('each profile declares the ABI of the one runtime it draws with', () => {
   assert.deepEqual(graphite.artifactManifest, {
     entry: '@urivf/graphite-web/runtime/manifest.json',
     kind: 'binary',
-    required: ['graphite-web.mjs', 'graphite-web.wasm'],
+    required: ['index.js', 'skia-wasm.js', 'skia-wasm.wasm', 'image-codec.mjs', 'image-codec.wasm'],
   });
   const withAbi = (id, nativeAbi) => ({
     ...descriptor,
@@ -412,40 +451,122 @@ test('the built femtovg runtime matches its manifest', () => {
   }
 });
 
-test('a Graphite manifest names its own schema, ABI and files', () => {
+test('a Graphite manifest names its own schema, ABI, release and files', () => {
   checkGraphiteRuntimeManifest(graphiteManifest);
   assert.equal(
     checkGraphiteManifest(graphiteRoot, graphiteManifest),
     graphiteManifest.files.map((file) => file.sha256).join('/'),
   );
+  const [wrapper, factory, wasm, ...codecs] = graphiteManifest.files;
   for (const broken of [
     femtovgManifest,
+    // The runtime without the image codecs, whole or under the schema of this one.
+    graphiteManifestV2,
+    { ...graphiteManifestV2, schema: graphiteManifest.schema, abi: graphiteManifest.abi },
+    { ...graphiteManifest, engine: graphiteManifestV2.engine },
+    { ...graphiteManifest, files: [wrapper, factory, wasm, codecs[1], codecs[0]] },
+    // The runtime of the release before, whole or mixed into this one.
+    graphiteManifestV1,
+    { ...graphiteManifestV1, schema: graphiteManifest.schema, abi: graphiteManifest.abi },
+    { ...graphiteManifest, schema: graphiteManifestV1.schema },
+    { ...graphiteManifest, abi: graphiteManifestV1.abi },
+    { ...graphiteManifest, engine: graphiteManifestV1.engine },
+    { ...graphiteManifest, files: graphiteManifestV1.files },
+    { ...graphiteManifest, files: [wrapper, factory, graphiteManifestV1.files[1], ...codecs] },
+    { ...graphiteManifest, files: [...graphiteManifest.files, graphiteManifestV1.files[1]] },
     { ...graphiteManifest, schema: femtovgManifest.schema },
     { ...graphiteManifest, abi: graphiteManifest.abi + 1 },
-    { ...graphiteManifest, engine: { ...graphiteManifest.engine, skia: undefined } },
+    { ...graphiteManifest, engine: {} },
+    // Another release of the package is another set of exports.
+    { ...graphiteManifest, engine: { ...graphiteManifest.engine, skiaWasm: '0.3.1' } },
+    { ...graphiteManifest, engine: { ...graphiteManifest.engine, skiaWasm: '0.3' } },
+    { ...graphiteManifest, origin: undefined },
+    { ...graphiteManifest, origin: { ...graphiteManifest.origin, skia: 'm159' } },
+    { ...graphiteManifest, origin: { ...graphiteManifest.origin, built: 'here' } },
     { ...graphiteManifest, files: [...graphiteManifest.files].reverse() },
-    { ...graphiteManifest, files: graphiteManifest.files.slice(0, 1) },
+    { ...graphiteManifest, files: graphiteManifest.files.slice(0, 2) },
+    {
+      ...graphiteManifest,
+      files: [wrapper, factory, { ...wasm, path: 'other/skia-wasm.wasm' }, ...codecs],
+    },
   ]) {
     assert.throws(() => checkGraphiteRuntimeManifest(broken), /Invalid Graphite runtime manifest/);
     assert.throws(() => checkGraphiteManifest(graphiteRoot, broken), { stage: 'manifest' });
   }
+  // A file that is not the published one is no part of the supply, whatever its manifest says.
+  assert.throws(
+    () =>
+      checkGraphiteRuntimeManifest({
+        ...graphiteManifest,
+        files: [wrapper, factory, { ...wasm, sha256: '0'.repeat(64) }, ...codecs],
+      }),
+    /Invalid Graphite runtime manifest/,
+  );
 });
 
-test('a browser that cannot compile Graphite is told so before it downloads the module', async (t) => {
-  const validate = t.mock.method(WebAssembly, 'validate', () => false);
+test('a manifest of the Graphite before fails before any file is fetched', async (t) => {
   const fetched = t.mock.method(globalThis, 'fetch', () => Promise.reject(new Error('fetched')));
-  await assert.rejects(loadGraphite(graphiteRoot, graphiteManifest), {
-    name: 'GraphiteError',
-    stage: 'module',
-    message: /tail calls and exnref/,
-  });
+  for (const before of [graphiteManifestV1, graphiteManifestV2])
+    await assert.rejects(loadGraphite(graphiteRoot, before), {
+      name: 'GraphiteError',
+      stage: 'manifest',
+    });
   assert.equal(fetched.mock.callCount(), 0);
-  // The module it asks about compiles where Graphite does.
-  const [probe] = validate.mock.calls[0].arguments;
-  validate.mock.restore();
-  assert.ok(WebAssembly.validate(probe));
-  await assert.rejects(loadGraphite(graphiteRoot, graphiteManifest), { stage: 'missing-file' });
-  assert.ok(fetched.mock.callCount() > 0);
+});
+
+test('a browser that cannot compile Graphite is told which file of which release', async () => {
+  const scripts = [];
+  await assert.rejects(
+    startGraphite(
+      {
+        root: graphiteRoot,
+        manifest: graphiteManifest,
+        identity: 'test',
+        bytes: () => new Uint8Array([0, 97, 115, 109, 9, 9, 9, 9]),
+      },
+      async (id) => {
+        scripts.push(id);
+        return {};
+      },
+    ),
+    {
+      name: 'GraphiteError',
+      stage: 'module',
+      message: 'Graphite cannot compile skia-wasm.wasm of skia-wasm 0.3.0 in this browser',
+    },
+  );
+  // No script of a module that cannot run is imported.
+  assert.deepEqual(scripts, []);
+});
+
+test('scripts that are not those of the release are refused', async () => {
+  // The smallest module there is: a header and nothing else.
+  const empty = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+  const files = { root: graphiteRoot, manifest: graphiteManifest, identity: 'test' };
+  // What passes for the two scripts of the release until Skia is started.
+  const scripts = { default: () => Promise.reject(new Error('started')), Skia: { init() {} } };
+  for (const exports of [{}, { default: () => {} }, { Skia: { init() {} } }])
+    await assert.rejects(
+      startGraphite({ ...files, bytes: () => empty }, async (id) =>
+        id === 'skia-wasm.js' ? { default: exports.default } : { Skia: exports.Skia },
+      ),
+      {
+        name: 'GraphiteError',
+        stage: 'module',
+        message: 'skia-wasm 0.3.0 is expected to export a module factory and Skia.init',
+      },
+    );
+  // The script of the image codecs is checked before it is started.
+  await assert.rejects(
+    startGraphite({ ...files, bytes: () => empty }, async (id) =>
+      id === 'image-codec.mjs' ? { default: async () => {}, open() {} } : scripts,
+    ),
+    {
+      name: 'GraphiteError',
+      stage: 'module',
+      message: 'The image codec of Graphite lacks abi_version, raster, png, unpack_font',
+    },
+  );
 });
 
 test('the built Graphite runtime matches its manifest', { skip: graphiteMissing }, () => {
@@ -453,14 +574,62 @@ test('the built Graphite runtime matches its manifest', { skip: graphiteMissing 
     fileURLToPath(new URL('../..', import.meta.url)),
   );
   checkGraphiteManifest(graphiteRoot, manifest);
+  assert.deepEqual(Object.keys(manifest.engine), ['skiaWasm', 'image', 'wasmBindgen']);
+  assert.equal(manifest.engine.skiaWasm, skiaWasm.version);
+  assert.deepEqual(manifest.origin, { package: 'skia-wasm', skia: skiaWasm.skia });
+  // The first three files are those of the npm package, byte for byte.
   assert.deepEqual(
-    runtime.map(({ file }) => file.id),
-    ['graphite-web.mjs', 'graphite-web.wasm'],
+    runtime.slice(0, 3).map(({ file, bytes }) => [file.id, bytes.length, file.sha256]),
+    Object.entries(skiaWasm.files).map(([id, file]) => [id, file.bytes, file.sha256]),
   );
+  // Then the image codecs, a module of a few megabytes at most: no renderer came along.
+  const [codecScript, codecModule] = runtime.slice(3);
+  assert.deepEqual([codecScript.file.id, codecModule.file.id], imageCodec.files);
+  assert.ok(codecModule.bytes.length < 3 * 1024 * 1024, 'the codecs stay small');
+  assert.ok(WebAssembly.validate(codecModule.bytes));
+  // The folder holds the supply and nothing of a build before it.
+  assert.deepEqual(fs.readdirSync(path.dirname(licenses.notices)).sort(), [
+    'THIRD_PARTY_LICENSES.txt',
+    'image-codec.mjs',
+    'image-codec.wasm',
+    'index.js',
+    'manifest.json',
+    'skia-wasm.js',
+    'skia-wasm.wasm',
+  ]);
   const notices = fs.readFileSync(licenses.notices, 'utf8');
-  // Skia itself, what it links, and the C and C++ libraries the WASI SDK links under it.
-  for (const name of ['Skia', 'ICU', 'HarfBuzz', 'FreeType', 'libwebp', 'wasi-libc', 'libc++'])
+  // The package, Skia and Dawn, what Skia links, and the C and C++ libraries Emscripten links
+  // under it.
+  for (const name of [
+    'skia-wasm',
+    'Skia',
+    'Dawn',
+    'ICU',
+    'HarfBuzz',
+    'FreeType',
+    'libgrapheme',
+    'libwebp',
+    'libjpeg-turbo',
+    'libpng',
+    'zlib',
+    'Expat',
+    'Wuffs',
+    'Emscripten',
+    'musl',
+    'libc++',
+    // The crates of the image codecs.
+    'image 0.25',
+    'moxcms',
+    'zune-jpeg',
+    'image-webp',
+    'wuff',
+  ])
     assert.ok(notices.includes(name), name + ' has a notice');
+  // The codecs link no renderer, GPU layer or text stack.
+  for (const name of ['wgpu', 'femtovg', 'skia-safe', 'parley'])
+    assert.ok(!new RegExp('^' + name + '  ', 'm').test(notices), name + ' is not linked');
+  // The WASI SDK links nothing of this runtime any more.
+  assert.ok(!/wasi-libc|WASI SDK/i.test(notices), 'no notice of the WASI SDK');
 });
 
 test('the femtovg module asks the browser for no SIMD', () => {
@@ -511,5 +680,6 @@ test('a runtime whose files cannot be fetched is asked for again', async (t) => 
     name: 'GraphiteError',
     stage: 'missing-file',
   });
-  assert.equal(fetch.mock.callCount(), 6);
+  // Its five files are asked for at once, like the two of femtovg.
+  assert.equal(fetch.mock.callCount(), 9);
 });

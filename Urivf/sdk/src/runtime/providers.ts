@@ -128,7 +128,7 @@ const compatibility: ProviderCompatibility = {
   protocolVersion: 1,
   skiaAbi: 1,
   femtovgAbi: 9,
-  graphiteAbi: 1,
+  graphiteAbi: 3,
   wireAbi: 10,
 };
 function record(value: unknown, label: string): Record<string, unknown> {
@@ -791,7 +791,8 @@ export function createProviderRegistry(): ProviderRegistry {
       ],
     },
   });
-  // Skia Graphite does the same with a module of its own, on WebGPU alone.
+  // Skia Graphite draws with the module of the skia-wasm package, on WebGPU alone. The image
+  // codecs that module lacks are a second one beside it.
   const graphite = {
     id: 'graphite-webgpu',
     cohorts: [cohort.id],
@@ -803,14 +804,20 @@ export function createProviderRegistry(): ProviderRegistry {
     artifactManifest: {
       entry: '@urivf/graphite-web/runtime/manifest.json',
       kind: 'binary',
-      required: ['graphite-web.mjs', 'graphite-web.wasm'],
+      required: [
+        'index.js',
+        'skia-wasm.js',
+        'skia-wasm.wasm',
+        'image-codec.mjs',
+        'image-codec.wasm',
+      ],
     },
     nativeAbi: { host: null, graphite: compatibility.graphiteAbi },
     qualification: {
       ...qualification,
       scope: 'Browser Skia Graphite/WebGPU implementation',
       limitations: [
-        'Needs WebGPU, WebAssembly tail calls and WebAssembly exception handling with exnref',
+        'Needs WebGPU and WebAssembly exception handling',
         'Direct presentation only; the Ganesh render worker does not run it',
         'Filters that read the scene are refused on commands that save no layer',
       ],

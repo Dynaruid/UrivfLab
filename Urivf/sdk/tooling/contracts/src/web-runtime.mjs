@@ -114,18 +114,83 @@ export const femtovgRuntime = Object.freeze({
   build: 'npm run build:sdk',
 });
 
+/**
+ * The npm package the Graphite runtime is assembled from, and the files of it an app serves
+ * unchanged. The build takes the version and the hashes from here, never from what is installed.
+ */
+export const skiaWasm = Object.freeze({
+  package: 'skia-wasm',
+  version: '0.3.0',
+  /** The Skia release its Wasm is built from, as the package names it. */
+  skia: 'm158b',
+  folder: 'dist/lib',
+  files: Object.freeze({
+    'index.js': Object.freeze({
+      bytes: 75_314,
+      sha256: 'b33de410e3454847603537a18ade13663b7375933605702b760d0ca6e2328aba',
+    }),
+    'skia-wasm.js': Object.freeze({
+      bytes: 139_024,
+      sha256: 'fecccfd28dcb1d0e58ddc825dd14ccccec57a82e838ef21b151ce26796a091a0',
+    }),
+    'skia-wasm.wasm': Object.freeze({
+      bytes: 6_586_623,
+      sha256: '75fa756c365c91ce3c738cf93093f317ea1bf55ee7cd407c79cb5e77a8198de2',
+    }),
+  }),
+  /** Its license and the notices of Skia and Dawn, which the runtime's notices repeat. */
+  notices: Object.freeze({
+    'LICENSE.md': Object.freeze({
+      bytes: 1_079,
+      sha256: '52906722553f02fd1e318e3d27d896375d6d1ecb7c8d0a48b88d09137597e9f8',
+    }),
+    'dist/lib/THIRD_PARTY_LICENSES.txt': Object.freeze({
+      bytes: 3_273,
+      sha256: 'b49d316951ef0dec2b92681c84f25131f6cf6170e3ed0e6d9b0ec6d6c801e79d',
+    }),
+  }),
+});
+
+/**
+ * The image codecs and the unpacking of WOFF2 fonts, which the published Skia module has not:
+ * a module built once from `Urivf/engine/image-codec` when the package is made. The femtovg
+ * renderer links the same crate into its own module.
+ */
+export const imageCodec = Object.freeze({
+  crate: 'urivf_image_codec',
+  name: 'image-codec',
+  /** The feature of the crate that is the entry of the module. */
+  feature: 'module',
+  abi: 1,
+  files: Object.freeze(['image-codec.mjs', 'image-codec.wasm']),
+});
+
 /** What `@urivf/graphite-web` ships under `runtime` and an app serves from `runtime/graphite`. */
 export const graphiteRuntime = Object.freeze({
   name: 'Graphite',
   package: '@urivf/graphite-web',
-  schema: 'urivf.graphite/v1',
-  abi: 1,
-  engine: Object.freeze(['skia', 'skiaSafe', 'wgpu', 'wasmBindgen']),
+  schema: 'urivf.graphite/v3',
+  abi: 3,
+  engine: Object.freeze(['skiaWasm', 'image', 'wasmBindgen']),
+  /** The one version of each library the loader is written for. */
+  versions: Object.freeze({ skiaWasm: skiaWasm.version }),
+  /** Where the files of Skia come from. They are not built here. */
+  origin: Object.freeze({ package: skiaWasm.package, skia: skiaWasm.skia }),
   manifest: 'manifest.json',
-  files: Object.freeze(['graphite-web.mjs', 'graphite-web.wasm']),
+  files: Object.freeze([...Object.keys(skiaWasm.files), ...imageCodec.files]),
+  /** The hash of each file that is shipped as published. */
+  sha256: Object.freeze(
+    Object.fromEntries(Object.entries(skiaWasm.files).map(([id, file]) => [id, file.sha256])),
+  ),
   notices: 'THIRD_PARTY_LICENSES.txt',
   build: 'npm run build --workspace @urivf/graphite-web',
 });
+
+const sameRecord = (wanted, value) =>
+  typeof value === 'object' &&
+  value !== null &&
+  Object.keys(value).length === Object.keys(wanted).length &&
+  Object.entries(wanted).every(([name, text]) => value[name] === text);
 
 function checkRuntimeManifest(runtime, manifest) {
   if (
@@ -133,11 +198,20 @@ function checkRuntimeManifest(runtime, manifest) {
     manifest.abi !== runtime.abi ||
     !/^\d+\.\d+\.\d+$/.test(manifest.version ?? '') ||
     !runtime.engine.every((name) => /^\d+\.\d+(?:\.\d+)?$/.test(manifest.engine?.[name] ?? '')) ||
+    Object.entries(runtime.versions ?? {}).some(
+      ([name, version]) => manifest.engine[name] !== version,
+    ) ||
+    (runtime.origin ? !sameRecord(runtime.origin, manifest.origin) : 'origin' in manifest) ||
     !Array.isArray(manifest.files) ||
     manifest.files.length !== runtime.files.length ||
     runtime.files.some((id, index) => {
       const file = manifest.files[index];
-      return file?.id !== id || file.path !== id || !/^[a-f0-9]{64}$/.test(file.sha256);
+      return (
+        file?.id !== id ||
+        file.path !== id ||
+        !/^[a-f0-9]{64}$/.test(file.sha256) ||
+        file.sha256 !== (runtime.sha256?.[id] ?? file.sha256)
+      );
     })
   )
     throw new Error('Invalid ' + runtime.name + ' runtime manifest');

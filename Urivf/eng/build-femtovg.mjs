@@ -20,6 +20,7 @@ import { workspaceRoot } from './sdk-lock.mjs';
 
 const engine = path.join(workspaceRoot, 'Urivf/engine/femtovg-web');
 const wire = path.resolve(engine, '../frame-wire');
+const codec = path.resolve(engine, '../image-codec');
 const name = 'femtovg-web';
 
 /** Location of the runtime inside the renderer package output. */
@@ -32,6 +33,9 @@ const rustFiles = () => [
   // The frame reader both renderers compile in.
   path.join(wire, 'Cargo.toml'),
   ...rustInputFiles(path.join(wire, 'rust')),
+  // The image codecs, which the Graphite renderer loads as a module of its own.
+  path.join(codec, 'Cargo.toml'),
+  ...rustInputFiles(path.join(codec, 'rust')),
 ];
 const packageVersion = () =>
   JSON.parse(fs.readFileSync(path.join(engine, 'package.json'), 'utf8')).version;

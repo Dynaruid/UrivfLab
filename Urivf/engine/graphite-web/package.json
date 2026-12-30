@@ -1,17 +1,21 @@
 {
   "name": "@urivf/graphite-web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "sideEffects": false,
-  "license": "BSD-3-Clause",
+  "license": "BSD-3-Clause AND MIT AND (Apache-2.0 OR MIT)",
   "dependencies": {
     "@noble/hashes": "2.0.1",
     "@urivf/core": "0.17.0"
   },
+  "devDependencies": {
+    "skia-wasm": "0.3.0"
+  },
   "files": [
     "src",
     "dist",
+    "assets/shaders",
     "runtime",
     "licenses",
     "README.md",
@@ -25,7 +29,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "node ../../eng/build-packages.mjs graphite-web && node ../../eng/build-graphite.mjs",
+    "build": "node ../../eng/build-packages.mjs graphite-web",
     "prepack": "npm run build"
   }
 }

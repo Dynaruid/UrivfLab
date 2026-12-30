@@ -71,10 +71,13 @@ export function lockedVersions(engine, label) {
   };
 }
 
-/** Crates linked into a module: the normal dependencies of its wasm32 build, without macros. */
-export function linkedCrates(engine) {
+/**
+ * Crates linked into a module: the normal dependencies of its wasm32 build, without macros.
+ * `features` are the arguments that name the features the module is built with.
+ */
+export function linkedCrates(engine, features = []) {
   const graph = JSON.parse(
-    capture('cargo', metadataArguments, { cwd: engine, timeout: 1_200_000 }),
+    capture('cargo', [...metadataArguments, ...features], { cwd: engine, timeout: 1_200_000 }),
   );
   const packages = new Map(graph.packages.map((item) => [item.id, item]));
   const nodes = new Map(graph.resolve.nodes.map((node) => [node.id, node]));

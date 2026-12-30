@@ -30,7 +30,7 @@
     "@urivf/platform-web": "file:.urivf/supply/urivf-platform-web-0.1.0.tgz",
     "@urivf/platform-tauri": "file:.urivf/supply/urivf-platform-tauri-0.1.0.tgz",
     "@urivf/femtovg-web": "file:.urivf/supply/urivf-femtovg-web-0.1.0.tgz",
-    "@urivf/graphite-web": "file:.urivf/supply/urivf-graphite-web-0.1.0.tgz"
+    "@urivf/graphite-web": "file:.urivf/supply/urivf-graphite-web-0.2.0.tgz"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.0",

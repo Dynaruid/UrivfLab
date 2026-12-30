@@ -2,12 +2,13 @@
 import { encodeFrame } from '@urivf/core/ui/frame-wire';
 import { Paint } from '@urivf/core/ui/paint';
 import type { PaintSnapshot } from '@urivf/core/ui/paint';
-import type { FrameBuildToken, PaintCommand, ResourceId } from '@urivf/core/ui/types';
+import type { FrameBuildToken, PaintCommand, ResourceId, ViewOwner } from '@urivf/core/ui/types';
 import type { EngineTextInks } from '../engine/engine.ts';
 
 /** The frame of the paints of a text is never drawn, so it belongs to no view. */
+export const graphiteTextInkOwner: ViewOwner = Object.freeze({ id: 'text-paints', generation: 1 });
 const token: FrameBuildToken = Object.freeze({
-  owner: Object.freeze({ id: 'text-paints', generation: 1 }),
+  owner: graphiteTextInkOwner,
   metrics: Object.freeze({
     logicalWidth: 1,
     logicalHeight: 1,

@@ -14,7 +14,7 @@
     "react-dom": "19.3.1",
     "@urivf/skia-web": "0.6.0",
     "@urivf/femtovg-web": "0.1.0",
-    "@urivf/graphite-web": "0.1.0",
+    "@urivf/graphite-web": "0.2.0",
     "@tauri-apps/api": "2.13.0"
   },
   "peerDependenciesMeta": {

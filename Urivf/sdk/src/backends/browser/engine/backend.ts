@@ -52,7 +52,7 @@ export function engineBackend(
     const resources = new EngineViewResources(
       engine,
       request.owner,
-      runtime && (() => runtime.openResources()),
+      runtime && (() => runtime.openResources(engine.textInkOwner)),
       browserDecoders === undefined ? {} : { browserDecoders },
     );
     // Fonts and paragraphs live in the same store as the images.
@@ -147,7 +147,10 @@ export function engineBackend(
             telemetry.sample('engineStage', timing.stage);
             telemetry.sample('enginePresent', timing.present);
             telemetry.paragraphRequests += result.paragraphs;
-            telemetry.glyphs += result.glyphs;
+            telemetry.glyphs =
+              telemetry.glyphs === undefined || result.glyphs === undefined
+                ? undefined
+                : telemetry.glyphs + result.glyphs;
             telemetry.encodedBytes += encodedBytes;
             telemetry.commands(result.drawn, 0, []);
             telemetry.framePasses = result.passes;
@@ -163,7 +166,7 @@ export function engineBackend(
           },
           textures: (stats) => {
             telemetry.textureBytes =
-              stats.imageBytes + stats.glyphPictureBytes + stats.glyphAtlasBytes;
+              stats.imageBytes + stats.glyphPictureBytes + (stats.glyphAtlasBytes ?? 0);
             telemetry.keptPictures = Object.freeze([
               stats.keptPictures,
               stats.keptPictureBytes,

@@ -47,8 +47,7 @@ const usage = `Usage: node cleanup-plan-all.mjs [options]
 Project includes build caches and outputs, temporary directories, and node_modules.
 It also includes Tauri and Wasm Cargo caches and native Skia binaries for apps in this workspace,
 and unedited copies of package-provided app assets that the next build restores.
-DeveloperCaches includes package manager and VS Code caches, and the Skia archives the Graphite
-build keeps so that Project leaves them: without them the next build compiles Skia again.`;
+DeveloperCaches includes package manager and VS Code caches.`;
 
 function contains(directory, file) {
   const relative = path.relative(directory, file);
@@ -333,8 +332,6 @@ function collectDeveloperCaches(profileRoot, cacheRoot, add) {
   }
   for (const cache of caches) add(profileRoot, cache);
   if (windows && cacheRoot) add(cacheRoot, 'npm-cache/_cacache');
-  // Where `Urivf/eng/skia-binaries.mjs` keeps them, unless `URIVF_SKIA_BINARIES` names a folder.
-  if (cacheRoot) add(cacheRoot, path.join('Urivf', 'skia-binaries'));
 
   for (const extensions of ['.vscode/extensions', '.vscode-server/extensions']) {
     const obsoleteFile = path.join(profileRoot, extensions, '.obsolete');

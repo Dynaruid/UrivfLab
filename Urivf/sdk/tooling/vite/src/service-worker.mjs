@@ -41,20 +41,34 @@ function installWorker({ appId, revision, files }) {
     await verify(file, response);
     return response;
   }
-  // The optional files are the runtime of one renderer. A visitor who has opened it keeps it
-  // for offline use: the page has just loaded it, or the cache of an earlier release has it.
-  async function usesOptionalFiles() {
-    const file = files.find((file) => file.optional);
-    if (!file) return false;
-    const url = urlOf(file.path);
+  // The optional files are the runtimes of the renderers the app does not start with, one folder
+  // each. A visitor who has opened a renderer keeps it for offline use: the page has just loaded
+  // it, or the cache of an earlier release has a file of its folder. A release that renames the
+  // files of a runtime still finds the manifest the earlier one saved there.
+  const folderOf = (file) => file.path.slice(0, file.path.lastIndexOf('/') + 1);
+  async function usedOptionalFolders() {
+    const folders = new Map();
+    for (const file of files)
+      if (file.optional)
+        folders.set(folderOf(file), [...(folders.get(folderOf(file)) ?? []), file]);
+    const earlier = [];
     for (const key of await caches.keys())
-      if (key.startsWith(prefix) && key !== cacheName)
-        if (await (await caches.open(key)).match(url)) return true;
-    try {
-      return (await fetch(url, { cache: 'only-if-cached', mode: 'same-origin' })).ok;
-    } catch {
-      return false;
+      if (key.startsWith(prefix) && key !== cacheName) earlier.push(await caches.open(key));
+    const used = new Set();
+    for (const [folder, group] of folders) {
+      let kept = false;
+      for (const cache of earlier)
+        for (const file of group) kept ||= Boolean(await cache.match(urlOf(file.path)));
+      if (!kept)
+        try {
+          const url = urlOf(group[0].path);
+          kept = (await fetch(url, { cache: 'only-if-cached', mode: 'same-origin' })).ok;
+        } catch {
+          // Not in the HTTP cache.
+        }
+      if (kept) used.add(folder);
     }
+    return used;
   }
   // Revalidate policy-bearing responses even when a deploy keeps the same
   // release bytes and the same service worker revision.
@@ -88,8 +102,8 @@ function installWorker({ appId, revision, files }) {
       (async () => {
         const cache = await caches.open(cacheName);
         try {
-          const everything = await usesOptionalFiles();
-          const wanted = files.filter((file) => everything || !file.optional);
+          const used = await usedOptionalFolders();
+          const wanted = files.filter((file) => !file.optional || used.has(folderOf(file)));
           for (let start = 0; start < wanted.length; start += 6) {
             const batch = wanted.slice(start, start + 6);
             const results = await Promise.allSettled(

@@ -7,8 +7,8 @@
 //! resource identities, flag masks, and the balance of saves and layers. The values inside an
 //! effect are read when an effect is drawn.
 //!
-//! The femtovg and Graphite renderers share this crate and nothing else: how a command is drawn
-//! is each renderer's own.
+//! The femtovg renderer reads frames with this crate. The Graphite renderer, which replays
+//! them in TypeScript, reads the same wire with `decodeWebFrame` itself.
 
 use std::fmt;
 use std::ops::Range;

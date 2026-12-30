@@ -1274,12 +1274,12 @@ dependencies = [
  "image",
  "js-sys",
  "kurbo",
- "moxcms",
  "parley",
  "peniko",
  "skrifa",
  "swash",
  "urivf-frame-wire",
+ "urivf-image-codec",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -1290,6 +1290,14 @@ dependencies = [
 [[package]]
 name = "urivf-frame-wire"
 version = "0.1.0"
+
+[[package]]
+name = "urivf-image-codec"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "moxcms",
+]
 
 [[package]]
 name = "utf8_iter"

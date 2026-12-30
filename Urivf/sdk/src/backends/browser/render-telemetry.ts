@@ -43,7 +43,10 @@ export class WebRenderTelemetry {
   private readonly unsupportedOpcodes = new Set<number>();
   /** What the renderer refused about those commands, such as `blend mode clear`. */
   private readonly unsupportedReasons = new Set<string>();
-  /** Image texture bytes a femtovg or Graphite surface holds. */
+  /**
+   * Bytes of the textures a femtovg or Graphite surface answers for: its images, and on femtovg
+   * its glyphs. Skia tells no size of its glyph textures, so those of Graphite are not in it.
+   */
   textureBytes = 0;
   /**
    * Textures a femtovg surface keeps of pictures that frames draw again unchanged: how many,
@@ -61,8 +64,11 @@ export class WebRenderTelemetry {
   framePictures: readonly number[] = Object.freeze([]);
   /** Distinct visible paragraphs summed over accepted frames and surfaces. */
   paragraphRequests = 0;
-  /** Glyphs a femtovg surface drew from layouts, summed the same way. Graphite tells none. */
-  glyphs = 0;
+  /**
+   * Glyphs a femtovg surface drew from layouts, summed the same way. Undefined once a Graphite
+   * surface drew a frame: Skia does not count them.
+   */
+  glyphs: number | undefined = 0;
   /**
    * Effects a femtovg or Graphite surface ran, summed over frames. `appPrograms` are an app's
    * own WGSL effects, `counterparts` WGSL effects of floats, `builtins` the SDK's blurs and color

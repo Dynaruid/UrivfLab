@@ -2,7 +2,7 @@
 // Adapted from dart:ui Picture at the pinned Flutter revision. CPU display-list ownership.
 import { invariant } from '../foundation/errors.ts';
 import { freezeFrame, captureBorrowedFrame, disposeFrame } from './frame.ts';
-import type { PaintCommand, PaintFrame, FrameBuildToken, ResourceId } from './types.ts';
+import type { PaintCommand, PaintFrame, FrameBuildToken, ResourceId, ViewOwner } from './types.ts';
 import type { Canvas } from './canvas.ts';
 import type { Image } from './image.ts';
 export interface PictureCapture {
@@ -20,8 +20,13 @@ export interface PictureResourceProvider {
 }
 
 // Recording has no view affinity. Actual frame admission supplies the destination owner/metrics.
+/** The owner the frame of a recording names, whatever view draws it. */
+export const pictureRecordingOwner: ViewOwner = Object.freeze({
+  id: 'picture-recording',
+  generation: 1,
+});
 const recordingToken: FrameBuildToken = Object.freeze({
-  owner: Object.freeze({ id: 'picture-recording', generation: 1 }),
+  owner: pictureRecordingOwner,
   sequence: 1,
   metrics: Object.freeze({
     logicalWidth: 1,

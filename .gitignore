@@ -168,7 +168,7 @@ $RECYCLE.BIN/
 
 # Urivf SDK, Metro and native generated output
 /Urivf/dist/
-# Skia Graphite module, built by eng/build-graphite.mjs.
+# Skia Graphite runtime, assembled by eng/build-graphite.mjs.
 /Urivf/engine/graphite-web/runtime/
 /Urivf/.cache/
 /Urivf/sdk/.cache/
@@ -176,7 +176,7 @@ $RECYCLE.BIN/
 /Urivf/engine/bento/target/
 /Urivf/engine/femtovg-web/target/
 /Urivf/engine/frame-wire/target/
-/Urivf/engine/graphite-web/target/
+/Urivf/engine/image-codec/target/
 /Urivf/engine/skia-web/generated/
 **/.cxx/
 **/android/**/build/

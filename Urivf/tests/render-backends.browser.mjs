@@ -10,9 +10,10 @@
 //   another renderer is blocked and counted: there must be none. The view decodes an image,
 //   captures a picture, reads the capture back and asks a path query, and draws the image and the
 //   capture; it lays out Korean and English with the fonts of the build, draws the lines as
-//   glyphs, and breaks them again at another width. Each profile draws with the wgpu backend of
-//   its own API, and with one API taken from the browser the other profile still opens while the
-//   profile that needs it fails at its own stage.
+//   glyphs, and breaks them again at another width. Each profile draws with its own API, femtovg
+//   through wgpu and Graphite through the Dawn bindings of skia-wasm, and with one API taken
+//   from the browser the other profile still opens while the profile that needs it fails at its
+//   own stage.
 // - A view on each WebGPU profile is opened and closed over and over: what it made on the GPU and
 //   the memory of the module stop growing.
 // - A build that supplies every renderer opens a view with text on each of these profiles and asks
@@ -115,7 +116,7 @@ const profiles = {
 };
 const runtimeFile = {
   femtovg: '/runtime/femtovg-web.wasm',
-  graphite: '/runtime/graphite-web.wasm',
+  graphite: '/runtime/skia-wasm.wasm',
 };
 
 /** A page of one build, with every request it makes recorded. */
@@ -143,7 +144,9 @@ async function openPage(browser, build, blocked, init) {
 
 /**
  * Runs in the page before its scripts. `gpuMemory()` then tells the bytes of the WebGPU textures
- * and buffers that are neither destroyed nor collected, and those of the largest module memory.
+ * and buffers that are neither destroyed nor collected, and those of the memory of every Wasm
+ * module the page started, in the order it started them. Graphite starts Skia, with and without
+ * a device, and its image codecs; the export of Skia's memory has a shortened name.
  */
 function countGpuMemory() {
   const live = new Map();
@@ -177,8 +180,8 @@ function countGpuMemory() {
     const start = WebAssembly[name];
     WebAssembly[name] = async function (...args) {
       const started = await start.apply(this, args);
-      const { memory } = (started.instance ?? started).exports;
-      if (memory) memories.push(memory);
+      for (const value of Object.values((started.instance ?? started).exports))
+        if (value instanceof WebAssembly.Memory) memories.push(value);
       return started;
     };
   }
@@ -190,7 +193,7 @@ function countGpuMemory() {
     }
     return {
       live: Math.round([...live.values()].reduce((sum, bytes) => sum + bytes, 0)),
-      module: Math.max(...memories.map((memory) => memory.buffer.byteLength)),
+      modules: memories.map((memory) => memory.buffer.byteLength),
     };
   };
 }
@@ -264,11 +267,11 @@ async function words({ tab }, name, width, label) {
   assert.fail(`${label} draws its lines: ink ${inked}, beyond ${beyond}`);
 }
 
-/** The surface description of each profile names the wgpu backend that draws it. */
+/** The surface description of each profile names the GPU library and API that draw it. */
 const wgpuBackend = {
   'femtovg-webgpu': /^wgpu BrowserWebGpu /,
   'femtovg-webgl2': /^wgpu Gl /,
-  'graphite-webgpu': /^Skia Graphite on wgpu BrowserWebGpu /,
+  'graphite-webgpu': /^Skia Graphite on Dawn \(skia-wasm 0\.3\.0\) WebGPU /,
 };
 /** A browser without one of the two APIs. */
 const without = {
@@ -493,12 +496,14 @@ try {
       const open = await page.tab.evaluate(() => window.gpuMemory());
       await page.tab.evaluate(() => window.closeViews());
       const closed = await page.tab.evaluate(() => window.gpuMemory());
-      rounds.push({ open: open.live, closed: closed.live, module: closed.module });
+      rounds.push({ open: open.live, closed: closed.live, modules: closed.modules });
     }
     const [warm, last] = [rounds[5], rounds[11]];
     console.log(profile, 'opened 12 times:', JSON.stringify({ first: rounds[0], warm, last }));
     assert.ok(last.closed <= warm.closed, 'what closed views leave on the GPU does not grow');
-    assert.equal(last.module, warm.module, 'the memory of the module does not grow');
+    assert.ok(last.modules.length > 0, 'the memory of the modules is seen');
+    // No module more, and none larger.
+    assert.deepEqual(last.modules, warm.modules, 'the memory of the modules does not grow');
     // Hidden with a frame on its way and closed at once, then opened again.
     for (const name of ['hidden', 'shown again']) {
       assert.deepEqual(

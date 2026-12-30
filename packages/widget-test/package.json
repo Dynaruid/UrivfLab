@@ -21,7 +21,7 @@
     "@urivf/sdk": "0.21.0",
     "@urivf/skia-web": "0.6.0",
     "@urivf/femtovg-web": "0.1.0",
-    "@urivf/graphite-web": "0.1.0"
+    "@urivf/graphite-web": "0.2.0"
   },
   "peerDependenciesMeta": {
     "@urivf/skia-web": {

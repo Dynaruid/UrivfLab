@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { bindFemtovgModule } from '@urivf/femtovg-web/loader';
-import { bindGraphiteModule } from '@urivf/graphite-web/loader';
+import { startGraphite } from '@urivf/graphite-web/loader';
 import { femtovg, femtovgBackend } from '../sdk/dist/backends/browser/femtovg/backend.js';
 import { graphite, graphiteBackend } from '../sdk/dist/backends/browser/graphite/backend.js';
 
@@ -29,9 +29,25 @@ export const femtovgRuntime = starter(
   'femtovg-web',
   bindFemtovgModule,
 );
-export const graphiteRuntime = starter('graphite-web/runtime/', 'graphite-web', bindGraphiteModule);
 
-/** Why the Graphite cases cannot run: Skia is built only when it is asked for. */
+/** Starts the Graphite runtime of the files the package build assembled, once per process. */
+export const graphiteRuntime = (() => {
+  const runtime = new URL('../engine/graphite-web/runtime/', import.meta.url);
+  let started;
+  return () =>
+    (started ??= startGraphite(
+      {
+        root: runtime,
+        manifest: JSON.parse(fs.readFileSync(new URL('manifest.json', runtime), 'utf8')),
+        identity: 'node',
+        bytes: (id) => new Uint8Array(fs.readFileSync(new URL(id, runtime))),
+      },
+      // Node imports no script from memory.
+      (id) => import(new URL(id, runtime).href),
+    ));
+})();
+
+/** Why the Graphite cases cannot run: its runtime is assembled only when it is asked for. */
 export const graphiteMissing =
   !fs.existsSync(new URL('../engine/graphite-web/runtime/manifest.json', import.meta.url)) &&
   'the Graphite runtime is not built; run npm run build --workspace @urivf/graphite-web';

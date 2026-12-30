@@ -7,7 +7,6 @@
 // Only the browser build calls into the frame reader; the host build runs its tests.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
-mod codec;
 mod colr;
 mod draws;
 mod effect;
@@ -24,6 +23,8 @@ mod stamps;
 mod store;
 mod text;
 
+// The codecs the Graphite renderer loads as a module of its own.
+use urivf_image_codec as codec;
 use urivf_frame_wire as wire;
 
 #[cfg(target_arch = "wasm32")]

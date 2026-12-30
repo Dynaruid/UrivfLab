@@ -1,0 +1,36 @@
+[package]
+name = "urivf-image-codec"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+license = "BSD-3-Clause"
+
+[lib]
+path = "rust/lib.rs"
+# The femtovg renderer links the codecs into its own module. The Graphite renderer, whose Skia
+# is a published module without them, loads the crate as a module of its own.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The entry of the module the Graphite renderer loads, and the packed fonts it unpacks there.
+module = ["dep:wasm-bindgen", "dep:js-sys", "dep:wuff"]
+
+[dependencies]
+# Image codecs for the view resource store: none of them links Skia. Only the formats named are
+# compiled in, without the crate's threads.
+image = { version = "0.25", default-features = false, features = [
+  "png", "jpeg", "gif", "webp", "bmp", "ico",
+] }
+# Embedded ICC profiles to sRGB; `image` links it already.
+moxcms = "0.8"
+# Unpacks WOFF2 font files, which the FreeType of the published Skia module does not read.
+wuff = { version = "=0.2.10", optional = true }
+wasm-bindgen = { version = "=0.2.130", optional = true }
+js-sys = { version = "=0.3.107", optional = true }
+
+[profile.release]
+# Speed over size: a decoder runs over every pixel of a picture.
+opt-level = 3
+lto = true
+# wasm-bindgen reads the target feature section, which a full strip removes.
+strip = "debuginfo"

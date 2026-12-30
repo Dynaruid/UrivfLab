@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Compiled with variable_blur_ramp.sksl prepended.
+uniform shader inputImage;
+uniform float2 direction;
+uniform float pixelsPerUnit;
+uniform float deviceScale;
+uniform float2 sigmaBand;
+uniform float fast;
+uniform float sigmaCap;
+half4 main(float2 point) {
+  half4 center = inputImage.eval(point);
+  float sigma = min(sigmaAt(point), sigmaCap);
+  float deviceSigma = sigma * deviceScale;
+  if (deviceSigma < sigmaBand.x || deviceSigma > sigmaBand.y) return center;
+  float workingSigma = sigma * pixelsPerUnit;
+  if (workingSigma < 0.2) return center;
+  float radius = 3.0 * sigma;
+  float count = min(64.0, ceil(3.0 * workingSigma));
+  float stepSize = radius / count;
+  float z = 3.0 / count;
+  float ratio = exp(-0.5 * z * z);
+  float ratioStep = ratio * ratio;
+  float weight = 1.0;
+  float total = 1.0;
+  float4 sum = float4(center);
+  bool paired = fast > 0.5 && count >= 4.0;
+  for (int index = 0; index < 64; ++index) {
+    float tap = paired ? 2.0 * float(index) + 1.0 : float(index) + 1.0;
+    if (tap > count) break;
+    weight *= ratio;
+    ratio *= ratioStep;
+    float combined = weight;
+    float position = tap;
+    // Linear sampling combines adjacent weights in a single texture read.
+    if (paired && tap + 1.0 <= count) {
+      weight *= ratio;
+      ratio *= ratioStep;
+      combined += weight;
+      position += weight / combined;
+    }
+    float2 offset = direction * (position * stepSize);
+    sum += combined * (float4(inputImage.eval(point + offset)) +
+                       float4(inputImage.eval(point - offset)));
+    total += 2.0 * combined;
+  }
+  return half4(sum / total);
+}

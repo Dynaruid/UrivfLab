@@ -2,7 +2,10 @@
 // Draws the same Web frames with femtovg on the browser's WebGPU and WebGL2 and compares them, or
 // draws them with Skia Graphite on WebGPU.
 //
-//   node Urivf/tests/femtovg-surfaces.browser.mjs [--renderer graphite]
+//   node Urivf/tests/femtovg-surfaces.browser.mjs [--renderer graphite] [--steps a,b]
+//
+// `--steps` runs the named steps of the page alone and prints what they gave: it compares
+// nothing, so it is no run of the test.
 //
 // Needs `npm run build:sdk` first and a GPU that Chromium can use headless. It checks which
 // wgpu backend each API opened, pixels, partial targets, refusals before the GPU, paragraphs
@@ -21,6 +24,8 @@ import path from 'node:path';
 const at = process.argv.indexOf('--renderer');
 const renderer = at < 0 ? 'femtovg' : process.argv[at + 1];
 assert.ok(['femtovg', 'graphite'].includes(renderer), 'unknown renderer ' + renderer);
+const stepsAt = process.argv.indexOf('--steps');
+const steps = stepsAt < 0 ? undefined : process.argv[stepsAt + 1];
 // Skia plans its own passes and counts neither them nor glyphs. It draws what femtovg refuses.
 const graphite = renderer === 'graphite';
 const apis = graphite ? ['webgpu'] : ['webgpu', 'webgl2'];
@@ -88,7 +93,7 @@ try {
   await tab.exposeFunction('crashGpu', () => cdp.send('Browser.crashGpuProcess'));
   const errors = [];
   tab.on('pageerror', (error) => errors.push(error.message));
-  await tab.goto(origin + '?renderer=' + renderer);
+  await tab.goto(origin + '?renderer=' + renderer + (steps ? '&steps=' + steps : ''));
   let results;
   for (let attempt = 0; attempt < 600 && !results; attempt++) {
     results = await tab.evaluate(() => window.engineResults);
@@ -107,13 +112,19 @@ try {
     ),
   );
   assert.equal(results.error, undefined, results.error);
+  if (results.partial) {
+    console.log(`${renderer}: steps ${steps} ran; nothing was compared`);
+    await browser.close();
+    server.close();
+    process.exit(0);
+  }
   // The canvases of `composite` as the browser shows them over the page behind.
   await tab.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
   const shown = PNG.sync.read(await tab.screenshot({ clip: { x: 0, y: 0, ...results.stage } }));
   const wgpuBackend = graphite
-    ? { webgpu: /^Skia Graphite on wgpu BrowserWebGpu / }
+    ? { webgpu: /^Skia Graphite on Dawn \(skia-wasm 0\.3\.0\) WebGPU / }
     : { webgpu: /^wgpu BrowserWebGpu /, webgl2: /^wgpu Gl / };
   for (const api of apis) {
     const result = results[api];
@@ -514,7 +525,11 @@ try {
     assert.equal(textures.registerParagraph, 'undefined');
     assert.match(textures.first, /^frame-scene: .*paragraph 2 generation 1 is not registered/);
     assert.deepEqual(textures.mismatches, [], api + ' image and paragraph pixels');
-    assert.deepEqual([textures.drawn.paragraphs, textures.drawn.glyphs], [1, once]);
+    // Skia does not count the glyphs it draws: Graphite tells no number, and not zero.
+    assert.deepEqual(
+      [textures.drawn.paragraphs, textures.drawn.glyphs],
+      [1, graphite ? undefined : 1],
+    );
     assert.deepEqual([textures.stats.images, textures.stats.paragraphs], [1, 1]);
     // Text adds no texture bytes, and the same frame again registers nothing.
     assert.equal(textures.stats.imageBytes, 4 * 4 * 4, api + ' texture bytes are the image');
@@ -575,7 +590,9 @@ try {
     const { checks } = result.atlas;
     assert.equal(result.atlas.fault, undefined, api + ' text of many sizes raises no GPU error');
     assert.ok(result.atlas.frames > 200 && checks.length >= 6, api + ' frames of many sizes');
-    assert.ok(result.atlas.renewed >= 1, api + ' glyphs outgrew the atlas of a canvas');
+    // Skia keeps its glyphs itself and tells no size of them: what such frames leave behind
+    // is seen in the pixels below alone.
+    assert.ok(graphite || result.atlas.renewed >= 1, api + ' glyphs outgrew the atlas of a canvas');
     for (const { frames, ink, differing, most, asked } of checks) {
       // The canvas a surface goes on with submits its frames as the first one did.
       assert.deepEqual(

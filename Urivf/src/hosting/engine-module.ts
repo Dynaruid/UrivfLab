@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Renderers of the browser that ship as a Wasm module drawing Web frames through wgpu: how a
-// page fetches, checks and starts one, and what the SDK calls on it.
+// Renderers of the browser that ship as a Wasm module drawing Web frames: how a page fetches,
+// checks and starts one, and what the SDK calls on it.
 
 /**
  * The browser GPU API a surface draws with. wgpu runs either one: a surface opens the API asked
@@ -15,7 +15,9 @@ export interface EngineRuntimeManifest {
   readonly version: string;
   /** Versions of the libraries linked into the module, by name. */
   readonly engine: Readonly<Record<string, string>>;
-  /** The script that starts the module, then the module. */
+  /** Where files the package ships as another published them come from. */
+  readonly origin?: Readonly<Record<string, string>>;
+  /** The files of the runtime, in the order its renderer names them. */
   readonly files: readonly {
     readonly id: string;
     readonly path: string;
@@ -23,7 +25,20 @@ export interface EngineRuntimeManifest {
   }[];
 }
 
-/** What tells one renderer's Wasm module from another. Their exports are the same functions. */
+/** The files of a runtime, fetched and checked against its manifest. */
+export interface EngineModuleFiles {
+  readonly root: URL;
+  readonly manifest: EngineRuntimeManifest;
+  /** The hashes of the files. */
+  readonly identity: string;
+  /** The bytes of the file the manifest names `id`. */
+  bytes(id: string): Uint8Array<ArrayBuffer>;
+}
+
+/**
+ * What tells one renderer's runtime from another. A renderer without `start` is a wasm-bindgen
+ * module whose exports are the functions of `bindEngineModule`.
+ */
 export interface EngineModuleDefinition {
   /** The renderer's name in messages. */
   readonly name: string;
@@ -33,8 +48,12 @@ export interface EngineModuleDefinition {
   readonly abi: number;
   /** The libraries its manifest gives the versions of. */
   readonly libraries: readonly string[];
-  /** Its script and its module. */
-  readonly files: readonly [string, string];
+  /** The one version of a library the loader accepts, for those it is written against. */
+  readonly versions?: Readonly<Record<string, string>>;
+  /** What the manifest has to say of where its files come from. */
+  readonly origin?: Readonly<Record<string, string>>;
+  /** Its files. Without `start`: the script of a wasm-bindgen module, then the module. */
+  readonly files: readonly string[];
   readonly maxFileBytes: number;
   readonly apis: readonly EngineApi[];
   /** SHA-256 for pages served without TLS, which have no SubtleCrypto. */
@@ -44,6 +63,11 @@ export interface EngineModuleDefinition {
    * it, and with the identity of the runtime. What it throws is dropped.
    */
   readonly prepareDevice?: (device: unknown, identity: string) => void;
+  /**
+   * Starts the runtime from its checked files, for a renderer that is no wasm-bindgen module.
+   * What it throws that is no error of the renderer is reported as a `module` failure.
+   */
+  readonly start?: (files: EngineModuleFiles) => Promise<EngineRuntime>;
 }
 
 /**
@@ -139,6 +163,12 @@ export class EngineError extends Error {
   }
 }
 
+/** The view a Web frame is written for, as the frame names it. */
+export interface FrameOwner {
+  readonly id: string;
+  readonly generation: number;
+}
+
 export interface EngineTarget {
   /** Size of the canvas backing store in pixels. */
   readonly width: number;
@@ -158,10 +188,10 @@ export interface EngineFrameResult {
   /** Paragraphs the frame drew. A renderer may count one it draws at two places twice. */
   readonly paragraphs: number;
   /**
-   * Glyphs the frame drew with the fonts the layouts chose. Zero from a renderer that draws a
-   * paragraph whole and does not count them.
+   * Glyphs the frame drew with the fonts the layouts chose. Undefined from a renderer that
+   * draws a paragraph whole and does not count them: that is no count, and not a count of none.
    */
-  readonly glyphs: number;
+  readonly glyphs: number | undefined;
   /** GPU passes the frame took: scenes, region copies and effect programs. */
   readonly passes: number;
   readonly effects: EngineEffectCounts;
@@ -221,8 +251,11 @@ export interface EngineTextureStats {
    */
   readonly glyphPictures: number;
   readonly glyphPictureBytes: number;
-  /** Textures the glyphs of the text drawn so far take, where the renderer tells. */
-  readonly glyphAtlasBytes: number;
+  /**
+   * Textures the glyphs of the text drawn so far take. Undefined from a renderer that keeps
+   * them to itself and tells no size of them.
+   */
+  readonly glyphAtlasBytes: number | undefined;
   /**
    * Pictures the surface keeps of small blurred shapes its frames draw again, such as the shadow
    * of a slider's thumb, and the bytes they take with a stencil each.
@@ -536,9 +569,11 @@ export interface EngineSurface {
   takeTextureStats(): EngineTextureStats;
   /**
    * Check the WGSL entry point and bindings, then register the program as `id`.
-   * The pipeline is built on first use. Device errors surface through `takeFault`.
+   * The pipeline is built on first use. Device errors surface through `takeFault`. `gpu` is
+   * the text the program was read from, which a renderer that decodes frames itself names the
+   * program by.
    */
-  registerProgram(id: number, program: EngineEffectProgram): void;
+  registerProgram(id: number, program: EngineEffectProgram, gpu?: string): void;
   /**
    * Draw one Web frame. The GPU work is still pending when this returns. A frame that names a
    * paragraph the surface lacks, or whose glyphs the renderer cannot draw (`frame-glyphs`), fails
@@ -570,9 +605,16 @@ export interface EngineSurface {
 export interface EngineRuntime {
   readonly identity: string;
   readonly manifest: EngineRuntimeManifest;
-  open(canvas: HTMLCanvasElement, api: EngineApi): Promise<EngineSurface>;
-  /** Open the resource store of one view. Needs no canvas and no GPU. */
-  openResources(): EngineResources;
+  /**
+   * Open a surface on `canvas`. `owner` is the view whose frames it draws: a renderer that
+   * reads frames itself checks each against it.
+   */
+  open(canvas: HTMLCanvasElement, api: EngineApi, owner?: FrameOwner): Promise<EngineSurface>;
+  /**
+   * Open the resource store of one view. Needs no canvas and no GPU. `inks` is the owner the
+   * paints of its texts are written with.
+   */
+  openResources(inks?: FrameOwner): EngineResources;
 }
 
 interface WasmResources {
@@ -749,7 +791,13 @@ async function sha256(
   return Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** Returns the identity of the runtime: the hashes of its two files. */
+const sameRecord = (wanted: Readonly<Record<string, string>>, value: unknown): boolean =>
+  typeof value === 'object' &&
+  value !== null &&
+  Object.keys(value).length === Object.keys(wanted).length &&
+  Object.entries(wanted).every(([name, text]) => (value as Record<string, unknown>)[name] === text);
+
+/** Returns the identity of the runtime: the hashes of its files. */
 export function checkEngineManifest(
   definition: EngineModuleDefinition,
   root: URL,
@@ -764,6 +812,12 @@ export function checkEngineManifest(
     manifest.abi !== definition.abi ||
     !version.test(manifest.version) ||
     !definition.libraries.every((name) => libraryVersion.test(manifest.engine?.[name] ?? '')) ||
+    Object.entries(definition.versions ?? {}).some(
+      ([name, wanted]) => manifest.engine[name] !== wanted,
+    ) ||
+    (definition.origin
+      ? !sameRecord(definition.origin, manifest.origin)
+      : manifest.origin !== undefined) ||
     !Array.isArray(manifest.files) ||
     manifest.files.length !== files.length ||
     files.some((id, index) => {
@@ -812,9 +866,32 @@ async function instantiate(
   manifest: EngineRuntimeManifest,
   identity: string,
 ): Promise<EngineRuntime> {
-  const [script, wasm] = await Promise.all(
-    manifest.files.map((file) => read(definition, root, file)),
-  );
+  const contents = await Promise.all(manifest.files.map((file) => read(definition, root, file)));
+  if (definition.start) {
+    const bytes = new Map(manifest.files.map((file, index) => [file.id, contents[index]!]));
+    try {
+      return await definition.start({
+        root,
+        manifest,
+        identity,
+        bytes(id) {
+          const found = bytes.get(id);
+          if (!found)
+            throw new definition.Failure(
+              'manifest',
+              `${definition.name} runtime manifest names no file ${id}`,
+            );
+          return found;
+        },
+      });
+    } catch (error) {
+      if (error instanceof EngineError) throw error;
+      throw new definition.Failure('module', `${definition.name} runtime module failed to start`, {
+        cause: error,
+      });
+    }
+  }
+  const [script, wasm] = contents;
   const url = URL.createObjectURL(new Blob([script!], { type: 'text/javascript' }));
   let module: WasmModule;
   try {

@@ -29,13 +29,11 @@ wgpu = { version = "31.0.1", default-features = false, features = [
   "wgsl",
   "naga-ir",
 ] }
-# Image codecs for the view resource store: none of them links Skia. Only the formats named are
-# compiled in, without the crate's threads.
-image = { version = "0.25", default-features = false, features = [
-  "png", "jpeg", "gif", "webp", "bmp", "ico",
-] }
-# Embedded ICC profiles to sRGB; `image` links it already.
-moxcms = "0.8"
+# Image codecs for the view resource store, which the Graphite renderer loads as a module of
+# its own: encoded bytes in, premultiplied sRGB rows out.
+urivf-image-codec = { path = "../image-codec" }
+# Reads the PNG pictures color fonts hold of their glyphs, with the copy the codecs link.
+image = { version = "0.25", default-features = false, features = ["png"] }
 # Paragraph layout for the view resource store. No system fonts: a view lays text out with the
 # fonts its app registered.
 parley = { version = "=0.13.0", default-features = false, features = ["std"] }

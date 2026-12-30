@@ -47,13 +47,13 @@ Testbed 3의 웹 주소에 `?profile=femtovg-webgpu&renderMode=direct`, `?profil
 | ganesh-webgl2 | direct, auto, worker | WebGL2 | 기존 기본값 |
 | femtovg-webgpu | direct, auto는 direct | WebGPU | Windows Chromium·WebView2, 보안 컨텍스트와 WebGPU 어댑터 필요 |
 | femtovg-webgl2 | direct, auto는 direct | WebGL2 | Windows Chromium·WebView2, 대화상자는 앱 안에서 표시 |
-| graphite-webgpu | direct, auto는 direct | WebGPU, WebAssembly tail call과 `exnref` | Windows Chromium·WebView2, 보안 컨텍스트와 WebGPU 어댑터 필요 |
+| graphite-webgpu | direct, auto는 direct | WebGPU, WebAssembly 예외 처리 | Windows Chromium·WebView2, 보안 컨텍스트와 WebGPU 어댑터 필요 |
 
-Android 13 x64 에뮬레이터의 WebView 109에서는 `ganesh-webgl2`와 `femtovg-webgl2`가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 Galaxy S25(WebView 159) 한 대에서 네 프로필을 모두 확인했습니다. Graphite는 이 기기에서 샘플 앱 Testbed 3으로만 확인했습니다. Apple과 Linux에서는 femtovg와 Graphite를 실행해 보지 않았습니다.
+Android 13 x64 에뮬레이터의 WebView 109에서는 `ganesh-webgl2`와 `femtovg-webgl2`가 실행됐고 WebGPU는 사용할 수 없었습니다. Android 실기기는 Galaxy S25(WebView 159) 한 대에서 `ganesh-webgl2`와 두 femtovg 프로필을 확인했습니다. Graphite는 Skia를 `skia-wasm`으로 바꾼 0.2.0부터 Windows의 Chromium과 WebView2에서만 확인했습니다. Apple과 Linux에서는 femtovg와 Graphite를 실행해 보지 않았습니다.
 
 femtovg는 선택형입니다. femtovg 뷰는 CanvasKit을 불러오지 않습니다. 이미지 디코딩, 캡처, 경로 질의와 문단 조판을 femtovg 런타임이 하고 글자는 글리프로 그립니다. 폰트는 TrueType, OpenType, WOFF와 WOFF2를 받습니다. 글자의 위치와 줄바꿈은 Ganesh와 같습니다. 작고 어두운 글자는 Ganesh보다 진하게, 어두운 바탕의 작고 밝은 글자는 옅게 나옵니다. Tauri의 OS 컨트롤 위에 그리는 전경은 femtovg 프로필에서 도형으로 옮길 수 있는 것만 나옵니다. femtovg 프로필만 선언한 앱은 CanvasKit과 Skia 패키지를 설치하지도 배포하지도 않으며, 그래서 Tauri의 OS 컨트롤은 쓸 수 없습니다. WGSL 없이 SkSL이나 GLSL만 있는 효과와 반복·대칭 그라디언트는 거절하고 뷰를 멈춥니다. 실패 시 자동 전환하지 않으며, WebGPU나 WebGL2 중 하나가 없을 때 다른 API로 바꿔 열지도 않습니다. [설정과 제약](Urivf/sdk/tooling/cli/README.ko.md) · [기기별 확인 결과](history/26/12/19/work5-summary.md#플랫폼별-확인-결과)
 
-Graphite도 선택형입니다. CanvasKit과 femtovg 없이 Skia로 텍스트, 이미지, 캡처와 효과를 처리하고 Tauri의 OS 컨트롤도 쓸 수 있습니다. 글자의 모양과 줄바꿈은 Ganesh와 같고, 기울어진 선과 곡선의 가장자리는 조금 다릅니다. 레이어를 만들지 않는 명령에 쓴 범위 있는 blur, 레이어나 글자에 쓴 WGSL 전용 셰이더, WebGL2 프로그램만 있는 효과는 거절합니다. Chrome·Edge 137보다 오래된 브라우저에서는 열리지 않고 다른 프로필로 바꾸지도 않습니다. [Ganesh와 다른 점](Urivf/engine/graphite-web/README.ko.md#ganesh와-다른-점) · [비교 결과](history/26/12/28/work5-summary.md#결과)
+Graphite도 선택형입니다. CanvasKit과 femtovg 없이 Skia로 텍스트, 이미지, 캡처와 효과를 처리하고 Tauri의 OS 컨트롤도 쓸 수 있습니다. 글자의 모양과 줄바꿈은 Ganesh와 같고, 기울어진 선과 곡선의 가장자리는 조금 다릅니다. 레이어를 만들지 않는 명령에 쓴 범위 있는 blur, 레이어나 글자에 쓴 WGSL 전용 셰이더, WebGL2 프로그램만 있는 효과는 거절합니다. Skia는 npm의 `skia-wasm`에 빌드되어 있는 것을 쓰므로 앱과 SDK의 빌드가 Skia를 컴파일하지 않습니다. WebGPU가 없는 브라우저에서는 열리지 않고 다른 프로필로 바꾸지도 않습니다. [Ganesh와 다른 점](Urivf/engine/graphite-web/README.ko.md#ganesh와-다른-점) · [비교 결과](history/26/12/28/work5-summary.md#결과)
 
 ### 샘플 배포 헬퍼
 

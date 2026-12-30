@@ -183,6 +183,56 @@ test('a new release keeps the renderer an earlier one saved', { timeout }, async
   assert.equal(await updated('runtime/femtovg/femtovg.wasm'), 'femtovg 2');
 });
 
+const graphite = {
+  'runtime/graphite/manifest.json': '{"schema":3}',
+  'runtime/graphite/index.js': 'wrapper',
+  'runtime/graphite/skia-wasm.wasm': 'skia-wasm',
+};
+/** A release with two renderers the app does not start with. */
+const both = (graphiteFiles) => [
+  ...inventory,
+  ...Object.entries(graphiteFiles).map(([path, body]) => record(path, body, { optional: true })),
+];
+
+test('a new release keeps the one renderer the visitor opened', { timeout }, async () => {
+  const browser = profile();
+  browser.publish({ ...app, ...femtovg, ...graphite });
+  const answer = await browser.start(both(graphite));
+  for (const path of Object.keys(graphite)) await answer(path);
+  browser.http.clear();
+  const next = { 'chunks/app.js': 'app 2' };
+  browser.publish(next);
+  const updated = await browser.start(
+    both(graphite).map((file) => (next[file.path] ? record(file.path, next[file.path]) : file)),
+  );
+  // femtovg, which the visitor never opened, is left for its first use.
+  assert.deepEqual(browser.saved(), [...Object.keys(app), ...Object.keys(graphite)].sort());
+  browser.network.clear();
+  browser.http.clear();
+  assert.equal(await updated('runtime/graphite/skia-wasm.wasm'), 'skia-wasm');
+  assert.equal(await updated('runtime/femtovg/femtovg.wasm'), null);
+});
+
+test('a renderer is kept when a new release renames its files', { timeout }, async () => {
+  const browser = profile();
+  const before = {
+    'runtime/graphite/manifest.json': '{"schema":1}',
+    'runtime/graphite/graphite-web.wasm': 'an earlier module',
+  };
+  browser.publish({ ...app, ...femtovg, ...before });
+  const answer = await browser.start(both(before));
+  for (const path of Object.keys(before)) await answer(path);
+  browser.http.clear();
+  browser.network.delete(scope + 'runtime/graphite/graphite-web.wasm');
+  browser.publish(graphite);
+  const updated = await browser.start(both(graphite));
+  // Only the manifest has the name it had, and that is enough to tell the renderer was used.
+  assert.deepEqual(browser.saved(), [...Object.keys(app), ...Object.keys(graphite)].sort());
+  browser.network.clear();
+  browser.http.clear();
+  for (const [path, body] of Object.entries(graphite)) assert.equal(await updated(path), body);
+});
+
 test('the runtime of the renderer an app does not start with is optional', () => {
   const files = [
     'chunks/index.js',
@@ -195,7 +245,9 @@ test('the runtime of the renderer an app does not start with is optional', () =>
     'runtime/femtovg/manifest.json',
     'runtime/femtovg/femtovg-web.wasm',
     'runtime/graphite/manifest.json',
-    'runtime/graphite/graphite-web.wasm',
+    'runtime/graphite/index.js',
+    'runtime/graphite/skia-wasm.js',
+    'runtime/graphite/skia-wasm.wasm',
   ];
   assert.deepEqual(files.filter(optionalRuntime('ganesh-webgl2')), files.slice(7));
   for (const profile of ['femtovg-webgpu', 'femtovg-webgl2'])

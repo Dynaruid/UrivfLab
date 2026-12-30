@@ -4,6 +4,7 @@ import path from 'node:path';
 import { shaderAssetImports } from './shader-assets.mjs';
 import { buildWebBento, bentoBuildInputs, bentoOutput } from './build-bento.mjs';
 import { buildWebFemtovg, femtovgBuildInputs } from './build-femtovg.mjs';
+import { buildGraphiteRuntime } from './build-graphite.mjs';
 import { buildBindingParser, sdkBindings } from './build-bindings.mjs';
 import { buildModeReads } from './build-mode-reads.mjs';
 import { runTypeScriptCompiler } from '../sdk/tooling/contracts/src/typescript-compiler.cjs';
@@ -42,6 +43,18 @@ const engines = new Map([
     },
   ],
 ]);
+/**
+ * What a package ships beside its `dist`, assembled once that is built. Each keeps a record of
+ * its own inputs and output, and leaves a current one as it is.
+ */
+const runtimes = new Map([['@urivf/graphite-web', buildGraphiteRuntime]]);
+/** A workspace package whole: the tools of its engine, its `dist`, then its runtime. */
+export async function buildWorkspacePackage(name, signal) {
+  const workspace = workspacePackages.get(name) ?? workspacePackages.get('@urivf/' + name);
+  await preparePackageTools(name, signal);
+  buildPackage(name, signal);
+  await runtimes.get(workspace?.manifest.name)?.(signal);
+}
 /** Install the tools a package's engine build looks up without waiting. */
 export async function preparePackageTools(name, signal) {
   const workspace = workspacePackages.get(name) ?? workspacePackages.get('@urivf/' + name);
@@ -388,7 +401,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename)
         await buildBindingParser();
         sdkBindings();
       }
-      await preparePackageTools(each);
-      buildPackage(each);
+      await buildWorkspacePackage(each);
     }
   });

@@ -164,3 +164,25 @@ test('urivf create installs the renderer of the profiles it is given', (t) => {
   assert.deepEqual(renderers(own), ['@urivf/graphite-web']);
   assert.throws(() => created('Unknown', ['femtovg-metal']));
 });
+
+test('the Graphite package carries the SkSL it shares with Ganesh, byte for byte', () => {
+  // A package embeds shaders of its own folder alone, so these are copies. The two renderers
+  // draw an effect alike only while they run the same source.
+  const sources = {
+    'backdrop_mix.sksl': 'engine/skia-web/assets/shaders',
+    'blur_resample.sksl': 'engine/skia-web/assets/shaders',
+    'variable_blur.sksl': 'engine/skia-web/assets/shaders',
+    'variable_blur_mix.sksl': 'engine/skia-web/assets/shaders',
+    'variable_blur_ramp.sksl': 'engine/skia-web/assets/shaders',
+    'bounded_blur.sksl': 'assets/shaders',
+  };
+  const copies = path.join(urivf, 'engine/graphite-web/assets/shaders');
+  assert.deepEqual(fs.readdirSync(copies).sort(), Object.keys(sources).sort());
+  for (const [name, folder] of Object.entries(sources))
+    assert.ok(
+      fs
+        .readFileSync(path.join(copies, name))
+        .equals(fs.readFileSync(path.join(urivf, folder, name))),
+      `${name} differs from ${folder}`,
+    );
+});

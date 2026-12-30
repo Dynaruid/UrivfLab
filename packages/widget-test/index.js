@@ -77,7 +77,10 @@ async function openSkia() {
   };
 }
 
-/** The renderers that ship as a Wasm module: how each binds it and opens its services. */
+/**
+ * The renderers that ship as a Wasm module: how each starts the files beside the manifest at
+ * `at`, read from the installed package, and opens its services.
+ */
 const engines = {
   'femtovg-web': async () => {
     const [{ bindFemtovgModule }, { femtovgBackend }] = await Promise.all([
@@ -85,29 +88,50 @@ const engines = {
       import('@urivf/sdk/testing/femtovg-backend'),
     ]);
     return {
-      bind: bindFemtovgModule,
+      start: async (manifest, at) => {
+        const glue = await import(new URL('femtovg-web.mjs', at).href);
+        await glue.default({ module_or_path: await readFile(new URL('femtovg-web.wasm', at)) });
+        return bindFemtovgModule(glue, manifest, 'widget-test');
+      },
       open: (options) => femtovgBackend('webgpu', async () => noDisplay(), options),
     };
   },
   'graphite-web': async () => {
-    const [{ bindGraphiteModule }, { graphiteBackend }] = await Promise.all([
+    const [{ startGraphite }, { graphiteBackend }] = await Promise.all([
       import('@urivf/graphite-web/loader'),
       import('@urivf/sdk/testing/graphite-backend'),
     ]);
     return {
-      bind: bindGraphiteModule,
+      start: async (manifest, at) => {
+        const files = new Map(
+          await Promise.all(
+            manifest.files.map(async (file) => [
+              file.id,
+              new Uint8Array(await readFile(new URL(file.path, at))),
+            ]),
+          ),
+        );
+        return startGraphite(
+          {
+            root: new URL('.', at),
+            manifest,
+            identity: 'widget-test',
+            bytes: (id) => files.get(id),
+          },
+          // Node imports no script from memory, so each is imported where it is installed.
+          (id) => import(new URL(id, at).href),
+        );
+      },
       open: (options) => graphiteBackend(async () => noDisplay(), options),
     };
   },
 };
 
 async function openEngine(name) {
-  const { bind, open } = await engines[name]();
+  const { start, open } = await engines[name]();
   const manifestUrl = new URL(import.meta.resolve(`@urivf/${name}/runtime/manifest.json`));
   const manifest = JSON.parse(await readFile(manifestUrl, 'utf8'));
-  const glue = await import(new URL(name + '.mjs', manifestUrl).href);
-  await glue.default({ module_or_path: await readFile(new URL(name + '.wasm', manifestUrl)) });
-  const runtime = bind(glue, manifest, 'widget-test');
+  const runtime = await start(manifest, manifestUrl);
   return (owner) => {
     const backend = open({ runtime, browserDecoders: false })({ owner, createCanvas: noDisplay });
     return {

@@ -1089,8 +1089,9 @@ async function scrollFor(p, cdp, ms) {
   return step;
 }
 /**
- * Milliseconds of a CPU profile by kind, and under the `stage` and `present` of a femtovg or
- * Graphite module.
+ * Milliseconds of a CPU profile by kind, and under the `stage` and `present` of a femtovg
+ * module. Ganesh and Graphite have no such glue: nothing is told of `engineWasm`, `stage` and
+ * `present` for them, and the `wasm` of Graphite is its Skia, the one module that runs then.
  * `top` gets those of each function by itself, the ones of a WebAssembly module marked.
  * `causes` gets those under `stage` and `present` by the work they belong to, which only a
  * module that kept the names of its functions tells apart (`eng/named-runtime.mjs`): each
@@ -1169,6 +1170,8 @@ function profileCost(profile, top, causes) {
     for (const id of node.children ?? []) attribute(nodes.get(id), staged, cause, inside);
   };
   if (causes) attribute(profile.nodes[0]);
+  // No glue was found to measure under: that is no time, and not a time of zero.
+  if (!glueUrl) for (const name of ['engineWasm', 'stage', 'present']) delete cost[name];
   return cost;
 }
 async function frames() {
@@ -1226,8 +1229,8 @@ async function frames() {
         assert.equal(info.path, 'direct');
         assert.deepEqual(info.failures, []);
         // What the display measured itself, where the app shows it.
-        result.stageP95 = info.p95Ms.engineStage && +info.p95Ms.engineStage.toFixed(2);
-        result.presentP95 = info.p95Ms.enginePresent && +info.p95Ms.enginePresent.toFixed(2);
+        if (info.p95Ms.engineStage) result.stageP95 = +info.p95Ms.engineStage.toFixed(2);
+        if (info.p95Ms.enginePresent) result.presentP95 = +info.p95Ms.enginePresent.toFixed(2);
       }
       return result;
     } finally {
@@ -1261,10 +1264,10 @@ async function frames() {
         'median',
         JSON.stringify(
           Object.fromEntries(
-            Object.keys(results[0]).map((name) => [
-              name,
-              median(results.map((result) => result[name] ?? 0)),
-            ]),
+            Object.keys(results[0])
+              // A number some run could not measure has no median.
+              .filter((name) => results.every((result) => result[name] !== undefined))
+              .map((name) => [name, median(results.map((result) => result[name]))]),
           ),
         ),
       );
