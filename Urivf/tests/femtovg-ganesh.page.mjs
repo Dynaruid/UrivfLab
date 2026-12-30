@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Page half of femtovg-ganesh.browser.mjs: draws frames with Ganesh and with femtovg on both GPU
 // APIs, or with Graphite. Publishes how the pixels differ on `window.ganeshResults`.
+import { roundedSuperellipsePath } from '@urivf/core/framework/painting/rounded-superellipse-border';
 import { Canvas } from '@urivf/core/ui/canvas';
 import { ColorFilter } from '@urivf/core/ui/color-filter';
 import { freezeFrame, resourceKey } from '@urivf/core/ui/frame';
@@ -634,6 +635,20 @@ const groups = {
       rounded: (c) => c.drawRRect(round(20, 16, 56, 32, 10), fill(blue, blurry('normal', 4))),
       circle: (c) => c.drawCircle(at(48, 32), 16, fill(red, blurry('normal', 4))),
       star: (c) => c.drawPath(star(48, 34, 26), fill(red, blurry('normal', 2))),
+      'wide shadow outside a scaled menu'(c) {
+        c.save();
+        c.translate(17.25, 14.5);
+        c.scale(0.25, 0.25);
+        c.clipRect(box(-200, -200, 650, 540));
+        c.clipRRect(round(0, 0, 250, 140, 13), { clipOp: 'difference' });
+        c.drawPath(
+          roundedSuperellipsePath(round(-50, -50, 350, 240, 63)),
+          fill(0x1f00000a, blurry('normal', 50)),
+        );
+        // A reduced blur surface must leave the canvas transform and clip intact.
+        c.drawRect(box(-30, 40, 50, 40), fill(blue));
+        c.restore();
+      },
       solid: (c) => c.drawRRect(round(24, 18, 48, 28, 8), fill(blue, blurry('solid', 3))),
       outer: (c) => c.drawRRect(round(24, 18, 48, 28, 8), fill(blue, blurry('outer', 3))),
       inner: (c) => c.drawRRect(round(24, 18, 48, 28, 8), fill(blue, blurry('inner', 3))),

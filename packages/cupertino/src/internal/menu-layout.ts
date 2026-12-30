@@ -26,7 +26,6 @@ import type { Canvas } from '@urivf/core/ui/canvas';
 import type { Offset, Size } from '@urivf/core/ui/geometry';
 import { MaskFilter } from '@urivf/core/ui/mask-filter';
 import { Paint } from '@urivf/core/ui/paint';
-import { Path } from '@urivf/core/ui/path';
 import { Radius } from '@urivf/core/ui/radius';
 import { Rect } from '@urivf/core/ui/rect';
 import { RRect } from '@urivf/core/ui/rrect';
@@ -246,18 +245,16 @@ export class CupertinoMenuShadow extends CustomPainter {
   }
 
   override paint(canvas: Canvas, size: Size): void {
-    if (this.fade <= 0 || size.width <= 0 || size.height <= 0) return;
+    const alpha = Math.round(255 * 0.12 * this.fade * this.fade);
+    if (this.fade <= 0 || alpha === 0 || size.width <= 0 || size.height <= 0) return;
     const rect = Rect.fromLTWH(0, 0, size.width, size.height);
     const radius = Radius.circular(13);
     const shadow = menuShadowShape.getOuterPath(rect.inflate(50));
-    const outside = new Path();
-    outside.fillType = 'evenOdd';
-    outside.addRect(rect.inflate(200));
-    outside.addRRect(RRect.fromRectAndRadius(rect, radius));
-    const alpha = Math.round(255 * 0.12 * this.fade * this.fade);
     canvas.save();
     try {
-      canvas.clipPath(outside);
+      // Keep the two simple clips so the GPU needn't rasterize a screen-sized even-odd path.
+      canvas.clipRect(rect.inflate(200));
+      canvas.clipRRect(RRect.fromRectAndRadius(rect, radius), { clipOp: 'difference' });
       canvas.drawPath(
         shadow,
         new Paint({

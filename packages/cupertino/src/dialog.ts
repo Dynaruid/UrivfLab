@@ -117,7 +117,7 @@ function accessibilityMode(context: BuildContext): boolean {
   const size = MediaQuery.maybeTextScalerOf(context)?.scale(14);
   return size !== undefined && size > 14 * maxRegularTextScaleFactor;
 }
-const popupClipper = new ShapeBorderClipper({
+export const popupClipper = new ShapeBorderClipper({
   shape: new RoundedSuperellipseBorder({ borderRadius: BorderRadius.circular(13) }),
 });
 const lightVibrance = ColorFilter.matrix([
@@ -126,6 +126,20 @@ const lightVibrance = ColorFilter.matrix([
 const darkVibrance = ColorFilter.matrix([
   1.39, -0.56, -0.11, 0, 0.3, -0.32, 1.14, -0.11, 0, 0.3, -0.32, -0.56, 1.59, 0, 0.3, 0, 0, 0, 1, 0,
 ]);
+
+/** Shared by popup surfaces and the menu's offscreen shader warm-up. */
+export function popupFilter(sigma: number, dark: boolean) {
+  const vibrance =
+    !FoundationBuildMode.debug || CupertinoPopupSurface.debugIsVibrancePainted
+      ? dark
+        ? darkVibrance
+        : lightVibrance
+      : null;
+  const blur = sigma === 0 ? null : ImageFilter.blur({ sigmaX: sigma, sigmaY: sigma });
+  return blur && vibrance
+    ? ImageFilter.compose({ outer: blur, inner: vibrance })
+    : (blur ?? vibrance);
+}
 
 export interface CupertinoPopupSurfaceOptions extends WidgetOptions {
   readonly child: Widget;
@@ -158,18 +172,10 @@ export class CupertinoPopupSurface extends StatelessWidget {
   }
 
   override build(context: BuildContext): Widget {
-    const vibrance =
-      !FoundationBuildMode.debug || CupertinoPopupSurface.debugIsVibrancePainted
-        ? CupertinoTheme.maybeBrightnessOf(context) === 'dark'
-          ? darkVibrance
-          : lightVibrance
-        : null;
-    const blur =
-      this.blurSigma === 0
-        ? null
-        : ImageFilter.blur({ sigmaX: this.blurSigma, sigmaY: this.blurSigma });
-    const filter =
-      blur && vibrance ? ImageFilter.compose({ outer: blur, inner: vibrance }) : (blur ?? vibrance);
+    const filter = popupFilter(
+      this.blurSigma,
+      CupertinoTheme.maybeBrightnessOf(context) === 'dark',
+    );
     const surface = this.isSurfacePainted
       ? new ColoredBox({
           child: this.child,

@@ -6,10 +6,14 @@ import { ResourceRegistry } from './resources.ts';
 import { PictureBitmapCache } from './bitmap-cache.ts';
 import type { ResourceLease } from './resources.ts';
 import { Image } from '../ui/image.ts';
+import { Canvas } from '../ui/canvas.ts';
+import { PictureRecorder } from '../ui/picture-recorder.ts';
 import type { PictureCapture, PictureRasterizer } from '../ui/picture.ts';
 import type { NativeImageFrame } from './images.ts';
 import { imageTargetSize } from './images.ts';
 export interface RasterizationBackend {
+  /** An idle opportunity on a backend that benefits from compiling shaders before first use. */
+  scheduleShaderWarmUp?(work: () => Promise<void>): void;
   /** Draws at once, or returns the frame of a drawing the backend makes later. */
   rasterize(capture: PictureCapture, width: number, height: number): NativeImageFrame;
   /**
@@ -55,6 +59,7 @@ function failures(errors: unknown[], message: string): void {
   if (errors.length) throw new AggregateError(errors, message);
 }
 export class RasterizationService implements PictureRasterizer {
+  private readonly warmUps = new WeakSet<(canvas: Canvas) => void>();
   private closed = false;
   private closing: Promise<void> | undefined;
   private readonly jobs = new Set<Promise<unknown>>();
@@ -80,6 +85,28 @@ export class RasterizationService implements PictureRasterizer {
   }
   get isClosed(): boolean {
     return this.closed;
+  }
+  /** @internal Offer one small offscreen drawing per painter per view. */
+  warmUpShaders(width: number, height: number, paint: (canvas: Canvas) => void): void {
+    if (this.closed || !this.backend.scheduleShaderWarmUp || this.warmUps.has(paint)) return;
+    this.warmUps.add(paint);
+    this.backend.scheduleShaderWarmUp(async () => {
+      if (this.closed || this.jobs.size) return;
+      const recorder = new PictureRecorder();
+      const canvas = new Canvas(recorder);
+      try {
+        paint(canvas);
+        const picture = recorder.endRecording();
+        try {
+          const image = await picture.toImage(width, height, this);
+          image.dispose();
+        } finally {
+          picture.dispose();
+        }
+      } finally {
+        if (!canvas.debugDisposed) canvas.dispose();
+      }
+    });
   }
   private begin(capture: PictureCapture, width: number, height: number): ResourceLease {
     invariant(!this.closed, 'closed-rasterizer', 'Rasterization owner is closed');

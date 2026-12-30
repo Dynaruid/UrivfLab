@@ -89,7 +89,7 @@ import { Paint } from '@urivf/core/ui/paint';
 import { SemanticsRole } from '@urivf/core/ui/semantics';
 import { FontWeight } from '@urivf/core/ui/typography';
 import { CupertinoColors, CupertinoDynamicColor } from './colors.ts';
-import { CupertinoPopupSurface } from './dialog.ts';
+import { CupertinoPopupSurface, popupClipper, popupFilter } from './dialog.ts';
 import { resolveCupertinoColor } from './internal/colors/color-values.ts';
 import type { CupertinoColor } from './internal/colors/color-values.ts';
 import {
@@ -166,6 +166,31 @@ const springTolerance = new Tolerance({ velocity: 0.1 });
 const longPressDelay = 400;
 const defaultTraversal = new ReadingOrderTraversalPolicy();
 
+// A growing menu uses fractional sampling and a translucent backdrop. At rest Skia can
+// use pixel-aligned sampling and an opaque layer. Exercise both on a small backing.
+function paintMenuEffects(canvas: Canvas): void {
+  const size = { width: 112, height: 87 };
+  const rect = { x: 0, y: 0, ...size };
+  const clip = popupClipper.getClip(size);
+  const imageFilter = popupFilter(CupertinoPopupSurface.defaultBlurSigma, false);
+  canvas.drawPaint(new Paint());
+  for (const scale of [0.31, 1]) {
+    const offset = scale === 1 ? 32 : 32.5;
+    canvas.save();
+    canvas.translate(offset, offset);
+    canvas.scale(scale, scale);
+    new CupertinoMenuShadow(0.8).paint(canvas, size);
+    canvas.clipRect(rect, { doAntiAlias: false });
+    canvas.clipPath(clip);
+    canvas.saveBackdropFilter(
+      new Paint({ color: scale === 1 ? 0xff000000 : 0x80000000, imageFilter }),
+    );
+    canvas.drawRect(rect, new Paint({ color: 0x80ffffff }));
+    canvas.restore();
+    canvas.restore();
+  }
+}
+
 function isCupertinoPlatform(): boolean {
   const platform = FoundationPlatform.defaultTargetPlatform;
   return platform === 'iOS' || platform === 'macOS';
@@ -221,6 +246,7 @@ class CupertinoMenuAnchorState extends TickerProviderStateMixin<CupertinoMenuAnc
 
   override initState(): void {
     super.initState();
+    this.context.services.rasterizer?.warmUpShaders(192, 160, paintMenuEffects);
     this.swipe.enabled = this.widget.options.enableSwipe !== false;
     this.motion = AnimationController.unbounded({ vsync: this });
     this.motionListenable = Listenable.merge([this.motion, this.swipeScale]);

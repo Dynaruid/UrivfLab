@@ -12,6 +12,7 @@
 // between two submits of Skia's (`passes.ts`).
 import { blendModes } from '@urivf/core/ui/paint';
 import type { PaintSnapshot } from '@urivf/core/ui/paint';
+import { filterQualities, tileModes } from '@urivf/core/ui/paint-effects-data';
 import type {
   ImageFilterSnapshot,
   RuntimeFilterSnapshot,
@@ -36,6 +37,7 @@ import {
   intersect,
   invert3,
   multiply3,
+  scale3,
   translate3,
 } from './scene.ts';
 import type { Area, Bounds, Grid, Matrix, Scene, Target } from './scene.ts';
@@ -785,6 +787,75 @@ export class Painter implements PaintSources, ShadowHost {
 
   // ---- Shadows.
 
+  /** The reduction for a soft path shadow, or one to keep Skia's normal mask filter. */
+  private shadowReduction(value: PaintSnapshot): number {
+    const mask = value.maskFilter;
+    // Limit the rounding error of blurring premultiplied color to faint shadows.
+    if (
+      mask?.style !== 'normal' ||
+      mask.sigma <= 4 ||
+      value.color >>> 24 > 64 ||
+      value.style !== 'fill' ||
+      !value.isAntiAlias ||
+      value.blendMode !== 'srcOver' ||
+      value.shader ||
+      value.colorFilter ||
+      value.imageFilter ||
+      value.invertColors ||
+      value.dither
+    )
+      return 1;
+    // A picture drawn again at a different scale must choose its resolution again.
+    if (!this.linear) throw new Unrecordable();
+    this.shadowed = true;
+    const linear = this.linearNow();
+    if (!linear || linear[1] !== 0 || linear[2] !== 0 || linear[0] !== linear[3]) return 1;
+    // Four pixels per sigma keep the Gaussian in two passes. Leave extreme scales to Skia.
+    const factor = (mask.sigma * linear[0]!) / 4;
+    return factor > 1 && factor <= 64 ? factor : 1;
+  }
+
+  /**
+   * Graphite normally expands a path's blurred coverage into a full-resolution mask before
+   * shading it. For a solid fill we can blur the color itself and sample that smaller image
+   * directly. Keep the clip on the destination, including any hole cut out of the shadow.
+   */
+  private drawPath(path: number, value: PaintSnapshot): void {
+    const { skia, canvas, arena } = this,
+      { m } = skia;
+    const factor = this.shadowReduction(value);
+    if (factor === 1 || !value.maskFilter) {
+      m._sk_canvas_draw_path(canvas, path, this.paint(value));
+      return;
+    }
+    const paint = this.paint({ ...value, maskFilter: null });
+    const { sigma } = value.maskFilter;
+    const blur = arena.take(
+      skia.own(
+        'ref',
+        m._sk_image_filter_blur(sigma, sigma, tileModes.indexOf('decal'), 0),
+        'path blur',
+      ),
+    );
+    const matrix = skia.floats(scale3(factor, factor));
+    const filter = arena.take(
+      skia.own(
+        'ref',
+        m._sk_image_filter_matrix_transform(matrix, filterQualities.indexOf('low'), blur),
+        'scaled path blur',
+      ),
+    );
+    m._sk_paint_set_image_filter(paint, filter);
+    const count = m._sk_canvas_save(canvas);
+    try {
+      // The inverse scale in the filter restores both the path and its blur to their size.
+      m._sk_canvas_scale(canvas, 1 / factor, 1 / factor);
+      m._sk_canvas_draw_path(canvas, path, paint);
+    } finally {
+      m._sk_canvas_restore_to_count(canvas, count);
+    }
+  }
+
   private shadow(command: Extract<Command, { op: 'drawShadow' }>): void {
     const { skia, canvas } = this,
       { m } = skia;
@@ -1133,10 +1204,9 @@ export class Painter implements PaintSources, ShadowHost {
         }
         case 'drawPath':
         case 'clipPath': {
-          const paint = command.op === 'drawPath' ? this.paint(command.paint) : 0;
           const path = nativePath(skia, command.path);
           try {
-            if (command.op === 'drawPath') m._sk_canvas_draw_path(canvas, path, paint);
+            if (command.op === 'drawPath') this.drawPath(path, command.paint);
             else {
               if (this.clip && command.clipOp === 'intersect') {
                 const [x, y, width, height] = skia.f32(m._sk_path_bounds(path, 0), 4) as [

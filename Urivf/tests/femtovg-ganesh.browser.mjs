@@ -205,6 +205,14 @@ try {
     if (apis > 2) wrong.push(`${label}: WebGPU and WebGL2 differ by ${apis}`);
     if (renderer === 'femtovg' && once && (passes.some((count) => count !== 1) || rendered !== 1))
       wrong.push(`${label}: ${passes} passes, ${rendered} on WebGPU`);
+    // One small layer, two blur passes and the destination. Allow an extra pass for AA.
+    if (
+      renderer === 'graphite' &&
+      name === 'wide shadow outside a scaled menu' &&
+      scale >= 1 &&
+      rendered > 5
+    )
+      wrong.push(`${label}: ${rendered} passes for a wide path shadow`);
     const row = (table[group] ??= { frames: 0, max: 0, 'past 32': 0, mean: 0, passes: 0 });
     row.frames++;
     const { webgpu } = measured;

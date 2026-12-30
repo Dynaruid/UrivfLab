@@ -581,7 +581,11 @@ export function createWebServices(
       options?.ownsDocument === true,
     );
     let stylesheetFont: ResourceId | undefined;
-    const services = {
+    // Graphite captures use RGBA. On a BGRA canvas they would compile different pipelines.
+    const gpu = (window.navigator as { gpu?: { getPreferredCanvasFormat(): string } }).gpu;
+    const warmUp =
+      identity.renderer === 'skia-graphite' && gpu?.getPreferredCanvasFormat() === 'rgba8unorm';
+    const services: ReturnType<typeof createWebServices>['services'] = {
       identity,
       readDefaultFont(assets: ReadonlyMap<string, ResourceId>) {
         const bundled = manifest.find((asset) => asset.kind === 'font' && assets.has(asset.id));
@@ -664,6 +668,26 @@ export function createWebServices(
           new RasterizationService(
             resources,
             {
+              ...(warmUp && services.clock.requestIdle
+                ? {
+                    scheduleShaderWarmUp(work: () => Promise<void>) {
+                      // The first opportunity can be the tail of the frame that mounted
+                      // the menu. Give it a few idle opportunities without forcing a frame.
+                      let attempts = 0;
+                      const run = (remaining: () => number) => {
+                        if (document.hidden) return;
+                        if (remaining() < 4) {
+                          if (++attempts < 3) services.clock.requestIdle?.(run);
+                          return;
+                        }
+                        void work().catch(
+                          recoveredErrorReporter(options?.reportError, 'shader warm-up'),
+                        );
+                      };
+                      services.clock.requestIdle?.(run);
+                    },
+                  }
+                : {}),
               rasterize: (capture, width, height) =>
                 backend.pictures.rasterize(capture, width, height),
               ...(backend.pictures.rasterizeAsync
@@ -754,7 +778,7 @@ export function createWebServices(
           }
         },
       },
-    } satisfies ReturnType<typeof createWebServices>['services'];
+    };
     display.setVisible(!document.hidden);
     listenForContext();
     return {

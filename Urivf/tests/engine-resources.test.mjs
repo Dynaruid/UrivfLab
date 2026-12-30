@@ -2,7 +2,10 @@
 // What a view of a Wasm renderer holds apart from its surfaces: images, image codecs, captures
 // and path queries, against each built module. Nothing here needs CanvasKit or a GPU.
 import assert from 'node:assert/strict';
+import { RasterizationService } from '@urivf/core/hosting/rasterization';
+import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { freezeFrame, resourceKey } from '@urivf/core/ui/frame';
+import { Paint } from '@urivf/core/ui/paint';
 import { Path } from '@urivf/core/ui/path';
 import { Rect } from '@urivf/core/ui/rect';
 import { RRect } from '@urivf/core/ui/rrect';
@@ -659,6 +662,43 @@ engineTest(
     assert.deepEqual([held.leases, held.returned, held.retained, held.disposed], [3, 3, 3, 3]);
   },
 );
+
+engineTest('shader warm-up draws once at idle and releases its capture', async (t, renderer) => {
+  const { resources, retired } = await open(t, renderer);
+  const registry = new ResourceRegistry();
+  resources.bind(registry);
+  const pending = [],
+    drawn = [];
+  resources.setCaptureTarget({
+    draw: (resource) => drawn.push(resourceKey(resource)),
+    read: () => assert.fail('warming a shader needs no readback'),
+  });
+  const service = new RasterizationService(
+    registry,
+    {
+      scheduleShaderWarmUp: (work) => pending.push(work),
+      rasterize: () => assert.fail('warm-up needs the asynchronous capture'),
+      rasterizeAsync: (...args) => resources.rasterizeAsync(...args),
+      dispose() {},
+    },
+    { bitmapCache: false },
+  );
+  const paint = (canvas) => canvas.drawPaint(new Paint({ color: 0xff008800 }));
+  service.warmUpShaders(8, 8, paint);
+  service.warmUpShaders(8, 8, paint);
+  assert.equal(pending.length, 1);
+  assert.deepEqual(drawn, []);
+  await pending.shift()();
+  assert.equal(drawn.length, 1);
+  assert.deepEqual(retired, drawn);
+  assert.deepEqual(resources.stats, empty);
+  service.warmUpShaders(8, 8, paint);
+  service.warmUpShaders(8, 8, () => assert.fail('view already closed'));
+  assert.equal(pending.length, 1);
+  await service.dispose();
+  await pending.shift()();
+  registry.dispose();
+});
 
 engineTest(
   'an asynchronous capture is drawn at once where a surface is open',
