@@ -20,6 +20,9 @@ export const graphite: WebEngine = Object.freeze<WebEngine>({
     surface: { webgpu: 'graphite-webgpu' },
   },
   sksl: true,
+  // On a 120 Hz phone, which asks for a frame every 8.3 ms, a frame of the home of a sample is
+  // reported 9.4 ms after it is submitted (Galaxy S25, Android WebView).
+  lateCompletion: ['webgpu'],
   textInks: graphiteTextInks,
   textInkOwner: graphiteTextInkOwner,
 });
