@@ -4,6 +4,12 @@
 
 이력의 PASS·PARTIAL·NO_ADOPTION·notVerified·공급 식별은 **당시 범위**이며 현재 제품의 재검증 결과가 아니다. 같은 `workN.md` 이름을 재사용한 문서도 날짜와 주제로 구분한다.
 
+## 2026-12-31 보관한 Graphite의 skia-wasm 교체 작업
+
+| 원문 | 작성·검증 (KST) | 요약 | 당시 판정 |
+| --- | --- | --- | --- |
+| `work7.md` | 12-30 원문 기준 / 12-29~30 구현·검증 | [Graphite를 npm의 skia-wasm으로 교체](26/12/30/work7-summary.md) | w7.1~w7.6 완료. Skia 컴파일 제거, 기능 회귀 검사 통과. 세 장면 중 Cupertino 홈만 성능 목표 미달 |
+
 ## 2026-12-29 보관한 femtovg·Graphite 렌더러와 Android 네이티브 뷰 작업
 
 12월 26~29일에 작성한 작업 문서 일곱 개를 작성일 폴더에 보관했다. 원문은 Git 리비전 `b6185be`에서 조회할 수 있다.
