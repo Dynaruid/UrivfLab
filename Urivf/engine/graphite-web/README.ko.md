@@ -10,6 +10,8 @@
 
 WebGPU와 WebAssembly 예외 처리가 필요합니다. `skia-wasm.wasm`은 예외 처리의 이전 방식 명령(`try`·`catch`)을 씁니다. 최저 브라우저 버전은 재지 않았고, 확인한 곳은 Windows의 Chromium 156과 WebView2(Edge 159)입니다. 모듈을 컴파일하지 못하는 브라우저는 `module`로, WebGPU가 없는 브라우저는 `webgpu-unavailable`로 실패합니다. SDK는 다른 프로필로 바꿔 열지 않습니다. 그런 브라우저에서도 열어야 하는 앱은 `ganesh-webgl2`를 함께 선언하고 프로필을 직접 고릅니다.
 
+Skia는 대상의 일부만 멀티샘플링으로 그릴 때 attachment 밖으로 나가는 viewport를 씁니다. WebGPU는 이를 허용하지만 WebKit(iOS 18.7의 Safari 27.2)은 거절하고 그 프레임 전체를 버려서, canvas에 이전 프레임이 남습니다. 텍스트 선택 툴바가 나타날 때 깜빡이는 것처럼 보이던 원인입니다. 패키지는 device를 열 때 이를 한 번 확인합니다. 그런 viewport를 거절하는 device에서는 [`viewport.ts`](src/viewport.ts)가 해당 패스를 viewport가 다 들어가는 크기의 텍스처에 인코딩하고, 렌더러 설명 끝에 `viewports kept inside attachments`가 붙습니다. 다른 브라우저에서는 Skia가 인코딩한 그대로 그립니다.
+
 ## 구성
 
 - [`src/loader.ts`](src/loader.ts)는 `@urivf/graphite-web/loader`로 내보내는 로더입니다. 런타임을 내려받아 파일마다 매니페스트와 대조하고, Wasm을 페이지당 한 번 컴파일한 뒤 표면과 뷰 자원 저장소를 엽니다. 함수가 femtovg 로더와 같아서 [SDK 클래스 한 벌](../../sdk/src/backends/browser/engine/backend.ts)이 둘 다 다룹니다.
@@ -76,7 +78,7 @@ npm run build --workspace @urivf/graphite-web
 필요한 것은 저장소 루트의 `npm ci`(`skia-wasm`은 이 패키지의 `devDependencies`입니다)와 Rust의 `wasm32-unknown-unknown` 타깃입니다. wasm-bindgen은 빌드가 고정한 버전을 설치합니다. WASI SDK, Python, ninja와 Skia 아카이브는 쓰지 않습니다.
 
 ```powershell
-node --test Urivf/tests/engine-display.test.mjs Urivf/tests/engine-resources.test.mjs Urivf/tests/engine-text.test.mjs Urivf/tests/graphite-text.test.mjs
+node --test Urivf/tests/engine-display.test.mjs Urivf/tests/engine-resources.test.mjs Urivf/tests/engine-text.test.mjs Urivf/tests/graphite-text.test.mjs Urivf/tests/graphite-viewport.test.mjs
 node Urivf/tests/graphite-lifetime.browser.mjs
 node Urivf/tests/graphite-text.browser.mjs
 node Urivf/tests/graphite-images.browser.mjs

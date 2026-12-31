@@ -10,6 +10,8 @@ The renderer is optional; `ganesh-webgl2` is the default profile. The Ganesh ren
 
 The renderer needs WebGPU and WebAssembly exception handling; `skia-wasm.wasm` uses the earlier instructions of exception handling (`try` and `catch`). No minimum browser version was measured: it has run in Chromium 156 and WebView2 (Edge 159) on Windows. A browser that cannot compile the module fails at `module`, and one without WebGPU at `webgpu-unavailable`. The SDK never opens another profile in its place. An app that must open there lists `ganesh-webgl2` too and chooses the profile itself.
 
+Skia draws a part of a target that needs multisampling with a viewport that reaches outside its attachment. WebGPU allows that, but WebKit (Safari 27.2 on iOS 18.7) refuses it and drops the whole frame, so the canvas shows an older one: a selection toolbar seemed to flicker as it appeared. The package asks the device once when it opens. On a device that refuses such a viewport, [`viewport.ts`](src/viewport.ts) encodes those passes on a texture large enough for the viewport, and the description of the renderer ends with `viewports kept inside attachments`. Other browsers draw as Skia encodes.
+
 ## Contents
 
 - [`src/loader.ts`](src/loader.ts) is the loader, exported as `@urivf/graphite-web/loader`. It fetches the runtime, checks each file against the manifest, compiles the Wasm once per page and opens surfaces and view resource stores. Its functions are those of the femtovg loader, and [one set of SDK classes](../../sdk/src/backends/browser/engine/backend.ts) drives either.
@@ -76,7 +78,7 @@ npm run build --workspace @urivf/graphite-web
 This needs `npm ci` at the repository root (`skia-wasm` is one of the `devDependencies` of this package) and the `wasm32-unknown-unknown` target of Rust. The build installs the pinned wasm-bindgen itself. No WASI SDK, Python, ninja or Skia archive is used.
 
 ```powershell
-node --test Urivf/tests/engine-display.test.mjs Urivf/tests/engine-resources.test.mjs Urivf/tests/engine-text.test.mjs Urivf/tests/graphite-text.test.mjs
+node --test Urivf/tests/engine-display.test.mjs Urivf/tests/engine-resources.test.mjs Urivf/tests/engine-text.test.mjs Urivf/tests/graphite-text.test.mjs Urivf/tests/graphite-viewport.test.mjs
 node Urivf/tests/graphite-lifetime.browser.mjs
 node Urivf/tests/graphite-text.browser.mjs
 node Urivf/tests/graphite-images.browser.mjs

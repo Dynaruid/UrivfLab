@@ -30,6 +30,7 @@ import type { RuntimeProgram } from './paint.ts';
 import { GraphiteResources } from './resources.ts';
 import { checkSkiaModule, Skia, skiaWasm } from './skia.ts';
 import { GraphiteSurface } from './surface.ts';
+import { legalizeViewports, refusesOutsideViewport } from './viewport.ts';
 
 /** The default export of `skia-wasm.js`: Emscripten's module factory. */
 export type SkiaFactory = (options: object) => Promise<unknown>;
@@ -248,6 +249,15 @@ export class GraphiteRuntime implements EngineRuntime {
       throw new Failure('webgpu-device', 'The WebGPU adapter gave no device', { cause: error });
     }
     quietQueue(device);
+    // Skia draws with viewports that reach outside their attachment, and WebKit drops the
+    // whole frame of one.
+    let inside = false;
+    try {
+      inside = await refusesOutsideViewport(device);
+      if (inside) legalizeViewports(device);
+    } catch {
+      // The device was lost while it was asked: opening goes on and finds that out.
+    }
     const format = gpu.getPreferredCanvasFormat();
     if (format !== 'bgra8unorm' && format !== 'rgba8unorm') {
       device.destroy();
@@ -287,6 +297,7 @@ export class GraphiteRuntime implements EngineRuntime {
       info?.architecture,
       info?.device,
       info?.description,
+      inside && 'viewports kept inside attachments',
     ]
       .filter((part) => part)
       .join(' ');
