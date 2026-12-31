@@ -1,0 +1,139 @@
+# work. Urivf 셰이더를 WGSL로 통일하고 빌드 전에 자동 컴파일하기
+
+2026-12-31 KST · UrivfLab · 검토 기준 `main`의 `b6c61cf` · **계획 작성 완료, 구현·실행 검증 미착수**
+
+**개발자는 효과당 WGSL 원본과 효과 정의만 관리한다.** SDK와 앱의 기존 빌드 명령을 실행하면 필요한 셰이더와 바인딩을 먼저 생성한다. 셰이더를 고친 뒤 개발자가 변환 명령을 따로 실행하거나 SkSL과 WGSL 양쪽에 같은 수식을 반영할 일이 없어야 한다.
+
+**변환기 수정 범위** — w1~w5 전 과정에서 WGSL 전환에 필요하면 [Urivf.Wgsl](tools/Urivf.Wgsl)과 [Urivf.FrameworkToTypeScript](tools/Urivf.FrameworkToTypeScript) 자체를 수정할 수 있다. 변환 규칙, 코드 생성기, 템플릿, 바인딩·자산 매핑, 생성물 검사와 관련 테스트까지 포함한다. 기존 변환 결과가 전환을 가로막으면 원인이 되는 생성 규칙을 고치고 해당 산출물을 다시 만든다.
+
+| 단계 | 작업 | 완료를 판단할 결과 | 상태 |
+| --- | --- | --- | --- |
+| w1 | WGSL에서 SkSL을 생성하는 경로 구현 | Graphite 그림자와 두 Skia 렌더러의 필터·합성 확인 | 미착수 |
+| w2 | SDK·패키지·앱 빌드에 자동 생성 연결 | 초기 빌드, 변경분 재생성, 설치형 CLI, 개발 서버 갱신 확인 | 미착수 |
+| w3 | Core와 렌더러 전환 | 공용 블러·합성·Graphite 그림자가 생성물 사용 | 미착수 |
+| w4 | Flutter 변환기·Material·샘플·테스트 전환 | 재생성 후에도 WGSL 단일 원본 유지 | 미착수 |
+| w5 | 기존 생성 경로 정리와 제품 검증 | 패키지 공급, 네 렌더 프로필, 화면 회귀 결과 기록 | 미착수 |
+
+**다음 작업은 w1이다.** `shadow_falloff`의 기존 계산식을 WGSL로 옮겨 생성한 SkSL을 [Graphite 그림자](Urivf/engine/graphite-web/src/shadow.ts)에 연결한다. 이어서 `probe`와 `backdrop_mix`로 행렬과 자식 셰이더를 검증한다. 이후 각 효과의 소비자를 옮기고 같은 단계에서 해당 SkSL 원본을 제거한다.
+
+## 1. 전환 범위와 실행 방식
+
+`.sksl` 원본은 제품·샘플 13개와 테스트 4개가 있다. `variable_blur_ramp`는 공통 함수이므로 파일 수와 실제 실행 프로그램 수는 다르다. [Core의 공용 모듈](Urivf/src/ui/skia-shaders.ts)을 계속 사용하고, 두 Skia 패키지에 같은 효과를 따로 생성하지 않는다.
+
+| 프로필 | 전환 후 실행 경로 |
+| --- | --- |
+| `ganesh-webgl2` | CanvasKit의 페인트·레이어·내장 효과는 생성된 SkSL을 `RuntimeEffect.Make`에 전달한다. 디스플레이 배경의 기존 WebGL2 효과는 생성된 GLSL ES 3.00을 쓴다. |
+| `graphite-webgpu` | Skia의 그림자 메시·페인트·자식 셰이더 합성에는 생성한 SkSL을 쓴다. 독립 WGSL 효과는 기존 [WebGPU 패스](Urivf/engine/graphite-web/src/passes.ts)에서 실행한다. |
+| `femtovg-webgpu` | WGSL과 생성된 바인딩 정보를 wgpu에 전달한다. |
+| `femtovg-webgl2` | 같은 WGSL을 wgpu의 WebGL2 경로로 전달한다. Ganesh용 GLSL을 이 경로에 넣지 않는다. |
+
+- 기본 `ganesh-webgl2`, 앱의 `renderProfiles` 선택과 복수 프로필 구성을 유지한다. 사용하지 않는 렌더러를 새로 설치하거나 효과가 실패했을 때 렌더러를 바꾸지 않는다.
+- [Skia RuntimeEffect](https://skia.org/docs/user/sksl/)는 도형의 로컬 좌표와 다른 셰이더를 받아 Skia의 그리기 과정에 참여한다. 이 동작을 유지하기 위해 SkSL은 **자동 생성된 런타임 입력**으로 남긴다. [Ganesh의 레이어 처리](Urivf/engine/skia-web/src/scene-effects.ts)와 [Graphite의 텍스트·레이어 제약](Urivf/sdk/src/backends/browser/graphite/support.ts)을 고려해 기존 그리기를 일괄적으로 화면 전체 패스로 바꾸지 않는다.
+- 빌드 시 WGSL 검사, 대상별 소스 생성, 입출력 배치 계산과 패키징을 완료한다. 실제 기기의 [WebGPU 모듈·파이프라인 생성](https://www.w3.org/TR/webgpu/#shader-module-creation), WebGL2 링크, Skia 효과 컴파일과 캐시는 실행 시 남는다. 첫 프레임 지연 해소는 별도로 측정해야 한다.
+
+## 2. w1 — 빌드 컴파일러와 효과 정의
+
+### 컴파일러
+
+현재 [Urivf.Wgsl CLI](tools/Urivf.Wgsl/cli.ts)는 `validate`, `compile`, `module`을 제공한다. `webgl2-fragment`를 필수로 받고 Naga로 GLSL ES를 만든 뒤 [바인딩](tools/Urivf.Wgsl/webgl2.ts)을 추출한다. [Naga 출력 형식](https://docs.rs/naga/latest/naga/back/index.html)에 SkSL은 없다. 이번 작업에서 가장 먼저 해결할 부분이다.
+
+1. `tools/Urivf.Wgsl` 아래에 Naga의 WGSL 파서와 검증된 중간 표현을 사용하는 **빌드 전용 SkSL 출력기**를 둔다. 현재 `naga-wasi-cli`는 변환 결과 파일만 주므로 중간 표현이 필요한 부분은 Rust의 `naga` 라이브러리를 직접 사용하고 Node가 호출하는 WASM으로 배포한다. 빌드 도구와 앱 런타임의 의존성을 분리한다.
+2. 최초 지원 범위는 저장소 효과에 필요한 벡터·행렬·함수·분기·범위가 정해진 반복문·수학 함수·색상·자식 샘플링이다. 타입과 평가 순서를 보존하고, 선택한 진입점에서 쓰는 함수와 자원만 내보낸다. GLSL 문자열의 정규식 치환이나 효과 이름별 SkSL 본문 삽입에 의존하지 않는다.
+3. 기존 WGSL → WebGL2 경로와 CLI 사용법을 유지한다. SkSL이 필요한 진입점에만 변환 가능한 문법을 적용한다. 지원하지 않는 연산, 바인딩 누락, 잘못된 진입점은 파일·위치·대상·사유를 포함한 빌드 오류로 돌려준다. 자동으로 원본 이미지를 통과시키거나 지난 생성물을 채택하지 않는다.
+
+### 원본과 생성물
+
+- 소유 패키지 또는 앱의 `assets/shaders`에 `*.wgsl`과 `*.effect.json`을 둔다. 기존 `assetId`, `entryPoint`, `requiredBackends`를 유지하고, 새 정의에는 원본 상대 경로, Skia 출력 여부, 좌표 종류, 순서가 있는 자식 입력을 명시할 수 있게 한다. 동일 WGSL의 여러 진입점은 정의별로 독립 컴파일한다. 기존 정의 해석과 새 형식을 구분한다.
+- **페인트·필터**는 로컬 좌표를 받는 WGSL 함수에 계산을 둔다. WGSL 패스는 UV와 프레임 정보로 로컬 좌표를 만들고 SkSL은 `main`이 받는 좌표를 쓴다. 입력 이미지의 로컬 좌표 샘플은 WGSL에서 해당 이미지의 UV로, SkSL에서 해당 자식의 `eval(point)`로 변환한다. 이미지별 변환, 위아래 방향, 픽셀 중심, 경계 처리와 미리 곱한 알파를 명시한다.
+- **메시**는 보간된 정점 좌표를 그대로 사용한다. **합성**은 `original/filtered` 또는 `fine/coarse` 순서로 자식 둘을 받는다. 자식은 또 다른 Skia 셰이더일 수 있다. 이를 임시 텍스처로 강제 변환하지 않는다. 두 입력은 우선 Skia 출력에만 필요하다. 기존 단일 입력 WGSL·WebGL2 실행 경로에는 지원하지 않는 다중 입력 프로그램을 보내지 않는다.
+- WGSL 구조체 오프셋, GLSL `std140` 오프셋·행렬 간격, SkSL의 평탄화한 float 순서·개수와 자식 순서를 같은 정의에서 산출한다. 실제로 필요한 대상만 생성한다. Skia 전용 효과에도 GLSL 출력을 강제하는 현재 검사를 분리한다.
+- 출력 모듈은 필요한 WGSL·GLSL·SkSL, 진입점과 바인딩을 묶는다. 기존 `EffectAsset`과 `WgslEffectAsset`의 해석을 유지하고 Skia 출력은 별도 필드로 구분한다. 스칼라 배열과 파라미터 바이트를 구분하며 기존 [효과 직렬화](Urivf/src/ui/webgl2-effect.ts)의 오프셋과 길이 제한을 검사한다.
+
+**w1 완료 기준** — `shadow_falloff`의 6개 float와 메시 좌표, `probe`의 2×2 행렬과 녹색 채널 배율 1개, `backdrop_mix`의 두 자식과 투명도 1개를 검증한다. 공용 효과는 Ganesh와 Graphite에서 각각 컴파일하고, 그림자는 Graphite의 실제 메시로 그려 Ganesh의 `drawShadow`와 비교한다. 지원하지 않는 WGSL 예제는 지정한 대상에서만 명확히 실패해야 한다.
+
+**변환기가 지원하지 않는 효과** — 좌표 변환이나 자식 입력이 보존되지 않으면 파서·중간 표현·출력기·바인딩 중 의미가 달라지는 지점을 찾아 수정하고 해당 효과를 다시 생성해 검증한다. 두 입력 합성에 별도 GPU 패스가 필요해지는 경우에는 패스 수와 픽셀 차이를 확인한다. 실제 제약이 남은 효과만 기존 경로를 유지하고 미완료 사유를 기록한다.
+
+## 3. w2 — 빌드 전 작업과 공급
+
+공통 생성 함수를 SDK 빌드와 설치된 앱 CLI 양쪽에서 호출한다. 일반 빌드에 별도의 수동 명령이 필요하지 않아야 한다.
+
+| 진입점 | 연결할 위치와 동작 |
+| --- | --- |
+| `npm run build:sdk`, 개별 패키지 `build`·`prepack` | [build-sdk.mjs](Urivf/eng/build-sdk.mjs)와 개별 빌드가 만나는 [buildWorkspacePackage](Urivf/eng/build-packages.mjs)에서 `buildPackage`가 입력을 계산하기 전에 소유 패키지의 효과를 생성한다. |
+| SDK 공급·샘플 준비 | [prepare-sample.mjs](Urivf/eng/prepare-sample.mjs)는 `npm pack --ignore-scripts`를 사용한다. 빌드를 생략하는 경로도 원본과 생성물의 일치를 확인한 뒤 압축한다. |
+| 앱 `prepare`·`build`·`pack`·`run` | [web-runner.mjs](Urivf/sdk/tooling/cli/src/web-runner.mjs)의 준비 단계와 `publishFrontend`에서 `frontendInputs`와 캐시 판정 전에 처리한다. [Tauri](Urivf/sdk/tooling/cli/src/tauri-runner.mjs)가 공유하는 native 경로와 기존 산출물만 사용하는 경로를 구분한다. |
+| 앱 `dev` | `openVite` 전에 최초 생성하고 [Vite 감시 경로](Urivf/sdk/tooling/vite/src/config.mjs)에 원본·정의·공통 함수의 추가·변경·삭제를 연결한다. 생성물 변경으로 다시 컴파일되는 순환을 막고 오류 수정 후 화면을 갱신한다. |
+| 테스트·직접 타입 검사 | 생성물이 없는 체크아웃에서도 테스트용 효과와 타입을 준비한다. 브라우저 테스트의 직접 진입점과 앱 `typecheck`에서도 수동 사전 생성이 필요 없는지 확인한다. |
+
+**배포 방식.** 현재 CLI는 저장소 상대 경로로 `publication.mjs`를 불러온다. 컴파일 라이브러리를 분리하고 설치형 `@urivf/cli`에 실행 가능한 JS와 컴파일러 WASM, 필요한 의존성·라이선스를 함께 공급한다. 설치한 앱에서 저장소의 `tools`, Rust 툴체인 또는 전역 명령을 찾지 않게 한다. 셰이더가 없는 앱은 컴파일러를 로드하지 않는다. 브라우저·WebView 번들에는 컴파일러가 들어가지 않는다.
+
+**생성물과 캐시.**
+
+예를 들어 Core의 `assets/shaders/bounded_blur.wgsl`과 `bounded_blur.effect.json`을 읽어 `src/ui/effects/bounded-blur.effect.ts` 하나를 생성한다. [기본 프로그램 등록](Urivf/src/ui/builtin-effects.ts)은 여기서 WGSL과 배치를, [이미지 필터](Urivf/src/ui/image-filter-shaders.ts)는 같은 모듈에서 SkSL을 읽는다. 이 경로가 전환된 뒤에는 `bounded_blur.sksl`을 별도로 배포하지 않는다.
+
+1. SDK는 기존 `src/ui/effects/*.effect.ts` 방식을 활용하고 패키지·앱은 소유자별 생성 디렉터리에서 정적 import할 수 있게 한다. 생성 경로는 효과 정의에서 결정한다. 개발자가 `dist/*.js` 경로를 관리하지 않는다. 자동 생성 파일은 원본 탐색에서 제외한다.
+2. [패키지 입력](Urivf/eng/package-build-inputs.mjs)과 [앱 입력](Urivf/sdk/tooling/cli/src/frontend-inputs.mjs)에 원본·공통 함수·정의·진입점·대상·컴파일러 버전과 실제 바이너리·변환 규칙을 반영한다. 변경이 없으면 컴파일과 파일 쓰기를 생략한다. 한 원본을 공유하는 효과는 함께 무효화한다.
+3. [공급 검사](Urivf/eng/package-source-inputs.mjs)를 확장해 원본 → 생성 모듈 → 배포 JS의 일치를 확인한다. 삭제한 효과의 소유 생성물만 정리한다. 경로 이탈, 심볼릭 링크 우회, 출력 충돌과 수동 파일 덮어쓰기를 차단한다.
+4. 기존 빌드 잠금 안에서 임시 위치에 생성해 검증 후 교체한다. 실패·취소 시 불완전한 결과를 배포하지 않는다. 임시 파일과 이전 출력은 `finally`에서 정리한다.
+
+**w2 완료 기준** — 최초 빌드 성공, 같은 입력으로 재빌드 시 셰이더 컴파일 0회, WGSL만 수정해도 재생성, 정의·공통 함수 변경과 원본 삭제 반영, 오류 후 정상 복구를 확인한다. SDK를 설치한 샘플에서 Web과 Tauri 프런트엔드가 같은 생성 절차를 사용해야 한다.
+
+## 4. w3 — Core와 렌더러 전환
+
+[공용 모듈](Urivf/src/ui/skia-shaders.ts)과 [이미지 필터 모듈](Urivf/src/ui/image-filter-shaders.ts)의 내부 진입점은 유지한다. 각 렌더러의 리소스 수명, 캡처 범위와 패스 순서를 유지하면서 직접 읽던 SkSL을 생성된 값으로 교체한다.
+
+| 기존 SkSL 원본 | WGSL 전환 시 보존할 동작 |
+| --- | --- |
+| `bounded_blur` | [기존 WGSL](Urivf/assets/shaders/bounded_blur.wgsl)의 25개 샘플과 9개 float를 사용한다. Skia의 경계 판정 보정과 WGSL의 픽셀 중심 복원을 각각 유지한다. 보정값이 실제 샘플 위치를 옮기면 안 된다. |
+| `passthrough`, `backdrop_mix` | 한 자식의 원본 반환과 두 자식의 투명도 혼합을 구분한다. 배경 불투명도 0·중간·1, 격리 레이어, 기존 명시적 대체 동작을 확인한다. |
+| `variable_blur_ramp`, `variable_blur`, `variable_blur_mix` | 위치별 sigma 계산을 공통 WGSL 함수로 둔다. 방향별 Gaussian, 빠른 샘플 쌍, sigma 상한, 선형·분산 보간을 각각 보존한다. 문자열로 공통 코드를 이어 붙이는 부분을 제거한다. |
+| `blur_resample` | Skia의 축소·확대 탭과 가중치, 홀수 크기 반올림, Dual Kawase 복원 단계를 보존한다. 기존 femtovg의 가중 리샘플링과 다른 연산에는 별도 WGSL 진입점을 둔다. |
+| Graphite `shadow_falloff` | Graphite 패키지가 소유한다. 색상 4개, 보정 계수와 테이블 선택값을 순서대로 바인딩한다. 128단계 감쇠 계산, 주변광·직사광 메시, 복잡한 경로의 블러 처리, Ganesh의 기존 `drawShadow` 호출은 유지한다. |
+
+**가변 블러에서 특히 주의할 점.** [Ganesh](Urivf/engine/skia-web/src/variable-blur.ts)와 [Graphite](Urivf/engine/graphite-web/src/variable-blur.ts)는 서로 다른 레벨을 자식으로 혼합한다. [femtovg](Urivf/engine/femtovg-web/rust/effect.rs)는 각 레벨에 가중치를 곱해 더하며 `dualKawase`도 Gaussian 레벨로 처리한다. 따라서 파일 이름이 같은 WGSL을 그대로 연결하면 결과가 달라진다. 공통 수식은 공유하되 실제 연산이 다른 패스는 각자의 입력과 알고리즘을 보존한다. 동일한 float 개수만으로 호환성을 판단하지 않는다.
+
+### 런타임 연결
+
+- [RuntimeShader](Urivf/src/ui/shader.ts)와 [ImageFilter](Urivf/src/ui/image-filter.ts)가 생성한 효과 하나에서 필요한 SkSL·GPU 프로그램·uniform 정보를 가져오게 한다. 저장소 안의 호출자는 SkSL 문자열과 대응 WGSL 자산을 각각 전달하지 않는다. 기존 외부 호출 형식과 WGSL 전용 효과의 작동은 유지한다.
+- [프레임 인코딩](Urivf/src/ui/paint-effects-wire.ts)의 레코드 수 계산과 실제 기록에 같은 선택 조건을 사용한다. SkSL 가능 여부와 `gpuInput` 바이트 경로를 구분한다. WebGL2 배경, 격리 자식, 텍스트·레이어 페인트, 네이티브 뷰 전경을 확인한다.
+- [기본 프로그램](Urivf/src/ui/builtin-effects.ts)의 ID 1~7과 앱 시작 ID 16, [SkSL 길이 제한](Urivf/src/ui/paint-effects-data.ts) 16,384자, WebGL2 직렬화 16,384자, GPU 프로그램 65,536자 제한을 유지한다. 변환 결과를 프레임마다 다시 조립하지 않는다.
+- 이미 WGSL인 내장 Gaussian·색상·행렬·형태학 효과도 w2의 생성 절차에 넣는다. [Graphite](Urivf/engine/graphite-web/src/passes.ts)와 [femtovg](Urivf/engine/femtovg-web/rust/passes.rs)의 인라인 WGSL 중 동일한 전체 화면 정점·캡처 코드는 공통 `.wgsl` 원본으로 빼고, femtovg 합성은 전용 파일로 둔다. 이들은 엔진 내부 정점·캡처 프로그램이므로 일반 단일 입력 효과 정의와 구분한다. TS 임베딩과 Rust `include_str!` 양쪽의 변경 감지에 넣고 [WASM 빌드 입력](Urivf/eng/build-femtovg.mjs)에도 포함한다.
+
+**w3 완료 기준** — 기본 블러와 `full`, `adaptive`, `fastAdaptive`, `quarter`, `dualKawase`가 전환 전 각 프로필의 결과를 유지한다. 수평·수직·역방향, 경계, 회전과 배율 변화에서 기존 픽셀 검사를 통과한다. 셰이더 전환만으로 추가된 화면 전체 패스, CPU 픽셀 읽기, 프레임당 재컴파일이 없어야 한다.
+
+## 5. w4 — Flutter 변환기·Material·샘플·테스트 전환
+
+Flutter 원본을 갱신할 때는 [InkSparkle 생성기](tools/Urivf.FrameworkToTypeScript/generate-ink-sparkle-shader.mjs)가 WGSL과 효과 정의를 출력하도록 바꾼다. [디자인 패키지 매핑](tools/Urivf.FrameworkToTypeScript/design-package-plan.mjs)과 [생성물 목록](tools/Urivf.FrameworkToTypeScript/design-inventory.mjs)도 새 경로를 참조하도록 맞춘다. 일반 SDK·앱 빌드는 저장소의 WGSL을 입력으로 사용하며 Flutter 변환기를 매번 실행하지 않는다.
+
+| 대상 | 작업 | 확인할 결과 |
+| --- | --- | --- |
+| [Material InkSparkle](packages/material/src/ink-sparkle.ts) | `ink_sparkle`을 WGSL로 옮긴다. [기존 변환기](tools/Urivf.FrameworkToTypeScript/generate-ink-sparkle-shader.mjs)와 [출처 기록](tools/Urivf.FrameworkToTypeScript/data/work8/w11-sparkle-shader-ownership.json)의 소유 관계를 함께 갱신한다. Flutter 원본 리비전·저작권·라이선스를 유지한다. | 임시 Flutter 체크아웃 없이 빌드된다. 28개 float 순서와 고정 시드에서 터치 반경, 파동, 반짝임과 종료 시점이 유지된다. 테스트는 `InkSparkle`을 직접 선택한다. |
+| [Shallow Water](sample/urivf-shallow-water-app/assets/shaders) | `sand`, `float`, `seabed`의 WGSL을 기준으로 Skia 출력을 만든다. `sksl-counterparts.ts`와 `?raw` 이중 import를 제거한다. 수면·모래 조명은 `shallow-water.wgsl`의 서로 다른 진입점으로, 포인터 효과는 별도 원본으로 등록한다. | 모래·튜브·조명·조개·밸브·굴절을 확인한다. [앱의 compactFragment](sample/urivf-shallow-water-app/src/shallow-water.ts)가 하던 불필요한 코드 제거를 빌드로 옮겨 프레임 용량을 지킨다. |
+| [Testbed 3](sample/urivf-testbed-app-3/src/scene-effects.ts) | `tint.sksl`과 `tint-counterpart.wgsl`을 하나로 통합한다. 별도의 배경용 `tint`는 파라미터가 다르므로 독립 효과로 유지하고 앱 소유 원본에서 빌드한다. | 격리된 자식의 색 변환, 가변 블러, 디스플레이 배경 효과가 각각 동작한다. 앱 설치본에서 저장소의 `tools` 경로에 의존하지 않는다. |
+| [테스트 효과 4개](Urivf/tests/effects) | `probe`, `quadrants`, `white`를 WGSL에서 생성한다. `invalid.sksl`은 테스트에서 정상 생성물을 의도적으로 손상시켜 대체한다. | 잘못된 WGSL의 빌드 실패와 잘못된 SkSL의 실행 시 거절을 각각 검사한다. 직전 프레임 보존과 다음 정상 프레임 복구를 확인한다. |
+
+**w4 완료 기준** — 동일한 Flutter 입력으로 재생성한 뒤 생성기의 `--check`가 통과하고 `.sksl` 원본이나 과거 import가 다시 생기지 않는다. 각 앱은 WGSL과 효과 정의만 있는 상태에서 빌드된다. 생성한 GLSL, 바인딩 JSON, 효과 TS와 매니페스트의 수동 동기화가 필요 없다.
+
+## 6. w5 — 정리와 최종 판정
+
+### 기존 경로 제거
+
+- 전환한 효과의 `.sksl` 원본이 남지 않았는지 확인하고 `*.sksl` 모듈 선언, `.sksl?raw` import, SkSL 전용 [임베딩 도구](Urivf/eng/shader-assets.mjs)와 남은 호출을 정리한다. 생성한 SkSL을 사용하는 런타임과 진단은 유지한다.
+- [공급 테스트](Urivf/tests/render-supply.test.mjs)는 WGSL 원본 소유자, 실제 생성물, 렌더러별 의존성, 중복 방지를 검증하게 바꾼다. 패키지 `files`, `public-entries.json`, 생성된 exports, 배포 도구 및 사용 문서를 동기화한다. 이전 생성 디렉터리는 도구 소유가 확인된 항목만 제거한다.
+- SDK·앱의 git 추적 대상에서 수동 재생성하던 결과물을 정리한다. 필요한 생성 모듈은 패키지 소스맵 검사와 배포에 포함한다. 빌드한 앱의 자산 목록에는 원본·중간 파일·컴파일 도구가 불필요하게 실리지 않도록 한다.
+
+### 검증 순서
+
+구현한 단계에 해당하는 검사부터 실행한다. 코드와 호출 경로를 먼저 분석하고 실패 원인을 좁힌 뒤 필요한 사례만 재실행한다.
+
+| 구분 | 확인 방법 | 통과 기준 |
+| --- | --- | --- |
+| 컴파일러·빌드 | `npm run build:sdk`, 개별 Core·Graphite·Ganesh·Material 빌드, 설치된 앱의 개발·릴리스 빌드 | w1~w2의 생성·캐시·실패 복구 조건을 충족한다. SDK 압축 파일과 설치본에서 올바른 생성물이 로드된다. |
+| Node | `node --test --test-timeout=1200000 Urivf/tests/render-supply.test.mjs Urivf/tests/variable-blur.test.mjs Urivf/tests/femtovg-wire.test.mjs`와 추가한 컴파일러 테스트 | 정의 오류·바인딩·직렬화·블러·패키지 검사 통과 |
+| Chromium | `Urivf/tests/graphite-effects.browser.mjs`, `femtovg-ganesh.browser.mjs shadows --renderer graphite`, `femtovg-surfaces.browser.mjs`의 기본 실행과 `--renderer graphite` 실행 | 기존 허용 오차 유지, SkSL과 WGSL 각각의 실행 확인, 잘못된 프로그램 거절 후 복구 |
+| 실제 앱 | Testbed 3의 Scene Effects, Cupertino 2의 Variable Blur와 메뉴 그림자, Shallow Water, 고정 시드 InkSparkle | Windows Chromium에서 네 프로필을 확인한다. Windows WebView2와 Android 앱은 실행한 프로필·장면과 미확인 항목을 별도로 기록한다. |
+| 비용 | 같은 기기·프로필·배율에서 전환 전후 첫 표시, 반복 프레임의 프로그램 생성 횟수·패스 수, 번들 크기와 재빌드 횟수 비교 | 반복 프레임에 새 컴파일이나 GPU에서 CPU로의 픽셀 복사가 없고, 크기·시간 변화는 수치와 원인을 남긴다. |
+
+테스트별 제한 시간은 20분으로 두고 반복은 통상 30회 이내로 한다. 현재 출력만 보관하며 임시 검증 폴더, 브라우저 프로필, 이전 패키지와 로그를 누적하지 않는다. 기기를 사용할 수 없으면 해당 검증을 미확인으로 표시한다. 독립 도구 검사 결과와 실제 앱 결과를 구분한다.
+
+**완료 보고**에는 w1~w5 상태, 남은 직접 작성 SkSL 수, 캐시 적중·재생성 사례, 프로필별 화면 결과와 미확인 기기를 기록한다. 최종 목표는 직접 관리하는 SkSL **0개**, 수동 셰이더 빌드 단계 **0개**다.
