@@ -16,6 +16,7 @@
 // A mesh carries, where Skia's carries a color or a falloff vector, coordinates a runtime
 // shader reads: the shader is Ganesh's falloff table and Skia's Gaussian color filter.
 import type { PathSnapshot } from '@urivf/core/ui/path';
+import falloff from '../assets/shaders/shadow_falloff.sksl';
 import type { RuntimeProgram } from './paint.ts';
 import { nativePath } from './path.ts';
 import type { Skia } from './skia.ts';
@@ -24,20 +25,6 @@ import type { Skia } from './skia.ts';
 const nearlyZero = 1 / 4096;
 /** The light Flutter casts shadows with: from above the top edge, 800 wide at 600 high. */
 const lightRadius = Math.fround(800 / 600);
-
-/**
- * `correction * (1 - |p|)` is how far into the shadow a point is, from 0 at its rim to 1.
- * With `table`, that is read as Ganesh reads its 128 texel falloff texture.
- */
-const falloff = `uniform float4 color;
-uniform float correction;
-uniform float table;
-half4 main(float2 p) {
-  float t = clamp(correction * (1.0 - length(p)), 0.0, 1.0);
-  t = mix(t, clamp((t * 128.0 - 0.5) / 127.0, 0.0, 1.0), table);
-  float left = 1.0 - t;
-  return half4(color * (exp(-4.0 * left * left) - 0.018));
-}`;
 
 /** What a shadow needs of the surface that draws it. */
 export interface ShadowHost {

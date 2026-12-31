@@ -19,8 +19,7 @@ import type {
   VariableBlurFilterSnapshot,
 } from '@urivf/core/ui/paint-effects-data';
 import type { PaintCommand, PaintFrame, ResourceId } from '@urivf/core/ui/types';
-import backdropMix from '../assets/shaders/backdrop_mix.sksl';
-import boundedBlur from '../assets/shaders/bounded_blur.sksl';
+import { backdropMix, boundedBlurSource } from '@urivf/core/internal/ui/skia-shaders';
 import type { GpuTexture } from './gpu.ts';
 import { Arena, imageFilter, nativePaint, PaintError, rgba, sampling } from './paint.ts';
 import type { PaintSources, RuntimeProgram } from './paint.ts';
@@ -511,7 +510,7 @@ function inspectPaint(
         stats.builtins++;
         break;
       case 'bounded':
-        checkSksl(library, boundedBlur, 9, 1, true);
+        checkSksl(library, boundedBlurSource, 9, 1, true);
         stats.builtins++;
         break;
       case 'variable':
@@ -1374,7 +1373,7 @@ export class Painter implements PaintSources, ShadowHost {
         const { x, y, width, height } = effect.bounds;
         const { sigmaX: sx, sigmaY: sy } = effect;
         shader = this.runtime(
-          boundedBlur,
+          boundedBlurSource,
           [x, y, width, height, sx, sy, sx, sy, -1],
           [sampled()],
           true,

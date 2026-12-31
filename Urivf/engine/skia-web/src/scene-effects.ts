@@ -12,7 +12,7 @@ import { boundedBlur } from '@urivf/core/ui/image-filter';
 import type { PaintFrame, Rect } from '@urivf/core/ui/types';
 import type { ImageFilterSnapshot, RuntimeFilterSnapshot } from '@urivf/core/ui/paint-effects-data';
 import type { RuntimeProgramCache } from '@urivf/core/hosting/runtime-program-cache';
-import backdropMix from '../assets/shaders/backdrop_mix.sksl';
+import { backdropMix } from '@urivf/core/internal/ui/skia-shaders';
 import { createVariableBlurShader } from './variable-blur.ts';
 import type { BackdropPixels } from './webgl2-backdrop.ts';
 

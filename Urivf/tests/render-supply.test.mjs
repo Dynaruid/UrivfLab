@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import * as sksl from '@urivf/core/internal/ui/skia-shaders';
+import { variableBlurSources } from '../engine/graphite-web/dist/variable-blur.js';
 import { webRenderProfiles } from '../sdk/dist/runtime/render-profiles.js';
 import {
   defaultWebProfile,
@@ -165,24 +167,22 @@ test('urivf create installs the renderer of the profiles it is given', (t) => {
   assert.throws(() => created('Unknown', ['femtovg-metal']));
 });
 
-test('the Graphite package carries the SkSL it shares with Ganesh, byte for byte', () => {
-  // A package embeds shaders of its own folder alone, so these are copies. The two renderers
-  // draw an effect alike only while they run the same source.
-  const sources = {
-    'backdrop_mix.sksl': 'engine/skia-web/assets/shaders',
-    'blur_resample.sksl': 'engine/skia-web/assets/shaders',
-    'variable_blur.sksl': 'engine/skia-web/assets/shaders',
-    'variable_blur_mix.sksl': 'engine/skia-web/assets/shaders',
-    'variable_blur_ramp.sksl': 'engine/skia-web/assets/shaders',
-    'bounded_blur.sksl': 'assets/shaders',
+test('Core embeds the shared SkSL once for Ganesh and Graphite', () => {
+  const asset = (name) => {
+    const file = `assets/shaders/${name}.sksl`;
+    for (const renderer of ['skia-web', 'graphite-web'])
+      assert.ok(
+        !fs.existsSync(path.join(urivf, 'engine', renderer, file)),
+        `${renderer} copies ${file}`,
+      );
+    return fs.readFileSync(path.join(urivf, file), 'utf8');
   };
-  const copies = path.join(urivf, 'engine/graphite-web/assets/shaders');
-  assert.deepEqual(fs.readdirSync(copies).sort(), Object.keys(sources).sort());
-  for (const [name, folder] of Object.entries(sources))
-    assert.ok(
-      fs
-        .readFileSync(path.join(copies, name))
-        .equals(fs.readFileSync(path.join(urivf, folder, name))),
-      `${name} differs from ${folder}`,
-    );
+  assert.equal(sksl.backdropMix, asset('backdrop_mix'));
+  assert.equal(sksl.boundedBlurSource, asset('bounded_blur'));
+  assert.equal(sksl.passthrough, asset('passthrough'));
+  assert.equal(sksl.resample, asset('blur_resample'));
+  const ramp = asset('variable_blur_ramp') + '\n';
+  assert.equal(sksl.gaussian, ramp + asset('variable_blur'));
+  assert.equal(sksl.mixLevels, ramp + asset('variable_blur_mix'));
+  assert.deepEqual(variableBlurSources, [sksl.resample, sksl.gaussian, sksl.mixLevels]);
 });

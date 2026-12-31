@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Page half of femtovg-surfaces.browser.mjs. Publishes its findings on `window.engineResults`.
 import { builtinEffectPrograms } from '@urivf/core/internal/ui/builtin-effects';
+import { passthrough } from '@urivf/core/internal/ui/skia-shaders';
 import { Canvas } from '@urivf/core/ui/canvas';
 import { ColorFilter } from '@urivf/core/ui/color-filter';
 import { freezeFrame } from '@urivf/core/ui/frame';
@@ -21,6 +22,7 @@ import { EngineViewResources } from '/Urivf/sdk/dist/backends/browser/engine/res
 import { EngineTextService } from '/Urivf/sdk/dist/backends/browser/engine/text.js';
 import { femtovg } from '/Urivf/sdk/dist/backends/browser/femtovg/backend.js';
 import { graphite } from '/Urivf/sdk/dist/backends/browser/graphite/backend.js';
+import { loadSkSL } from './effects/sksl.mjs';
 
 // The memory of each module, taken as it is instantiated, for what text keeps in it. Graphite
 // runs more than one: Skia, once for each device and once without one, whose memory is
@@ -744,6 +746,8 @@ async function refusals(runtime, api, probe) {
   return { unsupported, sizes, maxDimension: surface.maxDimension };
 }
 
+let whiteSource;
+
 /** Draws what the renderer refuses for want of the program it needs. */
 function drawUndrawable(c, probe, bounds) {
   if (engine === graphite) {
@@ -757,7 +761,7 @@ function drawUndrawable(c, probe, bounds) {
     c.restore();
     return;
   }
-  const shader = new RuntimeShader('half4 main(float2 p) { return half4(1); }', []);
+  const shader = new RuntimeShader(whiteSource, []);
   c.drawRect(bounds, new Paint({ shader }));
 }
 
@@ -2372,13 +2376,7 @@ async function filterPixels(runtime, api, probe, quadrants) {
     // Skia filters with every blend mode and runs the SkSL of an app itself.
     const femtovgRefuses = [
       ColorFilter.mode(0xff00ff00, 'src'),
-      ImageFilter.shader(
-        {
-          source: 'uniform shader child; half4 main(float2 p) { return child.eval(p); }',
-          uniforms: [],
-        },
-        { bounds },
-      ),
+      ImageFilter.shader({ source: passthrough, uniforms: [] }, { bounds }),
     ];
     for (const filter of [
       ...(engine === femtovg ? femtovgRefuses : []),
@@ -3560,6 +3558,7 @@ try {
   results.codecs = await codecs(runtime);
   const probe = await (await fetch('/Urivf/tests/effects/probe/effect.json')).json();
   const quadrants = await (await fetch('/Urivf/tests/effects/quadrants/effect.json')).json();
+  if (engine === femtovg) whiteSource = await loadSkSL('white');
   const fonts = await loadFonts();
   // A picture of a blurred shape is femtovg's own; Skia blurs shapes itself.
   const steps = {

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from dart:ui ImageFilter; native descriptions are recorded values.
-import boundedBlurSource from '../../assets/shaders/bounded_blur.sksl';
-import passthrough from '../../assets/shaders/passthrough.sksl';
+import { boundedBlurSource, passthrough } from './image-filter-shaders.ts';
 import { freezeImageFilter } from './paint-effects-data.ts';
 import type {
   ImageFilterSnapshot,

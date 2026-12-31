@@ -3,20 +3,11 @@
 // draws for one (`engine/skia-web/src/variable-blur.ts`) and the same SkSL.
 import { blendModes } from '@urivf/core/ui/paint';
 import type { VariableBlurFilterSnapshot } from '@urivf/core/ui/paint-effects-data';
-import resample from '../assets/shaders/blur_resample.sksl';
-import gaussianPass from '../assets/shaders/variable_blur.sksl';
-import mixLevelsPass from '../assets/shaders/variable_blur_mix.sksl';
-import ramp from '../assets/shaders/variable_blur_ramp.sksl';
+import { gaussian, kawaseSigmas, mixLevels, resample } from '@urivf/core/internal/ui/skia-shaders';
 import { PaintError } from './paint.ts';
 import type { Arena, RuntimeProgram } from './paint.ts';
 import { invert3, multiply3, scale3, translate3 } from './scene.ts';
 import type { Matrix, Scene } from './scene.ts';
-
-const gaussian = ramp + '\n' + gaussianPass;
-const mixLevels = ramp + '\n' + mixLevelsPass;
-
-/** Reconstruction ends at half resolution for depth 2 and quarter resolution thereafter. */
-const kawaseSigmas = [0, 2, 3.5824, 7.1995, 15.2698, 30.9597, 62.1276, 124.3597] as const;
 
 /** The SkSL the blur runs, for a surface that checks its effects before it draws. */
 export const variableBlurSources = [resample, gaussian, mixLevels] as const;

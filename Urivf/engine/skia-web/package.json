@@ -12,7 +12,6 @@
   "files": [
     "src",
     "dist",
-    "assets/shaders",
     "native-manifest.json",
     "README.md",
     "README.ko.md",

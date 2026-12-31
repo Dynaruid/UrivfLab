@@ -20,6 +20,7 @@ import { loadGraphite } from '@urivf/graphite-web/loader';
 import { EngineViewResources } from '/Urivf/sdk/dist/backends/browser/engine/resources.js';
 import { EngineTextService } from '/Urivf/sdk/dist/backends/browser/engine/text.js';
 import { graphite } from '/Urivf/sdk/dist/backends/browser/graphite/backend.js';
+import { loadSkSL } from './effects/sksl.mjs';
 
 const width = 96,
   height = 64,
@@ -48,24 +49,6 @@ const box = (x, y, w, h) => Rect.fromLTWH(x, y, w, h);
 
 // ---- The effect in both writings.
 
-const sksl = {
-  // What `effects/probe.wgsl` does, for a filter of floats.
-  probe: `uniform shader child;
-uniform float2x2 channels;
-uniform float gain;
-half4 main(float2 p) {
-  half4 texel = child.eval(p);
-  float2 redBlue = channels * float2(texel.r, texel.b);
-  return half4(redBlue.x, texel.g * gain, redBlue.y, texel.a);
-}`,
-  // What `effects/quadrants.wgsl` does.
-  quadrants: `uniform float2 split;
-half4 main(float2 p) {
-  float right = p.x >= split.x ? 1.0 : 0.0;
-  float below = p.y >= split.y ? 1.0 : 0.0;
-  return half4(1.0 - below, right, below, 1.0);
-}`,
-};
 /** An effect of WGSL and its bindings alone: no SkSL and no GLSL. */
 const wgslOnly = ({ webgl2, ...asset }) => ({ ...asset, bindings: webgl2.bindings });
 /** Red and blue trade places. */
@@ -76,7 +59,7 @@ const half = [1, 0, 0, 1, 0.5];
 const std140 = ([a, b, c, d, gain]) =>
   new Uint8Array(new Float32Array([a, b, 0, 0, c, d, 0, 0, gain, 0, 0, 0]).buffer);
 
-function writings(probe, quadrants) {
+function writings(probe, quadrants, sksl) {
   return {
     /** The filter as `flavor` writes it: SkSL, WGSL with floats, or WGSL with parameter bytes. */
     filter(flavor, uniforms, bounds) {
@@ -348,7 +331,12 @@ try {
   const runtime = await loadGraphite(root, manifest);
   const probe = await (await fetch('/Urivf/tests/effects/probe/effect.json')).json();
   const quadrants = await (await fetch('/Urivf/tests/effects/quadrants/effect.json')).json();
-  const made = writings(probe, quadrants);
+  const sksl = {
+    probe: await loadSkSL('probe'),
+    quadrants: await loadSkSL('quadrants'),
+    invalid: await loadSkSL('invalid'),
+  };
+  const made = writings(probe, quadrants, sksl);
 
   const canvas = Object.assign(document.createElement('canvas'), {
     width: width * scale,
@@ -524,7 +512,7 @@ try {
           c.drawRect(
             bounds,
             new Paint({
-              shader: new RuntimeShader('half4 main(float2 p) { return nothing; }', []),
+              shader: new RuntimeShader(sksl.invalid, []),
             }),
           ),
         ),

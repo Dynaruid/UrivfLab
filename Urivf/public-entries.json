@@ -197,6 +197,9 @@
     {
       "./internal/ui/builtin-effects": "ui/builtin-effects.ts"
     },
+    {
+      "./internal/ui/skia-shaders": "ui/skia-shaders.ts"
+    },
     "ui/color-filter.ts",
     "ui/image-filter.ts",
     "ui/mask-filter.ts",

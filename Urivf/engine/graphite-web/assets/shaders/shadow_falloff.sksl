@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// correction * (1 - |p|) runs from 0 at the shadow's rim to 1 inside.
+// With table, sample it as Ganesh reads its 128 texel falloff texture.
+uniform float4 color;
+uniform float correction;
+uniform float table;
+half4 main(float2 p) {
+  float t = clamp(correction * (1.0 - length(p)), 0.0, 1.0);
+  t = mix(t, clamp((t * 128.0 - 0.5) / 127.0, 0.0, 1.0), table);
+  float left = 1.0 - t;
+  return half4(color * (exp(-4.0 * left * left) - 0.018));
+}

@@ -2,16 +2,7 @@
 import type { CanvasKit, Image, RuntimeEffect, Shader, Surface } from 'canvaskit-wasm';
 import type { RuntimeProgramCache } from '@urivf/core/hosting/runtime-program-cache';
 import type { VariableBlurFilterSnapshot } from '@urivf/core/ui/paint-effects-data';
-import resample from '../assets/shaders/blur_resample.sksl';
-import gaussianPass from '../assets/shaders/variable_blur.sksl';
-import mixLevelsPass from '../assets/shaders/variable_blur_mix.sksl';
-import ramp from '../assets/shaders/variable_blur_ramp.sksl';
-
-const gaussian = ramp + '\n' + gaussianPass;
-const mixLevels = ramp + '\n' + mixLevelsPass;
-
-// Reconstruction ends at half resolution for depth 2 and quarter resolution thereafter.
-const kawaseSigmas = [0, 2, 3.5824, 7.1995, 15.2698, 30.9597, 62.1276, 124.3597] as const;
+import { gaussian, kawaseSigmas, mixLevels, resample } from '@urivf/core/internal/ui/skia-shaders';
 
 export function createVariableBlurShader(
   ck: CanvasKit,
