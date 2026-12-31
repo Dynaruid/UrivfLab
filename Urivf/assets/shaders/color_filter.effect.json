@@ -1,6 +1,7 @@
 {
-  "schema": 1,
+  "schema": 2,
   "assetId": "ColorFilter",
+  "source": "color_filter.wgsl",
   "entryPoint": "shade",
-  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+  "requiredBackends": ["webgpu-fragment"]
 }

@@ -1,6 +1,7 @@
 {
-  "schema": 1,
+  "schema": 2,
   "assetId": "BoundedBlur",
+  "source": "bounded_blur.wgsl",
   "entryPoint": "blur",
-  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+  "requiredBackends": ["webgpu-fragment"]
 }

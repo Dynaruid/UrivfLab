@@ -45,7 +45,10 @@
 *.lock.json
 !/sample/*/package-lock.json
 
-# Effect modules the CLI writes from assets/shaders of an app.
+# Effect modules the builds write from the assets/shaders of a package or an app.
+/Urivf/src/ui/effects/*.effect.ts
+/Urivf/engine/*/src/effects/*.effect.ts
+/packages/*/src/effects/*.effect.ts
 /sample/*/src/effects/*.effect.ts
 
 # Coverage and test-run output

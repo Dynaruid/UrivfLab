@@ -1,6 +1,7 @@
 {
-  "schema": 1,
+  "schema": 2,
   "assetId": "ColorMatrix",
+  "source": "color_matrix.wgsl",
   "entryPoint": "shade",
-  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+  "requiredBackends": ["webgpu-fragment"]
 }

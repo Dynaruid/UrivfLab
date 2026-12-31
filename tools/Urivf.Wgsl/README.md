@@ -29,6 +29,7 @@ node --test --test-timeout=1200000 tools/Urivf.Wgsl/compiler.test.mjs tools/Uriv
 - 소유자의 `assets/shaders/<이름>.effect.json`마다 모듈 하나를 만든다. 이름의 `_`는 `-`로 바뀐다. 하위 폴더에는 공통 WGSL만 둔다.
 - 정의, 원본, 공통 파일, 컴파일러와 그 바이너리의 해시를 `effects.json`에 기록한다. 입력이 같으면 컴파일도 파일 쓰기도 하지 않는다. 빌드 로그의 `"stage":"effects"`에서 `compiled`와 `written`을 확인한다.
 - 모든 효과가 성공해야 모듈을 교체한다. 정의가 사라진 모듈은 지운다. 생성 머리말이 없는 파일은 바꾸지 않고 실패한다.
+- 생성된 모듈은 모두 git에서 제외한다. 새로 받은 저장소에서는 첫 빌드가 만든다. npm 패키지에는 포함된다.
 - 빌드를 생략하는 `npm run prepare:sample`과 `npm run pack:sdk`는 원본보다 오래된 모듈이 있으면 실패한다.
 
 [build.ts](build.ts)는 타입 검사를 통과한 TypeScript를 JavaScript로 바꾸고 SkSL 출력기 WASM, 라이선스와 함께 `Urivf/sdk/tooling/cli/compiler`에 넣는다. Node가 `node_modules`의 TypeScript를 실행하지 않기 때문이다. SDK 빌드도 이 복사본으로 효과를 만든다. 이 폴더는 직접 고치지 않는다.

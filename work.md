@@ -91,7 +91,7 @@
 **구현**
 
 - 생성·캐시·감시는 [generate.ts](tools/Urivf.Wgsl/generate.ts), 설치형 컴파일러 조립은 [build.ts](tools/Urivf.Wgsl/build.ts)가 맡는다. 원본은 모두 TypeScript와 Rust다. Node가 `node_modules`의 TypeScript를 실행하지 않으므로 타입 검사를 통과한 뒤 JS로 바꿔 `@urivf/cli`의 `compiler/`에 넣는다. SDK 빌드도 이 복사본을 사용한다.
-- Core는 `src/ui/effects`, 다른 패키지와 앱은 `src/effects`에 `<이름>.effect.ts`를 만든다. 앱의 생성물은 git에서 제외했다. Core·Graphite 생성물의 추적 해제는 w5에 남겼다.
+- Core는 `src/ui/effects`, 다른 패키지와 앱은 `src/effects`에 `<이름>.effect.ts`를 만든다. 앱의 생성물은 git에서 제외했다. Core·Graphite 생성물도 뒤이어 git에서 제외했다. Ganesh의 WebGL2 경로가 쓰지 않는 Core 효과 7개는 schema 2의 `webgpu-fragment` 전용으로 바꿔 GLSL을 뺐다.
 - 정의에 `common`을 추가했다. 공통 파일은 원본 뒤에 붙이고 오류는 원래 파일과 줄로 표시한다. schema 1에서도 `source`를 지정할 수 있다.
 - `urivf types --app .`을 추가하고 앱 템플릿과 네 샘플의 `typecheck`에 연결했다.
 - Shallow Water의 효과 6개와 Testbed 3의 `tint-counterpart`를 자동 생성으로 바꾸고 수동 산출물 폴더를 지웠다. 테스트의 `probe`·`quadrants`는 [실행할 때 컴파일](Urivf/tests/effects/compile.ts)한다. Testbed 3의 `tint`는 원본이 `tools`에 있어 w4까지 기존 산출물을 쓴다.
