@@ -72,6 +72,31 @@ Rust changes publish verified Wasm in Web development. Tauri rebuilds the host a
 
 Build output lines prefixed with `[urivf:build]` report timings and reuse decisions. The standard Vite configuration can reuse a verified release for the same inputs. Configurations with custom plugins run Vite.
 
+### Shader effects
+
+Put WGSL in `assets/shaders` with one `<name>.effect.json` for each effect.
+
+```json
+{
+  "schema": 2,
+  "source": "ripple.wgsl",
+  "common": ["common/color.wgsl"],
+  "assetId": "Ripple",
+  "entryPoint": "ripple",
+  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+}
+```
+
+`prepare`, `dev`, `build` and `urivf types` write `src/effects/<name>.effect.ts` from it, with underscores in the name as hyphens. A native `pack` or `run` uses the frontend already built. Import the module as an `EffectAsset`:
+
+```ts
+import ripple from './effects/ripple.effect.ts';
+```
+
+`source` and `common` are relative to the definition and stay inside `assets/shaders`. Common files are appended to the source, and several definitions may share one source. Only effects with changed inputs are compiled. If one fails, the build stops with its file and line, and every module stays as it was. `dev` shows the error on the page until the file is repaired.
+
+Deleting a definition deletes its module. The CLI replaces only files that begin with its own header. Leave `src/effects/*.effect.ts` out of Git, as the app template does. `npm run typecheck` runs `urivf types --app .` first, so a fresh checkout needs no earlier build. The compiler comes with the CLI and needs no Rust.
+
 ## Publish Web
 
 ```powershell

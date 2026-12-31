@@ -241,7 +241,15 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
         classify(file) {
           if (file === packageFile || assets.has(file) || pendingAssets.has(file)) return 'assets';
           if (file.endsWith('.css')) return 'vite';
-          const name = path.relative(app, file).split(path.sep)[0];
+          // The build writes modules from these. Only an app that imports one sees it change.
+          const local = path.relative(app, file).replaceAll('\\', '/');
+          if (
+            /^assets\/shaders\/.+(?:\.wgsl|\.effect\.json)$/.test(local) &&
+            !server.environments.client.moduleGraph.getModulesByFile(file.replaceAll('\\', '/'))
+              ?.size
+          )
+            return 'ignore';
+          const name = local.split('/')[0];
           if (
             target === 'native' &&
             name === 'web' &&

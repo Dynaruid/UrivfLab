@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "assetId": "SandLight",
+  "source": "shallow-water.wgsl",
   "entryPoint": "illuminate_sand",
   "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
 }

@@ -29,7 +29,11 @@ export function removeDirectory(directory, parent) {
   }
 }
 
-export async function withPublicationLock(app, run) {
+/**
+ * Runs `run` as the only build or supply operation of `app`. A second one fails at once, unless
+ * `wait` is given: it then takes its turn, until that signal aborts.
+ */
+export async function withPublicationLock(app, run, { wait } = {}) {
   const key = createHash('sha256')
     .update(process.platform === 'win32' ? app.toLowerCase() : app)
     .digest('hex')
@@ -42,14 +46,23 @@ export async function withPublicationLock(app, run) {
         ? '\0' + socketName
         : path.join('/tmp', socketName + '-' + (process.getuid?.() ?? os.userInfo().username));
   const server = net.createServer((connection) => connection.destroy());
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(handle, resolve);
-  }).catch((error) => {
-    if (error.code === 'EADDRINUSE')
-      throw new Error('Another Urivf build or supply operation owns ' + app);
-    throw error;
-  });
+  for (;;) {
+    wait?.throwIfAborted();
+    try {
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(handle, () => {
+          server.off('error', reject);
+          resolve();
+        });
+      });
+      break;
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE') throw error;
+      if (!wait) throw new Error('Another Urivf build or supply operation owns ' + app);
+      await delay(100, undefined, { signal: wait });
+    }
+  }
   try {
     return await run();
   } finally {

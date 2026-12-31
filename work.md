@@ -1,6 +1,6 @@
 # work. Urivf 셰이더를 WGSL로 통일하고 빌드 전에 자동 컴파일하기
 
-2026-12-31 KST · UrivfLab · 검토 기준 `main`의 `b6c61cf` · **w1 구현·검증 완료, 다음 작업 w2**
+2026-12-31 KST · UrivfLab · 검토 기준 `main`의 `b6c61cf` · **w1·w2 구현·검증 완료, 다음 작업 w3**
 
 **개발자는 효과당 WGSL 원본과 효과 정의만 관리한다.** SDK와 앱의 기존 빌드 명령을 실행하면 필요한 셰이더와 바인딩을 먼저 생성한다. 셰이더를 고친 뒤 개발자가 변환 명령을 따로 실행하거나 SkSL과 WGSL 양쪽에 같은 수식을 반영할 일이 없어야 한다.
 
@@ -9,12 +9,12 @@
 | 단계 | 작업 | 완료를 판단할 결과 | 상태 |
 | --- | --- | --- | --- |
 | w1 | WGSL에서 SkSL을 생성하는 경로 구현 | Graphite 그림자와 두 Skia 렌더러의 필터·합성 확인 | 완료 |
-| w2 | SDK·패키지·앱 빌드에 자동 생성 연결 | 초기 빌드, 변경분 재생성, 설치형 CLI, 개발 서버 갱신 확인 | 미착수 |
+| w2 | SDK·패키지·앱 빌드에 자동 생성 연결 | 초기 빌드, 변경분 재생성, 설치형 CLI, 개발 서버 갱신 확인 | 완료 |
 | w3 | Core와 렌더러 전환 | 공용 블러·합성·Graphite 그림자가 생성물 사용 | 미착수 |
 | w4 | Flutter 변환기·Material·샘플·테스트 전환 | 재생성 후에도 WGSL 단일 원본 유지 | 미착수 |
 | w5 | 기존 생성 경로 정리와 제품 검증 | 패키지 공급, 네 렌더 프로필, 화면 회귀 결과 기록 | 미착수 |
 
-**다음 작업은 w2다.** [compileEffect](tools/Urivf.Wgsl/compiler.ts)를 SDK·패키지·앱의 빌드 입력 계산 전에 연결한다. w1에서 전환한 세 효과의 [생성 명령과 정의 형식](tools/Urivf.Wgsl/README.md)을 기준으로 자동 생성, 변경 감지와 설치형 CLI 공급을 구현한다. w3·w4에서는 이 세 효과의 소비자 연결을 유지하며 나머지 효과를 옮긴다.
+**다음 작업은 w3다.** 효과 정의와 WGSL을 소유 패키지의 `assets/shaders`에 추가하면 [generate.ts](tools/Urivf.Wgsl/generate.ts)가 모듈을 만든다. 여러 효과가 쓰는 함수는 정의의 `common`으로 연결한다. [정의 형식과 생성 규칙](tools/Urivf.Wgsl/README.md)을 따라 Core와 렌더러의 남은 SkSL을 옮긴다. w1에서 전환한 세 효과의 소비자 연결은 유지한다.
 
 ## 1. 전환 범위와 실행 방식
 
@@ -85,6 +85,35 @@
 4. 기존 빌드 잠금 안에서 임시 위치에 생성해 검증 후 교체한다. 실패·취소 시 불완전한 결과를 배포하지 않는다. 임시 파일과 이전 출력은 `finally`에서 정리한다.
 
 **w2 완료 기준** — 최초 빌드 성공, 같은 입력으로 재빌드 시 셰이더 컴파일 0회, WGSL만 수정해도 재생성, 정의·공통 함수 변경과 원본 삭제 반영, 오류 후 정상 복구를 확인한다. SDK를 설치한 샘플에서 Web과 Tauri 프런트엔드가 같은 생성 절차를 사용해야 한다.
+
+### w2 구현과 검증 결과 · 2026-12-31
+
+**구현**
+
+- 생성·캐시·감시는 [generate.ts](tools/Urivf.Wgsl/generate.ts), 설치형 컴파일러 조립은 [build.ts](tools/Urivf.Wgsl/build.ts)가 맡는다. 원본은 모두 TypeScript와 Rust다. Node가 `node_modules`의 TypeScript를 실행하지 않으므로 타입 검사를 통과한 뒤 JS로 바꿔 `@urivf/cli`의 `compiler/`에 넣는다. SDK 빌드도 이 복사본을 사용한다.
+- Core는 `src/ui/effects`, 다른 패키지와 앱은 `src/effects`에 `<이름>.effect.ts`를 만든다. 앱의 생성물은 git에서 제외했다. Core·Graphite 생성물의 추적 해제는 w5에 남겼다.
+- 정의에 `common`을 추가했다. 공통 파일은 원본 뒤에 붙이고 오류는 원래 파일과 줄로 표시한다. schema 1에서도 `source`를 지정할 수 있다.
+- `urivf types --app .`을 추가하고 앱 템플릿과 네 샘플의 `typecheck`에 연결했다.
+- Shallow Water의 효과 6개와 Testbed 3의 `tint-counterpart`를 자동 생성으로 바꾸고 수동 산출물 폴더를 지웠다. 테스트의 `probe`·`quadrants`는 [실행할 때 컴파일](Urivf/tests/effects/compile.ts)한다. Testbed 3의 `tint`는 원본이 `tools`에 있어 w4까지 기존 산출물을 쓴다.
+
+**확인한 결과**
+
+| 항목 | 결과 |
+| --- | --- |
+| 최초 생성 | Core 8개, Graphite 1개, 샘플 7개, 테스트 2개의 값이 기존 산출물과 모두 같다. 컴파일러와 생성 모듈을 지운 상태에서도 `npm run build:sdk`가 성공했다. |
+| 같은 입력으로 재빌드 | SDK와 Shallow Water Web 모두 셰이더 컴파일 0회, 파일 쓰기 0회 |
+| 변경 반영 | WGSL·정의·공통 함수 변경, 원본 공유, 삭제, 실패 후 복구, 취소, 수동 파일 보호, 이름 충돌, 경로 이탈과 폴더 링크를 [생성기 테스트](tools/Urivf.Wgsl/generate.test.mjs)로 확인했다. |
+| 공급 검사 | Core의 WGSL만 바꾸고 빌드 없이 `prepare:sample`을 실행하면 실패한다. Core 개별 빌드는 바뀐 효과 1개만 다시 만든다. |
+| 앱 빌드 | Shallow Water Web, Testbed 3·Cupertino 2의 Windows 프런트엔드가 같은 생성 함수로 빌드된다. Shallow Water의 Web·Windows 결과물에 컴파일러가 들어가지 않았다. |
+| 설치형 CLI | 저장소 밖에서 Cargo를 뺀 환경으로 Shallow Water의 Windows 프런트엔드를 빌드했다. `urivf create`로 만든 새 앱에 효과를 추가하고 `npm run typecheck`까지 통과했다. 효과가 없는 앱은 컴파일러를 불러오지 않는다. |
+| 개발 서버 | Shallow Water를 Chromium에서 열고 WGSL 수정, 오류 표시, 복구, 효과 추가·삭제를 확인했다. 수정 한 번에 생성 한 번이며 대기 중에는 실행되지 않는다. |
+| 테스트 | `npm run test:node` 501개, 린트, 형식 검사, `graphite-effects`, `femtovg-ganesh "generated effects" --renderer graphite`, `femtovg-surfaces` 기본·Graphite 통과 |
+
+**남은 사항**
+
+- Shallow Water의 개발 모드는 스크롤 시맨틱스의 디버그 검사(`All viewport semantics children must have the two-pane tag`)에 걸려 화면이 뜨지 않는다. 릴리스 빌드는 정상이다. w2에서 바꾸지 않은 코드에서 발생하며, 전환 전 커밋으로 재현해 보지는 않았다. 위 개발 서버 확인은 테스트 브라우저에서 이 검사만 건너뛰고 진행했다.
+- Windows 앱 창과 Tauri `dev`, Android·iOS·macOS·Linux는 실행하지 않았다. Tauri `dev`는 Web과 같은 `openVite`를 거친다.
+- Shallow Water는 schema 1을 유지한다. schema 2의 WebGL2 16,384자 제한을 넘기 때문이며, 앱의 `compactFragment`를 빌드로 옮기는 w4에서 함께 정리한다.
 
 ## 4. w3 — Core와 렌더러 전환
 

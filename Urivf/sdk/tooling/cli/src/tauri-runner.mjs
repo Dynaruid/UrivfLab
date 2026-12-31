@@ -293,7 +293,7 @@ async function prepare(value, target, options, signal) {
   const cli = inspectTauriCli(app);
   inspectRust(app, target.rust);
   inspectPlatform(target);
-  const frontend = prepareFrontend(app, 'native');
+  const frontend = await prepareFrontend(app, 'native', signal);
   const project = inspectTauriBackend(value, { requireLock: false });
   const host = await nativeHost(value, target, project, cli, signal, {
     prepare: true,

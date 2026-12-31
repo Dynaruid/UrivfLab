@@ -20,6 +20,7 @@ import { verifyPublicOutput, writePackageExports } from './public-entries.mjs';
 import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
 import { workspaceDependencies, workspacePackages } from './workspace-packages.mjs';
 import { wasmBindgenCommand } from './wasm-bindgen.mjs';
+import { buildPackageEffects } from '../../tools/Urivf.Wgsl/build.ts';
 // Rust engines that ship inside a TypeScript package. `install` writes the built files
 // into a package output directory.
 const engines = new Map([
@@ -48,10 +49,14 @@ const engines = new Map([
  * its own inputs and output, and leaves a current one as it is.
  */
 const runtimes = new Map([['@urivf/graphite-web', buildGraphiteRuntime]]);
-/** A workspace package whole: the tools of its engine, its `dist`, then its runtime. */
+/**
+ * A workspace package whole: the tools of its engine, the modules of its effects, which are
+ * inputs of its `dist`, the `dist`, then its runtime.
+ */
 export async function buildWorkspacePackage(name, signal) {
   const workspace = workspacePackages.get(name) ?? workspacePackages.get('@urivf/' + name);
   await preparePackageTools(name, signal);
+  if (workspace) await buildPackageEffects(workspace.directory, signal);
   buildPackage(name, signal);
   await runtimes.get(workspace?.manifest.name)?.(signal);
 }

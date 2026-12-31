@@ -76,7 +76,7 @@ export function createDevUpdates(app, viteRoot, { classify, refresh, invalidate,
     style: state.style,
     reason: state.reason,
     patch: state.patch?.url,
-    error: state.uiError ?? state.backendError,
+    error: state.uiError ?? state.effectError ?? state.backendError,
     backend: nativeStatus,
   });
   function report(state, message, kind) {
@@ -388,12 +388,13 @@ export function createDevUpdates(app, viteRoot, { classify, refresh, invalidate,
       active.reasons.add(reason);
       schedule(active);
     },
-    report(error) {
-      if (active && !active.closed) report(active, error.message, 'backendError');
+    // `kind` keeps a repaired effect from hiding a backend that still fails, and the reverse.
+    report(error, kind = 'backendError') {
+      if (active && !active.closed) report(active, error.message, kind);
     },
-    clearError() {
-      if (!active?.backendError || active.closed) return;
-      active.backendError = undefined;
+    clearError(kind = 'backendError') {
+      if (!active?.[kind] || active.closed) return;
+      active[kind] = undefined;
       send(active, 'urivf:sync', snapshot(active));
     },
     status() {

@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { effectRequests } from './effects/compile.ts';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const urivf = path.join(root, 'Urivf');
@@ -112,12 +113,14 @@ const page = `<!doctype html><meta charset="utf-8">
 <script src="/canvaskit/canvaskit.js"></script>
 <script type="module" src="/Urivf/tests/femtovg-ganesh.page.mjs"></script>`;
 
+const serveEffect = await effectRequests();
 const server = http.createServer((request, response) => {
   const { pathname } = new URL(request.url, 'http://localhost');
   if (pathname === '/') {
     response.writeHead(200, { 'content-type': 'text/html' });
     return response.end(page);
   }
+  if (serveEffect(pathname, response)) return;
   const file = pathname.startsWith('/canvaskit/')
     ? path.join(canvasKitBin, path.basename(pathname))
     : path.join(root, decodeURIComponent(pathname));

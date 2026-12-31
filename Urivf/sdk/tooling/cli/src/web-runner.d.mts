@@ -46,7 +46,15 @@ export function doctorWeb(options: Pick<WebRunnerOptions, 'app'>): BrowserResult
     | { ready: true; exitCode: 0; runner: string; cohort: ProviderCohort; backend: BackendIdentity }
     | { ready: false; exitCode: 1; error: string }
   );
-export function prepareFrontend(app: string, target: 'web' | 'native'): FrontendPreparation;
+export function prepareFrontend(
+  app: string,
+  target: 'web' | 'native',
+  signal: AbortSignal,
+): Promise<FrontendPreparation>;
+export function prepareTypes(
+  options: Pick<WebRunnerOptions, 'app'>,
+  signal: AbortSignal,
+): Promise<{ schema: 'urivf.types/v1'; app: string }>;
 export function prepareWeb(
   options: Pick<WebRunnerOptions, 'app' | 'updateLock'>,
   signal: AbortSignal,

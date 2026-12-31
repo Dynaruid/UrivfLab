@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Compiled by `urivf-wgsl compile` from assets/shaders/{sand,float,seabed}.wgsl: the WGSL
-// counterparts of the SkSL paints, which renderers without SkSL run instead.
-import type { EffectAsset } from '@urivf/core/ui/image-filter';
-import float from '../assets/shaders/float/effect.json';
-import sand from '../assets/shaders/sand/effect.json';
-import seabed from '../assets/shaders/seabed/effect.json';
+// The WGSL counterparts of the SkSL paints, which renderers without SkSL run instead. The build
+// writes their modules from assets/shaders/{sand,float,seabed}.wgsl.
 
-/** sand.sksl, which takes no uniforms. */
-export const sandCounterpart = sand as EffectAsset;
 /** float.sksl: radius, kind, rotation, lamp power. */
-export const floatCounterpart = float as EffectAsset;
+export { default as floatCounterpart } from './effects/float.effect.ts';
+/** sand.sksl, which takes no uniforms. */
+export { default as sandCounterpart } from './effects/sand.effect.ts';
 /** seabed.sksl: diameter, valve flag, open flag. */
-export const seabedCounterpart = seabed as EffectAsset;
+export { default as seabedCounterpart } from './effects/seabed.effect.ts';

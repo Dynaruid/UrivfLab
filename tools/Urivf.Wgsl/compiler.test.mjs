@@ -8,13 +8,12 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { compileEffect } from './compiler.ts';
 import { encodeGpuEffect } from '../../Urivf/src/ui/webgl2-effect.ts';
+import { testEffect } from '../../Urivf/tests/effects/compile.ts';
 import shadow from '../../Urivf/engine/graphite-web/src/effects/shadow-falloff.effect.ts';
 import backdrop from '../../Urivf/src/ui/effects/backdrop-mix.effect.ts';
 
 const root = path.resolve(import.meta.dirname, '../../Urivf');
-const probe = JSON.parse(
-  fs.readFileSync(path.join(root, 'tests/effects/probe/effect.json'), 'utf8'),
-);
+const probe = await testEffect('probe');
 const compile = async (base) =>
   (await compileEffect(base + '.wgsl', base + '.effect.json', AbortSignal.timeout(1_200_000)))
     .effect;
@@ -116,8 +115,7 @@ test('mesh payload and ordered child shaders match the generated runtime inputs'
 });
 
 test('probe has five flat floats, WGSL 8-byte columns and std140 16-byte columns', async () => {
-  const asset = await compile(path.join(root, 'tests/effects/probe'));
-  assert.deepEqual(asset, probe);
+  const asset = probe;
   assert.deepEqual(asset.skia.bindings.children, ['input_image']);
   assert.equal(asset.skia.bindings.floatCount, 5);
   assert.deepEqual(
@@ -301,4 +299,52 @@ test('malformed WGSL, unbounded loops, oversized payloads and programs fail duri
       '\n@fragment fn big(@location(0) p:vec2f)->@location(0) vec4f{return vec4f(p,p);}',
     (build) => assert.rejects(build('big', gpu), /65536/),
   );
+});
+
+test('common sources follow the effect and keep the lines of each file in errors', async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'urivf-wgsl-common-'));
+  try {
+    const write = (name, text) => fs.writeFileSync(path.join(temp, name), text);
+    const define = (value) =>
+      write('tint.effect.json', JSON.stringify({ assetId: 'Tint', entryPoint: 'tint', ...value }));
+    const build = (source = 'tint.wgsl') =>
+      compileEffect(
+        path.join(temp, source),
+        path.join(temp, 'tint.effect.json'),
+        AbortSignal.timeout(1_200_000),
+      );
+    fs.mkdirSync(path.join(temp, 'common'));
+    write('common/color.wgsl', 'fn half_of(c:vec4f)->vec4f {\n  return c * 0.5;\n}\n');
+    write(
+      'tint.wgsl',
+      '@fragment fn tint(@location(0) p:vec2f)->@location(0) vec4f {\n  return half_of(vec4f(p, p));\n}',
+    );
+    const targets = { requiredBackends: gl, common: ['common/color.wgsl'] };
+    define({ schema: 1, ...targets });
+    const first = await build();
+    assert.match(first.effect.webgl2.fragment, /half_of/);
+    assert.equal(first.commonBytes.length, 1);
+
+    // Schema 1 may name a source of another name, and only the one it was given.
+    define({ schema: 1, source: 'tint.wgsl', ...targets });
+    assert.deepEqual((await build()).effect, first.effect);
+    define({ schema: 1, source: 'other.wgsl', ...targets });
+    await assert.rejects(build(), /Expected source to be the relative path/);
+    for (const common of ['common/color.wgsl', ['tint.wgsl'], ['a.wgsl', 'a.wgsl'], ['a.glsl']]) {
+      define({ schema: 2, source: 'tint.wgsl', requiredBackends: gl, common });
+      await assert.rejects(build(), /tint\.effect\.json:1:1 .*Expected common/);
+    }
+
+    define({ schema: 2, source: 'tint.wgsl', ...targets });
+    write('common/color.wgsl', 'fn half_of(c:vec4f)->vec4f {\n  return missing;\n}\n');
+    await assert.rejects(build(), /color\.wgsl:2:\d+: \[webgl2-fragment\].*missing/s);
+    write('common/color.wgsl', 'fn half_of(c:vec4f)->vec4f {\n  return c;\n}\n');
+    write(
+      'tint.wgsl',
+      '@fragment fn tint(@location(0) p:vec2f)->@location(0) vec4f {\n  return half_of(absent);\n}',
+    );
+    await assert.rejects(build(), /tint\.wgsl:2:\d+: .*absent/s);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });

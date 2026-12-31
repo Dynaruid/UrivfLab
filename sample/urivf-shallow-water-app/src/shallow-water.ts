@@ -50,9 +50,9 @@ import { Path } from '@urivf/core/ui/path';
 import type { Rect } from '@urivf/core/ui/types';
 import { FontWeight } from '@urivf/core/ui/typography';
 import * as M from '@urivf/material/widgets';
-import pointerAsset from '../assets/shaders/pointer-water-webgl2/effect.json';
-import sandLightAsset from '../assets/shaders/sand-light-webgl2/effect.json';
-import waterAsset from '../assets/shaders/shallow-water-webgl2/effect.json';
+import pointerAsset from './effects/pointer-water.effect.ts';
+import sandLightAsset from './effects/sand-light.effect.ts';
+import waterAsset from './effects/shallow-water.effect.ts';
 import { Beach, type FloatBody } from './beach.ts';
 import { FloatPainter, FloatShadowPainter, GroovesPainter, SandPainter } from './beach-paint.ts';
 import {
@@ -88,8 +88,7 @@ function compactFragment(source: string): string {
     .replace(/\n{2,}/g, '\n');
 }
 // WebGPU runs the WGSL; WebGL2 renderers the compacted translation.
-function compact(asset: unknown): EffectAsset {
-  const effect = asset as EffectAsset;
+function compact(effect: EffectAsset): EffectAsset {
   return Object.freeze({
     ...effect,
     webgl2: { ...effect.webgl2, fragment: compactFragment(effect.webgl2.fragment) },

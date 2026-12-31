@@ -47,14 +47,4 @@ Linux는 Linux 호스트나 Windows의 WSLg에서 실행합니다. macOS와 iOS�
 
 모래, 부표, 해저 페인트는 Ganesh용 SkSL 런타임 셰이더입니다. femtovg 프로필에서 같은 색을 그리는 WGSL 대응 셰이더가 함께 있습니다. [모래](assets/shaders/sand.wgsl) · [부표](assets/shaders/float.wgsl) · [해저](assets/shaders/seabed.wgsl)
 
-WGSL을 수정한 뒤 저장소 루트에서 WebGL2 셰이더와 바인딩을 갱신합니다. [수면 셰이더](assets/shaders/shallow-water.wgsl) · [장면 위젯](src/shallow-water.ts)
-
-```powershell
-$shaders = 'sample/urivf-shallow-water-app/assets/shaders'
-npm run wgsl "--" compile "$shaders/shallow-water.wgsl" "$shaders/shallow-water.effect.json" "$shaders/shallow-water-webgl2"
-npm run wgsl "--" compile "$shaders/shallow-water.wgsl" "$shaders/sand-light.effect.json" "$shaders/sand-light-webgl2"
-npm run wgsl "--" compile "$shaders/pointer-water.wgsl" "$shaders/pointer-water.effect.json" "$shaders/pointer-water-webgl2"
-npm run wgsl "--" compile "$shaders/sand.wgsl" "$shaders/sand.effect.json" "$shaders/sand"
-npm run wgsl "--" compile "$shaders/float.wgsl" "$shaders/float.effect.json" "$shaders/float"
-npm run wgsl "--" compile "$shaders/seabed.wgsl" "$shaders/seabed.effect.json" "$shaders/seabed"
-```
+`dev`, `build`, `typecheck`는 `assets/shaders`의 WGSL과 `*.effect.json`에서 `src/effects/*.effect.ts`를 만듭니다. `dev` 중에는 WGSL을 저장하면 화면도 갱신됩니다. [수면 셰이더](assets/shaders/shallow-water.wgsl) · [장면 위젯](src/shallow-water.ts)

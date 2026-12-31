@@ -1278,7 +1278,7 @@ try {
   const ck = await CanvasKitInit({ locateFile: (file) => '/canvaskit/' + file });
   const renderer = parameters.get('renderer') ?? 'femtovg';
   if (renderer === 'graphite' && (!wanted || wanted === 'generated effects')) {
-    const probe = await (await fetch('/Urivf/tests/effects/probe/effect.json')).json();
+    const probe = await (await fetch('/effects/probe.json')).json();
     groups['generated effects'] = generatedEffects(probe.skia.source);
   }
   const { engine, load, apis, ...place } = renderers[renderer];

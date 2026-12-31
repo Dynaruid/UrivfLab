@@ -329,8 +329,8 @@ try {
   const root = new URL('/Urivf/engine/graphite-web/runtime/', location.href);
   const manifest = await (await fetch(new URL('manifest.json', root))).json();
   const runtime = await loadGraphite(root, manifest);
-  const probe = await (await fetch('/Urivf/tests/effects/probe/effect.json')).json();
-  const quadrants = await (await fetch('/Urivf/tests/effects/quadrants/effect.json')).json();
+  const probe = await (await fetch('/effects/probe.json')).json();
+  const quadrants = await (await fetch('/effects/quadrants.json')).json();
   const sksl = {
     probe: probe.skia.source,
     quadrants: await loadSkSL('quadrants'),

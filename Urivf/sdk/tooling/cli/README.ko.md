@@ -72,6 +72,31 @@ Rust 변경은 웹에서 검증된 Wasm을 게시하고, Tauri에서 호스트�
 
 `[urivf:build]` 출력에서 단계별 시간과 재사용 사유를 확인할 수 있습니다. 기본 Vite 설정은 입력이 같으면 검증한 릴리스를 재사용합니다. 사용자 플러그인이 있는 설정은 Vite를 실행합니다.
 
+### 셰이더 효과
+
+`assets/shaders`에 WGSL을 두고 효과마다 `<이름>.effect.json`을 하나씩 작성합니다.
+
+```json
+{
+  "schema": 2,
+  "source": "ripple.wgsl",
+  "common": ["common/color.wgsl"],
+  "assetId": "Ripple",
+  "entryPoint": "ripple",
+  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+}
+```
+
+`prepare`, `dev`, `build`, `urivf types`가 이 정의로 `src/effects/<이름>.effect.ts`를 만듭니다. 이름의 밑줄은 하이픈으로 바뀝니다. 네이티브 `pack`과 `run`은 이미 빌드한 프런트엔드를 사용합니다. 만들어진 모듈은 `EffectAsset`으로 가져옵니다.
+
+```ts
+import ripple from './effects/ripple.effect.ts';
+```
+
+`source`와 `common`은 정의 파일 기준 상대 경로이며 `assets/shaders` 안에 있어야 합니다. 공통 파일은 원본 뒤에 이어 붙입니다. 여러 정의가 원본 하나를 함께 쓸 수 있습니다. 입력이 바뀐 효과만 컴파일합니다. 하나라도 실패하면 파일과 줄 번호를 출력하고 빌드를 멈추며, 기존 모듈은 모두 그대로 둡니다. `dev`는 파일을 고칠 때까지 화면에 오류를 표시합니다.
+
+정의를 지우면 해당 모듈도 지웁니다. CLI는 자신이 만든 머리말로 시작하는 파일만 교체합니다. 앱 템플릿처럼 `src/effects/*.effect.ts`는 Git에서 제외합니다. `npm run typecheck`는 `urivf types --app .`를 먼저 실행하므로 새로 받은 저장소에서도 미리 빌드할 필요가 없습니다. 컴파일러는 CLI에 들어 있으며 Rust가 필요 없습니다.
+
 ## 웹 배포
 
 ```powershell

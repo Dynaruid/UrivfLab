@@ -39,27 +39,24 @@ interface Compiler extends WebAssembly.Exports {
 
 let loaded: WebAssembly.Module | undefined;
 
-// Source checkout only. Cargo checks the locked dependency graph and source
-// freshness. A packaged compiler needs only the .wasm next to this module.
-async function loadCompiler(signal: AbortSignal) {
-  const cwd = path.join(import.meta.dirname, 'sksl');
-  let file = path.join(import.meta.dirname, 'urivf_sksl.wasm');
-  if (existsSync(path.join(cwd, 'Cargo.toml'))) {
-    const target = 'wasm32-unknown-unknown';
-    const dest = path.join(cwd, 'target');
-    await promisify(execFile)(
-      'cargo',
-      ['build', '--locked', '--release', '--target', target, '--target-dir', dest],
-      {
-        cwd,
-        signal,
-        timeout: 1_200_000,
-        windowsHide: true,
-      },
-    );
-    file = path.join(dest, target, 'release', 'urivf_sksl.wasm');
-  }
-  return WebAssembly.compile(await readFile(file));
+/** The crate that writes SkSL. The compiler inside the CLI has only its module. */
+export const crate = path.join(import.meta.dirname, 'sksl');
+export const wasmName = 'urivf_sksl.wasm';
+
+/**
+ * The compiler's module. In a source checkout Cargo builds it, and checks the locked dependency
+ * graph and whether it is current.
+ */
+export async function compilerModule(signal: AbortSignal) {
+  if (!existsSync(path.join(crate, 'Cargo.toml'))) return path.join(import.meta.dirname, wasmName);
+  const target = 'wasm32-unknown-unknown';
+  const dest = path.join(crate, 'target');
+  await promisify(execFile)(
+    'cargo',
+    ['build', '--locked', '--release', '--target', target, '--target-dir', dest],
+    { cwd: crate, signal, timeout: 1_200_000, windowsHide: true },
+  );
+  return path.join(dest, target, 'release', wasmName);
 }
 
 export async function compileNaga(
@@ -68,7 +65,7 @@ export async function compileNaga(
   skia: SkiaDefinition | undefined,
   signal: AbortSignal,
 ): Promise<SkiaOutput | undefined> {
-  loaded ??= await loadCompiler(signal);
+  loaded ??= await WebAssembly.compile(await readFile(await compilerModule(signal)));
   signal.throwIfAborted();
   const wasm = new WebAssembly.Instance(loaded).exports as Compiler;
   const request = new TextEncoder().encode(JSON.stringify({ source, fragment, skia }));

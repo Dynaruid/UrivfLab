@@ -12,6 +12,7 @@ import { Canvas } from '@urivf/core/ui/canvas';
 import { ImageFilter } from '@urivf/core/ui/image-filter';
 import { Paint } from '@urivf/core/ui/paint';
 import { Rect } from '@urivf/core/ui/rect';
+import { testEffect } from './effects/compile.ts';
 
 const asset = (name) =>
   fs.readFileSync(
@@ -85,9 +86,7 @@ test('image pixels come premultiplied, and a source describes images decoded bef
 
 test('a platform-view raster on the CPU refuses a WebGL2 effect instead of drawing a stand-in', async (t) => {
   const { library } = await open(t);
-  const probe = JSON.parse(
-    fs.readFileSync(new URL('./effects/probe/effect.json', import.meta.url), 'utf8'),
-  );
+  const probe = await testEffect('probe');
   const canvas = new Canvas();
   canvas.drawRect(Rect.fromLTWH(0, 0, 20, 20), new Paint({ color: 0xffff0000 }));
   const plain = canvas.commands.length;

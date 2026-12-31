@@ -47,14 +47,4 @@ Each wave face brightens as it tilts to reflect the sun toward the viewer. The s
 
 The sand, float and seabed paints are SkSL runtime shaders for Ganesh. Their WGSL counterparts draw the same colors on the femtovg profiles. [Sand](assets/shaders/sand.wgsl) · [Floats](assets/shaders/float.wgsl) · [Seabed](assets/shaders/seabed.wgsl)
 
-After editing the WGSL, regenerate the WebGL2 shaders and bindings from the repository root. [Water shader](assets/shaders/shallow-water.wgsl) · [Scene widget](src/shallow-water.ts)
-
-```powershell
-$shaders = 'sample/urivf-shallow-water-app/assets/shaders'
-npm run wgsl "--" compile "$shaders/shallow-water.wgsl" "$shaders/shallow-water.effect.json" "$shaders/shallow-water-webgl2"
-npm run wgsl "--" compile "$shaders/shallow-water.wgsl" "$shaders/sand-light.effect.json" "$shaders/sand-light-webgl2"
-npm run wgsl "--" compile "$shaders/pointer-water.wgsl" "$shaders/pointer-water.effect.json" "$shaders/pointer-water-webgl2"
-npm run wgsl "--" compile "$shaders/sand.wgsl" "$shaders/sand.effect.json" "$shaders/sand"
-npm run wgsl "--" compile "$shaders/float.wgsl" "$shaders/float.effect.json" "$shaders/float"
-npm run wgsl "--" compile "$shaders/seabed.wgsl" "$shaders/seabed.effect.json" "$shaders/seabed"
-```
+`dev`, `build` and `typecheck` write `src/effects/*.effect.ts` from the WGSL and `*.effect.json` files in `assets/shaders`. Saving a WGSL file during `dev` also updates the screen. [Water shader](assets/shaders/shallow-water.wgsl) · [Scene widget](src/shallow-water.ts)

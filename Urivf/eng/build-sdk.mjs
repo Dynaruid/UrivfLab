@@ -10,6 +10,7 @@ import {
 } from './workspace-packages.mjs';
 import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
 import { buildRustSupply } from './build-supply.mjs';
+import { buildShaderCompiler } from '../../tools/Urivf.Wgsl/build.ts';
 import { sha256 } from '../sdk/tooling/contracts/src/node-files.mjs';
 import { execute } from '../sdk/tooling/cli/src/commands.mjs';
 import { withSignals } from '../sdk/tooling/cli/src/publication.mjs';
@@ -25,6 +26,8 @@ import {
 export async function buildSdk(signal) {
   await buildBindingParser(signal);
   sdkBindings();
+  // The CLI ships it, whether or not a package here has an effect to compile.
+  await buildShaderCompiler(signal);
   for (const workspace of workspacePackages.values()) workspaceBindings(workspace);
   const inputs = [...workspacePackages].filter(
     ([, pkg]) =>

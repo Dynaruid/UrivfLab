@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readPublicExports, verifyPublicOutput } from './public-entries.mjs';
 import { staleShaderAsset } from './shader-assets.mjs';
+import { stalePackageEffect } from '../../tools/Urivf.Wgsl/build.ts';
 const inside = (root, file) => {
   const relative = path.relative(root, file);
   return (
@@ -11,8 +12,11 @@ const inside = (root, file) => {
   );
 };
 
-/** Check captured TypeScript and embedded SkSL before publishing an archive to a runner. */
-export function verifyPackageSourceInputs(directory) {
+/**
+ * Check effect modules against their WGSL, then captured TypeScript, those modules among it, and
+ * embedded SkSL before publishing an archive to a runner.
+ */
+export async function verifyPackageSourceInputs(directory) {
   const root = fs.realpathSync(directory),
     manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')),
     dist = path.join(root, 'dist');
@@ -22,6 +26,8 @@ export function verifyPackageSourceInputs(directory) {
   const publicExports = readPublicExports(root);
   if (publicExports && JSON.stringify(publicExports) !== JSON.stringify(manifest.exports))
     fail('package exports differ from public-entries.json');
+  const staleEffect = await stalePackageEffect(root);
+  if (staleEffect) fail('effect module differs from its source: ' + staleEffect);
   verifyPublicOutput(publicExports, dist);
   if (!fs.existsSync(dist)) {
     if (

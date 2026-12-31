@@ -30,6 +30,7 @@ import { buildSdk } from './build-sdk.mjs';
 import { verifyGraphiteRuntime } from './build-graphite.mjs';
 import { bindingParserCurrent, sdkBindings } from './build-bindings.mjs';
 import { withSdkLock, workspaceRoot as root } from './sdk-lock.mjs';
+import { shaderCompilerProblem } from '../../tools/Urivf.Wgsl/build.ts';
 import {
   workspaceBindings,
   workspaceDependencies,
@@ -102,10 +103,12 @@ const rendererNames = {
 };
 
 /** Checks what the SDK build wrote, which nothing here builds. */
-function verifySource(names) {
+async function verifySource(names) {
   if (!bindingParserCurrent())
     throw new Error('Run npm run build:sdk to build the Rust binding parser');
   sdkBindings(true);
+  const problem = shaderCompilerProblem();
+  if (problem) throw new Error(problem + '. Run npm run build:sdk');
   // Only the runtimes the packed renderers ship: a femtovg-only app needs no CanvasKit.
   if (names.includes('skia-web')) readWebRuntime(root);
   if (names.includes('femtovg-web')) readFemtovgRuntime(root);
@@ -113,7 +116,7 @@ function verifySource(names) {
   for (const name of names.filter((name) => !Object.hasOwn(backendCrates, name))) {
     const workspace = workspacePackages.get(fullName(name));
     workspaceBindings(workspace, true);
-    verifyPackageSourceInputs(workspace.directory);
+    await verifyPackageSourceInputs(workspace.directory);
   }
   if (names.includes('graphite-web')) {
     // The version, the inputs and what the build wrote, then the files against the contract.
@@ -225,7 +228,7 @@ export function prepareSample(app, { build = false, install, signal } = {}) {
             ? renderers[rendererNames[name]]
             : !optional.includes(name) || Object.hasOwn(declared, fullName(name)),
       );
-      if (!build) verifySource(names);
+      if (!build) await verifySource(names);
       const state = path.join(app, '.urivf', 'sdk-archive-inputs.json');
       const previous = readBuildState(state);
       const lockPath = path.join(app, 'package-lock.json');
@@ -272,9 +275,9 @@ if (
 ) {
   if (args[0] === '--packages' && args.length === 2) {
     const directory = path.resolve(args[1]);
-    await withSignals((signal) =>
+    await withSignals(() =>
       withSdkLock(async () => {
-        await verifySource(supply, signal);
+        await verifySource(supply);
         pack(directory);
       }),
     );

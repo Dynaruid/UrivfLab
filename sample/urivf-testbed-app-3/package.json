@@ -14,7 +14,7 @@
     "build": "urivf build --app .",
     "pack": "urivf pack --app .",
     "run": "urivf run --app .",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "urivf types --app . && tsc -p tsconfig.json"
   },
   "dependencies": {
     "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0.tgz",

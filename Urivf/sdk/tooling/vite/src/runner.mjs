@@ -324,7 +324,8 @@ export function appFiles(value, prepare, target) {
   };
 }
 
-export function prepareRunnerFiles(value, target) {
+/** The declarations, project and localizations the type check of an app reads. */
+export function prepareRunnerTypes(value) {
   const { runner, app, config } = value;
   if (config.localizations) generateAppLocalizations(app, config.localizations);
   const generated = path.join(app, '.urivf');
@@ -379,5 +380,9 @@ export function prepareRunnerFiles(value, target) {
       '../src/**/*.tsx',
     ],
   });
+}
+
+export function prepareRunnerFiles(value, target) {
+  prepareRunnerTypes(value);
   return appFiles(value, true, target);
 }

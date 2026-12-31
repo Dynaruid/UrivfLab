@@ -20,6 +20,7 @@ import { Rect } from '@urivf/core/ui/rect';
 import { RRect } from '@urivf/core/ui/rrect';
 import { Gradient } from '@urivf/core/ui/shader';
 import { decodeWebFrame } from '@urivf/core/ui/web-frame-wire';
+import { testEffect } from './effects/compile.ts';
 
 const runtime = new URL('../engine/femtovg-web/dist/runtime/', import.meta.url);
 const femtovg = await import(new URL('femtovg-web.mjs', runtime).href);
@@ -89,8 +90,8 @@ function frame(draw, extra = []) {
   });
 }
 
-test('femtovg registers WGSL and layouts alone and keeps std140 bytes on the reference wire', () => {
-  const asset = JSON.parse(fs.readFileSync(new URL('effects/probe/effect.json', import.meta.url)));
+test('femtovg registers WGSL and layouts alone and keeps std140 bytes on the reference wire', async () => {
+  const asset = await testEffect('probe');
   const { webgl2, ...source } = asset;
   const wgsl = { ...source, bindings: webgl2.bindings };
   const bounds = Rect.fromLTWH(0, 0, 5, 5);

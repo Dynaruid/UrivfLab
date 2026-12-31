@@ -45,6 +45,9 @@
 *.lock.json
 !/sample/*/package-lock.json
 
+# Effect modules the CLI writes from assets/shaders of an app.
+/sample/*/src/effects/*.effect.ts
+
 # Coverage and test-run output
 **/[Cc]overage/
 **/coverage.xml
@@ -170,6 +173,9 @@ $RECYCLE.BIN/
 /Urivf/dist/
 # Skia Graphite runtime, assembled by eng/build-graphite.mjs.
 /Urivf/engine/graphite-web/runtime/
+# Shader compiler for the CLI, assembled by tools/Urivf.Wgsl/build.ts.
+/Urivf/sdk/tooling/cli/compiler/
+/Urivf/sdk/tooling/cli/.compiler-*/
 /Urivf/.cache/
 /Urivf/sdk/.cache/
 /Urivf/engine/skia-web/.cache/

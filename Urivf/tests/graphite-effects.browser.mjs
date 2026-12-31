@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { effectRequests } from './effects/compile.ts';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const urivf = path.join(root, 'Urivf');
@@ -44,6 +45,7 @@ const page = `<!doctype html><meta charset="utf-8">
 <script type="module" src="/Urivf/tests/graphite-effects.page.mjs"></script>`;
 
 const requested = [];
+const serveEffect = await effectRequests();
 const server = http.createServer((request, response) => {
   const url = new URL(request.url, 'http://localhost');
   if (url.pathname === '/favicon.ico') return response.writeHead(204).end();
@@ -52,6 +54,7 @@ const server = http.createServer((request, response) => {
     return response.end(page);
   }
   requested.push(url.pathname);
+  if (serveEffect(url.pathname, response)) return;
   const file = path.join(root, decodeURIComponent(url.pathname));
   if (
     !file.startsWith(root + path.sep) ||

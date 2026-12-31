@@ -9,7 +9,14 @@ import { createApp } from './create-app.mjs';
 import { createPackage } from './create-package.mjs';
 import { supplyRunner } from './supply-runner.mjs';
 import { withPublicationLock, withSignals } from './publication.mjs';
-import { buildWebApplication, devWeb, doctorWeb, prepareWeb, runWeb } from './web-runner.mjs';
+import {
+  buildWebApplication,
+  devWeb,
+  doctorWeb,
+  prepareTypes,
+  prepareWeb,
+  runWeb,
+} from './web-runner.mjs';
 import { platforms } from './tauri-platforms.mjs';
 
 const usage = [
@@ -21,6 +28,7 @@ const usage = [
   '       urivf platform add <os> --app <app> [--packages <directory>]',
   '       urivf platform migrate --app <app> [--platforms web,android,...] [--dry-run]',
   '       urivf supply --app <app> --packages <directory>',
+  '       urivf types --app <app>',
   '       urivf doctor|prepare|dev|build|run --app <app> --target web',
   '       urivf doctor|prepare|dev|build|pack|run --app <app> --target ' + platforms.join('|'),
   '       urivf build --app <app> --target <os> --frontend-only',
@@ -169,6 +177,12 @@ async function main() {
         supplyRunner({ app, packages: path.resolve(values.packages) }),
       ),
     );
+    return;
+  }
+  if (command === 'types') {
+    checkFlags(values, ['app']);
+    if (passthrough.length) throw new Error(usage);
+    await withSignals((signal) => prepareTypes({ app }, signal));
     return;
   }
   if (!Object.hasOwn(web, command) && command !== 'pack') throw new Error(usage);

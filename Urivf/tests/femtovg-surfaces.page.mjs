@@ -3556,8 +3556,8 @@ try {
   const manifest = await (await fetch(new URL('manifest.json', root))).json();
   const runtime = await load(root, manifest);
   results.codecs = await codecs(runtime);
-  const probe = await (await fetch('/Urivf/tests/effects/probe/effect.json')).json();
-  const quadrants = await (await fetch('/Urivf/tests/effects/quadrants/effect.json')).json();
+  const probe = await (await fetch('/effects/probe.json')).json();
+  const quadrants = await (await fetch('/effects/quadrants.json')).json();
   if (engine === femtovg) whiteSource = await loadSkSL('white');
   const fonts = await loadFonts();
   // A picture of a blurred shape is femtovg's own; Skia blurs shapes itself.

@@ -11,6 +11,7 @@ import {
   generateAppLocalizations,
   inspectRunner,
   prepareRunnerFiles,
+  prepareRunnerTypes,
   readApp,
 } from '@urivf/vite/runner';
 import { buildFrontend, verifyFrontend } from '@urivf/vite/release';
@@ -38,6 +39,7 @@ import {
 } from './publication.mjs';
 
 import { buildOutput } from './build-mode.mjs';
+import { appEffects, generateEffects, watchEffects } from '../compiler/generate.js';
 
 const route = { provider: 'web', host: 'browser', target: 'web' };
 export const webDirectory = (app, mode) => buildOutput(app, 'web', undefined, mode);
@@ -80,11 +82,13 @@ export function doctorWeb({ app }) {
   }
 }
 
-export function prepareFrontend(app, target) {
+/** Call with the app's publication lock held. */
+export async function prepareFrontend(app, target, signal) {
   const value = inspectRunner(app);
   if (!value.config.targets[target])
     throw new Error('Declare targets.' + target + ' in package.json');
   frontendHtml(value, target);
+  await generateEffects(appEffects(value.app), signal);
   prepareInstalledRust(value);
   prepareRunnerFiles(value, target);
   return {
@@ -96,10 +100,21 @@ export function prepareFrontend(app, target) {
   };
 }
 
+/** Writes what the type check of an app reads and no source holds, whatever its targets. */
+export function prepareTypes({ app }, signal) {
+  app = fs.realpathSync(app);
+  return withPublicationLock(app, async () => {
+    const value = inspectRunner(app);
+    await generateEffects(appEffects(value.app), signal);
+    prepareRunnerTypes(value);
+    return { schema: 'urivf.types/v1', app: value.app };
+  });
+}
+
 export function prepareWeb({ app, updateLock }, signal) {
   app = fs.realpathSync(app);
   return withPublicationLock(app, async () => {
-    const result = prepareFrontend(app, 'web');
+    const result = await prepareFrontend(app, 'web', signal);
     const value = readApp(app);
     const backend = inspectBackend(value, 'web', { requireLock: false });
     await prepareWasm(value, backend, updateLock, signal);
@@ -122,7 +137,9 @@ export async function publishFrontend(
   mode = 'release',
 ) {
   signal.throwIfAborted();
+  // Generated sources come before the inputs of the build are read.
   if (value.config.localizations) generateAppLocalizations(value.app, value.config.localizations);
+  await generateEffects(appEffects(value.app), signal);
   const started = performance.now();
   const contract = backendContract(project);
   const stateFile = path.join(
@@ -232,6 +249,10 @@ export async function openVite(
 ) {
   const value = inspectRunner(app);
   const { runner } = value;
+  const effects = appEffects(value.app);
+  const updateEffects = (signal) =>
+    withPublicationLock(value.app, () => generateEffects(effects, signal), { wait: signal });
+  await updateEffects(signal);
   const serverClosed = new AbortController();
   const frontend = frontendSession(value, target, backend, {
     dev: true,
@@ -239,6 +260,13 @@ export async function openVite(
     onClosed: () => serverClosed.abort(),
   });
   const { createServer } = await value.vite();
+  const lifetime = AbortSignal.any([signal, serverClosed.signal]);
+  const effectChanged = watchEffects(effects, {
+    generate: () => updateEffects(lifetime),
+    report: (error) => frontend.report(error, 'effectError'),
+    clear: () => frontend.clearError('effectError'),
+    signal: lifetime,
+  });
   const event = {
     event: 'urivf.dev.ready',
     ...route,
@@ -288,6 +316,7 @@ export async function openVite(
         },
         configureServer(server) {
           server.httpServer?.once('error', (error) => serverClosed.abort(error));
+          server.watcher.on('all', (_event, file) => effectChanged(file));
           server.middlewares.use((req, res, next) => {
             if (req.method !== 'GET' || req.url !== '/__urivf/status') return next();
             res
@@ -349,13 +378,19 @@ export async function devWeb(options, signal) {
       revision = requested;
       try {
         lifetime.throwIfAborted();
-        const update = await withPublicationLock(app, async () => {
-          const value = readApp(app);
-          const next = inspectBackend(value, 'web');
-          watcher.update(next.watch);
-          if (backendHash(backendContract(next)) === backendHash(backendContract(project))) return;
-          return compileWasm(value, next, lifetime, 'debug');
-        });
+        // An effect of the same session may be compiling.
+        const update = await withPublicationLock(
+          app,
+          async () => {
+            const value = readApp(app);
+            const next = inspectBackend(value, 'web');
+            watcher.update(next.watch);
+            if (backendHash(backendContract(next)) === backendHash(backendContract(project)))
+              return;
+            return compileWasm(value, next, lifetime, 'debug');
+          },
+          { wait: lifetime },
+        );
         lifetime.throwIfAborted();
         if (revision !== requested) continue;
         if (update) {

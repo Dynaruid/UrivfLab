@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { effectRequests } from './effects/compile.ts';
 
 const at = process.argv.indexOf('--renderer');
 const renderer = at < 0 ? 'femtovg' : process.argv[at + 1];
@@ -54,12 +55,14 @@ const page = `<!doctype html><meta charset="utf-8">
 <script type="importmap">${JSON.stringify(importMap())}</script>
 <script type="module" src="/Urivf/tests/femtovg-surfaces.page.mjs"></script>`;
 
+const serveEffect = await effectRequests();
 const server = http.createServer((request, response) => {
   const url = new URL(request.url, 'http://localhost');
   if (url.pathname === '/') {
     response.writeHead(200, { 'content-type': 'text/html' });
     return response.end(page);
   }
+  if (serveEffect(url.pathname, response)) return;
   const file = path.join(root, decodeURIComponent(url.pathname));
   if (
     !file.startsWith(root + path.sep) ||
