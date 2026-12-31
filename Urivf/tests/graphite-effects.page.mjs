@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Page half of graphite-effects.browser.mjs. Publishes its findings on `window.effectResults`.
 //
-// One effect is written twice, in SkSL and in WGSL: a filter that puts red and blue through a
+// The same effects run in SkSL and in WGSL: a filter that puts red and blue through a
 // matrix and scales green, and a paint of four quadrants. A Graphite surface draws one scene
 // with each writing and with both in one frame, upright and then turned, clipped and inside
 // layers, and the page compares the canvases with each other and with the colors the scene
@@ -332,7 +332,7 @@ try {
   const probe = await (await fetch('/Urivf/tests/effects/probe/effect.json')).json();
   const quadrants = await (await fetch('/Urivf/tests/effects/quadrants/effect.json')).json();
   const sksl = {
-    probe: await loadSkSL('probe'),
+    probe: probe.skia.source,
     quadrants: await loadSkSL('quadrants'),
     invalid: await loadSkSL('invalid'),
   };

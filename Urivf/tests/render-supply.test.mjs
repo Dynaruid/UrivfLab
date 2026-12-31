@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as sksl from '@urivf/core/internal/ui/skia-shaders';
+import backdrop from '../src/ui/effects/backdrop-mix.effect.ts';
 import { variableBlurSources } from '../engine/graphite-web/dist/variable-blur.js';
 import { webRenderProfiles } from '../sdk/dist/runtime/render-profiles.js';
 import {
@@ -177,7 +178,10 @@ test('Core embeds the shared SkSL once for Ganesh and Graphite', () => {
       );
     return fs.readFileSync(path.join(urivf, file), 'utf8');
   };
-  assert.equal(sksl.backdropMix, asset('backdrop_mix'));
+  assert.equal(sksl.backdropMix, backdrop.skia.source);
+  assert.deepEqual(backdrop.skia.bindings.children, ['original', 'filtered']);
+  for (const root of ['', 'engine/skia-web', 'engine/graphite-web'])
+    assert.ok(!fs.existsSync(path.join(urivf, root, 'assets/shaders/backdrop_mix.sksl')));
   assert.equal(sksl.boundedBlurSource, asset('bounded_blur'));
   assert.equal(sksl.passthrough, asset('passthrough'));
   assert.equal(sksl.resample, asset('blur_resample'));

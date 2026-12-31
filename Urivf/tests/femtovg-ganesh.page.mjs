@@ -1234,9 +1234,53 @@ function url({ data, width, height }) {
 const parameters = new URL(location.href).searchParams;
 const wanted = parameters.get('group');
 const results = { frames: [], images: {} };
+
+// Non-symmetric columns catch a transpose. Quarter opacity also distinguishes
+// original/filtered child order. Compare each renderer to known colors so two
+// identical pass-throughs cannot pass the cross-renderer comparison.
+function generatedEffects(source) {
+  return {
+    only: 'graphite',
+    frames: {
+      'matrix and two-child mix'(c) {
+        c.drawRect(box(0, 0, width, height), fill(0xffffffff));
+        c.drawRect(box(0, 32, width, 32), fill(0xffff0000));
+        for (const [index, alpha] of [0, 64, 255].entries()) {
+          const bounds = box(index * 32, 0, 32, height);
+          const imageFilter = ImageFilter.shader(
+            { source, uniforms: [0, 0.75, 0.25, 0, 0.5] },
+            { bounds },
+          );
+          c.saveBackdropFilter(new Paint({ color: alpha * 0x1000000, imageFilter }));
+          c.restore();
+        }
+      },
+    },
+    check(image, scale) {
+      for (const [index, alpha] of [0, 64, 255].entries()) {
+        for (const [row, original, filtered] of [
+          [16, [255, 255, 255], [64, 128, 191]],
+          [48, [255, 0, 0], [0, 0, 191]],
+        ]) {
+          const offset =
+            4 * (Math.floor(row * scale) * image.width + Math.floor((16 + index * 32) * scale));
+          const pixel = image.data.slice(offset, offset + 4);
+          const expected = original.map((v, i) => v + ((filtered[i] - v) * alpha) / 255);
+          if (pixel[3] !== 255 || expected.some((v, i) => Math.abs(pixel[i] - v) > 2))
+            throw new Error(`alpha ${alpha}, row ${row}: got ${pixel}, expected ${expected}`);
+        }
+      }
+    },
+  };
+}
+
 try {
   const ck = await CanvasKitInit({ locateFile: (file) => '/canvaskit/' + file });
   const renderer = parameters.get('renderer') ?? 'femtovg';
+  if (renderer === 'graphite' && (!wanted || wanted === 'generated effects')) {
+    const probe = await (await fetch('/Urivf/tests/effects/probe/effect.json')).json();
+    groups['generated effects'] = generatedEffects(probe.skia.source);
+  }
   const { engine, load, apis, ...place } = renderers[renderer];
   const root = new URL(place.root, location.href);
   const manifest = await (await fetch(new URL('manifest.json', root))).json();
@@ -1273,6 +1317,8 @@ try {
             );
             const frame = record(metrics, draw, color, texts.own(ink[ground] ?? ink.light));
             const drawn = surfaces.map((surface) => surface.draw(frame, scale));
+            details.check?.(expected, scale);
+            for (const { pixels } of drawn) details.check?.(pixels, scale);
             entry.passes = drawn.map(({ passes }) => passes);
             // What the browser was asked for, which counts the passes inside the renderer too.
             entry.rendered = drawn[0].rendered;

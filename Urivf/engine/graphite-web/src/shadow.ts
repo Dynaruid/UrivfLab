@@ -16,7 +16,7 @@
 // A mesh carries, where Skia's carries a color or a falloff vector, coordinates a runtime
 // shader reads: the shader is Ganesh's falloff table and Skia's Gaussian color filter.
 import type { PathSnapshot } from '@urivf/core/ui/path';
-import falloff from '../assets/shaders/shadow_falloff.sksl';
+import falloff from './effects/shadow-falloff.effect.ts';
 import type { RuntimeProgram } from './paint.ts';
 import { nativePath } from './path.ts';
 import type { Skia } from './skia.ts';
@@ -1143,7 +1143,7 @@ function inside(polygon: readonly Point[], point: Point): boolean {
 function drawMesh(host: ShadowHost, canvas: number, mesh: Mesh, color: number): void {
   const { skia } = host,
     { m } = skia;
-  const effect = host.effect(falloff, true);
+  const effect = host.effect(falloff.skia.source, true);
   const count = mesh.positions.length / 2;
   if (!count || !mesh.indices.length) return;
   const indices = skia.alloc(mesh.indices.length * 2);

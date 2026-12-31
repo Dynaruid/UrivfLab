@@ -6,15 +6,20 @@
     "nagaWasiCli": "0.1.0"
   },
   "assetId": "Probe",
-  "profile": "webgl2-fragment",
+  "requiredBackends": [
+    "webgl2-fragment",
+    "webgpu-fragment",
+    "skia-runtime"
+  ],
   "sourceEntryPoint": "shade",
   "entryPoint": "main",
-  "sourceSha256": "36bd2ec7b05c7f6177e768aaf9eaa145c9ff04768852d9c81a84b4156b834b07",
-  "definitionSha256": "87bee8266c959836bfa7a9e4f780c44d497707ec5be1b702d4db8cf78551e57c",
+  "skiaEntryPoint": "filter_local",
+  "sourceSha256": "6d1f5afbec038d0e0276c4b9246bedec35babb50f9cd763d2a2fd3aa31a8962e",
+  "definitionSha256": "29970299f0398834670649ecaee3aa47b6378b55e5b18d81234d38dec688cede",
   "files": {
     "vertex.glsl": "9953cf4496f92d44352092d56ba22b3120b0bb078d2148e0f26047a251da22d2",
-    "fragment.glsl": "5e15e87332b8c76731dfe487e9baa055774a1699f5432e60eda1dbd15613c1a4",
+    "fragment.glsl": "c21fc7e3ad23d1b90293ea010917c5258596d68eb38b95908f621112f9f244ae",
     "webgl2-bindings.json": "1fb8960b260bf4aa1649eed34afbfc83b9bb5346ef48c17882bea428b181b70b",
-    "effect.json": "1f772024916f39314bea41d5a82ff247b1baf405ace6a3233d7b147c2af882ac"
+    "effect.json": "0bd9b141ac85f0b08f32001a6f41a6d461410ecb81c2d6e092f53e8fb3fe0ca5"
   }
 }

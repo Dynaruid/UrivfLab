@@ -1,6 +1,12 @@
 {
-  "schema": 1,
+  "schema": 2,
+  "source": "probe.wgsl",
   "assetId": "Probe",
   "entryPoint": "shade",
-  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+  "requiredBackends": ["webgl2-fragment", "webgpu-fragment", "skia-runtime"],
+  "skia": {
+    "coordinates": "local",
+    "entryPoint": "filter_local",
+    "children": [{ "name": "input_image", "sample": "sample_input" }]
+  }
 }

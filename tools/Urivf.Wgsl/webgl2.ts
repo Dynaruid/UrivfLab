@@ -162,7 +162,7 @@ function checkEntry(shader: WgslReflect, entryPoint: string) {
   return entry;
 }
 
-function checkResources(shader: WgslReflect) {
+function checkResources(shader: WgslReflect, used: VariableInfo[]) {
   const bindings = new Map<string, VariableInfo>();
   for (const resource of [
     ...shader.textures,
@@ -170,6 +170,7 @@ function checkResources(shader: WgslReflect) {
     ...shader.uniforms,
     ...shader.storage,
   ]) {
+    if (!used.includes(resource)) continue;
     const slot = resource.group + '/' + resource.binding;
     const type = resource.type.getTypeName();
     const valid =
@@ -206,10 +207,47 @@ function checkResources(shader: WgslReflect) {
   return bindings;
 }
 
+/** The same byte packing for a WGSL-only pass, without generating a GLSL shader. */
+export function reflectWgsl(source: string, entryPoint: string): Webgl2Bindings {
+  const shader = new WgslReflect(source);
+  const entry = checkEntry(shader, entryPoint);
+  const resources = checkResources(shader, entry.resources);
+  const texture = resources.get('0/0');
+  const sampler = resources.get('0/1');
+  if (sampler && !texture) throw new Error('Sampler 0/1 is missing its texture at 0/0');
+  const uniforms: Webgl2Bindings['uniforms'] = [];
+  for (const resource of resources.values()) {
+    if (!(resource.type instanceof StructInfo)) continue;
+    uniforms.push({
+      name: resource.name,
+      sourceName: resource.name,
+      binding: { group: resource.group, binding: resource.binding },
+      slot: resource.group,
+      wgslSize: resource.size,
+      layout: structLayout(resource.type),
+    });
+  }
+  return {
+    schema: 1,
+    profile,
+    samplers: texture
+      ? [
+          {
+            name: texture.name,
+            textureUnit: 0,
+            texture: { group: 0, binding: 0 },
+            sampler: sampler ? { group: 0, binding: 1 } : null,
+          },
+        ]
+      : [],
+    uniforms,
+  };
+}
+
 export function reflectWebgl2(source: string, entryPoint: string, glsl: string): Webgl2Bindings {
   const shader = new WgslReflect(source);
   const entry = checkEntry(shader, entryPoint);
-  const resources = checkResources(shader);
+  const resources = checkResources(shader, entry.resources);
   if (!glsl.startsWith('#version 300 es\n') || /^\s*#extension\b/m.test(glsl)) {
     throw new Error('Expected GLSL ES 3.00 without extensions');
   }

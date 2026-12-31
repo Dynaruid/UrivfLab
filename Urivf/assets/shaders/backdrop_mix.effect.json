@@ -1,0 +1,14 @@
+{
+  "schema": 2,
+  "assetId": "BackdropMix",
+  "source": "backdrop_mix.wgsl",
+  "entryPoint": "blend",
+  "requiredBackends": ["skia-runtime"],
+  "skia": {
+    "coordinates": "local",
+    "children": [
+      { "name": "original", "sample": "sample_original" },
+      { "name": "filtered", "sample": "sample_filtered" }
+    ]
+  }
+}

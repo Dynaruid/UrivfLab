@@ -1,6 +1,6 @@
 # work. Urivf 셰이더를 WGSL로 통일하고 빌드 전에 자동 컴파일하기
 
-2026-12-31 KST · UrivfLab · 검토 기준 `main`의 `b6c61cf` · **계획 작성 완료, 구현·실행 검증 미착수**
+2026-12-31 KST · UrivfLab · 검토 기준 `main`의 `b6c61cf` · **w1 구현·검증 완료, 다음 작업 w2**
 
 **개발자는 효과당 WGSL 원본과 효과 정의만 관리한다.** SDK와 앱의 기존 빌드 명령을 실행하면 필요한 셰이더와 바인딩을 먼저 생성한다. 셰이더를 고친 뒤 개발자가 변환 명령을 따로 실행하거나 SkSL과 WGSL 양쪽에 같은 수식을 반영할 일이 없어야 한다.
 
@@ -8,17 +8,17 @@
 
 | 단계 | 작업 | 완료를 판단할 결과 | 상태 |
 | --- | --- | --- | --- |
-| w1 | WGSL에서 SkSL을 생성하는 경로 구현 | Graphite 그림자와 두 Skia 렌더러의 필터·합성 확인 | 미착수 |
+| w1 | WGSL에서 SkSL을 생성하는 경로 구현 | Graphite 그림자와 두 Skia 렌더러의 필터·합성 확인 | 완료 |
 | w2 | SDK·패키지·앱 빌드에 자동 생성 연결 | 초기 빌드, 변경분 재생성, 설치형 CLI, 개발 서버 갱신 확인 | 미착수 |
 | w3 | Core와 렌더러 전환 | 공용 블러·합성·Graphite 그림자가 생성물 사용 | 미착수 |
 | w4 | Flutter 변환기·Material·샘플·테스트 전환 | 재생성 후에도 WGSL 단일 원본 유지 | 미착수 |
 | w5 | 기존 생성 경로 정리와 제품 검증 | 패키지 공급, 네 렌더 프로필, 화면 회귀 결과 기록 | 미착수 |
 
-**다음 작업은 w1이다.** `shadow_falloff`의 기존 계산식을 WGSL로 옮겨 생성한 SkSL을 [Graphite 그림자](Urivf/engine/graphite-web/src/shadow.ts)에 연결한다. 이어서 `probe`와 `backdrop_mix`로 행렬과 자식 셰이더를 검증한다. 이후 각 효과의 소비자를 옮기고 같은 단계에서 해당 SkSL 원본을 제거한다.
+**다음 작업은 w2다.** [compileEffect](tools/Urivf.Wgsl/compiler.ts)를 SDK·패키지·앱의 빌드 입력 계산 전에 연결한다. w1에서 전환한 세 효과의 [생성 명령과 정의 형식](tools/Urivf.Wgsl/README.md)을 기준으로 자동 생성, 변경 감지와 설치형 CLI 공급을 구현한다. w3·w4에서는 이 세 효과의 소비자 연결을 유지하며 나머지 효과를 옮긴다.
 
 ## 1. 전환 범위와 실행 방식
 
-`.sksl` 원본은 제품·샘플 13개와 테스트 4개가 있다. `variable_blur_ramp`는 공통 함수이므로 파일 수와 실제 실행 프로그램 수는 다르다. [Core의 공용 모듈](Urivf/src/ui/skia-shaders.ts)을 계속 사용하고, 두 Skia 패키지에 같은 효과를 따로 생성하지 않는다.
+직접 작성한 `.sksl`은 w1 전 17개에서 **14개**로 줄었다. 제품·샘플에 11개, 테스트에 3개가 남았다. `variable_blur_ramp`는 공통 함수이므로 파일 수와 실제 실행 프로그램 수는 다르다. [Core의 공용 모듈](Urivf/src/ui/skia-shaders.ts)을 계속 사용하고, 두 Skia 패키지에 같은 효과를 따로 생성하지 않는다.
 
 | 프로필 | 전환 후 실행 경로 |
 | --- | --- |
@@ -35,7 +35,7 @@
 
 ### 컴파일러
 
-현재 [Urivf.Wgsl CLI](tools/Urivf.Wgsl/cli.ts)는 `validate`, `compile`, `module`을 제공한다. `webgl2-fragment`를 필수로 받고 Naga로 GLSL ES를 만든 뒤 [바인딩](tools/Urivf.Wgsl/webgl2.ts)을 추출한다. [Naga 출력 형식](https://docs.rs/naga/latest/naga/back/index.html)에 SkSL은 없다. 이번 작업에서 가장 먼저 해결할 부분이다.
+[Urivf.Wgsl CLI](tools/Urivf.Wgsl/cli.ts)의 `validate`, `compile`, `module`은 기존 schema 1과 대상별 schema 2를 구분한다. 기존 WebGL2 출력은 `naga-wasi-cli`를 사용한다. schema 2는 [빌드용 WASM](tools/Urivf.Wgsl/sksl/src/lib.rs)에서 WGSL을 검증하고 `skia-runtime`을 요청할 때 [SkSL 출력기](tools/Urivf.Wgsl/sksl/src/writer.rs)를 실행한다.
 
 1. `tools/Urivf.Wgsl` 아래에 Naga의 WGSL 파서와 검증된 중간 표현을 사용하는 **빌드 전용 SkSL 출력기**를 둔다. 현재 `naga-wasi-cli`는 변환 결과 파일만 주므로 중간 표현이 필요한 부분은 Rust의 `naga` 라이브러리를 직접 사용하고 Node가 호출하는 WASM으로 배포한다. 빌드 도구와 앱 런타임의 의존성을 분리한다.
 2. 최초 지원 범위는 저장소 효과에 필요한 벡터·행렬·함수·분기·범위가 정해진 반복문·수학 함수·색상·자식 샘플링이다. 타입과 평가 순서를 보존하고, 선택한 진입점에서 쓰는 함수와 자원만 내보낸다. GLSL 문자열의 정규식 치환이나 효과 이름별 SkSL 본문 삽입에 의존하지 않는다.
@@ -52,6 +52,14 @@
 **w1 완료 기준** — `shadow_falloff`의 6개 float와 메시 좌표, `probe`의 2×2 행렬과 녹색 채널 배율 1개, `backdrop_mix`의 두 자식과 투명도 1개를 검증한다. 공용 효과는 Ganesh와 Graphite에서 각각 컴파일하고, 그림자는 Graphite의 실제 메시로 그려 Ganesh의 `drawShadow`와 비교한다. 지원하지 않는 WGSL 예제는 지정한 대상에서만 명확히 실패해야 한다.
 
 **변환기가 지원하지 않는 효과** — 좌표 변환이나 자식 입력이 보존되지 않으면 파서·중간 표현·출력기·바인딩 중 의미가 달라지는 지점을 찾아 수정하고 해당 효과를 다시 생성해 검증한다. 두 입력 합성에 별도 GPU 패스가 필요해지는 경우에는 패스 수와 픽셀 차이를 확인한다. 실제 제약이 남은 효과만 기존 경로를 유지하고 미완료 사유를 기록한다.
+
+### w1 검증 결과 · 2026-12-31
+
+- [Graphite 그림자](Urivf/engine/graphite-web/src/shadow.ts)는 메시 보간 좌표와 색상 4개·보정 계수·테이블 선택값을 생성한 SkSL에 전달한다. [Core 합성](Urivf/src/ui/skia-shaders.ts)은 두 렌더러가 공유한다. [probe](Urivf/tests/effects/probe.wgsl)는 행렬과 녹색 배율을 같은 함수에서 계산한다. 배율은 WGSL 16바이트, std140 32바이트, Skia float 인덱스 4에 있다.
+- Core·Graphite·Ganesh 개별 빌드, `npm run build:sdk`, WGSL 도구 타입 검사, Rust Clippy와 변경 코드 lint 통과. [컴파일러](tools/Urivf.Wgsl/compiler.test.mjs)와 `render-supply`, `variable-blur`, `femtovg-wire`, `web-resource-service`의 Node 테스트 22개 통과. 중첩 반복문과 변수 갱신 전후 값을 CanvasKit 픽셀로 확인했다. 미분 연산은 WebGL2에서 성공하고 Skia에서 위치와 사유를 출력하며 실패했다.
+- Windows Chromium의 [렌더러 비교](Urivf/tests/femtovg-ganesh.browser.mjs)에서 `shadows --renderer graphite` 64프레임의 Ganesh 대비 최대 채널 차이는 3, 최악 프레임의 평균 차이는 0.17이었다. `"generated effects" --renderer graphite`는 1.25배·2배, 밝고 어두운 배경의 4프레임에서 최대 차이 1이었다. 비대칭 행렬과 불투명도 0·64/255·1을 각각 예상 색상과 대조했다.
+- `graphite-effects.browser.mjs`의 SkSL·WGSL float·바이트 경로와 오류 복구, `femtovg-surfaces.browser.mjs` 기본 실행과 `--renderer graphite`가 통과했다. `check-webgl2.ts`의 Chrome 2×2 픽셀도 일치했다.
+- 생성 모듈과 테스트 자산은 w1에서 CLI로 갱신했다. 일반 빌드의 셰이더 자동 생성·캐시·설치형 CLI는 w2 범위다. Windows WebView2와 Android 앱은 이번에 실행하지 않았다.
 
 ## 3. w2 — 빌드 전 작업과 공급
 

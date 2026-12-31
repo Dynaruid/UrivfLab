@@ -70,6 +70,7 @@ const femtovgAllowed = {
  * edges of slopes, thin curves and path clips are sampled at other places.
  */
 const graphiteAllowed = {
+  'generated effects': [0, 0.3],
   shapes: [400, 2.1],
   gradients: [0, 0.1],
   images: [0, 0.3],
@@ -182,6 +183,7 @@ try {
   assert.deepEqual(errors, []);
   assert.ok(results, 'the page finished');
   assert.equal(results.error, undefined, results.error);
+  if (group) assert.ok(results.frames.length, 'no frames for ' + group);
   if (save) {
     fs.mkdirSync(save, { recursive: true });
     for (const [name, urls] of Object.entries(results.images))

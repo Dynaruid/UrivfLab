@@ -1,0 +1,8 @@
+{
+  "schema": 2,
+  "assetId": "ShadowFalloff",
+  "source": "shadow_falloff.wgsl",
+  "entryPoint": "falloff",
+  "requiredBackends": ["skia-runtime"],
+  "skia": { "coordinates": "mesh", "children": [] }
+}

@@ -1,21 +1,47 @@
 # Urivf WGSL 컴파일러
 
-WGSL fragment 효과를 WebGL2용 GLSL ES 3.00으로 변환하는 빌드 도구다. Node.js 26 이상에서 TypeScript 소스를 직접 실행하고, 루트 npm lock에 고정한 `naga-wasi-cli`의 WASM 바이너리로 변환한다. [Node.js TypeScript 지원](https://nodejs.org/docs/latest-v26.x/api/typescript.html#type-stripping) · [naga-wasi-cli](https://www.npmjs.com/package/naga-wasi-cli)
+WGSL 효과에서 WebGL2용 GLSL ES 3.00, WebGPU용 바인딩, Skia RuntimeEffect용 SkSL을 생성한다. Node.js 26 이상에서 TypeScript를 직접 실행한다. GLSL은 루트 npm lock의 `naga-wasi-cli`로 만든다. [SkSL 출력기](sksl/src/writer.rs)는 Naga가 검증한 중간 표현을 읽는 빌드 전용 WASM이다.
 
 ## 실행
 
-저장소 루트에서 실행한다. 의존성을 처음 설치할 때 `npm ci`를 사용한다.
+저장소 루트에서 실행한다. 의존성을 처음 설치할 때 `npm ci`를 사용한다. 소스 체크아웃에서 schema 2를 쓰려면 Rust와 `rustup target add wasm32-unknown-unknown`이 필요하다. Node가 [Cargo.lock](sksl/Cargo.lock)을 사용해 출력기를 빌드한다. 앱은 생성한 효과만 불러온다.
 
 ```powershell
 npm run wgsl "--" validate tools/Urivf.Wgsl/examples/tint.wgsl tools/Urivf.Wgsl/examples/tint.effect.json
 npm run wgsl "--" compile tools/Urivf.Wgsl/examples/tint.wgsl tools/Urivf.Wgsl/examples/tint.effect.json .tmp/tint-webgl2
 npm run typecheck --workspace @urivf/wgsl-tool
 node tools/Urivf.Wgsl/check-webgl2.ts
+node --test --test-timeout=1200000 tools/Urivf.Wgsl/compiler.test.mjs
 ```
 
-`validate`는 WGSL 검증, GLSL 변환과 바인딩 생성을 실행한다. `compile`은 `vertex.glsl`, `fragment.glsl`, `webgl2-bindings.json`, `effect.json`, `manifest.json`을 쓴다. `module SOURCE.wgsl DEFINITION.effect.json OUTPUT.ts`는 같은 효과 자산을 TypeScript 모듈 하나로 쓴다. Urivf 내장 효과가 이 형식을 사용한다. 같은 경로에서 재컴파일하면 도구가 만든 디렉터리를 갱신한다. 매니페스트에는 원본, 정의와 결과물의 SHA-256이 들어간다. 검사 스크립트는 설치된 Chrome에서 결과를 링크하고, 텍스처와 두 uniform 블록으로 2×2 픽셀을 그려 비교한다.
+`validate`는 선택한 대상의 컴파일과 바인딩 검사를 수행한다. `compile`은 `effect.json`과 `manifest.json`을 쓴다. WebGL2를 요청하면 `vertex.glsl`, `fragment.glsl`, `webgl2-bindings.json`도 쓴다. `module SOURCE.wgsl DEFINITION.effect.json OUTPUT.ts`는 같은 자산을 TypeScript 모듈로 쓴다. 변환 오류가 나면 파일, 위치, 대상과 사유를 출력하고 실패한다.
 
-## 효과 계약
+## schema 2와 Skia
+
+`source`는 정의 파일을 기준으로 한 WGSL 상대 경로다. `requiredBackends`에서 `webgl2-fragment`, `webgpu-fragment`, `skia-runtime`을 선택한다. GPU 패스가 있으면 `entryPoint`는 fragment 함수이고 `skia.entryPoint`는 이 패스가 호출하는 로컬 함수다. Skia만 쓰면 `entryPoint`가 로컬 또는 메시 함수다. Skia 함수는 `fn name(point: vec2f) -> vec4f` 형태로 미리 곱한 RGBA를 반환한다.
+
+| 예제 | 좌표와 입력 | 생성물 |
+| --- | --- | --- |
+| [shadow_falloff](../../Urivf/engine/graphite-web/assets/shaders/shadow_falloff.effect.json) | `mesh`의 보간 좌표를 그대로 전달한다. | SkSL과 float 6개 |
+| [probe](../../Urivf/tests/effects/probe.effect.json) | `local`과 자식 하나를 사용한다. GPU 패스는 아래에서 위로 증가하는 UV를 픽셀 중심에 맞춰 로컬 좌표로 변환한다. | WGSL, GLSL, SkSL과 행렬·배율 배치 |
+| [backdrop_mix](../../Urivf/assets/shaders/backdrop_mix.effect.json) | `local`과 자식 둘을 사용한다. 원본이 먼저, 필터 결과가 다음이다. | SkSL과 불투명도 float 1개 |
+
+`skia.children`의 각 원소는 입력 텍스처 이름 `name`과 그 이미지 전용 샘플 함수 `sample`을 지정한다. 함수는 로컬 좌표를 받아 이미지별 UV 변환과 경계 처리를 거쳐 원래 샘플 또는 투명색을 돌려준다. 색상 계산은 호출자에 둔다. SkSL은 이 함수의 호출을 해당 자식의 `eval(point)`로 옮긴다. 자식 셰이더가 로컬 행렬과 타일 모드를 적용한다. 두 번째 텍스처의 슬롯은 `0/3`이고 두 자식 합성은 Skia 전용이다.
+
+SkSL은 선택한 함수와 그 하위 함수만 출력한다. f32 벡터·행렬, i32, bool, 분기와 정수 상수 범위에서 `++` 또는 `--`로 진행하는 `for`를 지원한다. `1/0` 구조체의 f32 스칼라·벡터·행렬을 선언 순서와 열 순서로 펼친다. `skia.source`가 SkSL이며 `skia.bindings`에 자식 순서, WGSL 바이트 오프셋, float 시작 인덱스와 개수가 들어 있다. GPU와 공유하는 효과는 바이트와 float 직렬화를 각각 검사한다.
+
+W1 생성물은 아래 명령으로 갱신한다. SDK와 앱 빌드에 생성 단계를 연결하는 작업은 W2에 남아 있다.
+
+```powershell
+$shadow = 'Urivf/engine/graphite-web/assets/shaders/shadow_falloff'
+$mix = 'Urivf/assets/shaders/backdrop_mix'
+$probe = 'Urivf/tests/effects/probe'
+node tools/Urivf.Wgsl/cli.ts module "$shadow.wgsl" "$shadow.effect.json" Urivf/engine/graphite-web/src/effects/shadow-falloff.effect.ts
+node tools/Urivf.Wgsl/cli.ts module "$mix.wgsl" "$mix.effect.json" Urivf/src/ui/effects/backdrop-mix.effect.ts
+node tools/Urivf.Wgsl/cli.ts compile "$probe.wgsl" "$probe.effect.json" $probe
+```
+
+## 기존 schema 1과 GPU 패스 계약
 
 정의 파일에서 `schema: 1`, `assetId`, `entryPoint`, `requiredBackends`를 지정한다. `requiredBackends`에는 `webgl2-fragment`가 들어가야 하며 `webgpu-fragment`, `metal-fragment`, `vulkan-fragment`를 함께 적을 수 있다. 같은 형식의 Doroti 정의도 사용할 수 있다. Urivf는 WebGL2 결과를 생성하고, WebGPU 렌더러는 원본 WGSL을 그대로 실행한다.
 
