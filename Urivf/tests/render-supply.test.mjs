@@ -9,6 +9,11 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as sksl from '@urivf/core/internal/ui/skia-shaders';
 import backdrop from '../src/ui/effects/backdrop-mix.effect.ts';
+import blurResample from '../src/ui/effects/skia-blur-resample.effect.ts';
+import boundedBlur from '../src/ui/effects/bounded-blur.effect.ts';
+import gaussianPass from '../src/ui/effects/skia-variable-blur.effect.ts';
+import identity from '../src/ui/effects/passthrough.effect.ts';
+import mixLevelsPass from '../src/ui/effects/variable-blur-mix.effect.ts';
 import { variableBlurSources } from '../engine/graphite-web/dist/variable-blur.js';
 import { webRenderProfiles } from '../sdk/dist/runtime/render-profiles.js';
 import {
@@ -169,24 +174,28 @@ test('urivf create installs the renderer of the profiles it is given', (t) => {
 });
 
 test('Core embeds the shared SkSL once for Ganesh and Graphite', () => {
-  const asset = (name) => {
-    const file = `assets/shaders/${name}.sksl`;
-    for (const renderer of ['skia-web', 'graphite-web'])
-      assert.ok(
-        !fs.existsSync(path.join(urivf, 'engine', renderer, file)),
-        `${renderer} copies ${file}`,
-      );
-    return fs.readFileSync(path.join(urivf, file), 'utf8');
-  };
-  assert.equal(sksl.backdropMix, backdrop.skia.source);
-  assert.deepEqual(backdrop.skia.bindings.children, ['original', 'filtered']);
-  for (const root of ['', 'engine/skia-web', 'engine/graphite-web'])
-    assert.ok(!fs.existsSync(path.join(urivf, root, 'assets/shaders/backdrop_mix.sksl')));
-  assert.equal(sksl.boundedBlurSource, asset('bounded_blur'));
-  assert.equal(sksl.passthrough, asset('passthrough'));
-  assert.equal(sksl.resample, asset('blur_resample'));
-  const ramp = asset('variable_blur_ramp') + '\n';
-  assert.equal(sksl.gaussian, ramp + asset('variable_blur'));
-  assert.equal(sksl.mixLevels, ramp + asset('variable_blur_mix'));
+  // Nobody writes SkSL beside the WGSL, in Core or in the renderers that are Skia.
+  for (const root of ['', 'engine/skia-web', 'engine/graphite-web']) {
+    const folder = path.join(urivf, root, 'assets/shaders');
+    const files = fs.existsSync(folder) ? fs.readdirSync(folder, { recursive: true }) : [];
+    assert.deepEqual(
+      files.filter((file) => file.endsWith('.sksl')),
+      [],
+      folder,
+    );
+  }
+  const written = [
+    [sksl.backdropMix, backdrop, ['original', 'filtered']],
+    [sksl.boundedBlurSource, boundedBlur, ['input_image']],
+    [sksl.passthrough, identity, ['input_image']],
+    [sksl.resample, blurResample, ['input_image']],
+    [sksl.gaussian, gaussianPass, ['input_image']],
+    [sksl.mixLevels, mixLevelsPass, ['fine', 'coarse']],
+  ];
+  for (const [source, effect, children] of written) {
+    assert.equal(source, effect.skia.source, effect.assetId);
+    assert.deepEqual(effect.skia.bindings.children, children, effect.assetId);
+    assert.equal(effect.skia.coordinates, 'local', effect.assetId);
+  }
   assert.deepEqual(variableBlurSources, [sksl.resample, sksl.gaussian, sksl.mixLevels]);
 });

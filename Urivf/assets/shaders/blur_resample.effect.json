@@ -2,6 +2,7 @@
   "schema": 2,
   "assetId": "BlurResample",
   "source": "blur_resample.wgsl",
+  "common": ["common/blur_ramp.wgsl"],
   "entryPoint": "resample",
   "requiredBackends": ["webgpu-fragment"]
 }

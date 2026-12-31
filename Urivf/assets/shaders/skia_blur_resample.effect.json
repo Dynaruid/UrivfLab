@@ -1,0 +1,11 @@
+{
+  "schema": 2,
+  "assetId": "SkiaBlurResample",
+  "source": "skia_blur_resample.wgsl",
+  "entryPoint": "resample",
+  "requiredBackends": ["skia-runtime"],
+  "skia": {
+    "coordinates": "local",
+    "children": [{ "name": "input_image", "sample": "sample_input" }]
+  }
+}

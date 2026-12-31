@@ -200,6 +200,9 @@
     {
       "./internal/ui/skia-shaders": "ui/skia-shaders.ts"
     },
+    {
+      "./internal/ui/effect-pass-shaders": "ui/effect-pass-shaders.ts"
+    },
     "ui/color-filter.ts",
     "ui/image-filter.ts",
     "ui/mask-filter.ts",

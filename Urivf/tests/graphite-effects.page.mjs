@@ -50,7 +50,7 @@ const box = (x, y, w, h) => Rect.fromLTWH(x, y, w, h);
 // ---- The effect in both writings.
 
 /** An effect of WGSL and its bindings alone: no SkSL and no GLSL. */
-const wgslOnly = ({ webgl2, ...asset }) => ({ ...asset, bindings: webgl2.bindings });
+const wgslOnly = ({ webgl2, skia, ...asset }) => ({ ...asset, bindings: webgl2.bindings });
 /** Red and blue trade places. */
 const swap = [0, 1, 1, 0, 1];
 /** Green is halved. */

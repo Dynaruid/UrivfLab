@@ -11,10 +11,13 @@ use std::cell::RefCell;
 mod writer;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Request {
     source: String,
     fragment: Option<String>,
     skia: Option<Skia>,
+    /// Every entry point of a module that is no effect.
+    entry_points: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -66,6 +69,15 @@ fn compile_request(request: Request) -> Value {
         Ok(v) => v,
         Err(e) => return json!({"error": e.emit_to_string(source)}),
     };
+    if let Some(mut expected) = request.entry_points {
+        let mut found: Vec<_> = module.entry_points.iter().map(|e| e.name.clone()).collect();
+        expected.sort();
+        found.sort();
+        if expected != found {
+            return json!({"error":format!("1:1: Expected the entry points {}, found {}",
+                expected.join(", "), found.join(", "))});
+        }
+    }
     let fragment = if let Some(name) = request.fragment {
         match module
             .entry_points

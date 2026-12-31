@@ -39,13 +39,6 @@ fn local_point(uv: vec2f) -> vec2f {
     return frame.origin + pixel * (f32(frame.input_size.x) / size.x) / frame.scale;
 }
 
-fn sigma_at(point: vec2f) -> f32 {
-    let region = parameters.region;
-    let position = (point - region.xy) / max(region.zw, vec2f(0.001));
-    let along = clamp(select(position.x, position.y, parameters.vertical > 0.5), 0.0, 1.0);
-    return mix(parameters.sigmas.x, parameters.sigmas.y, along);
-}
-
 fn share_at(sigma: f32) -> f32 {
     let fade = parameters.fade;
     let rise = clamp((sigma - fade.x) / max(fade.y - fade.x, 0.000001), 0.0, 1.0);
@@ -61,5 +54,7 @@ fn resample(@location(0) uv: vec2f) -> @location(0) vec4f {
     let reach = select(vec2f(0.0), ratio * 0.25, ratio > vec2f(1.0)) / input;
     let color = (texel(uv + reach) + texel(uv - reach) +
         texel(uv + vec2f(reach.x, -reach.y)) + texel(uv + vec2f(-reach.x, reach.y))) * 0.25;
-    return color * share_at(sigma_at(local_point(uv)));
+    let sigma = ramp_sigma(
+        local_point(uv), parameters.region, parameters.sigmas, parameters.vertical);
+    return color * share_at(sigma);
 }

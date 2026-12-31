@@ -100,7 +100,7 @@ async function main(args: string[], signal: AbortSignal) {
 
   const { sourceBytes, commonBytes, definitionBytes, effect, pass, targets, legacy } =
     await compileEffect(sourceFile, definitionFile, signal);
-  const { entryPoint, assetId } = effect;
+  const { assetId } = effect;
   if (module) {
     const target = path.resolve(output!);
     ensureDirectory(path.dirname(target));
@@ -126,9 +126,11 @@ async function main(args: string[], signal: AbortSignal) {
       },
       assetId,
       ...(legacy ? { profile } : { requiredBackends: targets }),
-      sourceEntryPoint: entryPoint,
+      ...('entryPoints' in effect
+        ? { sourceEntryPoints: effect.entryPoints }
+        : { sourceEntryPoint: effect.entryPoint }),
       ...(pass && 'webgl2' in pass && { entryPoint: 'main' }),
-      ...(effect.skia && { skiaEntryPoint: effect.skia.entryPoint }),
+      ...('skia' in effect && effect.skia && { skiaEntryPoint: effect.skia.entryPoint }),
       sourceSha256: hash(sourceBytes),
       ...(commonBytes.length > 0 && { commonSha256: commonBytes.map(hash) }),
       definitionSha256: hash(definitionBytes),

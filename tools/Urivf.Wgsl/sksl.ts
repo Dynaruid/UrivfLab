@@ -59,16 +59,24 @@ export async function compilerModule(signal: AbortSignal) {
   return path.join(dest, target, 'release', wasmName);
 }
 
+/** What Naga checks in a source, beside the source itself, and writes from it. */
+export interface NagaRequest {
+  /** The fragment entry point of an effect. */
+  fragment?: string | undefined;
+  skia?: SkiaDefinition | undefined;
+  /** Every entry point of a module that is no effect. */
+  entryPoints?: string[] | undefined;
+}
+
 export async function compileNaga(
   source: string,
-  fragment: string | undefined,
-  skia: SkiaDefinition | undefined,
+  { fragment, skia, entryPoints }: NagaRequest,
   signal: AbortSignal,
 ): Promise<SkiaOutput | undefined> {
   loaded ??= await WebAssembly.compile(await readFile(await compilerModule(signal)));
   signal.throwIfAborted();
   const wasm = new WebAssembly.Instance(loaded).exports as Compiler;
-  const request = new TextEncoder().encode(JSON.stringify({ source, fragment, skia }));
+  const request = new TextEncoder().encode(JSON.stringify({ source, fragment, skia, entryPoints }));
   const start = wasm.input(request.byteLength);
   new Uint8Array(wasm.memory.buffer, start, request.byteLength).set(request);
   const result = wasm.compile();

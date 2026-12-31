@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Draws frames without effects with Ganesh and with femtovg on WebGPU and WebGL2, or with Graphite,
-// on a light and a dark ground and at two pixel ratios, and compares the pixels. With femtovg,
-// frames of shapes, shadows, pad gradients, rounded clips and text must take one pass, straight to
-// the canvas.
+// Draws the same frames with Ganesh and with femtovg on WebGPU and WebGL2, or with Graphite, on a
+// light and a dark ground and at two pixel ratios, and compares the pixels. With femtovg, frames
+// of shapes, shadows, pad gradients, rounded clips and text must take one pass, straight to the
+// canvas. Core's blurs are drawn twice: the second time must compile nothing and read nothing back.
 //
 //   node Urivf/tests/femtovg-ganesh.browser.mjs [group] [--renderer graphite] [--scales 1,2]
 //     [--verbose] [--save <folder>]
@@ -65,6 +65,11 @@ const femtovgAllowed = {
   'blended text': [2, 0.6],
   emoji: [110, 0.5],
   'color layers': [120, 0.7],
+  'bounded blurs': [90, 1],
+  // It adds up levels where Skia blends them, and draws a Dual Kawase blur as Gaussian ones. The
+  // third value is what WebGPU and WebGL2 may differ by, 2 elsewhere: a column of pixels whose
+  // centers lie on the border of two levels falls to either.
+  'variable blurs': [350, 2.6, 5],
 };
 /**
  * Graphite is Skia as Ganesh is: text, images, colors and shadows are the same to rounding. The
@@ -91,6 +96,9 @@ const graphiteAllowed = {
   'color layers': [0, 0.05],
   perspective: [100, 1.4],
   'see-through': [20, 0.3],
+  'bounded blurs': [0, 0.1],
+  'variable blurs': [0, 0.1],
+  'turned blurs': [20, 0.1],
 };
 const allowed = { femtovg: femtovgAllowed, graphite: graphiteAllowed }[renderer];
 assert.ok(allowed, 'unknown renderer ' + renderer);
@@ -201,13 +209,15 @@ try {
       wrong.push(`${label}: ${frame.error}`);
       continue;
     }
-    const [past32, mean] = allowed[group];
+    const [past32, mean, between = 2] = allowed[group];
     for (const [api, by] of Object.entries(measured)) {
       const measure = `max ${by.max}, ${by.past8} past 8, ${by.past32} past 32, mean ${by.mean.toFixed(2)}`;
       if (verbose) console.log(`${label} ${api}: passes ${passes} (${rendered}), ${measure}`);
       if (by.past32 > past32 || by.mean > mean) wrong.push(`${label} ${api}: ${measure}`);
     }
-    if (apis > 2) wrong.push(`${label}: WebGPU and WebGL2 differ by ${apis}`);
+    if (frame.again && (frame.again.programs || frame.again.reads))
+      wrong.push(`${label}: drawn again, ${JSON.stringify(frame.again)}`);
+    if (apis > between) wrong.push(`${label}: WebGPU and WebGL2 differ by ${apis}`);
     if (renderer === 'femtovg' && once && (passes.some((count) => count !== 1) || rendered !== 1))
       wrong.push(`${label}: ${passes} passes, ${rendered} on WebGPU`);
     // One small layer, two blur passes and the destination. Allow an extra pass for AA.

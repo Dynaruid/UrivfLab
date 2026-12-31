@@ -8,8 +8,8 @@ import { Image } from './image.ts';
 import { retainResource } from './resource-retention.ts';
 import { freezeShader } from './paint-effects-data.ts';
 import type { ShaderSnapshot, TileMode, FilterQuality } from './paint-effects-data.ts';
-import { encodeGpuEffect } from './webgl2-effect.ts';
-import type { EffectAsset, WgslEffectAsset } from './webgl2-effect.ts';
+import { encodeFloatEffect } from './webgl2-effect.ts';
+import type { FloatEffectAsset } from './webgl2-effect.ts';
 /** CPU descriptions own no GPU handle; a recorded frame retains image leases. */
 export abstract class Shader {
   private _debugDisposed = false;
@@ -111,31 +111,30 @@ export class ImageShader extends Shader {
     super(description, hold ? () => hold.dispose() : null);
   }
 }
-/** Urivf SkSL value shader. Float uniforms only; compilation errors surface at render.
+/** Urivf value shader. Float uniforms only; compilation errors surface at render.
  * Recorded frames own immutable values and remain valid after this wrapper retires.
  * This is not Flutter's asset-based FragmentProgram API.
  *
- * `effect` is a WGSL counterpart compiled by `urivf-wgsl`, for renderers that cannot run SkSL.
- * Its parameter block holds the float uniforms in the order SkSL declares them.
+ * `effect` is what `urivf-wgsl` compiles from one WGSL source: the SkSL Skia runs and the pass
+ * the other renderers run. `source` is SkSL written by hand, whose `effect` is a counterpart
+ * with the float uniforms in the order SkSL declares them.
  */
 export class RuntimeShader extends Shader {
-  constructor(source: string, uniforms: readonly number[], effect?: EffectAsset | WgslEffectAsset);
-  constructor(effect: EffectAsset | WgslEffectAsset, uniforms: readonly number[]);
+  constructor(source: string, uniforms: readonly number[], effect?: FloatEffectAsset);
+  constructor(effect: FloatEffectAsset, uniforms: readonly number[]);
   constructor(
-    source: string | EffectAsset | WgslEffectAsset,
+    source: string | FloatEffectAsset,
     uniforms: readonly number[],
-    effect?: EffectAsset | WgslEffectAsset,
+    effect?: FloatEffectAsset,
   ) {
-    if (typeof source !== 'string') {
-      effect = source;
-      source = '';
-    }
+    const count = uniforms.length;
     super(
       freezeShader({
         kind: 'runtime',
-        source,
         uniforms,
-        ...(effect ? { gpu: encodeGpuEffect(effect, uniforms.length) } : {}),
+        ...(typeof source === 'string'
+          ? encodeFloatEffect(source, effect, count, 0)
+          : encodeFloatEffect(undefined, source, count, 0)),
       }),
     );
   }

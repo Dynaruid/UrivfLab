@@ -1015,80 +1015,11 @@ pub fn execute(
     result
 }
 
-/// The fullscreen triangle of effect passes, with `uv` (0, 0) at row 0 of the output so the
-/// output holds its region bottom-up.
-const EFFECT_VERTEX: &str = r"
-struct Varyings {
-    @builtin(position) position: vec4f,
-    @location(0) uv: vec2f,
-}
-
-@vertex
-fn vertex(@builtin(vertex_index) index: u32) -> Varyings {
-    let uv = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
-    var out: Varyings;
-    out.position = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
-    out.uv = uv;
-    return out;
-}
-";
-
-/// Copies a region of a top-down texture into a bottom-up one.
-const CAPTURE: &str = r"
-@group(0) @binding(0) var source: texture_2d<f32>;
-// The region's left column and the row below its bottom, in `source`.
-@group(0) @binding(1) var<uniform> corner: vec4i;
-
-@vertex
-fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    let uv = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
-    return vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
-}
-
-@fragment
-fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    let at = vec2i(position.xy);
-    return textureLoad(source, vec2i(corner.x + at.x, corner.y - 1 - at.y), 0);
-}
-";
-
-/// The brush texture already contains coverage times premultiplied ink. The
-/// separate white mask recovers the untouched share even for transparent ink.
-const COMPOSITE: &str = r"
-@group(0) @binding(0) var destination: texture_2d<f32>;
-@group(0) @binding(1) var source: texture_2d<f32>;
-@group(0) @binding(2) var mask: texture_2d<f32>;
-@group(0) @binding(3) var<uniform> params: vec4i;
-
-@vertex
-fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    let uv = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
-    return vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
-}
-
-@fragment
-fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    let at = vec2i(position.xy);
-    let d = textureLoad(destination, at, 0);
-    let p = at - params.xy;
-    if (any(p < vec2i(0)) || any(p >= vec2i(textureDimensions(mask)))) {
-        return d;
-    }
-    let s = textureLoad(source, p, 0);
-    let c = textureLoad(mask, p, 0).a;
-    let keep = d * (1.0 - c);
-    switch params.z {
-        case -1: { return mix(d, s, c); } // Restore through a difference clip.
-        case 0: { return keep; }
-        case 1: { return keep + s; }
-        case 5: { return keep + s * d.a; }
-        case 6: { return keep + d * s.a; }
-        case 7: { return keep + s * (1.0 - d.a); }
-        case 10: { return keep + d * s.a + s * (1.0 - d.a); }
-        default: { return keep + s * d; } // Modulate.
-    }
-}
-";
+/// The fullscreen triangle of effect passes and the copy of their input, which the Graphite
+/// renderer draws with too.
+const EFFECT_VERTEX: &str = include_str!("../../../assets/shaders/effect_vertex.wgsl");
+const CAPTURE: &str = include_str!("../../../assets/shaders/effect_capture.wgsl");
+const COMPOSITE: &str = include_str!("composite.wgsl");
 
 #[derive(Clone)]
 pub struct GpuTexture {

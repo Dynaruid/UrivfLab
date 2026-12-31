@@ -1938,7 +1938,7 @@ async function lifetime(runtime, api, fonts) {
 }
 
 // Exercise the effect path with no GLSL and no SkSL.
-function wgslOnly({ webgl2, ...asset }) {
+function wgslOnly({ webgl2, skia, ...asset }) {
   return { ...asset, bindings: webgl2.bindings };
 }
 

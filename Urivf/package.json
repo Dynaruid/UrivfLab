@@ -208,6 +208,7 @@
     "./ui/shader": "./dist/ui/shader.js",
     "./internal/ui/builtin-effects": "./dist/ui/builtin-effects.js",
     "./internal/ui/skia-shaders": "./dist/ui/skia-shaders.js",
+    "./internal/ui/effect-pass-shaders": "./dist/ui/effect-pass-shaders.js",
     "./ui/color-filter": "./dist/ui/color-filter.js",
     "./ui/image-filter": "./dist/ui/image-filter.js",
     "./ui/mask-filter": "./dist/ui/mask-filter.js",

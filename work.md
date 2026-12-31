@@ -1,6 +1,6 @@
 # work. Urivf 셰이더를 WGSL로 통일하고 빌드 전에 자동 컴파일하기
 
-2026-12-31 KST · UrivfLab · 검토 기준 `main`의 `b6c61cf` · **w1·w2 구현·검증 완료, 다음 작업 w3**
+2026-12-31 KST · UrivfLab · 검토 기준 `main`의 `b6c61cf` · **w1~w3 구현·검증 완료, 다음 작업 w4**
 
 **개발자는 효과당 WGSL 원본과 효과 정의만 관리한다.** SDK와 앱의 기존 빌드 명령을 실행하면 필요한 셰이더와 바인딩을 먼저 생성한다. 셰이더를 고친 뒤 개발자가 변환 명령을 따로 실행하거나 SkSL과 WGSL 양쪽에 같은 수식을 반영할 일이 없어야 한다.
 
@@ -10,15 +10,15 @@
 | --- | --- | --- | --- |
 | w1 | WGSL에서 SkSL을 생성하는 경로 구현 | Graphite 그림자와 두 Skia 렌더러의 필터·합성 확인 | 완료 |
 | w2 | SDK·패키지·앱 빌드에 자동 생성 연결 | 초기 빌드, 변경분 재생성, 설치형 CLI, 개발 서버 갱신 확인 | 완료 |
-| w3 | Core와 렌더러 전환 | 공용 블러·합성·Graphite 그림자가 생성물 사용 | 미착수 |
+| w3 | Core와 렌더러 전환 | 공용 블러·합성·Graphite 그림자가 생성물 사용 | 완료 |
 | w4 | Flutter 변환기·Material·샘플·테스트 전환 | 재생성 후에도 WGSL 단일 원본 유지 | 미착수 |
 | w5 | 기존 생성 경로 정리와 제품 검증 | 패키지 공급, 네 렌더 프로필, 화면 회귀 결과 기록 | 미착수 |
 
-**다음 작업은 w3다.** 효과 정의와 WGSL을 소유 패키지의 `assets/shaders`에 추가하면 [generate.ts](tools/Urivf.Wgsl/generate.ts)가 모듈을 만든다. 여러 효과가 쓰는 함수는 정의의 `common`으로 연결한다. [정의 형식과 생성 규칙](tools/Urivf.Wgsl/README.md)을 따라 Core와 렌더러의 남은 SkSL을 옮긴다. w1에서 전환한 세 효과의 소비자 연결은 유지한다.
+**다음 작업은 w4다.** 효과 정의와 WGSL을 소유 패키지나 앱의 `assets/shaders`에 추가하면 [generate.ts](tools/Urivf.Wgsl/generate.ts)가 모듈을 만든다. 한 정의에 `webgpu-fragment`와 `skia-runtime`을 함께 요청하고, 생성된 효과 하나를 `RuntimeShader`나 `ImageFilter.shader`에 넘기면 네 프로필에서 그려진다. [정의 형식과 생성 규칙](tools/Urivf.Wgsl/README.md)
 
 ## 1. 전환 범위와 실행 방식
 
-직접 작성한 `.sksl`은 w1 전 17개에서 **14개**로 줄었다. 제품·샘플에 11개, 테스트에 3개가 남았다. `variable_blur_ramp`는 공통 함수이므로 파일 수와 실제 실행 프로그램 수는 다르다. [Core의 공용 모듈](Urivf/src/ui/skia-shaders.ts)을 계속 사용하고, 두 Skia 패키지에 같은 효과를 따로 생성하지 않는다.
+직접 작성한 `.sksl`은 w1 전 17개에서 **8개**로 줄었다. Material에 1개, 샘플에 4개, 테스트에 3개가 남았고 Core와 렌더러에는 없다. [Core의 공용 모듈](Urivf/src/ui/skia-shaders.ts)을 계속 사용하고, 두 Skia 패키지에 같은 효과를 따로 생성하지 않는다.
 
 | 프로필 | 전환 후 실행 경로 |
 | --- | --- |
@@ -137,6 +137,37 @@
 - 이미 WGSL인 내장 Gaussian·색상·행렬·형태학 효과도 w2의 생성 절차에 넣는다. [Graphite](Urivf/engine/graphite-web/src/passes.ts)와 [femtovg](Urivf/engine/femtovg-web/rust/passes.rs)의 인라인 WGSL 중 동일한 전체 화면 정점·캡처 코드는 공통 `.wgsl` 원본으로 빼고, femtovg 합성은 전용 파일로 둔다. 이들은 엔진 내부 정점·캡처 프로그램이므로 일반 단일 입력 효과 정의와 구분한다. TS 임베딩과 Rust `include_str!` 양쪽의 변경 감지에 넣고 [WASM 빌드 입력](Urivf/eng/build-femtovg.mjs)에도 포함한다.
 
 **w3 완료 기준** — 기본 블러와 `full`, `adaptive`, `fastAdaptive`, `quarter`, `dualKawase`가 전환 전 각 프로필의 결과를 유지한다. 수평·수직·역방향, 경계, 회전과 배율 변화에서 기존 픽셀 검사를 통과한다. 셰이더 전환만으로 추가된 화면 전체 패스, CPU 픽셀 읽기, 프레임당 재컴파일이 없어야 한다.
+
+### w3 구현과 검증 결과 · 2026-12-31
+
+**구현**
+
+- Core의 SkSL 6개를 지우고 WGSL에서 생성한다. [bounded_blur](Urivf/assets/shaders/bounded_blur.wgsl)는 WGSL 패스와 Skia가 `blur_at`을 함께 쓰며 경계 판정 보정값만 다르다. 보정값은 판정에만 더하고 샘플 위치에는 더하지 않는다.
+- 이름이 같아도 연산이 다른 두 패스는 원본을 나눴다. Skia는 [skia_variable_blur](Urivf/assets/shaders/skia_variable_blur.wgsl)와 [skia_blur_resample](Urivf/assets/shaders/skia_blur_resample.wgsl)을, femtovg는 기존 `variable_blur`와 `blur_resample`을 쓴다. sigma 계산과 Gaussian 탭은 [common](Urivf/assets/shaders/common)의 함수 두 개로 합쳤다. 문자열로 이어 붙이던 코드는 없앴다.
+- `RuntimeShader`와 `ImageFilter.shader`가 [효과 하나](Urivf/src/ui/webgl2-effect.ts)에서 SkSL, GPU 프로그램과 float 개수를 읽는다. 개수, 좌표 종류, 자식 수가 맞지 않으면 만들 때 거절한다. 직접 작성한 SkSL 문자열을 넘기는 기존 형식과 WGSL 전용 효과도 그대로 작동한다. `boundedBlur`는 효과만 넘긴다. Shallow Water와 Testbed 3의 호출자는 w4에서 바꾼다.
+- 레코드 수 계산과 기록은 이미 같은 함수로 선택하고 있어 [프레임 인코딩](Urivf/src/ui/paint-effects-wire.ts)은 바꾸지 않았다. 수신자 3종과 페인트 13종의 조합으로 두 값이 같은지 [테스트](Urivf/tests/runtime-effects.test.mjs)를 추가했다.
+- Graphite와 femtovg의 전체 화면 정점·캡처 WGSL을 Core의 [effect_vertex](Urivf/assets/shaders/effect_vertex.wgsl)와 [effect_capture](Urivf/assets/shaders/effect_capture.wgsl)로 합쳤다. femtovg 합성은 [composite.wgsl](Urivf/engine/femtovg-web/rust/composite.wgsl)로 뺐다.
+- 변환기에 규칙 두 가지를 추가했다. fragment가 Skia 함수를 직접 부르지 않아도 모든 자식을 읽는 함수를 함께 쓰면 받아들인다. 효과가 아닌 엔진 내부 모듈은 `webgpu-module`로 정의한다.
+- 셰이더 원문이 바뀌어 femtovg의 [파이프라인 시드](Urivf/engine/femtovg-web/src/pipeline-seed.generated.ts)를 다시 기록했다. 파이프라인은 전과 같은 63개다.
+
+**확인한 결과** — Windows 11, Chromium
+
+| 항목 | 결과 |
+| --- | --- |
+| 전환 전후 픽셀 | [렌더러 비교](Urivf/tests/femtovg-ganesh.browser.mjs)에 블러 그룹 3개를 추가해 전환 전후를 각각 그렸다. 경계 블러 12프레임과 가변 블러 5종 60프레임은 네 프로필 모두 차이 0이다. 회전 24프레임은 Graphite가 차이 0, Ganesh가 `full` 2프레임에서 1픽셀이 1단계 다르다. |
+| 조건 | 1.25배·2배, 밝고 어두운 배경, 세로, 가로 역방향, 영역 밖 경계. femtovg는 회전한 효과를 전환 전부터 거절하므로 회전은 Ganesh와 Graphite만 비교했다. |
+| 비용 | 패스 수가 전환 전과 같다. 같은 프레임을 다시 그릴 때 새 셰이더·파이프라인과 CPU 픽셀 읽기는 0회다. |
+| 실제 앱 | Cupertino 2의 가변 블러 다섯 품질은 1·1.25·2배에서 Ganesh와의 차이가 femtovg 0.24%, Graphite 0.004% 이하다. Testbed 3의 Scene Effects와 Shallow Water도 네 프로필에서 통과했다. |
+| 변경 감지 | `effect_vertex.wgsl`에 주석을 넣고 `npm run build:sdk`를 실행하면 효과 1개만 다시 컴파일하고 femtovg WASM도 다시 빌드한다. 되돌리면 전과 같은 WASM이 나오고, 이어서 빌드하면 셰이더 컴파일과 파일 쓰기가 0회다. |
+| 테스트 | `npm run test:node` 508개(컴파일러 테스트 포함), femtovg Rust 164개, 변환기 Clippy, 린트, 형식 검사, `graphite-effects`, `femtovg-ganesh` 전체 그룹(femtovg·Graphite), `femtovg-surfaces` 기본·Graphite, `femtovg-apps pipelines` 통과 |
+
+**참고와 남은 사항**
+
+- 기존 `bounded_blur.sksl`은 합을 `half`로 더했고 생성된 SkSL은 `float`를 쓴다. 이 PC에서는 결과가 같다. `half`를 16비트로 계산하는 휴대폰 GPU의 화면과 속도는 측정하지 않았다.
+- 가변 블러에서 femtovg의 WebGPU와 WebGL2는 단계가 바뀌는 열 하나(23픽셀)가 최대 5단계 다르다. 전환 전에도 같았으므로 이 그룹의 허용치에 반영했다.
+- `femtovg-apps effects`의 Shallow Water 비교는 화면에 적힌 프로필 이름까지 세어 한도 0.1%를 0.0018%p 넘었다. 이름 칸을 뺀 차이는 21픽셀 이하이며 검사도 그렇게 고쳤다.
+- Windows WebView2, Android 앱, iOS·macOS·Linux는 실행하지 않았다.
+- `*.sksl` 모듈 선언과 `eng/shader-assets.mjs`는 Material이 아직 쓰므로 계획대로 w5에서 정리한다.
 
 ## 5. w4 — Flutter 변환기·Material·샘플·테스트 전환
 

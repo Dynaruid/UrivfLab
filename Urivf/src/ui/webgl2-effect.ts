@@ -66,12 +66,29 @@ export interface WebGL2EffectAssets {
   };
 }
 
-/** Both femtovg profiles use the WGSL source and the compiler's layout metadata. */
-interface FragmentAsset {
+/** The SkSL the compiler writes from an effect's WGSL, for the renderers that are Skia. */
+export interface SkiaEffect {
+  /** `local` for paints and filters, `mesh` for what a renderer draws on a mesh of its own. */
+  readonly coordinates: 'local' | 'mesh';
+  readonly entryPoint: string;
+  readonly source: string;
+  readonly bindings: {
+    /** The child shaders, in the order SkSL declares them. */
+    readonly children: readonly string[];
+    readonly floatCount: number;
+  };
+}
+
+interface CompiledAsset {
   readonly schema: 1;
   readonly profile: 'urivf-effect';
   readonly assetId: string;
   readonly entryPoint: string;
+  readonly skia?: SkiaEffect;
+}
+
+/** Both femtovg profiles use the WGSL source and the compiler's layout metadata. */
+interface FragmentAsset extends CompiledAsset {
   readonly wgsl: string;
 }
 
@@ -84,6 +101,14 @@ export interface EffectAsset extends FragmentAsset {
 export interface WgslEffectAsset extends FragmentAsset {
   readonly bindings: WebGL2EffectAssets['bindings'];
 }
+
+/** SkSL without a GPU pass: femtovg cannot draw the effect. */
+export interface SkiaEffectAsset extends CompiledAsset {
+  readonly skia: SkiaEffect;
+}
+
+/** A compiled effect that takes float uniforms, for any of the renderers. */
+export type FloatEffectAsset = EffectAsset | WgslEffectAsset | SkiaEffectAsset;
 
 /** The WGSL half of a GPU effect program. */
 export interface WgslEffectProgram {
@@ -374,6 +399,31 @@ function encodeGpuEffectOnce(asset: EffectAsset | WgslEffectAsset, floats?: numb
   if (!validGpuEffectText(encoded))
     throw new RangeError('The effect asset exceeds its ASCII budget of ' + maxGpuEffectLength);
   return encoded;
+}
+
+/**
+ * What a frame records of an effect with `floats` uniforms and `children` input images: the
+ * SkSL, and the GPU program for renderers that run none. A compiled effect holds both, written
+ * from one WGSL source. `source` is SkSL an app wrote by hand, which goes before the effect's.
+ */
+export function encodeFloatEffect(
+  source: string | undefined,
+  effect: FloatEffectAsset | undefined,
+  floats: number,
+  children: number,
+): { readonly source: string; readonly gpu?: string } {
+  const skia = source === undefined ? effect?.skia : undefined;
+  if (skia) {
+    const { coordinates, bindings } = skia;
+    if (coordinates !== 'local' || bindings.children.length !== children)
+      throw new TypeError(`Expected an effect in local coordinates with ${children} child shaders`);
+    if (bindings.floatCount !== floats)
+      throw new RangeError(`The effect reads ${bindings.floatCount} floats, not ${floats}`);
+  }
+  return {
+    source: source ?? skia?.source ?? '',
+    ...(effect && 'wgsl' in effect ? { gpu: encodeGpuEffect(effect, floats) } : {}),
+  };
 }
 
 /** A WebGL2 artifact without its WGSL source, for renderers that run GLSL only. */

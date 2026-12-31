@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2014 The Flutter Authors. All rights reserved.
 // Adapted from dart:ui ImageFilter; native descriptions are recorded values.
-import { boundedBlurSource, passthrough } from './image-filter-shaders.ts';
+import { passthrough } from './image-filter-shaders.ts';
 import { freezeImageFilter } from './paint-effects-data.ts';
 import type {
   ImageFilterSnapshot,
@@ -11,10 +11,25 @@ import type {
 } from './paint-effects-data.ts';
 import type { Rect } from './types.ts';
 import boundedBlurEffect from './effects/bounded-blur.effect.ts';
-import { encodeGpuEffect, encodeWebGL2Effect, encodeWebGL2OnlyEffect } from './webgl2-effect.ts';
-import type { EffectAsset, WgslEffectAsset, WebGL2EffectAssets } from './webgl2-effect.ts';
+import {
+  encodeFloatEffect,
+  encodeGpuEffect,
+  encodeWebGL2Effect,
+  encodeWebGL2OnlyEffect,
+} from './webgl2-effect.ts';
+import type {
+  EffectAsset,
+  FloatEffectAsset,
+  WgslEffectAsset,
+  WebGL2EffectAssets,
+} from './webgl2-effect.ts';
 export type { VariableBlurQuality } from './paint-effects-data.ts';
-export type { EffectAsset, WgslEffectAsset, WebGL2EffectAssets } from './webgl2-effect.ts';
+export type {
+  EffectAsset,
+  SkiaEffectAsset,
+  WgslEffectAsset,
+  WebGL2EffectAssets,
+} from './webgl2-effect.ts';
 export abstract class ImageFilter {
   protected constructor() {}
   abstract snapshot(): ImageFilterSnapshot;
@@ -66,13 +81,14 @@ export abstract class ImageFilter {
     return true;
   }
   /**
-   * A runtime layer filter with float uniforms. femtovg uses `effect` and Ganesh uses
-   * the optional SkSL `source`. A femtovg-only filter needs no SkSL.
+   * A runtime layer filter with float uniforms. `effect` is what `urivf-wgsl` compiles from one
+   * WGSL source: Skia runs its SkSL and femtovg its pass. `source` is SkSL written by hand, which
+   * Skia runs instead of the effect's.
    */
   static shader(
     program: { readonly uniforms: readonly number[] } & (
-      | { readonly source: string; readonly effect?: EffectAsset | WgslEffectAsset }
-      | { readonly source?: string; readonly effect: EffectAsset | WgslEffectAsset }
+      | { readonly source: string; readonly effect?: FloatEffectAsset }
+      | { readonly source?: string; readonly effect: FloatEffectAsset }
     ),
     options: { readonly bounds: Rect; readonly samplingRadius?: number },
   ): ImageFilter;
@@ -90,15 +106,15 @@ export abstract class ImageFilter {
       !Array.isArray(program.uniforms)
     )
       throw new TypeError('A runtime layer filter requires float uniforms and bounds');
-    const effect =
-      'effect' in program
-        ? (program.effect as EffectAsset | WgslEffectAsset | undefined)
-        : undefined;
     return new ValueImageFilter({
       kind: 'runtimeFilter',
-      source: 'source' in program && typeof program.source === 'string' ? program.source : '',
       uniforms: program.uniforms,
-      ...(effect ? { gpu: encodeGpuEffect(effect, program.uniforms.length) } : {}),
+      ...encodeFloatEffect(
+        'source' in program ? (program.source as string) : undefined,
+        'effect' in program ? (program.effect as FloatEffectAsset | undefined) : undefined,
+        program.uniforms.length,
+        1,
+      ),
       bounds: options.bounds,
       samplingRadius: options.samplingRadius ?? 0,
     });
@@ -194,9 +210,8 @@ export function boundedBlur(
 ): ImageFilter {
   return ImageFilter.shader(
     {
-      source: boundedBlurSource,
-      uniforms: [bounds.x, bounds.y, bounds.width, bounds.height, x, y, xEnd, yEnd, axis],
       effect: boundedBlurEffect,
+      uniforms: [bounds.x, bounds.y, bounds.width, bounds.height, x, y, xEnd, yEnd, axis],
     },
     { bounds, samplingRadius: Math.max(x, y, xEnd, yEnd) * 2.5 },
   );

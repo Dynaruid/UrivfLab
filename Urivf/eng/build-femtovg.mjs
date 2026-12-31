@@ -36,6 +36,10 @@ const rustFiles = () => [
   // The image codecs, which the Graphite renderer loads as a module of its own.
   path.join(codec, 'Cargo.toml'),
   ...rustInputFiles(path.join(codec, 'rust')),
+  // The shaders around an effect pass, which `passes.rs` shares with the Graphite renderer.
+  ...['effect_vertex.wgsl', 'effect_capture.wgsl'].map((name) =>
+    path.join(workspaceRoot, 'Urivf/assets/shaders', name),
+  ),
 ];
 const packageVersion = () =>
   JSON.parse(fs.readFileSync(path.join(engine, 'package.json'), 'utf8')).version;

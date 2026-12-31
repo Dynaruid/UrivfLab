@@ -1,0 +1,15 @@
+{
+  "schema": 2,
+  "assetId": "VariableBlurMix",
+  "source": "variable_blur_mix.wgsl",
+  "common": ["common/blur_ramp.wgsl"],
+  "entryPoint": "blend",
+  "requiredBackends": ["skia-runtime"],
+  "skia": {
+    "coordinates": "local",
+    "children": [
+      { "name": "fine", "sample": "sample_fine" },
+      { "name": "coarse", "sample": "sample_coarse" }
+    ]
+  }
+}

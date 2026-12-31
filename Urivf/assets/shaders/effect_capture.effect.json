@@ -1,0 +1,7 @@
+{
+  "schema": 2,
+  "assetId": "EffectCapture",
+  "source": "effect_capture.wgsl",
+  "entryPoints": ["vertex", "fragment"],
+  "requiredBackends": ["webgpu-module"]
+}

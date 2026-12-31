@@ -3,5 +3,10 @@
   "assetId": "BoundedBlur",
   "source": "bounded_blur.wgsl",
   "entryPoint": "blur",
-  "requiredBackends": ["webgpu-fragment"]
+  "requiredBackends": ["webgpu-fragment", "skia-runtime"],
+  "skia": {
+    "entryPoint": "blur_local",
+    "coordinates": "local",
+    "children": [{ "name": "input_image", "sample": "eval_input" }]
+  }
 }

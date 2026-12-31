@@ -38,17 +38,22 @@ node --test --test-timeout=1200000 tools/Urivf.Wgsl/compiler.test.mjs tools/Uriv
 
 ## schema 2와 Skia
 
-`source`는 정의 파일을 기준으로 한 WGSL 상대 경로다. `requiredBackends`에서 `webgl2-fragment`, `webgpu-fragment`, `skia-runtime`을 선택한다. GPU 패스가 있으면 `entryPoint`는 fragment 함수이고 `skia.entryPoint`는 이 패스가 호출하는 로컬 함수다. Skia만 쓰면 `entryPoint`가 로컬 또는 메시 함수다. Skia 함수는 `fn name(point: vec2f) -> vec4f` 형태로 미리 곱한 RGBA를 반환한다.
+`source`는 정의 파일을 기준으로 한 WGSL 상대 경로다. `requiredBackends`에서 `webgl2-fragment`, `webgpu-fragment`, `skia-runtime`을 선택한다. GPU 패스가 있으면 `entryPoint`는 fragment 함수이고 `skia.entryPoint`는 Skia가 실행할 로컬 함수다. fragment는 이 함수를 호출하거나, 이 함수가 호출하는 함수 중 모든 자식을 읽는 것을 호출해야 한다. 둘 다 아니면 계산이 두 벌이 되므로 거절한다. Skia만 쓰면 `entryPoint`가 로컬 또는 메시 함수다. Skia 함수는 `fn name(point: vec2f) -> vec4f` 형태로 미리 곱한 RGBA를 반환한다.
 
 | 예제 | 좌표와 입력 | 생성물 |
 | --- | --- | --- |
 | [shadow_falloff](../../Urivf/engine/graphite-web/assets/shaders/shadow_falloff.effect.json) | `mesh`의 보간 좌표를 그대로 전달한다. | SkSL과 float 6개 |
 | [probe](../../Urivf/tests/effects/probe.effect.json) | `local`과 자식 하나를 사용한다. GPU 패스는 아래에서 위로 증가하는 UV를 픽셀 중심에 맞춰 로컬 좌표로 변환한다. | WGSL, GLSL, SkSL과 행렬·배율 배치 |
+| [bounded_blur](../../Urivf/assets/shaders/bounded_blur.effect.json) | `local`과 자식 하나를 사용한다. 두 진입점이 `blur_at`을 함께 호출하고 경계 판정의 보정값만 다르게 넘긴다. | WGSL, SkSL과 float 9개 |
 | [backdrop_mix](../../Urivf/assets/shaders/backdrop_mix.effect.json) | `local`과 자식 둘을 사용한다. 원본이 먼저, 필터 결과가 다음이다. | SkSL과 불투명도 float 1개 |
 
 `skia.children`의 각 원소는 입력 텍스처 이름 `name`과 그 이미지 전용 샘플 함수 `sample`을 지정한다. 함수는 로컬 좌표를 받아 이미지별 UV 변환과 경계 처리를 거쳐 원래 샘플 또는 투명색을 돌려준다. 색상 계산은 호출자에 둔다. SkSL은 이 함수의 호출을 해당 자식의 `eval(point)`로 옮긴다. 자식 셰이더가 로컬 행렬과 타일 모드를 적용한다. 두 번째 텍스처의 슬롯은 `0/3`이고 두 자식 합성은 Skia 전용이다.
 
 SkSL은 선택한 함수와 그 하위 함수만 출력한다. f32 벡터·행렬, i32, bool, 분기와 정수 상수 범위에서 `++` 또는 `--`로 진행하는 `for`를 지원한다. `1/0` 구조체의 f32 스칼라·벡터·행렬을 선언 순서와 열 순서로 펼친다. `skia.source`가 SkSL이며 `skia.bindings`에 자식 순서, WGSL 바이트 오프셋, float 시작 인덱스와 개수가 들어 있다. GPU와 공유하는 효과는 바이트와 float 직렬화를 각각 검사한다.
+
+## 엔진 내부 모듈
+
+`requiredBackends`가 `webgpu-module` 하나이면 WGSL 전체를 렌더러가 직접 쓰는 모듈로 다룬다. 효과가 아니므로 `entryPoint`와 `skia` 대신 원본에 있는 진입점을 모두 `entryPoints`에 적는다. 바인딩 계약은 적용하지 않는다. 생성물의 `profile`은 `urivf-shader-module`이며 WGSL과 진입점 이름만 담는다. [effect_vertex](../../Urivf/assets/shaders/effect_vertex.effect.json)와 [effect_capture](../../Urivf/assets/shaders/effect_capture.effect.json)를 Graphite는 생성 모듈로, femtovg는 Rust의 `include_str!`로 읽는다.
 
 ## 기존 schema 1과 GPU 패스 계약
 
@@ -79,8 +84,12 @@ fragment 함수는 기본 perspective/center 보간의 `@location(0) vec2<f32>`�
 
 `resolutionScale`은 입력 캡처에 대한 출력 텍스처의 가로·세로 배율이다. 기본값은 1이며 0보다 크고 1 이하인 값을 받는다. 예를 들어 0.5이면 `frame.input_size`는 캡처 크기, `frame.output_size`는 절반 크기가 된다. `frame.scale`은 입력 캡처의 논리 픽셀당 배율이며, 출력은 캡처 영역에 맞춰 선형 보간한다.
 
-## SkSL 페인트의 WGSL 대응
+## 페인트와 레이어 필터에서 사용
 
-`new RuntimeShader(sksl, uniforms, effect)`와 `ImageFilter.shader({ source, uniforms, effect }, options)`의 `effect`는 SkSL을 실행하지 못하는 렌더러가 대신 실행할 효과 자산이다. 사용자 블록 `1/0`의 `f32` 멤버를 선언 순서대로 SkSL `uniforms` 값으로 채운다. 값의 개수가 멤버 수와 다르면 프레임을 거부한다.
+`new RuntimeShader(effect, uniforms)`와 `ImageFilter.shader({ effect, uniforms }, options)`에 생성한 효과 하나를 넘긴다. Ganesh와 Graphite는 효과의 SkSL을, femtovg는 WGSL을 실행한다. `uniforms`는 사용자 블록 `1/0`의 `f32` 멤버를 선언 순서대로 채운 값이다. 개수가 다르거나, 좌표가 `local`이 아니거나, 자식 수가 페인트 0개·필터 1개와 다르면 생성할 때 오류가 난다.
 
-`RuntimeShader` 대응은 입력 이미지 없이 색을 만든다. 따라서 `0/0` 텍스처와 `0/1` sampler를 읽으면 거부된다. 프레임 블록의 `origin`은 출력 왼쪽 위의 로컬 좌표, `scale`은 로컬 단위당 출력 픽셀 수다. 로컬 좌표는 `frame.origin + vec2f(uv.x, 1.0 - uv.y) * vec2f(frame.output_size) / frame.scale`이다. [Shallow Water 예제](../../sample/urivf-shallow-water-app/assets/shaders/sand.wgsl)
+효과에 한쪽 출력만 있어도 된다. SkSL이 없으면 Ganesh는 거절하고 Graphite는 WGSL 패스로 그린다. WGSL이 없으면 femtovg가 거절한다.
+
+직접 작성한 SkSL은 `new RuntimeShader(sksl, uniforms, effect)`와 `ImageFilter.shader({ source, uniforms, effect }, options)`로 계속 쓸 수 있다. 이때 Skia는 효과의 SkSL 대신 넘겨받은 문자열을 실행하고, `effect`는 femtovg가 실행할 WGSL만 제공한다.
+
+`RuntimeShader`의 WGSL 패스는 입력 이미지 없이 색을 만든다. 따라서 `0/0` 텍스처와 `0/1` sampler를 읽으면 거부된다. 프레임 블록의 `origin`은 출력 왼쪽 위의 로컬 좌표, `scale`은 로컬 단위당 출력 픽셀 수다. 로컬 좌표는 `frame.origin + vec2f(uv.x, 1.0 - uv.y) * vec2f(frame.output_size) / frame.scale`이다. [Shallow Water 예제](../../sample/urivf-shallow-water-app/assets/shaders/sand.wgsl)

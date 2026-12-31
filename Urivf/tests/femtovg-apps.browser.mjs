@@ -714,8 +714,16 @@ async function effects() {
     await delay(420);
     const image = await shot(s);
     if (!refs.has('water')) refs.set('water', image);
-    console.log(profile, 'water', diff(refs.get('water'), image));
-    assert.ok(diff(refs.get('water'), image).percent < 0.1);
+    // The page names its profile in a field of its own, whose text differs with every profile.
+    const field = await s.evaluate((profile) => {
+      const button = document.querySelector('button[aria-label^="' + profile + '"]');
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return { x, y, width, height };
+    }, profile);
+    const all = diff(refs.get('water'), image);
+    const changed = all.changed - diff(refs.get('water'), image, field).changed;
+    console.log(profile, 'water', all, 'without the name of the profile', changed);
+    assert.ok(changed < 80, profile + ' water');
     await s.close();
   }
   for (const profile of profiles) {

@@ -200,6 +200,26 @@ fn reachable(m: &Module, f: &Function, stop: &[Func]) -> BTreeSet<Func> {
     used
 }
 
+// One effect has one kernel. The pass and Skia may enter it with arguments of
+// their own, such as how far a boundary test forgives interpolated coordinates.
+fn shares_kernel(
+    m: &Module,
+    fragment: &Function,
+    root: Func,
+    used: &BTreeSet<Func>,
+    adapters: &[Func],
+) -> bool {
+    let pass = reachable(m, fragment, &[]);
+    pass.contains(&root)
+        || used
+            .iter()
+            .filter(|h| pass.contains(h) && !adapters.contains(h))
+            .any(|&h| {
+                let calls = reachable(m, &m.functions[h], adapters);
+                adapters.iter().all(|a| calls.contains(a))
+            })
+}
+
 pub(super) fn generate(
     m: &Module,
     info: &ModuleInfo,
@@ -209,14 +229,6 @@ pub(super) fn generate(
     let root = function(m, &config.entry_point)?;
     let at = m.functions.get_span(root);
     check_point_function(m, root)?;
-    if let Some(f) = fragment
-        && !reachable(m, f, &[]).contains(&root)
-    {
-        return fail(
-            at,
-            "The WGSL fragment must call the selected local Skia function",
-        );
-    }
     if matches!(config.coordinates, Coordinates::Mesh)
         && (!config.children.is_empty() || fragment.is_some())
     {
@@ -224,6 +236,14 @@ pub(super) fn generate(
     }
     let adapters = child_adapters(m, info, &config)?;
     let mut used = reachable(m, &m.functions[root], &adapters);
+    if let Some(f) = fragment
+        && !shares_kernel(m, f, root, &used, &adapters)
+    {
+        return fail(
+            at,
+            "The WGSL fragment must call the selected local Skia function, or one it calls that reads every child",
+        );
+    }
     let mut source = String::new();
     let mut children = Vec::new();
     for (i, h) in adapters.iter().enumerate() {

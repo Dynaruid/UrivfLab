@@ -1018,6 +1018,65 @@ groups['see-through'] = {
     },
   },
 };
+/** What a blur reads: edges along both axes and a slope, and a fine grid that aliases early. */
+const blurInput = (c) => {
+  tiles(c);
+  c.drawPath(wave(4, 6, 88, 44), fill(0xc0ffffff));
+  for (let line = 0; line < 12; line++)
+    c.drawRect(box(50 + line * 4, 0, 2, 26), fill(line % 3 ? 0xff000000 : 0xffffffff));
+};
+/** Filters what lies under `bounds`, then again turned and scaled where `matrix` is given. */
+const blurredBy = (imageFilter, matrix) => (c) => {
+  blurInput(c);
+  clipped(
+    c,
+    () => matrix && c.transform(matrix),
+    () => {
+      c.saveBackdropFilter(new Paint({ imageFilter }));
+      c.restore();
+    },
+  );
+};
+const ramp = (bounds, startSigma, endSigma, axis, quality) =>
+  ImageFilter.variableBlur({ bounds, startSigma, endSigma, axis, quality });
+const middle = box(10, 6, 70, 50);
+// Past the left and the lower side of the canvas.
+const pastSides = box(-8, 22, 78, 50);
+const blurQualities = ['full', 'adaptive', 'fastAdaptive', 'quarter', 'dualKawase'];
+const tilted = turned(0.35, 48, 32, 1.2, 1.2);
+/** The bounded blurs of a backdrop. Each quality of a ramp covers its levels at both ratios. */
+groups['bounded blurs'] = {
+  repeat: true,
+  frames: {
+    even: blurredBy(ImageFilter.blur({ sigmaX: 3, sigmaY: 2, bounds: middle })),
+    'ramp down': blurredBy(ramp(middle, 0, 5, 'vertical')),
+    'ramp across, reversed, past the sides': blurredBy(ramp(pastSides, 4, 0, 'horizontal')),
+  },
+};
+groups['variable blurs'] = {
+  repeat: true,
+  frames: Object.fromEntries(
+    blurQualities.flatMap((quality) => [
+      [quality + ' down', blurredBy(ramp(middle, 0, 9, 'vertical', quality))],
+      [quality + ' down, weak', blurredBy(ramp(middle, 1.5, 0.5, 'vertical', quality))],
+      [
+        quality + ' across, reversed, past the sides',
+        blurredBy(ramp(pastSides, 7, 0, 'horizontal', quality)),
+      ],
+    ]),
+  ),
+};
+// femtovg refuses an effect under a rotation.
+groups['turned blurs'] = {
+  only: 'graphite',
+  repeat: true,
+  frames: Object.fromEntries(
+    [undefined, ...blurQualities].map((quality) => [
+      quality ?? 'ramp of 25 taps',
+      blurredBy(ramp(box(24, 14, 44, 34), 6, 1, 'vertical', quality), tilted),
+    ]),
+  ),
+};
 let sequence = 0;
 /** One frame at a whole and at a fractional pixel ratio needs a canvas of each size. */
 function sized(scale) {
@@ -1150,6 +1209,32 @@ GPUCommandEncoder.prototype.beginRenderPass = function (...parameters) {
   return beginRenderPass.apply(this, parameters);
 };
 
+/** Programs compiled and data read back to the CPU since it was last set, on either API. */
+let costs = { programs: 0, reads: 0 };
+for (const [{ prototype }, methods] of [
+  [
+    GPUDevice,
+    {
+      createShaderModule: 'programs',
+      createRenderPipeline: 'programs',
+      createRenderPipelineAsync: 'programs',
+    },
+  ],
+  [
+    WebGL2RenderingContext,
+    { linkProgram: 'programs', readPixels: 'reads', getBufferSubData: 'reads' },
+  ],
+  [GPUBuffer, { mapAsync: 'reads' }],
+])
+  for (const [name, cost] of Object.entries(methods)) {
+    const method = prototype[name];
+    prototype[name] = function (...parameters) {
+      // Uploads map buffers too, to write.
+      if (name !== 'mapAsync' || parameters[0] === GPUMapMode.READ) costs[cost]++;
+      return method.apply(this, parameters);
+    };
+  }
+
 /** The renderers compared with Ganesh: where the runtime of each is, and the APIs it draws with. */
 const renderers = {
   femtovg: {
@@ -1165,6 +1250,10 @@ const renderers = {
     apis: ['webgpu'],
   },
 };
+
+/** The identities of the programs every surface holds. The frames here name no other. */
+const builtins = new Map(builtinEffectPrograms.map(([id, program]) => [program, id]));
+const programs = (gpu) => builtins.get(gpu);
 
 async function opened(engine, runtime, api, canvas, service) {
   const surface = await runtime.open(canvas, api, owner);
@@ -1189,7 +1278,7 @@ async function opened(engine, runtime, api, canvas, service) {
   return {
     surface,
     draw(frame, scale) {
-      const bytes = encodeFrame(frame, resolve, { format: 'web', sksl: engine.sksl });
+      const bytes = encodeFrame(frame, resolve, { format: 'web', sksl: engine.sksl, programs });
       const target = { width: right, height: bottom, scale, left: 0, right, bottom };
       begun = 0;
       const { passes } = surface.submit(bytes, target);
@@ -1317,6 +1406,14 @@ try {
             );
             const frame = record(metrics, draw, color, texts.own(ink[ground] ?? ink.light));
             const drawn = surfaces.map((surface) => surface.draw(frame, scale));
+            if (details.repeat) {
+              // The same frame once more, for which everything is compiled already.
+              costs = { programs: 0, reads: 0 };
+              const layout = texts.ganesh(ink[ground] ?? ink.light);
+              reference(record(metrics, draw, color, layout), scale);
+              for (const surface of surfaces) surface.draw(frame, scale);
+              entry.again = { ...costs };
+            }
             details.check?.(expected, scale);
             for (const { pixels } of drawn) details.check?.(pixels, scale);
             entry.passes = drawn.map(({ passes }) => passes);

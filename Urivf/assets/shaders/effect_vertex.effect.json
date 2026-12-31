@@ -1,0 +1,7 @@
+{
+  "schema": 2,
+  "assetId": "EffectVertex",
+  "source": "effect_vertex.wgsl",
+  "entryPoints": ["vertex"],
+  "requiredBackends": ["webgpu-module"]
+}

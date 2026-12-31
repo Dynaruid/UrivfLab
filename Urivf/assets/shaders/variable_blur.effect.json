@@ -2,6 +2,7 @@
   "schema": 2,
   "assetId": "VariableBlur",
   "source": "variable_blur.wgsl",
+  "common": ["common/blur_ramp.wgsl", "common/gaussian_taps.wgsl"],
   "entryPoint": "blur",
   "requiredBackends": ["webgpu-fragment"]
 }

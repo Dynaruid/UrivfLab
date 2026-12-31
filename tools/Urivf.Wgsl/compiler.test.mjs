@@ -271,6 +271,84 @@ fn effect(p:vec2f)->vec4f {
   );
 });
 
+test('a fragment may read its children with other coordinates than Skia through a shared function', async () => {
+  const children = [{ name: 'input_image', sample: 'eval_input' }];
+  const shader = (fragment, local) => `
+@group(0) @binding(0) var input_image:texture_2d<f32>;
+@group(0) @binding(1) var input_sampler:sampler;
+fn eval_input(at:vec2f)->vec4f{return textureSampleLevel(input_image,input_sampler,at,0.0);}
+fn twice(c:vec4f)->vec4f{return c*2.0;}
+fn blur(at:vec2f,slack:f32)->vec4f{return twice(eval_input(at+slack));}
+fn blur_local(p:vec2f)->vec4f{return ${local};}
+@fragment fn shade(@location(0) uv:vec2f)->@location(0) vec4f{return ${fragment};}`;
+  const both = [...gpu, ...skia];
+  const opts = { ...local, entryPoint: 'blur_local', children };
+  await fixture(shader('blur(uv,0.0)', 'blur(p,0.0001)'), async (build) => {
+    const effect = await build('shade', both, opts);
+    assert.match(effect.wgsl, /fn blur_local/);
+    assert.equal(effect.skia.source.match(/\.eval\(/g).length, 1);
+  });
+  // Sharing a function that reads no child, or the adapter alone, leaves the kernel written twice.
+  for (const [fragment, root] of [
+    ['twice(eval_input(uv))', 'blur(p,0.0001)'],
+    ['eval_input(uv)', 'blur(p,0.0001)'],
+    ['blur(uv,0.0)', 'twice(eval_input(p))'],
+  ])
+    await fixture(shader(fragment, root), (build) =>
+      assert.rejects(
+        build('shade', both, opts),
+        /or one it calls that reads every child/,
+        fragment,
+      ),
+    );
+});
+
+test('a module of its own stages is compiled whole and is no effect', async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'urivf-wgsl-module-'));
+  try {
+    const base = path.join(temp, 'whole');
+    const source = `@vertex fn vertex(@builtin(vertex_index) i:u32)->@builtin(position) vec4f{return vec4f(f32(i));}
+@fragment fn fragment()->@location(0) vec4f{return vec4f(1.0);}`;
+    const build = (value, text = source) => {
+      fs.writeFileSync(base + '.wgsl', text);
+      const whole = { schema: 2, source: 'whole.wgsl', assetId: 'Whole' };
+      const definition = { ...whole, requiredBackends: ['webgpu-module'], ...value };
+      fs.writeFileSync(base + '.effect.json', JSON.stringify(definition));
+      return compile(base);
+    };
+    const entryPoints = ['vertex', 'fragment'];
+    assert.deepEqual(await build({ entryPoints }), {
+      schema: 1,
+      profile: 'urivf-shader-module',
+      assetId: 'Whole',
+      entryPoints,
+      wgsl: source,
+    });
+    for (const wrong of [
+      {},
+      { entryPoints: [] },
+      { entryPoints: ['a b'] },
+      { entryPoints, entryPoint: 'fragment' },
+      { entryPoints, schema: 1 },
+      { entryPoints, skia: local },
+      { entryPoints, requiredBackends: ['webgpu-module', ...gpu] },
+    ])
+      await assert.rejects(build(wrong), /webgpu-module stands alone/, JSON.stringify(wrong));
+    // And an effect has one entry point.
+    await assert.rejects(
+      build({ entryPoints, entryPoint: 'fragment', requiredBackends: gpu }),
+      /whole\.effect\.json:1:1/,
+    );
+    await assert.rejects(build({ entryPoints: ['vertex'] }), /\[webgpu-module\].*entry points/s);
+    await assert.rejects(
+      build({ entryPoints }, source.replace('vec4f(1.0)', 'missing')),
+      /whole\.wgsl:2:\d+: \[webgpu-module\].*missing/s,
+    );
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 test('malformed WGSL, unbounded loops, oversized payloads and programs fail during compilation', async () => {
   await fixture('fn bad(p:vec2f)->vec4f{\nreturn bogus;\n}', (build) =>
     assert.rejects(build('bad'), /shader\.wgsl:2:\d+: \[skia-runtime\].*bogus/s),

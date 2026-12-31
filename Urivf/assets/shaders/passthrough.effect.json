@@ -1,0 +1,11 @@
+{
+  "schema": 2,
+  "assetId": "Passthrough",
+  "source": "passthrough.wgsl",
+  "entryPoint": "pass_through",
+  "requiredBackends": ["skia-runtime"],
+  "skia": {
+    "coordinates": "local",
+    "children": [{ "name": "input_image", "sample": "sample_input" }]
+  }
+}

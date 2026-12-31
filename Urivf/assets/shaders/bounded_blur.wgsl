@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The WGSL counterpart of bounded_blur.sksl, for renderers that cannot run SkSL. The uniforms
-// are the SkSL ones in order. `frame.origin` is the local point at the top-left of the input
-// and `frame.scale` its pixels per local unit; `uv` runs bottom-up over the output.
+// A blur of 25 taps that reads nothing outside `region`, whose sigma may ramp across it. Skia
+// starts at `blur_local`. In the pass `frame.origin` is the local point at the top-left of the
+// input and `frame.scale` its pixels per local unit; `uv` runs bottom-up over the output.
 struct Frame {
     input_size: vec2u,
     output_size: vec2u,
@@ -37,9 +37,8 @@ fn eval_input(point: vec2f) -> vec4f {
     return textureSampleLevel(input_image, input_sampler, vec2f(at.x, 1.0 - at.y), 0.0);
 }
 
-@fragment
-fn blur(@location(0) uv: vec2f) -> @location(0) vec4f {
-    let point = local_point(uv);
+// `slack` moves the point a tap is tested against the half-open region with, and no sample.
+fn blur_at(point: vec2f, slack: f32) -> vec4f {
     let region = parameters.region;
     let location = (point - region.xy) / max(region.zw, vec2f(0.001));
     var t = 0.0;
@@ -53,7 +52,8 @@ fn blur(@location(0) uv: vec2f) -> @location(0) vec4f {
         for (var x = -2; x <= 2; x++) {
             let tap = vec2f(f32(x), f32(y));
             let sample_point = point + tap * sigma * 1.25;
-            if (all(sample_point >= region.xy) && all(sample_point < region.xy + region.zw)) {
+            let tested = sample_point + vec2f(slack);
+            if (all(tested >= region.xy) && all(tested < region.xy + region.zw)) {
                 let weight = exp(-0.78125 * dot(tap, tap));
                 total += eval_input(sample_point) * weight;
                 weight_sum += weight;
@@ -64,4 +64,15 @@ fn blur(@location(0) uv: vec2f) -> @location(0) vec4f {
         return total / weight_sum;
     }
     return vec4f(0.0);
+}
+
+@fragment
+fn blur(@location(0) uv: vec2f) -> @location(0) vec4f {
+    // The middle of a pixel, which needs no slack.
+    return blur_at(local_point(uv), 0.0);
+}
+
+// Skia interpolates `point`, which may put a tap on the wrong side of an edge it lies on.
+fn blur_local(point: vec2f) -> vec4f {
+    return blur_at(point, 0.0001);
 }

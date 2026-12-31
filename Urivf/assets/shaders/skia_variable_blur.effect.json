@@ -1,0 +1,12 @@
+{
+  "schema": 2,
+  "assetId": "SkiaVariableBlur",
+  "source": "skia_variable_blur.wgsl",
+  "common": ["common/blur_ramp.wgsl", "common/gaussian_taps.wgsl"],
+  "entryPoint": "blur",
+  "requiredBackends": ["skia-runtime"],
+  "skia": {
+    "coordinates": "local",
+    "children": [{ "name": "input_image", "sample": "sample_input" }]
+  }
+}

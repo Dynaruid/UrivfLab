@@ -6,6 +6,7 @@
 // at 0/1, the 32 byte frame block at 0/2 and the parameter block at 1/0. `uv` runs bottom-up
 // over the output, and input and output textures hold their region bottom-up.
 import type { EngineEffectProgram } from '@urivf/core/hosting/engine-module';
+import { effectCapture, effectVertex } from '@urivf/core/internal/ui/effect-pass-shaders';
 import { bufferUsage, textureUsage } from './gpu.ts';
 import type {
   GpuBindGroup,
@@ -19,42 +20,6 @@ import type {
 } from './gpu.ts';
 
 type Wgsl = NonNullable<EngineEffectProgram['wgsl']>;
-
-/**
- * The fullscreen triangle of effect passes, with `uv` (0, 0) at row 0 of the output so the
- * output holds its region bottom-up.
- */
-const effectVertex = `
-struct Varyings {
-    @builtin(position) position: vec4f,
-    @location(0) uv: vec2f,
-}
-@vertex
-fn vertex(@builtin(vertex_index) index: u32) -> Varyings {
-    let uv = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
-    var out: Varyings;
-    out.position = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
-    out.uv = uv;
-    return out;
-}
-`;
-
-/** Copies a region of a top-down texture into a bottom-up one. */
-const captureCode = `
-@group(0) @binding(0) var source: texture_2d<f32>;
-// The region's left column and the row below its bottom, in \`source\`.
-@group(0) @binding(1) var<uniform> corner: vec4i;
-@vertex
-fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    let uv = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
-    return vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
-}
-@fragment
-fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    let at = vec2i(position.xy);
-    return textureLoad(source, vec2i(corner.x + at.x, corner.y - 1 - at.y), 0);
-}
-`;
 
 /** `GPUShaderStage.FRAGMENT`. */
 const fragmentStage = 2;
@@ -232,7 +197,7 @@ export class Passes {
     const label = 'Urivf effect capture';
     const { gpu } = this;
     if (!this.capturing) {
-      const code = gpu.createShaderModule({ label, code: captureCode });
+      const code = gpu.createShaderModule({ label, code: effectCapture });
       const layout = gpu.createBindGroupLayout({
         label,
         entries: [

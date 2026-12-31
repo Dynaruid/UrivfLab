@@ -946,6 +946,18 @@ mod tests {
         );
     }
 
+    /// `passes.rs` draws with it in the browser only, and Core's compiler does not see it.
+    #[test]
+    fn the_composite_pass_is_valid_wgsl() {
+        use wgpu::naga::{front::wgsl::parse_str, valid};
+        let module = parse_str(include_str!("composite.wgsl")).unwrap();
+        let entries: Vec<&str> = module.entry_points.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(entries, ["vertex", "fragment"]);
+        valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::empty())
+            .validate(&module)
+            .unwrap();
+    }
+
     #[test]
     fn filter_passes_match_the_sdk_support_and_execution_tables() {
         const SDK: &str = include_str!("../../../sdk/src/backends/browser/femtovg/support.ts");
