@@ -53,14 +53,14 @@ npm run deploy "--" --target android --app Testbed3 --mode release
 
 ## 렌더 프로필
 
-샘플의 `urivf.renderProfiles`에 프로필이 둘 이상 있으면 모든 플랫폼에서 샘플 앱을 고른 뒤 **Render profiles** 메뉴가 나타납니다. `--profile`에 `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2`, `graphite-webgpu` 중 하나를 지정하면 메뉴를 건너뜁니다. 목록의 첫 항목이 앱 기본값이며 Enter만 누르면 이 값을 씁니다. 프로필이 하나뿐인 샘플과 `--profile` 없이 비대화형 터미널에서 실행할 때는 앱 기본값을 씁니다. `--list`는 샘플별 프로필을 보여 줍니다. 샘플은 네 프로필을 모두 선언합니다. `graphite-webgpu`의 Skia는 npm 패키지에 빌드되어 있어 샘플 빌드가 Skia를 컴파일하지 않습니다. [필요한 도구](../../Urivf/engine/graphite-web/README.ko.md#빌드와-테스트)
+샘플의 `urivf.renderProfiles`에 프로필이 둘 이상 있으면 모든 플랫폼에서 샘플 앱을 고른 뒤 **Render profiles** 메뉴가 나타납니다. `--profile`에 `ganesh-webgl2`, `palettev-webgpu`, `palettev-webgl2`, `graphite-webgpu` 중 하나를 지정하면 메뉴를 건너뜁니다. 목록의 첫 항목이 앱 기본값이며 Enter만 누르면 이 값을 씁니다. 프로필이 하나뿐인 샘플과 `--profile` 없이 비대화형 터미널에서 실행할 때는 앱 기본값을 씁니다. `--list`는 샘플별 프로필을 보여 줍니다. 샘플은 네 프로필을 모두 선언합니다. `graphite-webgpu`의 Skia는 npm 패키지에 빌드되어 있어 샘플 빌드가 Skia를 컴파일하지 않습니다. [필요한 도구](../../Urivf/engine/graphite-web/README.ko.md#빌드와-테스트)
 
 - **Web.** 헬퍼는 미리보기를 `?profile=<id>` URL로 열고 그 URL을 출력합니다. URL에 `profile`이 없으면 페이지는 앱 기본값을 씁니다. Build only는 게시본이 프로필과 무관하므로 프로필을 받지 않습니다.
 - **Tauri.** 빌드는 앱의 모든 창을 `index.html?profile=<id>`로 열고 패키지의 `package.json`에 프로필을 기록합니다. `urivf run`은 다른 프로필로 빌드한 패키지를 거부하므로 프로필을 바꾸면 네이티브 패키지를 다시 빌드합니다. Windows에서 Linux를 배포할 때는 WSL 안의 빌드에 프로필을 넘깁니다.
 
 ```powershell
-npm run deploy "--" --target windows --app Cupertino2 --profile femtovg-webgpu
-npm run deploy "--" --target android --app Testbed3 --mode debug --profile femtovg-webgl2
+npm run deploy "--" --target windows --app Cupertino2 --profile palettev-webgpu
+npm run deploy "--" --target android --app Testbed3 --mode debug --profile palettev-webgl2
 npm run deploy "--" --target web --app Testbed3 --mode release --profile graphite-webgpu
 ```
 
@@ -75,7 +75,7 @@ npm run deploy "--" web
 npm run deploy "--" web --app Testbed3 --mode release
 npm run deploy "--" web --app Testbed3 --mode debug --port 4173 --base /demo/ --no-launch
 npm run deploy "--" web --app Testbed3 --mode release --build-only
-npm run deploy "--" web --app Testbed3 --mode release --profile femtovg-webgpu
+npm run deploy "--" web --app Testbed3 --mode release --profile palettev-webgpu
 ```
 
 **Build only** (`--build-only`)는 앱의 `.urivf/web/`(Release) 또는 `.urivf/web-debug/`(Debug)에 게시본을 생성하고 종료합니다. 로컬 미리보기의 기본 포트 `0`은 사용 가능한 포트를 자동으로 배정합니다. 기본 경로는 `/`입니다. `web --list`로 샘플 앱과 실행 방식을 보고, 앱을 선택해 `web --dry-run`으로 실행 계획을 확인합니다. `node helpers/deploy-helper/deploy.mjs`에도 `web`을 넘길 수 있습니다.
@@ -86,7 +86,7 @@ npm run deploy "--" web --app Testbed3 --mode release --profile femtovg-webgpu
 
 ```powershell
 npm run deploy "--" web --app Testbed3 --tunnel
-npm run deploy "--" web --app Testbed3 --tunnel --profile femtovg-webgl2
+npm run deploy "--" web --app Testbed3 --tunnel --profile palettev-webgl2
 ```
 
 Quick Tunnel 주소가 응답하지 않으면 메뉴에서 **ngrok tunnel**을 고르거나 `--ngrok`을 넘깁니다. 같은 빌드를 제공하며 ngrok 계정의 authtoken이 필요합니다. 처음 한 번 `tunnel/.env.example`을 `tunnel/.env`로 복사하고 `NGROK_AUTHTOKEN=` 뒤에 [authtoken](https://dashboard.ngrok.com/get-started/your-authtoken)을 적습니다. `.env`는 Git이 무시합니다. 무료 계정은 브라우저의 첫 방문에 ngrok 경고 페이지를 보여 줍니다. **Visit Site**를 누르면 앱이 열립니다.

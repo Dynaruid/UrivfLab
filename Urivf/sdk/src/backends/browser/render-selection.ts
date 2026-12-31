@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import type { EngineApi, EngineRuntimeManifest } from '@urivf/core/hosting/engine-module';
-import type { FemtovgRuntimeManifest } from '@urivf/femtovg-web/loader';
+import type { PalettevRuntimeManifest } from '@urivf/palettev-web/loader';
 import type { GraphiteRuntimeManifest } from '@urivf/graphite-web/loader';
 import { createProviderRegistry } from '../../runtime/providers.ts';
 import type { ProviderProfile } from '../../runtime/providers.ts';
@@ -49,10 +49,10 @@ export interface WebRenderSupply {
   readonly canvasKitRoot?: URL;
   /** The manifest in that directory. The SDK fetches it when a view needs CanvasKit. */
   readonly canvasKitManifest?: CanvasKitManifest;
-  /** Directory of the femtovg runtime, when the build ships a femtovg profile. */
-  readonly femtovgRoot?: URL;
-  /** The manifest in that directory. The SDK fetches it when a femtovg profile is selected. */
-  readonly femtovgManifest?: FemtovgRuntimeManifest;
+  /** Directory of the palettev runtime, when the build ships a palettev profile. */
+  readonly palettevRoot?: URL;
+  /** The manifest in that directory. The SDK fetches it when a palettev profile is selected. */
+  readonly palettevManifest?: PalettevRuntimeManifest;
   /** Directory of the Graphite runtime, when the build ships its profile. */
   readonly graphiteRoot?: URL;
   /** The manifest in that directory. The SDK fetches it when the profile is selected. */
@@ -73,7 +73,7 @@ export interface EngineSupply {
 
 /** What a build says of the runtime of each renderer that draws without CanvasKit. */
 const engines = Object.freeze({
-  'femtovg-wgpu': { name: 'femtovg', root: 'femtovgRoot', manifest: 'femtovgManifest' },
+  'palettev-wgpu': { name: 'palettev', root: 'palettevRoot', manifest: 'palettevManifest' },
   'skia-graphite': { name: 'Graphite', root: 'graphiteRoot', manifest: 'graphiteManifest' },
 } as const);
 

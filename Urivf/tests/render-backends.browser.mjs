@@ -5,12 +5,12 @@
 //
 // Needs `npm run build:sdk` first and a GPU that Chromium can use headless.
 //
-// - A build that supplies the runtime of femtovg, or of Graphite, and no CanvasKit opens a view of
+// - A build that supplies the runtime of palettev, or of Graphite, and no CanvasKit opens a view of
 //   shapes on each of its profiles, resizes it and opens a second view, while every request for
 //   another renderer is blocked and counted: there must be none. The view decodes an image,
 //   captures a picture, reads the capture back and asks a path query, and draws the image and the
 //   capture; it lays out Korean and English with the fonts of the build, draws the lines as
-//   glyphs, and breaks them again at another width. Each profile draws with its own API, femtovg
+//   glyphs, and breaks them again at another width. Each profile draws with its own API, palettev
 //   through wgpu and Graphite through the Dawn bindings of skia-wasm, and with one API taken
 //   from the browser the other profile still opens while the profile that needs it fails at its
 //   own stage.
@@ -19,7 +19,7 @@
 // - A build that supplies every renderer opens a view with text on each of these profiles and asks
 //   nothing of another renderer for it, though nothing blocks the request.
 // - A build that supplies CanvasKit alone opens the Ganesh profile without one request for the
-//   others, and refuses a femtovg and a Graphite profile before it reads any manifest.
+//   others, and refuses a palettev and a Graphite profile before it reads any manifest.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -35,7 +35,7 @@ const { PNG } = load('playwright-core/lib/utilsBundle');
 function importMap() {
   const imports = {
     '@urivf/skia-web/library': '/Urivf/engine/skia-web/dist/library.js',
-    '@urivf/femtovg-web/loader': '/Urivf/engine/femtovg-web/dist/loader.js',
+    '@urivf/palettev-web/loader': '/Urivf/engine/palettev-web/dist/loader.js',
     '@urivf/graphite-web/loader': '/Urivf/engine/graphite-web/dist/loader.js',
     '@noble/hashes/': '/node_modules/@noble/hashes/',
     // App start imports React for `registerApplication` only, which this page never calls.
@@ -105,17 +105,17 @@ const origin = `http://localhost:${server.address().port}/`;
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const colors = { ground: [16, 32, 64], first: [255, 0, 0], last: [0, 255, 0] };
 const canvasKitRequest = /canvaskit|native-manifest|skia-web|\/browser\/ganesh\/|borrowed/;
-const femtovgRequest = /femtovg/;
+const palettevRequest = /palettev/;
 const graphiteRequest = /graphite/;
 const either = (...patterns) => new RegExp(patterns.map(({ source }) => source).join('|'));
 /** The build that supplies each profile alone, and what a view on it must never ask for. */
 const profiles = {
-  'femtovg-webgpu': { build: 'femtovg', foreign: either(canvasKitRequest, graphiteRequest) },
-  'femtovg-webgl2': { build: 'femtovg', foreign: either(canvasKitRequest, graphiteRequest) },
-  'graphite-webgpu': { build: 'graphite', foreign: either(canvasKitRequest, femtovgRequest) },
+  'palettev-webgpu': { build: 'palettev', foreign: either(canvasKitRequest, graphiteRequest) },
+  'palettev-webgl2': { build: 'palettev', foreign: either(canvasKitRequest, graphiteRequest) },
+  'graphite-webgpu': { build: 'graphite', foreign: either(canvasKitRequest, palettevRequest) },
 };
 const runtimeFile = {
-  femtovg: '/runtime/femtovg-web.wasm',
+  palettev: '/runtime/palettev-web.wasm',
   graphite: '/runtime/skia-wasm.wasm',
 };
 
@@ -269,8 +269,8 @@ async function words({ tab }, name, width, label) {
 
 /** The surface description of each profile names the GPU library and API that draw it. */
 const wgpuBackend = {
-  'femtovg-webgpu': /^wgpu BrowserWebGpu /,
-  'femtovg-webgl2': /^wgpu Gl /,
+  'palettev-webgpu': /^wgpu BrowserWebGpu /,
+  'palettev-webgl2': /^wgpu Gl /,
   'graphite-webgpu': /^Skia Graphite on Dawn \(skia-wasm 0\.3\.0\) WebGPU /,
 };
 /** A browser without one of the two APIs. */
@@ -423,10 +423,10 @@ try {
   // The same build in a browser that lacks one API. The profile of the other API opens, and
   // the profile that needs the missing one fails there: it never draws with the API left.
   for (const [missing, opens, fails, stage] of [
-    ['WebGPU', 'femtovg-webgl2', 'femtovg-webgpu', 'webgpu-unavailable'],
-    ['WebGL2', 'femtovg-webgpu', 'femtovg-webgl2', 'webgl2-context'],
+    ['WebGPU', 'palettev-webgl2', 'palettev-webgpu', 'webgpu-unavailable'],
+    ['WebGL2', 'palettev-webgpu', 'palettev-webgl2', 'webgl2-context'],
   ]) {
-    const page = await openPage(browser, 'femtovg', canvasKitRequest, without[missing]);
+    const page = await openPage(browser, 'palettev', canvasKitRequest, without[missing]);
     const { tab } = page;
     assert.deepEqual(
       await tab.evaluate((id) => window.openView('first', 300, 200, id), opens),
@@ -481,7 +481,7 @@ try {
   }
 
   // Views that come and go leave nothing behind on the GPU or in the module.
-  for (const profile of ['graphite-webgpu', 'femtovg-webgpu']) {
+  for (const profile of ['graphite-webgpu', 'palettev-webgpu']) {
     const page = await openPage(browser, profiles[profile].build, undefined, countGpuMemory);
     const rounds = [];
     for (let round = 1; round <= 12; round++) {
@@ -592,7 +592,7 @@ try {
 
     await tab.evaluate(() => window.closeViews());
     assert.deepEqual(
-      page.requests.filter((url) => either(femtovgRequest, graphiteRequest).test(url)),
+      page.requests.filter((url) => either(palettevRequest, graphiteRequest).test(url)),
       [],
       'a Ganesh build asks nothing of the others',
     );

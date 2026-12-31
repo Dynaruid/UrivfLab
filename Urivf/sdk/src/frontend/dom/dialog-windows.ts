@@ -141,8 +141,8 @@ export function webDialogWindows(
             ...(options.backend ? { backend: options.backend } : {}),
             // A dialog draws with the profile of its owner and the same supplied runtimes.
             ...(options.renderProfiles ? { renderProfiles: options.renderProfiles } : {}),
-            ...(options.femtovgRoot ? { femtovgRoot: options.femtovgRoot } : {}),
-            ...(options.femtovgManifest ? { femtovgManifest: options.femtovgManifest } : {}),
+            ...(options.palettevRoot ? { palettevRoot: options.palettevRoot } : {}),
+            ...(options.palettevManifest ? { palettevManifest: options.palettevManifest } : {}),
             ...(options.graphiteRoot ? { graphiteRoot: options.graphiteRoot } : {}),
             ...(options.graphiteManifest ? { graphiteManifest: options.graphiteManifest } : {}),
             ...(options.profile ? { profile: options.profile } : {}),

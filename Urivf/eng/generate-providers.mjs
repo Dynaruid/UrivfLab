@@ -61,17 +61,17 @@ const definitions = {
     properties: {
       host: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] },
       skia: { const: abiOf('skia') },
-      femtovg: { const: abiOf('femtovg') },
+      palettev: { const: abiOf('palettev') },
       graphite: { const: abiOf('graphite') },
     },
-    oneOf: [{ required: ['skia'] }, { required: ['femtovg'] }, { required: ['graphite'] }],
+    oneOf: [{ required: ['skia'] }, { required: ['palettev'] }, { required: ['graphite'] }],
   },
   artifact: object({
     entry: {
       anyOf: [
         {
           type: 'string',
-          pattern: '^@urivf/(sdk|skia-web|femtovg-web|graphite-web)/[A-Za-z0-9_./-]+\\.json$',
+          pattern: '^@urivf/(sdk|skia-web|palettev-web|graphite-web)/[A-Za-z0-9_./-]+\\.json$',
         },
         { type: 'null' },
       ],
@@ -137,7 +137,7 @@ const profile = object({
 profile.allOf = [
   ...Object.entries({
     'skia-ganesh': 'skia',
-    'femtovg-wgpu': 'femtovg',
+    'palettev-wgpu': 'palettev',
     'skia-graphite': 'graphite',
   }).map(([renderer, abi]) => ({
     if: { properties: { identity: { properties: { renderer: { const: renderer } } } } },

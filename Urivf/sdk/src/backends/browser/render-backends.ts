@@ -9,8 +9,8 @@ import type { WebRenderChoice } from './render-selection.ts';
  */
 export function importWebBackend(choice: WebRenderChoice): Promise<WebBackendModule> {
   switch (choice.profile.identity.renderer) {
-    case 'femtovg-wgpu':
-      return import('./femtovg/backend.ts');
+    case 'palettev-wgpu':
+      return import('./palettev/backend.ts');
     case 'skia-graphite':
       return import('./graphite/backend.ts');
     default:

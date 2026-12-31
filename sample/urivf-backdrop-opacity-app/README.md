@@ -26,8 +26,8 @@ npm run run:web "--" --port 5393
 | Profile | Address |
 | --- | --- |
 | Ganesh WebGL2 | `http://127.0.0.1:5393/?profile=ganesh-webgl2` |
-| femtovg WebGPU | `http://127.0.0.1:5393/?profile=femtovg-webgpu&renderMode=direct` |
-| femtovg WebGL2 | `http://127.0.0.1:5393/?profile=femtovg-webgl2&renderMode=direct` |
+| palettev WebGPU | `http://127.0.0.1:5393/?profile=palettev-webgpu&renderMode=direct` |
+| palettev WebGL2 | `http://127.0.0.1:5393/?profile=palettev-webgl2&renderMode=direct` |
 | Graphite WebGPU | `http://127.0.0.1:5393/?profile=graphite-webgpu&renderMode=direct` |
 
 ## Compositing and measured colors
@@ -39,6 +39,6 @@ For an opaque background B, filtered pixels F, child C and opacity α, the defau
 | Unbounded blur, color matrix or their composition | α·(C over F) + (1−α)·B | α·C + (1−α)·B |
 | Bounded blur, variableBlur or WGSL scene effect | C over (α·F + (1−α)·B) | C |
 
-[Ganesh](../../Urivf/engine/skia-web/src/replay.ts) uses a Skia backdrop layer in the first case. [femtovg](../../Urivf/engine/femtovg-web/rust/scene.rs) captures the background before opening the translucent layer. It draws F and the children in that order and composites once on restore. If a child reads the backdrop again, a separate target starts with F so the inner filter can sample it.
+[Ganesh](../../Urivf/engine/skia-web/src/replay.ts) uses a Skia backdrop layer in the first case. [palettev](../../Urivf/engine/palettev-web/rust/scene.rs) captures the background before opening the translucent layer. It draws F and the children in that order and composites once on restore. If a child reads the backdrop again, a separate target starts with F so the inner filter can sample it.
 
 In Chromium at 960×800 and DPR 1, pixel (110, 44) from the third panel's top left showed the white card over RGB (44, 165, 137). Ganesh produced (97, 188, 167) at 25%, (150, 210, 196) at 50%, (202, 232, 225) at 75% and (255, 255, 255) at 100%.

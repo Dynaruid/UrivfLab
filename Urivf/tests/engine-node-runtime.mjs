@@ -5,9 +5,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { bindFemtovgModule } from '@urivf/femtovg-web/loader';
+import { bindPalettevModule } from '@urivf/palettev-web/loader';
 import { startGraphite } from '@urivf/graphite-web/loader';
-import { femtovg, femtovgBackend } from '../sdk/dist/backends/browser/femtovg/backend.js';
+import { palettev, palettevBackend } from '../sdk/dist/backends/browser/palettev/backend.js';
 import { graphite, graphiteBackend } from '../sdk/dist/backends/browser/graphite/backend.js';
 
 /** Starts the module of `folder` once per process. */
@@ -24,10 +24,10 @@ function starter(folder, name, bind) {
       return bind(module, manifest, 'node');
     })());
 }
-export const femtovgRuntime = starter(
-  'femtovg-web/dist/runtime/',
-  'femtovg-web',
-  bindFemtovgModule,
+export const palettevRuntime = starter(
+  'palettev-web/dist/runtime/',
+  'palettev-web',
+  bindPalettevModule,
 );
 
 /** Starts the Graphite runtime of the files the package build assembled, once per process. */
@@ -55,13 +55,13 @@ export const graphiteMissing =
 const noDisplay = async () => assert.fail('no display opens here');
 export const engines = Object.freeze([
   {
-    engine: femtovg,
-    errorName: 'FemtovgError',
-    runtime: femtovgRuntime,
+    engine: palettev,
+    errorName: 'PalettevError',
+    runtime: palettevRuntime,
     skip: false,
     /** The APIs it draws with, and the profile that names each. */
-    profiles: { webgpu: 'femtovg-webgpu', webgl2: 'femtovg-webgl2' },
-    backend: (options, api = 'webgpu') => femtovgBackend(api, noDisplay, options),
+    profiles: { webgpu: 'palettev-webgpu', webgl2: 'palettev-webgl2' },
+    backend: (options, api = 'webgpu') => palettevBackend(api, noDisplay, options),
   },
   {
     engine: graphite,

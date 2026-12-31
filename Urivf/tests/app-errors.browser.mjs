@@ -34,7 +34,7 @@ const files = {
 };
 // Vite would rewrite the script of these runtimes, whose bytes the SDK verifies.
 const runtimes = {
-  femtovg: path.join(root, 'Urivf/engine/femtovg-web/dist/runtime'),
+  palettev: path.join(root, 'Urivf/engine/palettev-web/dist/runtime'),
   graphite: path.join(root, 'Urivf/engine/graphite-web/runtime'),
 };
 for (const [engine, directory] of Object.entries(runtimes)) {
@@ -230,7 +230,7 @@ async function check(page, name) {
 
 const profiles = process.argv[2]
   ? [process.argv[2]]
-  : ['ganesh-webgl2', 'femtovg-webgpu', 'femtovg-webgl2', 'graphite-webgpu'];
+  : ['ganesh-webgl2', 'palettev-webgpu', 'palettev-webgl2', 'graphite-webgpu'];
 let browser;
 try {
   await server.listen();

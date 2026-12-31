@@ -37,7 +37,7 @@
       "const": "urivf.web"
     },
     "version": {
-      "const": "0.21.0"
+      "const": "0.22.0"
     },
     "coreRange": {
       "type": "string",
@@ -60,7 +60,7 @@
     "renderer": {
       "enum": [
         "skia-ganesh",
-        "femtovg-wgpu",
+        "palettev-wgpu",
         "skia-graphite"
       ]
     },
@@ -317,7 +317,7 @@
                 "identity": {
                   "properties": {
                     "renderer": {
-                      "const": "femtovg-wgpu"
+                      "const": "palettev-wgpu"
                     }
                   }
                 }
@@ -327,7 +327,7 @@
               "properties": {
                 "nativeAbi": {
                   "required": [
-                    "femtovg"
+                    "palettev"
                   ]
                 }
               }
@@ -530,7 +530,7 @@
         "renderer": {
           "enum": [
             "skia-ganesh",
-            "femtovg-wgpu",
+            "palettev-wgpu",
             "skia-graphite"
           ]
         },
@@ -549,8 +549,8 @@
         "profile": {
           "enum": [
             "ganesh-webgl2",
-            "femtovg-webgpu",
-            "femtovg-webgl2",
+            "palettev-webgpu",
+            "palettev-webgl2",
             "graphite-webgpu"
           ]
         }
@@ -577,8 +577,8 @@
         "skia": {
           "const": 1
         },
-        "femtovg": {
-          "const": 9
+        "palettev": {
+          "const": 10
         },
         "graphite": {
           "const": 3
@@ -592,7 +592,7 @@
         },
         {
           "required": [
-            "femtovg"
+            "palettev"
           ]
         },
         {
@@ -615,7 +615,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^@urivf/(sdk|skia-web|femtovg-web|graphite-web)/[A-Za-z0-9_./-]+\\.json$"
+              "pattern": "^@urivf/(sdk|skia-web|palettev-web|graphite-web)/[A-Za-z0-9_./-]+\\.json$"
             },
             {
               "type": "null"

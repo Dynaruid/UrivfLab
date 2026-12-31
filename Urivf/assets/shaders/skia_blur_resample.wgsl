@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Halves or doubles a level of a variable blur on Skia, with the taps of a Dual Kawase blur.
-// blur_resample.wgsl is femtovg's: it averages the pixels it covers and weights the result.
+// blur_resample.wgsl is palettev's: it averages the pixels it covers and weights the result.
 struct Parameters {
     // One pixel of the input along its own x, then along its y, in local units.
     texel: vec4f,

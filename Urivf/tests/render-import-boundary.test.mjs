@@ -24,7 +24,7 @@ const packages = Object.fromEntries(
 const renderers = [
   '@urivf/skia-web',
   'canvaskit-wasm',
-  '@urivf/femtovg-web',
+  '@urivf/palettev-web',
   '@urivf/graphite-web',
 ];
 
@@ -80,13 +80,13 @@ const reaches = ({ files, externals }, { folders = [], modules = [] }) => [
   ),
 ];
 const ganesh = path.join(browser, 'ganesh');
-const femtovg = path.join(browser, 'femtovg');
+const palettev = path.join(browser, 'palettev');
 const graphite = path.join(browser, 'graphite');
 /** What the two renderers that ship as Wasm modules share. Ganesh takes nothing of it. */
 const engine = path.join(browser, 'engine');
-const rendererFolders = [ganesh, femtovg, graphite, engine];
+const rendererFolders = [ganesh, palettev, graphite, engine];
 const skia = ['@urivf/skia-web', 'canvaskit-wasm'];
-const backendModules = ['femtovg/backend.js', 'ganesh/backend.js', 'graphite/backend.js'];
+const backendModules = ['ganesh/backend.js', 'graphite/backend.js', 'palettev/backend.js'];
 
 test('the import scanner sees static and dynamic imports', () => {
   const application = specifiers(path.join(sdk, 'frontend/dom/application.js'));
@@ -134,8 +134,8 @@ test('the common renderer modules name no renderer', () => {
 
 test('the Ganesh backend loads nothing of another renderer', () => {
   const others = {
-    folders: [femtovg, graphite, engine],
-    modules: ['@urivf/femtovg-web', '@urivf/graphite-web'],
+    folders: [palettev, graphite, engine],
+    modules: ['@urivf/palettev-web', '@urivf/graphite-web'],
   };
   const backend = closure(path.join(ganesh, 'backend.js'));
   assert.deepEqual(reaches(backend, others), []);
@@ -148,9 +148,9 @@ test('the Ganesh backend loads nothing of another renderer', () => {
 
 for (const { name, folder, loader, other, otherModule } of [
   {
-    name: 'femtovg',
-    folder: femtovg,
-    loader: '@urivf/femtovg-web/loader',
+    name: 'palettev',
+    folder: palettev,
+    loader: '@urivf/palettev-web/loader',
     other: graphite,
     otherModule: '@urivf/graphite-web',
   },
@@ -158,8 +158,8 @@ for (const { name, folder, loader, other, otherModule } of [
     name: 'Graphite',
     folder: graphite,
     loader: '@urivf/graphite-web/loader',
-    other: femtovg,
-    otherModule: '@urivf/femtovg-web',
+    other: palettev,
+    otherModule: '@urivf/palettev-web',
   },
 ]) {
   const foreign = { folders: [ganesh, other], modules: [...skia, otherModule] };
@@ -188,7 +188,7 @@ for (const { name, folder, loader, other, otherModule } of [
 test('the sources of the Wasm backends name no CanvasKit package, not even for types', () => {
   const named =
     /(?:from\s*|import\(\s*|import\s+)['"](?:@urivf\/skia-web|canvaskit-wasm)(?:\/|['"])/;
-  for (const folder of ['femtovg', 'graphite', 'engine']) {
+  for (const folder of ['palettev', 'graphite', 'engine']) {
     const sources = path.join(urivf, 'sdk/src/backends/browser', folder);
     for (const name of fs.readdirSync(sources).filter((name) => name.endsWith('.ts')))
       assert.doesNotMatch(fs.readFileSync(path.join(sources, name), 'utf8'), named, name);
@@ -201,7 +201,7 @@ test('the sources of the Wasm backends name no CanvasKit package, not even for t
 test('the SDK depends on no renderer, and declares each as an optional peer', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(urivf, 'sdk/package.json'), 'utf8'));
   assert.equal(manifest.dependencies['canvaskit-wasm'], undefined);
-  for (const name of ['@urivf/skia-web', '@urivf/femtovg-web', '@urivf/graphite-web']) {
+  for (const name of ['@urivf/skia-web', '@urivf/palettev-web', '@urivf/graphite-web']) {
     assert.equal(manifest.dependencies[name], undefined);
     assert.equal(typeof manifest.peerDependencies[name], 'string');
     assert.equal(manifest.peerDependenciesMeta[name]?.optional, true);
@@ -231,8 +231,8 @@ test('the Vite entry leaves the runtime manifests to the SDK', () => {
   assert.match(client, /prepareWebGraphics\(render\)/);
 });
 
-test('the femtovg engine reaches the GPU from three files, and femtovg from two', () => {
-  const rust = path.join(urivf, 'engine/femtovg-web/rust');
+test('the palettev engine reaches the GPU from three files, and palettev from two', () => {
+  const rust = path.join(urivf, 'engine/palettev-web/rust');
   const users = (crate) =>
     fs
       .readdirSync(rust)
@@ -246,5 +246,5 @@ test('the femtovg engine reaches the GPU from three files, and femtovg from two'
       .sort();
   // What reads frames, plans passes and lays text out builds and runs without a GPU.
   assert.deepEqual(users('wgpu'), ['effect.rs', 'passes.rs', 'web.rs']);
-  assert.deepEqual(users('femtovg'), ['passes.rs', 'web.rs']);
+  assert.deepEqual(users('palettev'), ['passes.rs', 'web.rs']);
 });

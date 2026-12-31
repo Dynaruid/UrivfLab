@@ -1,7 +1,7 @@
 {
   "schema": "urivf.provider/v4",
   "id": "urivf.web",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "coreRange": ">=0.17.0 <0.18.0",
   "protocolVersion": 1,
   "target": "web",
@@ -201,7 +201,7 @@
       }
     },
     {
-      "id": "femtovg-webgpu",
+      "id": "palettev-webgpu",
       "cohorts": [
         "web-react-dom-19.3.1"
       ],
@@ -209,13 +209,13 @@
         "target": "web",
         "runtime": "browser",
         "host": "react-dom",
-        "renderer": "femtovg-wgpu",
+        "renderer": "palettev-wgpu",
         "gpuBackend": "webgpu",
         "gpuImplementation": "browser-webgpu",
-        "profile": "femtovg-webgpu"
+        "profile": "palettev-webgpu"
       },
       "status": "implemented",
-      "reason": "React DOM and femtovg WebGPU implementation",
+      "reason": "React DOM and palettev WebGPU implementation",
       "executionOperatingSystems": [
         "browser"
       ],
@@ -223,16 +223,16 @@
         "wasm32"
       ],
       "artifactManifest": {
-        "entry": "@urivf/femtovg-web/runtime/manifest.json",
+        "entry": "@urivf/palettev-web/runtime/manifest.json",
         "kind": "binary",
         "required": [
-          "femtovg-web.mjs",
-          "femtovg-web.wasm"
+          "palettev-web.mjs",
+          "palettev-web.wasm"
         ]
       },
       "nativeAbi": {
         "host": null,
-        "femtovg": 9
+        "palettev": 10
       },
       "wireAbi": 10,
       "capabilities": {
@@ -254,7 +254,7 @@
       },
       "qualification": {
         "status": "notVerified",
-        "scope": "Browser femtovg/WebGPU implementation",
+        "scope": "Browser palettev/WebGPU implementation",
         "architectures": [],
         "evidence": [],
         "limitations": [
@@ -264,7 +264,7 @@
       }
     },
     {
-      "id": "femtovg-webgl2",
+      "id": "palettev-webgl2",
       "cohorts": [
         "web-react-dom-19.3.1"
       ],
@@ -272,13 +272,13 @@
         "target": "web",
         "runtime": "browser",
         "host": "react-dom",
-        "renderer": "femtovg-wgpu",
+        "renderer": "palettev-wgpu",
         "gpuBackend": "webgl2",
         "gpuImplementation": "browser-webgl2",
-        "profile": "femtovg-webgl2"
+        "profile": "palettev-webgl2"
       },
       "status": "implemented",
-      "reason": "React DOM and femtovg WebGL2 implementation",
+      "reason": "React DOM and palettev WebGL2 implementation",
       "executionOperatingSystems": [
         "browser"
       ],
@@ -286,16 +286,16 @@
         "wasm32"
       ],
       "artifactManifest": {
-        "entry": "@urivf/femtovg-web/runtime/manifest.json",
+        "entry": "@urivf/palettev-web/runtime/manifest.json",
         "kind": "binary",
         "required": [
-          "femtovg-web.mjs",
-          "femtovg-web.wasm"
+          "palettev-web.mjs",
+          "palettev-web.wasm"
         ]
       },
       "nativeAbi": {
         "host": null,
-        "femtovg": 9
+        "palettev": 10
       },
       "wireAbi": 10,
       "capabilities": {
@@ -317,7 +317,7 @@
       },
       "qualification": {
         "status": "notVerified",
-        "scope": "Browser femtovg/WebGL2 implementation",
+        "scope": "Browser palettev/WebGL2 implementation",
         "architectures": [],
         "evidence": [],
         "limitations": [

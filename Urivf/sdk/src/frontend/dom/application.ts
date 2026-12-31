@@ -268,9 +268,9 @@ export interface WebApplicationOptions extends Omit<
    * Render profiles the build supplies, the app default first. Omit for `ganesh-webgl2` alone.
    */
   readonly renderProfiles?: NonNullable<WebRenderSupply['renderProfiles']>;
-  /** Directory of the femtovg runtime, when the build supplies a femtovg profile. */
-  readonly femtovgRoot?: NonNullable<WebRenderSupply['femtovgRoot']>;
-  readonly femtovgManifest?: NonNullable<WebRenderSupply['femtovgManifest']>;
+  /** Directory of the palettev runtime, when the build supplies a palettev profile. */
+  readonly palettevRoot?: NonNullable<WebRenderSupply['palettevRoot']>;
+  readonly palettevManifest?: NonNullable<WebRenderSupply['palettevManifest']>;
   /** Directory of the Graphite runtime, when the build supplies the Graphite profile. */
   readonly graphiteRoot?: NonNullable<WebRenderSupply['graphiteRoot']>;
   readonly graphiteManifest?: NonNullable<WebRenderSupply['graphiteManifest']>;
@@ -323,8 +323,8 @@ export async function prepareWebGraphics(
     | 'renderMode'
     | 'canvasKitRoot'
     | 'canvasKitManifest'
-    | 'femtovgRoot'
-    | 'femtovgManifest'
+    | 'palettevRoot'
+    | 'palettevManifest'
     | 'graphiteRoot'
     | 'graphiteManifest'
   >,

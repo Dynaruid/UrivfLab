@@ -11,9 +11,9 @@ import { openApplication } from '/Urivf/sdk/dist/frontend/dom/application.js';
 
 const query = new URL(location.href).searchParams;
 const build = query.get('build');
-const femtovg = {
-  renderProfiles: ['femtovg-webgpu', 'femtovg-webgl2'],
-  femtovgRoot: new URL('/Urivf/engine/femtovg-web/dist/runtime/', location.href),
+const palettev = {
+  renderProfiles: ['palettev-webgpu', 'palettev-webgl2'],
+  palettevRoot: new URL('/Urivf/engine/palettev-web/dist/runtime/', location.href),
 };
 const ganesh = {
   renderProfiles: ['ganesh-webgl2'],
@@ -25,14 +25,14 @@ const graphite = {
 };
 /** What the build supplies: the runtime of one renderer alone, or of every one. */
 const supply = {
-  femtovg,
+  palettev,
   ganesh,
   graphite,
   every: {
     ...ganesh,
-    ...femtovg,
+    ...palettev,
     ...graphite,
-    renderProfiles: [ganesh, femtovg, graphite].flatMap(({ renderProfiles }) => renderProfiles),
+    renderProfiles: [ganesh, palettev, graphite].flatMap(({ renderProfiles }) => renderProfiles),
   },
 }[build];
 /**

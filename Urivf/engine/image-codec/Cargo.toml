@@ -7,7 +7,7 @@ license = "BSD-3-Clause"
 
 [lib]
 path = "rust/lib.rs"
-# The femtovg renderer links the codecs into its own module. The Graphite renderer, whose Skia
+# The palettev renderer links the codecs into its own module. The Graphite renderer, whose Skia
 # is a published module without them, loads the crate as a module of its own.
 crate-type = ["cdylib", "rlib"]
 

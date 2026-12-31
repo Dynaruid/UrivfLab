@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Text of a view whose renderer is a Wasm module: Parley lays paragraphs out for femtovg and
+// Text of a view whose renderer is a Wasm module: Parley lays paragraphs out for palettev and
 // SkParagraph for Graphite, with fixed fonts, and the backend answers the SDK's text queries from
 // that layout. No GPU and no CanvasKit is here.
 import assert from 'node:assert/strict';
@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { Paint } from '@urivf/core/ui/paint';
-import { femtovgTextInks } from '../sdk/dist/backends/browser/femtovg/text-inks.js';
+import { palettevTextInks } from '../sdk/dist/backends/browser/palettev/text-inks.js';
 import { textSpec } from '../sdk/dist/backends/browser/engine/text-spec.js';
 import { engineTest } from './engine-node-runtime.mjs';
 
@@ -482,7 +482,7 @@ test('a text names every style once, and a paint glyphs cannot take by its refus
     },
     'Primary',
     ['Primary', 'Fallback'],
-    femtovgTextInks,
+    palettevTextInks,
   );
   const header = Array.from(spec.numbers.subarray(0, 12));
   // Right to left, centered, three lines, the ellipsis, then three styles and five runs.
@@ -497,7 +497,7 @@ test('a text names every style once, and a paint glyphs cannot take by its refus
   assert.deepEqual([styles[0][23], styles[1][23], styles[2][23]], [0, 0, 1], 'a shader is refused');
   // A blend mode goes to the module by its index, after the codes of the refusals.
   const blended = (blendMode, more) =>
-    femtovgTextInks.add({ foreground: new Paint({ blendMode }).snapshot(), ...more }, 0).last[1];
+    palettevTextInks.add({ foreground: new Paint({ blendMode }).snapshot(), ...more }, 0).last[1];
   assert.deepEqual(
     ['srcOver', 'plus', 'hardLight'].map((mode) => blended(mode)),
     [0, 20, 28],

@@ -38,7 +38,7 @@ export async function buildSdk(signal) {
           '@urivf/sdk',
           '@urivf/tooling-contracts',
           '@urivf/skia-web',
-          '@urivf/femtovg-web',
+          '@urivf/palettev-web',
           '@urivf/graphite-web',
         ].includes(pkg.manifest.name)),
   );

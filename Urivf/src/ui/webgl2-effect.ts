@@ -87,7 +87,7 @@ interface CompiledAsset {
   readonly skia?: SkiaEffect;
 }
 
-/** Both femtovg profiles use the WGSL source and the compiler's layout metadata. */
+/** Both palettev profiles use the WGSL source and the compiler's layout metadata. */
 interface FragmentAsset extends CompiledAsset {
   readonly wgsl: string;
 }
@@ -102,7 +102,7 @@ export interface WgslEffectAsset extends FragmentAsset {
   readonly bindings: WebGL2EffectAssets['bindings'];
 }
 
-/** SkSL without a GPU pass: femtovg cannot draw the effect. */
+/** SkSL without a GPU pass: palettev cannot draw the effect. */
 export interface SkiaEffectAsset extends CompiledAsset {
   readonly skia: SkiaEffect;
 }

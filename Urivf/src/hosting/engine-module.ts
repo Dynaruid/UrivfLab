@@ -60,14 +60,43 @@ export interface EngineModuleDefinition {
   readonly sha256: (bytes: Uint8Array) => Uint8Array;
   /**
    * Called with the `GPUDevice` of each WebGPU surface before the module makes anything with
-   * it, and with the identity of the runtime. What it throws is dropped.
+   * it, and with the identity of the runtime. What it throws is dropped. It may return how
+   * the device compiles render pipelines ahead of the frames that draw with them.
    */
-  readonly prepareDevice?: (device: unknown, identity: string) => void;
+  readonly prepareDevice?: (device: unknown, identity: string) => EnginePipelines | undefined;
   /**
    * Starts the runtime from its checked files, for a renderer that is no wasm-bindgen module.
    * What it throws that is no error of the renderer is reported as a `module` failure.
    */
   readonly start?: (files: EngineModuleFiles) => Promise<EngineRuntime>;
+}
+
+/** What the surfaces of a page asked of the render pipelines compiled ahead. */
+export interface EnginePipelineCounts {
+  /** Pipelines asked for ahead of a frame. */
+  readonly declared: number;
+  /** Pipelines a draw asked for that were compiled ahead by then, */
+  readonly ahead: number;
+  /** that were being compiled ahead and had to be made in the frame, */
+  readonly late: number;
+  /** and that nothing had asked for, which were made in the frame too. */
+  readonly unseen: number;
+}
+
+/**
+ * How one device compiles render pipelines beside the frames. The module asks for a pipeline
+ * inside a declaration before a frame draws with it, and a frame that would draw with one
+ * still being compiled waits instead.
+ */
+export interface EnginePipelines {
+  /**
+   * Opens a declaration with `true` and closes it with `false`. Closing returns the number
+   * of the declaration, or 0 when it asked for nothing a frame could wait for.
+   */
+  declare(open: boolean): number;
+  /** Whether the first pipelines a declaration asked for are still being compiled. */
+  waits(declaration: number): boolean;
+  counts(): EnginePipelineCounts;
 }
 
 /**
@@ -288,7 +317,7 @@ export interface EngineTextureStats {
   readonly keptPicturesShifted: number;
   /**
    * Since the surface was opened: clips that are no rectangle and moved by a part of a pixel,
-   * which femtovg cuts from the mask of the frame before, put the nearest whole pixels away.
+   * which palettev cuts from the mask of the frame before, put the nearest whole pixels away.
    */
   readonly clipsShifted: number;
   /**
@@ -569,11 +598,21 @@ export interface EngineSurface {
   takeTextureStats(): EngineTextureStats;
   /**
    * Check the WGSL entry point and bindings, then register the program as `id`.
-   * The pipeline is built on first use. Device errors surface through `takeFault`. `gpu` is
-   * the text the program was read from, which a renderer that decodes frames itself names the
-   * program by.
+   * The pipeline is built on first use, and a surface that compiles pipelines ahead asks for
+   * it here. Device errors surface through `takeFault`. `gpu` is the text the program was
+   * read from, which a renderer that decodes frames itself names the program by.
    */
   registerProgram(id: number, program: EngineEffectProgram, gpu?: string): void;
+  /**
+   * Whether a frame should wait: the pipelines the surface opened with, or those of an effect
+   * the staged frame runs, are still being compiled beside the frames. A frame drawn now
+   * would have the GPU compile them where it is, and show nothing until then. Once it has
+   * said so of a staged frame, it says so without one until those pipelines are done. A
+   * surface that compiles nothing ahead has no such method.
+   */
+  compiling?(): boolean;
+  /** What the surfaces of the page asked of the pipelines compiled ahead. */
+  pipelineCounts?(): EnginePipelineCounts;
   /**
    * Draw one Web frame. The GPU work is still pending when this returns. A frame that names a
    * paragraph the surface lacks, or whose glyphs the renderer cannot draw (`frame-glyphs`), fails
@@ -762,13 +801,18 @@ interface WasmSurface {
   poll(): Float64Array;
   lost(): string | undefined;
   take_fault(): string | undefined;
+  /** The declarations of pipelines a frame drawn now waits for. */
+  awaited(): Uint32Array;
   free(): void;
 }
 interface WasmModule {
   default(input: { module_or_path: BufferSource }): Promise<unknown>;
   abi_version(): number;
   take_panic(): string | undefined;
-  open_webgpu(canvas: HTMLCanvasElement, prepare?: (device: unknown) => void): Promise<WasmSurface>;
+  open_webgpu(
+    canvas: HTMLCanvasElement,
+    prepare?: (device: unknown) => ((open: boolean) => number) | undefined,
+  ): Promise<WasmSurface>;
   open_webgl2?(canvas: HTMLCanvasElement): Promise<WasmSurface>;
   open_resources(): WasmResources;
   open_codec(bytes: Uint8Array): WasmCodec;
@@ -1137,12 +1181,16 @@ export function bindEngineModule(
       if (!start || !definition.apis.includes(api))
         throw new Failure('backend-mismatch', `${name} does not draw with ${api}`);
       const { prepareDevice } = definition;
+      /** How the device compiles pipelines ahead. */
+      const ahead: { pipelines?: EnginePipelines | undefined } = {};
       const prepare = (device: unknown) => {
         try {
-          prepareDevice?.(device, identity);
+          ahead.pipelines = prepareDevice?.(device, identity);
         } catch {
           // The surface opens the same without it.
         }
+        const { pipelines } = ahead;
+        return pipelines && ((open: boolean) => pipelines.declare(open));
       };
       let surface: WasmSurface;
       try {
@@ -1150,6 +1198,9 @@ export function bindEngineModule(
       } catch (error) {
         throw failure(error);
       }
+      const { pipelines } = ahead;
+      /** The declarations the last frame that waited was waiting for. */
+      let awaited: number[] = [];
       let open = true;
       // The module refuses an adapter of another API itself; this is what it opened.
       const backend = call(() => surface.backend()) as EngineApi;
@@ -1299,6 +1350,17 @@ export function bindEngineModule(
             ),
           );
         },
+        ...(pipelines && {
+          compiling() {
+            const numbers = open ? Array.from(call(() => surface.awaited())) : [];
+            // Each is asked: a pipeline that waited its turn starts when a frame needs it.
+            awaited = [...new Set([...awaited, ...numbers])].filter((number) =>
+              pipelines.waits(number),
+            );
+            return awaited.length > 0;
+          },
+          pipelineCounts: () => pipelines.counts(),
+        }),
         submit: (frame, target) => frameResult(surface.submit.bind(surface), frame, target),
         stage: (frame, target) => frameResult(surface.stage.bind(surface), frame, target),
         present() {

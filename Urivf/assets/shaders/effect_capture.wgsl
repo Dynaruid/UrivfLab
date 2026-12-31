@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copies a region of a top-down texture into a bottom-up one, the input of an effect pass, for
-// Graphite and femtovg.
+// Graphite and palettev.
 @group(0) @binding(0) var source: texture_2d<f32>;
 // The region's left column and the row below its bottom, in `source`.
 @group(0) @binding(1) var<uniform> corner: vec4i;

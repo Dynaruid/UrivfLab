@@ -57,7 +57,7 @@ schema 2의 WebGL2 GLSL은 [glsl.ts](glsl.ts)가 줄여서 쓴다. `main`에서 
 
 ## 엔진 내부 모듈
 
-`requiredBackends`가 `webgpu-module` 하나이면 WGSL 전체를 렌더러가 직접 쓰는 모듈로 다룬다. 효과가 아니므로 `entryPoint`와 `skia` 대신 원본에 있는 진입점을 모두 `entryPoints`에 적는다. 바인딩 계약은 적용하지 않는다. 생성물의 `profile`은 `urivf-shader-module`이며 WGSL과 진입점 이름만 담는다. [effect_vertex](../../Urivf/assets/shaders/effect_vertex.effect.json)와 [effect_capture](../../Urivf/assets/shaders/effect_capture.effect.json)를 Graphite는 생성 모듈로, femtovg는 Rust의 `include_str!`로 읽는다.
+`requiredBackends`가 `webgpu-module` 하나이면 WGSL 전체를 렌더러가 직접 쓰는 모듈로 다룬다. 효과가 아니므로 `entryPoint`와 `skia` 대신 원본에 있는 진입점을 모두 `entryPoints`에 적는다. 바인딩 계약은 적용하지 않는다. 생성물의 `profile`은 `urivf-shader-module`이며 WGSL과 진입점 이름만 담는다. [effect_vertex](../../Urivf/assets/shaders/effect_vertex.effect.json)와 [effect_capture](../../Urivf/assets/shaders/effect_capture.effect.json)를 Graphite는 생성 모듈로, palettev는 Rust의 `include_str!`로 읽는다.
 
 ## 기존 schema 1과 GPU 패스 계약
 
@@ -82,7 +82,7 @@ fragment 함수는 기본 perspective/center 보간의 `@location(0) vec2<f32>`�
 
 `ImageFilter.webGL2Backdrop({ vertex, fragment, bindings }, { bounds, parameters })`에 컴파일 결과 세 개를 전달하고 `BackdropFilter`에 지정한다. `parameters`는 `webgl2-bindings.json`의 사용자 블록 크기와 오프셋으로 채운 `Uint8Array`다. 프레임 블록에는 캡처 크기, 논리 원점, 배율과 옵션의 `time`을 넣는다. 출력 색상은 premultiplied RGBA다. [Testbed 3 예제](../../sample/urivf-testbed-app-3/src/scene-effects.ts)
 
-`effect.json`은 효과 자산 하나다. 원본 WGSL, 진입점, WebGL2 결과와 결합 정보를 함께 담는다. `ImageFilter.webGL2Backdrop`은 세 파일 대신 이 자산도 받는다. 이때 Ganesh는 WebGL2 결과를 실행하고, femtovg는 두 프로필 모두, Graphite는 WebGPU에서 WGSL을 wgpu로 실행한다. femtovg WebGL2에서는 wgpu가 WGSL을 GLSL로 옮기며 이 도구의 GLSL 결과는 쓰지 않는다. 두 바인딩 배치 중 어느 쪽에서도 사용자 블록은 같은 바이트를 받는다.
+`effect.json`은 효과 자산 하나다. 원본 WGSL, 진입점, WebGL2 결과와 결합 정보를 함께 담는다. `ImageFilter.webGL2Backdrop`은 세 파일 대신 이 자산도 받는다. 이때 Ganesh는 WebGL2 결과를 실행하고, palettev는 두 프로필 모두, Graphite는 WebGPU에서 WGSL을 wgpu로 실행한다. palettev WebGL2에서는 wgpu가 WGSL을 GLSL로 옮기며 이 도구의 GLSL 결과는 쓰지 않는다. 두 바인딩 배치 중 어느 쪽에서도 사용자 블록은 같은 바이트를 받는다.
 
 디스플레이 표면에서는 기존 프레임버퍼의 지정 영역을 GPU 텍스처로 복사하고 같은 WebGL2 컨텍스트에서 효과를 실행한다. 효과가 성공하면 CanvasKit이 출력 텍스처의 수명을 관리한다. `ImageFiltered`의 자식이나 격리된 레이어 표면에서는 옵션의 `fallback` SkSL을 사용한다. 기본 대체 동작은 입력 색상을 유지한다. [CanvasKit 합성 경로](../../Urivf/engine/skia-web/src/scene-effects.ts)
 
@@ -90,10 +90,10 @@ fragment 함수는 기본 perspective/center 보간의 `@location(0) vec2<f32>`�
 
 ## 페인트와 레이어 필터에서 사용
 
-`new RuntimeShader(effect, uniforms)`와 `ImageFilter.shader({ effect, uniforms }, options)`에 생성한 효과 하나를 넘긴다. Ganesh와 Graphite는 효과의 SkSL을, femtovg는 WGSL을 실행한다. `uniforms`는 사용자 블록 `1/0`의 `f32` 멤버를 선언 순서대로 채운 값이다. 개수가 다르거나, 좌표가 `local`이 아니거나, 자식 수가 페인트 0개·필터 1개와 다르면 생성할 때 오류가 난다.
+`new RuntimeShader(effect, uniforms)`와 `ImageFilter.shader({ effect, uniforms }, options)`에 생성한 효과 하나를 넘긴다. Ganesh와 Graphite는 효과의 SkSL을, palettev는 WGSL을 실행한다. `uniforms`는 사용자 블록 `1/0`의 `f32` 멤버를 선언 순서대로 채운 값이다. 개수가 다르거나, 좌표가 `local`이 아니거나, 자식 수가 페인트 0개·필터 1개와 다르면 생성할 때 오류가 난다.
 
-효과에 한쪽 출력만 있어도 된다. SkSL이 없으면 Ganesh는 거절하고 Graphite는 WGSL 패스로 그린다. WGSL이 없으면 femtovg가 거절한다.
+효과에 한쪽 출력만 있어도 된다. SkSL이 없으면 Ganesh는 거절하고 Graphite는 WGSL 패스로 그린다. WGSL이 없으면 palettev가 거절한다.
 
-직접 작성한 SkSL은 `new RuntimeShader(sksl, uniforms, effect)`와 `ImageFilter.shader({ source, uniforms, effect }, options)`로 계속 쓸 수 있다. 이때 Skia는 효과의 SkSL 대신 넘겨받은 문자열을 실행하고, `effect`는 femtovg가 실행할 WGSL만 제공한다.
+직접 작성한 SkSL은 `new RuntimeShader(sksl, uniforms, effect)`와 `ImageFilter.shader({ source, uniforms, effect }, options)`로 계속 쓸 수 있다. 이때 Skia는 효과의 SkSL 대신 넘겨받은 문자열을 실행하고, `effect`는 palettev가 실행할 WGSL만 제공한다.
 
 `RuntimeShader`의 WGSL 패스는 입력 이미지 없이 색을 만든다. 따라서 `0/0` 텍스처와 `0/1` sampler를 읽으면 거부된다. 프레임 블록의 `origin`은 출력 왼쪽 위의 로컬 좌표, `scale`은 로컬 단위당 출력 픽셀 수다. 로컬 좌표는 `frame.origin + vec2f(uv.x, 1.0 - uv.y) * vec2f(frame.output_size) / frame.scale`이다. [Shallow Water 예제](../../sample/urivf-shallow-water-app/assets/shaders/sand.wgsl)

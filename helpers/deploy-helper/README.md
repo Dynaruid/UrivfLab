@@ -53,14 +53,14 @@ After choosing an app, select **Debug** or **Release**. Press Enter for Release.
 
 ## Render profile
 
-When the sample lists more than one profile in `urivf.renderProfiles`, the helper shows a **Render profiles** menu after the sample on every platform. Pass `--profile` with `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2` or `graphite-webgpu` to skip it. The first entry is the app default, and Enter selects it. A sample with one profile and a non-interactive terminal without `--profile` use the app default. `--list` shows each sample's profiles. The samples list all four. The Skia of `graphite-webgpu` comes built in an npm package, so no build of a sample compiles Skia. [What the build needs](../../Urivf/engine/graphite-web/README.md#build-and-test)
+When the sample lists more than one profile in `urivf.renderProfiles`, the helper shows a **Render profiles** menu after the sample on every platform. Pass `--profile` with `ganesh-webgl2`, `palettev-webgpu`, `palettev-webgl2` or `graphite-webgpu` to skip it. The first entry is the app default, and Enter selects it. A sample with one profile and a non-interactive terminal without `--profile` use the app default. `--list` shows each sample's profiles. The samples list all four. The Skia of `graphite-webgpu` comes built in an npm package, so no build of a sample compiles Skia. [What the build needs](../../Urivf/engine/graphite-web/README.md#build-and-test)
 
 - **Web.** The helper opens and prints the preview URL with `?profile=<id>`. The page uses the app default when the URL has no `profile`. Build only does not take a profile, because the published build is the same for every profile.
 - **Tauri.** The build opens every app window at `index.html?profile=<id>` and records the profile in the package's `package.json`. `urivf run` refuses a package built with a different profile, so changing the profile rebuilds the native package. On Linux from Windows, the profile is passed to the build in WSL.
 
 ```powershell
-npm run deploy "--" --target windows --app Cupertino2 --profile femtovg-webgpu
-npm run deploy "--" --target android --app Testbed3 --mode debug --profile femtovg-webgl2
+npm run deploy "--" --target windows --app Cupertino2 --profile palettev-webgpu
+npm run deploy "--" --target android --app Testbed3 --mode debug --profile palettev-webgl2
 npm run deploy "--" --target web --app Testbed3 --mode release --profile graphite-webgpu
 ```
 
@@ -75,7 +75,7 @@ npm run deploy "--" web
 npm run deploy "--" web --app Testbed3 --mode release
 npm run deploy "--" web --app Testbed3 --mode debug --port 4173 --base /demo/ --no-launch
 npm run deploy "--" web --app Testbed3 --mode release --build-only
-npm run deploy "--" web --app Testbed3 --mode release --profile femtovg-webgpu
+npm run deploy "--" web --app Testbed3 --mode release --profile palettev-webgpu
 ```
 
 **Build only** (`--build-only`) writes the app's `.urivf/web/` for Release or `.urivf/web-debug/` for Debug, then exits. The default local preview port is `0`, which chooses a free port. The default path is `/`. Use `web --list` to see the samples and actions, and `web --dry-run` to print the plan for a selected sample. You can also pass `web` to `node helpers/deploy-helper/deploy.mjs`.
@@ -86,7 +86,7 @@ Choose **Cloudflare Quick Tunnel** in the menu or pass `--tunnel`. The tunnel to
 
 ```powershell
 npm run deploy "--" web --app Testbed3 --tunnel
-npm run deploy "--" web --app Testbed3 --tunnel --profile femtovg-webgl2
+npm run deploy "--" web --app Testbed3 --tunnel --profile palettev-webgl2
 ```
 
 If the Quick Tunnel URL does not answer, choose **ngrok tunnel** or pass `--ngrok`. It serves the same build and needs the authtoken of an ngrok account. Copy `tunnel/.env.example` to `tunnel/.env` once and put the [authtoken](https://dashboard.ngrok.com/get-started/your-authtoken) after `NGROK_AUTHTOKEN=`. Git ignores `.env`. With a free account, the browser shows an ngrok warning page on the first visit. Choose **Visit Site** to open the app.

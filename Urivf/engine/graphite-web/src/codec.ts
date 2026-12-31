@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The image codecs and the unpacking of packed fonts, which the published Skia module has not:
-// a second module of the runtime, built from the crate the femtovg renderer links into its
+// a second module of the runtime, built from the crate the palettev renderer links into its
 // own. It holds nothing between calls but the codecs that are open, so one instance serves
 // every view of the page and outlives every device.
 import type { EngineFailureStage } from '@urivf/core/hosting/engine-module';

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkFemtovgManifest, loadFemtovg } from '../engine/femtovg-web/dist/loader.js';
+import { checkPalettevManifest, loadPalettev } from '../engine/palettev-web/dist/loader.js';
 import {
   checkGraphiteManifest,
   loadGraphite,
@@ -21,19 +21,19 @@ import {
   webRenderProfiles,
 } from '../sdk/dist/runtime/render-profiles.js';
 import {
-  checkFemtovgRuntimeManifest,
+  checkPalettevRuntimeManifest,
   checkGraphiteRuntimeManifest,
   graphiteRuntime,
   imageCodec,
-  readFemtovgRuntime,
+  readPalettevRuntime,
   readGraphiteRuntime,
   skiaWasm,
 } from '../sdk/tooling/contracts/src/web-runtime.mjs';
 import { graphiteMissing } from './engine-node-runtime.mjs';
 
 const canvasKitManifest = { files: [{ id: 'canvaskit.js' }, { id: 'canvaskit.wasm' }] };
-const femtovgManifest = JSON.parse(
-  fs.readFileSync(new URL('../engine/femtovg-web/dist/runtime/manifest.json', import.meta.url)),
+const palettevManifest = JSON.parse(
+  fs.readFileSync(new URL('../engine/palettev-web/dist/runtime/manifest.json', import.meta.url)),
 );
 // The manifest the package build writes, without the files: these cases fetch none.
 const graphiteManifest = {
@@ -72,15 +72,15 @@ const graphiteManifestV1 = {
   })),
 };
 const canvasKitRoot = new URL('https://app.example/demo/runtime/');
-const femtovgRoot = new URL('https://app.example/demo/runtime/femtovg/');
+const palettevRoot = new URL('https://app.example/demo/runtime/palettev/');
 const graphiteRoot = new URL('https://app.example/demo/runtime/graphite/');
-const all = ['ganesh-webgl2', 'femtovg-webgpu', 'femtovg-webgl2', 'graphite-webgpu'];
+const all = ['ganesh-webgl2', 'palettev-webgpu', 'palettev-webgl2', 'graphite-webgpu'];
 const supply = {
   renderProfiles: all,
   canvasKitRoot,
   canvasKitManifest,
-  femtovgRoot,
-  femtovgManifest,
+  palettevRoot,
+  palettevManifest,
   graphiteRoot,
   graphiteManifest,
 };
@@ -127,25 +127,25 @@ test('a profile is selected with the files of its own runtime alone', () => {
   const environment = { os: 'browser', architecture: 'wasm32' };
   assert.throws(
     () =>
-      registry.select('web', 'femtovg-webgpu', {
+      registry.select('web', 'palettev-webgpu', {
         ...environment,
         artifacts: ['canvaskit.js', 'canvaskit.wasm'],
       }),
-    /Missing provider artifact: femtovg-web\.mjs/,
+    /Missing provider artifact: palettev-web\.mjs/,
   );
   assert.equal(
-    registry.select('web', 'femtovg-webgl2', {
+    registry.select('web', 'palettev-webgl2', {
       ...environment,
-      artifacts: ['femtovg-web.mjs', 'femtovg-web.wasm'],
+      artifacts: ['palettev-web.mjs', 'palettev-web.wasm'],
     }).identity.gpuBackend,
     'webgl2',
   );
-  // Ganesh needs the CanvasKit files, and the femtovg files do not stand in for them.
+  // Ganesh needs the CanvasKit files, and the palettev files do not stand in for them.
   assert.throws(
     () =>
       registry.select('web', 'ganesh-webgl2', {
         ...environment,
-        artifacts: ['femtovg-web.mjs', 'femtovg-web.wasm'],
+        artifacts: ['palettev-web.mjs', 'palettev-web.wasm'],
       }),
     /Missing provider artifact: canvaskit\.js/,
   );
@@ -154,7 +154,7 @@ test('a profile is selected with the files of its own runtime alone', () => {
     () =>
       registry.select('web', 'graphite-webgpu', {
         ...environment,
-        artifacts: ['canvaskit.js', 'canvaskit.wasm', 'femtovg-web.mjs', 'femtovg-web.wasm'],
+        artifacts: ['canvaskit.js', 'canvaskit.wasm', 'palettev-web.mjs', 'palettev-web.wasm'],
       }),
     /Missing provider artifact: index\.js/,
   );
@@ -180,12 +180,12 @@ test('each profile declares the ABI of the one runtime it draws with', () => {
   const registry = createProviderRegistry();
   const descriptor = registry.descriptor('web');
   assert.deepEqual(registry.profile('web', 'ganesh-webgl2').nativeAbi, { host: null, skia: 1 });
-  for (const id of ['femtovg-webgpu', 'femtovg-webgl2']) {
+  for (const id of ['palettev-webgpu', 'palettev-webgl2']) {
     const profile = registry.profile('web', id);
     // The loader refuses a runtime whose manifest names another ABI.
-    assert.deepEqual(profile.nativeAbi, { host: null, femtovg: femtovgManifest.abi });
+    assert.deepEqual(profile.nativeAbi, { host: null, palettev: palettevManifest.abi });
     assert.equal(profile.wireAbi, descriptor.wireAbi);
-    assert.deepEqual(profile.artifactManifest.required, ['femtovg-web.mjs', 'femtovg-web.wasm']);
+    assert.deepEqual(profile.artifactManifest.required, ['palettev-web.mjs', 'palettev-web.wasm']);
   }
   const graphite = registry.profile('web', 'graphite-webgpu');
   assert.deepEqual(graphite.nativeAbi, { host: null, graphite: graphiteRuntime.abi });
@@ -203,23 +203,26 @@ test('each profile declares the ABI of the one runtime it draws with', () => {
   });
   validateProvider(descriptor);
   assert.throws(
-    () => validateProvider(withAbi('femtovg-webgpu', { host: null, skia: 1 })),
+    () => validateProvider(withAbi('palettev-webgpu', { host: null, skia: 1 })),
     /Invalid nativeAbi/,
   );
   assert.throws(
     () =>
       validateProvider(
-        withAbi('femtovg-webgpu', { host: null, skia: 1, femtovg: femtovgManifest.abi }),
+        withAbi('palettev-webgpu', { host: null, skia: 1, palettev: palettevManifest.abi }),
       ),
     /Invalid nativeAbi/,
   );
   assert.throws(
     () =>
-      validateProvider(withAbi('femtovg-webgl2', { host: null, femtovg: femtovgManifest.abi + 1 })),
-    /Incompatible provider femtovg loader ABI/,
+      validateProvider(
+        withAbi('palettev-webgl2', { host: null, palettev: palettevManifest.abi + 1 }),
+      ),
+    /Incompatible provider palettev loader ABI/,
   );
   assert.throws(
-    () => validateProvider(withAbi('ganesh-webgl2', { host: null, femtovg: femtovgManifest.abi })),
+    () =>
+      validateProvider(withAbi('ganesh-webgl2', { host: null, palettev: palettevManifest.abi })),
     /Invalid nativeAbi|Default provider nativeAbi mismatch/,
   );
   // Graphite is Skia, but the Skia ABI is that of the CanvasKit module.
@@ -240,7 +243,7 @@ test('each profile declares the ABI of the one runtime it draws with', () => {
       validateProvider({
         ...descriptor,
         profiles: descriptor.profiles.map((profile) =>
-          profile.id === 'femtovg-webgl2' ? { ...profile, wireAbi: profile.wireAbi + 1 } : profile,
+          profile.id === 'palettev-webgl2' ? { ...profile, wireAbi: profile.wireAbi + 1 } : profile,
         ),
       }),
     /Incompatible provider wire ABI/,
@@ -248,14 +251,14 @@ test('each profile declares the ABI of the one runtime it draws with', () => {
 });
 
 test('urivf.renderProfiles lists distinct known profiles', () => {
-  assert.deepEqual(defineRenderProfiles(['femtovg-webgl2', 'ganesh-webgl2']), [
-    'femtovg-webgl2',
+  assert.deepEqual(defineRenderProfiles(['palettev-webgl2', 'ganesh-webgl2']), [
+    'palettev-webgl2',
     'ganesh-webgl2',
   ]);
   for (const invalid of [
     [],
-    'femtovg-webgpu',
-    ['femtovg-metal'],
+    'palettev-webgpu',
+    ['palettev-metal'],
     ['ganesh-webgl2', 'ganesh-webgl2'],
   ])
     assert.throws(() => defineRenderProfiles(invalid), /urivf\.renderProfiles/);
@@ -272,25 +275,25 @@ test('a view uses the app default unless it names a supplied profile', async () 
   assert.deepEqual(single.canvasKit, { root: canvasKitRoot, manifest: canvasKitManifest });
 
   const first = await selectWebRender(
-    { ...supply, renderProfiles: ['femtovg-webgl2', 'ganesh-webgl2'] },
+    { ...supply, renderProfiles: ['palettev-webgl2', 'ganesh-webgl2'] },
     undefined,
     undefined,
   );
-  assert.equal(first.profile.id, 'femtovg-webgl2');
+  assert.equal(first.profile.id, 'palettev-webgl2');
   assert.equal(first.requestedProfile, undefined);
   assert.equal(first.engine.api, 'webgl2');
   assert.equal(first.renderMode, 'direct');
 
-  const explicit = await selectWebRender(supply, 'femtovg-webgpu', 'auto');
-  assert.equal(explicit.profile.identity.renderer, 'femtovg-wgpu');
+  const explicit = await selectWebRender(supply, 'palettev-webgpu', 'auto');
+  assert.equal(explicit.profile.identity.renderer, 'palettev-wgpu');
   assert.equal(explicit.requestedMode, 'auto');
   assert.equal(explicit.renderMode, 'direct');
   assert.deepEqual(explicit.engine, {
     api: 'webgpu',
-    supply: { root: femtovgRoot, manifest: femtovgManifest },
+    supply: { root: palettevRoot, manifest: palettevManifest },
   });
-  assert.deepEqual(explicit.alternatives, ['ganesh-webgl2', 'femtovg-webgl2', 'graphite-webgpu']);
-  // The CanvasKit of the build stays with its Ganesh profile: femtovg borrows nothing.
+  assert.deepEqual(explicit.alternatives, ['ganesh-webgl2', 'palettev-webgl2', 'graphite-webgpu']);
+  // The CanvasKit of the build stays with its Ganesh profile: palettev borrows nothing.
   assert.equal(explicit.canvasKit, undefined);
 
   const worker = await selectWebRender(supply, 'ganesh-webgl2', 'worker-shared');
@@ -316,20 +319,20 @@ test('a view uses the app default unless it names a supplied profile', async () 
 
 test('selection rejects profiles and modes the build cannot run', async () => {
   const unsupplied = await rejection(
-    selectWebRender({ canvasKitRoot, canvasKitManifest }, 'femtovg-webgpu'),
+    selectWebRender({ canvasKitRoot, canvasKitManifest }, 'palettev-webgpu'),
   );
   assert.equal(unsupplied.stage, 'selection');
   assert.match(unsupplied.message, /does not supply its runtime files/);
   assert.deepEqual(unsupplied.alternatives, ['ganesh-webgl2']);
 
-  const unknown = await rejection(selectWebRender(supply, 'femtovg-metal'));
+  const unknown = await rejection(selectWebRender(supply, 'palettev-metal'));
   assert.match(
     unknown.message,
-    /the profile is unknown.*ganesh-webgl2, femtovg-webgpu, femtovg-webgl2, graphite-webgpu/,
+    /the profile is unknown.*ganesh-webgl2, palettev-webgpu, palettev-webgl2, graphite-webgpu/,
   );
 
-  const worker = await rejection(selectWebRender(supply, 'femtovg-webgl2', 'worker-shared'));
-  assert.equal(worker.profile, 'femtovg-webgl2');
+  const worker = await rejection(selectWebRender(supply, 'palettev-webgl2', 'worker-shared'));
+  assert.equal(worker.profile, 'palettev-webgl2');
   assert.match(worker.message, /Ganesh render worker.*use direct or auto/);
   const graphite = await rejection(selectWebRender(supply, 'graphite-webgpu', 'worker-shared'));
   assert.match(graphite.message, /Ganesh render worker.*use direct or auto/);
@@ -338,12 +341,12 @@ test('selection rejects profiles and modes the build cannot run', async () => {
     selectWebRender(
       {
         ...supply,
-        femtovgManifest: { ...femtovgManifest, files: femtovgManifest.files.slice(0, 1) },
+        palettevManifest: { ...palettevManifest, files: palettevManifest.files.slice(0, 1) },
       },
-      'femtovg-webgpu',
+      'palettev-webgpu',
     ),
   );
-  assert.match(incomplete.message, /Missing provider artifact: femtovg-web\.wasm/);
+  assert.match(incomplete.message, /Missing provider artifact: palettev-web\.wasm/);
   const unplaced = await rejection(
     selectWebRender({ renderProfiles: all, canvasKitRoot, canvasKitManifest }, 'graphite-webgpu'),
   );
@@ -351,7 +354,7 @@ test('selection rejects profiles and modes the build cannot run', async () => {
   assert.match(unplaced.message, /does not say where its Graphite runtime is/);
 
   const noCanvasKit = await rejection(
-    selectWebRender({ renderProfiles: all, femtovgRoot, femtovgManifest }, 'ganesh-webgl2'),
+    selectWebRender({ renderProfiles: all, palettevRoot, palettevManifest }, 'ganesh-webgl2'),
   );
   assert.equal(noCanvasKit.stage, 'selection');
   assert.match(noCanvasKit.message, /does not say where its CanvasKit runtime is/);
@@ -359,21 +362,21 @@ test('selection rejects profiles and modes the build cannot run', async () => {
 
 test('selection reads the manifest of the selected runtime, and no other', async (t) => {
   const canvasKitUrl = new URL('native-manifest.json', canvasKitRoot).href;
-  const femtovgUrl = new URL('manifest.json', femtovgRoot).href;
+  const palettevUrl = new URL('manifest.json', palettevRoot).href;
   const graphiteUrl = new URL('manifest.json', graphiteRoot).href;
   const requests = serveManifests(t, {
     [canvasKitUrl]: canvasKitManifest,
-    [femtovgUrl]: femtovgManifest,
+    [palettevUrl]: palettevManifest,
     [graphiteUrl]: graphiteManifest,
   });
-  const roots = { renderProfiles: all, canvasKitRoot, femtovgRoot, graphiteRoot };
+  const roots = { renderProfiles: all, canvasKitRoot, palettevRoot, graphiteRoot };
 
   // A profile the build does not supply is refused before any manifest is read.
   for (const [build, profile, mode] of [
-    [{ ...roots, renderProfiles: ['ganesh-webgl2'] }, 'femtovg-webgpu'],
-    [{ ...roots, renderProfiles: ['femtovg-webgpu'] }, 'ganesh-webgl2'],
-    [roots, 'femtovg-metal'],
-    [{ ...roots, renderProfiles: ['femtovg-webgpu'] }, 'graphite-webgpu'],
+    [{ ...roots, renderProfiles: ['ganesh-webgl2'] }, 'palettev-webgpu'],
+    [{ ...roots, renderProfiles: ['palettev-webgpu'] }, 'ganesh-webgl2'],
+    [roots, 'palettev-metal'],
+    [{ ...roots, renderProfiles: ['palettev-webgpu'] }, 'graphite-webgpu'],
     [roots, 'graphite-webgpu', 'worker-shared'],
   ])
     assert.equal((await rejection(selectWebRender(build, profile, mode))).stage, 'selection');
@@ -383,23 +386,23 @@ test('selection reads the manifest of the selected runtime, and no other', async
   assert.deepEqual(ganesh.canvasKit, { root: canvasKitRoot, manifest: canvasKitManifest });
   assert.deepEqual(requests, [canvasKitUrl]);
 
-  // A femtovg profile takes nothing from CanvasKit, even where the build ships it for Ganesh.
+  // A palettev profile takes nothing from CanvasKit, even where the build ships it for Ganesh.
   requests.length = 0;
-  const femtovg = await selectWebRender(roots, 'femtovg-webgl2');
-  assert.deepEqual(femtovg.engine.supply.manifest, femtovgManifest);
-  assert.equal(femtovg.canvasKit, undefined);
-  assert.deepEqual(requests, [femtovgUrl]);
+  const palettev = await selectWebRender(roots, 'palettev-webgl2');
+  assert.deepEqual(palettev.engine.supply.manifest, palettevManifest);
+  assert.equal(palettev.canvasKit, undefined);
+  assert.deepEqual(requests, [palettevUrl]);
   requests.length = 0;
   const graphite = await selectWebRender(roots, 'graphite-webgpu');
   assert.deepEqual(graphite.engine.supply.manifest, graphiteManifest);
   assert.deepEqual(requests, [graphiteUrl]);
 
-  // A build without CanvasKit still selects a femtovg profile; nothing is borrowed.
+  // A build without CanvasKit still selects a palettev profile; nothing is borrowed.
   const alone = await selectWebRender(
-    { renderProfiles: ['femtovg-webgpu'], femtovgRoot, femtovgManifest },
+    { renderProfiles: ['palettev-webgpu'], palettevRoot, palettevManifest },
     undefined,
   );
-  assert.equal(alone.profile.id, 'femtovg-webgpu');
+  assert.equal(alone.profile.id, 'palettev-webgpu');
   assert.equal(alone.canvasKit, undefined);
 });
 
@@ -409,45 +412,45 @@ test('a missing manifest fails the profile that needs it', async (t) => {
   const build = {
     renderProfiles: all,
     canvasKitRoot: new URL('https://app.example/empty/runtime/'),
-    femtovgRoot: new URL('https://app.example/empty/runtime/femtovg/'),
+    palettevRoot: new URL('https://app.example/empty/runtime/palettev/'),
     graphiteRoot: new URL('https://app.example/empty/runtime/graphite/'),
   };
   const ganesh = await rejection(selectWebRender(build, 'ganesh-webgl2'));
   assert.equal(ganesh.stage, 'missing-file');
   assert.match(ganesh.message, /CanvasKit runtime manifest: HTTP 404/);
-  const femtovg = await rejection(selectWebRender(build, 'femtovg-webgpu'));
-  assert.equal(femtovg.stage, 'missing-file');
-  assert.match(femtovg.message, /femtovg runtime manifest: HTTP 404/);
+  const palettev = await rejection(selectWebRender(build, 'palettev-webgpu'));
+  assert.equal(palettev.stage, 'missing-file');
+  assert.match(palettev.message, /palettev runtime manifest: HTTP 404/);
   const graphite = await rejection(selectWebRender(build, 'graphite-webgpu'));
   assert.equal(graphite.stage, 'missing-file');
   assert.match(graphite.message, /Graphite runtime manifest: HTTP 404/);
 });
 
-test('the built femtovg runtime matches its manifest', () => {
-  checkFemtovgRuntimeManifest(femtovgManifest);
+test('the built palettev runtime matches its manifest', () => {
+  checkPalettevRuntimeManifest(palettevManifest);
   assert.equal(
-    checkFemtovgManifest(femtovgRoot, femtovgManifest),
-    femtovgManifest.files.map((file) => file.sha256).join('/'),
+    checkPalettevManifest(palettevRoot, palettevManifest),
+    palettevManifest.files.map((file) => file.sha256).join('/'),
   );
-  const { manifest, runtime, licenses } = readFemtovgRuntime(
+  const { manifest, runtime, licenses } = readPalettevRuntime(
     fileURLToPath(new URL('../..', import.meta.url)),
   );
-  assert.deepEqual(manifest, femtovgManifest);
+  assert.deepEqual(manifest, palettevManifest);
   assert.deepEqual(
     runtime.map(({ file }) => file.id),
-    ['femtovg-web.mjs', 'femtovg-web.wasm'],
+    ['palettev-web.mjs', 'palettev-web.wasm'],
   );
   assert.ok(fs.statSync(licenses.notices).size > 0);
   for (const broken of [
-    { ...femtovgManifest, abi: femtovgManifest.abi + 1 },
-    { ...femtovgManifest, files: [...femtovgManifest.files].reverse() },
+    { ...palettevManifest, abi: palettevManifest.abi + 1 },
+    { ...palettevManifest, files: [...palettevManifest.files].reverse() },
     {
-      ...femtovgManifest,
-      files: [{ ...femtovgManifest.files[0], sha256: 'zz' }, femtovgManifest.files[1]],
+      ...palettevManifest,
+      files: [{ ...palettevManifest.files[0], sha256: 'zz' }, palettevManifest.files[1]],
     },
   ]) {
-    assert.throws(() => checkFemtovgRuntimeManifest(broken), /Invalid femtovg runtime manifest/);
-    assert.throws(() => checkFemtovgManifest(femtovgRoot, broken), { stage: 'manifest' });
+    assert.throws(() => checkPalettevRuntimeManifest(broken), /Invalid palettev runtime manifest/);
+    assert.throws(() => checkPalettevManifest(palettevRoot, broken), { stage: 'manifest' });
   }
 });
 
@@ -459,7 +462,7 @@ test('a Graphite manifest names its own schema, ABI, release and files', () => {
   );
   const [wrapper, factory, wasm, ...codecs] = graphiteManifest.files;
   for (const broken of [
-    femtovgManifest,
+    palettevManifest,
     // The runtime without the image codecs, whole or under the schema of this one.
     graphiteManifestV2,
     { ...graphiteManifestV2, schema: graphiteManifest.schema, abi: graphiteManifest.abi },
@@ -474,7 +477,7 @@ test('a Graphite manifest names its own schema, ABI, release and files', () => {
     { ...graphiteManifest, files: graphiteManifestV1.files },
     { ...graphiteManifest, files: [wrapper, factory, graphiteManifestV1.files[1], ...codecs] },
     { ...graphiteManifest, files: [...graphiteManifest.files, graphiteManifestV1.files[1]] },
-    { ...graphiteManifest, schema: femtovgManifest.schema },
+    { ...graphiteManifest, schema: palettevManifest.schema },
     { ...graphiteManifest, abi: graphiteManifest.abi + 1 },
     { ...graphiteManifest, engine: {} },
     // Another release of the package is another set of exports.
@@ -626,15 +629,15 @@ test('the built Graphite runtime matches its manifest', { skip: graphiteMissing 
   ])
     assert.ok(notices.includes(name), name + ' has a notice');
   // The codecs link no renderer, GPU layer or text stack.
-  for (const name of ['wgpu', 'femtovg', 'skia-safe', 'parley'])
+  for (const name of ['wgpu', 'palettev', 'skia-safe', 'parley'])
     assert.ok(!new RegExp('^' + name + '  ', 'm').test(notices), name + ' is not linked');
   // The WASI SDK links nothing of this runtime any more.
   assert.ok(!/wasi-libc|WASI SDK/i.test(notices), 'no notice of the WASI SDK');
 });
 
-test('the femtovg module asks the browser for no SIMD', () => {
+test('the palettev module asks the browser for no SIMD', () => {
   const bytes = fs.readFileSync(
-    new URL('../engine/femtovg-web/dist/runtime/femtovg-web.wasm', import.meta.url),
+    new URL('../engine/palettev-web/dist/runtime/palettev-web.wasm', import.meta.url),
   );
   let at = 8;
   const number = () => {
@@ -670,8 +673,8 @@ test('a runtime whose files cannot be fetched is asked for again', async (t) => 
     throw Error('offline');
   });
   for (let attempt = 1; attempt <= 2; attempt++) {
-    await assert.rejects(loadFemtovg(femtovgRoot, femtovgManifest), {
-      name: 'FemtovgError',
+    await assert.rejects(loadPalettev(palettevRoot, palettevManifest), {
+      name: 'PalettevError',
       stage: 'missing-file',
     });
     assert.equal(fetch.mock.callCount(), 2 * attempt);
@@ -680,6 +683,6 @@ test('a runtime whose files cannot be fetched is asked for again', async (t) => 
     name: 'GraphiteError',
     stage: 'missing-file',
   });
-  // Its five files are asked for at once, like the two of femtovg.
+  // Its five files are asked for at once, like the two of palettev.
   assert.equal(fetch.mock.callCount(), 9);
 });

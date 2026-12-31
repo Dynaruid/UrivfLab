@@ -28,7 +28,7 @@ Linux는 Linux 호스트나 Windows의 WSLg에서 실행합니다. macOS와 iOS�
 - **Rendering → Presets**에서 효과를 한꺼번에 설정합니다. **Low**는 거품과 잔물결 반사를 단순화하고 항적을 4개까지 그립니다. **Medium**은 거품과 반사를 자세히 표현하고 항적을 16개까지 그립니다. **High**는 모래에 모이는 햇빛도 별도 패스에서 계산합니다. 첫 실행은 Android·iOS에서 Low, 그 외에는 High입니다.
 - **Rendering → Effects**에서 거품 디테일, 잔물결 반사, 표시할 항적 수를 각각 조절합니다. **Refracted sand light**를 켜면 모래 조명을 별도 패스에서 계산합니다. 끄면 수면 패스에서 파도의 곡률로 모래 조명을 근사합니다. **Sand light intensity**의 기본값은 55%입니다. 파도를 멈추고 0%와 100%를 오가면 빛이 모이는 곳과 흩어지는 곳을 비교할 수 있습니다.
 - **Rendering → Resolution**에서 수면, 모래 조명 패스, 터치 파문의 출력 해상도를 각각 25%, 50%, 75%, 100% 중에서 고릅니다. 50%에서는 가로·세로를 절반으로 그려 처리하는 픽셀이 약 ¼이 됩니다. 모래 조명 해상도는 **Refracted sand light**를 켰을 때 적용됩니다. Android·iOS 기본값은 50%, 그 외는 100%입니다. 앱은 효과의 켜짐 상태, 항적 수, 해상도를 저장합니다.
-- **Renderer** 드롭다운에는 빌드에 담긴 렌더 프로필 `ganesh-webgl2`, `femtovg-webgpu`, `femtovg-webgl2`, `graphite-webgpu`가 나옵니다. 하나를 고르면 그 렌더러로 앱을 다시 엽니다. 장면은 처음부터 시작하고, 저장된 렌더링 설정은 그대로입니다. 웹 엔진에 WebGPU가 없으면 WebGPU 프로필은 고를 수 없습니다. 선택은 앱을 새로 열 때까지 유지되고, 새로 열면 `ganesh-webgl2`로 돌아갑니다. 렌더러가 시작하지 못하면 오류 메시지에 기본 렌더러로 돌아가는 링크가 나옵니다.
+- **Renderer** 드롭다운에는 빌드에 담긴 렌더 프로필 `ganesh-webgl2`, `palettev-webgpu`, `palettev-webgl2`, `graphite-webgpu`가 나옵니다. 하나를 고르면 그 렌더러로 앱을 다시 엽니다. 장면은 처음부터 시작하고, 저장된 렌더링 설정은 그대로입니다. 웹 엔진에 WebGPU가 없으면 WebGPU 프로필은 고를 수 없습니다. 선택은 앱을 새로 열 때까지 유지되고, 새로 열면 `ganesh-webgl2`로 돌아갑니다. 렌더러가 시작하지 못하면 오류 메시지에 기본 렌더러로 돌아가는 링크가 나옵니다.
 - 첫 화면의 수위는 65%입니다. 구명환과 랜턴은 수면 위에 뜨고 두 물체의 그림자는 모래 바닥에 드리웁니다. 제목과 해저 버튼은 물결을 통해 보입니다.
 - **Reset sand**로 모래에 남긴 자국을 지웁니다. 수위, 조개 수, 굴조개와 밸브의 상태, 부표 위치는 그대로입니다.
 - **Collect shell**을 누르면 조개가 하나 늘어납니다. Tab과 Enter로 조개 버튼과 두 부표의 누르기 동작을 사용할 수 있습니다.
@@ -45,6 +45,6 @@ Linux는 Linux 호스트나 Windows의 WSLg에서 실행합니다. macOS와 iOS�
 
 햇빛을 관찰자 쪽으로 반사하는 파도 비탈이 밝게 보입니다. 같은 수면의 높이와 기울기로 햇빛의 굴절 방향을 계산한 뒤, 수심을 따라 모래에 도달하는 광선의 양을 합산합니다. 파도나 부표의 항적이 지나가면 모래의 밝은 부분도 함께 움직입니다. [수면과 모래 조명 셰이더](assets/shaders/shallow-water.wgsl)
 
-모래, 부표, 해저 페인트는 각각 WGSL 원본 하나입니다. 빌드가 이 원본에서 Ganesh와 Graphite가 실행할 SkSL을 만들고, femtovg는 WGSL을 실행합니다. [모래](assets/shaders/sand.wgsl) · [부표](assets/shaders/float.wgsl) · [해저](assets/shaders/seabed.wgsl)
+모래, 부표, 해저 페인트는 각각 WGSL 원본 하나입니다. 빌드가 이 원본에서 Ganesh와 Graphite가 실행할 SkSL을 만들고, palettev는 WGSL을 실행합니다. [모래](assets/shaders/sand.wgsl) · [부표](assets/shaders/float.wgsl) · [해저](assets/shaders/seabed.wgsl)
 
 `dev`, `build`, `typecheck`는 `assets/shaders`의 WGSL과 `*.effect.json`에서 `src/effects/*.effect.ts`를 만듭니다. `dev` 중에는 WGSL을 저장하면 화면도 갱신됩니다. [수면 셰이더](assets/shaders/shallow-water.wgsl) · [장면 위젯](src/shallow-water.ts)

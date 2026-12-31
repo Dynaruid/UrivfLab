@@ -8,8 +8,8 @@ import { localFile } from './node-files.mjs';
 /** The renderer of each Web render profile, as the SDK's profile table names it. */
 export const webProfileRenderers = Object.freeze({
   'ganesh-webgl2': 'skia-ganesh',
-  'femtovg-webgpu': 'femtovg-wgpu',
-  'femtovg-webgl2': 'femtovg-wgpu',
+  'palettev-webgpu': 'palettev-wgpu',
+  'palettev-webgl2': 'palettev-wgpu',
   'graphite-webgpu': 'skia-graphite',
 });
 /** The profile of an app that does not list `urivf.renderProfiles`. */
@@ -17,13 +17,13 @@ export const defaultWebProfile = 'ganesh-webgl2';
 /** The npm package each renderer draws with. An app installs only those of its profiles. */
 export const rendererPackages = Object.freeze({
   'skia-ganesh': '@urivf/skia-web',
-  'femtovg-wgpu': '@urivf/femtovg-web',
+  'palettev-wgpu': '@urivf/palettev-web',
   'skia-graphite': '@urivf/graphite-web',
 });
 
 /**
  * The renderers an app's build supplies, from the profiles it declares: whether it ships
- * CanvasKit for Ganesh, the femtovg runtime and the Graphite runtime, and the renderer packages
+ * CanvasKit for Ganesh, the palettev runtime and the Graphite runtime, and the renderer packages
  * it installs.
  */
 export function suppliedRenderers(config) {
@@ -37,7 +37,7 @@ export function suppliedRenderers(config) {
   return {
     profiles,
     ganesh: renderers.has('skia-ganesh'),
-    femtovg: renderers.has('femtovg-wgpu'),
+    palettev: renderers.has('palettev-wgpu'),
     graphite: renderers.has('skia-graphite'),
     packages: Object.entries(rendererPackages)
       .filter(([renderer]) => renderers.has(renderer))
@@ -101,15 +101,15 @@ export function readWebRuntime(runnerRoot) {
   return { manifest, runtime, license };
 }
 
-/** What `@urivf/femtovg-web` ships under `dist/runtime` and an app serves from `runtime/femtovg`. */
-export const femtovgRuntime = Object.freeze({
-  name: 'femtovg',
-  package: '@urivf/femtovg-web',
-  schema: 'urivf.femtovg/v1',
-  abi: 9,
-  engine: Object.freeze(['femtovg', 'wgpu', 'parley', 'wasmBindgen']),
+/** What `@urivf/palettev-web` ships under `dist/runtime` and an app serves from `runtime/palettev`. */
+export const palettevRuntime = Object.freeze({
+  name: 'palettev',
+  package: '@urivf/palettev-web',
+  schema: 'urivf.palettev/v1',
+  abi: 10,
+  engine: Object.freeze(['palettev', 'wgpu', 'parley', 'wasmBindgen']),
   manifest: 'manifest.json',
-  files: Object.freeze(['femtovg-web.mjs', 'femtovg-web.wasm']),
+  files: Object.freeze(['palettev-web.mjs', 'palettev-web.wasm']),
   notices: 'THIRD_PARTY_LICENSES.txt',
   build: 'npm run build:sdk',
 });
@@ -153,7 +153,7 @@ export const skiaWasm = Object.freeze({
 
 /**
  * The image codecs and the unpacking of WOFF2 fonts, which the published Skia module has not:
- * a module built once from `Urivf/engine/image-codec` when the package is made. The femtovg
+ * a module built once from `Urivf/engine/image-codec` when the package is made. The palettev
  * renderer links the same crate into its own module.
  */
 export const imageCodec = Object.freeze({
@@ -216,8 +216,8 @@ function checkRuntimeManifest(runtime, manifest) {
   )
     throw new Error('Invalid ' + runtime.name + ' runtime manifest');
 }
-export const checkFemtovgRuntimeManifest = (manifest) =>
-  checkRuntimeManifest(femtovgRuntime, manifest);
+export const checkPalettevRuntimeManifest = (manifest) =>
+  checkRuntimeManifest(palettevRuntime, manifest);
 export const checkGraphiteRuntimeManifest = (manifest) =>
   checkRuntimeManifest(graphiteRuntime, manifest);
 
@@ -263,5 +263,5 @@ function readRuntime(runtime, runnerRoot) {
     throw new Error('Missing ' + runtime.name + ' renderer license');
   return { manifest, runtime: binaries, licenses: { package: license, notices } };
 }
-export const readFemtovgRuntime = (runnerRoot) => readRuntime(femtovgRuntime, runnerRoot);
+export const readPalettevRuntime = (runnerRoot) => readRuntime(palettevRuntime, runnerRoot);
 export const readGraphiteRuntime = (runnerRoot) => readRuntime(graphiteRuntime, runnerRoot);

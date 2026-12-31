@@ -11,7 +11,7 @@ import {
 } from '@urivf/tooling-contracts/backend-supply';
 import { createProviderRegistry, webRenderProfiles } from '@urivf/sdk/runtime/providers';
 import {
-  checkFemtovgRuntimeManifest,
+  checkPalettevRuntimeManifest,
   checkGraphiteRuntimeManifest,
   checkWebRuntimeManifest,
 } from '@urivf/tooling-contracts/web-runtime';
@@ -54,11 +54,11 @@ const canvasKitFiles = [
 /** The license folders `writeLicenses` gives each renderer package it bundles. */
 const rendererLicenses = {
   ganesh: /^licenses\/(?:urivf-skia-web|canvaskit-wasm)-/,
-  femtovg: /^licenses\/urivf-femtovg-web-/,
+  palettev: /^licenses\/urivf-palettev-web-/,
   graphite: /^licenses\/urivf-graphite-web-/,
 };
 const checkEngineManifest = {
-  femtovg: checkFemtovgRuntimeManifest,
+  palettev: checkPalettevRuntimeManifest,
   graphite: checkGraphiteRuntimeManifest,
 };
 /** What a build ships for each renderer that draws without CanvasKit, when it lists a profile. */
@@ -76,7 +76,7 @@ function identity(data) {
     profile,
     gpuBackend,
     renderProfiles,
-    femtovg,
+    palettev,
     graphite,
     target,
     format,
@@ -113,7 +113,7 @@ function identity(data) {
     sdkVersion,
     ...(rendererWorker ? { rendererWorker } : {}),
     ...(canvasKit ? { canvasKit } : {}),
-    ...(femtovg ? { femtovg } : {}),
+    ...(palettev ? { palettev } : {}),
     ...(graphite ? { graphite } : {}),
     backend,
     ...(toolchain ? { toolchain } : {}),
@@ -145,7 +145,7 @@ function inventory(directory) {
   });
 }
 
-const profileEngines = { 'femtovg-wgpu': 'femtovg', 'skia-graphite': 'graphite' };
+const profileEngines = { 'palettev-wgpu': 'palettev', 'skia-graphite': 'graphite' };
 /** Finds the runtime files of the renderers that an app with this default profile starts without. */
 export function optionalRuntime(profile) {
   const used = profileEngines[webRenderProfiles[profile].renderer];

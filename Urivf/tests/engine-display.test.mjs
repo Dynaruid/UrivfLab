@@ -36,7 +36,7 @@ function frame(
 
 /** What a loader throws, under its own name. */
 class ModuleError extends Error {
-  constructor(stage, message, name = 'FemtovgError') {
+  constructor(stage, message, name = 'PalettevError') {
     super(message);
     this.name = name;
     this.stage = stage;
@@ -210,7 +210,14 @@ const lastProfile = ({ profiles }) => Object.values(profiles).at(-1);
 /** Every GPU API of a renderer opens the same display; the last is WebGL2 where it draws with it. */
 async function open(renderer, api = lastApi(renderer), options = {}, library = {}) {
   const surfaces = [];
-  const report = { failures: [], refused: [], recovered: 0, lost: [], textures: [] };
+  const report = {
+    failures: [],
+    refused: [],
+    recovered: 0,
+    lost: [],
+    textures: [],
+    pipelines: [],
+  };
   const source = library.resourceSource ?? (() => assert.fail('no resources'));
   // One supplier per kind, as the backend gives the display.
   const display = new EngineDisplay(
@@ -242,6 +249,7 @@ async function open(renderer, api = lastApi(renderer), options = {}, library = {
       refused: (unsupported) => report.refused.push(unsupported),
       resources() {},
       textures: (stats) => report.textures.push(stats.paragraphs),
+      pipelines: (counts) => report.pipelines.push(counts),
       recovered: () => report.recovered++,
       lost: (reason) => report.lost.push(reason),
     },
@@ -308,6 +316,46 @@ engineTest(
     display.dispose();
   },
 );
+
+engineTest('a frame waits while the pipelines it draws with are compiled', async (_, renderer) => {
+  const { display, surfaces, report, metrics } = await open(renderer);
+  const [surface] = surfaces;
+  const lease = new Lease();
+  const busy = { status: 'rejected', reason: 'busy' };
+  let compiling = true;
+  surface.compiling = () => compiling;
+  // The page goes on building its widgets while they are compiled.
+  assert.equal(display.canBuildFrame(), true);
+  // The frame is staged, which tells the surface what effects it runs, and is not presented:
+  // the staged plan is dropped, and the lease stays with the caller.
+  const first = frame(metrics);
+  assert.deepEqual(display.submit(first, lease), busy);
+  assert.equal(surface.stages, 1);
+  assert.equal(surface.discarded, 1);
+  assert.equal(surface.submits.length, 0);
+  assert.equal(lease.holder, 'caller');
+  // The same frame comes again on every tick and is not staged for that.
+  assert.deepEqual(display.submit(first, lease), busy);
+  assert.deepEqual(display.submit(first, lease), busy);
+  assert.equal(surface.stages, 1);
+  // A newer frame may run other effects, so it is staged once as well.
+  const second = frame(metrics);
+  assert.deepEqual(display.submit(second, lease), busy);
+  assert.deepEqual(display.submit(second, lease), busy);
+  assert.equal(surface.stages, 2);
+  assert.equal(surface.discarded, 2);
+  assert.deepEqual(report.pipelines, []);
+  // It is drawn when the pipelines are done, and the counts are reported with it.
+  compiling = false;
+  const counts = { declared: 96, ahead: 12, late: 0, unseen: 0 };
+  surface.pipelineCounts = () => counts;
+  assert.equal(display.submit(second, lease).status, 'accepted');
+  assert.equal(surface.stages, 3);
+  assert.equal(surface.submits.length, 1);
+  assert.deepEqual(report.pipelines, [counts]);
+  assert.deepEqual(report.failures, []);
+  display.dispose();
+});
 
 engineTest(
   'a late report of completion lets a third frame through only while the oldest is young',

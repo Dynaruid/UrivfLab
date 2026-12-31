@@ -169,7 +169,7 @@ test('a frame holds as many effect records as it was counted to, for every recei
   };
   const receivers = {
     ganesh: undefined,
-    femtovg: { programs },
+    palettev: { programs },
     graphite: { programs, sksl: true },
   };
   const references = {};
@@ -193,21 +193,21 @@ test('a frame holds as many effect records as it was counted to, for every recei
           op === 28 && (color === effectReference.filter || color === effectReference.shader),
       ).length;
     }
-  // How many effects of a paint go as a program: femtovg runs nothing else, and Graphite its own
+  // How many effects of a paint go as a program: palettev runs nothing else, and Graphite its own
   // SkSL wherever there is some, except for parameter bytes, which only a program reads.
   assert.deepEqual(references, {
-    'filter both': { ganesh: 0, femtovg: 1, graphite: 0 },
-    'filter wgsl': { ganesh: 'refused', femtovg: 1, graphite: 1 },
-    'filter sksl': { ganesh: 0, femtovg: 0, graphite: 0 },
-    'filter handwritten': { ganesh: 0, femtovg: 0, graphite: 0 },
-    'filter handwritten with a program': { ganesh: 0, femtovg: 1, graphite: 0 },
-    'filter bytes': { ganesh: 0, femtovg: 1, graphite: 1 },
-    'filter bytes without GLSL': { ganesh: 'refused', femtovg: 1, graphite: 1 },
-    'filter blur': { ganesh: 0, femtovg: 1, graphite: 0 },
-    'filter of no program': { ganesh: 0, femtovg: 0, graphite: 0 },
-    'shader both': { ganesh: 0, femtovg: 1, graphite: 0 },
-    'shader wgsl': { ganesh: 'refused', femtovg: 1, graphite: 1 },
-    'shader sksl': { ganesh: 0, femtovg: 0, graphite: 0 },
-    'filter and shader': { ganesh: 'refused', femtovg: 2, graphite: 1 },
+    'filter both': { ganesh: 0, palettev: 1, graphite: 0 },
+    'filter wgsl': { ganesh: 'refused', palettev: 1, graphite: 1 },
+    'filter sksl': { ganesh: 0, palettev: 0, graphite: 0 },
+    'filter handwritten': { ganesh: 0, palettev: 0, graphite: 0 },
+    'filter handwritten with a program': { ganesh: 0, palettev: 1, graphite: 0 },
+    'filter bytes': { ganesh: 0, palettev: 1, graphite: 1 },
+    'filter bytes without GLSL': { ganesh: 'refused', palettev: 1, graphite: 1 },
+    'filter blur': { ganesh: 0, palettev: 1, graphite: 0 },
+    'filter of no program': { ganesh: 0, palettev: 0, graphite: 0 },
+    'shader both': { ganesh: 0, palettev: 1, graphite: 0 },
+    'shader wgsl': { ganesh: 'refused', palettev: 1, graphite: 1 },
+    'shader sksl': { ganesh: 0, palettev: 0, graphite: 0 },
+    'filter and shader': { ganesh: 'refused', palettev: 2, graphite: 1 },
   });
 });

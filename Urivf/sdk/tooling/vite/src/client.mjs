@@ -71,7 +71,9 @@ function start(loadComponent, prepareGraphics) {
       ...(frontend.canvasKitRuntime
         ? { canvasKitRoot: new URL(frontend.canvasKitRuntime, root) }
         : {}),
-      ...(frontend.femtovgRuntime ? { femtovgRoot: new URL(frontend.femtovgRuntime, root) } : {}),
+      ...(frontend.palettevRuntime
+        ? { palettevRoot: new URL(frontend.palettevRuntime, root) }
+        : {}),
       ...(frontend.graphiteRuntime
         ? { graphiteRoot: new URL(frontend.graphiteRuntime, root) }
         : {}),

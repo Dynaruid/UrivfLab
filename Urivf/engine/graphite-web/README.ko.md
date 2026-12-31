@@ -2,7 +2,7 @@
 
 [English](README.md) | **한국어**
 
-`@urivf/graphite-web`은 Urivf Web 프레임을 [Skia Graphite](https://skia.org/)로 브라우저 canvas에 그립니다. GPU API는 WebGPU 하나만 씁니다. [SDK](../../sdk/README.ko.md)는 렌더 프로필 `graphite-webgpu`로 이 렌더러를 선택합니다. Skia는 npm 패키지 [`skia-wasm`](https://github.com/wcandillon/skia-wasm) 0.3.0(Skia m158)에 빌드되어 있는 것을 그대로 쓰며, 이 저장소는 Skia를 컴파일하지 않습니다. 문단 조판(SkParagraph), 이미지 디코딩, 캡처와 경로 질의를 이 패키지가 직접 합니다. Graphite 뷰는 CanvasKit과 femtovg를 불러오지 않고 WebGL2 context도 열지 않습니다.
+`@urivf/graphite-web`은 Urivf Web 프레임을 [Skia Graphite](https://skia.org/)로 브라우저 canvas에 그립니다. GPU API는 WebGPU 하나만 씁니다. [SDK](../../sdk/README.ko.md)는 렌더 프로필 `graphite-webgpu`로 이 렌더러를 선택합니다. Skia는 npm 패키지 [`skia-wasm`](https://github.com/wcandillon/skia-wasm) 0.3.0(Skia m158)에 빌드되어 있는 것을 그대로 쓰며, 이 저장소는 Skia를 컴파일하지 않습니다. 문단 조판(SkParagraph), 이미지 디코딩, 캡처와 경로 질의를 이 패키지가 직접 합니다. Graphite 뷰는 CanvasKit과 palettev를 불러오지 않고 WebGL2 context도 열지 않습니다.
 
 선택해서 쓰는 렌더러이고 기본 프로필은 `ganesh-webgl2`입니다. Ganesh 렌더러([`replay.ts`](../skia-web/src/replay.ts))가 동작 기준이며 프레임 종류마다 픽셀로 비교했습니다. 다르게 그리는 것은 [Ganesh와 다른 점](#ganesh와-다른-점)에, 거절하는 것은 [`graphite/support.ts`](../../sdk/src/backends/browser/graphite/support.ts)에 있습니다.
 
@@ -14,11 +14,11 @@ Skia는 대상의 일부만 멀티샘플링으로 그릴 때 attachment 밖으�
 
 ## 구성
 
-- [`src/loader.ts`](src/loader.ts)는 `@urivf/graphite-web/loader`로 내보내는 로더입니다. 런타임을 내려받아 파일마다 매니페스트와 대조하고, Wasm을 페이지당 한 번 컴파일한 뒤 표면과 뷰 자원 저장소를 엽니다. 함수가 femtovg 로더와 같아서 [SDK 클래스 한 벌](../../sdk/src/backends/browser/engine/backend.ts)이 둘 다 다룹니다.
+- [`src/loader.ts`](src/loader.ts)는 `@urivf/graphite-web/loader`로 내보내는 로더입니다. 런타임을 내려받아 파일마다 매니페스트와 대조하고, Wasm을 페이지당 한 번 컴파일한 뒤 표면과 뷰 자원 저장소를 엽니다. 함수가 palettev 로더와 같아서 [SDK 클래스 한 벌](../../sdk/src/backends/browser/engine/backend.ts)이 둘 다 다룹니다.
 - [`src/skia.ts`](src/skia.ts)는 `skia-wasm.wasm`의 C export(`_sk_*`)를 부르는 어댑터입니다. 쓰는 export의 목록이 여기에 있고, 하나라도 없으면 시작할 때 `module`로 실패합니다. Skia 객체의 포인터는 이 패키지 밖으로 나가지 않습니다.
 - [`src/runtime.ts`](src/runtime.ts)는 WebGPU 장치와 Skia 인스턴스를 관리합니다. 한 페이지의 뷰는 장치 하나를 함께 쓰고, 장치를 잃으면 다음에 여는 표면이 새 인스턴스와 장치를 만듭니다. 조판과 경로 질의는 GPU 없는 인스턴스가 하므로 Node에서도 동작합니다.
 - [`src/surface.ts`](src/surface.ts)와 [`src/painter.ts`](src/painter.ts)는 SDK의 [`decodeWebFrame`](../../src/ui/web-frame-wire.ts)이 읽은 명령을 Skia 캔버스에 재생합니다. [`src/text.ts`](src/text.ts)는 조판과 편집 질의, [`src/shadow.ts`](src/shadow.ts)는 그림자, [`src/passes.ts`](src/passes.ts)는 WGSL 패스입니다.
-- [`../image-codec/`](../image-codec/rust/lib.rs)는 이미지 코덱과 WOFF2 풀기를 담은 Rust crate입니다. `skia-wasm`의 모듈에 없는 기능이어서 작은 Wasm 모듈로 따로 빌드합니다. [`@urivf/femtovg-web`](../femtovg-web/README.ko.md)도 같은 crate를 링크합니다.
+- [`../image-codec/`](../image-codec/rust/lib.rs)는 이미지 코덱과 WOFF2 풀기를 담은 Rust crate입니다. `skia-wasm`의 모듈에 없는 기능이어서 작은 Wasm 모듈로 따로 빌드합니다. [`@urivf/palettev-web`](../palettev-web/README.ko.md)도 같은 crate를 링크합니다.
 
 ## 런타임
 
@@ -38,7 +38,7 @@ npm의 세 파일은 크기와 SHA-256이 [공급 계약](../../sdk/tooling/cont
 
 ## 프레임
 
-표면은 `encodeFrame(frame, resolve, { format: 'web', sksl: true })`의 바이트를 읽습니다. femtovg와 같은 wire이고 SkSL 효과의 소스가 그대로 들어 있습니다.
+표면은 `encodeFrame(frame, resolve, { format: 'web', sksl: true })`의 바이트를 읽습니다. palettev와 같은 wire이고 SkSL 효과의 소스가 그대로 들어 있습니다.
 
 1. `stage`는 모든 명령을 읽어 Skia 그림(`SkPicture`)으로 기록합니다. 그리지 않는 명령은 여기서 `frame-unsupported`로, 없는 자원이나 맞지 않는 uniform은 `frame-scene`으로 실패합니다. 오류에 명령, 효과, 명령을 감싼 picture의 경로와 프로필이 들어갑니다. canvas는 보이던 화면을 유지합니다.
 2. `present`는 canvas의 텍스처를 받아 기록을 그리고 제출합니다. 그때까지의 그림을 읽는 효과가 있는 프레임은 기록 대신 명령을 텍스처에 직접 그립니다. 그런 프레임도 `stage`가 같은 명령을 먼저 실행해 검사합니다.
@@ -46,7 +46,7 @@ npm의 세 파일은 크기와 SHA-256이 [공급 계약](../../sdk/tooling/cont
 
 `submit`은 앞의 두 단계를 한 번에 합니다. GPU가 나중에 알리는 검증 오류는 `takeFault`로 나옵니다.
 
-이미지 텍스처는 표면 하나에 256 MiB, 이미지는 뷰 하나에 1024개와 256 MiB, 폰트는 64개와 파일당 16 MiB까지입니다. 그림은 깊이 32, 펼친 명령 1,048,576개까지입니다. 캡처는 GPU 텍스처로 남고 `readImage`를 부를 때만 읽어 옵니다. [뷰 자원](../femtovg-web/README.ko.md#뷰-자원) · [캡처](../femtovg-web/README.ko.md#캡처)
+이미지 텍스처는 표면 하나에 256 MiB, 이미지는 뷰 하나에 1024개와 256 MiB, 폰트는 64개와 파일당 16 MiB까지입니다. 그림은 깊이 32, 펼친 명령 1,048,576개까지입니다. 캡처는 GPU 텍스처로 남고 `readImage`를 부를 때만 읽어 옵니다. [뷰 자원](../palettev-web/README.ko.md#뷰-자원) · [캡처](../palettev-web/README.ko.md#캡처)
 
 ## 효과
 
@@ -83,10 +83,10 @@ node Urivf/tests/graphite-lifetime.browser.mjs
 node Urivf/tests/graphite-text.browser.mjs
 node Urivf/tests/graphite-images.browser.mjs
 node Urivf/tests/graphite-effects.browser.mjs
-node Urivf/tests/femtovg-surfaces.browser.mjs --renderer graphite
-node Urivf/tests/femtovg-ganesh.browser.mjs --renderer graphite
+node Urivf/tests/palettev-surfaces.browser.mjs --renderer graphite
+node Urivf/tests/palettev-ganesh.browser.mjs --renderer graphite
 node Urivf/tests/render-backends.browser.mjs
-node Urivf/tests/femtovg-apps.browser.mjs cupertino --profiles ganesh-webgl2,graphite-webgpu
+node Urivf/tests/palettev-apps.browser.mjs cupertino --profiles ganesh-webgl2,graphite-webgpu
 ```
 
 Node 테스트는 빌드한 런타임을 GPU 없이 시작합니다. [`graphite-text.test.mjs`](../../tests/graphite-text.test.mjs)는 문단 조판을 CanvasKit과 비교합니다. 브라우저 검사에는 headless Chromium이 쓸 수 있는 GPU가 필요하고, 마지막 검사에는 두 프로필로 빌드한 샘플이 필요합니다.

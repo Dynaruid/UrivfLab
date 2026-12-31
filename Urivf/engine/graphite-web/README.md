@@ -2,7 +2,7 @@
 
 **English** | [한국어](README.ko.md)
 
-`@urivf/graphite-web` draws Urivf Web frames with [Skia Graphite](https://skia.org/) on a browser canvas, through WebGPU alone. The [SDK](../../sdk/README.md) selects it with the `graphite-webgpu` render profile. Skia is the one built in the npm package [`skia-wasm`](https://github.com/wcandillon/skia-wasm) 0.3.0 (Skia m158), shipped as it is: this repository compiles no Skia. The package lays text out with SkParagraph, decodes images, draws captures and answers path queries itself. A Graphite view loads no CanvasKit and no femtovg, and opens no WebGL2 context.
+`@urivf/graphite-web` draws Urivf Web frames with [Skia Graphite](https://skia.org/) on a browser canvas, through WebGPU alone. The [SDK](../../sdk/README.md) selects it with the `graphite-webgpu` render profile. Skia is the one built in the npm package [`skia-wasm`](https://github.com/wcandillon/skia-wasm) 0.3.0 (Skia m158), shipped as it is: this repository compiles no Skia. The package lays text out with SkParagraph, decodes images, draws captures and answers path queries itself. A Graphite view loads no CanvasKit and no palettev, and opens no WebGL2 context.
 
 The renderer is optional; `ganesh-webgl2` is the default profile. The Ganesh renderer ([`replay.ts`](../skia-web/src/replay.ts)) is its reference, and each kind of frame has been compared with it pixel by pixel. What it draws differently is listed under [differences from Ganesh](#differences-from-ganesh), and what it refuses in [`graphite/support.ts`](../../sdk/src/backends/browser/graphite/support.ts).
 
@@ -14,11 +14,11 @@ Skia draws a part of a target that needs multisampling with a viewport that reac
 
 ## Contents
 
-- [`src/loader.ts`](src/loader.ts) is the loader, exported as `@urivf/graphite-web/loader`. It fetches the runtime, checks each file against the manifest, compiles the Wasm once per page and opens surfaces and view resource stores. Its functions are those of the femtovg loader, and [one set of SDK classes](../../sdk/src/backends/browser/engine/backend.ts) drives either.
+- [`src/loader.ts`](src/loader.ts) is the loader, exported as `@urivf/graphite-web/loader`. It fetches the runtime, checks each file against the manifest, compiles the Wasm once per page and opens surfaces and view resource stores. Its functions are those of the palettev loader, and [one set of SDK classes](../../sdk/src/backends/browser/engine/backend.ts) drives either.
 - [`src/skia.ts`](src/skia.ts) is the adapter that calls the C exports (`_sk_*`) of `skia-wasm.wasm`. It lists every export the package uses, and a module that lacks one fails at `module` when it starts. No pointer of a Skia object leaves this package.
 - [`src/runtime.ts`](src/runtime.ts) keeps the WebGPU device and the instances of Skia. The views of a page share one device; after a lost device, the next surface to open makes a new instance and device. Layout and path queries run in an instance without a GPU, and so in Node.
 - [`src/surface.ts`](src/surface.ts) and [`src/painter.ts`](src/painter.ts) replay on a Skia canvas the commands the SDK's [`decodeWebFrame`](../../src/ui/web-frame-wire.ts) reads. [`src/text.ts`](src/text.ts) holds layout and the editing queries, [`src/shadow.ts`](src/shadow.ts) the shadows and [`src/passes.ts`](src/passes.ts) the WGSL passes.
-- [`../image-codec/`](../image-codec/rust/lib.rs) is the Rust crate of the image codecs and of WOFF2 unpacking, which the module of `skia-wasm` lacks. It is built as a small Wasm module of its own. [`@urivf/femtovg-web`](../femtovg-web/README.md) links the same crate.
+- [`../image-codec/`](../image-codec/rust/lib.rs) is the Rust crate of the image codecs and of WOFF2 unpacking, which the module of `skia-wasm` lacks. It is built as a small Wasm module of its own. [`@urivf/palettev-web`](../palettev-web/README.md) links the same crate.
 
 ## Runtime
 
@@ -38,7 +38,7 @@ The size and SHA-256 of the three npm files are pinned in the [supply contract](
 
 ## Frames
 
-A surface reads the bytes of `encodeFrame(frame, resolve, { format: 'web', sksl: true })`: the femtovg wire, in which an SkSL effect keeps its source.
+A surface reads the bytes of `encodeFrame(frame, resolve, { format: 'web', sksl: true })`: the palettev wire, in which an SkSL effect keeps its source.
 
 1. `stage` reads every command and records a Skia picture (`SkPicture`). A command the renderer does not draw fails here with `frame-unsupported`, and a missing resource or a uniform that does not fit with `frame-scene`. The error names the command, the effect, the path of the pictures around it and the profile. The canvas keeps what it shows.
 2. `present` takes the texture of the canvas, draws the recording and submits it. A frame with an effect that reads what is drawn so far is drawn on the texture command by command instead; `stage` has run the same commands first to check them.
@@ -46,7 +46,7 @@ A surface reads the bytes of `encodeFrame(frame, resolve, { format: 'web', sksl:
 
 `submit` does the first two. A validation error the GPU reports later comes through `takeFault`.
 
-The image textures of a surface share 256 MiB; a view holds at most 1024 images, 256 MiB of them, and 64 fonts of at most 16 MiB each. Pictures nest 32 deep and expand to at most 1,048,576 commands. A capture stays a GPU texture and is read back only by `readImage`. [View resources](../femtovg-web/README.md#view-resources) · [Captures](../femtovg-web/README.md#captures)
+The image textures of a surface share 256 MiB; a view holds at most 1024 images, 256 MiB of them, and 64 fonts of at most 16 MiB each. Pictures nest 32 deep and expand to at most 1,048,576 commands. A capture stays a GPU texture and is read back only by `readImage`. [View resources](../palettev-web/README.md#view-resources) · [Captures](../palettev-web/README.md#captures)
 
 ## Effects
 
@@ -83,10 +83,10 @@ node Urivf/tests/graphite-lifetime.browser.mjs
 node Urivf/tests/graphite-text.browser.mjs
 node Urivf/tests/graphite-images.browser.mjs
 node Urivf/tests/graphite-effects.browser.mjs
-node Urivf/tests/femtovg-surfaces.browser.mjs --renderer graphite
-node Urivf/tests/femtovg-ganesh.browser.mjs --renderer graphite
+node Urivf/tests/palettev-surfaces.browser.mjs --renderer graphite
+node Urivf/tests/palettev-ganesh.browser.mjs --renderer graphite
 node Urivf/tests/render-backends.browser.mjs
-node Urivf/tests/femtovg-apps.browser.mjs cupertino --profiles ganesh-webgl2,graphite-webgpu
+node Urivf/tests/palettev-apps.browser.mjs cupertino --profiles ganesh-webgl2,graphite-webgpu
 ```
 
 The Node tests start the built runtime without a GPU; [`graphite-text.test.mjs`](../../tests/graphite-text.test.mjs) compares paragraph layouts with those of CanvasKit. The browser checks need a GPU that headless Chromium can use. The last one needs samples built with both profiles.

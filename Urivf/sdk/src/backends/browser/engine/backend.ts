@@ -177,6 +177,9 @@ export function engineBackend(
             ]);
             telemetry.framePictures = Object.freeze([...stats.framePictures]);
           },
+          pipelines: ({ declared, ahead, late, unseen }) => {
+            telemetry.pipelines = Object.freeze({ declared, ahead, late, unseen });
+          },
           recovered,
           lost,
         }),

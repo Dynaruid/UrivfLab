@@ -14,7 +14,7 @@ import {
   readApp,
   canvasKitDirectory,
   renderSupply,
-  femtovgDirectory,
+  palettevDirectory,
   graphiteDirectory,
 } from './runner.mjs';
 import { mediaType } from './content.mjs';
@@ -98,7 +98,7 @@ export function defineAppConfig(directory, overrides = {}) {
 /** The SDK backend module of each renderer, as `render-backends.js` imports it. */
 const backendModules = {
   '@urivf/skia-web': { folder: 'ganesh', profiles: 'a Ganesh profile' },
-  '@urivf/femtovg-web': { folder: 'femtovg', profiles: 'a femtovg profile' },
+  '@urivf/palettev-web': { folder: 'palettev', profiles: 'a palettev profile' },
   '@urivf/graphite-web': { folder: 'graphite', profiles: 'graphite-webgpu' },
 };
 
@@ -300,7 +300,7 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
       pwa: pwa(),
       renderProfiles: deployment.metadata.renderProfiles,
       ...(value.runtime ? { canvasKitRuntime: canvasKitDirectory } : {}),
-      ...(value.femtovg ? { femtovgRuntime: femtovgDirectory } : {}),
+      ...(value.palettev ? { palettevRuntime: palettevDirectory } : {}),
       ...(value.graphite ? { graphiteRuntime: graphiteDirectory } : {}),
       assets: deployment.metadata.assets,
     });

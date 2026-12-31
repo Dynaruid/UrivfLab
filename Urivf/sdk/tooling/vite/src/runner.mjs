@@ -14,9 +14,9 @@ import { resolveAppAssetManifest, verifyAppAssets } from '@urivf/tooling-contrac
 import { assertInstalledSupply } from '@urivf/tooling-contracts/installed-supply';
 import { featureNames } from '@urivf/tooling-contracts/feature-packages';
 import {
-  femtovgRuntime,
+  palettevRuntime,
   graphiteRuntime,
-  readFemtovgRuntime,
+  readPalettevRuntime,
   readGraphiteRuntime,
   readWebRuntime,
   rendererPackages,
@@ -30,8 +30,8 @@ export { generateAppLocalizations };
 export const viteVersion = supplyVersions.vite;
 /** Where a build serves the CanvasKit runtime and its manifest, under the app root. */
 export const canvasKitDirectory = 'runtime/';
-/** Where a build that supplies a femtovg profile serves the femtovg runtime, under the app root. */
-export const femtovgDirectory = 'runtime/femtovg/';
+/** Where a build that supplies a palettev profile serves the palettev runtime, under the app root. */
+export const palettevDirectory = 'runtime/palettev/';
 /** Where a build that supplies the Graphite profile serves its runtime, under the app root. */
 export const graphiteDirectory = 'runtime/graphite/';
 /**
@@ -39,10 +39,10 @@ export const graphiteDirectory = 'runtime/graphite/';
  * in what `inspectRunner` returns: where a build serves each and where it puts its notices.
  */
 export const engineRuntimes = Object.freeze({
-  femtovg: {
-    runtime: femtovgRuntime,
-    directory: femtovgDirectory,
-    notices: 'licenses/femtovg-web-' + femtovgRuntime.notices,
+  palettev: {
+    runtime: palettevRuntime,
+    directory: palettevDirectory,
+    notices: 'licenses/palettev-web-' + palettevRuntime.notices,
   },
   graphite: {
     runtime: graphiteRuntime,
@@ -53,7 +53,7 @@ export const engineRuntimes = Object.freeze({
 
 /**
  * The render profiles a build supplies, the app default first; whether one draws with Ganesh
- * (the build ships CanvasKit), with femtovg or with Graphite (it ships that runtime); and the
+ * (the build ships CanvasKit), with palettev or with Graphite (it ships that runtime); and the
  * renderer packages the app installs for them, which are the only ones it resolves.
  */
 export function renderSupply(config) {
@@ -63,7 +63,7 @@ export function renderSupply(config) {
     profile: profiles[0],
     profiles,
     ganesh: renderers.has('skia-ganesh'),
-    femtovg: renderers.has('femtovg-wgpu'),
+    palettev: renderers.has('palettev-wgpu'),
     graphite: renderers.has('skia-graphite'),
     packages: Object.entries(rendererPackages)
       .filter(([renderer]) => renderers.has(renderer))
@@ -122,7 +122,7 @@ export function inspectRunner(app) {
     '@urivf/core',
     '@urivf/sdk',
     // Only the renderers of the declared profiles. The build leaves out the SDK backend of
-    // any other, so an app that lists only femtovg profiles installs no Skia package.
+    // any other, so an app that lists only palettev profiles installs no Skia package.
     ...render.packages,
     '@urivf/tooling-contracts',
     ...(value.config.targets.native ? ['@tauri-apps/api'] : []),
@@ -186,7 +186,7 @@ export function inspectRunner(app) {
     roots,
     cohort,
     ...(render.ganesh ? { runtime: readWebRuntime(runner) } : {}),
-    ...(render.femtovg ? { femtovg: readFemtovgRuntime(runner) } : {}),
+    ...(render.palettev ? { palettev: readPalettevRuntime(runner) } : {}),
     ...(render.graphite ? { graphite: readGraphiteRuntime(runner) } : {}),
     vite: () => import(pathToFileURL(load.resolve('vite')).href),
   };
@@ -343,8 +343,8 @@ export function prepareRunnerTypes(value) {
     renderProfiles: readonly import('@urivf/sdk/runtime/config').WebRenderProfileId[];
     /** Directory of the CanvasKit runtime under the app root, when the build supplies it. */
     canvasKitRuntime?: string;
-    /** Directory of the femtovg runtime under the app root, when a femtovg profile is supplied. */
-    femtovgRuntime?: string;
+    /** Directory of the palettev runtime under the app root, when a palettev profile is supplied. */
+    palettevRuntime?: string;
     /** Directory of the Graphite runtime under the app root, when its profile is supplied. */
     graphiteRuntime?: string;
     assets: readonly import('@urivf/sdk/runtime/config').ResolvedAppAsset[];

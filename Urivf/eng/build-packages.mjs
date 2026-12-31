@@ -2,7 +2,7 @@ import ts from 'typescript';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildWebBento, bentoBuildInputs, bentoOutput } from './build-bento.mjs';
-import { buildWebFemtovg, femtovgBuildInputs } from './build-femtovg.mjs';
+import { buildWebPalettev, palettevBuildInputs } from './build-palettev.mjs';
 import { buildGraphiteRuntime } from './build-graphite.mjs';
 import { buildBindingParser, sdkBindings } from './build-bindings.mjs';
 import { buildModeReads } from './build-mode-reads.mjs';
@@ -33,12 +33,12 @@ const engines = new Map([
     },
   ],
   [
-    '@urivf/femtovg-web',
+    '@urivf/palettev-web',
     {
-      name: 'femtovg',
-      stage: 'femtovg-wasm',
-      inputs: femtovgBuildInputs,
-      install: buildWebFemtovg,
+      name: 'palettev',
+      stage: 'palettev-wasm',
+      inputs: palettevBuildInputs,
+      install: buildWebPalettev,
       tools: wasmBindgenCommand,
     },
   ],

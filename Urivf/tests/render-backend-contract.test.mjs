@@ -231,7 +231,7 @@ engineTest('has every service of its own and asks for no canvas', async (t, rend
   assert.equal(counts.canvases, 0);
 
   if (!renderer.profiles.webgl2) return;
-  // WebGL2 femtovg cannot draw into the canvas of another window.
+  // WebGL2 palettev cannot draw into the canvas of another window.
   const webgl2 = renderer.backend({ runtime: await renderer.runtime() }, 'webgl2');
   const { backend: inView } = await open(t, async () => webgl2);
   assert.equal(inView.dialogWindows, false);

@@ -8,7 +8,7 @@ import {
   withSignals,
 } from '../sdk/tooling/cli/src/publication.mjs';
 import {
-  readFemtovgRuntime,
+  readPalettevRuntime,
   readGraphiteRuntime,
   readWebRuntime,
   suppliedRenderers,
@@ -45,7 +45,7 @@ const supply = [
   'core',
   'sdk',
   'skia-web',
-  'femtovg-web',
+  'palettev-web',
   'graphite-web',
   'widget-test',
   ...featureWorkspaces,
@@ -98,7 +98,7 @@ function pack(directory, names = supply) {
 /** The renderer packages among the supply names, by the renderer each draws with. */
 const rendererNames = {
   'skia-web': 'ganesh',
-  'femtovg-web': 'femtovg',
+  'palettev-web': 'palettev',
   'graphite-web': 'graphite',
 };
 
@@ -109,9 +109,9 @@ async function verifySource(names) {
   sdkBindings(true);
   const problem = shaderCompilerProblem();
   if (problem) throw new Error(problem + '. Run npm run build:sdk');
-  // Only the runtimes the packed renderers ship: a femtovg-only app needs no CanvasKit.
+  // Only the runtimes the packed renderers ship: a palettev-only app needs no CanvasKit.
   if (names.includes('skia-web')) readWebRuntime(root);
-  if (names.includes('femtovg-web')) readFemtovgRuntime(root);
+  if (names.includes('palettev-web')) readPalettevRuntime(root);
   checkRustPackages();
   for (const name of names.filter((name) => !Object.hasOwn(backendCrates, name))) {
     const workspace = workspacePackages.get(fullName(name));

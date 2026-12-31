@@ -24,6 +24,7 @@ import type {
   EngineApi,
   EngineEffectProgram,
   EngineFrameResult,
+  EnginePipelineCounts,
   EngineRuntime,
   EngineSurface,
   EngineTarget,
@@ -38,7 +39,7 @@ import type { EngineCaptureTarget, EngineImageSource } from './resources.ts';
 import type { EngineParagraphSource } from './text.ts';
 
 /** The errors of each renderer's loader and module. */
-const engineErrors = ['FemtovgError', 'GraphiteError'];
+const engineErrors = ['PalettevError', 'GraphiteError'];
 
 /** The loader's failure stage, when `error` came from a renderer's loader or its module. */
 export function engineFailureStage(error: unknown): string | undefined {
@@ -179,6 +180,8 @@ export interface EngineDisplayReport {
   resources(bytes: number, uploadBytes: number): void;
   /** Textures the surface holds after a frame. */
   textures(stats: EngineTextureStats): void;
+  /** What the page asked of the pipelines compiled ahead, where a surface compiles any. */
+  pipelines(counts: EnginePipelineCounts): void;
   /** The surface draws again after a device or context loss; the view needs a new frame. */
   recovered(): void;
   /** The surface is gone and this display cannot bring it back. */
@@ -213,6 +216,8 @@ export class EngineDisplay implements DirectDisplay {
   private readonly foregrounds = new Map<HTMLCanvasElement, Foreground>();
   /** Surfaces of foregrounds let go, kept until the GPU is done with the frames they drew. */
   private readonly retiring = new Set<EngineSurface>();
+  /** The frame that was staged last and waits for pipelines still being compiled. */
+  private held: number | undefined;
   /** Why the last accepted frame did not reach every platform-view layer. */
   private compositionFailure: string | undefined;
   private readonly entries = new Map<string, Entry>();
@@ -557,6 +562,8 @@ export class EngineDisplay implements DirectDisplay {
   }
 
   canBuildFrame(): boolean {
+    // Also while the pipelines a frame waits for are compiled: the page builds its widgets
+    // beside that, and `submit` holds the frame back.
     return this.draws() && this.hasRoom();
   }
 
@@ -759,10 +766,15 @@ export class EngineDisplay implements DirectDisplay {
     // Nothing is staged yet; the frame waits for the surfaces still opening.
     if (layers.some(({ foreground }) => !foreground.surface))
       return { status: 'rejected', reason: 'busy' };
+    const surfaces = [surface, ...layers.map(({ foreground }) => foreground.surface!)];
+    // Each surface is asked, so that each starts what it waits for.
+    const compiling = () => surfaces.map((each) => each.compiling?.()).some(Boolean);
+    // This frame was staged before, and its pipelines are not done yet.
+    if (this.held === sequence && compiling()) return { status: 'rejected', reason: 'busy' };
     // A rejected stage invalidates the entire split frame, including any plan left
     // on a surface we have not reached yet. Keep their last presented contents.
     const discard = () => {
-      for (const each of [surface, ...layers.map(({ foreground }) => foreground.surface!)]) {
+      for (const each of surfaces) {
         try {
           each.discard();
         } catch (error) {
@@ -796,6 +808,16 @@ export class EngineDisplay implements DirectDisplay {
         // frame without its platform views and overwrite the previous background.
         return this.refuse(error);
       }
+    }
+    // Every surface knows by now which effects its part of the frame runs. Where a pipeline of
+    // the frame is still being compiled the GPU would compile it again where the frame is, and
+    // show nothing until then. So the frame is held: it comes again on the next tick, and is
+    // staged again when its pipelines are done. A newer frame that takes its place is staged
+    // once as well, since the pipelines of its effects start to compile with that.
+    if (compiling()) {
+      discard();
+      this.held = sequence;
+      return { status: 'rejected', reason: 'busy' };
     }
     const presenting = performance.now();
     // The display's own surface draws first: when it fails, no surface has the frame.
@@ -832,6 +854,8 @@ export class EngineDisplay implements DirectDisplay {
     } catch (error) {
       this.report.failure(this.engine.stages.frame, error);
     }
+    const counts = surface.pipelineCounts?.();
+    if (counts) this.report.pipelines(counts);
     this.schedule();
     return { status: 'accepted', submission: sequence };
   }

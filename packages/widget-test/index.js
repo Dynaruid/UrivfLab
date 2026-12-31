@@ -40,7 +40,7 @@ const installed = (specifier) => {
 
 /**
  * The text and path services of the renderer the app installs, without a display. An app that
- * lists a Ganesh profile, or none, has CanvasKit; one that lists only femtovg or Graphite
+ * lists a Ganesh profile, or none, has CanvasKit; one that lists only palettev or Graphite
  * profiles has the module of that renderer, which answers the same way. Its text is laid out
  * with Parley or SkParagraph.
  */
@@ -51,7 +51,7 @@ function openRenderer() {
   else if (engine) renderer = openEngine(engine);
   else
     throw new Error(
-      'Widget tests need the renderer of the app: @urivf/skia-web, @urivf/femtovg-web or @urivf/graphite-web',
+      'Widget tests need the renderer of the app: @urivf/skia-web, @urivf/palettev-web or @urivf/graphite-web',
     );
   return renderer;
 }
@@ -82,18 +82,18 @@ async function openSkia() {
  * `at`, read from the installed package, and opens its services.
  */
 const engines = {
-  'femtovg-web': async () => {
-    const [{ bindFemtovgModule }, { femtovgBackend }] = await Promise.all([
-      import('@urivf/femtovg-web/loader'),
-      import('@urivf/sdk/testing/femtovg-backend'),
+  'palettev-web': async () => {
+    const [{ bindPalettevModule }, { palettevBackend }] = await Promise.all([
+      import('@urivf/palettev-web/loader'),
+      import('@urivf/sdk/testing/palettev-backend'),
     ]);
     return {
       start: async (manifest, at) => {
-        const glue = await import(new URL('femtovg-web.mjs', at).href);
-        await glue.default({ module_or_path: await readFile(new URL('femtovg-web.wasm', at)) });
-        return bindFemtovgModule(glue, manifest, 'widget-test');
+        const glue = await import(new URL('palettev-web.mjs', at).href);
+        await glue.default({ module_or_path: await readFile(new URL('palettev-web.wasm', at)) });
+        return bindPalettevModule(glue, manifest, 'widget-test');
       },
-      open: (options) => femtovgBackend('webgpu', async () => noDisplay(), options),
+      open: (options) => palettevBackend('webgpu', async () => noDisplay(), options),
     };
   },
   'graphite-web': async () => {

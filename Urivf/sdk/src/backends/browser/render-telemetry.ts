@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+import type { EnginePipelineCounts } from '@urivf/core/hosting/engine-module';
 import type { FrameBuildToken } from '@urivf/core/ui/types';
 import type { RenderFailureStage, WebRenderMode, WebRenderPath } from './render-common.ts';
 
@@ -44,35 +45,42 @@ export class WebRenderTelemetry {
   /** What the renderer refused about those commands, such as `blend mode clear`. */
   private readonly unsupportedReasons = new Set<string>();
   /**
-   * Bytes of the textures a femtovg or Graphite surface answers for: its images, and on femtovg
+   * Bytes of the textures a palettev or Graphite surface answers for: its images, and on palettev
    * its glyphs. Skia tells no size of its glyph textures, so those of Graphite are not in it.
    */
   textureBytes = 0;
   /**
-   * Textures a femtovg surface keeps of pictures that frames draw again unchanged: how many,
+   * Textures a palettev surface keeps of pictures that frames draw again unchanged: how many,
    * their bytes, and since the surface was opened the pictures drawn from one, the textures
    * made, the pictures drawn at the whole pixel nearest to where they lay, and the clips put
    * whole pixels from where the frame before put them.
    */
   keptPictures: readonly number[] = Object.freeze([0, 0, 0, 0, 0, 0]);
   /**
-   * Of the last frame of a femtovg surface: pictures a texture could stand for, those an
+   * Of the last frame of a palettev surface: pictures a texture could stand for, those an
    * earlier frame drew at the same size, those drawn from a texture, textures made, pictures
    * drawn off their place, pixels drawn from textures, and records read; then the pictures
    * drawn command by command, by why (see `EngineTextureStats.framePictures`).
    */
   framePictures: readonly number[] = Object.freeze([]);
+  /**
+   * Render pipelines of the page's palettev WebGPU surfaces: `declared` were asked for ahead of
+   * a frame. Of those a draw asked for, `ahead` were compiled by then, `late` were still being
+   * compiled and `unseen` nothing had asked for; the last two were made inside a frame.
+   * Undefined where no surface compiles pipelines ahead.
+   */
+  pipelines: EnginePipelineCounts | undefined;
   /** Distinct visible paragraphs summed over accepted frames and surfaces. */
   paragraphRequests = 0;
   /**
-   * Glyphs a femtovg surface drew from layouts, summed the same way. Undefined once a Graphite
+   * Glyphs a palettev surface drew from layouts, summed the same way. Undefined once a Graphite
    * surface drew a frame: Skia does not count them.
    */
   glyphs: number | undefined = 0;
   /**
-   * Effects a femtovg or Graphite surface ran, summed over frames. `appPrograms` are an app's
+   * Effects a palettev or Graphite surface ran, summed over frames. `appPrograms` are an app's
    * own WGSL effects, `counterparts` WGSL effects of floats, `builtins` the SDK's blurs and color
-   * matrices or, on Graphite, SkSL effects; `engineBlurs` are layer blurs femtovg draws itself.
+   * matrices or, on Graphite, SkSL effects; `engineBlurs` are layer blurs palettev draws itself.
    * `shaderPaints` are draws that filled with what an SkSL paint's counterpart generated.
    */
   readonly effects = {
@@ -217,6 +225,7 @@ export class WebRenderTelemetry {
       textureBytes: this.textureBytes,
       keptPictures: this.keptPictures,
       framePictures: this.framePictures,
+      pipelines: this.pipelines,
       paragraphRequests: this.paragraphRequests,
       glyphs: this.glyphs,
       effects: Object.freeze({ ...this.effects }),

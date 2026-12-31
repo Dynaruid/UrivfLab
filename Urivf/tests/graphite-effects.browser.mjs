@@ -98,7 +98,7 @@ try {
   assert.equal(results.error, undefined, results.error);
   assert.deepEqual(errors, []);
   assert.deepEqual(
-    requested.filter((name) => /femtovg|skia-web|canvaskit/i.test(name)),
+    requested.filter((name) => /palettev|skia-web|canvaskit/i.test(name)),
     [],
     'a Graphite page asks for no other renderer',
   );

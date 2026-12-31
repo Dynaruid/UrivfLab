@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Image codecs of the view resource store: encoded bytes in, premultiplied sRGB RGBA rows out.
 //!
-//! Both renderers built here decode with this code. The femtovg renderer links it into its
+//! Both renderers built here decode with this code. The palettev renderer links it into its
 //! module; the Graphite renderer loads it as the module `web.rs` is the entry of.
 //!
 //! The SDK decodes with the browser where the browser has a decoder for the input, and here

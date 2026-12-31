@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // node Urivf/eng/named-runtime.mjs <directory> [--apps <app>,<app>]
 //
-// Copies the built Web samples into `<directory>/urivf-<app>` with a femtovg module that
+// Copies the built Web samples into `<directory>/urivf-<app>` with a palettev module that
 // keeps the names of its functions, so that a CPU profile names them instead of
-// `wasm-function[857]`. `node Urivf/tests/femtovg-apps.browser.mjs frames <scene> --against
+// `wasm-function[857]`. `node Urivf/tests/palettev-apps.browser.mjs frames <scene> --against
 // <directory> --top 60` then measures that copy as its `before` rows. Graphite is the module
 // of the `skia-wasm` npm package as it is published, which no build here binds with names.
 //
@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { sha256 } from '@urivf/tooling-contracts/node-files';
-import { femtovgRuntime } from '@urivf/tooling-contracts/web-runtime';
+import { palettevRuntime } from '@urivf/tooling-contracts/web-runtime';
 import { bindModule } from './rust-wasm.mjs';
 import { workspaceRoot } from './sdk-lock.mjs';
 
@@ -21,10 +21,10 @@ const option = (name) => process.argv[process.argv.indexOf(name) + 1 || -1];
 const directory = process.argv[2];
 if (!directory || directory.startsWith('--'))
   throw Error('Pass the directory the named samples go to');
-const renderer = 'femtovg',
-  runtime = femtovgRuntime,
-  crate = 'urivf_femtovg_web',
-  name = 'femtovg-web';
+const renderer = 'palettev',
+  runtime = palettevRuntime,
+  crate = 'urivf_palettev_web',
+  name = 'palettev-web';
 const [script, wasm] = runtime.files;
 const engine = path.join(workspaceRoot, 'Urivf/engine', name);
 const root = path.resolve(directory);

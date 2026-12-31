@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // One axis of a variable blur as the Skia renderers draw it. A level is a shader that
 // variable_blur_mix.wgsl blends with others, so it is written whole, and the pass is in local
-// units. variable_blur.wgsl is femtovg's: it writes each level times its share. Both take 15
+// units. variable_blur.wgsl is palettev's: it writes each level times its share. Both take 15
 // floats, and other ones.
 struct Parameters {
     region: vec4f,

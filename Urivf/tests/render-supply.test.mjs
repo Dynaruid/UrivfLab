@@ -33,7 +33,7 @@ import { createApp } from '../sdk/tooling/cli/src/create-app.mjs';
 
 const urivf = fileURLToPath(new URL('..', import.meta.url));
 const ganesh = ['ganesh-webgl2'];
-const femtovg = ['femtovg-webgpu', 'femtovg-webgl2'];
+const palettev = ['palettev-webgpu', 'palettev-webgl2'];
 const graphite = ['graphite-webgpu'];
 
 test("the tooling's profile table is the SDK's", () => {
@@ -43,7 +43,7 @@ test("the tooling's profile table is the SDK's", () => {
   );
   assert.equal(defaultWebProfile, 'ganesh-webgl2');
   assert.deepEqual(Object.keys(rendererPackages).sort(), [
-    'femtovg-wgpu',
+    'palettev-wgpu',
     'skia-ganesh',
     'skia-graphite',
   ]);
@@ -53,12 +53,12 @@ test('an app installs the renderer packages of its profiles and no other', () =>
   for (const [profiles, packages] of [
     [undefined, ['@urivf/skia-web']],
     [ganesh, ['@urivf/skia-web']],
-    [['femtovg-webgpu'], ['@urivf/femtovg-web']],
-    [['femtovg-webgl2'], ['@urivf/femtovg-web']],
-    [femtovg, ['@urivf/femtovg-web']],
+    [['palettev-webgpu'], ['@urivf/palettev-web']],
+    [['palettev-webgl2'], ['@urivf/palettev-web']],
+    [palettev, ['@urivf/palettev-web']],
     [
-      ['femtovg-webgl2', 'ganesh-webgl2'],
-      ['@urivf/skia-web', '@urivf/femtovg-web'],
+      ['palettev-webgl2', 'ganesh-webgl2'],
+      ['@urivf/skia-web', '@urivf/palettev-web'],
     ],
     [graphite, ['@urivf/graphite-web']],
     [
@@ -66,15 +66,15 @@ test('an app installs the renderer packages of its profiles and no other', () =>
       ['@urivf/skia-web', '@urivf/graphite-web'],
     ],
     [
-      [...ganesh, ...femtovg, ...graphite],
-      ['@urivf/skia-web', '@urivf/femtovg-web', '@urivf/graphite-web'],
+      [...ganesh, ...palettev, ...graphite],
+      ['@urivf/skia-web', '@urivf/palettev-web', '@urivf/graphite-web'],
     ],
   ]) {
     const config = profiles ? { renderProfiles: profiles } : {};
     const supplied = suppliedRenderers(config);
     assert.deepEqual(supplied.packages, packages, String(profiles));
     assert.equal(supplied.ganesh, packages.includes('@urivf/skia-web'));
-    assert.equal(supplied.femtovg, packages.includes('@urivf/femtovg-web'));
+    assert.equal(supplied.palettev, packages.includes('@urivf/palettev-web'));
     assert.equal(supplied.graphite, packages.includes('@urivf/graphite-web'));
     const build = renderSupply(config);
     assert.deepEqual(build.packages, packages);
@@ -84,7 +84,7 @@ test('an app installs the renderer packages of its profiles and no other', () =>
     );
     assert.equal(build.profile, (profiles ?? ganesh)[0]);
   }
-  assert.throws(() => suppliedRenderers({ renderProfiles: ['femtovg-metal'] }), /femtovg-metal/);
+  assert.throws(() => suppliedRenderers({ renderProfiles: ['palettev-metal'] }), /palettev-metal/);
 });
 
 const viewApp = (renderProfiles, windows, platforms) => ({
@@ -93,15 +93,15 @@ const viewApp = (renderProfiles, windows, platforms) => ({
   targets: { native: { windows } },
 });
 
-test('a femtovg-only app gets no Skia foreground, and its native build says why', () => {
+test('a palettev-only app gets no Skia foreground, and its native build says why', () => {
   const windows = [{ label: 'main', windowsPlatformViews: ['urivf.win32.edit'] }];
-  const both = viewApp([...femtovg, ...ganesh], windows);
+  const both = viewApp([...palettev, ...ganesh], windows);
   assert.deepEqual(platformViewSystems(both), ['windows']);
   assert.ok(featureNames(both).includes(foregroundName));
   assert.ok(!featureNames(both, 'web').includes(foregroundName));
   assert.equal(nativeForegroundRefusal(both), undefined);
   // Skia records the foreground of a Graphite view as it does that of a Ganesh one.
-  for (const profiles of [graphite, [...femtovg, ...graphite]]) {
+  for (const profiles of [graphite, [...palettev, ...graphite]]) {
     const app = viewApp(profiles, windows);
     assert.ok(featureNames(app).includes(foregroundName));
     assert.ok(!featureNames(app, 'web').includes(foregroundName));
@@ -110,23 +110,23 @@ test('a femtovg-only app gets no Skia foreground, and its native build says why'
   // The default profile is Ganesh.
   assert.ok(featureNames(viewApp(undefined, windows)).includes(foregroundName));
 
-  const alone = viewApp(femtovg, [
+  const alone = viewApp(palettev, [
     { label: 'main', androidPlatformViews: true, applePlatformViews: true },
   ]);
   assert.deepEqual(platformViewSystems(alone), ['android', 'macos', 'ios']);
   assert.ok(!featureNames(alone).includes(foregroundName));
   const reason = nativeForegroundRefusal(alone);
-  assert.match(reason, /only femtovg profiles/);
+  assert.match(reason, /only palettev profiles/);
   assert.match(reason, /android, macos, ios/);
   assert.match(reason, /@urivf\/skia-foreground/);
   assert.match(reason, /ganesh-webgl2 or graphite-webgpu/);
 
   // Views on a platform the app does not build for are no reason to refuse.
-  assert.equal(nativeForegroundRefusal(viewApp(femtovg, windows, ['web', 'android'])), undefined);
-  assert.equal(nativeForegroundRefusal(viewApp(femtovg, [{ label: 'main' }])), undefined);
+  assert.equal(nativeForegroundRefusal(viewApp(palettev, windows, ['web', 'android'])), undefined);
+  assert.equal(nativeForegroundRefusal(viewApp(palettev, [{ label: 'main' }])), undefined);
 });
 
-test('the Tauri host refuses a femtovg-only app with OS controls before it builds anything', () => {
+test('the Tauri host refuses a palettev-only app with OS controls before it builds anything', () => {
   const host = fs.readFileSync(path.join(urivf, 'sdk/tooling/cli/src/tauri-host.mjs'), 'utf8');
   const start = host.indexOf('export function inspectTauriBackend(');
   assert.ok(start > 0);
@@ -162,15 +162,15 @@ test('urivf create installs the renderer of the profiles it is given', (t) => {
   const single = created('Ganesh', ganesh);
   assert.deepEqual(single.urivf.renderProfiles, ganesh);
   assert.deepEqual(renderers(single), ['@urivf/skia-web']);
-  const gpu = created('femtovg', femtovg);
-  assert.deepEqual(gpu.urivf.renderProfiles, femtovg);
-  assert.deepEqual(renderers(gpu), ['@urivf/femtovg-web']);
-  const mixed = created('Mixed', ['femtovg-webgpu', 'ganesh-webgl2']);
-  assert.deepEqual(renderers(mixed), ['@urivf/skia-web', '@urivf/femtovg-web']);
+  const gpu = created('palettev', palettev);
+  assert.deepEqual(gpu.urivf.renderProfiles, palettev);
+  assert.deepEqual(renderers(gpu), ['@urivf/palettev-web']);
+  const mixed = created('Mixed', ['palettev-webgpu', 'ganesh-webgl2']);
+  assert.deepEqual(renderers(mixed), ['@urivf/skia-web', '@urivf/palettev-web']);
   const own = created('Graphite', graphite);
   assert.deepEqual(own.urivf.renderProfiles, graphite);
   assert.deepEqual(renderers(own), ['@urivf/graphite-web']);
-  assert.throws(() => created('Unknown', ['femtovg-metal']));
+  assert.throws(() => created('Unknown', ['palettev-metal']));
 });
 
 /** The files under a folder, from it, without what builds and installs put there. */

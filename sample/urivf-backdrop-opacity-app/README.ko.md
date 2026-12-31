@@ -26,8 +26,8 @@ npm run run:web "--" --port 5393
 | 프로필 | 주소 |
 | --- | --- |
 | Ganesh WebGL2 | `http://127.0.0.1:5393/?profile=ganesh-webgl2` |
-| femtovg WebGPU | `http://127.0.0.1:5393/?profile=femtovg-webgpu&renderMode=direct` |
-| femtovg WebGL2 | `http://127.0.0.1:5393/?profile=femtovg-webgl2&renderMode=direct` |
+| palettev WebGPU | `http://127.0.0.1:5393/?profile=palettev-webgpu&renderMode=direct` |
+| palettev WebGL2 | `http://127.0.0.1:5393/?profile=palettev-webgl2&renderMode=direct` |
 | Graphite WebGPU | `http://127.0.0.1:5393/?profile=graphite-webgpu&renderMode=direct` |
 
 ## 레이어 합성과 확인값
@@ -39,6 +39,6 @@ npm run run:web "--" --port 5393
 | 경계 없는 blur, 색 행렬, 이들의 compose | α·(C over F) + (1−α)·B | α·C + (1−α)·B |
 | 경계 있는 blur, variableBlur, WGSL 장면 효과 | C over (α·F + (1−α)·B) | C |
 
-[Ganesh](../../Urivf/engine/skia-web/src/replay.ts)는 첫 경우에 Skia 배경 레이어를 엽니다. [femtovg](../../Urivf/engine/femtovg-web/rust/scene.rs)는 반투명 레이어를 열기 전에 배경을 캡처합니다. 레이어 안에 F와 자식을 순서대로 그려 restore에서 한 번 합성합니다. 자식이 다시 배경을 읽으면 별도 텍스처에 F부터 그려 안쪽 필터가 그 결과를 읽도록 합니다.
+[Ganesh](../../Urivf/engine/skia-web/src/replay.ts)는 첫 경우에 Skia 배경 레이어를 엽니다. [palettev](../../Urivf/engine/palettev-web/rust/scene.rs)는 반투명 레이어를 열기 전에 배경을 캡처합니다. 레이어 안에 F와 자식을 순서대로 그려 restore에서 한 번 합성합니다. 자식이 다시 배경을 읽으면 별도 텍스처에 F부터 그려 안쪽 필터가 그 결과를 읽도록 합니다.
 
 Chromium, 960×800, DPR 1에서 세 번째 패널의 왼쪽 위 기준 (110, 44)를 측정했습니다. 배경 RGB (44, 165, 137) 위의 흰 카드는 Ganesh에서 25%일 때 (97, 188, 167), 50%일 때 (150, 210, 196), 75%일 때 (202, 232, 225), 100%일 때 (255, 255, 255)였습니다.

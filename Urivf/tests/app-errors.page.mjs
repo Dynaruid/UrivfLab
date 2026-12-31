@@ -39,9 +39,9 @@ const options = {
     new AbortController().signal,
   ),
   profile: new URL(location.href).searchParams.get('profile'),
-  renderProfiles: ['ganesh-webgl2', 'femtovg-webgpu', 'femtovg-webgl2', 'graphite-webgpu'],
+  renderProfiles: ['ganesh-webgl2', 'palettev-webgpu', 'palettev-webgl2', 'graphite-webgpu'],
   canvasKitRoot: new URL('/canvaskit/', location.href),
-  femtovgRoot: new URL('/femtovg/', location.href),
+  palettevRoot: new URL('/palettev/', location.href),
   graphiteRoot: new URL('/graphite/', location.href),
   assetsRoot: new URL('/', location.href),
   manifest: [

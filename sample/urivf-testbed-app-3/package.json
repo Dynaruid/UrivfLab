@@ -20,7 +20,7 @@
     "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0.tgz",
     "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0.tgz",
     "@urivf/material": "file:.urivf/supply/urivf-material-0.2.0.tgz",
-    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.21.0.tgz",
+    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.22.0.tgz",
     "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0.tgz",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -29,7 +29,7 @@
     "@urivf/platform-core": "file:.urivf/supply/urivf-platform-core-0.1.0.tgz",
     "@urivf/platform-web": "file:.urivf/supply/urivf-platform-web-0.1.0.tgz",
     "@urivf/platform-tauri": "file:.urivf/supply/urivf-platform-tauri-0.1.0.tgz",
-    "@urivf/femtovg-web": "file:.urivf/supply/urivf-femtovg-web-0.1.0.tgz",
+    "@urivf/palettev-web": "file:.urivf/supply/urivf-palettev-web-0.1.0.tgz",
     "@urivf/graphite-web": "file:.urivf/supply/urivf-graphite-web-0.2.0.tgz"
   },
   "devDependencies": {
@@ -54,8 +54,8 @@
     "crossOriginIsolated": true,
     "renderProfiles": [
       "ganesh-webgl2",
-      "femtovg-webgpu",
-      "femtovg-webgl2",
+      "palettev-webgpu",
+      "palettev-webgl2",
       "graphite-webgpu"
     ],
     "appEntry": "./src/index.tsx",

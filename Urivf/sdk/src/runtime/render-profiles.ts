@@ -8,13 +8,13 @@ export const webRenderProfiles = Object.freeze({
     gpuBackend: 'webgl2',
     gpuImplementation: 'browser-webgl2',
   },
-  'femtovg-webgpu': {
-    renderer: 'femtovg-wgpu',
+  'palettev-webgpu': {
+    renderer: 'palettev-wgpu',
     gpuBackend: 'webgpu',
     gpuImplementation: 'browser-webgpu',
   },
-  'femtovg-webgl2': {
-    renderer: 'femtovg-wgpu',
+  'palettev-webgl2': {
+    renderer: 'palettev-wgpu',
     gpuBackend: 'webgl2',
     gpuImplementation: 'browser-webgl2',
   },

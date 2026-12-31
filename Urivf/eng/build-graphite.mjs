@@ -40,7 +40,7 @@ import { wasmBindgenCommand } from './wasm-bindgen.mjs';
 
 const engine = path.join(workspaceRoot, 'Urivf/engine/graphite-web');
 const codec = path.join(workspaceRoot, 'Urivf/engine/image-codec');
-/** The codecs as a module: the entry of the crate is behind a feature femtovg leaves off. */
+/** The codecs as a module: the entry of the crate is behind a feature palettev leaves off. */
 const codecFeatures = Object.freeze(['--features', imageCodec.feature]);
 const codecFiles = () => [
   path.join(codec, 'Cargo.toml'),
@@ -51,7 +51,7 @@ const codecFiles = () => [
  * What must not come along with the codecs: a renderer, a GPU layer or a text stack. The
  * module would be megabytes larger for any of them, and none is what it is for.
  */
-const foreign = ['skia-safe', 'skia-bindings', 'wgpu', 'wgpu-core', 'naga', 'femtovg', 'parley'];
+const foreign = ['skia-safe', 'skia-bindings', 'wgpu', 'wgpu-core', 'naga', 'palettev', 'parley'];
 const licenses = path.join(engine, 'licenses');
 /**
  * The runtime stays out of `dist`, which holds what TypeScript emits: neither build takes the

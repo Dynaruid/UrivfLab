@@ -17,11 +17,11 @@ export type RenderFailureStage =
   | 'worker-frame'
   | 'worker-context-loss'
   | 'main-webgl2'
-  // femtovg: its runtime files and module, each GPU API, and a submitted frame.
-  | 'femtovg-runtime'
-  | 'femtovg-webgpu'
-  | 'femtovg-webgl2'
-  | 'femtovg-frame'
+  // palettev: its runtime files and module, each GPU API, and a submitted frame.
+  | 'palettev-runtime'
+  | 'palettev-webgpu'
+  | 'palettev-webgl2'
+  | 'palettev-frame'
   // Skia Graphite, the same way. It draws with WebGPU alone.
   | 'graphite-runtime'
   | 'graphite-webgpu'

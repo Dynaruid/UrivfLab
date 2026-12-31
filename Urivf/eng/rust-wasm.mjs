@@ -73,9 +73,11 @@ export function lockedVersions(engine, label) {
 
 /**
  * Crates linked into a module: the normal dependencies of its wasm32 build, without macros.
- * `features` are the arguments that name the features the module is built with.
+ * `features` are the arguments that name the features the module is built with. `kept` names
+ * the crates whose source the workspace keeps a copy of: each is listed with the license
+ * files beside its manifest, as one from a registry is.
  */
-export function linkedCrates(engine, features = []) {
+export function linkedCrates(engine, features = [], kept = []) {
   const graph = JSON.parse(
     capture('cargo', [...metadataArguments, ...features], { cwd: engine, timeout: 1_200_000 }),
   );
@@ -95,7 +97,7 @@ export function linkedCrates(engine, features = []) {
   return (
     [...linked.values()]
       // The workspace's own crates carry the license of the package they ship in.
-      .filter((crate) => crate.source !== null)
+      .filter((crate) => crate.source !== null || kept.includes(crate.name))
       .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version))
   );
 }

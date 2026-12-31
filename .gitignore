@@ -183,9 +183,10 @@ $RECYCLE.BIN/
 /Urivf/sdk/.cache/
 /Urivf/engine/skia-web/.cache/
 /Urivf/engine/bento/target/
-/Urivf/engine/femtovg-web/target/
+/Urivf/engine/palettev-web/target/
 /Urivf/engine/frame-wire/target/
 /Urivf/engine/image-codec/target/
+/packages/palettev/target/
 /Urivf/engine/skia-web/generated/
 **/.cxx/
 **/android/**/build/

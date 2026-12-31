@@ -95,19 +95,19 @@ function profile() {
   };
 }
 const app = { 'chunks/app.js': 'app', 'index.html': 'page', 'runtime/skia.wasm': 'skia' };
-const femtovg = {
-  'runtime/femtovg/manifest.json': '{}',
-  'runtime/femtovg/femtovg.wasm': 'femtovg',
+const palettev = {
+  'runtime/palettev/manifest.json': '{}',
+  'runtime/palettev/palettev.wasm': 'palettev',
 };
 const inventory = [
   ...Object.entries(app).map(([path, body]) => record(path, body)),
-  ...Object.entries(femtovg).map(([path, body]) => record(path, body, { optional: true })),
+  ...Object.entries(palettev).map(([path, body]) => record(path, body, { optional: true })),
 ];
-const everything = [...Object.keys(app), ...Object.keys(femtovg)].sort();
+const everything = [...Object.keys(app), ...Object.keys(palettev)].sort();
 
 test('an install takes what the page has loaded from the HTTP cache', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...femtovg });
+  browser.publish({ ...app, ...palettev });
   browser.http.set(scope + 'chunks/app.js', 'app');
   browser.http.set(scope + 'runtime/skia.wasm', 'skia');
   const answer = await browser.start(inventory);
@@ -119,7 +119,7 @@ test('an install takes what the page has loaded from the HTTP cache', { timeout 
 
 test('a stale copy in the HTTP cache is loaded again', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...femtovg });
+  browser.publish({ ...app, ...palettev });
   browser.http.set(scope + 'runtime/skia.wasm', 'an earlier release');
   const answer = await browser.start(inventory);
   assert.ok(browser.loads().includes('runtime/skia.wasm'));
@@ -128,49 +128,49 @@ test('a stale copy in the HTTP cache is loaded again', { timeout }, async () => 
 
 test('an install rejects a file whose bytes are wrong', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...femtovg, 'runtime/skia.wasm': 'broken' });
+  browser.publish({ ...app, ...palettev, 'runtime/skia.wasm': 'broken' });
   await assert.rejects(browser.start(inventory), /integrity mismatch: runtime\/skia\.wasm/);
   assert.deepEqual(browser.saved(), []);
 });
 
 test('another renderer is saved at its first use', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...femtovg });
+  browser.publish({ ...app, ...palettev });
   const answer = await browser.start(inventory);
   assert.deepEqual(browser.saved(), Object.keys(app).sort());
   browser.loads();
-  for (const [path, body] of Object.entries(femtovg)) assert.equal(await answer(path), body);
-  assert.deepEqual(browser.loads(), Object.keys(femtovg).sort());
+  for (const [path, body] of Object.entries(palettev)) assert.equal(await answer(path), body);
+  assert.deepEqual(browser.loads(), Object.keys(palettev).sort());
   assert.deepEqual(browser.saved(), everything);
   browser.network.clear();
   browser.http.clear();
-  for (const [path, body] of Object.entries(femtovg)) assert.equal(await answer(path), body);
+  for (const [path, body] of Object.entries(palettev)) assert.equal(await answer(path), body);
 });
 
 test('an optional file that cannot be loaded is a network error', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...femtovg });
+  browser.publish({ ...app, ...palettev });
   const answer = await browser.start(inventory);
-  browser.network.set(scope + 'runtime/femtovg/femtovg.wasm', 'broken');
-  assert.equal(await answer('runtime/femtovg/femtovg.wasm'), null);
+  browser.network.set(scope + 'runtime/palettev/palettev.wasm', 'broken');
+  assert.equal(await answer('runtime/palettev/palettev.wasm'), null);
   assert.deepEqual(browser.saved(), Object.keys(app).sort());
 });
 
 test('a renderer the first visit opened is ready offline', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...femtovg });
-  for (const [path, body] of Object.entries(femtovg)) browser.http.set(scope + path, body);
+  browser.publish({ ...app, ...palettev });
+  for (const [path, body] of Object.entries(palettev)) browser.http.set(scope + path, body);
   await browser.start(inventory);
   assert.deepEqual(browser.saved(), everything);
 });
 
 test('a new release keeps the renderer an earlier one saved', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...femtovg });
+  browser.publish({ ...app, ...palettev });
   const answer = await browser.start(inventory);
-  for (const path of Object.keys(femtovg)) await answer(path);
+  for (const path of Object.keys(palettev)) await answer(path);
   browser.http.clear();
-  const next = { 'runtime/femtovg/femtovg.wasm': 'femtovg 2' };
+  const next = { 'runtime/palettev/palettev.wasm': 'palettev 2' };
   browser.publish(next);
   const updated = await browser.start(
     inventory.map((file) =>
@@ -180,7 +180,7 @@ test('a new release keeps the renderer an earlier one saved', { timeout }, async
   assert.deepEqual(browser.saved(), everything);
   browser.network.clear();
   browser.http.clear();
-  assert.equal(await updated('runtime/femtovg/femtovg.wasm'), 'femtovg 2');
+  assert.equal(await updated('runtime/palettev/palettev.wasm'), 'palettev 2');
 });
 
 const graphite = {
@@ -196,7 +196,7 @@ const both = (graphiteFiles) => [
 
 test('a new release keeps the one renderer the visitor opened', { timeout }, async () => {
   const browser = profile();
-  browser.publish({ ...app, ...femtovg, ...graphite });
+  browser.publish({ ...app, ...palettev, ...graphite });
   const answer = await browser.start(both(graphite));
   for (const path of Object.keys(graphite)) await answer(path);
   browser.http.clear();
@@ -205,12 +205,12 @@ test('a new release keeps the one renderer the visitor opened', { timeout }, asy
   const updated = await browser.start(
     both(graphite).map((file) => (next[file.path] ? record(file.path, next[file.path]) : file)),
   );
-  // femtovg, which the visitor never opened, is left for its first use.
+  // palettev, which the visitor never opened, is left for its first use.
   assert.deepEqual(browser.saved(), [...Object.keys(app), ...Object.keys(graphite)].sort());
   browser.network.clear();
   browser.http.clear();
   assert.equal(await updated('runtime/graphite/skia-wasm.wasm'), 'skia-wasm');
-  assert.equal(await updated('runtime/femtovg/femtovg.wasm'), null);
+  assert.equal(await updated('runtime/palettev/palettev.wasm'), null);
 });
 
 test('a renderer is kept when a new release renames its files', { timeout }, async () => {
@@ -219,7 +219,7 @@ test('a renderer is kept when a new release renames its files', { timeout }, asy
     'runtime/graphite/manifest.json': '{"schema":1}',
     'runtime/graphite/graphite-web.wasm': 'an earlier module',
   };
-  browser.publish({ ...app, ...femtovg, ...before });
+  browser.publish({ ...app, ...palettev, ...before });
   const answer = await browser.start(both(before));
   for (const path of Object.keys(before)) await answer(path);
   browser.http.clear();
@@ -242,15 +242,15 @@ test('the runtime of the renderer an app does not start with is optional', () =>
     'runtime/canvaskit.wasm',
     'runtime/native-manifest.json',
     'runtime/bento.wasm',
-    'runtime/femtovg/manifest.json',
-    'runtime/femtovg/femtovg-web.wasm',
+    'runtime/palettev/manifest.json',
+    'runtime/palettev/palettev-web.wasm',
     'runtime/graphite/manifest.json',
     'runtime/graphite/index.js',
     'runtime/graphite/skia-wasm.js',
     'runtime/graphite/skia-wasm.wasm',
   ];
   assert.deepEqual(files.filter(optionalRuntime('ganesh-webgl2')), files.slice(7));
-  for (const profile of ['femtovg-webgpu', 'femtovg-webgl2'])
+  for (const profile of ['palettev-webgpu', 'palettev-webgl2'])
     assert.deepEqual(files.filter(optionalRuntime(profile)), [
       ...files.slice(3, 6),
       ...files.slice(9),

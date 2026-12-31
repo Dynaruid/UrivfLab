@@ -82,7 +82,7 @@ export abstract class ImageFilter {
   }
   /**
    * A runtime layer filter with float uniforms. `effect` is what `urivf-wgsl` compiles from one
-   * WGSL source: Skia runs its SkSL and femtovg its pass. `source` is SkSL written by hand, which
+   * WGSL source: Skia runs its SkSL and palettev its pass. `source` is SkSL written by hand, which
    * Skia runs instead of the effect's.
    */
   static shader(
@@ -122,7 +122,7 @@ export abstract class ImageFilter {
   /**
    * Run a compiled WGSL fragment over a display backdrop. Provide SkSL for isolated layers.
    *
-   * Pass the compiler's `effect.json` for both femtovg profiles. The WebGL2 files alone
+   * Pass the compiler's `effect.json` for both palettev profiles. The WebGL2 files alone
    * serve Ganesh only.
    */
   static webGL2Backdrop(
