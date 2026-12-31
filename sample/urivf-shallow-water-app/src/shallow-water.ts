@@ -50,9 +50,11 @@ import { Path } from '@urivf/core/ui/path';
 import type { Rect } from '@urivf/core/ui/types';
 import { FontWeight } from '@urivf/core/ui/typography';
 import * as M from '@urivf/material/widgets';
-import pointerAsset from './effects/pointer-water.effect.ts';
-import sandLightAsset from './effects/sand-light.effect.ts';
-import waterAsset from './effects/shallow-water.effect.ts';
+// A capture carries the fragment source of its pass in the display list. The build writes the
+// WebGL2 translation of each without what its entry point does not reach.
+import pointerEffect from './effects/pointer-water.effect.ts';
+import sandLightEffect from './effects/sand-light.effect.ts';
+import waterEffect from './effects/shallow-water.effect.ts';
 import { Beach, type FloatBody } from './beach.ts';
 import { FloatPainter, FloatShadowPainter, GroovesPainter, SandPainter } from './beach-paint.ts';
 import {
@@ -68,35 +70,6 @@ import { renderProfileAvailable, renderProfileURL } from './render-profile.ts';
 import { waveSpacingAt } from './swell.ts';
 import { bubblePlume, placeSeabedControl, seabedControl, seabedPosition } from './seabed.ts';
 
-// Each capture carries its fragment source in the display list. Naga emits
-// named helpers in dependency order, including helpers for the other entry
-// point. Keep only the functions reachable from this stage's main.
-function compactFragment(source: string): string {
-  const functions = /^(\w+) (\w+)\([^\n]*\) \{\r?\n[\s\S]*?^\}/gm;
-  const reachable = new Set(['main']);
-  for (const [body, , name] of [...source.matchAll(functions)].reverse()) {
-    if (!reachable.has(name!)) continue;
-    for (const call of body.matchAll(/\b(\w+)\(/g)) reachable.add(call[1]!);
-  }
-  return source
-    .replace(functions, (body, _type, name: string) => (reachable.has(name) ? body : ''))
-    .replace(/\b_group_1_binding_0_fs\b/g, 'userParams')
-    .replace(/\b_group_0_binding_2_fs\b/g, 'frameParams')
-    .replace(/\r/g, '')
-    .replace(/^[ \t]+/gm, '')
-    .replace(/ *([(),;{}=*<>+/]) */g, '$1')
-    .replace(/\n{2,}/g, '\n');
-}
-// WebGPU runs the WGSL; WebGL2 renderers the compacted translation.
-function compact(effect: EffectAsset): EffectAsset {
-  return Object.freeze({
-    ...effect,
-    webgl2: { ...effect.webgl2, fragment: compactFragment(effect.webgl2.fragment) },
-  });
-}
-const waterEffect = compact(waterAsset);
-const sandLightEffect = compact(sandLightAsset);
-const pointerEffect = compact(pointerAsset);
 // Includes the shader's 2.5 px maximum refraction and the texture filter footprint.
 const pointerSamplingRadius = 3;
 const ink = new Color(0xff243c35);
@@ -365,7 +338,7 @@ class BeachSceneState extends SingleTickerProviderStateMixin<BeachScene> {
     const outlet = seabedPosition('valve', playArea);
     const settings = this.widget.gl;
     const parameters = beach.parameters(this.widget.sandLight, settings, this.widget.playing);
-    const tiledPass = (effect: typeof waterEffect, resolutionScale: number) =>
+    const tiledPass = (effect: EffectAsset, resolutionScale: number) =>
       this.tiles.map((bounds) =>
         Positioned.fill(
           new BackdropFilter({

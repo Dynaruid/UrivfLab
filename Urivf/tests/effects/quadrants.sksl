@@ -1,8 +1,0 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// The paint in quadrants.wgsl.
-uniform float2 split;
-half4 main(float2 p) {
-  float right = p.x >= split.x ? 1.0 : 0.0;
-  float below = p.y >= split.y ? 1.0 : 0.0;
-  return half4(1.0 - below, right, below, 1.0);
-}

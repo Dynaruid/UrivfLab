@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The WGSL counterpart of seabed.sksl, for renderers that cannot run SkSL. Its parameter block
-// holds the SkSL uniforms in order; the frame block gives the local point of each pixel.
+// The oyster and the bubble valve on the seabed, a paint. Skia starts at `seabed_local`; the
+// pass takes the local point of each output pixel from the frame block.
 struct Frame {
     input_size: vec2u,
     output_size: vec2u,
@@ -71,11 +71,15 @@ fn valve(p: vec2f) -> vec4f {
     return vec4f(col * foot, foot);
 }
 
-@fragment
-fn seabed(@location(0) uv: vec2f) -> @location(0) vec4f {
-    let p = 2.0 * local_point(uv) / parameters.item.x - 1.0;
+fn seabed_local(pos: vec2f) -> vec4f {
+    let p = 2.0 * pos / parameters.item.x - 1.0;
     if (parameters.item.y > 0.5) {
         return valve(p);
     }
     return oyster(p);
+}
+
+@fragment
+fn seabed(@location(0) uv: vec2f) -> @location(0) vec4f {
+    return seabed_local(local_point(uv));
 }

@@ -13,6 +13,8 @@
 // `pacing [scene or the start of its name]` prints how evenly a profile draws while the app
 // moves by itself: after a fling, through a dialog or a change of tab, and under a wheel that
 // moves the page by parts of a pixel.
+// `effects --against <directory>` also prints what differs from the same profile of the samples
+// another build left there.
 // `frames|pacing ... --runs <count>` repeats each scene, three times unless told.
 // `frames ... --top <count>` also prints the functions a drawn frame spends the most time in.
 // `frames ... --against <directory>`, `gpu ... --against <directory>` and
@@ -669,32 +671,15 @@ async function screen() {
   }
 }
 async function effects() {
-  const refs = new Map();
-  for (const profile of profiles) {
-    const p = await open('test', profile);
-    async function check(name) {
-      const a = await shot(p);
-      if (!refs.has(name)) refs.set(name, a);
-      const delta = diff(refs.get(name), a);
-      console.log(profile, name, delta);
-      if (name === 'scene') {
-        // What the effects draw is the same pixel for pixel. The labels beside them are each
-        // renderer's own glyphs, which differ at their edges and nowhere by a whole stroke.
-        const previews = await p.evaluate(() =>
-          Array.from(document.querySelectorAll('[aria-label$=" preview"]'), (preview) => {
-            const { x, y, width, height } = preview.getBoundingClientRect();
-            return { x, y, width, height };
-          }),
-        );
-        assert.ok(previews.length >= 4, profile + ' previews');
-        for (const preview of previews)
-          assert.equal(diff(refs.get(name), a, preview).changed, 0, profile + ' preview');
-        assert.ok(delta.percent < 0.5, profile + ' scene');
-        assert.equal(diff(refs.get(name), a, undefined, 128).changed, 0, profile + ' strokes');
-      }
-    }
+  /** The scenes of both samples on one profile, and where in them the page says what it is. */
+  async function pictures(profile) {
+    // Frames take the time `heldAt` names once it is set, so that a splash stays where it is.
+    const p = await open('test', profile, 1, '', () => {
+      const raf = requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (fn) => raf((now) => fn(window.heldAt ?? now));
+    });
     await tap(p, 'Platform views', 900);
-    await check('dom');
+    const dom = await shot(p);
     const button = p.getByRole('button', { name: 'Host button' });
     await button.click({ position: { x: 75, y: 30 } });
     await button.click({ position: { x: 90, y: 40 } });
@@ -704,27 +689,97 @@ async function effects() {
       .waitFor({ state: 'attached', timeout: 3000 });
     await tap(p, 'Open Host services');
     await tap(p, 'Open scene effects', 850);
-    await check('scene');
-    console.log((await state(p)).effects, (await state(p)).failures);
+    const scene = await shot(p);
+    const previews = await p.evaluate(() =>
+      Array.from(document.querySelectorAll('[aria-label$=" preview"]'), (preview) => {
+        const { x, y, width, height } = preview.getBoundingClientRect();
+        return { x, y, width, height };
+      }),
+    );
+    // Material's splash with its fixed seed, 100 ms after the press: the wave has left the touch
+    // and the ring of sparkles is inside the box. A build from before the box has none.
+    const tile = await p.evaluate(() => {
+      const box = document.querySelector('[aria-label="Ink sparkle preview"]');
+      const { x, y, width, height } = box?.getBoundingClientRect() ?? {};
+      return box ? { x, y, width, height } : undefined;
+    });
+    let sparkle, after;
+    if (tile) {
+      await p.evaluate(() => (window.heldAt = performance.now()));
+      await delay(100);
+      await p.mouse.move(tile.x + tile.width / 4, tile.y + tile.height * 0.3);
+      await p.mouse.down();
+      await delay(300);
+      await p.evaluate(() => (window.heldAt += 100));
+      await delay(300);
+      sparkle = await shot(p);
+      await p.evaluate(() => (window.heldAt += 600));
+      await delay(300);
+      await p.mouse.up();
+      await p.mouse.move(8, 400);
+      await p.evaluate(() => delete window.heldAt);
+      await delay(500);
+      after = await shot(p);
+    }
+    const { effects, failures } = await state(p);
     await p.close();
     const s = await open('sea', profile, 1, '', () => {
       const raf = requestAnimationFrame.bind(window);
       window.requestAnimationFrame = (fn) => raf(() => fn(1000));
     });
     await delay(420);
-    const image = await shot(s);
-    if (!refs.has('water')) refs.set('water', image);
+    const water = await shot(s);
     // The page names its profile in a field of its own, whose text differs with every profile.
     const field = await s.evaluate((profile) => {
       const button = document.querySelector('button[aria-label^="' + profile + '"]');
       const { x, y, width, height } = button.getBoundingClientRect();
       return { x, y, width, height };
     }, profile);
-    const all = diff(refs.get('water'), image);
-    const changed = all.changed - diff(refs.get('water'), image, field).changed;
+    await s.close();
+    return { dom, scene, previews, tile, sparkle, after, effects, failures, water, field };
+  }
+  let first;
+  for (const profile of profiles) {
+    const now = await pictures(profile);
+    first ??= now;
+    console.log(profile, 'dom', diff(first.dom, now.dom));
+    const delta = diff(first.scene, now.scene);
+    console.log(profile, 'scene', delta);
+    // What the effects draw is the same pixel for pixel. The labels beside them are each
+    // renderer's own glyphs, which differ at their edges and nowhere by a whole stroke.
+    assert.ok(now.previews.length >= 4, profile + ' previews');
+    for (const preview of now.previews)
+      assert.equal(diff(first.scene, now.scene, preview).changed, 0, profile + ' preview');
+    assert.ok(delta.percent < 0.5, profile + ' scene');
+    assert.equal(diff(first.scene, now.scene, undefined, 128).changed, 0, profile + ' strokes');
+    if (now.tile) {
+      const { tile } = now;
+      const spread = diff(now.scene, now.sparkle, tile);
+      const apart = diff(first.sparkle, now.sparkle, tile);
+      console.log(profile, 'sparkle', spread, 'from the first profile', apart);
+      // The wave covers half of the box. Each profile puts its sparkles on pixels of its own,
+      // which a wave at another place or of another color would differ from by far more.
+      assert.ok(spread.percent > 40, profile + ' splash');
+      assert.ok(apart.percent < 8 && apart.max < 128, profile + ' sparkle');
+      assert.equal(diff(now.scene, now.after, tile).changed, 0, profile + ' splash ended');
+    }
+    console.log(now.effects, now.failures);
+    assert.deepEqual(now.failures, [], profile + ' failures');
+    const all = diff(first.water, now.water);
+    const changed = all.changed - diff(first.water, now.water, now.field).changed;
     console.log(profile, 'water', all, 'without the name of the profile', changed);
     assert.ok(changed < 80, profile + ' water');
-    await s.close();
+    if (against) {
+      // The same profile of the other build: what a change of the shaders did to its pictures.
+      elsewhere = true;
+      const before = await pictures(profile).finally(() => (elsewhere = false));
+      const previews = now.previews.map(
+        (preview) => diff(before.scene, now.scene, preview).changed,
+      );
+      console.log(profile, 'against the other build: scene', diff(before.scene, now.scene));
+      console.log(profile, 'against the other build: previews', previews);
+      console.log(profile, 'against the other build: water', diff(before.water, now.water));
+    }
   }
   for (const profile of profiles) {
     const p = await open('sea', profile);

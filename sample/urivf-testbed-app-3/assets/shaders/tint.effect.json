@@ -1,0 +1,12 @@
+{
+  "schema": 2,
+  "assetId": "Tint",
+  "source": "tint.wgsl",
+  "entryPoint": "tint",
+  "requiredBackends": ["webgpu-fragment", "skia-runtime"],
+  "skia": {
+    "entryPoint": "tint_local",
+    "coordinates": "local",
+    "children": [{ "name": "input_image", "sample": "sample_input" }]
+  }
+}

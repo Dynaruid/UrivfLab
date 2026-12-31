@@ -1,6 +1,6 @@
 # work. Urivf 셰이더를 WGSL로 통일하고 빌드 전에 자동 컴파일하기
 
-2026-12-31 KST · UrivfLab · 검토 기준 `main`의 `b6c61cf` · **w1~w3 구현·검증 완료, 다음 작업 w4**
+2026-12-31 KST · UrivfLab · 검토 기준 `main`의 `b6c61cf` · **w1~w5 구현·검증 완료**
 
 **개발자는 효과당 WGSL 원본과 효과 정의만 관리한다.** SDK와 앱의 기존 빌드 명령을 실행하면 필요한 셰이더와 바인딩을 먼저 생성한다. 셰이더를 고친 뒤 개발자가 변환 명령을 따로 실행하거나 SkSL과 WGSL 양쪽에 같은 수식을 반영할 일이 없어야 한다.
 
@@ -11,10 +11,10 @@
 | w1 | WGSL에서 SkSL을 생성하는 경로 구현 | Graphite 그림자와 두 Skia 렌더러의 필터·합성 확인 | 완료 |
 | w2 | SDK·패키지·앱 빌드에 자동 생성 연결 | 초기 빌드, 변경분 재생성, 설치형 CLI, 개발 서버 갱신 확인 | 완료 |
 | w3 | Core와 렌더러 전환 | 공용 블러·합성·Graphite 그림자가 생성물 사용 | 완료 |
-| w4 | Flutter 변환기·Material·샘플·테스트 전환 | 재생성 후에도 WGSL 단일 원본 유지 | 미착수 |
-| w5 | 기존 생성 경로 정리와 제품 검증 | 패키지 공급, 네 렌더 프로필, 화면 회귀 결과 기록 | 미착수 |
+| w4 | Flutter 변환기·Material·샘플·테스트 전환 | 재생성 후에도 WGSL 단일 원본 유지 | 완료 |
+| w5 | 기존 생성 경로 정리와 제품 검증 | 패키지 공급, 네 렌더 프로필, 화면 회귀 결과 기록 | 완료 |
 
-**다음 작업은 w4다.** 효과 정의와 WGSL을 소유 패키지나 앱의 `assets/shaders`에 추가하면 [generate.ts](tools/Urivf.Wgsl/generate.ts)가 모듈을 만든다. 한 정의에 `webgpu-fragment`와 `skia-runtime`을 함께 요청하고, 생성된 효과 하나를 `RuntimeShader`나 `ImageFilter.shader`에 넘기면 네 프로필에서 그려진다. [정의 형식과 생성 규칙](tools/Urivf.Wgsl/README.md)
+**w1~w5를 마쳤다.** 직접 작성한 SkSL은 0개, 수동 셰이더 빌드 단계는 0개다. 결과는 [완료 보고](#완료-보고--2026-12-31)에 있다. 효과 정의와 WGSL을 소유 패키지나 앱의 `assets/shaders`에 추가하면 [generate.ts](tools/Urivf.Wgsl/generate.ts)가 모듈을 만든다. 한 정의에 `webgpu-fragment`와 `skia-runtime`을 함께 요청하고, 생성된 효과 하나를 `RuntimeShader`나 `ImageFilter.shader`에 넘기면 네 프로필에서 그려진다. [정의 형식과 생성 규칙](tools/Urivf.Wgsl/README.md)
 
 ## 1. 전환 범위와 실행 방식
 
@@ -171,16 +171,51 @@
 
 ## 5. w4 — Flutter 변환기·Material·샘플·테스트 전환
 
-Flutter 원본을 갱신할 때는 [InkSparkle 생성기](tools/Urivf.FrameworkToTypeScript/generate-ink-sparkle-shader.mjs)가 WGSL과 효과 정의를 출력하도록 바꾼다. [디자인 패키지 매핑](tools/Urivf.FrameworkToTypeScript/design-package-plan.mjs)과 [생성물 목록](tools/Urivf.FrameworkToTypeScript/design-inventory.mjs)도 새 경로를 참조하도록 맞춘다. 일반 SDK·앱 빌드는 저장소의 WGSL을 입력으로 사용하며 Flutter 변환기를 매번 실행하지 않는다.
+Flutter 원본을 갱신할 때는 [InkSparkle 생성기](tools/Urivf.FrameworkToTypeScript/generate-ink-sparkle-shader.ts)가 WGSL과 효과 정의를 출력하도록 바꾼다. [디자인 패키지 매핑](tools/Urivf.FrameworkToTypeScript/design-package-plan.mjs)과 [생성물 목록](tools/Urivf.FrameworkToTypeScript/design-inventory.mjs)도 새 경로를 참조하도록 맞춘다. 일반 SDK·앱 빌드는 저장소의 WGSL을 입력으로 사용하며 Flutter 변환기를 매번 실행하지 않는다.
 
 | 대상 | 작업 | 확인할 결과 |
 | --- | --- | --- |
-| [Material InkSparkle](packages/material/src/ink-sparkle.ts) | `ink_sparkle`을 WGSL로 옮긴다. [기존 변환기](tools/Urivf.FrameworkToTypeScript/generate-ink-sparkle-shader.mjs)와 [출처 기록](tools/Urivf.FrameworkToTypeScript/data/work8/w11-sparkle-shader-ownership.json)의 소유 관계를 함께 갱신한다. Flutter 원본 리비전·저작권·라이선스를 유지한다. | 임시 Flutter 체크아웃 없이 빌드된다. 28개 float 순서와 고정 시드에서 터치 반경, 파동, 반짝임과 종료 시점이 유지된다. 테스트는 `InkSparkle`을 직접 선택한다. |
+| [Material InkSparkle](packages/material/src/ink-sparkle.ts) | `ink_sparkle`을 WGSL로 옮긴다. [기존 변환기](tools/Urivf.FrameworkToTypeScript/generate-ink-sparkle-shader.ts)와 [출처 기록](tools/Urivf.FrameworkToTypeScript/data/work8/w11-sparkle-shader-ownership.json)의 소유 관계를 함께 갱신한다. Flutter 원본 리비전·저작권·라이선스를 유지한다. | 임시 Flutter 체크아웃 없이 빌드된다. 28개 float 순서와 고정 시드에서 터치 반경, 파동, 반짝임과 종료 시점이 유지된다. 테스트는 `InkSparkle`을 직접 선택한다. |
 | [Shallow Water](sample/urivf-shallow-water-app/assets/shaders) | `sand`, `float`, `seabed`의 WGSL을 기준으로 Skia 출력을 만든다. `sksl-counterparts.ts`와 `?raw` 이중 import를 제거한다. 수면·모래 조명은 `shallow-water.wgsl`의 서로 다른 진입점으로, 포인터 효과는 별도 원본으로 등록한다. | 모래·튜브·조명·조개·밸브·굴절을 확인한다. [앱의 compactFragment](sample/urivf-shallow-water-app/src/shallow-water.ts)가 하던 불필요한 코드 제거를 빌드로 옮겨 프레임 용량을 지킨다. |
 | [Testbed 3](sample/urivf-testbed-app-3/src/scene-effects.ts) | `tint.sksl`과 `tint-counterpart.wgsl`을 하나로 통합한다. 별도의 배경용 `tint`는 파라미터가 다르므로 독립 효과로 유지하고 앱 소유 원본에서 빌드한다. | 격리된 자식의 색 변환, 가변 블러, 디스플레이 배경 효과가 각각 동작한다. 앱 설치본에서 저장소의 `tools` 경로에 의존하지 않는다. |
 | [테스트 효과 4개](Urivf/tests/effects) | `probe`, `quadrants`, `white`를 WGSL에서 생성한다. `invalid.sksl`은 테스트에서 정상 생성물을 의도적으로 손상시켜 대체한다. | 잘못된 WGSL의 빌드 실패와 잘못된 SkSL의 실행 시 거절을 각각 검사한다. 직전 프레임 보존과 다음 정상 프레임 복구를 확인한다. |
 
 **w4 완료 기준** — 동일한 Flutter 입력으로 재생성한 뒤 생성기의 `--check`가 통과하고 `.sksl` 원본이나 과거 import가 다시 생기지 않는다. 각 앱은 WGSL과 효과 정의만 있는 상태에서 빌드된다. 생성한 GLSL, 바인딩 JSON, 효과 TS와 매니페스트의 수동 동기화가 필요 없다.
+
+### w4 구현과 검증 결과 · 2026-12-31
+
+**구현**
+
+- [InkSparkle 생성기](tools/Urivf.FrameworkToTypeScript/generate-ink-sparkle-shader.ts)를 TypeScript로 다시 썼다. Flutter의 `ink_sparkle.frag`를 [WGSL](packages/material/assets/shaders/ink_sparkle.wgsl)과 [효과 정의](packages/material/assets/shaders/ink_sparkle.effect.json)로 출력한다. uniform 13개는 location 순서 그대로 `Parameters` 구조체가 된다. Skia는 `ink_sparkle_local`에서, GPU 패스는 `ink_sparkle`에서 시작한다. 출력한 WGSL을 바로 컴파일해 float 28개의 이름·순서·개수를 확인하고, 다르면 파일을 쓰지 않는다. WGSL 도구의 타입 검사에 포함했다.
+- [출처 기록](tools/Urivf.FrameworkToTypeScript/data/work8/w11-sparkle-shader-ownership.json)에는 Flutter 리비전, 원본의 git blob과 LF 기준 sha256, 생성기와 출력 두 개의 해시를 적는다. 이전 기록의 원본 해시는 같은 파일을 CRLF로 읽은 값이었다. 저작권과 라이선스 머리말은 WGSL에 그대로 있다. [디자인 패키지 매핑 기록](tools/Urivf.FrameworkToTypeScript/data/work8/w11-design-package-plan.json)의 자산 항목도 WGSL과 정의로 바꿨다. `design-package-plan.mjs`와 `design-inventory.mjs`는 셰이더 경로를 직접 적지 않아 고칠 곳이 없었다.
+- [ink-sparkle.ts](packages/material/src/ink-sparkle.ts)는 생성된 효과 하나를 `RuntimeShader`에 넘긴다. uniform 계산은 바꾸지 않았다. 전에는 SkSL뿐이어서 femtovg가 거절하던 스플래시가 이제 femtovg 두 프로필에서도 그려진다.
+- Shallow Water의 `sand`·`float`·`seabed`는 원본 하나에 Skia 함수(`*_local`)와 fragment를 함께 둔다. 정의 6개를 schema 2로 바꾸고 `.sksl` 3개, `sksl-counterparts.ts`, `?raw` import, 앱의 `compactFragment`를 지웠다.
+- 앱이 하던 GLSL 축약은 컴파일러의 [glsl.ts](tools/Urivf.Wgsl/glsl.ts)로 옮겼다. schema 2의 WebGL2 출력에서 `main`이 닿지 않는 함수를 지우고 uniform 블록 인스턴스 이름을 줄이고 공백을 뺀다. schema 1 출력은 그대로다.
+- Testbed 3는 `tint.sksl`과 `tint-counterpart.wgsl`을 [tint.wgsl](sample/urivf-testbed-app-3/assets/shaders/tint.wgsl) 하나로 합쳤다. 배경용 효과는 앱 소유의 [backdrop_tint](sample/urivf-testbed-app-3/assets/shaders/backdrop_tint.wgsl)로 두고 `tools`의 예제 경로와 수동 산출물 폴더를 쓰지 않는다. Scene Effects에 시드를 고정한 InkSparkle 칸을 추가했다.
+- 테스트 효과 `quadrants`와 `white`는 WGSL에서 만든다. `invalid.sksl`은 지우고, 생성된 `quadrants` SkSL의 반환문을 테스트에서 망가뜨려 쓴다. 장치만 거절하는 WGSL도 같은 원본을 고쳐 만든다.
+- SkSL 출력기(Rust)는 Skia 출력을 내는 새 원본 7개에 대해 고칠 것이 없었다.
+
+**확인한 결과** — Windows 11, Chromium
+
+| 항목 | 결과 |
+| --- | --- |
+| 생성기 | 고정 리비전의 `ink_sparkle.frag`로 다시 생성한 뒤 `--check`가 통과한다. Flutter 체크아웃 없이 `npm run build:sdk`가 성공했다. Core 14개와 Graphite 1개는 쓰기 0회, Material은 1개를 만들었다. 입력은 저장소 전체가 아니라 그 리비전의 파일 하나를 받아 썼고 git blob이 기록과 같다. |
+| InkSparkle 값 | [위젯 테스트](packages/material/test/ink-sparkle.test.mjs)가 `InkWell`에 `InkSparkle.constantTurbulenceSeedSplashFactory`를 직접 지정한다. 96×64 상자의 (24, 20)을 누른 뒤 16·100·200·400·600 ms의 float 28개가 [기록한 값](packages/material/test/ink-sparkle-frames.mjs)과 같다. 누른 순간에는 반경과 불투명도가 0이고 노이즈 위상은 시드 1337에서 나온 1.337이다. 반경은 1까지 커지고 중심은 상자 가운데로 옮겨 간다. 617 ms의 마지막 프레임은 투명하고 그 뒤로는 그리지 않는다. |
+| InkSparkle 전환 전후 | 직접 작성했던 SkSL과 생성한 SkSL을 같은 렌더러에서 그렸다. 5개 시점, 밝고 어두운 배경, 1.25배·2배의 20프레임이 Ganesh와 Graphite 모두 차이 0이다. |
+| InkSparkle 렌더러 비교 | [렌더러 비교](Urivf/tests/femtovg-ganesh.browser.mjs)에 `ink wave`와 `ink sparkle` 그룹을 추가했다. 반짝임을 끈 파동은 Ganesh 대비 Graphite와 femtovg 모두 최대 1단계다. 반짝임 점은 네 경로가 서로 다른 픽셀에 찍는다. 같은 SkSL을 쓰는 Ganesh와 Graphite 사이도 그렇다. 밝기 총량은 0.1단계 안에서 같다. |
+| Shallow Water | 전환 전 빌드와 같은 프로필끼리 비교하면 네 프로필 모두 차이 0이다. 프로필 사이의 차이도 전과 같은 6~21픽셀이다. 튜브 끌기와 조개 줍기가 네 프로필에서 통과했다. |
+| Testbed 3 | Scene Effects의 미리보기 4개가 전환 전 빌드와 네 프로필 모두 차이 0이다. 화면 전체에서는 문구를 바꾼 라벨 554~575픽셀만 다르다. |
+| 실제 앱의 InkSparkle | Testbed 3의 칸을 누르고 프레임 시간을 100 ms에 멈췄다. 네 프로필 모두 칸의 47.8~48.0%가 파동으로 바뀐다. Ganesh와 다른 픽셀은 3.5~3.6%(최대 61단계)로 반짝임의 위치다. 끝난 뒤 칸은 누르기 전과 같고 실패한 프레임은 없다. |
+| 프레임 용량 | WebGL2 효과의 한도는 16,384자다. `shallow-water`는 16,961자에서 11,861자, `sand-light`는 13,886자에서 7,209자, `pointer-water`는 3,142자에서 2,367자가 됐다. 파라미터까지 더한 최대 크기는 13,857자다. `check-webgl2.ts`에서 schema 1과 줄인 schema 2가 같은 픽셀을 그린다. |
+| 빌드 | Shallow Water, Testbed 3, Cupertino 2의 Web 빌드와 앞의 두 앱의 `typecheck`가 통과했다. Testbed 3에서는 정의가 사라진 `tint-counterpart` 모듈 1개가 지워졌다. 빌드 결과물에 `.wgsl`·정의·컴파일러는 없다. |
+| 캐시 | 입력이 같으면 SDK 세 소유자와 앱 모두 컴파일 0회, 쓰기 0회다. `sand.wgsl`에 주석 한 줄을 넣으면 `sand` 1개만 다시 컴파일하고, 되돌린 뒤 한 번 더 실행하면 다시 0회다. |
+
+**참고와 남은 사항**
+
+- 반짝임은 좌표에 큰 수를 곱해 소수부를 쓰는 노이즈라 float의 마지막 비트가 점의 위치를 정한다. 셰이더 번역이 아니라 GPU API마다 다른 반올림에서 나오는 차이이며 전환 전에도 Ganesh와 Graphite가 달랐다. 그래서 이 그룹은 픽셀 위치 대신 밝기 총량과 느슨한 한도로 검사한다.
+- 직접 작성했던 SkSL 5개는 `half`를 썼고 생성물은 `float`를 쓴다. 이 PC에서는 픽셀이 같다. `half`를 16비트로 계산하는 휴대폰 GPU의 화면과 속도는 측정하지 않았다.
+- Material의 기본 테마는 Android 앱에서만 InkSparkle을 고른다. Web에서는 위 테스트처럼 직접 지정해야 나오며, 기본값으로 쓰이는 Android 앱은 실행하지 않았다.
+- `femtovg-apps effects`에 `--against <폴더>`를 추가했다. 같은 프로필의 다른 빌드와 달라진 픽셀을 출력한다.
 
 ## 6. w5 — 정리와 최종 판정
 
@@ -205,3 +240,49 @@ Flutter 원본을 갱신할 때는 [InkSparkle 생성기](tools/Urivf.FrameworkT
 테스트별 제한 시간은 20분으로 두고 반복은 통상 30회 이내로 한다. 현재 출력만 보관하며 임시 검증 폴더, 브라우저 프로필, 이전 패키지와 로그를 누적하지 않는다. 기기를 사용할 수 없으면 해당 검증을 미확인으로 표시한다. 독립 도구 검사 결과와 실제 앱 결과를 구분한다.
 
 **완료 보고**에는 w1~w5 상태, 남은 직접 작성 SkSL 수, 캐시 적중·재생성 사례, 프로필별 화면 결과와 미확인 기기를 기록한다. 최종 목표는 직접 관리하는 SkSL **0개**, 수동 셰이더 빌드 단계 **0개**다.
+
+### w5 구현과 검증 결과 · 2026-12-31
+
+**구현**
+
+- `*.sksl` 모듈 선언 3개(Core, Graphite, Material)와 SkSL을 문자열로 심던 `Urivf/eng/shader-assets.mjs`를 지웠다. [패키지 빌드](Urivf/eng/build-packages.mjs)의 호출과 입력 해시, 원본 검사의 관련 항목도 뺐다. 생성한 SkSL을 실행하는 런타임과 진단은 그대로다.
+- [공급 테스트](Urivf/tests/render-supply.test.mjs)에 검사를 추가했다. 소유자의 `assets/shaders`에는 `.wgsl`과 정의만 있다. 어떤 소스도 `.sksl`을 가져오지 않는다. SDK에서 효과를 가진 소유자는 Core, Graphite, Material 셋이다. 정의마다 그 원본에서 만든 모듈이 있고 자산 ID는 겹치지 않는다.
+- Material 패키지는 `assets`의 WGSL·정의와 `src`·`dist`의 생성 모듈을 싣는다. 공개 진입점은 바뀌지 않았다. [컴파일러 문서](tools/Urivf.Wgsl/README.md)에 GLSL 축약과 새 예제를, Shallow Water 문서에 바뀐 구조를 적었다.
+- 수동으로 다시 만들던 산출물은 w2~w4에서 모두 git에서 뺐다. 남은 `.glsl`은 컴파일러가 쓰는 전체 화면 정점 셰이더 하나다.
+
+### 완료 보고 · 2026-12-31
+
+| 단계 | 상태 |
+| --- | --- |
+| w1 변환 경로 | 완료 |
+| w2 빌드 연결 | 완료 |
+| w3 Core와 렌더러 | 완료 |
+| w4 Material·샘플·테스트 | 완료 |
+| w5 정리와 검증 | 완료 |
+
+**직접 작성한 SkSL은 0개다.** w4 전에 남아 있던 8개(Material 1, Shallow Water 3, Testbed 3 1, 테스트 3)를 모두 지웠다. **수동 셰이더 빌드 단계도 0개다.** `ink_sparkle.wgsl`만은 Flutter 원본을 갱신할 때 생성기를 실행해 만들며 평소 빌드는 이를 실행하지 않는다.
+
+**확인한 결과** — Windows 11, Chromium
+
+| 구분 | 결과 |
+| --- | --- |
+| 빌드 | `npm run build:sdk`와 세 샘플의 Web 빌드 성공. 샘플은 설치된 `@urivf/cli`의 컴파일러로 효과를 만든다. |
+| 캐시 적중 | 같은 입력으로 다시 빌드하면 Core·Graphite·Material과 앱 모두 컴파일 0회, 쓰기 0회(`verified modules reused`). TypeScript만 고친 Testbed 3의 재빌드도 0회다. |
+| 재생성 | 생성기를 바꾼 뒤 Material 1개, 정의를 바꾼 Shallow Water 6개와 Testbed 3 2개(고아 1개 삭제), 주석 한 줄을 넣은 `sand` 1개. 바꾼 것만 다시 컴파일했다. |
+| Node | `npm run test:node` 512개 통과(Core 285, SDK·도구 91, Material 110, Cupertino 26). 린트와 형식 검사, WGSL 도구 타입 검사 통과. |
+| Chromium | `graphite-effects`(SkSL·WGSL float·바이트 경로, 망가뜨린 SkSL과 WGSL의 거절, 다음 프레임 복구), `femtovg-ganesh` 전체 그룹(femtovg 21개, Graphite 25개), `femtovg-surfaces` 기본·Graphite, `check-webgl2` 통과. 기존 그룹의 허용 오차는 바꾸지 않았다. |
+| 비용 | 새 그룹을 포함해 같은 프레임을 다시 그릴 때 새 셰이더·파이프라인과 CPU 픽셀 읽기는 0회다. InkSparkle은 Graphite에서 패스 1개, femtovg에서 효과 패스를 더한 2개로 그린다. |
+| 번들 크기 | JS 합계가 Shallow Water는 6,991,264에서 6,982,445바이트(−8,819), Testbed 3는 9,271,596에서 9,281,479바이트(+9,883)다. 늘어난 것은 InkSparkle 효과가 SkSL 3,449자에서 WGSL과 바인딩을 더한 13,281자가 됐기 때문이다. Cupertino 2는 파일 241개가 전환 전과 모두 같아 다시 검사하지 않았다. |
+
+| 프로필 | Shallow Water | Testbed 3 Scene Effects | InkSparkle |
+| --- | --- | --- | --- |
+| `ganesh-webgl2` | 전환 전과 차이 0 | 미리보기 차이 0 | 전환 전 SkSL과 차이 0, 기준 화면 |
+| `graphite-webgpu` | 전환 전과 차이 0 | 미리보기 차이 0 | 전환 전 SkSL과 차이 0, 파동은 Ganesh와 최대 1단계 |
+| `femtovg-webgpu` | 전환 전과 차이 0 | 미리보기 차이 0 | 새로 그려짐, 파동은 Ganesh와 최대 1단계 |
+| `femtovg-webgl2` | 전환 전과 차이 0 | 미리보기 차이 0 | 새로 그려짐, 파동은 Ganesh와 최대 1단계 |
+
+**확인하지 않은 것**
+
+- Windows WebView2(Tauri 앱 창), Android 앱, iOS·macOS·Linux는 실행하지 않았다. InkSparkle이 기본 스플래시인 Android 앱과 `half`를 16비트로 계산하는 휴대폰 GPU가 여기에 든다.
+- 개발 서버와 저장소 밖 설치형 CLI는 w2에서 확인한 뒤 그 경로를 바꾸지 않아 다시 실행하지 않았다. Rust 코드도 w4~w5에서 바꾸지 않아 Rust 테스트를 다시 돌리지 않았다.
+- 첫 표시 시간과 프레임 시간은 재지 않았다. 앱 화면의 픽셀이 전환 전과 같고 반복 프레임의 컴파일·읽기 횟수가 0이라는 것까지 확인했다.

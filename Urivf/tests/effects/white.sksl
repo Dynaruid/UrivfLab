@@ -1,4 +1,0 @@
-// SPDX-License-Identifier: BSD-3-Clause
-half4 main(float2 p) {
-  return half4(1);
-}

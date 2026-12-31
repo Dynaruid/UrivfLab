@@ -1,6 +1,12 @@
 {
-  "schema": 1,
-  "assetId": "SeabedCounterpart",
+  "schema": 2,
+  "assetId": "Seabed",
+  "source": "seabed.wgsl",
   "entryPoint": "seabed",
-  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+  "requiredBackends": ["webgpu-fragment", "skia-runtime"],
+  "skia": {
+    "entryPoint": "seabed_local",
+    "coordinates": "local",
+    "children": []
+  }
 }

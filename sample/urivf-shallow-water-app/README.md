@@ -45,6 +45,6 @@ A drag moves a small patch of pressure across the surface. Its pressure gradient
 
 Each wave face brightens as it tilts to reflect the sun toward the viewer. The same surface height and slope refract incoming sunlight. The sand pass gathers the rays landing at each point on the bed, so the light shifts with passing swells and float wakes. [Shared surface and sand lighting shader](assets/shaders/shallow-water.wgsl)
 
-The sand, float and seabed paints are SkSL runtime shaders for Ganesh. Their WGSL counterparts draw the same colors on the femtovg profiles. [Sand](assets/shaders/sand.wgsl) · [Floats](assets/shaders/float.wgsl) · [Seabed](assets/shaders/seabed.wgsl)
+The sand, float and seabed paints are each one WGSL source. The build writes the SkSL that Ganesh and Graphite run from it, and femtovg runs the WGSL. [Sand](assets/shaders/sand.wgsl) · [Floats](assets/shaders/float.wgsl) · [Seabed](assets/shaders/seabed.wgsl)
 
 `dev`, `build` and `typecheck` write `src/effects/*.effect.ts` from the WGSL and `*.effect.json` files in `assets/shaders`. Saving a WGSL file during `dev` also updates the screen. [Water shader](assets/shaders/shallow-water.wgsl) · [Scene widget](src/shallow-water.ts)

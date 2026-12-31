@@ -21,11 +21,12 @@ import { SingleBoxScrollView } from '@urivf/core/framework/widgets/scroll-view';
 import { Semantics } from '@urivf/core/framework/widgets/semantics';
 import { Wrap } from '@urivf/core/framework/widgets/wrap';
 import type { Canvas } from '@urivf/core/ui/canvas';
+import { Color } from '@urivf/core/ui/color';
 import { ImageFilter } from '@urivf/core/ui/image-filter';
 import { Paint } from '@urivf/core/ui/paint';
 import * as M from '@urivf/material/widgets';
-import tintSource from '../assets/shaders/tint.sksl?raw';
-import { tintCounterpart, tintEffect } from './tint-effects.ts';
+import backdropTint from './effects/backdrop-tint.effect.ts';
+import tintEffect from './effects/tint.effect.ts';
 
 const region = { x: 0, y: 0, width: 280, height: 112 };
 class Stripes extends CustomPainter {
@@ -53,7 +54,7 @@ class SceneEffectsState extends State<SceneEffectsScreen> {
   private strength = 1;
   override build(): Widget {
     const tint = ImageFilter.shader(
-      { source: tintSource, uniforms: [this.strength], effect: tintCounterpart },
+      { effect: tintEffect, uniforms: [this.strength] },
       { bounds: region },
     );
     const blur = ImageFilter.variableBlur({
@@ -74,7 +75,7 @@ class SceneEffectsState extends State<SceneEffectsScreen> {
     values.setFloat32(16, this.strength, true);
     values.setFloat32(20, 1 - this.strength, true);
     values.setFloat32(32, 1, true);
-    const glsl = ImageFilter.webGL2Backdrop(tintEffect, { bounds: region, parameters });
+    const glsl = ImageFilter.webGL2Backdrop(backdropTint, { bounds: region, parameters });
     const preview = (title: string, identifier: string, child: Widget) =>
       new Column(
         [
@@ -104,7 +105,7 @@ class SceneEffectsState extends State<SceneEffectsScreen> {
               }),
               new Text('Source'),
               picture(),
-              new Text('SkSL child filter'),
+              new Text('Child filter'),
               new Semantics({
                 identifier: 'testbed-child-filter',
                 container: true,
@@ -143,6 +144,19 @@ class SceneEffectsState extends State<SceneEffectsScreen> {
                         new ClipRect(new BackdropFilter({ filter: glsl, child: new SizedBox() })),
                       ),
                     ]),
+                  ),
+                  // Material's splash with the seed that tests fix, pressed to see it spread.
+                  preview(
+                    'Ink sparkle',
+                    'testbed-ink-sparkle',
+                    new M.Material({
+                      color: new Color(0xff203040),
+                      child: new M.InkWell({
+                        splashFactory: M.InkSparkle.constantTurbulenceSeedSplashFactory,
+                        splashColor: new Color(0xcc1e88e5),
+                        onTap() {},
+                      }),
+                    }),
                   ),
                 ],
                 { spacing: 16, runSpacing: 12 },

@@ -11,9 +11,8 @@ import type { Offset, Size } from '@urivf/core/ui/geometry';
 import { Paint } from '@urivf/core/ui/paint';
 import { RuntimeShader } from '@urivf/core/ui/shader';
 import { TextButton } from '@urivf/material/widgets';
-import source from '../assets/shaders/seabed.sksl?raw';
 import type { Beach } from './beach.ts';
-import { seabedCounterpart } from './sksl-counterparts.ts';
+import seabedEffect from './effects/seabed.effect.ts';
 
 type SeabedItem = 'oyster' | 'valve';
 const buttonStyle = TextButton.styleFrom({ padding: EdgeInsets.zero, shape: new CircleBorder() });
@@ -30,11 +29,8 @@ class SeabedPainter extends CustomPainter {
     canvas.drawRect(
       { x: 0, y: 0, ...size },
       new Paint({
-        shader: new RuntimeShader(
-          source,
-          [size.width, +(this.item === 'valve'), +this.open],
-          seabedCounterpart,
-        ),
+        // Diameter in logical pixels, valve flag and open flag.
+        shader: new RuntimeShader(seabedEffect, [size.width, +(this.item === 'valve'), +this.open]),
       }),
     );
   }

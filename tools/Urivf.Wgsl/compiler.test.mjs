@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { compileEffect } from './compiler.ts';
+import { compactFragment } from './glsl.ts';
 import { encodeGpuEffect } from '../../Urivf/src/ui/webgl2-effect.ts';
 import { testEffect } from '../../Urivf/tests/effects/compile.ts';
 import shadow from '../../Urivf/engine/graphite-web/src/effects/shadow-falloff.effect.ts';
@@ -347,6 +348,60 @@ test('a module of its own stages is compiled whole and is no effect', async () =
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
+});
+
+test('the WebGL2 translation of schema 2 keeps what its entry point reaches', async () => {
+  const source = `
+struct Frame { input_size: vec2u, output_size: vec2u, origin: vec2f, scale: f32, time: f32 }
+struct Parameters { gain: f32 }
+@group(0) @binding(2) var<uniform> frame: Frame;
+@group(1) @binding(0) var<uniform> parameters: Parameters;
+fn both(v: vec4f) -> vec4f { return v * parameters.gain - -frame.time; }
+fn only_first(p: vec2f) -> vec4f { return both(vec4f(p, p)); }
+fn only_second(p: vec2f) -> vec4f { return vec4f(p.yx, p); }
+@fragment fn first(@location(0) uv: vec2f) -> @location(0) vec4f { return only_first(uv); }
+@fragment fn second(@location(0) uv: vec2f) -> @location(0) vec4f { return only_second(uv); }`;
+  await fixture(source, async (build) => {
+    const { webgl2 } = await build('first', gl);
+    const [version, ...rest] = webgl2.fragment.split('\n');
+    assert.equal(version, '#version 300 es');
+    // One line of statements, and the line break that ends the file.
+    assert.equal(rest.length, 2);
+    assert.doesNotMatch(rest[0], /only_second|_group_\d|[;{}(),=] | [;{}(),=]|\s{2}/);
+    assert.match(rest[0], /vec4 only_first\(vec2 p\)\{/);
+    // The bindings name the blocks; the instances are named after where they are bound.
+    for (const { name } of webgl2.bindings.uniforms) assert.ok(rest[0].includes(name), name);
+    assert.match(rest[0], /uniform Parameters_block_\w+\{Parameters g1b0;\};/);
+    assert.match(rest[0], /uniform Frame_block_\w+\{Frame g0b2;\};/);
+    assert.match((await build('second', gl)).webgl2.fragment, /only_second/);
+  });
+
+  const glsl = [
+    '#version 300 es',
+    'precision highp float; // comment',
+    'uniform Block { Data _group_1_binding_0_fs; };',
+    'uniform Other { Data _group_0_binding_2_fs; };',
+    'float g0b2 = 1.0;',
+    'float unused(float x) { return x; }',
+    'float helper(float x) {',
+    // A negation after a subtraction keeps its space, or the two would read as a decrement.
+    '  if (x > 0.0) { return x - - 1.0; }',
+    '  return _group_1_binding_0_fs.a / _group_0_binding_2_fs.a;',
+    '}',
+    'void main() { color = vec4(helper(1.0)); }',
+    '',
+  ].join('\n');
+  assert.equal(
+    compactFragment(glsl),
+    '#version 300 es\n' +
+      'precision highp float;uniform Block{Data g1b0;};' +
+      // A name the shader has already is not taken for an instance.
+      'uniform Other{Data _group_0_binding_2_fs;};float g0b2=1.0;' +
+      'float helper(float x){if(x>0.0){return x- -1.0;}return g1b0.a/_group_0_binding_2_fs.a;}' +
+      'void main(){color=vec4(helper(1.0));}\n',
+  );
+  assert.throws(() => compactFragment('void main() {'), /Unbalanced/);
+  assert.throws(() => compactFragment('float f() { return 1.0; }'), /no main/);
 });
 
 test('malformed WGSL, unbounded loops, oversized payloads and programs fail during compilation', async () => {

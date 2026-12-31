@@ -1,6 +1,12 @@
 {
-  "schema": 1,
-  "assetId": "FloatCounterpart",
+  "schema": 2,
+  "assetId": "Float",
+  "source": "float.wgsl",
   "entryPoint": "float_body",
-  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+  "requiredBackends": ["webgpu-fragment", "skia-runtime"],
+  "skia": {
+    "entryPoint": "float_local",
+    "coordinates": "local",
+    "children": []
+  }
 }

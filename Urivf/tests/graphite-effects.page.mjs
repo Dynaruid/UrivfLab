@@ -20,7 +20,6 @@ import { loadGraphite } from '@urivf/graphite-web/loader';
 import { EngineViewResources } from '/Urivf/sdk/dist/backends/browser/engine/resources.js';
 import { EngineTextService } from '/Urivf/sdk/dist/backends/browser/engine/text.js';
 import { graphite } from '/Urivf/sdk/dist/backends/browser/graphite/backend.js';
-import { loadSkSL } from './effects/sksl.mjs';
 
 const width = 96,
   height = 64,
@@ -331,11 +330,10 @@ try {
   const runtime = await loadGraphite(root, manifest);
   const probe = await (await fetch('/effects/probe.json')).json();
   const quadrants = await (await fetch('/effects/quadrants.json')).json();
-  const sksl = {
-    probe: probe.skia.source,
-    quadrants: await loadSkSL('quadrants'),
-    invalid: await loadSkSL('invalid'),
-  };
+  // What the build writes, spoiled: the paint returns a name that SkSL does not have.
+  const invalid = quadrants.skia.source.replace(/return half4\(f\d+\(p\)\);/, 'return nothing;');
+  if (invalid === quadrants.skia.source) throw new Error('The SkSL of the quadrants has no main');
+  const sksl = { probe: probe.skia.source, quadrants: quadrants.skia.source, invalid };
   const made = writings(probe, quadrants, sksl);
 
   const canvas = Object.assign(document.createElement('canvas'), {
@@ -592,7 +590,10 @@ try {
     // frame first runs it.
     const broken = {
       ...wgslOnly(quadrants),
-      wgsl: quadrants.wgsl.replace('let p = ', 'let broken: f32 = vec2f(1.0, 2.0);\n    let p = '),
+      wgsl: quadrants.wgsl.replace(
+        'let right = ',
+        'let broken: f32 = vec2f(1.0, 2.0);\n    let right = ',
+      ),
     };
     found.changed = broken.wgsl !== quadrants.wgsl;
     try {

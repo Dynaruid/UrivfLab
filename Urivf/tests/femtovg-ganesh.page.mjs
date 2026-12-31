@@ -14,7 +14,7 @@ import { Path } from '@urivf/core/ui/path';
 import { Radius } from '@urivf/core/ui/radius';
 import { RRect } from '@urivf/core/ui/rrect';
 import { Rect } from '@urivf/core/ui/rect';
-import { Gradient, ImageShader } from '@urivf/core/ui/shader';
+import { Gradient, ImageShader, RuntimeShader } from '@urivf/core/ui/shader';
 import { ResourceRegistry } from '@urivf/core/hosting/resources';
 import { WebSkiaLibrary } from '/Urivf/engine/skia-web/dist/library.js';
 import { createRuntimeShaderCache } from '/Urivf/engine/skia-web/dist/paint-effects.js';
@@ -1251,14 +1251,24 @@ const renderers = {
   },
 };
 
-/** The identities of the programs every surface holds. The frames here name no other. */
+/** The identities of the programs every surface holds. */
 const builtins = new Map(builtinEffectPrograms.map(([id, program]) => [program, id]));
-const programs = (gpu) => builtins.get(gpu);
 
 async function opened(engine, runtime, api, canvas, service) {
   const surface = await runtime.open(canvas, api, owner);
   for (const [id, program] of builtinEffectPrograms)
     surface.registerProgram(id, JSON.parse(program));
+  // The effects of apps get the next identities as frames name them, as a view gives them.
+  const apps = new Map();
+  const programs = (gpu) => {
+    const builtin = builtins.get(gpu);
+    if (builtin !== undefined) return builtin;
+    if (!apps.has(gpu)) {
+      apps.set(gpu, 16 + apps.size);
+      surface.registerProgram(apps.get(gpu), JSON.parse(gpu), gpu);
+    }
+    return apps.get(gpu);
+  };
   const ids = Object.keys(images);
   for (const [index, { width, height, pixels }] of Object.values(images).entries())
     surface.registerImage(index + 1, 1, width, height, pixels);
@@ -1363,9 +1373,59 @@ function generatedEffects(source) {
   };
 }
 
+/**
+ * How much lighter one picture is than the other where they differ by more than the rounding of
+ * a blend, as the mean of all channels. Light at other places cancels out; more or less does not.
+ */
+function lighter(one, other) {
+  let sum = 0;
+  for (let at = 0; at < one.data.length; at++) {
+    const by = one.data[at] - other.data[at];
+    if (Math.abs(by) > 2) sum += by;
+  }
+  return sum / one.data.length;
+}
+
+/**
+ * Material's splash at the times the widget test holds it to: one WGSL source as SkSL in Ganesh
+ * and Graphite, and as a pass of its own in femtovg.
+ *
+ * The wave is the same in all. Where each sparkle falls is not: its noise multiplies the point
+ * until the last bits of a float decide, and no two of the four compile to the same rounding.
+ * With sparkles the frames are held to as much light as Ganesh gives them, which is 0.1 of a
+ * level apart at most, and to loose bounds of what differs.
+ */
+function inkSparkle(effect, { frames }, sparkles) {
+  return {
+    repeat: true,
+    frames: Object.fromEntries(
+      frames.map(({ at, uniforms }) => {
+        const floats = sparkles ? uniforms : uniforms.with(5, 0);
+        const paint = () => shade(new RuntimeShader(effect, floats));
+        return [`${at} ms`, (c) => c.drawRect(box(0, 0, width, height), paint())];
+      }),
+    ),
+    check(image, _scale, ganesh) {
+      if (!sparkles || !ganesh) return;
+      const by = lighter(image, ganesh);
+      if (Math.abs(by) > 0.25) throw new Error(`The sparkles are lighter by ${by.toFixed(2)}`);
+    },
+  };
+}
+
 try {
   const ck = await CanvasKitInit({ locateFile: (file) => '/canvaskit/' + file });
   const renderer = parameters.get('renderer') ?? 'femtovg';
+  if (!wanted || wanted === 'ink wave' || wanted === 'ink sparkle') {
+    const [{ default: effect }, { sparkle }] = await Promise.all([
+      import('/packages/material/dist/effects/ink-sparkle.effect.js'),
+      import('/packages/material/test/ink-sparkle-frames.mjs'),
+    ]);
+    if (sparkle.width !== width || sparkle.height !== height)
+      throw new Error('The recorded splash is of another size than the frames here');
+    groups['ink wave'] = inkSparkle(effect, sparkle, false);
+    groups['ink sparkle'] = inkSparkle(effect, sparkle, true);
+  }
   if (renderer === 'graphite' && (!wanted || wanted === 'generated effects')) {
     const probe = await (await fetch('/effects/probe.json')).json();
     groups['generated effects'] = generatedEffects(probe.skia.source);
@@ -1415,7 +1475,7 @@ try {
               entry.again = { ...costs };
             }
             details.check?.(expected, scale);
-            for (const { pixels } of drawn) details.check?.(pixels, scale);
+            for (const { pixels } of drawn) details.check?.(pixels, scale, expected);
             entry.passes = drawn.map(({ passes }) => passes);
             // What the browser was asked for, which counts the passes inside the renderer too.
             entry.rendered = drawn[0].rendered;

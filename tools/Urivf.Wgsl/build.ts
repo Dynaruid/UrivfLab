@@ -31,7 +31,7 @@ const output = path.join(cli, 'compiler');
 const state = path.join(cli, '.cache/compiler-build.json');
 const vertex = 'assets/shaders/fullscreen.vert.glsl';
 const modules = [
-  ...['compiler', 'generate', 'run-naga', 'sksl', 'webgl2'].map((name) =>
+  ...['compiler', 'generate', 'glsl', 'run-naga', 'sksl', 'webgl2'].map((name) =>
     path.join(tool, name + '.ts'),
   ),
   // The effect serializer the renderers use, which the compiler checks its layouts with.

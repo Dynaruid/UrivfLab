@@ -20,7 +20,8 @@ import type { Canvas } from '@urivf/core/ui/canvas';
 import type { Matrix4 } from '@urivf/core/math/matrix4';
 import { BorderRadius } from '@urivf/core/framework/painting/border-radius';
 import { MatrixUtils } from '@urivf/core/framework/painting/matrix-utils';
-import inkSparkleShaderSource from '../assets/shaders/ink_sparkle.sksl';
+// The build writes this from assets/shaders/ink_sparkle.wgsl, Flutter's fragment shader in WGSL.
+import inkSparkleEffect from './effects/ink-sparkle.effect.ts';
 export interface InkSparkleOptions extends InkFactoryOptions {
   /** @dartType double? @dartTypeOrigin explicit */ readonly turbulenceSeed?: number | null;
 }
@@ -150,7 +151,7 @@ export class InkSparkle extends InteractiveInkFeature {
       1.5 + phase * -0.0066 * Math.sin(1.5 * 0.35),
       ...rotations.flatMap((value) => [Math.cos(value), Math.sin(value)]),
     ];
-    const shader = new RuntimeShader(inkSparkleShaderSource, uniforms),
+    const shader = new RuntimeShader(inkSparkleEffect, uniforms),
       paint = new Paint({ shader });
     canvas.save();
     try {

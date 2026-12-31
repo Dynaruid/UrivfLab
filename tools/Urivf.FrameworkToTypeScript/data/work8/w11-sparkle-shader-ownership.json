@@ -1,19 +1,26 @@
 {
-  "schema": "nelyx.w11-sparkle-shader-ownership/v1",
+  "schema": "urivf.w11-sparkle-shader-ownership/v2",
   "revision": "71e4717a61786faab4c7aa39825989305ed29e8a",
   "source": {
-    "file": ".tmp/work6/flutter-source/packages/flutter/lib/src/material/shaders/ink_sparkle.frag",
-    "sha256": "ed126d87b7df031187485bc37345a84aac211ee5efdeeb488ba28f6b0b817592"
+    "file": "packages/flutter/lib/src/material/shaders/ink_sparkle.frag",
+    "gitBlob": "f9f3ce6be3dd5b64ae79a7d86c525f4ed2c67aa6",
+    "sha256": "4dd56d9448e5a3589847a32117cb376849b42efb89d3025f3459be4e41467823"
   },
   "tool": {
-    "file": "tools/Nelyx.FrameworkToTypeScript/generate-ink-sparkle-shader.mjs",
-    "sha256": "c9b9eed1b5265de51b6aa8c2791dea5e186294b8c781b62931c647facbe61ee9"
+    "file": "tools/Urivf.FrameworkToTypeScript/generate-ink-sparkle-shader.ts",
+    "sha256": "cd1cb4b1f556301178eccd00c64e8ae77728b8200787804e30674641a3c1fbc4"
   },
-  "output": {
-    "file": "packages/material/assets/shaders/ink_sparkle.sksl",
-    "sha256": "f06d6c9e9e2a6ee1bfe9dd3f7f855ea3cb03c08bcf6383aedcff5f34b19e37f6"
-  },
+  "outputs": [
+    {
+      "file": "packages/material/assets/shaders/ink_sparkle.wgsl",
+      "sha256": "7780d6e99c1eae8594735d7147a9e77e1315ced76aedd17eba36b59aadb849a8"
+    },
+    {
+      "file": "packages/material/assets/shaders/ink_sparkle.effect.json",
+      "sha256": "0bb9e2cbfbf2581c49fd8ab8d7e988dee9bd5f86910716df030e3d8af0ed2a7c"
+    }
+  ],
   "license": "BSD-3-Clause",
   "notice": "packages/material/licenses/Flutter-LICENSE.md",
-  "scope": "Finite GLSL spelling/entrypoint and four scalar uniform-alias substitutions; all functions/expressions and 28 scalar uniform ordering retained. Explicit generated owner; refuse edited output. Canonical package SkSL asset embedded by the product build; no runtime converter or scratch dependency."
+  "scope": "Finite GLSL to WGSL conversion of this one file: type and constructor spelling, the uniforms as one parameter block in location order, four scalar uniform aliases read in place, GLSL mod as a floor remainder, reassigned parameters and locals as variables, the fragment coordinate as the local point. All functions and expressions and the order of the 28 floats are retained. The package build writes SkSL and the GPU pass from the WGSL; no SkSL is kept, and no build reads the Flutter checkout."
 }

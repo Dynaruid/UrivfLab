@@ -71,7 +71,6 @@ export function packageBuildInputs(root, directory, scripts) {
       return [name, fs.existsSync(directory) ? hashTree(directory) : null];
     },
   );
-  const shaders = path.join(directory, 'assets', 'shaders');
   // The key names its files from the workspace: it is the same wherever the workspace is and
   // however the path to it is spelled.
   const name = (file) => path.relative(root, file).replaceAll('\\', '/');
@@ -85,7 +84,6 @@ export function packageBuildInputs(root, directory, scripts) {
     manifest,
     sources: parsed.fileNames.sort().map((file) => [name(file), sha256(file)]),
     dependencies: [...typeInputs].sort(([a], [b]) => a.localeCompare(b)),
-    shaders: fs.existsSync(shaders) ? hashTree(shaders) : [],
     scripts: scripts.map((file) => sha256(file)),
   };
   return { parsed, publicExports, key: fingerprint(inputs) };

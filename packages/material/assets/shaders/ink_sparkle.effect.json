@@ -1,0 +1,15 @@
+{
+  "schema": 2,
+  "assetId": "InkSparkle",
+  "source": "ink_sparkle.wgsl",
+  "entryPoint": "ink_sparkle",
+  "requiredBackends": [
+    "webgpu-fragment",
+    "skia-runtime"
+  ],
+  "skia": {
+    "entryPoint": "ink_sparkle_local",
+    "coordinates": "local",
+    "children": []
+  }
+}

@@ -1,6 +1,12 @@
 {
-  "schema": 1,
-  "assetId": "SandCounterpart",
+  "schema": 2,
+  "assetId": "Sand",
+  "source": "sand.wgsl",
   "entryPoint": "sand",
-  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+  "requiredBackends": ["webgpu-fragment", "skia-runtime"],
+  "skia": {
+    "entryPoint": "sand_local",
+    "coordinates": "local",
+    "children": []
+  }
 }

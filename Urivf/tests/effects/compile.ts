@@ -4,7 +4,9 @@ import path from 'node:path';
 import type { ServerResponse } from 'node:http';
 import { compileEffect } from '../../../tools/Urivf.Wgsl/compiler.ts';
 
-export async function testEffect(name: 'probe' | 'quadrants') {
+const names = ['probe', 'quadrants', 'white'] as const;
+
+export async function testEffect(name: (typeof names)[number]) {
   const base = path.join(import.meta.dirname, name);
   const signal = AbortSignal.timeout(1_200_000);
   return (await compileEffect(base + '.wgsl', base + '.effect.json', signal)).effect;
@@ -12,7 +14,6 @@ export async function testEffect(name: 'probe' | 'quadrants') {
 
 /** What a browser test's server asks first: answers `/effects/<name>.json`. */
 export async function effectRequests() {
-  const names = ['probe', 'quadrants'] as const;
   const effects = await Promise.all(names.map(testEffect));
   const files = new Map(
     effects.map((effect, index) => ['/effects/' + names[index] + '.json', JSON.stringify(effect)]),

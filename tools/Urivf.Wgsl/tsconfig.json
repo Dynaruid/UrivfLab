@@ -14,5 +14,9 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["*.ts", "../../Urivf/tests/effects/*.ts"]
+  "include": [
+    "*.ts",
+    "../../Urivf/tests/effects/*.ts",
+    "../Urivf.FrameworkToTypeScript/generate-ink-sparkle-shader.ts"
+  ]
 }

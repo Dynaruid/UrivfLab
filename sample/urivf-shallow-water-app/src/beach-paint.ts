@@ -5,13 +5,12 @@ import type { Size } from '@urivf/core/ui/geometry';
 import { Paint } from '@urivf/core/ui/paint';
 import { Path } from '@urivf/core/ui/path';
 import { Gradient, RuntimeShader } from '@urivf/core/ui/shader';
-import sandSource from '../assets/shaders/sand.sksl?raw';
-import floatSource from '../assets/shaders/float.sksl?raw';
 import type { Beach } from './beach.ts';
-import { floatCounterpart, sandCounterpart } from './sksl-counterparts.ts';
+import floatEffect from './effects/float.effect.ts';
+import sandEffect from './effects/sand.effect.ts';
 
 export class SandPainter extends CustomPainter {
-  private readonly sand = new Paint({ shader: new RuntimeShader(sandSource, [], sandCounterpart) });
+  private readonly sand = new Paint({ shader: new RuntimeShader(sandEffect, []) });
   override paint(canvas: Canvas, size: Size): void {
     canvas.drawRect({ x: 0, y: 0, ...size }, this.sand);
   }
@@ -118,11 +117,8 @@ export class FloatPainter extends CustomPainter {
     canvas.drawRect(
       { x: 0, y: 0, ...size },
       new Paint({
-        shader: new RuntimeShader(
-          floatSource,
-          [size.width / 2, +this.lamp, this.angle, +this.lit],
-          floatCounterpart,
-        ),
+        // Radius, kind (0 is the ring), rotation and lamp power.
+        shader: new RuntimeShader(floatEffect, [size.width / 2, +this.lamp, this.angle, +this.lit]),
       }),
     );
   }

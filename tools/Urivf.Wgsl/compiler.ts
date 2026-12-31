@@ -11,6 +11,7 @@ import {
   type EffectAsset,
   type WgslEffectAsset,
 } from '../../Urivf/src/ui/webgl2-effect.ts';
+import { compactFragment } from './glsl.ts';
 import { compileNaga, type SkiaDefinition, type SkiaOutput } from './sksl.ts';
 import { profile, vertex, reflectWebgl2, reflectWgsl } from './webgl2.ts';
 
@@ -303,10 +304,9 @@ export async function compileEffect(
       target = profile;
       const glsl = await translate(source, entryPoint, signal);
       const bindings = reflectWebgl2(source, entryPoint, glsl);
-      const fragment = glsl.replace(
-        '#version 300 es\n',
-        '#version 300 es\nlayout(std140) uniform;\n',
-      );
+      const whole = glsl.replace('#version 300 es\n', '#version 300 es\nlayout(std140) uniform;\n');
+      // Schema 1 keeps the translation as Naga writes it.
+      const fragment = def.schema === 2 ? compactFragment(whole) : whole;
       pass = { ...base, wgsl: source, webgl2: { vertex, fragment, bindings } };
     } else if (gpu) {
       target = gpuProfile;

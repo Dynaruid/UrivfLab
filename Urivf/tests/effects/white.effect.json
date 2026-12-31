@@ -1,0 +1,11 @@
+{
+  "schema": 2,
+  "source": "white.wgsl",
+  "assetId": "White",
+  "entryPoint": "white",
+  "requiredBackends": ["skia-runtime"],
+  "skia": {
+    "coordinates": "local",
+    "children": []
+  }
+}

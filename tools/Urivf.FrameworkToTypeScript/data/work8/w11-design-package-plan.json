@@ -341706,13 +341706,26 @@
         "qualification": "Resolved definition/public alias/import inventory; feature qualification is separate"
       },
       {
-        "file": "packages/material/assets/shaders/ink_sparkle.sksl",
-        "sha256": "f06d6c9e9e2a6ee1bfe9dd3f7f855ea3cb03c08bcf6383aedcff5f34b19e37f6",
+        "file": "packages/material/assets/shaders/ink_sparkle.wgsl",
+        "sha256": "7780d6e99c1eae8594735d7147a9e77e1315ced76aedd17eba36b59aadb849a8",
         "role": "canonical-runtime-shader-asset",
         "ownership": "generated-asset-with-pinned-source-and-edit-guard",
         "publicSubpaths": [],
         "coreImports": [],
         "relativeDependencies": [],
+        "exportedDefinitions": [],
+        "qualification": "Resolved definition/public alias/import inventory; feature qualification is separate"
+      },
+      {
+        "file": "packages/material/assets/shaders/ink_sparkle.effect.json",
+        "sha256": "0bb9e2cbfbf2581c49fd8ab8d7e988dee9bd5f86910716df030e3d8af0ed2a7c",
+        "role": "canonical-runtime-shader-asset",
+        "ownership": "generated-asset-with-pinned-source-and-edit-guard",
+        "publicSubpaths": [],
+        "coreImports": [],
+        "relativeDependencies": [
+          "packages/material/assets/shaders/ink_sparkle.wgsl"
+        ],
         "exportedDefinitions": [],
         "qualification": "Resolved definition/public alias/import inventory; feature qualification is separate"
       },
@@ -341745,7 +341758,7 @@
         ],
         "relativeDependencies": [
           "packages/material/src/ink-feature.ts",
-          "packages/material/assets/shaders/ink_sparkle.sksl"
+          "packages/material/assets/shaders/ink_sparkle.effect.json"
         ],
         "exportedDefinitions": [
           "InkSparkleOptions",

@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Intentionally undefined identifier for the Graphite compilation failure test.
-half4 main(float2 p) {
-  return nothing;
-}

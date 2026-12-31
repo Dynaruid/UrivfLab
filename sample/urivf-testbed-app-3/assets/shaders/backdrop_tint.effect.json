@@ -1,0 +1,7 @@
+{
+  "schema": 2,
+  "assetId": "BackdropTint",
+  "source": "backdrop_tint.wgsl",
+  "entryPoint": "shade",
+  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+}

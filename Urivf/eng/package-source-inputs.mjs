@@ -2,7 +2,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readPublicExports, verifyPublicOutput } from './public-entries.mjs';
-import { staleShaderAsset } from './shader-assets.mjs';
 import { stalePackageEffect } from '../../tools/Urivf.Wgsl/build.ts';
 const inside = (root, file) => {
   const relative = path.relative(root, file);
@@ -13,8 +12,8 @@ const inside = (root, file) => {
 };
 
 /**
- * Check effect modules against their WGSL, then captured TypeScript, those modules among it, and
- * embedded SkSL before publishing an archive to a runner.
+ * Check effect modules against their WGSL, then captured TypeScript, those modules among it,
+ * before publishing an archive to a runner.
  */
 export async function verifyPackageSourceInputs(directory) {
   const root = fs.realpathSync(directory),
@@ -72,9 +71,6 @@ export async function verifyPackageSourceInputs(directory) {
         fail('source escapes its package or is absent: ' + path.relative(root, file));
       if (fs.readFileSync(source, 'utf8') !== map.sourcesContent[0])
         fail('source differs from emitted map: ' + path.relative(root, file));
-      const staleShader = staleShaderAsset(root, source, map.sourcesContent[0], file);
-      if (staleShader)
-        fail('shader differs from emitted source: ' + path.relative(root, staleShader));
       modules++;
     }
   };

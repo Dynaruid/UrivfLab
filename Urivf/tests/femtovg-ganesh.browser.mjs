@@ -70,6 +70,10 @@ const femtovgAllowed = {
   // third value is what WebGPU and WebGL2 may differ by, 2 elsewhere: a column of pixels whose
   // centers lie on the border of two levels falls to either.
   'variable blurs': [350, 2.6, 5],
+  // The pass is blended over the frame, which rounds a level away from Skia's draw at most.
+  'ink wave': [0, 0.6],
+  // Sparkles fall on other pixels in each renderer and API; the page holds their light instead.
+  'ink sparkle': [1800, 3, 96],
 };
 /**
  * Graphite is Skia as Ganesh is: text, images, colors and shadows are the same to rounding. The
@@ -99,6 +103,9 @@ const graphiteAllowed = {
   'bounded blurs': [0, 0.1],
   'variable blurs': [0, 0.1],
   'turned blurs': [20, 0.1],
+  'ink wave': [0, 0.1],
+  // The same SkSL as Ganesh, and yet WebGPU rounds the noise of the sparkles to other pixels.
+  'ink sparkle': [1800, 3],
 };
 const allowed = { femtovg: femtovgAllowed, graphite: graphiteAllowed }[renderer];
 assert.ok(allowed, 'unknown renderer ' + renderer);

@@ -22,7 +22,6 @@ import { EngineViewResources } from '/Urivf/sdk/dist/backends/browser/engine/res
 import { EngineTextService } from '/Urivf/sdk/dist/backends/browser/engine/text.js';
 import { femtovg } from '/Urivf/sdk/dist/backends/browser/femtovg/backend.js';
 import { graphite } from '/Urivf/sdk/dist/backends/browser/graphite/backend.js';
-import { loadSkSL } from './effects/sksl.mjs';
 
 // The memory of each module, taken as it is instantiated, for what text keeps in it. Graphite
 // runs more than one: Skia, once for each device and once without one, whose memory is
@@ -746,7 +745,8 @@ async function refusals(runtime, api, probe) {
   return { unsupported, sizes, maxDimension: surface.maxDimension };
 }
 
-let whiteSource;
+/** A paint with SkSL and no other program. */
+let white;
 
 /** Draws what the renderer refuses for want of the program it needs. */
 function drawUndrawable(c, probe, bounds) {
@@ -761,7 +761,7 @@ function drawUndrawable(c, probe, bounds) {
     c.restore();
     return;
   }
-  const shader = new RuntimeShader(whiteSource, []);
+  const shader = new RuntimeShader(white, []);
   c.drawRect(bounds, new Paint({ shader }));
 }
 
@@ -3558,7 +3558,7 @@ try {
   results.codecs = await codecs(runtime);
   const probe = await (await fetch('/effects/probe.json')).json();
   const quadrants = await (await fetch('/effects/quadrants.json')).json();
-  if (engine === femtovg) whiteSource = await loadSkSL('white');
+  if (engine === femtovg) white = await (await fetch('/effects/white.json')).json();
   const fonts = await loadFonts();
   // A picture of a blurred shape is femtovg's own; Skia blurs shapes itself.
   const steps = {

@@ -46,10 +46,14 @@ node --test --test-timeout=1200000 tools/Urivf.Wgsl/compiler.test.mjs tools/Uriv
 | [probe](../../Urivf/tests/effects/probe.effect.json) | `local`과 자식 하나를 사용한다. GPU 패스는 아래에서 위로 증가하는 UV를 픽셀 중심에 맞춰 로컬 좌표로 변환한다. | WGSL, GLSL, SkSL과 행렬·배율 배치 |
 | [bounded_blur](../../Urivf/assets/shaders/bounded_blur.effect.json) | `local`과 자식 하나를 사용한다. 두 진입점이 `blur_at`을 함께 호출하고 경계 판정의 보정값만 다르게 넘긴다. | WGSL, SkSL과 float 9개 |
 | [backdrop_mix](../../Urivf/assets/shaders/backdrop_mix.effect.json) | `local`과 자식 둘을 사용한다. 원본이 먼저, 필터 결과가 다음이다. | SkSL과 불투명도 float 1개 |
+| [ink_sparkle](../../packages/material/assets/shaders/ink_sparkle.effect.json) | `local`만 쓰는 페인트다. WGSL은 [Flutter 변환기](../Urivf.FrameworkToTypeScript/generate-ink-sparkle-shader.ts)가 쓴다. | WGSL, SkSL과 Flutter 순서의 float 28개 |
+| [tint](../../sample/urivf-testbed-app-3/assets/shaders/tint.effect.json) | `local`과 자식 하나를 쓰는 레이어 필터다. | WGSL, SkSL과 float 1개 |
 
 `skia.children`의 각 원소는 입력 텍스처 이름 `name`과 그 이미지 전용 샘플 함수 `sample`을 지정한다. 함수는 로컬 좌표를 받아 이미지별 UV 변환과 경계 처리를 거쳐 원래 샘플 또는 투명색을 돌려준다. 색상 계산은 호출자에 둔다. SkSL은 이 함수의 호출을 해당 자식의 `eval(point)`로 옮긴다. 자식 셰이더가 로컬 행렬과 타일 모드를 적용한다. 두 번째 텍스처의 슬롯은 `0/3`이고 두 자식 합성은 Skia 전용이다.
 
 SkSL은 선택한 함수와 그 하위 함수만 출력한다. f32 벡터·행렬, i32, bool, 분기와 정수 상수 범위에서 `++` 또는 `--`로 진행하는 `for`를 지원한다. `1/0` 구조체의 f32 스칼라·벡터·행렬을 선언 순서와 열 순서로 펼친다. `skia.source`가 SkSL이며 `skia.bindings`에 자식 순서, WGSL 바이트 오프셋, float 시작 인덱스와 개수가 들어 있다. GPU와 공유하는 효과는 바이트와 float 직렬화를 각각 검사한다.
+
+schema 2의 WebGL2 GLSL은 [glsl.ts](glsl.ts)가 줄여서 쓴다. `main`에서 닿지 않는 함수를 지우고, uniform 블록의 인스턴스 이름을 짧게 바꾸고, 공백을 뺀다. 한 원본에 진입점이 여럿이거나 Skia 함수가 따로 있어도 각 효과에는 자기가 쓰는 코드만 남는다. 프레임에 실리는 WebGL2 효과의 한도 16,384자는 이 결과로 잰다. 블록과 sampler의 이름·슬롯은 `webgl2-bindings.json`에 적힌 그대로다. schema 1의 출력은 바꾸지 않는다. `check-webgl2.ts`는 두 출력이 같은 픽셀을 그리는지 Chromium에서 확인한다.
 
 ## 엔진 내부 모듈
 

@@ -1,7 +1,6 @@
 import ts from 'typescript';
 import fs from 'node:fs';
 import path from 'node:path';
-import { shaderAssetImports } from './shader-assets.mjs';
 import { buildWebBento, bentoBuildInputs, bentoOutput } from './build-bento.mjs';
 import { buildWebFemtovg, femtovgBuildInputs } from './build-femtovg.mjs';
 import { buildGraphiteRuntime } from './build-graphite.mjs';
@@ -79,7 +78,6 @@ export function buildPackage(name, signal) {
       import.meta.filename,
       path.join(import.meta.dirname, 'package-build-inputs.mjs'),
       path.join(import.meta.dirname, 'public-entries.mjs'),
-      path.join(import.meta.dirname, 'shader-assets.mjs'),
       path.join(import.meta.dirname, 'build-mode-reads.mjs'),
       path.join(root, 'Urivf/sdk/tooling/contracts/src/typescript-compiler.cjs'),
     ]);
@@ -227,7 +225,7 @@ export function buildPackage(name, signal) {
   }
   function compile(config, options) {
     // Native TS 7 is the type check. The compatibility API then performs the
-    // shader/declaration AST transforms and emit with noCheck, so it resolves only
+    // build-mode/declaration AST transforms and emit with noCheck, so it resolves only
     // the types that declarations need.
     const nativeConfig = path.join(staged, 'native-check.json');
     try {
@@ -265,11 +263,7 @@ export function buildPackage(name, signal) {
         }),
       );
     const emitted = program.emit(undefined, undefined, undefined, false, {
-      before: [
-        buildModeReads(program, path.join(root, 'Urivf')),
-        shaderAssetImports(sdk),
-        declarationImportPaths,
-      ],
+      before: [buildModeReads(program, path.join(root, 'Urivf')), declarationImportPaths],
       afterDeclarations: [declarationImportPaths],
     });
     if (emitted.emitSkipped) throw new Error('SDK emit skipped');

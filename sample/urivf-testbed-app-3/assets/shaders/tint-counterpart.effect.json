@@ -1,6 +1,0 @@
-{
-  "schema": 1,
-  "assetId": "TintCounterpart",
-  "entryPoint": "tint",
-  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
-}

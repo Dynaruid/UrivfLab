@@ -1,6 +1,12 @@
 {
-  "schema": 1,
+  "schema": 2,
+  "source": "quadrants.wgsl",
   "assetId": "Quadrants",
   "entryPoint": "quadrants",
-  "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
+  "requiredBackends": ["webgl2-fragment", "webgpu-fragment", "skia-runtime"],
+  "skia": {
+    "coordinates": "local",
+    "entryPoint": "quadrants_local",
+    "children": []
+  }
 }

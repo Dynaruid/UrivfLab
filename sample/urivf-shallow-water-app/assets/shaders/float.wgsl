@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The WGSL counterpart of float.sksl, for renderers that cannot run SkSL. Its parameter block
-// holds the SkSL uniforms in order; the frame block gives the local point of each pixel.
+// A life ring or a lamp buoy seen from above, a paint. Skia starts at `float_local`; the pass
+// takes the local point of each output pixel from the frame block.
 struct Frame {
     input_size: vec2u,
     output_size: vec2u,
@@ -20,10 +20,9 @@ fn local_point(uv: vec2f) -> vec2f {
     return frame.origin + vec2f(uv.x, 1.0 - uv.y) * vec2f(frame.output_size) / frame.scale;
 }
 
-@fragment
-fn float_body(@location(0) uv: vec2f) -> @location(0) vec4f {
+fn float_local(pos: vec2f) -> vec4f {
     let body = parameters.body;
-    let q = local_point(uv) / body.x - 1.0;
+    let q = pos / body.x - 1.0;
     let c = cos(body.z);
     let s = sin(body.z);
     let p = vec2f(c*q.x + s*q.y, -s*q.x + c*q.y);
@@ -56,4 +55,9 @@ fn float_body(@location(0) uv: vec2f) -> @location(0) vec4f {
         col = mix(col, vec3f(0.42, 0.32, 0.18) + bevel * 0.14, cage * (1.0 - smoothstep(0.8, 0.86, r)));
     }
     return vec4f(col * mask, mask);
+}
+
+@fragment
+fn float_body(@location(0) uv: vec2f) -> @location(0) vec4f {
+    return float_local(local_point(uv));
 }

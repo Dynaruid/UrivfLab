@@ -1,6 +1,7 @@
 {
-  "schema": 1,
+  "schema": 2,
   "assetId": "ShallowWater",
+  "source": "shallow-water.wgsl",
   "entryPoint": "shade",
   "requiredBackends": ["webgl2-fragment", "webgpu-fragment"]
 }
