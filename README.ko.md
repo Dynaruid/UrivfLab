@@ -36,7 +36,7 @@ npm run run "--" --target windows
 
 ### 렌더 프로필 비교
 
-Testbed 3의 웹 주소에 `?profile=palettev-webgpu&renderMode=direct`, `?profile=palettev-webgl2&renderMode=direct` 또는 `?profile=graphite-webgpu&renderMode=direct`를 붙입니다. 쿼리를 지우고 다시 열면 기본 Ganesh로 돌아갑니다. 다른 앱은 package.json의 `urivf.renderProfiles`를 아래처럼 지정하고 다시 빌드합니다. 첫 항목이 기본값이며 설정을 생략하면 Ganesh만 공급합니다. 샘플은 네 프로필을 모두 선언하고, `urivf create`로 만든 앱은 `ganesh-webgl2`와 `graphite-webgpu`를 선언합니다. `graphite-webgpu`가 있는 샘플을 빌드하면 Skia를 컴파일합니다. WASI SDK는 없으면 빌드가 내려받고, [나머지 도구](Urivf/engine/graphite-web/README.ko.md#빌드와-테스트)는 미리 설치해야 합니다. 이 도구 없이 빌드하려면 샘플 목록에서 `graphite-webgpu`를 지웁니다.
+Testbed 3의 웹 주소에 `?profile=palettev-webgpu&renderMode=direct`, `?profile=palettev-webgl2&renderMode=direct` 또는 `?profile=graphite-webgpu&renderMode=direct`를 붙입니다. 쿼리를 지우고 다시 열면 기본 Ganesh로 돌아갑니다. 다른 앱은 package.json의 `urivf.renderProfiles`를 아래처럼 지정하고 다시 빌드합니다. 첫 항목이 기본값이며 설정을 생략하면 Ganesh만 공급합니다. 샘플은 네 프로필을 모두 선언하고, `urivf create`로 만든 앱은 `ganesh-webgl2`와 `graphite-webgpu`를 선언합니다. `graphite-webgpu`의 Skia는 npm 패키지에 빌드되어 있어, 위에 적은 것 말고 더 설치할 도구가 없습니다. [빌드 과정](Urivf/engine/graphite-web/README.ko.md#빌드와-테스트)
 
 ```json
 { "renderProfiles": ["ganesh-webgl2", "palettev-webgpu", "palettev-webgl2", "graphite-webgpu"] }

@@ -48,11 +48,12 @@ Impeller's `ContentContext` are (`src/renderer/wgpu/pipelines.rs`).
 - `PipelineLibrary` keeps the pipelines made so far by kind and options, 512 at most, and
   lets go of those not drawn with for the longest.
 - `made_ahead` lists 87 pipelines for the format of a screen: the default variant of every
-  kind, and the variants apps draw with most. `WGPURenderer::warm` asks the device for each
-  and keeps none. It is for a device whose owner has the pipelines compiled beside the
-  frames and hands the compiled one back when a draw asks, as the engine does on WebGPU.
-  On WebGL2 wgpu 31 links one program for each pipeline, so the engine does not call it
-  there.
+  kind, and the variants apps draw with most. The forty at the head are what the first screen
+  of an app draws with, and the engine holds the first frame until those are compiled.
+  `WGPURenderer::warm` asks the device for each in that order and keeps none. It is for a
+  device whose owner has the pipelines compiled beside the frames and hands the compiled one
+  back when a draw asks, as the engine does on WebGPU. On WebGL2 wgpu 31 links one program for
+  each pipeline, so the engine does not call it there.
 
 What a frame draws is the same as with femtovg: the same pipelines are made, with the same
 states.

@@ -36,7 +36,7 @@ Compatible `build()` edits in app-owned TypeScript widgets reload in the current
 
 ### Compare render profiles
 
-Append `?profile=palettev-webgpu&renderMode=direct`, `?profile=palettev-webgl2&renderMode=direct` or `?profile=graphite-webgpu&renderMode=direct` to the Testbed 3 Web URL. Clear the query and reload to return to Ganesh. In another app, set `urivf.renderProfiles` in package.json and rebuild. The first entry is the default. Omitting the list ships Ganesh alone. The samples list all four profiles, and an app made by `urivf create` lists `ganesh-webgl2` and `graphite-webgpu`. Building a sample that lists `graphite-webgpu` compiles Skia. The build downloads the WASI SDK when it is absent and needs [a few other tools](Urivf/engine/graphite-web/README.md#build-and-test). Remove `graphite-webgpu` from the sample's list to build without them.
+Append `?profile=palettev-webgpu&renderMode=direct`, `?profile=palettev-webgl2&renderMode=direct` or `?profile=graphite-webgpu&renderMode=direct` to the Testbed 3 Web URL. Clear the query and reload to return to Ganesh. In another app, set `urivf.renderProfiles` in package.json and rebuild. The first entry is the default. Omitting the list ships Ganesh alone. The samples list all four profiles, and an app made by `urivf create` lists `ganesh-webgl2` and `graphite-webgpu`. `graphite-webgpu` needs no tools beyond those above, because its Skia comes built in an npm package. [What the build does](Urivf/engine/graphite-web/README.md#build-and-test)
 
 ```json
 { "renderProfiles": ["ganesh-webgl2", "palettev-webgpu", "palettev-webgl2", "graphite-webgpu"] }
