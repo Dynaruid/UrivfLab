@@ -16,6 +16,7 @@ mod paint;
 mod clips;
 mod pictures;
 mod plan;
+mod reduced;
 mod scene;
 mod shadow;
 mod spares;

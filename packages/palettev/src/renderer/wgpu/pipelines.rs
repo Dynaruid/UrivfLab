@@ -435,17 +435,18 @@ pub(super) fn made_ahead(screen: wgpu::TextureFormat) -> Vec<(PipelineKind, Pipe
         }
     }
     // An image or a layer drawn to the screen with another blend.
+    let with = |kind: Kind, target, blend: wgpu::BlendState, stencil: bool, clip| {
+        let (kind, options) = variant(kind, target, stencil, clip);
+        (
+            kind,
+            PipelineOptions {
+                blend: Some(blend),
+                ..options
+            },
+        )
+    };
     let blended = |stencil: bool, clip| {
-        [DESTINATION_OUT, LIGHTER].map(|blend| {
-            let (kind, options) = variant(Kind::Triangles, targets[0], stencil, clip);
-            (
-                kind,
-                PipelineOptions {
-                    blend: Some(blend),
-                    ..options
-                },
-            )
-        })
+        [DESTINATION_OUT, LIGHTER].map(|blend| with(Kind::Triangles, targets[0], blend, stencil, clip))
     };
     blended(false, NONE).into_iter().for_each(&mut add);
     // Concave fills and strokes that overlap themselves, and what is drawn in the same pass.
@@ -472,6 +473,16 @@ pub(super) fn made_ahead(screen: wgpu::TextureFormat) -> Vec<(PipelineKind, Pipe
         }
     }
     blended(false, MASK).into_iter().for_each(&mut add);
+    // A backdrop mixed with the content under a mask, as an opening menu's: a quad takes its share of the
+    // content out, and a convex fill adds the backdrop's.
+    for stencil in [false, true] {
+        add(with(Kind::Triangles, targets[0], DESTINATION_OUT, stencil, MASK));
+        add(with(Kind::Strip, targets[0], LIGHTER, stencil, MASK));
+    }
+    // Glyphs added to what is under them in a texture, as the dark subtitle of a menu item is.
+    for stencil in [false, true] {
+        add(with(Kind::Triangles, targets[1], LIGHTER, stencil, NONE));
+    }
     // The default variant of every kind left: a clear, the first draw of a backdrop blur, the clip plane.
     for kind in Kind::ALL {
         add((kind, kind.default_options(screen)));
@@ -914,7 +925,7 @@ mod pipeline_kind_tests {
     #[test]
     fn the_pipelines_made_ahead() {
         let list = made_ahead(SCREEN);
-        assert_eq!(list.len(), 87);
+        assert_eq!(list.len(), 92);
         for (index, variant) in list.iter().enumerate() {
             assert!(!list[..index].contains(variant), "{variant:?} is made twice");
         }
@@ -925,17 +936,37 @@ mod pipeline_kind_tests {
             .iter()
             .filter(|(kind, options)| options.blend != kind.writes_color().then_some(SOURCE_OVER))
             .map(|&(kind, options)| {
-                assert!(!options.texture_target && !options.clip_shape);
-                (kind, options.stencil, options.clip_mask, options.blend)
+                assert!(!options.clip_shape);
+                (
+                    kind,
+                    options.texture_target,
+                    options.stencil,
+                    options.clip_mask,
+                    options.blend,
+                )
             })
             .collect();
         // On the screen: in a pass without a stencil, in one with, and under a coverage mask.
         let quads = |stencil, clip_mask| {
-            [DESTINATION_OUT, LIGHTER].map(|blend| (PipelineKind::Triangles, stencil, clip_mask, Some(blend)))
+            [DESTINATION_OUT, LIGHTER].map(|blend| (PipelineKind::Triangles, false, stencil, clip_mask, Some(blend)))
         };
+        // And a backdrop under a mask, whose picture is a convex fill. In a texture: glyphs.
+        let mixed = [
+            (PipelineKind::Strip, false, false, true, Some(LIGHTER)),
+            (PipelineKind::Triangles, false, true, true, Some(DESTINATION_OUT)),
+            (PipelineKind::Strip, false, true, true, Some(LIGHTER)),
+            (PipelineKind::Triangles, true, false, false, Some(LIGHTER)),
+            (PipelineKind::Triangles, true, true, false, Some(LIGHTER)),
+        ];
         assert_eq!(
             blended,
-            [quads(false, false), quads(true, false), quads(false, true)].concat()
+            [
+                &quads(false, false)[..],
+                &quads(true, false),
+                &quads(false, true),
+                &mixed
+            ]
+            .concat()
         );
         // The two a first frame draws with come with what else it draws with.
         assert_eq!(

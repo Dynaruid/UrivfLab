@@ -358,14 +358,7 @@ pub fn image_filter(rows: &[Record], scale: f64) -> Result<Option<Filter>, Refus
         | code::ERODE => {
             reader.at = 0;
             let steps = sized(reader.chain(0)?);
-            let padding = steps
-                .iter()
-                .filter(|step| step.program == GAUSSIAN_BLUR)
-                .map(|step| match &step.payload {
-                    Payload::Floats(values) => 3.0 * f64::from(values[0]),
-                    Payload::Bytes(_) => 0.0,
-                })
-                .sum();
+            let padding = blur_reach(&steps);
             Filter::Effect(Effect {
                 steps,
                 added: Vec::new(),
@@ -559,6 +552,18 @@ pub fn gaussian(sigma_x: f64, sigma_y: f64, scale: f64) -> Vec<Step> {
             resolution,
         });
     smaller.chain(blurs).collect()
+}
+
+/// Local units the Gaussian steps of a chain read past a result, three sigmas each. A blur is a
+/// step along x and one along y, which reach past it side by side and not one after the other.
+fn blur_reach(steps: &[Step]) -> f64 {
+    let mut reach = [0.0; 2];
+    for step in steps {
+        if let (GAUSSIAN_BLUR, Payload::Floats(values)) = (step.program, &step.payload) {
+            reach[usize::from(values[1] > 0.0)] += 3.0 * f64::from(values[0]);
+        }
+    }
+    reach[0].max(reach[1])
 }
 
 /// The steps of a composed filter at the sizes they run at: once a blur has drawn its input
@@ -855,7 +860,7 @@ mod tests {
         };
         let programs: Vec<u32> = effect.steps.iter().map(|step| step.program).collect();
         assert_eq!(programs, [COLOR_MATRIX, GAUSSIAN_BLUR, GAUSSIAN_BLUR]);
-        assert_eq!(effect.padding, 30.0);
+        assert_eq!(effect.padding, 15.0);
         assert_eq!(effect.bounds, None);
     }
 
@@ -905,7 +910,7 @@ mod tests {
                 (blur, 0.0625)
             ]
         );
-        assert_eq!(effect.padding, 186.0);
+        assert_eq!(effect.padding, 93.0);
         let rows = [compose(), row(22, &[1.0, 1.0], 0, 0, 0.0), blur_of(30.0)];
         let Some(Filter::Effect(effect)) = super::image_filter(&rows, 2.0).unwrap() else {
             panic!("expected an effect");

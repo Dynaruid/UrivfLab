@@ -14,6 +14,10 @@
 //! (`stamps.rs`). The picture is what palettev would have composited: the same layer, drawn at
 //! the same place among its pixels.
 //!
+//! A wide blur of one shape is drawn small, blurred there and stretched over its place
+//! (`reduced.rs`), in textures that go from frame to frame (`Reductions`). They are drawn
+//! before the scene, which then draws with them without leaving its own target.
+//!
 //! A picture that a later frame draws again without a change is drawn once more, into a texture
 //! the surface keeps, and from then on a frame puts that texture in place (`pictures.rs`). The
 //! frame chose so while it was staged; here the textures are made, drawn and destroyed.
@@ -44,6 +48,7 @@ use crate::geometry::FillRule;
 use crate::clips::{self, Around, Clips};
 use crate::pictures::{Ledger, Made};
 use crate::plan::{Area, Pass, Plan, PLAN_TEXTURES};
+use crate::reduced::Reduced;
 use crate::scene::Shape;
 use crate::spares::Spares;
 use crate::stamps::Stamps;
@@ -201,6 +206,10 @@ fn layer_blend(mix: Mix) -> palettev::BlendMode {
     }
 }
 
+/// The blurs of a list that are drawn small, by the step of each one's layer: the shape's
+/// texture, and that of its blur.
+type Small = HashMap<usize, [ImageId; 2]>;
+
 /// Puts the steps of a list on the canvas.
 struct Replay<'a> {
     canvas: &'a mut Canvas<WGPURenderer>,
@@ -214,6 +223,8 @@ struct Replay<'a> {
     lost: u32,
     /// The picture each blurred shape that has one is drawn from, by the step of its layer.
     kept: HashMap<usize, ImageId>,
+    /// The blurs drawn small before the list is.
+    small: Small,
     /// The textures the surface keeps of pictures, by the picture's identity.
     pictures: &'a HashMap<u32, Picture>,
     /// Puts the clips of a frame of the canvas by those of the frame before; `None` puts
@@ -301,14 +312,24 @@ impl Replay<'_> {
                     self.cuts -= 1;
                     self.canvas.restore();
                 }
-                Step::Layer(layer) => match self.kept.get(&(next - 1)) {
-                    Some(&picture) => {
+                Step::Layer(layer) => {
+                    let at = next - 1;
+                    if let Some(&picture) = self.kept.get(&at) {
                         self.stamp(layer, picture);
-                        // The shape and the end of its layer.
-                        next += 2;
+                    } else if let (Some(reduced), Some(&[_, blurred])) =
+                        (&layer.reduced, self.small.get(&at))
+                    {
+                        let Some(Step::Draw(draw)) = steps.get(next) else {
+                            continue;
+                        };
+                        self.stretch(layer, reduced, draw, blurred);
+                    } else {
+                        self.layer(layer);
+                        continue;
                     }
-                    None => self.layer(layer),
-                },
+                    // The shape and the end of its layer.
+                    next += 2;
+                }
                 Step::EndLayer => {
                     self.canvas.end_layer();
                     self.stores.pop();
@@ -378,6 +399,96 @@ impl Replay<'_> {
         let mut path = Path::new();
         path.rect(x, y, width, height);
         self.canvas.fill_path(&path, &paint.with_anti_alias(false));
+    }
+
+    /// Draws the shapes of the list's wide blurs into their small textures and blurs them
+    /// there. Call it before the list is drawn, while the canvas draws to the scene's target.
+    fn reduce(&mut self, steps: &[Step]) {
+        for (index, step) in steps.iter().enumerate() {
+            let Step::Layer(Layer {
+                reduced: Some(reduced),
+                blur: Some((deviation, _)),
+                ..
+            }) = step
+            else {
+                continue;
+            };
+            let (Some(&[shape, blurred]), Some(Step::Draw(draw))) =
+                (self.small.get(&index), steps.get(index + 1))
+            else {
+                continue;
+            };
+            let (width, height) = reduced.size();
+            self.canvas.set_render_target(RenderTarget::Image(shape));
+            self.canvas
+                .clear_rect(0, 0, width, height, Color::rgba(0, 0, 0, 0));
+            self.draw(&Draw {
+                transform: reduced.placed() * draw.transform,
+                // The blur of an opaque color keeps more of its steps. The color's own alpha
+                // comes with the stretched picture.
+                ink: match draw.ink {
+                    Ink::Solid(color) => Ink::Solid(color | 0xff00_0000),
+                    ref ink => ink.clone(),
+                },
+                alpha: 1.0,
+                // Its edges lie between two pixels here, if they did not on the target.
+                anti_alias: true,
+                ..draw.clone()
+            });
+            self.canvas.set_render_target(RenderTarget::Screen);
+            let sigma = (deviation / reduced.step) as f32;
+            self.canvas.filter_image(
+                blurred,
+                ImageFilter::GaussianBlur {
+                    sigma_x: sigma,
+                    sigma_y: sigma,
+                },
+                shape,
+            );
+        }
+    }
+
+    /// Stretches the small picture of a blur over its place, as the layer would have been
+    /// composited there, or over the part of it the blur's outline leaves.
+    fn stretch(&mut self, layer: &Layer, reduced: &Reduced, draw: &Draw, blurred: ImageId) {
+        let bounds = layer.bounds;
+        let cut = layer.scissor.map_or(bounds, |cut| cut.intersect(bounds));
+        self.cut(Some(cut));
+        self.canvas.set_global_alpha(1.0);
+        join(self.canvas, layer.blend);
+        let alpha = match draw.ink {
+            Ink::Solid(color) => (color >> 24) as f32 / 255.0,
+            _ => 1.0,
+        };
+        let area = reduced.area;
+        let [x, y, width, height] =
+            [area.x0, area.y0, area.width(), area.height()].map(|value| value as f32);
+        let paint = Paint::image(
+            blurred,
+            x,
+            y,
+            width,
+            height,
+            0.0,
+            alpha * draw.alpha * layer.opacity,
+        );
+        self.place(Affine::IDENTITY);
+        match &reduced.within {
+            Some(outline) => self.canvas.fill_path(
+                &path(&outline.shape),
+                &paint.with_fill_rule(rule(outline.rule)),
+            ),
+            None => {
+                let mut whole = Path::new();
+                whole.rect(
+                    bounds.x0 as f32,
+                    bounds.y0 as f32,
+                    bounds.width() as f32,
+                    bounds.height() as f32,
+                );
+                self.canvas.fill_path(&whole, &paint.with_anti_alias(false));
+            }
+        }
     }
 
     /// Puts the texture kept of a picture on its pixels, a pixel of it on each, under the cut
@@ -1007,6 +1118,9 @@ pub fn execute(
         passes.clips.end_frame();
     }
     gone.append(&mut passes.left);
+    // A scene that failed was not flushed.
+    passes.return_small();
+    gone.append(&mut passes.small.end_frame(KEEP_FRAMES));
     destroy_pictures(gone, Some(executor.renderer));
     executor.passes.images.end_frame(executor.renderer);
     if let Some(layers) = &executor.passes.layers {
@@ -1191,6 +1305,9 @@ pub struct GpuPasses {
     pub images: Images,
     layers: Option<LayerTextures>,
     stamps: Stamps<Stamp, Picture>,
+    /// The textures wide blurs are drawn small in, and those the scene being drawn uses.
+    small: Spares<Size, Picture>,
+    small_used: Vec<(Size, Picture)>,
     /// What is kept of the view's pictures, the texture of each, and the textures no longer
     /// kept that the frame being drawn may still use.
     ledger: Ledger,
@@ -1222,6 +1339,8 @@ impl GpuPasses {
             images: Images::default(),
             layers: LayerTextures::new(device),
             stamps: Stamps::new(STAMPS, STAMP_BYTES, KEEP_STAMPS),
+            small: Spares::default(),
+            small_used: Vec::new(),
             ledger: Ledger::default(),
             pictures: HashMap::new(),
             left: Vec::new(),
@@ -1420,8 +1539,22 @@ impl GpuPasses {
         // The names were the old canvas's.
         self.images.ids.clear();
         destroy_pictures(self.stamps.clear(), None);
+        destroy_pictures(self.all_small(), None);
         destroy_pictures(self.all_pictures(), None);
         Ok(())
+    }
+
+    /// The textures of wide blurs, which are no longer kept.
+    fn all_small(&mut self) -> Vec<Picture> {
+        self.return_small();
+        self.small.clear()
+    }
+
+    /// The scene that drew with the textures of wide blurs was flushed: the next may take them.
+    fn return_small(&mut self) {
+        for (size, picture) in self.small_used.drain(..) {
+            self.small.give(size, picture);
+        }
     }
 
     /// Lets go of the pictures of blurred shapes: the target they were made for is another.
@@ -1484,6 +1617,7 @@ impl Drop for GpuPasses {
     fn drop(&mut self) {
         // The canvas goes with the surface.
         destroy_pictures(self.stamps.clear(), None);
+        destroy_pictures(self.all_small(), None);
         destroy_pictures(self.all_pictures(), None);
     }
 }
@@ -1729,9 +1863,9 @@ impl GpuFrame<'_> {
                 }) else {
                     continue;
                 };
+                let small = self.small(made.list.steps())?;
                 let canvas = &mut *self.renderer;
                 canvas.set_size(size.0, size.1, 1.0);
-                canvas.clear_rect(0, 0, size.0, size.1, Color::rgba(0, 0, 0, 0));
                 let mut replay = Replay {
                     canvas,
                     images: images.into_iter(),
@@ -1739,11 +1873,16 @@ impl GpuFrame<'_> {
                     stores: Vec::new(),
                     lost: 0,
                     kept: HashMap::new(),
+                    small,
                     pictures: &self.passes.pictures,
                     clips: None,
                     size,
                     cuts: 0,
                 };
+                replay.reduce(made.list.steps());
+                replay
+                    .canvas
+                    .clear_rect(0, 0, size.0, size.1, Color::rgba(0, 0, 0, 0));
                 replay.run(made.list.steps());
                 lost += replay.lost;
                 self.held.extend(self.renderer.flush_to_output(WGPURenderOutput {
@@ -1752,6 +1891,7 @@ impl GpuFrame<'_> {
                     height: size.1,
                     format: PICTURE_FORMAT,
                 }));
+                self.passes.return_small();
             }
         }
         let (view, (width, height)) = match target {
@@ -1759,21 +1899,17 @@ impl GpuFrame<'_> {
             None => (self.canvas, self.size),
         };
         let (kept, made) = self.stamps(scene, width, height)?;
+        let mut smalls = Vec::with_capacity(keeps.len());
+        for (made, ..) in &keeps {
+            smalls.push(self.small(made.list.steps())?);
+        }
+        let small = self.small(scene.steps())?;
         if let Some(layers) = &self.passes.layers {
             layers.record();
         }
         let canvas = &mut *self.renderer;
         canvas.set_size(width, height, 1.0);
-        // The content a layer blends with is read from a texture palettev draws, so such a
-        // scene is drawn in a layer over all of the target.
-        let apart = scene.reads_target();
-        let ground = if apart {
-            Color::rgba(0, 0, 0, 0)
-        } else {
-            clear
-        };
-        canvas.clear_rect(0, 0, width, height, ground);
-        for (made, picture, size, images) in keeps {
+        for ((made, picture, size, images), small) in keeps.into_iter().zip(smalls) {
             let mut replay = Replay {
                 canvas: &mut *canvas,
                 images: images.into_iter(),
@@ -1782,12 +1918,14 @@ impl GpuFrame<'_> {
                 lost: 0,
                 // Its blurred shapes are blurred this once.
                 kept: HashMap::new(),
+                small,
                 pictures: &self.passes.pictures,
                 // And its clips lie where they lie: the texture is the picture at rest.
                 clips: None,
                 size,
                 cuts: 0,
             };
+            replay.reduce(made.list.steps());
             replay.keep(made.list.steps(), picture, size);
             lost += replay.lost;
         }
@@ -1798,6 +1936,7 @@ impl GpuFrame<'_> {
             stores: Vec::new(),
             lost: 0,
             kept,
+            small,
             pictures: &self.passes.pictures,
             clips: settles.then_some(&mut self.passes.clips),
             size: (width, height),
@@ -1808,6 +1947,19 @@ impl GpuFrame<'_> {
                 replay.fill(layer, draw, replay.kept[&step]);
             }
         }
+        replay.reduce(scene.steps());
+        // The target is cleared once the textures the scene draws with are drawn: the GPU then
+        // draws the scene in one pass, and does not store the cleared target to load it again.
+        //
+        // The content a layer blends with is read from a texture palettev draws, so such a
+        // scene is drawn in a layer over all of the target.
+        let apart = scene.reads_target();
+        let ground = if apart {
+            Color::rgba(0, 0, 0, 0)
+        } else {
+            clear
+        };
+        replay.canvas.clear_rect(0, 0, width, height, ground);
         if apart {
             replay.cut(None);
             replay.place(Affine::IDENTITY);
@@ -1834,6 +1986,7 @@ impl GpuFrame<'_> {
         if let Some(layers) = &self.passes.layers {
             layers.flushed();
         }
+        self.passes.return_small();
         if lost > 0 {
             // The list stays below the budget, so the textures are larger than its count.
             return Err(fail(
@@ -1842,6 +1995,74 @@ impl GpuFrame<'_> {
             ));
         }
         Ok(())
+    }
+
+    /// The textures the wide blurs of a list are drawn small in, by the step of each one's
+    /// layer, until the scene is flushed.
+    fn small(&mut self, steps: &[Step]) -> Result<Small, JsValue> {
+        let mut small = Small::new();
+        for (index, step) in steps.iter().enumerate() {
+            let Step::Layer(Layer {
+                reduced: Some(reduced),
+                ..
+            }) = step
+            else {
+                continue;
+            };
+            let size = reduced.size();
+            let mut take = || -> Result<ImageId, JsValue> {
+                let picture = match self.passes.small.take(&size) {
+                    Some(picture) => picture,
+                    // palettev draws and blurs in a texture bottom-up, and stretches it.
+                    None => self.texture(
+                        "Urivf palettev wide blur",
+                        size,
+                        ImageFlags::PREMULTIPLIED | ImageFlags::FLIP_Y,
+                    )?,
+                };
+                let image = picture.image;
+                self.passes.small_used.push((size, picture));
+                Ok(image)
+            };
+            small.insert(index, [take()?, take()?]);
+        }
+        Ok(small)
+    }
+
+    /// A texture palettev draws into and samples, with its name for it. The label keeps it
+    /// apart from the textures palettev makes for its layers.
+    fn texture(
+        &mut self,
+        label: &str,
+        (width, height): Size,
+        flags: ImageFlags,
+    ) -> Result<Picture, JsValue> {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: PICTURE_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let info = ImageInfo::new(flags, width as usize, height as usize, PixelFormat::Rgba8);
+        let named = self
+            .renderer
+            .create_image_from_native_texture(texture.clone(), info);
+        match named {
+            Ok(image) => Ok(Picture { texture, image }),
+            Err(error) => {
+                texture.destroy();
+                Err(fail("frame-render", error))
+            }
+        }
     }
 
     /// The pictures the blurred shapes of a scene are drawn from, by the step of each one's
@@ -1881,38 +2102,12 @@ impl GpuFrame<'_> {
             if !self.passes.stamps.admit(*stamp, bytes) {
                 continue;
             }
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                // A name keeps it apart from the textures palettev makes for its layers.
-                label: Some("Urivf palettev blurred shape"),
-                size: wgpu::Extent3d {
-                    width: size.0,
-                    height: size.1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
             // palettev draws into a texture bottom-up, and a pixel of the picture is a pixel of
             // the target.
             let flags = ImageFlags::PREMULTIPLIED | ImageFlags::FLIP_Y | ImageFlags::NEAREST;
-            let info = ImageInfo::new(flags, size.0 as usize, size.1 as usize, PixelFormat::Rgba8);
-            let named = self
-                .renderer
-                .create_image_from_native_texture(texture.clone(), info);
-            let image = match named {
-                Ok(image) => image,
-                Err(error) => {
-                    texture.destroy();
-                    return Err(fail("frame-render", error));
-                }
-            };
-            self.passes.stamps.keep(*stamp, Picture { texture, image }, bytes);
+            let picture = self.texture("Urivf palettev blurred shape", size, flags)?;
+            let image = picture.image;
+            self.passes.stamps.keep(*stamp, picture, bytes);
             kept.insert(index, image);
             made.push(index);
         }
@@ -1922,38 +2117,12 @@ impl GpuFrame<'_> {
     /// Makes the texture a frame keeps of a picture, which the ledger already counts, and
     /// returns palettev's name for it.
     fn picture(&mut self, picture: u32, size: (u32, u32)) -> Result<ImageId, JsValue> {
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            // A name keeps it apart from the textures palettev makes for its layers.
-            label: Some("Urivf palettev picture"),
-            size: wgpu::Extent3d {
-                width: size.0,
-                height: size.1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: PICTURE_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
         // palettev draws into an image bottom-up, and a pixel of the texture is a pixel of the
         // target. WebGL2 draws the texture as a frame, top-down (`scene`).
         let mut flags = ImageFlags::PREMULTIPLIED | ImageFlags::NEAREST;
         flags.set(ImageFlags::FLIP_Y, !self.passes.gl);
-        let info = ImageInfo::new(flags, size.0 as usize, size.1 as usize, PixelFormat::Rgba8);
-        let named = self
-            .renderer
-            .create_image_from_native_texture(texture.clone(), info);
-        let image = match named {
-            Ok(image) => image,
-            Err(error) => {
-                texture.destroy();
-                return Err(fail("frame-render", error));
-            }
-        };
-        let kept = Picture { texture, image };
+        let kept = self.texture("Urivf palettev picture", size, flags)?;
+        let image = kept.image;
         self.passes.left.extend(self.passes.pictures.insert(picture, kept));
         Ok(image)
     }

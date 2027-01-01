@@ -37,7 +37,7 @@ The WebGL2 path needs a canvas created by the window that loaded the runtime. A 
 
 On WebGPU a browser compiles a render pipeline when a device first makes it, and shows no frame until that is done. On a Galaxy S25 (Adreno, WebView 159) one takes about 150 ms: made where they are drawn, the 17 pipelines of the Profile tab of Cupertino 2 stop the frames for 0.9 to 1.3 s the first time the tab is opened. A pipeline asked for with `createRenderPipelineAsync` is compiled beside the frames.
 
-[palettev](../../../packages/palettev/README.md#render-pipelines) names its pipelines in code, as 25 kinds and their variants, and asks for 87 when a surface opens: the default variant of every kind and the variants apps draw with most. The module adds those of its capture and composite passes and of the seven built-in effects, so a surface asks for 96 ahead; the pipeline of an effect program of the app is asked for when the app registers it. [`src/pipelines.ts`](src/pipelines.ts) of the loader takes these requests.
+[palettev](../../../packages/palettev/README.md#render-pipelines) names its pipelines in code, as 25 kinds and their variants, and asks for 92 when a surface opens: the default variant of every kind and the variants apps draw with most. The module adds those of its capture and composite passes and of the seven built-in effects, so a surface asks for 101 ahead; the pipeline of an effect program of the app is asked for when the app registers it. [`src/pipelines.ts`](src/pipelines.ts) of the loader takes these requests.
 
 - **Declarations** — Opening a surface, the module hands its device to the loader and is given a function that opens and closes a declaration. While one is open, a `createRenderPipeline` asked of the device is asked of the browser with `createRenderPipelineAsync`, and the caller is handed an object nothing draws with. A draw that later asks for a pipeline of the same content is handed the compiled one. Nothing relies on the browser keeping one pipeline for each content. The compiled pipelines are held for as long as the device is.
 - **Order** — Of what a surface opens with, the first 41 start first and the rest are asked for half as many at a time as there are cores (1 to 4). The first 41 are what the first screens of the samples draw with: the capture of a backdrop, the variants of triangles and strips in a pass without a stencil, then what is drawn under no clip in a pass with one. The fragment shader is most of what a pipeline takes to compile. A browser uses its result again for the next pipeline of the same shader, but of several asked for together each compiles it. So one pipeline of each shader is asked for first, and the others of that shader when it is done. An effect of the app, declared later, goes ahead of what is left.
@@ -50,17 +50,18 @@ A tour of each sample in Chromium 156 on Windows, with empty storage:
 
 | Sample | Asked ahead | Drawn | Made inside a frame |
 | --- | --- | --- | --- |
-| Cupertino 2, six tabs | 96 | 56 | 0 |
-| Testbed 3 | 96 | 34 | 0 |
-| Testbed 3, platform views and scene effects (three surfaces) | 290 | 35 | 1 |
-| Backdrop Opacity | 96 | | 0 |
-| Shallow Water | 101 | | 0 |
+| Cupertino 2, six tabs, a dialog and a menu | 101 | 58 | 0 |
+| Cupertino 2 in the dark, a menu | 101 | 37 | 0 |
+| Testbed 3 | 101 | 34 | 0 |
+| Testbed 3, platform views and scene effects (three surfaces) | 305 | 35 | 1 |
+| Backdrop Opacity | 101 | | 0 |
+| Shallow Water | 106 | | 0 |
 
 Three cases remain.
 
 - A frame waits for the first 41 only. An app that draws at once with a variant further down, such as one under a clip shape or a mask in a pass with a stencil, makes it inside a frame. The first screens of the four samples make none, in Chromium 156 and in Firefox 159.
 - The foreground canvas of a platform view opens with a device of its own while the app runs, and draws a frame at once: some may be `late`, as the 1 above.
-- `palettev-webgl2` makes nothing ahead. WebGL2 links a program where its pipeline is made, and wgpu 31 links one for every pipeline, also of the same shaders. With the 87 of the list made ahead Cupertino 2 linked 90 programs before its first frame, and without them 13.
+- `palettev-webgl2` makes nothing ahead. WebGL2 links a program where its pipeline is made, and wgpu 31 links one for every pipeline, also of the same shaders. With the list made ahead, 87 pipelines then, Cupertino 2 linked 90 programs before its first frame, and without it 13.
 
 `node Urivf/tests/palettev-apps.browser.mjs pipelines` checks for each sample that the first screen makes no pipeline inside a frame, that no pipeline of an effect is made where it is first drawn, that a second visit makes none of those the first one made inside a frame, and that the GPU refused none. It prints the counts of the table above.
 
@@ -114,7 +115,7 @@ The command buffers of a frame go to the queue together, but on WebGPU a submiss
 - **Images** repeat in both directions. The mirror and decal tile modes are refused, and cubic sampling is drawn as linear. A part of an image, such as a piece of a nine-patch, is copied into a texture of its own in the first frame that draws it and kept while it is drawn.
 - **Clips** to a rectangle, an oval or a rounded rectangle with one radius are computed in the shader. Any other path, four different radii and nested rounded clips go through a coverage mask made on the CPU. It is kept while the clip stands still or moves by whole pixels, and made again, texture included, when it moves by part of a pixel or changes shape. A curved clip is antialiased even when the command asks for a hard edge.
 - **Layers** are dropped when nothing in them can tell: opacity 1, `srcOver`, no filter, and only `srcOver` draws inside. A layer around a single draw is folded into it.
-- **Shadows** of rounded rectangles and circles are two box gradients each, fitted to Ganesh's falloff, with no offscreen texture. Other casters draw their shape in a Gaussian blur layer, and so does every `MaskFilter.blur`. One such blur costs 0.05 to 0.15 ms of the main thread, several times what it costs Ganesh.
+- **Shadows** of rounded rectangles and circles are two box gradients each, fitted to Ganesh's falloff, with no offscreen texture. Other casters draw their shape in a Gaussian blur layer, and so does every `MaskFilter.blur`. One such blur costs 0.05 to 0.15 ms of the main thread, several times what it costs Ganesh. Where the sigma is 8 device pixels or more and the layer holds one solid fill, the shape is drawn into a texture reduced until the sigma is 4 to 6 of its pixels, blurred there, and stretched back in the color of the fill. A shape clip around nothing but such a blur needs no coverage mask: the outline of the clip is filled with the blur. The shadow of a Cupertino menu is drawn this way in every frame of its opening.
 
 ## Effects
 

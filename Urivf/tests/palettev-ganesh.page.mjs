@@ -649,6 +649,18 @@ const groups = {
         c.drawRect(box(-30, 40, 50, 40), fill(blue));
         c.restore();
       },
+      // palettev fills the outline of such a clip with the blur and makes no mask of it.
+      'wide shadow alone outside a menu'(c) {
+        c.save();
+        c.translate(17.25, 14.5);
+        c.scale(0.25, 0.25);
+        c.clipRRect(round(0, 0, 250, 140, 13), { clipOp: 'difference' });
+        c.drawPath(
+          roundedSuperellipsePath(round(-50, -50, 350, 240, 63)),
+          fill(0x8f00000a, blurry('normal', 50)),
+        );
+        c.restore();
+      },
       solid: (c) => c.drawRRect(round(24, 18, 48, 28, 8), fill(blue, blurry('solid', 3))),
       outer: (c) => c.drawRRect(round(24, 18, 48, 28, 8), fill(blue, blurry('outer', 3))),
       inner: (c) => c.drawRRect(round(24, 18, 48, 28, 8), fill(blue, blurry('inner', 3))),

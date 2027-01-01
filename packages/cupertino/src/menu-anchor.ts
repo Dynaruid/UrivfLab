@@ -17,7 +17,9 @@ import {
 } from '@urivf/core/framework/painting/box-decoration';
 import { EdgeInsets, EdgeInsetsDirectional } from '@urivf/core/framework/painting/edge-insets';
 import type { EdgeInsetsGeometry } from '@urivf/core/framework/painting/edge-insets';
+import { TextPainter } from '@urivf/core/framework/painting/text-painter';
 import { TextScaler } from '@urivf/core/framework/painting/text-scaler';
+import { TextSpan } from '@urivf/core/framework/painting/text-span';
 import { TextStyle } from '@urivf/core/framework/painting/text-style';
 import { ClampedSimulation } from '@urivf/core/framework/physics/clamped-simulation';
 import {
@@ -84,7 +86,8 @@ import { LogicalKeyboardKey } from '@urivf/core/services/keyboard-key';
 import { MouseCursor, SystemMouseCursors } from '@urivf/core/services/mouse-cursor';
 import type { Canvas } from '@urivf/core/ui/canvas';
 import { Color } from '@urivf/core/ui/color';
-import type { Offset, Size } from '@urivf/core/ui/geometry';
+import type { Size } from '@urivf/core/ui/geometry';
+import { Offset } from '@urivf/core/ui/offset';
 import { Paint } from '@urivf/core/ui/paint';
 import { SemanticsRole } from '@urivf/core/ui/semantics';
 import { FontWeight } from '@urivf/core/ui/typography';
@@ -166,26 +169,77 @@ const springTolerance = new Tolerance({ velocity: 0.1 });
 const longPressDelay = 400;
 const defaultTraversal = new ReadingOrderTraversalPolicy();
 
-// A growing menu uses fractional sampling and a translucent backdrop. At rest Skia can
-// use pixel-aligned sampling and an opaque layer. Exercise both on a small backing.
-function paintMenuEffects(canvas: Canvas): void {
+/** A menu as it opens: where it lies on a small backing, its scale and how far it has faded in. */
+const warmUpStates = [
+  // Just out of its anchor the backdrop's blur is so narrow that it runs at full size.
+  { scale: 0.1, x: 150, y: 120, fade: 0.8 },
+  { scale: 0.1, x: 2.5, y: 64.5, fade: 0.8 },
+  // A growing menu uses fractional sampling and a translucent backdrop,
+  { scale: 0.31, x: 32.5, y: 32.5, fade: 0.8 },
+  // and its blur comes to read past one edge of the screen before the others.
+  { scale: 0.31, x: 4.5, y: 64.5, fade: 0.8 },
+  // While it settles, an opaque layer lies between pixels.
+  { scale: 0.97, x: 32.5, y: 32.5, fade: 1 },
+  // At rest Skia can use pixel-aligned sampling.
+  { scale: 1, x: 32, y: 32, fade: 1 },
+] as const;
+
+/** One drawing a view warms up with, for all of its menus. */
+const warmUps = new WeakMap<object, (canvas: Canvas) => void>();
+
+/** Draws a menu in each state that makes a renderer compile pipelines of its own. */
+function menuWarmUp(services: BuildContext['services']): (canvas: Canvas) => void {
+  let paint = warmUps.get(services);
+  if (!paint) {
+    paint = (canvas) => {
+      const { defaultFont: font, text, resources } = services;
+      // In the dark the subtitle is added to what is under it, as hardly any other text is.
+      const subtitle =
+        font &&
+        new TextPainter(
+          {
+            text: new TextSpan({
+              text: 'a',
+              style: menuTextStyle(TextScaler.noScaling, true).copyWith({
+                fontSize: 15,
+                foreground: new Paint({ color: 0x66ffffff, blendMode: 'plus' }),
+              }),
+            }),
+            textDirection: 'ltr',
+          },
+          { font, text, resources, scale: services.readMetrics('scale').scale },
+        );
+      try {
+        subtitle?.layout();
+        paintMenuEffects(canvas, subtitle);
+      } finally {
+        subtitle?.dispose();
+      }
+    };
+    warmUps.set(services, paint);
+  }
+  return paint;
+}
+
+function paintMenuEffects(canvas: Canvas, subtitle: TextPainter | undefined): void {
   const size = { width: 112, height: 87 };
   const rect = { x: 0, y: 0, ...size };
   const clip = popupClipper.getClip(size);
   const imageFilter = popupFilter(CupertinoPopupSurface.defaultBlurSigma, false);
-  canvas.drawPaint(new Paint());
-  for (const scale of [0.31, 1]) {
-    const offset = scale === 1 ? 32 : 32.5;
-    canvas.save();
-    canvas.translate(offset, offset);
+  for (const { scale, x, y, fade } of warmUpStates) {
+    // A layer for each, since one that is multisampled makes the rest of its target so too.
+    canvas.saveLayer(null, new Paint());
+    canvas.drawPaint(new Paint());
+    canvas.translate(x, y);
     canvas.scale(scale, scale);
-    new CupertinoMenuShadow(0.8).paint(canvas, size);
+    new CupertinoMenuShadow(fade).paint(canvas, size);
     canvas.clipRect(rect, { doAntiAlias: false });
     canvas.clipPath(clip);
     canvas.saveBackdropFilter(
-      new Paint({ color: scale === 1 ? 0xff000000 : 0x80000000, imageFilter }),
+      new Paint({ color: fade === 1 ? 0xff000000 : 0x80000000, imageFilter }),
     );
     canvas.drawRect(rect, new Paint({ color: 0x80ffffff }));
+    subtitle?.paint(canvas, new Offset(16, 16));
     canvas.restore();
     canvas.restore();
   }
@@ -246,7 +300,8 @@ class CupertinoMenuAnchorState extends TickerProviderStateMixin<CupertinoMenuAnc
 
   override initState(): void {
     super.initState();
-    this.context.services.rasterizer?.warmUpShaders(192, 160, paintMenuEffects);
+    const { services } = this.context;
+    services.rasterizer?.warmUpShaders(192, 160, menuWarmUp(services));
     this.swipe.enabled = this.widget.options.enableSwipe !== false;
     this.motion = AnimationController.unbounded({ vsync: this });
     this.motionListenable = Listenable.merge([this.motion, this.swipeScale]);
@@ -809,7 +864,10 @@ class CupertinoMenuItemState extends State<CupertinoMenuItem> implements MenuSwi
                   fontSize: 15,
                   foreground: new Paint({
                     color: resolveCupertinoColor(menuSubtitleColor, context).toARGB32(),
-                    blendMode: dark ? 'plus' : 'hardLight',
+                    // Flutter draws the light subtitle with `hardLight`. Its color is black,
+                    // which that mode puts over the content as `srcOver` does, and a renderer
+                    // needs no copy of the content to do so.
+                    blendMode: dark ? 'plus' : 'srcOver',
                   }),
                 }),
                 options.subtitle,

@@ -47,7 +47,7 @@ Impeller's `ContentContext` are (`src/renderer/wgpu/pipelines.rs`).
   clip shape or a coverage mask.
 - `PipelineLibrary` keeps the pipelines made so far by kind and options, 512 at most, and
   lets go of those not drawn with for the longest.
-- `made_ahead` lists 87 pipelines for the format of a screen: the default variant of every
+- `made_ahead` lists 92 pipelines for the format of a screen: the default variant of every
   kind, and the variants apps draw with most. The forty at the head are what the first screen
   of an app draws with, and the engine holds the first frame until those are compiled.
   `WGPURenderer::warm` asks the device for each in that order and keeps none. It is for a

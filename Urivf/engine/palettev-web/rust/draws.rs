@@ -19,7 +19,9 @@
 //! - A shadow is two ramps over the edge of a rounded rectangle (`shadow.rs`), and a blurred
 //!   shape a layer with a Gaussian. A small one that only moves and grows alike both ways is
 //!   drawn in whole pixels of the target, and its layer says what it looks like (`Stamp`), so
-//!   that a surface may keep the picture and put it wherever the same one shows again.
+//!   that a surface may keep the picture and put it wherever the same one shows again. A wide
+//!   one is drawn small and stretched (`reduced.rs`), and a clip around nothing else is the
+//!   outline its picture fills.
 //! - Upright text comes from palettev's glyph atlas, placed in pixels of the target. palettev
 //!   copies the atlas pixel by pixel, so a transform would only move glyphs off their pixels.
 //!   Large, turned, leaning, widened and stroked text is a path (`outline.rs`).
@@ -31,13 +33,14 @@ use peniko::{BlendMode, Compose, Extend, FontData, GradientKind, ImageQuality, M
 
 use crate::geometry::{FillRule, RoundedRect};
 use crate::outline::{self, Cut};
+use crate::reduced::{Outline, Reduced};
 use crate::scene::{Glyphs, Shape, Sink, SinkBrush, Style};
 use crate::shadow::{BlurredShape, Ramp, Shadow};
 
 /// More pixels than any target has: where a list without a size may draw.
 const EVERYWHERE: Rect = Rect::new(-1e9, -1e9, 1e9, 1e9);
 /// Standard deviations a Gaussian reaches: 99.7% of it lies within.
-const REACH: f64 = 3.0;
+pub const REACH: f64 = 3.0;
 /// A blur of fewer device pixels changes nothing (`SkBlurImageFilter`).
 const NO_BLUR: f64 = 0.03;
 /// palettev allocates a layer in steps of this many pixels, with a byte of stencil beside the
@@ -173,6 +176,9 @@ pub struct Layer {
     /// What the layer looks like, when it holds one small blurred shape. Two layers with the
     /// same stamp get the same numbers from palettev, from their first pixel on.
     pub stamp: Option<Stamp>,
+    /// How the layer is drawn small, when it holds one shape under a wide blur: the draw and
+    /// the end of the layer are the two steps after it. Such a layer has no stamp.
+    pub reduced: Option<Reduced>,
 }
 
 /// The look of a blurred shape, wherever among the whole pixels of a target it lies.
@@ -469,6 +475,7 @@ impl DrawList {
             opacity: opacity.clamp(0.0, 1.0),
             blur,
             stamp: None,
+            reduced: None,
         };
         let area = blur.map_or(bounds, |(x, y)| bounds.inflate(x * REACH, y * REACH));
         self.layers.push(Open {
@@ -543,15 +550,26 @@ impl DrawList {
             }
             return;
         }
+        layer.bounds = bounds;
+        layer.reduced = self.reduced(step, &layer, ink);
         let step_up = |length: f64| (length / LAYER_STEP).ceil() * LAYER_STEP;
         // What palettev takes for the layer: the content, the blur's result and its two
         // scratches, the backdrop and the blend's result.
         let (x, y) = layer.blur.unwrap_or((0.0, 0.0));
-        let store = bounds.inflate(x * REACH, y * REACH);
+        let store = match &layer.reduced {
+            // A small picture has room for the reach.
+            Some(reduced) => {
+                let (width, height) = reduced.size();
+                f64::from(width) * f64::from(height)
+            }
+            None => {
+                let store = bounds.inflate(x * REACH, y * REACH);
+                step_up(store.width()) * step_up(store.height())
+            }
+        };
         let images = 1 + if layer.blur.is_some() { 3 } else { 0 }
             + if reads_backdrop(layer.blend) { 2 } else { 0 };
-        let bytes = inner
-            + step_up(store.width()) * step_up(store.height()) * LAYER_PIXEL_BYTES * f64::from(images);
+        let bytes = inner + store * LAYER_PIXEL_BYTES * f64::from(images);
         match self.layers.last_mut() {
             Some(around) => around.inner = around.inner.max(bytes),
             None => {
@@ -559,9 +577,58 @@ impl DrawList {
                 self.reads_target |= reads_backdrop(layer.blend);
             }
         }
-        layer.bounds = bounds;
         self.steps[step] = Step::Layer(layer);
         self.steps.push(Step::EndLayer);
+    }
+
+    /// How the layer opened at `step`, whose end is not recorded yet, is drawn small. `ink` is
+    /// where its content lies. Only a blur alike both ways of a single plain fill is.
+    fn reduced(&self, step: usize, layer: &Layer, ink: Option<Rect>) -> Option<Reduced> {
+        let (x, y) = layer.blur?;
+        let [Step::Draw(draw)] = &self.steps[step + 1..] else {
+            return None;
+        };
+        let plain = matches!(draw.ink, Ink::Solid(_))
+            && draw.stroke.is_none()
+            && draw.scissor.is_none()
+            && draw.blend == BlendMode::default()
+            && !reads_backdrop(layer.blend);
+        if !plain || (x - y).abs() > 1e-6 * x.max(y) {
+            return None;
+        }
+        Reduced::new(ink?, layer.bounds, x)
+    }
+
+    /// Has the small picture of a blur fill the outline of the clip that ends here, if the clip
+    /// holds nothing else. Returns whether it does, and the clip's step is gone then.
+    ///
+    /// The shadow of a menu is cut out under the menu: palettev clips that with a mask as large
+    /// as the shadow, which it would draw on the CPU and upload for every frame the menu grows.
+    fn fill_clip(&mut self) -> bool {
+        let Some(first) = self.steps.len().checked_sub(4) else {
+            return false;
+        };
+        let held = matches!(
+            &self.steps[first..],
+            // A clip to an outline is drawn from the mask that other draws under it share.
+            [
+                Step::Clip { outline: false, .. },
+                Step::Layer(Layer { reduced: Some(Reduced { within: None, .. }), .. }),
+                Step::Draw(_),
+                Step::EndLayer,
+            ]
+        );
+        if !held {
+            return false;
+        }
+        let Step::Clip { transform, shape, rule, .. } = self.steps.remove(first) else {
+            unreachable!("the step was matched above");
+        };
+        if let Step::Layer(Layer { reduced: Some(reduced), .. }) = &mut self.steps[first] {
+            let shape = mapped(transform, shape);
+            reduced.within = Some(Box::new(Outline { shape, rule }));
+        }
+        true
     }
 
     /// Marks the layer of a blurred shape at `step` with what it looks like. `rect` and
@@ -586,6 +653,8 @@ impl DrawList {
         if !(plain && small) {
             return;
         }
+        // The picture kept is as large as the layer, so the shape is drawn that large before.
+        layer.reduced = None;
         let from = |edge: f64, corner: f64| (edge - corner) as i32;
         layer.stamp = Some(Stamp {
             shape: [rect.x0, rect.y0, rect.x1, rect.y1, radius]
@@ -1098,7 +1167,7 @@ impl Sink for DrawList {
         // Nothing was drawn under it.
         if matches!(self.steps.last(), Some(Step::Clip { .. })) {
             self.steps.pop();
-        } else {
+        } else if !self.fill_clip() {
             self.steps.push(Step::Unclip);
         }
     }
@@ -1393,6 +1462,86 @@ mod tests {
         assert_eq!(words(&list), ["draw"]);
     }
 
+    /// The only layer of a list, which its first step opens.
+    fn first_layer(list: &DrawList) -> &Layer {
+        match list.steps().first() {
+            Some(Step::Layer(layer)) => layer,
+            step => panic!("expected a layer, got {step:?}"),
+        }
+    }
+
+    #[test]
+    fn a_wide_blur_of_one_fill_is_drawn_small() {
+        let blurred = |deviation: f64, style: &Style, more: bool| {
+            let mut list = DrawList::new(1000, 1000);
+            let transform = Affine::translate((400.0, 400.0)) * Affine::scale(20.0);
+            list.push_blur(Affine::IDENTITY, deviation);
+            list.draw(transform, &SQUARE, style);
+            if more {
+                list.draw(transform, &circle(), style);
+            }
+            list.pop_layer();
+            (first_layer(&list).clone(), list.layer_bytes())
+        };
+        let solid = Style::solid(RED);
+        let (layer, bytes) = blurred(40.0, &solid, false);
+        // The fill and the pixel for its edge, and three deviations of ten steps around them.
+        assert_eq!(layer.bounds, Rect::new(279.0, 279.0, 721.0, 721.0));
+        let reduced = layer.reduced.unwrap();
+        assert_eq!((reduced.step, reduced.size()), (10.0, (64, 64)));
+        assert_eq!(reduced.area.origin(), Point::new(270.0, 270.0));
+        assert_eq!(reduced.within, None);
+        assert_eq!(bytes, 64.0 * 64.0 * 5.0 * 4.0);
+
+        // A narrow blur, a stroke and two shapes are blurred at their size.
+        assert_eq!(blurred(4.0, &solid, false).0.reduced, None);
+        assert_eq!(blurred(40.0, &solid, true).0.reduced, None);
+        let mut stroke = solid.clone();
+        stroke.stroke = Some(Stroke::new(2.0));
+        assert_eq!(blurred(40.0, &stroke, false).0.reduced, None);
+        // So is a shape blurred along one axis alone.
+        let mut list = DrawList::new(1000, 1000);
+        list.push_filter(Affine::IDENTITY, None, BlendMode::default(), 1.0, (40.0, 20.0));
+        list.draw(Affine::scale(50.0), &SQUARE, &solid);
+        list.pop_layer();
+        assert_eq!(first_layer(&list).reduced, None);
+    }
+
+    #[test]
+    fn a_wide_blur_alone_in_a_clip_fills_the_outline() {
+        // All but a circle, as a shadow is cut out under what casts it.
+        let mut ring = Rect::new(-1.0, -1.0, 1001.0, 1001.0).to_path(0.1);
+        ring.extend(kurbo::Circle::new((500.0, 500.0), 100.0).to_path(0.1));
+        let ring = Shape::Path(ring);
+        let place = Affine::translate((3.0, 4.0));
+        let drawn = |outline: bool, more: bool| {
+            let mut list = DrawList::new(1000, 1000);
+            if outline {
+                list.push_outline_clip(place, &ring, FillRule::EvenOdd, true);
+            } else {
+                list.push_clip(place, &ring, FillRule::EvenOdd, true);
+            }
+            list.push_blur(Affine::IDENTITY, 40.0);
+            list.draw(Affine::scale(50.0), &SQUARE, &Style::solid(RED));
+            list.pop_layer();
+            if more {
+                list.draw(Affine::IDENTITY, &SQUARE, &Style::solid(RED));
+            }
+            list.pop_clip();
+            list
+        };
+        let list = drawn(false, false);
+        assert_eq!(words(&list), ["layer 2..621 3..621", "draw", "end"]);
+        let within = first_layer(&list).reduced.as_ref().unwrap().within.as_ref().unwrap();
+        assert_eq!(**within, Outline {
+            shape: mapped(place, ring.clone()),
+            rule: FillRule::EvenOdd,
+        });
+        // A clip that holds more stays, and so does an outline whose mask others share.
+        assert_eq!(words(&drawn(false, true)).len(), 6);
+        assert_eq!(words(&drawn(true, false)).len(), 5);
+    }
+
     /// The layer and the draw of one blurred shape in a list of 400 pixels a side.
     fn stamped(
         prepare: &dyn Fn(&mut DrawList),
@@ -1548,6 +1697,15 @@ mod tests {
         assert!(stamped(&nothing, at(100.0, 50.0), wide).0.stamp.is_some());
         wide.rect.x1 += 0.5;
         assert_eq!(stamped(&nothing, at(100.0, 50.0), wide).0.stamp, None);
+        // A picture is kept at its full size, and only what has none is drawn small.
+        let mut soft = THUMB;
+        soft.deviation = 5.0;
+        let small = |transform: Affine| {
+            let (layer, _) = stamped(&nothing, transform, soft);
+            (layer.stamp.is_some(), layer.reduced.is_some())
+        };
+        assert_eq!(small(at(100.0, 50.0)), (true, false));
+        assert_eq!(small(Affine::translate((200.0, 50.0)) * Affine::new([0.0, 2.0, -2.0, 0.0, 0.0, 0.0])), (false, true));
     }
 
     #[test]

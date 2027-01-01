@@ -1893,6 +1893,24 @@ async function act(p, label, ms = 500) {
   await delay(ms);
   return [from, from + ms];
 }
+/**
+ * Opens the menu of the renderers on the Settings tab of Cupertino 2 and closes it, and returns
+ * the spans of both.
+ */
+async function pullDown(p) {
+  const row = async () => (await labels(p)).find((each) => each[0]?.split('\n')[0] === 'Renderer');
+  const middle = await p.evaluate(() => innerHeight / 2);
+  // A row far below the view has no label yet.
+  for (let i = 0; i < 8 && !((await row())?.[2] < middle); i++) await wheel(p, middle / 2);
+  const shown = (await labels(p)).length;
+  const opening = await act(p, 'Renderer', 900);
+  assert.ok((await labels(p)).length > shown, 'The menu opened');
+  const from = await clock(p);
+  await p.keyboard.press('Escape');
+  await delay(700);
+  assert.equal((await labels(p)).length, shown, 'The menu closed');
+  return [opening, [from, from + 700]];
+}
 /** Turns the wheel by parts of a device pixel for a while. */
 const wheels = (p) => p.evaluate(() => window.pace.wheel(2500, 7)).then((span) => [span]);
 const scaled = (dpr) => ({ viewport: { width: 960, height: 540 }, deviceScaleFactor: dpr });
@@ -1945,6 +1963,17 @@ const paceScenes = {
         groups.first.push(await act(p, tab, 600));
       for (const tab of ['Components', 'Fonts', 'Variable Blur', 'Profile', 'Settings'])
         groups.again.push(await act(p, tab, 600));
+      return groups;
+    },
+  ],
+  // A menu grows out of its row over a blurred backdrop, with a wide shadow around it.
+  menu: [
+    'cupertino',
+    desk,
+    async (p) => {
+      await act(p, 'Settings', 900);
+      const groups = { first: await pullDown(p), again: [] };
+      for (let i = 0; i < 3; i++) groups.again.push(...(await pullDown(p)));
       return groups;
     },
   ],
@@ -2110,7 +2139,17 @@ const pipelineTours = {
         await act(p, 'Show dialog', 900);
         await act(p, 'Close', 700);
       }
+      await pullDown(p);
     },
+  ],
+  // In the dark the text of a menu is added to what is under it.
+  'cupertino-dark': [
+    { ...desk, colorScheme: 'dark' },
+    async (p) => {
+      await act(p, 'Settings', 900);
+      await pullDown(p);
+    },
+    'cupertino',
   ],
   test: [
     { viewport },
