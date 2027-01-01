@@ -500,7 +500,8 @@ export function createDomInteraction(
       let element: HTMLInputElement | HTMLTextAreaElement = control;
       Object.assign(element.style, inputCarrierStyle);
       if (nativeTextMenu) element.style.pointerEvents = 'auto';
-      const nativeCaretHitTest = isIOS && nativeTextMenu && !configuration.readOnly;
+      // Needed in every selection mode: the keyboard moves the caret through this control.
+      const nativeCaretHitTest = isIOS && !configuration.readOnly;
       let previousPolicy = policyAllowsSelection();
       const updateUserSelect = (allowDomSelection: boolean) => {
         // WebKit paints the focused read-only control's range even at opacity zero.
@@ -747,7 +748,11 @@ export function createDomInteraction(
             if (element === touchSelectionEditor) setTouchSelectionEditor(null);
             if (canStartTouchSelection) options?.setDomPaintedSelection?.(null);
             if (canStartTouchSelection) element.style.opacity = '1';
-            if (nativeCaretHitTest && !nativeTextMenu) element.style.pointerEvents = 'none';
+            if (nativeCaretHitTest && !nativeTextMenu) {
+              element.style.pointerEvents = 'none';
+              // Safari zooms the page when a control with smaller text gains focus.
+              element.style.fontSize = inputCarrierStyle.fontSize;
+            }
             if (!moving && !canceling) options?.focusChanged?.(false);
           },
         ],
@@ -875,7 +880,10 @@ export function createDomInteraction(
         }
         const presentation = options.readPresentation();
         const interactive = !!(presentation && canStartTouchSelection && enabled);
-        const acceptsPointer = interactive || policyAllowsBrowserMenu();
+        // The floating cursor also needs the painted text's metrics to find a position.
+        const floatingCursor =
+          !!presentation && nativeCaretHitTest && document.activeElement === element;
+        const acceptsPointer = interactive || policyAllowsBrowserMenu() || floatingCursor;
         element.style.pointerEvents = acceptsPointer ? 'auto' : 'none';
         element.style.opacity = interactive ? '1' : '0';
         if (!element.isConnected && parent!.isConnected) place(element, parent!);
