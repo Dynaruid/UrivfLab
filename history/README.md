@@ -4,6 +4,13 @@
 
 이력의 PASS·PARTIAL·NO_ADOPTION·notVerified·공급 식별은 **당시 범위**이며 현재 제품의 재검증 결과가 아니다. 같은 `workN.md` 이름을 재사용한 문서도 날짜와 주제로 구분한다.
 
+## 2027-01-01 보관한 WGSL 자동 컴파일과 palettev 전환
+
+| 원문 | 작성·검증 (KST) | 요약 | 당시 판정 |
+| --- | --- | --- | --- |
+| `work.md` | 12-31 작성·완료 | [WGSL 단일 원본과 빌드 전 자동 컴파일](26/12/31/work-summary.md) | w1~w5 완료. 직접 작성한 SkSL과 수동 셰이더 빌드 단계 각각 0개. Windows Chromium에서 네 프로필 확인 |
+| `work2.md` | 12-31 작성 / 01-01 구현·검증 | [femtovg를 palettev로 교체하고 WebGPU 파이프라인 예열](26/12/31/work2-summary.md) | w1~w4 완료. Windows Chromium의 네 샘플 첫 화면에서 프레임 내 생성 0회. Galaxy S25 비교 측정 대기 |
+
 ## 2026-12-31 보관한 Graphite의 skia-wasm 교체 작업
 
 | 원문 | 작성·검증 (KST) | 요약 | 당시 판정 |
