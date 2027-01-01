@@ -1,122 +1,205 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useEffect, useRef, useState } from 'react';
+import {
+  BUFFERS,
+  CONTROLS,
+  EXTENTS,
+  EXTRA_HEIGHTS,
+  FIELDS,
+  formatConditions,
+  HEIGHT_UNITS,
+  MARGINS,
+  MODES,
+  PAINTS,
+  parseConditions,
+  POSITION_FRACTIONS,
+  POSITIONS,
+  type Conditions,
+  type Position,
+} from './conditions.ts';
+import { formatMetrics, type Metrics } from './metrics.ts';
+import { mountStage, type Stage } from './stage.ts';
 
-function App() {
-  const [count, setCount] = useState(0)
+export default function App() {
+  const [conditions, setConditions] = useState(() => parseConditions(location.search));
+  const stage = useRef<Stage | null>(null);
+  const metrics = useRef<Metrics | null>(null);
+  const output = useRef<HTMLPreElement>(null);
+  /** Where the last stage was left. Null until the first one opens at the `at` position. */
+  const offset = useRef<number | null>(null);
+
+  const { mode, extent, height, extra, controls, ruler, paint, panel } = conditions;
+  const { safe, field, margin, buffers, lead } = conditions;
+  const change = (next: Partial<Conditions>) => setConditions({ ...conditions, ...next });
+
+  // The address always names the conditions in effect, also after an unknown value fell back.
+  useEffect(() => {
+    history.replaceState(null, '', formatConditions(conditions));
+    window.scrollLab = {
+      conditions,
+      get metrics() {
+        return metrics.current;
+      },
+      reset: () => stage.current?.resetMetrics(),
+    };
+  }, [conditions]);
+
+  useEffect(() => {
+    const mounted = mountStage(conditions, (next) => {
+      metrics.current = next;
+      if (output.current) output.current.textContent = formatMetrics(next);
+    });
+    stage.current = mounted;
+    if (offset.current === null) mounted.scrollToFraction(POSITION_FRACTIONS[conditions.at]);
+    else mounted.scrollTo(offset.current);
+    return () => {
+      offset.current = mounted.offset;
+      stage.current = null;
+      mounted.dispose();
+    };
+    // Paint is left out: it changes the running stage below and must not move the document.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, extent, height, extra, controls, safe, field, margin, buffers, lead, ruler]);
+
+  // The panel is listed because a reopened one needs a frame to show its metrics.
+  useEffect(() => {
+    stage.current?.setPaint(paint);
+  }, [paint, panel]);
+
+  if (!panel) {
+    return (
+      <button type="button" className="panel-open" onClick={() => change({ panel: true })}>
+        패널
+      </button>
+    );
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
+    <section className="panel" aria-label="실험 조건">
+      <header>
+        <strong>실험 조건</strong>
+        <button type="button" onClick={() => change({ panel: false })}>
+          닫기
         </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+      </header>
+      <Choice
+        name="모드"
+        choices={MODES}
+        value={mode}
+        onChange={(value) => change({ mode: value })}
+      />
+      <Choice
+        name="이동 범위"
+        choices={EXTENTS}
+        value={String(extent) as keyof typeof EXTENTS}
+        onChange={(value) => change({ extent: Number(value) })}
+      />
+      <Choice
+        name="표면 높이"
+        choices={HEIGHT_UNITS}
+        value={height}
+        onChange={(value) => change({ height: value })}
+      />
+      <Choice
+        name="추가 높이"
+        choices={EXTRA_HEIGHTS}
+        value={String(extra) as keyof typeof EXTRA_HEIGHTS}
+        onChange={(value) => change({ extra: Number(value) })}
+      />
+      <Choice
+        name="페인트"
+        choices={PAINTS}
+        value={paint}
+        onChange={(value) => change({ paint: value })}
+      />
+      <Choice
+        name="고정 UI"
+        choices={CONTROLS}
+        value={controls}
+        onChange={(value) => change({ controls: value })}
+      />
+      <Choice
+        name="텍스트 필드"
+        choices={FIELDS}
+        value={field}
+        onChange={(value) => change({ field: value })}
+      />
+      <label>
+        <span>안전 영역 테두리</span>
+        <input
+          type="checkbox"
+          checked={safe}
+          onChange={(event) => change({ safe: event.target.checked })}
+        />
+      </label>
+      {mode === 'window-canvas' && (
+        <>
+          <Choice
+            name="창 여유"
+            choices={MARGINS}
+            value={String(margin) as keyof typeof MARGINS}
+            onChange={(value) => change({ margin: Number(value) })}
+          />
+          <Choice
+            name="창 개수"
+            choices={BUFFERS}
+            value={String(buffers) as keyof typeof BUFFERS}
+            onChange={(value) => change({ buffers: Number(value) })}
+          />
+          <label>
+            <span>창 앞당김</span>
+            <input
+              type="checkbox"
+              checked={lead}
+              onChange={(event) => change({ lead: event.target.checked })}
+            />
+          </label>
+        </>
+      )}
+      <label>
+        <span>문서 눈금</span>
+        <input
+          type="checkbox"
+          checked={ruler}
+          onChange={(event) => change({ ruler: event.target.checked })}
+        />
+      </label>
+      <div className="actions">
+        {(Object.keys(POSITIONS) as Position[]).map((position) => (
+          <button
+            key={position}
+            type="button"
+            onClick={() => stage.current?.scrollToFraction(POSITION_FRACTIONS[position])}
+          >
+            {POSITIONS[position]}
+          </button>
+        ))}
+        <button type="button" onClick={() => stage.current?.resetMetrics()}>
+          계측 초기화
+        </button>
+      </div>
+      <pre ref={output} />
+    </section>
+  );
 }
 
-export default App
+interface ChoiceProps<T extends string> {
+  readonly name: string;
+  readonly choices: Readonly<Record<T, string>>;
+  readonly value: T;
+  onChange(value: T): void;
+}
+
+function Choice<T extends string>({ name, choices, value, onChange }: ChoiceProps<T>) {
+  return (
+    <label>
+      <span>{name}</span>
+      <select value={value} onChange={(event) => onChange(event.target.value as T)}>
+        {(Object.entries(choices) as [T, string][]).map(([key, label]) => (
+          <option key={key} value={key}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}

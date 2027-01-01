@@ -3,6 +3,7 @@
 - Tests must use a 20-minute timeout.
 - 수백번 이상의 반복검증은 불필요 대부분의 검증은 30번 이내로 확인하기
 - 필요하면 pwsh과 playwright사용가능
+- 실기기 브라우저로 확인할 때는 새 페이지를 열기 전에 이전 확인에서 연 탭을 항상 닫고, 확인이 끝나면 마지막 탭도 닫는다. 직접 연 탭만 닫고 사용자의 탭은 건드리지 않는다.
 
 - 검증 로그·immutable receipt·checkpoint/history JSON·이전 archive·독립 소비자 설치본·browser profile을 누적 보관하지 않는다.
 

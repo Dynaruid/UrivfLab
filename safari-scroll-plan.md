@@ -16,8 +16,8 @@
 
 | 단계 | 작업 | 완료를 판단할 결과 | 상태 |
 | --- | --- | --- | --- |
-| [준비](#준비) | 실행 환경, 기기, 기록 방법을 맞춘다 | iPhone Safari에서 실험 페이지가 열린다 | 시작 전 |
-| [0](#0단계-구현-방식-연구) | 실험 페이지에서 구현 후보를 비교한다 | 고른 방식과 근거, 확인하지 못한 조건이 [연구 결론](#연구-결론)에 있다 | 다음 작업. 지금은 Vite 템플릿만 있음 |
+| [준비](#준비) | 실행 환경, 기기, 기록 방법을 맞춘다 | iPhone Safari에서 실험 페이지가 열린다 | iPhone 12에서 열림. iOS 26 계열과 Android 기기는 없음 |
+| [0](#0단계-구현-방식-연구) | 실험 페이지에서 구현 후보를 비교한다 | 고른 방식과 근거, 확인하지 못한 조건이 [연구 결론](#연구-결론)에 있다 | 진행 중. iPhone 12에서 후보 B(움직이는 창 Canvas)의 장면이 툴바 뒤에 보임. 다음은 WebGL에서의 확인과 입력(0-9) |
 | [1](#1단계-cupertino-2-기준-장면) | Cupertino 2에 비교용 장면과 계측을 넣고 변경 전 동작을 기록한다 | 네 가지 조합을 주소로 열 수 있고, 기준 기록이 있다 | 보류 |
 | [2](#2단계-문서-스크롤-연결) | 문서와 목록의 스크롤 위치를 잇는다. 샘플 코드만 쓴다 | 드래그 한 번에 목록과 주소창이 함께 반응하고, 상태 막대 탭으로 목록이 맨 위에 간다 | 보류 |
 | [3](#3단계-가장자리-렌더링) | 본문을 페이지 가장자리까지 그리고 툴바 뒤를 판정한다 | 실제 픽셀이 이어지는 조건과 단색이 되는 조건이 표로 정리된다 | 보류 |
@@ -29,8 +29,8 @@
 
 모든 단계에서 같은 환경과 기록 방법을 쓴다.
 
-- [ ] **Node 버전.** 저장소는 Node 26 이상을 요구하고 이 Mac의 기본값은 24.22.3이다. 설치돼 있는 26.13.1을 `nvm use 26`으로 선택한다.
-- [ ] **실험 서버.** 아래 서버를 띄우고 iPhone에서 `http://<Mac의 LAN 주소>:5173/`로 연다.
+- [x] **Node 버전.** 저장소는 Node 26 이상을 요구하고 이 Mac의 기본값은 24.22.3이다. 설치돼 있는 26.13.1을 `nvm use 26`으로 선택한다.
+- [x] **실험 서버.** 아래 서버를 띄우고 iPhone에서 `http://<Mac의 LAN 주소>:5173/`로 연다.
 
   ```sh
   cd experiments/max-scroll-extent-canvas-page && npm run dev -- --host 0.0.0.0
@@ -68,7 +68,8 @@
 | --- | --- | --- | --- |
 | 기준: 뷰 확장 꺼짐 | 앱 | 고정 Canvas. 문서 이동 범위는 0 | 처음부터 |
 | A: 직접 연결 | 브라우저 | 고정 Canvas가 매 프레임 문서의 `scrollTop` 위치를 그린다 | 처음부터 |
-| B: 표면 분리 | 브라우저 | 배경과 목록은 문서 흐름 안의 Canvas, 고정 컨트롤은 별도의 고정 표면에 그린다 | 툴바 뒤에서 고정 표면만 단색일 때 |
+| B: 표면 분리 | 브라우저 | 목록은 문서 좌표로 그린 **움직이는 창 Canvas**, 고정 컨트롤은 그 위의 투명한 고정 Canvas. 창은 화면보다 위아래로 400px 더 그려 두고, 여유가 줄면 옮겨 다시 그린다 | 만듦: `mode=window-canvas` |
+| B의 예비안: 문서 띠 | 브라우저 | A의 고정 Canvas 아래에 같은 장면을 문서 흐름으로 깔아 툴바 뒤에서만 보이게 한다 | 만듦: `mode=underlay` |
 | C: 문서 공간 분리 | 앱 | 고정 Canvas. 주소창을 움직일 스크롤 문서를 따로 둔다. Flutter의 `web_address_bar`와 같은 방식 | A의 기기 확인 뒤(0-11) |
 
 후보는 아래 기준으로 고른다.
@@ -86,28 +87,28 @@
 | 고정 HTML / 문서 흐름 HTML | 같은 패턴을 고정 요소와 일반 흐름 요소에서 각각 HTML로 그린다. | 고정 HTML까지 같은 증상이면 배치나 Safari 합성을 우선 확인한다. 고정 HTML은 보이고 고정 Canvas만 가려지면 Canvas 레이어를 우선 확인한다. 문서 흐름 HTML은 Safari가 해당 설정에서 페이지 픽셀을 합성하는지 판단하는 기준이다. |
 | 고정 React Native Skia Web | 고정 Canvas와 같은 DOM 호스트, 문서 범위, 콘텐츠 좌표와 클립을 사용하고, 표면 안에서 그리는 부분을 Skia의 `<Canvas>`로 교체한다. | Skia 장면에서도 주소창 전환 중 픽셀이 이어지는지, 리사이즈 시 빈 프레임이나 표시 지연이 생기는지 비교한다. |
 
-후보 B와 C의 모드는 0-11에서 더한다.
+후보 B는 `window-canvas`, 예비안은 `underlay` 모드다. 고정 컨트롤은 `controls` 쿼리로 어느 모드에나 덮는다. 후보 C의 모드는 0-11에서 더한다.
 
 ### 작업
 
-- [ ] **0-1 페이지 뼈대.** Vite 템플릿의 내용과 쓰지 않는 그림을 지운다. `index.html`의 viewport 메타에 `viewport-fit=cover`를 넣는다. 화면과 그리기, 문서 스크롤, 계측을 `App.tsx`, `scene.ts`, `document-scroll.ts`, `metrics.ts`로 나눈다. `document-scroll.ts`는 React와 그리기 코드에 의존하지 않게 해서, 나중에 Urivf로 옮길 부분을 한곳에 모은다. [HTML 진입점](experiments/max-scroll-extent-canvas-page/index.html) · [실험 화면 진입점](experiments/max-scroll-extent-canvas-page/src/App.tsx)
-- [ ] **0-2 조건 전환.** 모드, `maxScrollExtent` 0·1200·4800 CSS px, 표면 높이 `100dvh`·`100lvh`·`100svh`, 추가 높이 0·96px, **논리 viewport 클립 / 표면 전체 페인트**를 패널과 쿼리에서 바꿀 수 있게 한다. 예: `?mode=fixed-canvas&extent=1200&height=dvh&extra=0&paint=surface`. 초기값은 이 예와 같다. 상·중·하단 이동 버튼은 끝점 확인에만 쓰고, 주소창 동작은 손가락 드래그로 확인한다. 녹화할 때는 패널을 접는다.
-- [ ] **0-3 공통 장면.** Canvas와 HTML에 같은 고대비 띠와 콘텐츠 좌표 번호를 그린다. 클립 모드에서는 논리 스크롤 viewport 밖의 위아래 띠를 배경색으로 표시하고, 전체 페인트에서는 같은 장면을 그 띠까지 잇는다. 양쪽의 콘텐츠 오프셋은 같게 유지한다. Canvas는 CSS 표면 크기와 DPR에 맞춰 백킹을 만들고 보이는 항목만 그린다.
-- [ ] **0-4 고정 Canvas와 대조 모드.** 고정 Canvas부터 만들고 Canvas 내부 스크롤, 고정 HTML, 문서 흐름 HTML, Sticky Canvas 순으로 더한다. 문서 스크롤 모드에서는 브라우저의 기본 세로 제스처를 쓴다.
-- [ ] **0-5 계측.** 문서 `scroll`, `resize`, `visualViewport` 변경을 한 번의 `requestAnimationFrame`으로 모은다. 프레임마다 아래 값을 화면에 표시하고 `window.scrollLab`으로도 읽을 수 있게 한다. 바운스는 원본 값으로 남기고 그리는 오프셋만 제한한다.
+- [x] **0-1 페이지 뼈대.** Vite 템플릿의 내용과 쓰지 않는 그림을 지운다. `index.html`의 viewport 메타에 `viewport-fit=cover`를 넣는다. 화면과 그리기, 문서 스크롤, 계측을 `App.tsx`, `scene.ts`, `document-scroll.ts`, `metrics.ts`로 나눈다. `document-scroll.ts`는 React와 그리기 코드에 의존하지 않게 해서, 나중에 Urivf로 옮길 부분을 한곳에 모은다. [HTML 진입점](experiments/max-scroll-extent-canvas-page/index.html) · [실험 화면 진입점](experiments/max-scroll-extent-canvas-page/src/App.tsx)
+- [x] **0-2 조건 전환.** 모드, `maxScrollExtent` 0·1200·4800 CSS px, 표면 높이 `100dvh`·`100lvh`·`100svh`, 추가 높이 0·96px, **논리 viewport 클립 / 표면 전체 페인트**를 패널과 쿼리에서 바꿀 수 있게 한다. 예: `?mode=fixed-canvas&extent=1200&height=dvh&extra=0&paint=surface`. 초기값은 이 예와 같다. 상·중·하단 이동 버튼은 끝점 확인에만 쓰고, 주소창 동작은 손가락 드래그로 확인한다. 녹화할 때는 패널을 접는다. 처음 열리는 위치 `at`, 패널 접기 `panel=0`, 문서 눈금 `ruler=1`도 쿼리로 정한다. [조건 목록](experiments/max-scroll-extent-canvas-page/README.md#조건)
+- [x] **0-3 공통 장면.** Canvas와 HTML에 같은 고대비 띠와 콘텐츠 좌표 번호를 그린다. 클립 모드에서는 논리 스크롤 viewport 밖의 위아래 띠를 배경색으로 표시하고, 전체 페인트에서는 같은 장면을 그 띠까지 잇는다. 양쪽의 콘텐츠 오프셋은 같게 유지한다. Canvas는 CSS 표면 크기와 DPR에 맞춰 백킹을 만들고 보이는 항목만 그린다.
+- [x] **0-4 고정 Canvas와 대조 모드.** 고정 Canvas부터 만들고 Canvas 내부 스크롤, 고정 HTML, 문서 흐름 HTML, Sticky Canvas 순으로 더한다. 문서 스크롤 모드에서는 브라우저의 기본 세로 제스처를 쓴다.
+- [ ] **0-5 계측.** 값의 수집과 표시는 만들었다. 지연과 문서 높이 계산식은 0-7의 기록으로 정한다. 문서 `scroll`, `resize`, `visualViewport` 변경을 한 번의 `requestAnimationFrame`으로 모은다. 프레임마다 아래 값을 화면에 표시하고 `window.scrollLab`으로도 읽을 수 있게 한다. 바운스는 원본 값으로 남기고 그리는 오프셋만 제한한다.
   - 목표 범위와 `scrollHeight - clientHeight`, 원본 `scrollTop`과 실제로 그린 오프셋
   - 표면 `top`·`height`, `innerHeight`, `visualViewport.height`·`offsetTop`·`scale`, 상하 safe area, DPR
   - `pointercancel` 횟수, Canvas 백킹 리사이즈 횟수, 프레임 시간 p95
   - 관성 중 지연. 문서 흐름에 둔 HTML 눈금을 Canvas 눈금 옆에 겹쳐 놓고, 녹화에서 어긋난 px를 읽는다.
   - 툴바가 펼쳐졌을 때와 접혔을 때 각각 끝까지 민 `scrollTop`. 문서 높이 계산식이 `clientHeight`를 그대로 써도 되는지 여기서 정한다.
-- [ ] **0-6 PC 자동 검사.** 실험 폴더에서 `npm run build`와 `npm run lint`를 실행한다. Playwright WebKit으로 길이 0과 1200px의 시작·중간·끝, `+96px`, 창 크기 변경을 확인하는 검사를 `tests/`에 둔다. 클립 전환 시에는 오프셋을 고정하고 위아래 띠의 픽셀만 비교한다. Sticky의 범위·위치 차이는 관찰값으로 남긴다.
-- [ ] **0-7 기기 확인.** 시뮬레이터에서 조건을 거른 뒤 iPhone에서 녹화한다.
+- [x] **0-6 PC 자동 검사.** 실험 폴더에서 `npm run build`와 `npm run lint`를 실행한다. Playwright WebKit으로 길이 0과 1200px의 시작·중간·끝, `+96px`, 창 크기 변경을 확인하는 검사를 `tests/`에 둔다. 클립 전환 시에는 오프셋을 고정하고 위아래 띠의 픽셀만 비교한다. Sticky의 범위·위치 차이는 관찰값으로 남긴다.
+- [ ] **0-7 기기 확인.** 시뮬레이터에서 조건을 거른 뒤 iPhone에서 녹화한다. 1과 2는 iPhone 12에서 XCUITest의 드래그와 정지 화면으로 확인했다. 툴바가 움직이는 동안의 녹화, `svh`, Android는 남았다.
   1. Canvas 내부 스크롤과 고정 Canvas에서 드래그, 역방향 드래그, 상태 막대 탭을 비교한다.
   2. 고정 Canvas, Sticky Canvas, 고정 HTML, 문서 흐름 HTML의 시작·중간·끝에서 툴바 뒤에 **움직이는 띠나 좌표 번호가 이어지는지**, **단색만 보이는지**를 기록한다.
   3. 표면 높이 `dvh`·`lvh`·`svh`에서 툴바 전환 중 빈 프레임과 표면 이동을 기록한다.
   4. Android Chrome에서 문서 스크롤과 주소창 동작을 확인한다.
 - [ ] **0-8 Canvas 레이어 대조.** 0-7에서 고정 Canvas 2D의 결과가 나온 뒤에 한다. 아래 [React Native Skia Web](#react-native-skia-web-적용-범위) 모드를 넣어 iPhone에서 같은 조건을 비교한다. Canvas 2D와 결과가 다르면 CanvasKit을 화면의 WebGL Canvas에 직접 붙인 사례로 좁힌다.
-- [ ] **0-9 입력과 제스처.** Canvas 안에 탭, 길게 누르기, 가로 드래그 영역과 세로 슬라이더를 그리고, 그 위에 HTML 입력창을 하나 둔다.
+- [ ] **0-9 입력과 제스처.** 입력창과 키보드는 iPhone 12에서 확인했다. 나머지 제스처는 남았다. Canvas 안에 탭, 길게 누르기, 가로 드래그 영역과 세로 슬라이더를 그리고, 그 위에 HTML 입력창을 하나 둔다.
   - Canvas에 `touch-action: pan-y`를 주고, 브라우저가 세로 제스처를 가져갈 때 `pointercancel`이 한 번만 오는지 확인한다.
   - 세로 슬라이더에는 `touch-action: none`인 DOM 타깃을 겹쳐 문서가 스크롤되지 않는지 확인한다.
   - Urivf처럼 `touchstart`에서 `preventDefault()`를 부르는 리스너를 넣어 문서 스크롤이 막히는지, `window` 캡처 단계에서 전파를 멈추면 풀리는지 확인한다.
@@ -117,7 +118,7 @@
   - 스크롤 중에 목록 길이를 늘리고 줄인다. 짧은 목록으로 바꿨다가 돌아왔을 때 이전 위치가 유지되는지 확인한다.
   - 새로고침과 뒤로 가기(BFCache) 뒤에 문서와 장면의 위치가 맞는지 확인한다.
   - 뷰 확장을 10번 켜고 끈 뒤 문서 스타일, 리스너, 높이 요소가 처음과 같은지 확인한다. 문서 스크롤만 켠 상태와 가장자리 렌더링까지 켠 상태도 비교한다.
-- [ ] **0-11 후보 비교.** 후보 C를 드래그, 관성, 주소창, 상태 막대 탭까지만 만들어 A와 같은 기기에서 비교한다. 0-7에서 고정 표면만 단색이었다면 후보 B도 만든다.
+- [ ] **0-11 후보 비교.** 후보 B와 예비안은 Canvas 2D로 만들어 iPhone 12에서 확인했다. 후보 C를 드래그, 관성, 주소창, 상태 막대 탭까지만 만들어 A와 같은 기기에서 비교한다. 0-7에서 고정 표면만 단색이었다면 후보 B도 만든다.
 - [ ] **0-12 결론.** [연구 결론](#연구-결론)을 채우고 후보를 고른다. 그 결과로 [Urivf 적용 초안](#urivf-적용-초안)의 설계안과 1~4단계, 웹 설정을 고친다.
 
 ### React Native Skia Web 적용 범위
@@ -151,7 +152,48 @@
 
 | 단계 | 기기·OS | 조건(쿼리) | 위치·툴바 상태 | 주소창 반응 | 툴바 뒤 | 비고 |
 | --- | --- | --- | --- | --- | --- | --- |
-| | | | | | | |
+| 0-6 | PC, Playwright WebKit 27.2 | `mode=fixed-canvas`·`fixed-html`, `extent=0`·`1200`, `extra=0`·`96` | 시작·중간·끝, 프로그램 이동 | 해당 없음 | 해당 없음 | 범위와 그린 위치의 오차 1px 이내, 표면 top 0. 같은 오프셋에서 `flow-html`과 같은 장면 |
+| 0-6 | PC, Playwright WebKit 27.2 | `mode=sticky-canvas&extra=96` | 시작·중간·끝, 프로그램 이동 | 해당 없음 | 해당 없음 | `extent=1200`의 끝에서 표면 top −96. `extent=0`인데 문서 범위 96 |
+| 0-7 사전 | iPhone 17 시뮬레이터, iOS 27.2 | `mode=fixed-canvas&extent=1200&height=dvh&extra=0&paint=surface` | 시작, 툴바 펼침 | 해당 없음 | 단색 | `clientHeight` 714, 표면 높이 714. 상태 막대 뒤도 페이지 배경색 |
+| 0-7 사전 | iPhone 17 시뮬레이터, iOS 27.2 | 위와 같음 | 중간, 위로 드래그한 뒤 툴바 접힘 | 접힘 | 단색 | `innerHeight`와 표면 높이는 754로 늘고 `clientHeight`는 714 그대로. 역방향 드래그와 상태 막대 탭은 미확인 |
+| 0-7 | iPhone 12, iOS 27.2.1 | `mode=inner-canvas&extent=1200&height=dvh&extra=0&paint=surface` | 시작·중간·끝 | 접히지 않음. 상태 막대 탭에도 그대로 | 단색 | 문서 `scrollTop`은 계속 0 |
+| 0-7 | iPhone 12, iOS 27.2.1 | `mode=fixed-canvas&extent=1200&height=dvh&extra=0&paint=surface` | 시작·중간·끝, 펼침·접힘 | 접힘·펼침. 상태 막대 탭으로 맨 위 | 단색 | 페이지 배경색. 멈춘 뒤 오차 0px. 프레임 p95 17ms, 백킹 리사이즈 23회 |
+| 0-7 | iPhone 12, iOS 27.2.1 | `mode=fixed-canvas&extent=1200&height=dvh&extra=96&paint=surface` | 위와 같음 | 위와 같음 | 단색 | 표면이 툴바 아래까지 이어져도 경계에서 잘림 |
+| 0-7 | iPhone 12, iOS 27.2.1 | `mode=fixed-canvas&extent=1200&height=lvh&extra=0&paint=surface` | 위와 같음 | 위와 같음 | 단색 | 표면 높이 844로 화면 전체와 같지만 잘림. 백킹 리사이즈 1회. 끝에서 `END` 선이 툴바에 가림 |
+| 0-7 | iPhone 12, iOS 27.2.1 | `mode=sticky-canvas&extent=1200&height=dvh&extra=0&paint=surface` | 위와 같음 | 위와 같음 | 단색 | 고정 Canvas와 같음 |
+| 0-7 | iPhone 12, iOS 27.2.1 | `mode=fixed-html&extent=1200&height=dvh&extra=0&paint=surface` | 위와 같음 | 위와 같음 | 단색 | 페이지 배경색이 아니라 고정 요소의 띠 색(노랑)으로 칠해짐 |
+| 0-7 | iPhone 12, iOS 27.2.1 | `mode=flow-html&extent=1200&height=dvh&extra=0&paint=surface` | 시작·중간, 펼침·접힘 | 위와 같음 | 픽셀 | 띠와 번호가 툴바 뒤로 이어짐. 상태 막대 뒤는 시작에서 단색, 중간에서 픽셀 |
+| 0-7 | iPhone 12, iOS 27.2.1 | 위와 같음 | 끝, 펼침 | 위와 같음 | 단색 | 문서가 툴바 위에서 끝나 아래에 배경색이 보임. 상태 막대 뒤는 픽셀 |
+| 0-11 | iPhone 12, iOS 27.2.1 | `mode=flow-html&extent=4800&controls=canvas`·`split` | 시작·중간, 펼침·접힘 | 접힘·펼침. 상태 막대 탭으로 맨 위 | 픽셀 | 투명한 고정 Canvas가 화면 전체를 덮어도 그대로 보임. 바마다 나눈 것과 차이 없음 |
+| 0-11 | iPhone 12, iOS 27.2.1 | `mode=window-canvas&extent=4800&margin=400`, `controls=none`·`canvas` | 위와 같음, 관성 중 | 위와 같음 | 픽셀 | 띠 간격이 어긋난 캡처 없음. 프레임 p95 17ms |
+| 0-11 | iPhone 12, iOS 27.2.1 | `mode=underlay&extent=4800` | 위와 같음, 관성 중 | 위와 같음 | 픽셀 | 멈추면 이어지지만 움직이는 캡처 30장 중 23장에서 툴바 경계의 띠가 어긋남 |
+| 0-11 | iPhone 12, iOS 27.2.1 | `mode=window-canvas&extent=4800&controls=canvas&safe=1` | 세로, 펼침·접힘 | 접힘 | 픽셀 | 안전 영역 여백 0/0/0/0. 안전 영역이 viewport와 같고 툴바 바로 위에서 끝남 |
+| 0-11 | iPhone 12, iOS 27.2.1 | `mode=window-canvas&extent=4800&controls=canvas&safe=1` | 가로, 툴바가 보이지 않는 상태 | 해당 없음 | 해당 없음 | 여백 상 0, 우 47, 하 20, 좌 47. 고정 컨트롤이 그 안에 놓임 |
+| 0-9 | iPhone 12, iOS 27.2.1 | `mode=window-canvas&extent=4800&controls=canvas&safe=1&field=list` | 세로, 키보드 열림·스크롤·닫힘 | 키보드가 열리면 접힘 | 픽셀 | 필드가 키보드 위로 올라와 보임. 조합 중인 한글과 커서가 Canvas에 그려짐. 백킹 리사이즈 추가 없음 |
+| 0-9 | iPhone 12, iOS 27.2.1 | `mode=window-canvas&extent=4800&controls=canvas&safe=1&field=fixed` | 위와 같음 | 위와 같음 | 픽셀 | 스크롤해도 입력창이 키보드 바로 위에 머묾 |
+
+iPhone 12에서 확인한 점은 다음과 같다. 세로 방향, 하단 주소창, 라이트 모드의 정지 화면 기준이다.
+
+- **적용 방향.** [결과에 따른 적용 방향](#결과에-따른-적용-방향)의 둘째 행에 해당한다. 고정 HTML까지 단색이고 문서 흐름 HTML만 보이므로 Canvas 레이어보다 배치(`fixed`·`sticky`)가 먼저 걸린다. 문서 흐름 안의 Canvas 2D는 보인다(0-11). WebGL Canvas는 확인하지 않았다.
+- **문서 높이.** 툴바가 접히면 `innerHeight`는 699에서 739로 늘고 `clientHeight`는 699 그대로다. 끝까지 민 `scrollTop`은 펼침에서 1200, 접힘에서 1160이다. 실제 끝은 `scrollHeight - innerHeight`이며, `scrollHeight - clientHeight`는 접힌 상태의 끝과 40px 다르다. `clientHeight + 범위`로 높이를 정하려면 범위도 `clientHeight` 기준으로 재야 한다. 계산식은 0-12에서 확정한다.
+- **안전 영역.** 세로에서는 상태 막대와 툴바가 viewport 밖에 있어 `env(safe-area-inset-*)`가 모두 0이다. 툴바가 접히면 viewport와 안전 영역이 함께 699에서 739로 늘어난다. 툴바 뒤에 보이는 장면은 viewport 밖이므로, 그 높이를 안전 영역 값으로는 알 수 없다. 가로에서는 좌우 47, 아래 20이 들어온다. 이때 `innerHeight`는 390, `clientHeight`는 280이라 문서 높이 계산에서 생기는 차이가 110px로 커진다. 가로에서 툴바가 펼쳐진 상태는 확인하지 않았다.
+- **키보드.** 키보드가 열려도 `100dvh`는 699 그대로이고 `visualViewport.height`만 396으로 줄어든다. 이때의 `innerHeight`는 재지 않았다. 줄어든 303px은 스크롤에 따라 위치가 바뀐다.
+  - 포커스 직후와 아래로 스크롤한 뒤에는 Safari가 레이아웃 viewport를 303px 위로 밀어, 고정 요소의 아래 끝이 키보드 위에 맞는다(`offsetTop` 303). 아래에서 가린 높이만 재면 키보드가 없는 것으로 읽힌다.
+  - 문서 시작 쪽으로 스크롤하면 `offsetTop`이 0이 되고 아래 303px이 키보드에 가려진다.
+  - 그래서 고정 컨트롤은 위로 밀린 높이(`offsetTop`)와 아래로 가려진 높이(나머지)를 따로 적용해야 한다. 이 값을 쓰지 않은 하단 탭 바는 앞의 상태에서는 키보드 위에 보이고 뒤의 상태에서는 가려진다.
+  - 목록 필드를 편집하고 키보드를 닫으면 문서가 원래 위치로 돌아가지 않는다. 처음 시험에서 `scrollTop`이 0에서 354가 됐다.
+  - 키보드가 움직이는 동안의 프레임과 긴 글의 커서 이동은 확인하지 않았다.
+- **세게 튕긴 직후의 빈 가장자리.** 위아래로 세 번씩 튕기며 관성 중에 캡처했다. Canvas가 없는 문서 흐름 HTML도 여섯 번 중 세 번 비어, 창 방식만의 문제는 아니다. 빈 곳은 대부분 튕긴 뒤 첫 캡처 한 장이다.
+
+  | 조건 | 빈 횟수 (6번 중) | 가장 크게 빈 높이 | 스크립트가 잰 빈 px |
+  | --- | --- | --- | --- |
+  | `flow-html` | 3 | 236px | 해당 없음 |
+  | 창, 여유 400, 2장 | 4 | 371px | 140 |
+  | 창, 여유 800, 2장 | 3 | 329px | 0 |
+  | 창, 여유 400, 2장, `lead=1` | 4 | 270px | 90 |
+  | 창, 여유 400, 1장 | 5 | 233px | 95 |
+
+  표본이 작아 창 설정끼리의 우열은 정하지 않는다. 여유 800에서도 스크립트가 잰 값은 0인데 화면은 비었으므로, 여유를 더 늘려 없앨 수 있는 현상이 아니다. 여유 800에 `lead=1`과 `will-change: transform`을 함께 써도 여섯 번 중 세 번 비어, `will-change`는 코드에 남기지 않았다. XCUITest의 튕기기는 손가락보다 급할 수 있으므로 손으로도 확인한다.
 
 ### 연구 결론
 
