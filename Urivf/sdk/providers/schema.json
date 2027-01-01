@@ -37,7 +37,7 @@
       "const": "urivf.web"
     },
     "version": {
-      "const": "0.22.1"
+      "const": "0.22.2"
     },
     "coreRange": {
       "type": "string",

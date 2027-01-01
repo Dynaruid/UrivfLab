@@ -6,7 +6,7 @@
   "license": "BSD-3-Clause",
   "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
   "files": ["index.js", "index.d.ts", "adapter.js", "urivf/Cargo.toml", "urivf/build.rs", "urivf/src", "README.md", "LICENSE.md"],
-  "peerDependencies": { "@urivf/sdk": "0.22.1", "@urivf/core": "0.17.0" },
+  "peerDependencies": { "@urivf/sdk": "0.22.2", "@urivf/core": "0.17.0" },
   "urivf": {
     "schema": "urivf.package/v1",
     "shared": { "adapter": "./adapter.js" },

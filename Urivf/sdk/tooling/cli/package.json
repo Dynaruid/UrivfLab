@@ -35,7 +35,7 @@
   ],
   "dependencies": {
     "@urivf/core": "0.17.0",
-    "@urivf/sdk": "0.22.1",
+    "@urivf/sdk": "0.22.2",
     "@urivf/tooling-contracts": "0.1.0",
     "@urivf/vite": "0.1.0",
     "naga-wasi-cli": "0.1.0",
