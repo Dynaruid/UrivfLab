@@ -1,7 +1,7 @@
 {
   "schema": "urivf.provider/v4",
   "id": "urivf.web",
-  "version": "0.22.0",
+  "version": "0.22.1",
   "coreRange": ">=0.17.0 <0.18.0",
   "protocolVersion": 1,
   "target": "web",

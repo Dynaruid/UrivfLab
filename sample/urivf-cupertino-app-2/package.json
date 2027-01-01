@@ -18,7 +18,7 @@
   "dependencies": {
     "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0.tgz",
     "@urivf/cupertino": "file:.urivf/supply/urivf-cupertino-0.2.0.tgz",
-    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.22.0.tgz",
+    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.22.1.tgz",
     "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0.tgz",
     "@tauri-apps/api": "2.13.0",
     "react": "19.3.1",

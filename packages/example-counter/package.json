@@ -11,7 +11,7 @@
     }
   },
   "peerDependencies": {
-    "@urivf/sdk": "0.22.0",
+    "@urivf/sdk": "0.22.1",
     "@urivf/core": "0.17.0"
   },
   "files": [

@@ -9,7 +9,7 @@
   },
   "scripts": { "build": "tsc -p tsconfig.build.json", "prepack": "npm run build" },
   "devDependencies": { "typescript": "7.0.2" },
-  "peerDependencies": { "@urivf/sdk": "0.22.0" },
+  "peerDependencies": { "@urivf/sdk": "0.22.1" },
   "peerDependenciesMeta": { "@urivf/sdk": { "optional": true } },
   "urivf": {
     "schema": "urivf.package/v1",

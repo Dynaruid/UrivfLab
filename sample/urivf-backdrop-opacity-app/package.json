@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@urivf/core": "file:.urivf/supply/urivf-core-0.17.0.tgz",
-    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.22.0.tgz",
+    "@urivf/sdk": "file:.urivf/supply/urivf-sdk-0.22.1.tgz",
     "@urivf/skia-web": "file:.urivf/supply/urivf-skia-web-0.6.0.tgz",
     "@urivf/material": "file:.urivf/supply/urivf-material-0.2.0.tgz",
     "@urivf/platform-core": "file:.urivf/supply/urivf-platform-core-0.1.0.tgz",

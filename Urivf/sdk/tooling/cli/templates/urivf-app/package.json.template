@@ -20,7 +20,7 @@
   "dependencies": {
     "@urivf/example-counter": "1.0.0",
     "@urivf/core": "0.17.0",
-    "@urivf/sdk": "0.22.0",
+    "@urivf/sdk": "0.22.1",
     "@urivf/skia-web": "0.6.0",
     "@urivf/palettev-web": "0.1.0",
     "@urivf/graphite-web": "0.2.0",
