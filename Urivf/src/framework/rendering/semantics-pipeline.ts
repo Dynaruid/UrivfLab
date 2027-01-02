@@ -330,6 +330,19 @@ export class _RenderObjectSemantics extends _SemanticsFragment {
     }
     return result;
   }
+  /**
+   * The tags of the nodes this fragment makes. A fragment that merges into a node further up does
+   * not pass on the tags it was given, but the nodes inside it then lie right below that node.
+   */
+  private tagsForNodes(): Set<SemanticsTag> | null {
+    let tags = this.parentData?.tagsForChildren ?? null;
+    for (let up = this.parent; up?.parentData && !up.shouldFormSemanticsNode; up = up.parent) {
+      const given = up.parentData.tagsForChildren;
+      if (given !== null && given !== tags && up.contributesToSemanticsTree)
+        tags = tagSet([...(tags ?? []), ...given]);
+    }
+    return tags;
+  }
   updateChildren(): void {
     check(
       this.parentData !== null || this.isRoot,
@@ -642,13 +655,16 @@ export class _RenderObjectSemantics extends _SemanticsFragment {
     if (this.cachedSemanticsNode !== null)
       for (const node of this.semanticsNodes)
         if (node !== this.cachedSemanticsNode) node.tags = null;
-    if (!this.built) this.produceNode(used);
+    const tags = this.tagsForNodes();
+    if (!this.built) this.produceNode(used, tags);
+    // A fragment further up can get or lose its node while this one stays built.
+    else if (this.cachedSemanticsNode !== null) this.cachedSemanticsNode.tags = tags;
     check(this.built, 'Semantics node was not produced');
     for (const node of this.semanticsNodes)
       if (node !== this.cachedSemanticsNode) {
-        if (this.parentData?.tagsForChildren) {
+        if (tags !== null) {
           node.tags ??= new Set();
-          addTags(node.tags, this.parentData.tagsForChildren);
+          addTags(node.tags, tags);
         } else if (node.tags?.size === 0) node.tags = null;
       }
   }
@@ -701,14 +717,14 @@ export class _RenderObjectSemantics extends _SemanticsFragment {
       });
     }
   }
-  private produceNode(used: Set<number>): void {
+  private produceNode(used: Set<number>, tags: Set<SemanticsTag> | null): void {
     check(!this.built, 'Cannot reproduce a built fragment');
     this.semanticsNodes.length = 0;
     this.producedSiblingNodesAndOwners.clear();
     const node = (this.cachedSemanticsNode ??= this.createNode());
     pipelineSemantics(this.renderObject.owner!).transportSources.add(this.renderObject);
     node.isMergedIntoParent = this.parentData?.mergeIntoParent ?? false;
-    node.tags = this.parentData?.tagsForChildren ?? null;
+    node.tags = tags;
     this.updateNodeGeometry();
     this.mergeSiblings(used);
     this.buildSubtree(used);
