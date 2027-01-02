@@ -7,11 +7,13 @@ import { ValueKey } from '@urivf/core/foundation/key';
 import { ChangeNotifier } from '@urivf/core/foundation/notifier';
 import { EdgeInsets } from '@urivf/core/framework/painting/edge-insets';
 import { MediaQuery } from '@urivf/core/framework/widgets/app-data';
+import type { MediaData } from '@urivf/core/framework/widgets/app-data';
 import {
   Builder,
   ColoredBox,
   Padding,
   Positioned,
+  SizedBox,
   Stack,
 } from '@urivf/core/framework/widgets/basic';
 import { FocusScopeNode } from '@urivf/core/framework/widgets/focus';
@@ -28,6 +30,18 @@ import type { CupertinoTabBar } from './bottom-tab-bar.ts';
 import { resolveCupertinoColor } from './internal/colors/color-values.ts';
 import type { CupertinoColor } from './internal/colors/color-values.ts';
 import { CupertinoTheme } from './theme.ts';
+
+type TabMedia = MediaData & Required<Pick<MediaData, 'padding' | 'viewPadding' | 'viewInsets'>>;
+
+/** Whether everything but what covers the edges of the view is the same. */
+function onlyInsetsDiffer(before: TabMedia, after: TabMedia): boolean {
+  const { safeArea, padding, viewPadding, viewInsets, keyboardInset } = before;
+  const child = SizedBox.shrink();
+  return !new MediaQuery(
+    { ...after, safeArea, padding, viewPadding, viewInsets, keyboardInset },
+    child,
+  ).updateShouldNotify(new MediaQuery(before, child));
+}
 
 function checkIndex(index: unknown): asserts index is number {
   invariant(
@@ -155,6 +169,8 @@ class CupertinoTabScaffoldState extends State<CupertinoTabScaffold> {
   private ownedController: CupertinoTabController | null = null;
   private readonly visited = new Map<number, FocusScopeNode>();
   private readonly removed = new Set<FocusScopeNode>();
+  /** What each tab was last given. */
+  private readonly given = new Map<number, { readonly media: TabMedia; readonly tab: Widget }>();
   private focusIndex: number | null = null;
   private parentScope: FocusScopeNode | null = null;
   private readonly persistence = new RestorationOwner(this, (bucket, _initial, needsRestore) => {
@@ -178,6 +194,7 @@ class CupertinoTabScaffoldState extends State<CupertinoTabScaffold> {
   }
   override didUpdateWidget(old: CupertinoTabScaffold): void {
     super.didUpdateWidget(old);
+    this.given.clear();
     if (old.controller !== this.widget.controller) this.updateController();
     const count = this.widget.tabBar.items.length;
     if (this.controller.index >= count) this.controller.index = count - 1;
@@ -215,10 +232,16 @@ class CupertinoTabScaffoldState extends State<CupertinoTabScaffold> {
       'Controller index must be in the tab bar range',
     );
     if (this.ownedController) this.persistence.bucket?.write('controller', index);
+    this.given.clear();
     this.setState(() => {});
   };
 
-  private tabContents(context: BuildContext, index: number): Widget {
+  private tabContents(
+    context: BuildContext,
+    index: number,
+    media: TabMedia,
+    contentInset: number,
+  ): Widget {
     let activeScope = this.visited.get(index);
     if (!activeScope) {
       activeScope = new FocusScopeNode({ debugLabel: `Cupertino tab ${index}` });
@@ -242,33 +265,45 @@ class CupertinoTabScaffoldState extends State<CupertinoTabScaffold> {
     return new Stack(
       [...this.visited].map(([tab, node]) => {
         const active = tab === index;
-        return Positioned.fill(
-          new HeroMode({
-            enabled: active,
-            child: new Offstage(
-              new TickerMode(
-                active,
-                new FocusScope(
-                  new Semantics({
-                    role: SemanticsRole.tabPanel,
-                    container: true,
-                    explicitChildNodes: true,
-                    child: new Builder((context) => this.widget.tabBuilder(context, tab)),
-                  }),
-                  {
-                    node,
-                    includeSemantics: false,
-                    canRequestFocus: active,
-                    descendantsAreFocusable: active,
-                    descendantsAreTraversable: active,
-                  },
+        const given = this.given.get(tab);
+        // The insets change many times while a keyboard opens or the toolbar of a browser moves.
+        // A tab that is not seen gets the last ones when it is shown.
+        if (!active && given && onlyInsetsDiffer(given.media, media)) return given.tab;
+        const content = Positioned.fill(
+          new MediaQuery(
+            media,
+            new Padding(
+              EdgeInsets.only({ bottom: contentInset }),
+              new HeroMode({
+                enabled: active,
+                child: new Offstage(
+                  new TickerMode(
+                    active,
+                    new FocusScope(
+                      new Semantics({
+                        role: SemanticsRole.tabPanel,
+                        container: true,
+                        explicitChildNodes: true,
+                        child: new Builder((context) => this.widget.tabBuilder(context, tab)),
+                      }),
+                      {
+                        node,
+                        includeSemantics: false,
+                        canRequestFocus: active,
+                        descendantsAreFocusable: active,
+                        descendantsAreTraversable: active,
+                      },
+                    ),
+                  ),
+                  { offstage: !active },
                 ),
-              ),
-              { offstage: !active },
+              }),
             ),
-          }),
+          ),
           { key: new ValueKey(tab) },
         );
+        this.given.set(tab, { media, tab: content });
+        return content;
       }),
     );
   }
@@ -295,7 +330,9 @@ class CupertinoTabScaffoldState extends State<CupertinoTabScaffold> {
         padding = padding.copyWith({ bottom: 0 });
       } else padding = padding.copyWith({ bottom: overlap });
     }
-    const content = new MediaQuery(
+    const content = this.tabContents(
+      context,
+      active,
       {
         ...media,
         safeArea: viewPadding,
@@ -304,7 +341,7 @@ class CupertinoTabScaffoldState extends State<CupertinoTabScaffold> {
         keyboardInset: resizeToAvoidBottomInset ? 0 : media.keyboardInset,
         viewInsets: resizeToAvoidBottomInset ? insets.copyWith({ bottom: 0 }) : insets,
       },
-      new Padding(EdgeInsets.only({ bottom: contentInset }), this.tabContents(context, active)),
+      contentInset,
     );
     const tabs = MediaQuery.withNoTextScaling({
       child: tabBar.copyWith({
@@ -335,6 +372,7 @@ class CupertinoTabScaffoldState extends State<CupertinoTabScaffold> {
     for (const node of this.removed) node.dispose();
     this.visited.clear();
     this.removed.clear();
+    this.given.clear();
     super.dispose();
   }
 }
