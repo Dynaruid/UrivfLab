@@ -380,7 +380,7 @@ export class NavigationTransitions {
         builder: entry.builder,
         revision: this.pageRevision,
         widget:
-          FoundationPlatform.defaultTargetPlatform === 'iOS' && !FoundationPlatform.isWeb
+          FoundationPlatform.defaultTargetPlatform === 'iOS'
             ? new RoutePrimaryScrollScope(builder, key)
             : new Builder(builder, { key }),
       };

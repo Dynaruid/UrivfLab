@@ -13,6 +13,8 @@ A Urivf sample based on `DorotiLab/samples/DorotiCupertinoApp2`. The six tabs sh
 
 The bottom tab bar is a horizontally scrolling row with a small gap between tabs. The tabs are centered while they fit. On a narrow screen you can drag the row, and the selected tab scrolls into view. [Tab bar code](src/scrollable-tab-bar.ts)
 
+`targets.web.expandableView` is on in `package.json`. In Safari on an iPhone the toolbar collapses with the lists, and the app goes on behind it. Set it to `false` to turn this off without a change to the app's code. Add `?scrollLab` to the address for a Scroll Lab tab that tries this out. It has a long list with text fields and a slider, and opens a scroll view under a navigation bar, a short list, a sheet, a menu and a dialog. `&ruler=1` adds a ruler that shows whether the view leaves its place. [About the setting](../../Urivf/sdk/tooling/cli/README.md#expanding-the-view-behind-the-toolbar-of-a-mobile-browser) · [Code of the test page](src/expandable-view-page.ts)
+
 ## Run
 
 Use the repository root after installing the [SDK prerequisites](../../README.md#run-testbed-3).

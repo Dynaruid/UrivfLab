@@ -168,6 +168,9 @@ export abstract class GestureRecognizer extends DiagnosticableTree implements Ge
   get isDisposed(): boolean {
     return this.disposed || this.retiring;
   }
+  get takesVerticalDrag(): boolean {
+    return false;
+  }
   /** Factory ownership validation without exposing a process-wide binding. */
   belongsToBinding(binding: GestureBinding): boolean {
     return this.binding === binding;

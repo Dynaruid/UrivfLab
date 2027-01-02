@@ -150,7 +150,14 @@ export interface UrivfConfig {
   };
   readonly backend?: { readonly manifest: string };
   readonly targets: {
-    readonly web?: { readonly pwa?: PwaConfig };
+    readonly web?: {
+      readonly pwa?: PwaConfig;
+      /**
+       * Let the toolbar of a mobile browser collapse while a list of the app scrolls, and show the
+       * app behind it. Off when omitted. Nothing changes in browsers without such a toolbar.
+       */
+      readonly expandableView?: boolean;
+    };
     readonly native?: UrivfTargetConfig;
   };
 }
@@ -354,9 +361,12 @@ export function defineConfig(configuration: unknown): UrivfConfig {
     (!targets.web ||
       typeof targets.web !== 'object' ||
       Array.isArray(targets.web) ||
-      Object.keys(targets.web).some((key) => key !== 'pwa'))
+      Object.keys(targets.web).some((key) => key !== 'pwa' && key !== 'expandableView') ||
+      !['undefined', 'boolean'].includes(typeof targets.web.expandableView))
   )
-    throw new Error('targets.web accepts an optional pwa object');
+    throw new Error(
+      'targets.web accepts an optional pwa object and an optional expandableView boolean',
+    );
   if (value.schema === 'urivf.app/v5') {
     const selected = value.platforms;
     if (
@@ -394,9 +404,12 @@ export function defineConfig(configuration: unknown): UrivfConfig {
     targets: Object.freeze({
       ...(targets.web
         ? {
-            web: Object.freeze(
-              targets.web.pwa === undefined ? {} : { pwa: definePwa(targets.web.pwa) },
-            ),
+            web: Object.freeze({
+              ...(targets.web.pwa === undefined ? {} : { pwa: definePwa(targets.web.pwa) }),
+              ...(targets.web.expandableView === undefined
+                ? {}
+                : { expandableView: targets.web.expandableView }),
+            }),
           }
         : {}),
       ...(targets.native === undefined ? {} : { native: defineTauri(targets.native) }),

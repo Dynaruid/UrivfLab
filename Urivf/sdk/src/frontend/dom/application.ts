@@ -15,6 +15,8 @@ import { createWebServices, readBrowserAssets } from '../../backends/browser/ser
 import { initialAppAssets } from '../../runtime/assets.ts';
 import type { BackendConnection } from '../../backends/backend-contract.ts';
 import type { WebSafeAreaSource } from '../../backends/browser/environment.ts';
+import { createExpandableView } from '../../backends/browser/expandable-view.ts';
+import type { ExpandableView } from '../../backends/browser/expandable-view.ts';
 import { createBrowserPlatformMessages } from '../../backends/browser/platform-messages.ts';
 import { installAppPlugins, type AppPlugin } from '../../platform-plugin.ts';
 import { webDialogWindows } from './dialog-windows.ts';
@@ -69,6 +71,7 @@ interface WebOpening {
   readonly fontLoad?: AbortController;
   application?: WebApplication;
   retained?: unknown;
+  expandable?: ExpandableView;
 }
 const applications = new Set<WebOpening>();
 let widgetRevision = 0;
@@ -231,6 +234,12 @@ export interface WebApplicationOptions extends Omit<
   readonly preserveDrawingBuffer?: boolean;
   /** The SDK entry point owns the document when it hosts a single view. */
   readonly ownsDocument?: boolean;
+  /**
+   * Let the toolbar of a mobile browser collapse while a list of the app scrolls, and show the app
+   * behind it. The view then takes the parent of its clipping viewport and the document scrolls, so
+   * it needs `ownsDocument` and `canvasViewport`. Nothing changes in other browsers.
+   */
+  readonly expandableView?: boolean;
   readonly featurePlugins?: readonly AppPlugin[];
   /** A DOM boundary owned solely by this view. Defaults to its canvas. */
   readonly localeBoundary?: HTMLElement;
@@ -363,6 +372,7 @@ export function openApplication(
               return dispose();
             },
           },
+          { name: 'expandable view', run: () => job.expandable?.dispose() },
           {
             name: 'registration',
             run: () => {
@@ -381,6 +391,7 @@ export function openApplication(
     },
     (error) => {
       job.fontLoad?.abort();
+      job.expandable?.dispose();
       if (!(error instanceof AggregateError)) applications.delete(job);
       reject(error);
     },
@@ -398,6 +409,13 @@ async function openWebApplication(
     throw new Error('Web requires an open runtime and attached DOM canvas');
   if (options.canvasViewport && options.canvas.parentElement !== options.canvasViewport)
     throw new Error('The canvas viewport must be the display canvas parent');
+  if (options.expandableView) {
+    const host = options.canvasViewport?.parentElement;
+    if (!options.ownsDocument || !host?.parentElement)
+      throw new Error('expandableView requires a canvas viewport and a document of its own');
+    // The view opens at its final size.
+    job.expandable = createExpandableView(host);
+  }
   const render = await selectWebRender(options, options.profile, options.renderMode);
   options.signal?.throwIfAborted();
   const selected = render.profile;
@@ -475,6 +493,7 @@ async function openWebApplication(
       { ...definition, assets },
       files,
       options.safeArea ?? options.backend?.safeArea?.(view),
+      job.expandable,
       options,
     );
   } catch (error) {

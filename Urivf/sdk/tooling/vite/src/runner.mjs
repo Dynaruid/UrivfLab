@@ -339,6 +339,8 @@ export function prepareRunnerTypes(value) {
     appVersion: string;
     target: 'web' | 'native';
     pwa: boolean;
+    /** Whether the view expands behind the toolbar of a mobile browser. Web builds only. */
+    expandableView?: boolean;
     /** Render profiles this build supplies. The first is the app default. */
     renderProfiles: readonly import('@urivf/sdk/runtime/config').WebRenderProfileId[];
     /** Directory of the CanvasKit runtime under the app root, when the build supplies it. */

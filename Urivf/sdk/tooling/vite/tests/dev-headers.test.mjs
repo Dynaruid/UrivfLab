@@ -88,6 +88,30 @@ async function responses(t, target, headers) {
   return found;
 }
 
+test('only a web build that asks for it expands its view', { timeout }, async () => {
+  const expands = async (target, web) => {
+    const { plugins } = frontendSession(
+      { ...value, config: { ...value.config, targets: { ...value.config.targets, web } } },
+      target,
+      {
+        identity: { sourceId: 'source' },
+        files: new Map([['runtime/backend/backend_bg.wasm', Buffer.alloc(0)]]),
+      },
+      { dev: true, os: 'windows' },
+    );
+    for (const plugin of plugins.flat()) {
+      const id = await plugin.resolveId?.('virtual:urivf-backend');
+      const source = id && (await plugin.load(id));
+      if (source) return JSON.parse(/frontend = (.*);/.exec(source)[1]).expandableView;
+    }
+    throw new Error('The frontend module is missing');
+  };
+  assert.equal(await expands('web', {}), undefined);
+  assert.equal(await expands('web', { expandableView: false }), undefined);
+  assert.equal(await expands('web', { expandableView: true }), true);
+  assert.equal(await expands('native', { expandableView: true }), undefined);
+});
+
 for (const target of ['web', 'native']) {
   test(target + ' dev server isolates the page it writes', { timeout }, async (t) => {
     const found = await responses(t, target, crossOriginIsolationHeaders);

@@ -18,6 +18,8 @@
 
 앱의 package.json에 `urivf.app/v4`, `appEntry`, 선택적인 `backend.manifest`와 `targets.web` 또는 `targets.native`를 선언합니다. 번들 폰트와 이미지에는 앱 상대 경로를 사용합니다. CLI가 자산을 검증하고 선언된 고지를 포함합니다. [CLI 가이드](tooling/cli/README.ko.md) · [Core](../README.ko.md) · [렌더러](../engine/skia-web/README.ko.md)
 
+`targets.web.expandableView`를 `true`로 두면 모바일 브라우저의 툴바가 목록을 따라 접히고 그 뒤로 앱 화면이 이어집니다. CLI는 이 값을 `ApplicationSurface`의 `options`로 넘깁니다. `openWebApplication()`을 직접 부르는 앱은 `ownsDocument`, `canvasViewport`와 함께 `expandableView: true`를 넘깁니다. [지원 범위와 앱에서 맞출 것](tooling/cli/README.ko.md#모바일-브라우저의-툴바-뒤까지-뷰-확장)
+
 ## Rust 명령 바인딩
 
 앱의 `backend/src/urivf_commands.rs` 또는 기능 패키지의 `urivf/src/urivf_commands.rs`에 네임스페이스와 공개 함수를 작성합니다. 다음 예시는 웹과 네이티브에 같은 `app.notes.greet` 명령을 등록합니다.

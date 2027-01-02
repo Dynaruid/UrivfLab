@@ -128,6 +128,7 @@ function start(loadComponent, prepareGraphics) {
     const options = {
       backend,
       ownsDocument: true,
+      ...(frontend.expandableView ? { expandableView: true } : {}),
       featurePlugins,
       manifest: defineAssetManifest(frontend.assets),
       assetsRoot: root,

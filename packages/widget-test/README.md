@@ -26,4 +26,6 @@ The test device speaks `en-US`; pass `locales` to change that. An app still answ
 
 A widget built before `mountWidget` sees the default platform, a browser on an unknown operating system. When its constructor reads the platform and the test sets another one, pass a function: `mountWidget(() => new MaterialApp({ … }), { platform })`.
 
+`view.setEnvironment(environment)` changes the safe area or the keyboard of a mounted view without changing its size, as a browser does when its toolbar moves. `view.view` is the `ViewRuntime` that a host holds, for calls that the tester has no method for.
+
 Use `backGesture` to drive the SDK's back-gesture channel. Set `platform: { kind: 'native', operatingSystem: 'android' }` to exercise Android route handling. The test clock controls layout and transitions. A device run is needed to observe Android system gestures, IME behavior or screen-reader speech.

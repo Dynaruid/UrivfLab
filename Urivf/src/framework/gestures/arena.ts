@@ -25,6 +25,8 @@ export class GestureDisposition {
 export interface GestureArenaMember {
   acceptGesture(pointer: number): void;
   rejectGesture(pointer: number): void;
+  /** Whether a vertical move of the pointer lets this member win. */
+  readonly takesVerticalDrag?: boolean;
 }
 export function normalizeGestureDisposition(
   disposition: GestureDisposition | boolean,
@@ -61,6 +63,7 @@ class GestureArena {
   isHeld = false;
   hasPendingSweep = false;
   eagerWinner: GestureArenaMember | null = null;
+  winner: GestureArenaMember | null = null;
   add(member: GestureArenaMember): void {
     invariant(
       this.isOpen,
@@ -86,6 +89,8 @@ class GestureArena {
 }
 export class GestureArenaManager {
   private readonly arenas = new Map<number, GestureArena>();
+  /** The arena of the last contact, which outlives its resolution until the pointer is up. */
+  private latest: { readonly pointer: number; readonly arena: GestureArena } | undefined;
   private live = true;
   add(pointer: number, member: GestureArenaMember): GestureArenaEntry {
     invariant(this.live, 'closed-gesture-arena-manager', 'Gesture arena owner is closed');
@@ -99,6 +104,7 @@ export class GestureArenaManager {
       this.debugLogDiagnostic(pointer, '★ Opening new gesture arena.');
       state = new GestureArena();
       this.arenas.set(pointer, state);
+      this.latest = { pointer, arena: state };
     }
     state.add(member);
     this.debugLogDiagnostic(pointer, () => 'Adding: ' + member);
@@ -114,7 +120,20 @@ export class GestureArenaManager {
     this.debugLogDiagnostic(pointer, 'Closing', state);
     this.tryToResolveArena(pointer, state);
   }
+  /**
+   * View-owned extension. Who takes a vertical move of the last contact: the winner, or the first
+   * member that would become one. The answer changes when the arena is resolved.
+   */
+  verticalDragMember(pointer: number): GestureArenaMember | null {
+    if (this.latest?.pointer !== pointer) return null;
+    const { winner, members } = this.latest.arena;
+    return winner ?? members.find((member) => member.takesVerticalDrag) ?? null;
+  }
+  private forget(pointer: number): void {
+    if (this.latest?.pointer === pointer) this.latest = undefined;
+  }
   sweep(pointer: number): void {
+    this.forget(pointer);
     const state = this.arenas.get(pointer);
     if (!state) return;
     invariant(!state.isOpen, 'open-gesture-arena-sweep', 'Close the arena before sweep');
@@ -199,6 +218,7 @@ export class GestureArenaManager {
       'Default resolution requires one closed member',
     );
     this.arenas.delete(pointer);
+    state.winner = state.members[0]!;
     this.debugLogDiagnostic(pointer, () => 'Default winner: ' + state.members[0]);
     state.members[0]!.acceptGesture(pointer);
   }
@@ -211,6 +231,7 @@ export class GestureArenaManager {
       'Arena winner or ownership is invalid',
     );
     this.arenas.delete(pointer);
+    state.winner = member;
     for (const rejected of state.members) if (rejected !== member) rejected.rejectGesture(pointer);
     member.acceptGesture(pointer);
   }
@@ -236,6 +257,7 @@ export class GestureArenaManager {
   /** View-owned extension. Ownership is removed before callbacks; every live
    * member receives retirement even if another member throws. */
   cancel(pointer: number): void {
+    this.forget(pointer);
     const state = this.arenas.get(pointer);
     if (!state) return;
     this.arenas.delete(pointer);
@@ -252,6 +274,7 @@ export class GestureArenaManager {
   dispose(): void {
     if (!this.live) return;
     this.live = false;
+    this.latest = undefined;
     const current = [...this.arenas];
     this.arenas.clear();
     const errors: unknown[] = [];

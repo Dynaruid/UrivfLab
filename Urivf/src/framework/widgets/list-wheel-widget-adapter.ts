@@ -62,6 +62,9 @@ export abstract class WheelRenderWidgetHost extends RenderObjectWidget {
 }
 export abstract class WheelScrollableStateHost extends ScrollableState {
   abstract get itemExtent(): number;
+  override get scrollsPage(): boolean {
+    return false;
+  }
   private releaseExtent: (() => void) | null = null;
   private readonly readExtent = () => this.itemExtent;
   override didChangeDependencies(): void {

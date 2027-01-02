@@ -245,6 +245,9 @@ export interface ScaleGestureRecognizerOptions extends GestureRecognizerOptions 
   readonly trackpadScrollToScaleFactor?: Offset;
 }
 export class ScaleGestureRecognizer extends OneSequenceGestureRecognizer {
+  override get takesVerticalDrag(): boolean {
+    return true;
+  }
   dragStartBehavior: DragStartBehavior;
   trackpadScrollCausesScale: boolean;
   trackpadScrollToScaleFactor: Offset;

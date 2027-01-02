@@ -18,6 +18,8 @@ Device bindings use backend protocol 3. Refresh the SDK supply and regenerate th
 
 Declare `urivf.app/v4` in the app's package.json with `appEntry`, optional `backend.manifest`, `targets.web` and/or `targets.native`. Bundled font and image references are app-relative. The CLI verifies the bytes and includes declared notices. [CLI guide](tooling/cli/README.md) · [Core](../README.md) · [Renderer](../engine/skia-web/README.md)
 
+With `targets.web.expandableView` set to `true`, the toolbar of a mobile browser collapses with the lists of the app, which goes on behind it. The CLI passes the value in the `options` of `ApplicationSurface`. An app that calls `openWebApplication()` itself passes `expandableView: true` together with `ownsDocument` and `canvasViewport`. [Supported browsers and what the app has to do](tooling/cli/README.md#expanding-the-view-behind-the-toolbar-of-a-mobile-browser)
+
 ## Rust command bindings
 
 Declare a namespace and public Rust functions in the app's `backend/src/urivf_commands.rs` or a feature package's `urivf/src/urivf_commands.rs`. This example registers the same `app.notes.greet` command on Web and native.

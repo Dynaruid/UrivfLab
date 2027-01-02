@@ -3,6 +3,7 @@ import type { Key } from '@urivf/core/foundation/key';
 import type { FoundationPlatformEnvironment } from '@urivf/core/foundation/platform';
 import type { Element, Widget } from '@urivf/core/framework/widgets/framework';
 import type { BentoSession } from '@urivf/core/hosting/bento';
+import type { ViewRuntime } from '@urivf/core/hosting/runtime';
 import type { KeyEvent, PointerEvent } from '@urivf/core/ui/input';
 import type { SemanticsNode, ViewMetrics } from '@urivf/core/ui/types';
 
@@ -24,8 +25,12 @@ export interface WidgetTestOptions {
 }
 
 export interface WidgetTester {
+  /** The view as its host sees it. */
+  readonly view: ViewRuntime;
   pump(elapsed?: number): Promise<number>;
   pumpAndSettle(step?: number, limit?: number): Promise<number>;
+  /** Changes the safe area or the keyboard, and not the size. */
+  setEnvironment(environment: NonNullable<ViewMetrics['environment']>): void;
   findByKey(key: Key): readonly Element[];
   findSemantics(query: string | ((node: SemanticsNode) => boolean)): readonly SemanticsNode[];
   pointer(

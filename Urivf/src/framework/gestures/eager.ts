@@ -4,6 +4,9 @@ import { OneSequenceGestureRecognizer } from './recognizer.ts';
 import { GestureDisposition } from './arena.ts';
 import type { PointerDownEvent, PointerEvent } from './events.ts';
 export class EagerGestureRecognizer extends OneSequenceGestureRecognizer {
+  override get takesVerticalDrag(): boolean {
+    return true;
+  }
   protected override addAllowedPointer(event: PointerDownEvent): void {
     super.addAllowedPointer(event);
     this.resolve(GestureDisposition.accepted);

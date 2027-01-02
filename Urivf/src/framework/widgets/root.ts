@@ -98,6 +98,7 @@ import { SystemUiOverlayStyle } from '../../services/system-ui-overlay-style.ts'
 import type { RawKeyMessage } from '../../services/raw-key-event.ts';
 import type { KeyEventResult } from './focus.ts';
 import { scrollToTopFromStatusBar } from './primary-scroll-controller.ts';
+import { isPageScroll } from './page-scroll.ts';
 import { systemUiOverlayStyleAnnotation } from './annotated-region.ts';
 const keyboardOwners = new WeakMap<HardwareKeyboard, FrameworkRoot>();
 const keyboardDispatches = new WeakSet<HardwareKeyboard>();
@@ -131,6 +132,19 @@ function sameSemanticsEnvironment(
       a.gestureSettings?.physicalTouchSlop === b.gestureSettings?.physicalTouchSlop &&
       a.gestureSettings?.physicalDoubleTapSlop === b.gestureSettings?.physicalDoubleTapSlop)
   );
+}
+/** Positions keep their meaning while only the environment changes, as when a browser's toolbar moves. */
+function sameGeometry(a: ViewMetrics, b: ViewMetrics): boolean {
+  return (
+    [
+      'logicalWidth',
+      'logicalHeight',
+      'physicalWidth',
+      'physicalHeight',
+      'scale',
+      'rendererGeneration',
+    ] as const
+  ).every((key) => a[key] === b[key]);
 }
 /** The embedding owns one semantics request for its accessible View. */
 class ViewPipelineManifold extends PipelineManifold {
@@ -236,11 +250,16 @@ export class FrameworkRoot implements ViewController {
   private readonly transportStreams = new Map<number, LogicalPointerStream>();
   private readonly sourceTransportStreams = new Map<number, LogicalPointerStream>();
   private lastLogicalPointer = 0;
-  /** Logical producers may omit delta. Derive it from actual same-epoch
-   * contact positions before the source event enters hit testing/resampling. */
+  /** Logical producers may omit delta. Derive it from actual contact positions
+   * of the same geometry before the source event enters hit testing/resampling. */
   private readonly transportPositions = new Map<
     number,
-    { position: Offset; device: PointerEvent['device']; viewportGeneration: number }
+    {
+      position: Offset;
+      device: PointerEvent['device'];
+      viewportGeneration: number;
+      metrics: ViewMetrics;
+    }
   >();
   private readonly legacyConsumedSignals = new WeakSet<SourcePointerEvent>();
   readonly semanticsActionBinding: SemanticsActionBinding;
@@ -716,6 +735,8 @@ export class FrameworkRoot implements ViewController {
         const metricsChanged =
           this.metrics?.viewportGeneration !== scene.token.metrics.viewportGeneration ||
           this.metrics?.rendererGeneration !== scene.token.metrics.rendererGeneration;
+        const keepsPointers =
+          this.metrics !== undefined && sameGeometry(this.metrics, scene.token.metrics);
         const buildRevision = this.buildOwner.buildRevision;
         if (
           this.metrics &&
@@ -727,7 +748,7 @@ export class FrameworkRoot implements ViewController {
           this.semanticsResizeAt = this.scheduler.currentSystemFrameTimeStamp;
         if (metricsChanged) {
           this.buildOwner._cancelPreparation();
-          this.cancelPointers();
+          if (!keepsPointers) this.cancelPointers();
           if (this.metrics?.rendererGeneration !== scene.token.metrics.rendererGeneration) {
             const visit = (element: Element) => {
               element.markNeedsBuild();
@@ -1552,6 +1573,14 @@ export class FrameworkRoot implements ViewController {
       this.context.reportError?.(error),
     );
   }
+  scrollsPage(pointer: number): boolean {
+    const contact = this.transportStreams.get(pointer);
+    return (
+      !!contact &&
+      this.isInputLive() &&
+      isPageScroll(this.gestureBinding.gestureArena.verticalDragMember(contact.sourcePointer))
+    );
+  }
   pointer(event: PointerEvent): void {
     if (!this.isInputLive()) return;
     invariant(
@@ -1580,9 +1609,11 @@ export class FrameworkRoot implements ViewController {
     }
     const position = event.globalPosition ?? { x: event.x, y: event.y },
       previous = this.transportPositions.get(event.pointer),
+      metrics = this.context.readMetrics(),
       sameContact =
         previous?.device === event.device &&
-        previous.viewportGeneration === event.viewportGeneration;
+        (previous.viewportGeneration === event.viewportGeneration ||
+          sameGeometry(previous.metrics, metrics));
     const globalDelta =
       event.kind === 'move' && event.globalDelta === undefined && sameContact
         ? {
@@ -1595,6 +1626,7 @@ export class FrameworkRoot implements ViewController {
         position: { x: position.x, y: position.y },
         device: event.device,
         viewportGeneration: event.viewportGeneration,
+        metrics,
       });
     else if (event.kind === 'up' || event.kind === 'cancel' || event.kind === 'move')
       this.transportPositions.delete(event.pointer);

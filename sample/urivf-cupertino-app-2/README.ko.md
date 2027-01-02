@@ -13,6 +13,8 @@
 
 하단 탭바는 탭 사이에 간격을 둔 가로 스크롤 Row입니다. 폭이 충분하면 가운데에 모이고, 좁으면 밀어서 넘길 수 있으며 선택한 탭이 보이는 위치로 스크롤됩니다. [탭바 코드](src/scrollable-tab-bar.ts)
 
+`package.json`의 `targets.web.expandableView`가 켜져 있어 iPhone의 Safari에서 목록을 밀면 툴바가 접히고 그 뒤로 화면이 이어집니다. `false`로 바꾸면 앱 코드를 고치지 않고 끌 수 있습니다. 주소에 `?scrollLab`을 붙이면 이 동작을 시험하는 Scroll Lab 탭이 생깁니다. 긴 목록, 입력창, 슬라이더와 함께 내비게이션 바 아래의 스크롤뷰, 짧은 목록, 시트, 메뉴, 다이얼로그를 열 수 있습니다. `&ruler=1`을 더하면 화면이 제자리에서 벗어나는지 재는 눈금이 보입니다. [설정 설명](../../Urivf/sdk/tooling/cli/README.ko.md#모바일-브라우저의-툴바-뒤까지-뷰-확장) · [시험 화면 코드](src/expandable-view-page.ts)
+
 ## 실행
 
 [SDK 준비 절차](../../README.ko.md#testbed-3-실행)를 마친 뒤 저장소 루트에서 실행합니다.

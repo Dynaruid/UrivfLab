@@ -151,6 +151,11 @@ export interface ViewController {
   queueWidgetRebuild?(revision: number): void;
   setVisible?(visible: boolean): void;
   handleStatusBarTap?(): void;
+  /**
+   * Whether a vertical move of this pressed pointer scrolls a list of the page, and not a control,
+   * a sheet or a menu. The answer can change until a gesture has won the pointer.
+   */
+  scrollsPage?(pointer: number): boolean;
   /** Owner gate, for example first-frame deferral. Native admission alone
    * cannot suppress a requested future frame: present may be unobserved. */
   shouldSubmitFrame?(): boolean;
@@ -823,6 +828,11 @@ export class ViewRuntime implements Disposable {
   }
   handleStatusBarTap(): void {
     if (this.state === 'open' && this.visible) this.controller?.handleStatusBarTap?.();
+  }
+  scrollsPage(pointer: number): boolean {
+    return (
+      this.state === 'open' && this.visible && (this.controller?.scrollsPage?.(pointer) ?? false)
+    );
   }
   private buildPending(forced = false): false | void {
     if (this.building) return false;

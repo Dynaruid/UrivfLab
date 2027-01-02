@@ -132,6 +132,9 @@ export abstract class DragGestureRecognizer extends OneSequenceGestureRecognizer
   protected getPrimaryDragAxis(): DragDirection | null {
     return null;
   }
+  override get takesVerticalDrag(): boolean {
+    return this.getPrimaryDragAxis() !== 'horizontal';
+  }
   abstract hasSufficientGlobalDistanceToAccept(
     kind: PointerDeviceKind,
     deviceTouchSlop: number | null,

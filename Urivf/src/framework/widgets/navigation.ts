@@ -6,7 +6,7 @@ import { KeyMap, ValueKey } from '../../foundation/key.ts';
 import type { Key } from '../../foundation/key.ts';
 import { Offstage as CanonicalOffstage } from './offstage.ts';
 import type { KeyEvent } from '../../ui/input.ts';
-import { StatefulWidget, State, Element, InheritedWidget } from './framework.ts';
+import { StatefulWidget, State, Element } from './framework.ts';
 import type { Widget, BuildContext } from './framework.ts';
 import { Builder } from './basic.ts';
 import { OverlayTheater } from './internal/overlay-theater.ts';
@@ -25,6 +25,7 @@ import { IgnorePointer, AbsorbPointer } from './pointer-blocking.ts';
 import { Semantics } from './semantics.ts';
 import { SizedBox } from './basic.ts';
 import { RepaintBoundary } from './repaint-boundary.ts';
+import { PageLayer } from './page-scroll.ts';
 import { Notification } from './notification-listener.ts';
 
 const preparePageUpdate = Symbol('preparePageUpdate');
@@ -169,7 +170,7 @@ export class NavigationNotification extends Notification {
 }
 
 type NavigatorObservation = (observer: NavigatorObserver) => void;
-class RouteVisibility extends InheritedWidget {
+class RouteVisibility extends PageLayer {
   constructor(
     child: Widget,
     readonly isCurrent: boolean,

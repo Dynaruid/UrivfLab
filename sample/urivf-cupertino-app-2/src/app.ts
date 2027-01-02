@@ -13,7 +13,9 @@ import { State, StatefulWidget } from '@urivf/core/framework/widgets/framework';
 import type { BuildContext, Widget } from '@urivf/core/framework/widgets/framework';
 import { ListenableBuilder } from '@urivf/core/framework/widgets/listenable-builder';
 import { Navigator } from '@urivf/core/framework/widgets/navigation';
+import { PrimaryScrollController } from '@urivf/core/framework/widgets/primary-scroll-controller';
 import { RepaintBoundary } from '@urivf/core/framework/widgets/repaint-boundary';
+import { ScrollController } from '@urivf/core/framework/widgets/scroll-controller';
 import { SystemUiOverlayStyle } from '@urivf/core/services/system-ui-overlay-style';
 import { Color } from '@urivf/core/ui/color';
 import { FontWeight } from '@urivf/core/ui/typography';
@@ -37,11 +39,13 @@ import {
   Icon,
   showCupertinoDialog,
 } from '@urivf/cupertino/widgets';
+import { ExpandableViewPage } from './expandable-view-page.ts';
 import { FileUploadPage } from './file-upload-page.ts';
 import { FontComparisonPage } from './font-comparison-page.ts';
 import { VariableBlurPage } from './variable-blur-page.ts';
-import { color, scrollPage, section } from './layout.ts';
+import { color, matchPageBackground, scrollPage, section } from './layout.ts';
 import { runtimeInfo, type RuntimeApplication } from './runtime-info.ts';
+import { scrollLab } from './scroll-lab.ts';
 import { ScrollableTabBar } from './scrollable-tab-bar.ts';
 
 const appName = 'Urivf Cupertino App 2';
@@ -52,6 +56,7 @@ const tabs = [
   [CupertinoIcons.textformat, 'Fonts'],
   [CupertinoIcons.tray_arrow_up, 'Upload'],
   [CupertinoIcons.settings, 'Settings'],
+  ...(scrollLab ? ([[CupertinoIcons.list_bullet, 'Scroll Lab']] as const) : []),
 ] as const;
 const tabItems = tabs.map(
   ([icon, label]) => new BottomNavigationBarItem({ icon: new Icon(icon), label }),
@@ -73,7 +78,10 @@ export class CupertinoSample extends StatefulWidget {
 }
 
 class CupertinoSampleState extends State<CupertinoSample> {
-  private readonly tabs = new CupertinoTabController();
+  private readonly tabs = new CupertinoTabController({
+    initialIndex: scrollLab ? tabs.length - 1 : 0,
+  });
+  private readonly scrolls = tabs.map(() => new ScrollController());
   private brightness: Brightness | null = null;
   private notifications = true;
   private readonly volume = new ValueNotifier(0.5);
@@ -94,6 +102,7 @@ class CupertinoSampleState extends State<CupertinoSample> {
         const brightness = CupertinoTheme.brightnessOf(context);
         const barColor = new Color(CupertinoTheme.of(context).barBackgroundColor);
         const icons = brightness === 'dark' ? 'light' : 'dark';
+        matchPageBackground(color(context, CupertinoColors.systemGroupedBackground));
         return new AnnotatedRegion(child, {
           annotationType: systemUiOverlayStyleAnnotation,
           value: new SystemUiOverlayStyle({
@@ -110,24 +119,33 @@ class CupertinoSampleState extends State<CupertinoSample> {
       home: new CupertinoTabScaffold({
         controller: this.tabs,
         tabBar: new ScrollableTabBar({ items: tabItems }),
-        tabBuilder: (context, index) => {
-          switch (index) {
-            case 1:
-              return this.profile(context);
-            case 2:
-              return new VariableBlurPage();
-            case 3:
-              return new FontComparisonPage();
-            case 4:
-              return new FileUploadPage();
-            case 5:
-              return this.settings(context);
-            default:
-              return this.components(context);
-          }
-        },
+        // A tap on the status bar scrolls the list of this tab, and not the ones of the others.
+        tabBuilder: (context, index) =>
+          new PrimaryScrollController({
+            controller: this.scrolls[index]!,
+            child: this.tab(context, index),
+          }),
       }),
     });
+  }
+
+  private tab(context: BuildContext, index: number): Widget {
+    switch (index) {
+      case 1:
+        return this.profile(context);
+      case 2:
+        return new VariableBlurPage();
+      case 3:
+        return new FontComparisonPage();
+      case 4:
+        return new FileUploadPage();
+      case 5:
+        return this.settings(context);
+      case 6:
+        return new ExpandableViewPage();
+      default:
+        return this.components(context);
+    }
   }
 
   private components(context: BuildContext): Widget {
@@ -313,6 +331,7 @@ class CupertinoSampleState extends State<CupertinoSample> {
 
   override dispose(): void {
     this.tabs.dispose();
+    for (const scroll of this.scrolls) scroll.dispose();
     this.volume.dispose();
     this.nameFocus.dispose();
     this.nameController.dispose();

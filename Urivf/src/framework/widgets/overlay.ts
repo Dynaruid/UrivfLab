@@ -269,6 +269,12 @@ class OverlayEntryWidget extends StatefulWidget {
     return new OverlayEntryWidgetState();
   }
 }
+/** Whether this is something put over the page, such as a menu, and not what the overlay began with. */
+export function isInsertedEntry(widget: Widget): boolean {
+  if (!(widget instanceof OverlayEntryWidget)) return false;
+  const { entry } = widget;
+  return !entry.overlay?.widget.initialEntries.includes(entry);
+}
 class OverlayEntryWidgetState extends State<OverlayEntryWidget> {
   private pendingDirty = false;
   override initState(): void {

@@ -252,6 +252,16 @@ export class ScrollableState extends TickerProviderStateMixin<Scrollable> implem
   get resolvedPhysics(): ScrollPhysics | null {
     return this.physics;
   }
+  /** Whether a vertical drag moves content, and not a control such as a picker. */
+  get scrollsPage(): boolean {
+    const position = this.currentPosition;
+    return (
+      this.widget.axis === Axis.vertical &&
+      position !== null &&
+      position.hasContentDimensions &&
+      position.maxScrollExtent > position.minScrollExtent
+    );
+  }
   /** Host subclasses may preserve an established restoration role name. */
   protected get restorationId(): string | null {
     return this.widget.restorationId;

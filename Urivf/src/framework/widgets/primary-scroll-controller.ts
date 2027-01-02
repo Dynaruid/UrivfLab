@@ -37,7 +37,7 @@ export function withStatusBarScrollTarget(
   duration: number,
   curve: Curve,
 ): Widget {
-  if (FoundationPlatform.defaultTargetPlatform !== 'iOS' || FoundationPlatform.isWeb) return child;
+  if (FoundationPlatform.defaultTargetPlatform !== 'iOS') return child;
   return new MetaData(child, {
     behavior: HitTestBehavior.translucent,
     metaData: new StatusBarScrollTarget(PrimaryScrollController.maybeOf(context), duration, curve),

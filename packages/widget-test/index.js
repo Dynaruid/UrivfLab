@@ -154,7 +154,7 @@ export async function mountWidget(widget, options = {}) {
   const bento = options.openLayout?.() ?? webBentoSession(module);
   const originalPlatform = FoundationPlatform.hostEnvironment;
   const target = options.platform ?? defaultPlatform;
-  const metrics = {
+  let metrics = {
     logicalWidth: options.width ?? 400,
     logicalHeight: options.height ?? 320,
     physicalWidth: options.width ?? 400,
@@ -166,7 +166,8 @@ export async function mountWidget(widget, options = {}) {
     nativeSurfaceGeneration: null,
     ...(options.environment ? { environment: options.environment } : {}),
   };
-  let time = 0,
+  let notify,
+    time = 0,
     pointer = 0,
     nodes = [],
     font,
@@ -229,7 +230,10 @@ export async function mountWidget(widget, options = {}) {
     surface: {
       owner,
       readMetrics: () => metrics,
-      attach: () => ({ dispose: empty }),
+      attach(_view, callback) {
+        notify = callback;
+        return { dispose: empty };
+      },
       dispose: empty,
     },
     renderer: {
@@ -372,7 +376,12 @@ export async function mountWidget(widget, options = {}) {
     view.requestFrame();
     await pump();
     return {
+      view,
       pump,
+      setEnvironment(environment) {
+        metrics = { ...metrics, environment, viewportGeneration: metrics.viewportGeneration + 1 };
+        notify({ kind: 'metrics', metrics });
+      },
       async pumpAndSettle(step = 16, limit = 30) {
         if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError('Invalid frame limit');
         for (let i = 0; i < limit; i++) {

@@ -225,6 +225,28 @@ test('an Android app is isolated unless it or the whole app opts out', { timeout
 });
 
 test(
+  'a web target takes a boolean expandableView and leaves it out by default',
+  { timeout },
+  () => {
+    const web = (web) =>
+      defineConfig({
+        schema: 'urivf.app/v5',
+        name: 'Expandable',
+        appEntry: './src/index.tsx',
+        assets: [],
+        platforms: ['web'],
+        targets: { web },
+      }).targets.web;
+    assert.deepEqual(web({}), {});
+    assert.deepEqual(web({ expandableView: false }), { expandableView: false });
+    assert.deepEqual(web({ expandableView: true }), { expandableView: true });
+    for (const expandableView of ['true', 1, null, {}])
+      assert.throws(() => web({ expandableView }), /expandableView boolean/);
+    assert.throws(() => web({ expandable: true }), /targets\.web accepts/);
+  },
+);
+
+test(
   'an app covers the screen of a phone and can style its system bars by default',
   { timeout },
   () => {

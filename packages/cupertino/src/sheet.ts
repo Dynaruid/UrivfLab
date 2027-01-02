@@ -4,6 +4,7 @@
 // Revision: 71e4717a61786faab4c7aa39825989305ed29e8a
 import { invariant } from '@urivf/core/foundation/errors';
 import { Listenable } from '@urivf/core/foundation/notifier';
+import { FoundationPlatform } from '@urivf/core/foundation/platform';
 import type { Animation } from '@urivf/core/framework/animation/animation';
 import { AnimationController } from '@urivf/core/framework/animation/animation-controller';
 import { CurvedAnimation } from '@urivf/core/framework/animation/animations';
@@ -106,6 +107,18 @@ const dragPolicy = {
   stayThreshold: 0.52,
   curve: Curves.easeOut,
 };
+
+/**
+ * The space above a sheet. A view on the web can go on above the screen, and a part of its height
+ * would then end behind the status bar. A sheet of iOS begins this far below it.
+ */
+const statusBarGap = 8;
+function topGapOf(context: BuildContext, topGap: number): number {
+  const gap = MediaQuery.of(context).height * topGap;
+  return FoundationPlatform.isWeb
+    ? Math.max(gap, MediaQuery.viewPaddingOf(context).top + statusBarGap)
+    : gap;
+}
 
 function checkTopGap(topGap: number): void {
   invariant(
@@ -217,7 +230,7 @@ class CoveredSheetTransitionState extends State<CoveredSheetTransition> {
     );
     const deviceRadius = (MediaQuery.maybeViewPaddingOf(context)?.top ?? 0) * deviceCornerSmoothing;
     const initialRadius = deviceRadius > roundedDeviceCornersThreshold ? deviceRadius : 0;
-    const gap = MediaQuery.of(context).height * defaultTopGap;
+    const gap = topGapOf(context, defaultTopGap);
     return new ListenableBuilder({
       listenable: this.curve,
       child,
@@ -337,6 +350,7 @@ class CupertinoSheetTransitionState extends SingleTickerProviderStateMixin<Cuper
       coveringSheet,
     } = this.widget;
     const height = MediaQuery.of(context).height;
+    const gap = topGapOf(context, topGap);
     const incoming =
       coveringSheet || CupertinoSheetRoute.hasParentSheet(context)
         ? bottomUpOverOtherSheet
@@ -348,7 +362,7 @@ class CupertinoSheetTransitionState extends SingleTickerProviderStateMixin<Cuper
       return new Padding(
         EdgeInsets.fromLTRB(
           0,
-          Math.max(0, topGap - stretchDistance * this.stretch.value) * height,
+          Math.max(0, gap - stretchDistance * this.stretch.value * height),
           0,
           0,
         ),
@@ -668,9 +682,11 @@ class CupertinoSheetSurfaceState extends State<CupertinoSheetSurface> {
     );
     let child: Widget = builder;
     if (route.showDragHandle) {
+      // The end of the sheet lies behind the toolbar of the browser when the view is expanded.
+      const bottom = FoundationPlatform.isWeb ? MediaQuery.paddingOf(context).bottom : 0;
       child = new Stack(
         [
-          new MediaQuery({ ...data, padding: EdgeInsets.fromLTRB(0, 15, 0, 0) }, builder),
+          new MediaQuery({ ...data, padding: EdgeInsets.fromLTRB(0, 15, 0, bottom) }, builder),
           new Align(
             new Padding(
               EdgeInsets.fromLTRB(0, 5, 0, 0),

@@ -711,6 +711,9 @@ export class TapAndHorizontalDragGestureRecognizer extends BaseTapAndDragGesture
   }
 }
 export class TapAndPanGestureRecognizer extends BaseTapAndDragGestureRecognizer {
+  override get takesVerticalDrag(): boolean {
+    return true;
+  }
   protected override hasSufficientGlobalDistanceToAccept(kind: PointerDeviceKind): boolean {
     return Math.abs(this.globalDistanceMoved) > computePanSlop(kind, this.gestureSettings);
   }
@@ -726,6 +729,9 @@ export class TapAndPanGestureRecognizer extends BaseTapAndDragGestureRecognizer 
 }
 /** @deprecated Source alias retained with its own runtime class. */
 export class TapAndDragGestureRecognizer extends BaseTapAndDragGestureRecognizer {
+  override get takesVerticalDrag(): boolean {
+    return true;
+  }
   protected override hasSufficientGlobalDistanceToAccept(kind: PointerDeviceKind): boolean {
     return Math.abs(this.globalDistanceMoved) > computePanSlop(kind, this.gestureSettings);
   }

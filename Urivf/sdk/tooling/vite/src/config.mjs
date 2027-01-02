@@ -298,6 +298,7 @@ export function frontendSession(initial, target, backend, { dev = false, os, onC
       displayName: config.displayName ?? config.name,
       appVersion: version,
       pwa: pwa(),
+      ...(target === 'web' && config.targets.web.expandableView ? { expandableView: true } : {}),
       renderProfiles: deployment.metadata.renderProfiles,
       ...(value.runtime ? { canvasKitRuntime: canvasKitDirectory } : {}),
       ...(value.palettev ? { palettevRuntime: palettevDirectory } : {}),

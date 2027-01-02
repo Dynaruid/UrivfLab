@@ -117,7 +117,9 @@
       }
     ],
     "targets": {
-      "web": {},
+      "web": {
+        "expandableView": true
+      },
       "native": {
         "identifier": "dev.urivf.cupertinoapp2",
         "androidWebViewHaptics": false,

@@ -417,7 +417,9 @@ class CupertinoMenuAnchorState extends TickerProviderStateMixin<CupertinoMenuAnc
     const media = MediaQuery.of(context);
     const direction = Directionality.of(context);
     const attachment = menuAttachment(info);
-    const padding = (options.overlayPadding ?? EdgeInsets.all(8)).resolve(direction);
+    let padding = (options.overlayPadding ?? EdgeInsets.all(8)).resolve(direction);
+    // An expanded view goes on behind the bars of the browser, where a menu would not be seen.
+    if (FoundationPlatform.isWeb) padding = padding.add(MediaQuery.paddingOf(context));
     const screens = DisplayFeatureSubScreen.avoidBounds(media);
     const defaultWidth = menuDefaultWidth(
       media.width,

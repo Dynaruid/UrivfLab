@@ -320,6 +320,9 @@ class ImmediatePointerState extends MultiDragPointerState {
   }
 }
 export class ImmediateMultiDragGestureRecognizer extends MultiDragGestureRecognizer {
+  override get takesVerticalDrag(): boolean {
+    return true;
+  }
   protected createNewPointerState(event: PointerDownEvent): MultiDragPointerState {
     return new ImmediatePointerState(event.position, event.kind, this.gestureSettings, {
       clock: this.binding.samplingClock,
@@ -360,6 +363,9 @@ class VerticalPointerState extends MultiDragPointerState {
   }
 }
 export class VerticalMultiDragGestureRecognizer extends MultiDragGestureRecognizer {
+  override get takesVerticalDrag(): boolean {
+    return true;
+  }
   protected createNewPointerState(event: PointerDownEvent): MultiDragPointerState {
     return new VerticalPointerState(event.position, event.kind, this.gestureSettings, {
       clock: this.binding.samplingClock,

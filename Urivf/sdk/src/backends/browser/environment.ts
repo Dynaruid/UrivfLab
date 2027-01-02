@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 import type { ViewEnvironment } from '@urivf/core/ui/types';
 import { freezeEnvironment } from '@urivf/core/ui/frame';
+import { readOpenKeyboard } from './expandable-view.ts';
+import type { ExpandableView } from './expandable-view.ts';
 
 export const retainedViewportLeftProperty = '--urivf-viewport-left';
 export const nativeViewportInsetsChanged = 'urivf:viewport-insets';
@@ -26,6 +28,7 @@ export interface WebSafeAreaSource {
 export function createBrowserEnvironment(
   readViewport: () => HTMLElement,
   source?: WebSafeAreaSource,
+  expandable?: ExpandableView,
 ) {
   const viewport = readViewport(),
     document = viewport.ownerDocument;
@@ -46,20 +49,27 @@ export function createBrowserEnvironment(
       const element = readViewport(),
         native = source?.read(),
         css = native ? undefined : window.getComputedStyle(probe),
-        rect = element.getBoundingClientRect(),
+        rect = expandable?.bounds(element) ?? element.getBoundingClientRect(),
         x = rect.width ? element.clientWidth / rect.width : 1,
         y = rect.height ? element.clientHeight / rect.height : 1;
       const clamp = (value: number, max: number) => Math.max(0, Math.min(max, value));
       const value = (side: keyof ViewEnvironment['safeArea']) =>
         native?.[side] ?? (Number.parseFloat(css!.getPropertyValue('padding-' + side)) || 0);
+      // A view behind the bars of the browser is always covered in part, also without a keyboard.
+      const keyboard = expandable?.active ? readOpenKeyboard(window) : undefined;
       const safeArea = {
-        top: clamp(value('top') - rect.top, rect.height) * y,
+        top: clamp(value('top') + (keyboard?.top ?? 0) - rect.top, rect.height) * y,
         right: clamp(rect.right - (window.innerWidth - value('right')), rect.width) * x,
         bottom: clamp(rect.bottom - (window.innerHeight - value('bottom')), rect.height) * y,
         left: clamp(value('left') - rect.left, rect.width) * x,
       };
       const viewport = window.visualViewport;
       const keyboardTop = native?.keyboardTop;
+      const visibleBottom = keyboard
+        ? keyboard.bottom
+        : keyboard === null || !viewport
+          ? Infinity
+          : viewport.offsetTop + viewport.height;
       return freezeEnvironment({
         safeArea,
         safeAreaSource: native
@@ -70,8 +80,8 @@ export function createBrowserEnvironment(
         keyboardInset:
           typeof keyboardTop === 'number'
             ? clamp(rect.bottom - keyboardTop, rect.height) * y
-            : keyboardTop === undefined && viewport
-              ? clamp(rect.bottom - (viewport.offsetTop + viewport.height), rect.height) * y
+            : keyboardTop === undefined
+              ? clamp(rect.bottom - visibleBottom, rect.height) * y
               : 0,
         keyboardSource:
           keyboardTop !== undefined

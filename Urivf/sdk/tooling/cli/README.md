@@ -114,6 +114,36 @@ Files under `chunks/` have a content hash in their names. Send them with `Cache-
 
 On installation the service worker stores the files that the first render profile needs. When the build also ships another renderer, its runtime is stored the first time it is used. A profile of a renderer that was never opened online cannot be opened offline.
 
+### Expanding the view behind the toolbar of a mobile browser
+
+With the setting below in the app's `package.json`, the toolbar of a mobile browser collapses while a list scrolls, and the app goes on behind the status bar and the toolbar. It is `false` by default and has no effect on native builds.
+
+```json
+{ "urivf": { "targets": { "web": { "expandableView": true } } } }
+```
+
+| Browser | Toolbar | Behind the status bar and the toolbar |
+| --- | --- | --- |
+| Safari on iOS 26.4 and later | Collapses and expands with the list | The app |
+| Safari on earlier iOS, Chrome on Android | The same | The background color of the page |
+| Desktop browsers, apps added to the Home Screen | As without the setting | As without the setting |
+
+This was checked on iOS 27.2. It has not been checked on a device with Android or an iOS before 26.4.
+
+**What the app has to do**
+
+- `MediaQuery.padding` holds the height that the bars cover. A `ListView` without a `padding` uses it by itself. Pass it to a `SingleBoxScrollView` as its `padding`. A `SafeArea` around a list leaves an empty background behind the bars.
+- Give `body` the background color of the app. It is seen before the first frame, and in browsers that do not show the app behind their bars.
+- A tap on the status bar scrolls the `PrimaryScrollController` of the front route to its top. An app that keeps several tabs alive needs a `PrimaryScrollController` for each tab.
+
+**Behavior and limits**
+
+- The toolbar moves only with the vertical lists of a page. Pickers, sheets, dialogs, menus and lists shorter than the screen leave it where it is.
+- The toolbar does not follow a drag that turns around before the finger is lifted. While the toolbar is collapsed, the first tap on the status bar only expands it, and the second one scrolls to the top.
+- The browser's pull-to-refresh and its scrollbar are turned off. Use `CupertinoSliverRefreshControl` and `CupertinoScrollbar` where you need them.
+- It works only for an app that owns the whole document, and not for a view embedded in another page.
+- The view becomes 240 px higher than the part that is seen, so drawing takes more memory.
+
 ### Web rendering and cross-origin isolation
 
 Web rendering defaults to `auto`, which draws on the main thread (`direct`) with every render profile. `ganesh-webgl2` can also draw in a dedicated worker (`worker-shared`). To use the worker, add `?renderMode=worker-shared` to the app URL, or set `renderMode` in the SDK's `ApplicationSurface` options. The view draws in the worker when the document and worker are isolated, the worker passes its WebGL2 probe and the shared-memory round trip succeeds. Otherwise it records why and draws on the main thread, and a document that is not isolated starts no worker. One view of a page draws in a worker at a time, and a device that reports less than 4 GB of memory draws on the main thread.

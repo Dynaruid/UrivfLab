@@ -3,6 +3,7 @@ import type { ViewRuntime } from '@urivf/core/hosting/runtime';
 import type { PointerEvent as FrameworkPointerEvent } from '@urivf/core/ui/input';
 import { RawKeyEventDataWeb } from '@urivf/core/services/raw-keyboard-web';
 import { getFrontendHost } from './platform.ts';
+import type { ExpandableView } from './expandable-view.ts';
 export function isArrowKey(key: string): boolean {
   return key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight';
 }
@@ -14,7 +15,8 @@ export function bindCanvasInput(
   canvas: HTMLCanvasElement,
   view: ViewRuntime,
   options: {
-    readonly viewport?: HTMLElement;
+    readonly readBounds?: () => DOMRect;
+    readonly expandable?: ExpandableView;
     readonly keySurface?: HTMLElement;
     readonly ownsEditingTarget?: (target: EventTarget | null) => boolean;
     readonly ownsSemanticsTarget?: (target: EventTarget | null) => boolean;
@@ -44,11 +46,16 @@ export function bindCanvasInput(
   const { HTMLElement, HTMLButtonElement, HTMLInputElement, HTMLTextAreaElement } = window;
   const { target, os } = getFrontendHost(window);
   const preventBrowserZoom = target === 'web' && os !== 'iOS' && os !== 'android';
-  const viewport = options.viewport ?? canvas;
+  const readBounds = options.readBounds ?? (() => canvas.getBoundingClientRect());
+  const { expandable } = options;
   let live = true;
   let rejectedTarget: EventTarget | null = null;
   let handleTouchTarget: EventTarget | null = null;
   let focusBeforeTouch: Element | null | undefined;
+  /** The pointer of the last touch on the canvas. */
+  let touched: number | undefined;
+  /** A touch that the browser may scroll its document with, and whether it does. */
+  let shared: { readonly touch: number; readonly pointer: number; taken: boolean } | undefined;
   const pointers = new Set<number>(),
     readingPointers = new Map<
       number,
@@ -73,7 +80,9 @@ export function bindCanvasInput(
   canvas.style.setProperty('-webkit-tap-highlight-color', 'transparent');
   const pointer = (kind: FrameworkPointerEvent['kind']) => (event: PointerEvent) => {
     if (!live) return;
-    const rect = viewport.getBoundingClientRect(),
+    if (kind === 'down' && event.pointerType === 'touch')
+      touched = event.target === canvas ? event.pointerId : undefined;
+    const rect = readBounds(),
       metrics = view.currentMetrics;
     if (!rect.width || !rect.height) return;
     const x = ((event.clientX - rect.left) * metrics.logicalWidth) / rect.width,
@@ -236,8 +245,45 @@ export function bindCanvasInput(
     up = pointer('up'),
     cancel = pointer('cancel'),
     leave = pointer('leave');
+  // The browser cancels the pointer of a touch that scrolls its document, and goes on sending the
+  // touch. For the app the same pointer goes on, so that its list keeps following the finger.
+  const canceled = (event: PointerEvent) => {
+    if (shared?.pointer === event.pointerId && pointers.has(event.pointerId)) shared.taken = true;
+    else cancel(event);
+  };
   const lostCapture = (event: PointerEvent) => {
+    if (shared?.taken && shared.pointer === event.pointerId) return;
     if (pointers.has(event.pointerId)) cancel(event);
+  };
+  const dispatchShared = (
+    kind: 'move' | 'up' | 'cancel',
+    point?: { readonly clientX: number; readonly clientY: number },
+    timestamp = window.performance.now(),
+  ) => {
+    const { pointer } = shared!;
+    if (kind !== 'move') shared = undefined;
+    if (!live || !pointers.has(pointer)) return;
+    if (kind !== 'move') pointers.delete(pointer);
+    const rect = readBounds(),
+      metrics = view.currentMetrics;
+    view.dispatchPointer({
+      kind,
+      pointer,
+      device: 'touch',
+      buttons: kind === 'move' ? 1 : 0,
+      x: point ? ((point.clientX - rect.left) * metrics.logicalWidth) / rect.width : 0,
+      y: point ? ((point.clientY - rect.top) * metrics.logicalHeight) / rect.height : 0,
+      timestamp,
+      viewportGeneration: metrics.viewportGeneration,
+    });
+  };
+  const sharedTouch = (event: TouchEvent) => {
+    const touch = [...event.changedTouches].find(({ identifier }) => identifier === shared?.touch);
+    if (!shared || !touch) return;
+    if (!shared.taken) {
+      if (event.type !== 'touchmove') shared = undefined;
+    } else if (event.type === 'touchmove') dispatchShared('move', touch, event.timeStamp);
+    else dispatchShared(event.type === 'touchend' ? 'up' : 'cancel', touch, event.timeStamp);
   };
   const mouseDown = (event: MouseEvent) => {
     if (rejectedTarget && event.target === rejectedTarget) {
@@ -257,6 +303,8 @@ export function bindCanvasInput(
   // WebKit's selection gesture also observes touchstart on a focusable canvas.
   // Cancel it on framework hit surfaces while preserving their Pointer Events.
   const canvasTouchStart = (event: TouchEvent) => {
+    // Elsewhere the canvas alone keeps the browser from scrolling, with its `touch-action`.
+    if (os !== 'iOS' && !expandable?.active) return;
     focusBeforeTouch = undefined;
     if (handleTouchTarget === event.target) {
       handleTouchTarget = null;
@@ -269,6 +317,21 @@ export function bindCanvasInput(
     ) {
       const doc = canvas.ownerDocument;
       if (event.touches.length === 1 && !doc.hasFocus()) focusBeforeTouch = doc.activeElement;
+      if (event.touches.length === 1) {
+        // The last touch went away without a word.
+        if (shared?.taken) dispatchShared('cancel');
+        shared = undefined;
+        const pointer = touched;
+        if (
+          pointer !== undefined &&
+          event.target === canvas &&
+          pointers.has(pointer) &&
+          expandable?.follow(event, () => view.scrollsPage(pointer))
+        ) {
+          shared = { touch: event.changedTouches[0]!.identifier, pointer, taken: false };
+          return;
+        }
+      }
       event.preventDefault();
     }
   };
@@ -348,7 +411,7 @@ export function bindCanvasInput(
   };
   const wheel = (event: WheelEvent) => {
     if (!live || (preventBrowserZoom && event.ctrlKey)) return;
-    const rect = viewport.getBoundingClientRect(),
+    const rect = readBounds(),
       metrics = view.currentMetrics,
       unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? metrics.logicalHeight : 1;
     view.dispatchPointer({
@@ -510,15 +573,19 @@ export function bindCanvasInput(
   canvas.addEventListener('pointerdown', down);
   canvas.addEventListener('pointermove', move);
   canvas.addEventListener('pointerup', up);
-  canvas.addEventListener('pointercancel', cancel);
+  canvas.addEventListener('pointercancel', canceled);
   canvas.addEventListener('pointerleave', leave);
   canvas.addEventListener('lostpointercapture', lostCapture);
   canvas.addEventListener('wheel', wheel, { passive: false });
   keySurface.addEventListener('mousedown', mouseDown, true);
-  if (os === 'iOS') {
+  const blocksTouch = os === 'iOS' || (os === 'android' && expandable !== undefined);
+  if (blocksTouch) {
     keySurface.addEventListener('touchstart', canvasTouchStart, { capture: true, passive: false });
     keySurface.addEventListener('touchend', canvasTouchEnd, true);
   }
+  if (expandable)
+    for (const type of ['touchmove', 'touchend', 'touchcancel'] as const)
+      canvas.addEventListener(type, sharedTouch, { passive: true });
   keySurface.addEventListener('keydown', key, true);
   keySurface.addEventListener('keyup', key, true);
   keySurface.addEventListener('selectstart', selectStart, true);
@@ -583,15 +650,18 @@ export function bindCanvasInput(
     canvas.removeEventListener('pointerdown', down);
     canvas.removeEventListener('pointermove', move);
     canvas.removeEventListener('pointerup', up);
-    canvas.removeEventListener('pointercancel', cancel);
+    canvas.removeEventListener('pointercancel', canceled);
     canvas.removeEventListener('pointerleave', leave);
     canvas.removeEventListener('lostpointercapture', lostCapture);
     canvas.removeEventListener('wheel', wheel);
     keySurface.removeEventListener('mousedown', mouseDown, true);
-    if (os === 'iOS') {
+    if (blocksTouch) {
       keySurface.removeEventListener('touchstart', canvasTouchStart, true);
       keySurface.removeEventListener('touchend', canvasTouchEnd, true);
     }
+    if (expandable)
+      for (const type of ['touchmove', 'touchend', 'touchcancel'] as const)
+        canvas.removeEventListener(type, sharedTouch);
     keySurface.removeEventListener('keydown', key, true);
     keySurface.removeEventListener('keyup', key, true);
     keySurface.removeEventListener('selectstart', selectStart, true);

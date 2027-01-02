@@ -33,6 +33,7 @@ import {
   retainedViewportLeftProperty,
 } from './environment.ts';
 import type { WebSafeAreaSource } from './environment.ts';
+import type { ExpandableView } from './expandable-view.ts';
 import { getBrowserPlatformEnvironment, getFrontendHost } from './platform.ts';
 import { imageLimits, ImageService } from '@urivf/core/hosting/images';
 import {
@@ -102,6 +103,7 @@ export function createWebServices(
   definition: ResolvedWebDefinition,
   files: Map<string, Uint8Array<ArrayBuffer>>,
   safeArea?: WebSafeAreaSource,
+  expandable?: ExpandableView,
   options?: {
     readonly canvasViewport?: HTMLElement;
     readonly maxRasterScale?: number;
@@ -150,6 +152,10 @@ export function createWebServices(
     options?.ownsDocument === true &&
     host.os === 'iOS';
   const readViewport = () => canvasViewport ?? canvas;
+  const readBounds = () => {
+    const element = readViewport();
+    return expandable?.bounds(element) ?? element.getBoundingClientRect();
+  };
   const nativeTypes: NativePlatformViewType[] = [...(options?.windowsPlatformViews ?? [])];
   if (options?.androidPlatformViews) nativeTypes.push('urivf.android.edit');
   if (options?.linuxPlatformViews) nativeTypes.push('urivf.gtk.edit');
@@ -185,7 +191,7 @@ export function createWebServices(
       () => {
         const element = readViewport();
         return {
-          bounds: element.getBoundingClientRect(),
+          bounds: readBounds(),
           width: element.clientWidth,
           height: element.clientHeight,
           generation: viewport,
@@ -224,7 +230,7 @@ export function createWebServices(
     }
     return true;
   }
-  const environment = createBrowserEnvironment(readViewport, safeArea);
+  const environment = createBrowserEnvironment(readViewport, safeArea, expandable);
   let viewLocale: ReturnType<typeof bindViewLocale> | undefined;
   try {
     const selectionContextMenu = new BrowserSelectionContextMenu(
@@ -234,7 +240,7 @@ export function createWebServices(
       canvasViewport !== undefined,
       options?.backend?.textSelectionUi?.(window, (point) => {
         const element = readViewport();
-        const rect = element.getBoundingClientRect();
+        const rect = readBounds();
         const visual = window.visualViewport;
         const scale = window.devicePixelRatio * (visual?.scale ?? 1);
         return {
@@ -367,6 +373,10 @@ export function createWebServices(
     const resizeViewport = () => {
       if (resize()) frames.offerResize();
     };
+    const scrolled = (event: Event) => {
+      // An expanded view stays where it is on the screen.
+      if (!expandable?.active || event.target !== document) resize();
+    };
     const watchDpi = () => {
       media?.removeEventListener('change', resize);
       media = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
@@ -418,7 +428,8 @@ export function createWebServices(
       while (keySurface && !keySurface.contains(inputHost)) keySurface = keySurface.parentElement;
       if (!keySurface) throw new Error('Web controls require an attached common input surface');
       stopInput = bindCanvasInput(canvas, view, {
-        ...(canvasViewport ? { viewport: canvasViewport } : {}),
+        readBounds,
+        ...(expandable ? { expandable } : {}),
         keySurface,
         ownsSemanticsTarget: interaction.ownsSemanticsTarget,
         semanticsTabHandled: interaction.semanticsTabHandled,
@@ -470,7 +481,12 @@ export function createWebServices(
       window.removeEventListener('resize', resizeViewport);
       if (nativeIosViewport)
         window.removeEventListener(nativeViewportInsetsChanged, resizeViewport);
-      window.removeEventListener('scroll', resize, true);
+      window.removeEventListener('scroll', scrolled, true);
+      if (expandable) {
+        expandable.onStatusBarTap = null;
+        document.removeEventListener('focusin', resize);
+        document.removeEventListener('focusout', resize);
+      }
       window.visualViewport?.removeEventListener('resize', resizeViewport);
       window.visualViewport?.removeEventListener('scroll', resize);
       document.removeEventListener('visibilitychange', visibility);
@@ -736,7 +752,13 @@ export function createWebServices(
           window.addEventListener('resize', resizeViewport);
           if (nativeIosViewport)
             window.addEventListener(nativeViewportInsetsChanged, resizeViewport);
-          window.addEventListener('scroll', resize, true);
+          window.addEventListener('scroll', scrolled, true);
+          if (expandable) {
+            expandable.onStatusBarTap = () => view.handleStatusBarTap();
+            // What the keyboard covers counts only while a field has the focus.
+            document.addEventListener('focusin', resize);
+            document.addEventListener('focusout', resize);
+          }
           window.visualViewport?.addEventListener('resize', resizeViewport);
           window.visualViewport?.addEventListener('scroll', resize);
           document.addEventListener('visibilitychange', visibility);
