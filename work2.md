@@ -314,11 +314,15 @@ w3과 w4에서 통과한 것만 옮긴다. 설정의 설계는 계획서의 [웹
 | w6-2 | iPhone 17 시뮬레이터, iOS 27.2 | 끔 / 켬 | 중간. 튕기기 8번 | 반응 없음 / 접힘·펼침 | 단색 / 픽셀 | p95 25.0·22.1 / 26.3·24.3·26.3·23.6ms(Mac 부하가 높을 때). 표면 재생성 0. 메모리는 콘텐츠 프로세스 364·339 / 393·390MB, GPU 프로세스는 비슷함 |
 | w6-2 | iPhone 17 시뮬레이터, iOS 27.2 | 켬. 처음이 흔들리는 튕기기 | 중간. 8번씩 10회 | 접힘·펼침 | 픽셀 | 5,146프레임 중 1px 넘게 어긋난 것은 8프레임(최대 18px). 모두 전체 검사 직후 Mac 부하가 높던 1회(p95 36ms)에서 나옴. 나머지 9회는 1px 이하 |
 | w6-2 | Mac. Playwright WebKit 27.2, Chrome 159 | 켬 / 끔 | 상단, 휠 스크롤 | 없음 | — | 데스크톱. 문서 스타일, `touch-action`, 안전 영역, 첫 화면이 같음 |
+| 보완 | iPhone 17 시뮬레이터, iOS 27.2 | 시험 페이지. SDK 없이 붙잡은 뷰만 둠 | 상태 막대 탭. 한가할 때 10번, 프레임마다 60ms씩 바쁠 때 5번 | 탭으로 맨 위 | — | 첫 `scroll` 이벤트까지 문서가 움직인 거리는 한가할 때 2,553~2,812px, 바쁠 때 2,812~17,103px. 준비 중에 잰 것까지 더한 최솟값은 1,150px |
+| 보완 | iPhone 17 시뮬레이터, iOS 27.2 | 시험 페이지. 고치기 전 / 뒤의 SDK 모듈 | 터치 없이 문서를 위로 1px, 110px, 784px(한 번에, `smooth`), 한 화면 | 그대로 | — | 탭으로 잘못 알아챈 것이 5번 중 5번 / 0번. 고친 뒤에도 상태 막대 탭 6번은 모두 알아챔 |
+| 보완 | iPhone 17 시뮬레이터, iOS 27.2 | 켬. Cupertino 2 샘플. 고치기 전 / 뒤의 SDK | 중간. 튕기기 8번씩. Fonts를 뺀 탭 6개를 모두 연 상태 | 접힘·펼침 | 픽셀 | p95 66.5·64.1 / 26.1·25.7ms. 탭 하나만 열면 26.6·25.6 / 27.2ms. 표면 재생성 0. 터치 없이 1px, 110px 올리면 목록이 4,490에서 0으로 / 그대로 |
+| 보완 | iPhone 17 시뮬레이터, iOS 27.2 | 켬. Cupertino 2 샘플. 고친 SDK | 상태 막대 탭 8번, 툴바를 접은 채 탭 전환, 키보드를 닫은 뒤 탭 전환 | 탭으로 맨 위 | 픽셀 | 처음 보이는 탭의 여백이 맞고 마지막 줄이 탭 바에 가리지 않음. Fonts 탭은 고치기 전에도 `missing-two-pane-tag` 오류로 앱이 꺼졌음. 뷰 확장과 관계없는 의미 트리 버그로, 뒤에 `semantics-pipeline.ts`에서 고침. 고친 뒤 데스크톱 WebKit과 Chromium에서 열림을 확인했고 시뮬레이터에서는 다시 확인하지 않음 |
 
 자동 검사는 `npm run test:node`, `npm run lint`, `npm run format:check`, 샘플의 `npm run typecheck`를 돌렸다.
 
-- `npm run test:node`는 **통과하지 않는다.** 18건이 실패하며, 이 작업을 시작하기 전에도 같은 18건이 실패했다(core 1, SDK 17). 새로 생긴 실패는 없다.
-- 새로 쓴 검사는 모두 통과한다: [뷰 확장](Urivf/sdk/tests/expandable-view.test.mjs) 13건, [페이지의 목록 가리기](packages/cupertino/test/page-scroll.test.mjs) 7건, [메뉴와 시트의 자리](packages/cupertino/test/expanded-view.test.mjs) 2건, 설정값과 웹 빌드 각 1건.
+- `npm run test:node`는 **통과한다.** 구현할 때는 작업 전부터 실패하던 18건이 남아 있었다(core 1, SDK 17). 2건은 macOS의 임시 폴더가 링크라서 실패했고 검사를 고쳤다. 16건은 Playwright의 Chromium이 없어서 실패했고, `npx playwright install --only-shell chromium`으로 설치하자 통과했다.
+- 새로 쓴 검사는 모두 통과한다: [뷰 확장](Urivf/sdk/tests/expandable-view.test.mjs) 13건, [페이지의 목록 가리기](packages/cupertino/test/page-scroll.test.mjs) 7건, [메뉴와 시트의 자리](packages/cupertino/test/expanded-view.test.mjs) 2건, [보이지 않는 탭](packages/cupertino/test/tab-scaffold.test.mjs) 1건, 설정값과 웹 빌드 각 1건.
 - 나머지 세 가지는 통과한다.
 - `color-scheme`이 바뀔 때 뷰가 사라지던 문제는 Mac의 WebKit에서 재현되지 않아 자동 검사가 없다. 시뮬레이터에서만 확인했다.
 
@@ -336,6 +340,15 @@ w3과 w4에서 통과한 것만 옮긴다. 설정의 설계는 계획서의 [웹
 | w3-3 | 목록의 스크롤 코드를 고치지 않고 취소된 포인터를 이어 준다 | 제안 |
 | w3-5, w5-5 | 주 목록을 새로 등록하지 않고 이미 있는 상태 막대 탭 처리를 쓴다 | 확인: `handleStatusBarTap()`이 있고 웹만 빠져 있다 |
 | w3-7 | C를 막혔을 때 만드는 것이 아니라 함께 만든다 | Safari 26.4 미만에 필요하고, Safari가 툴바 뒤의 규칙을 바꿀 때의 대비도 된다 |
+
+### 구현 뒤에 고친 것
+
+2027-01-02에 구현을 다시 보고 고쳤다.
+
+| 곳 | 문제 | 고친 내용 |
+| --- | --- | --- |
+| [expandable-view.ts](Urivf/sdk/src/backends/browser/expandable-view.ts) | 터치 없이 문서가 위로 1px만 움직여도 상태 막대 탭으로 보고 목록을 맨 위로 보냈다 | 쉬는 자리에서 `innerHeight + 120px`보다 멀리 움직였을 때만 탭으로 본다. 뷰 안의 무언가를 보이려고 움직이는 거리는 이보다 길 수 없다. VoiceOver에서는 아직 확인하지 않았다 |
+| [tab-scaffold.ts](packages/cupertino/src/tab-scaffold.ts) | 툴바가 움직이는 단계마다 열어 본 탭을 모두 다시 만들었다. 탭 6개를 연 시험 화면에서 요소 1,576개 | 안전 영역과 키보드 높이만 바뀌면 보이지 않는 탭은 그대로 두고, 보일 때 새 값을 준다. 같은 화면에서 436개이며 탭 하나만 열었을 때와 같다. 네이티브에도 적용된다 |
 
 ### 계획과 다르게 한 것
 
