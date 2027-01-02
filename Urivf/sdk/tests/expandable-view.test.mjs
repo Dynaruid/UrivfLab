@@ -495,23 +495,40 @@ test('the document is stopped once when it goes on without the finger', { timeou
   });
 });
 
-test('only a move to the top without a touch is a tap on the status bar', { timeout }, async () => {
+test('only a long move up without a touch is a tap on the status bar', { timeout }, async () => {
   await withPage(async (page) => {
     await page.evaluate(open);
     const taps = await page.evaluate(async () => {
       const { lab } = window;
       const result = {};
-      const tap = async (name, prepare = () => {}) => {
+      const move = async (name, run) => {
         await lab.rest();
         lab.app.taps = 0;
-        prepare();
-        window.scrollBy({ top: -400, behavior: 'instant' });
+        await run();
         await lab.frame();
         await lab.frame();
         result[name] = [lab.app.taps, lab.view.dataset.urivfExpand];
       };
+      const by = (top) => window.scrollBy({ top, behavior: 'instant' });
+      const tap = (name, prepare = () => {}) => move(name, () => (prepare(), by(-1200)));
       await tap('tap');
       await tap('again');
+      await move('tap in short steps', async () => {
+        for (let step = 0; step < 3; step++) {
+          by(-400);
+          await lab.frame();
+          await lab.frame();
+        }
+      });
+      // As for a screen reader, which shows what it reads without the focus or a touch.
+      const node = document.createElement('div');
+      node.style.cssText = 'position:absolute;top:0;width:100%;height:40px';
+      lab.view.append(node);
+      await move('a pixel', () => by(-1));
+      await move('shows the top of the view', () => node.scrollIntoView({ block: 'nearest' }));
+      await move('and at the end of the screen', () => node.scrollIntoView({ block: 'end' }));
+      await move('a page up', () => by(-window.innerHeight));
+      node.remove();
       await tap('field takes the focus', () => lab.field.focus());
       await tap('keyboard closes', () => lab.field.blur());
       await tap('page comes back', () => window.dispatchEvent(new Event('pageshow')));
@@ -524,6 +541,11 @@ test('only a move to the top without a touch is a tap on the status bar', { time
     assert.deepEqual(taps, {
       tap: [1, 'fixed'],
       again: [1, 'fixed'],
+      'tap in short steps': [1, 'fixed'],
+      'a pixel': [0, 'pinned'],
+      'shows the top of the view': [0, 'pinned'],
+      'and at the end of the screen': [0, 'fixed'],
+      'a page up': [0, 'fixed'],
       'field takes the focus': [0, 'pinned'],
       'keyboard closes': [0, 'pinned'],
       'page comes back': [0, 'pinned'],

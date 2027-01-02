@@ -263,14 +263,20 @@ function expand(
     previous = top;
     if (touches === 0 && moved !== 0) {
       if (mover === null && moved < 0 && window.performance.now() > settled) {
-        // Nothing else moves the document up by itself. It is stopped before it gets to its top,
-        // where the page color would show behind the status bar. Only a smooth move ends the one of
-        // Safari, and a short one, since a pinned view jumps for a frame at the end of a long one.
-        mover = 'self';
+        // A tap sends the document all the way, by more than 1000 px before its first event. To show
+        // a part of the view, as for a screen reader, it never has to move farther than the height
+        // of the view that is above the lower end of the viewport. It goes back once it rests.
+        const tapped = HOME - top > window.innerHeight + BLEED;
         // The document moves so fast that a pinned view would be away from the screen for a frame.
-        view.dataset.urivfExpand = 'fixed';
-        smoothTo(top - 1);
-        onStatusBarTap();
+        if (tapped || -moved > BLEED) view.dataset.urivfExpand = 'fixed';
+        if (tapped) {
+          // It is stopped before it gets to its top, where the page color would show behind the
+          // status bar. Only a smooth move ends the one of Safari, and a short one, since a pinned
+          // view jumps for a frame at the end of a long one.
+          mover = 'self';
+          smoothTo(top - 1);
+          onStatusBarTap();
+        }
       } else if (released && Math.abs(moved) > STILL) {
         // Only the list coasts. While the document does, iOS takes a touch as the end of that and
         // sends the page no event. Once is enough, and a pinned view can jump for a frame each time.
