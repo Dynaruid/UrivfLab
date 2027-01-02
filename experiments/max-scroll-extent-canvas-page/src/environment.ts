@@ -38,3 +38,32 @@ export function readKeyboard(editing: boolean, viewportHeight: number): Keyboard
   const above = Math.min(Math.max(0, viewport.offsetTop), height);
   return { height, above, below: height - above };
 }
+
+export interface ToolbarWatch {
+  /** Whether the toolbar would collapse if the document scrolled down, or expand if it scrolled up. */
+  follows(direction: 'down' | 'up'): boolean;
+  dispose(): void;
+}
+
+/** Tells the state of the browser's toolbar from the viewport between its smallest and largest height. */
+export function watchToolbar(): ToolbarWatch {
+  const probe = (height: string) => {
+    const element = document.createElement('div');
+    element.ariaHidden = 'true';
+    Object.assign(element.style, { position: 'absolute', top: '0', width: '0', height });
+    element.style.visibility = 'hidden';
+    document.body.append(element);
+    return element;
+  };
+  const [largest, smallest] = [probe('100lvh'), probe('100svh')];
+  return {
+    follows: (direction) =>
+      direction === 'down'
+        ? window.innerHeight < largest.offsetHeight
+        : window.innerHeight > smallest.offsetHeight,
+    dispose() {
+      largest.remove();
+      smallest.remove();
+    },
+  };
+}

@@ -1,6 +1,8 @@
+import type { AfterTouchRecord } from './after-touch.ts';
 import type { Conditions } from './conditions.ts';
 import type { DocumentScrollFrame } from './document-scroll.ts';
 import type { Keyboard, SafeArea } from './environment.ts';
+import type { GestureCounts } from './gestures.ts';
 import type { WindowStats } from './window-canvas.ts';
 
 export interface FieldState {
@@ -26,6 +28,10 @@ export interface Metrics {
   readonly safeArea: SafeArea;
   readonly keyboard: Keyboard;
   readonly field: FieldState | null;
+  readonly gestures: GestureCounts | null;
+  readonly afterTouches: readonly AfterTouchRecord[];
+  /** For `split-scroll` and `pinned-canvas`: how often the scene was sent to its top by the document. */
+  readonly topRequests: number | null;
   readonly devicePixelRatio: number;
   readonly pointerCancels: number;
   readonly backingResizes: number;
@@ -48,6 +54,9 @@ declare global {
       readonly metrics: Metrics | null;
       /** Clears the counters and frame times before a recording. */
       reset(): void;
+      setExtent(extent: number): void;
+      scrollTo(offset: number): void;
+      animateTo(offset: number, duration: number): void;
     };
   }
 }
@@ -61,6 +70,8 @@ interface DrawnState {
   readonly safeArea: SafeArea;
   readonly keyboard: Keyboard;
   readonly field: FieldState | null;
+  readonly gestures: GestureCounts | null;
+  readonly topRequests: number | null;
   readonly backingResizes: number;
   readonly window: WindowStats | null;
 }
@@ -74,6 +85,7 @@ export function createMetricsRecorder() {
   let moves = 0;
   let uncovered = 0;
   let restingEnds: Record<string, number> = {};
+  let afterTouches: AfterTouchRecord[] = [];
   let touching = false;
 
   const listeners = new AbortController();
@@ -114,6 +126,9 @@ export function createMetricsRecorder() {
         safeArea: drawn.safeArea,
         keyboard: drawn.keyboard,
         field: drawn.field,
+        gestures: drawn.gestures,
+        afterTouches,
+        topRequests: drawn.topRequests,
         devicePixelRatio: window.devicePixelRatio,
         pointerCancels,
         backingResizes: backingResizes - resizesBeforeReset,
@@ -129,8 +144,12 @@ export function createMetricsRecorder() {
       if (touching || frame.scrollTop <= (restingEnds[key] ?? 0)) return;
       restingEnds = { ...restingEnds, [key]: frame.scrollTop };
     },
+    afterTouch(record: AfterTouchRecord): void {
+      afterTouches = [...afterTouches, record];
+    },
     reset(): void {
       intervals = [];
+      afterTouches = [];
       pointerCancels = 0;
       resizesBeforeReset = backingResizes;
       movesBeforeReset = moves;
@@ -147,6 +166,20 @@ const px = (value: number) => String(Math.round(value * 100) / 100);
 
 export function formatSafeArea({ top, right, bottom, left }: SafeArea): string {
   return [top, right, bottom, left].map(px).join(' / ');
+}
+
+function gestureRows(counts: GestureCounts | null): [string, string][] {
+  if (!counts) return [];
+  const { taps, listTaps, longPresses, drags, dragged, slides, slider } = counts;
+  return [
+    ['탭 칸/목록', `${taps} / ${listTaps}`],
+    ['길게', String(longPresses)],
+    ['가로', `${drags}번 ${px(dragged)}`],
+    ['세로 슬라이더', `${slides}번 ${px(slider)}`],
+    ['핀치', `${counts.pinches}번 ×${px(counts.pinchScale)}`],
+    ['down/up/cancel', `${counts.downs} / ${counts.ups} / ${counts.cancels}`],
+    ['취소 뒤 touchmove', String(counts.touchMovesAfterCancel)],
+  ];
 }
 
 export function formatMetrics(metrics: Metrics): string {
@@ -170,6 +203,14 @@ export function formatMetrics(metrics: Metrics): string {
           ['입력', `${metrics.field.focused ? '포커스' : '없음'} "${metrics.field.value}"`],
         ].map(([name, value]) => [name, value] as [string, string])
       : []),
+    ...gestureRows(metrics.gestures),
+    ...metrics.afterTouches.map(({ before, expected, settled, coasting }): [string, string] => [
+      '관성 중 변경',
+      `${px(before)} (관성 ${px(coasting)}) → ${px(expected)}, 결과 ${px(settled)}`,
+    ]),
+    ...(metrics.topRequests === null
+      ? []
+      : [['맨 위 요청', String(metrics.topRequests)] as [string, string]]),
     ['DPR', px(metrics.devicePixelRatio)],
     ['pointercancel', String(metrics.pointerCancels)],
     ['백킹 리사이즈', String(metrics.backingResizes)],

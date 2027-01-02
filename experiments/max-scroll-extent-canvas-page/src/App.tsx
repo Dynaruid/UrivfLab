@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AFTER_TOUCHES,
   BUFFERS,
   CONTROLS,
   EXTENTS,
@@ -7,12 +8,17 @@ import {
   FIELDS,
   formatConditions,
   HEIGHT_UNITS,
+  HOMES,
+  isSplit,
+  LAYERS,
   MARGINS,
   MODES,
+  OVERSCROLLS,
   PAINTS,
   parseConditions,
   POSITION_FRACTIONS,
   POSITIONS,
+  TOUCH_STARTS,
   type Conditions,
   type Position,
 } from './conditions.ts';
@@ -28,7 +34,8 @@ export default function App() {
   const offset = useRef<number | null>(null);
 
   const { mode, extent, height, extra, controls, ruler, paint, panel } = conditions;
-  const { safe, field, margin, buffers, lead } = conditions;
+  const { safe, field, margin, buffers, lead, home, layer, gestures, touch, after } = conditions;
+  const { overscroll } = conditions;
   const change = (next: Partial<Conditions>) => setConditions({ ...conditions, ...next });
 
   // The address always names the conditions in effect, also after an unknown value fell back.
@@ -40,6 +47,10 @@ export default function App() {
         return metrics.current;
       },
       reset: () => stage.current?.resetMetrics(),
+      // Not through the conditions, which would take a render to arrive.
+      setExtent: (next) => stage.current?.setExtent(next),
+      scrollTo: (next) => stage.current?.scrollTo(next),
+      animateTo: (next, duration) => stage.current?.animateTo(next, duration),
     };
   }, [conditions]);
 
@@ -56,9 +67,30 @@ export default function App() {
       stage.current = null;
       mounted.dispose();
     };
-    // Paint is left out: it changes the running stage below and must not move the document.
+    // Paint and extent are left out: they change the running stage below.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, extent, height, extra, controls, safe, field, margin, buffers, lead, ruler]);
+  }, [
+    mode,
+    height,
+    extra,
+    layer,
+    controls,
+    safe,
+    field,
+    gestures,
+    touch,
+    after,
+    margin,
+    buffers,
+    lead,
+    home,
+    overscroll,
+    ruler,
+  ]);
+
+  useEffect(() => {
+    stage.current?.setExtent(extent);
+  }, [extent]);
 
   // The panel is listed because a reopened one needs a frame to show its metrics.
   useEffect(() => {
@@ -112,6 +144,12 @@ export default function App() {
         onChange={(value) => change({ paint: value })}
       />
       <Choice
+        name="표면 종류"
+        choices={LAYERS}
+        value={layer}
+        onChange={(value) => change({ layer: value })}
+      />
+      <Choice
         name="고정 UI"
         choices={CONTROLS}
         value={controls}
@@ -123,6 +161,28 @@ export default function App() {
         value={field}
         onChange={(value) => change({ field: value })}
       />
+      <Choice
+        name="관성 중 변경"
+        choices={AFTER_TOUCHES}
+        value={after}
+        onChange={(value) => change({ after: value })}
+      />
+      <label>
+        <span>제스처</span>
+        <input
+          type="checkbox"
+          checked={gestures}
+          onChange={(event) => change({ gestures: event.target.checked })}
+        />
+      </label>
+      {gestures && (
+        <Choice
+          name="touchstart"
+          choices={TOUCH_STARTS}
+          value={touch}
+          onChange={(value) => change({ touch: value })}
+        />
+      )}
       <label>
         <span>안전 영역 테두리</span>
         <input
@@ -155,6 +215,20 @@ export default function App() {
           </label>
         </>
       )}
+      {isSplit(mode) && (
+        <Choice
+          name="맨 위의 문서"
+          choices={HOMES}
+          value={home}
+          onChange={(value) => change({ home: value })}
+        />
+      )}
+      <Choice
+        name="튕김·당겨 새로고침"
+        choices={OVERSCROLLS}
+        value={overscroll}
+        onChange={(value) => change({ overscroll: value })}
+      />
       <label>
         <span>문서 눈금</span>
         <input

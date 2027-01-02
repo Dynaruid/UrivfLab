@@ -143,7 +143,14 @@ describe('scroll lab', { concurrency: 5 }, () => {
     for (const at of Object.keys(POSITIONS)) {
       test(`every mode shows the same scene, paint=${paint} at=${at}`, async () => {
         const columns = {};
-        const others = ['sticky-canvas', 'fixed-html', 'flow-html', 'window-canvas', 'underlay'];
+        const others = [
+          'sticky-canvas',
+          'fixed-html',
+          'flow-html',
+          'window-canvas',
+          'underlay',
+          'pinned-canvas',
+        ];
         for (const mode of ['fixed-canvas', ...others]) {
           await withPage({ mode, paint, at }, async (page) => {
             columns[mode] = await column(page);
@@ -479,6 +486,403 @@ describe('scroll lab', { concurrency: 5 }, () => {
         assert.equal(await page.locator('.panel').count(), 1);
       });
     }
+  });
+
+  test('a WebGL layer shows the pixels of the 2D one', async () => {
+    for (const mode of ['fixed-canvas', 'window-canvas']) {
+      const columns = {};
+      for (const layer of ['2d', 'webgl']) {
+        const conditions = { mode, layer, controls: 'canvas', extent: 4800, at: 'middle' };
+        await withPage(conditions, async (page) => {
+          const opened = await column(page);
+          await scrollTo(page, 2900);
+          columns[layer] = [opened, await column(page)];
+        });
+      }
+      assert.deepEqual(columns.webgl, columns['2d'], mode);
+      assert.ok(!columns.webgl[1].includes(PAGE_COLOR), `${mode} is painted`);
+    }
+  });
+
+  test('a range that changes keeps the place as far as it can', async () => {
+    for (const mode of ['fixed-canvas', 'window-canvas', 'flow-html']) {
+      await withPage({ mode, at: 'end' }, async (page) => {
+        const change = async (extent, place) => {
+          await page.evaluate((next) => window.scrollLab.setExtent(next), extent);
+          const metrics = await settle(page);
+          near(metrics.range, extent, `${mode} range ${extent}`);
+          near(metrics.scrollTop, place, `${mode} place at ${extent}`);
+          near(metrics.drawnOffset, place, `${mode} drawn at ${extent}`);
+        };
+        await change(4800, 1200);
+        await change(300, 300);
+        // The browser has cut the place to the short range, so the app has to bring it back:
+        // first the height, then the position.
+        await change(4800, 300);
+        await page.evaluate(() => {
+          window.scrollLab.setExtent(300);
+          window.scrollLab.setExtent(4800);
+          window.scrollLab.scrollTo(1200);
+        });
+        const metrics = await settle(page);
+        near(metrics.scrollTop, 1200, `${mode} restored`);
+        near(metrics.drawnOffset, 1200, `${mode} restored drawing`);
+      });
+    }
+  });
+
+  test('an animated move is drawn where the document is in every frame', async () => {
+    await withPage({ mode: 'fixed-canvas', extent: 4800 }, async (page) => {
+      const frames = await page.evaluate(async () => {
+        const seen = [];
+        window.scrollLab.animateTo(2400, 400);
+        for (const start = performance.now(); performance.now() - start < 600;) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const { scrollTop, drawnOffset } = window.scrollLab.metrics;
+          seen.push([scrollTop, drawnOffset]);
+        }
+        return seen;
+      });
+      for (const [scrollTop, drawn] of frames) near(drawn, scrollTop, 'drawn offset');
+      const places = new Set(frames.map(([scrollTop]) => scrollTop));
+      assert.ok(places.size > 5, `${places.size} places`);
+      near((await settle(page)).scrollTop, 2400, 'end of the animation');
+    });
+  });
+
+  test('turning the expanded view on and off leaves nothing behind', async () => {
+    const countListeners = () => {
+      const active = { window: 0, document: 0, visualViewport: 0 };
+      window.activeListeners = active;
+      for (const [name, target] of Object.entries({
+        window,
+        document,
+        visualViewport: window.visualViewport,
+      })) {
+        const add = target.addEventListener;
+        target.addEventListener = function (type, listener, options) {
+          if (options?.signal) {
+            active[name]++;
+            options.signal.addEventListener('abort', () => active[name]--, { once: true });
+          }
+          return add.call(this, type, listener, options);
+        };
+      }
+    };
+    const conditions = { panel: '1', gestures: '1', controls: 'canvas' };
+    await withPage(
+      { mode: 'inner-canvas', ...conditions },
+      async (page) => {
+        const read = () =>
+          page.evaluate(() => ({
+            html: document.documentElement.style.cssText,
+            body: document.body.style.cssText,
+            children: [...document.body.children].map(({ id, tagName }) => id || tagName),
+            range: document.scrollingElement.scrollHeight - window.innerHeight,
+            listeners: { ...window.activeListeners },
+          }));
+        const states = { 'inner-canvas': await read() };
+        for (let turn = 0; turn < 10; turn++) {
+          for (const mode of ['window-canvas', 'inner-canvas']) {
+            await page.getByLabel('모드').selectOption(mode);
+            await page.waitForFunction((name) => window.scrollLab.conditions.mode === name, mode);
+            const state = await read();
+            states[mode] ??= state;
+            assert.deepEqual(state, states[mode], `${mode} turn ${turn}`);
+          }
+        }
+        assert.equal(states['inner-canvas'].range, 0);
+        near(states['window-canvas'].range, 1200, 'range when on');
+      },
+      countListeners,
+    );
+  });
+
+  test('a reload and a return open the scene where the document is', async () => {
+    await withPage({ mode: 'window-canvas', at: 'middle' }, async (page) => {
+      await scrollTo(page, 1000);
+      await page.reload();
+      const metrics = await settle(page);
+      near(metrics.scrollTop, 600, 'scrollTop');
+      near(metrics.drawnOffset, metrics.scrollTop, 'drawn offset');
+      assert.ok(!(await column(page)).includes(PAGE_COLOR), 'the place is painted');
+
+      // Safari on iOS brings a page back from its cache at the top. This browser keeps no such
+      // cache, so the events stand in for it.
+      await scrollTo(page, 1000);
+      await page.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+        window.scrollTo(0, 0);
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      });
+      const returned = await settle(page);
+      near(returned.scrollTop, 1000, 'place after going back');
+      near(returned.drawnOffset, 1000, 'drawing after going back');
+    });
+  });
+
+  test('gestures on the canvas are each recognized once', async () => {
+    await withPage({ mode: 'window-canvas', gestures: '1' }, async (page) => {
+      const gestures = async () => (await settle(page)).gestures;
+      const press = async (x, y, time = 0) => {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.waitForTimeout(time);
+        await page.mouse.up();
+      };
+      await press(100, 100);
+      await press(100, 400);
+      await press(100, 164, 700);
+      // Held too long for a tap, and too short a move for a drag.
+      await press(100, 100, 700);
+      let counts = await gestures();
+      assert.deepEqual(
+        [counts.taps, counts.listTaps, counts.longPresses, counts.drags],
+        [1, 1, 1, 0],
+      );
+
+      await page.mouse.move(60, 228);
+      await page.mouse.down();
+      await page.mouse.move(130, 230, { steps: 7 });
+      await page.mouse.up();
+      counts = await gestures();
+      assert.deepEqual([counts.drags, counts.dragged, counts.taps], [1, 70, 1]);
+
+      const slider = await page.locator('[data-slider]').boundingBox();
+      await page.mouse.move(slider.x + 20, slider.y + slider.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(slider.x + 20, slider.y + slider.height, { steps: 5 });
+      await page.mouse.up();
+      counts = await gestures();
+      assert.deepEqual([counts.slides, counts.slider], [1, 100]);
+      assert.equal(counts.downs, counts.ups);
+      assert.equal(counts.cancels, 0);
+
+      const policy = (selector) =>
+        page.locator(selector).evaluate((element) => getComputedStyle(element).touchAction);
+      assert.equal(await policy('[data-gestures]'), 'pan-y');
+      assert.equal(await policy('[data-slider]'), 'none');
+    });
+  });
+
+  for (const layer of ['2d', 'webgl']) {
+    test(`the pinned canvas stays in place while the document scrolls, layer=${layer}`, async () => {
+      await withPage({ mode: 'pinned-canvas', at: 'middle', ruler: 1, layer }, async (page) => {
+        const { scrollTop, surfaceTop, range } = await settle(page);
+        assert.deepEqual([scrollTop, range], [20_000, 40_000]);
+        near(surfaceTop, -120, 'surface top');
+        // Goes on moving, so that the document does not rest and return in the meantime.
+        const tops = await page.evaluate(async () => {
+          const canvas = document.querySelector('.pinned');
+          const tops = [];
+          for (let step = 1; step <= 30; step++) {
+            window.scrollBy(0, 37);
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            tops.push(canvas.getBoundingClientRect().top);
+          }
+          return tops;
+        });
+        for (const top of tops) near(top, -120, 'surface top while the document moves');
+        // Beside the numbers, which HTML places a little differently.
+        const [painted, fixed] = [await column(page, 8), await column(page, 52)];
+        const shown = [3 * 48, 11 * 48];
+        assert.ok(new Set(painted.slice(...shown)).size > 1, 'the ruler is there');
+        assert.deepEqual(painted.slice(...shown), fixed.slice(...shown));
+      });
+    });
+  }
+
+  for (const mode of ['split-scroll', 'pinned-canvas']) {
+    test(`${mode} keeps the place of the scene apart from the document`, async () => {
+      await withPage({ mode }, async (page) => {
+        const ROOM = 20_000;
+        // Stands in for a finger. The browser does not scroll for it.
+        const drag = (from, to) =>
+          page.evaluate(
+            async ([from, to]) => {
+              const target = document.querySelector('canvas');
+              const send = (type, y) => {
+                const touch = { identifier: 1, target, clientX: 200, clientY: y };
+                const event = new Event(type, { bubbles: true });
+                const changedTouches = [touch];
+                window.dispatchEvent(
+                  Object.defineProperties(event, {
+                    target: { value: target },
+                    changedTouches: { value: changedTouches },
+                    touches: { value: type === 'touchend' ? [] : changedTouches },
+                  }),
+                );
+              };
+              send('touchstart', from);
+              for (let step = 1; step <= 10; step++) {
+                send('touchmove', from + ((to - from) * step) / 10);
+                await new Promise((resolve) => requestAnimationFrame(resolve));
+              }
+              // Held still, so that nothing coasts.
+              await new Promise((resolve) => setTimeout(resolve, 120));
+              send('touchend', to);
+            },
+            [from, to],
+          );
+        let metrics = await settle(page);
+        assert.deepEqual([metrics.drawnOffset, metrics.scrollTop], [0, 0]);
+        await drag(500, 200);
+        metrics = await settle(page);
+        // The part of the first move that decides the direction does not scroll.
+        near(metrics.drawnOffset, 270, 'dragged scene');
+        assert.equal(metrics.scrollTop, ROOM, 'the document has room both ways');
+        assert.equal(metrics.topRequests, 0);
+
+        // What a tap on the status bar does to the document.
+        metrics = await scrollTo(page, 0);
+        assert.deepEqual([metrics.drawnOffset, metrics.scrollTop], [0, 0]);
+        assert.equal(metrics.topRequests, 1);
+      });
+    });
+  }
+
+  test('a drag moves the document only when the toolbar has to follow', async () => {
+    await withPage({ mode: 'pinned-canvas', home: 'middle', at: 'middle' }, async (page) => {
+      // This browser has no toolbar that collapses, so its height is set as if it had.
+      const kept = await page.evaluate((height) => {
+        const target = document.querySelector('canvas');
+        const drag = (innerHeight, by) => {
+          Object.defineProperty(window, 'innerHeight', { value: innerHeight, configurable: true });
+          const send = (type, y) => {
+            const touch = { identifier: 1, target, clientX: 200, clientY: y };
+            const touches = type === 'touchend' ? [] : [touch];
+            const event = new Event(type, { bubbles: true, cancelable: true });
+            const values = { target, touches, changedTouches: [touch] };
+            for (const [key, value] of Object.entries(values)) {
+              Object.defineProperty(event, key, { value });
+            }
+            window.dispatchEvent(event);
+            return event.defaultPrevented;
+          };
+          send('touchstart', 300);
+          // The first move of a finger is small and may go the other way. It decides nothing.
+          const astray = send('touchmove', 300 - Math.sign(by));
+          const moves = [1, 2, 3].map((step) => send('touchmove', 300 + by * step));
+          send('touchend', 300 + by * 3);
+          return [astray, ...moves];
+        };
+        // The largest and the smallest viewport are both `height` here.
+        return {
+          expandedScrollingDown: drag(height - 40, -20),
+          expandedScrollingUp: drag(height - 40, 20),
+          collapsedScrollingDown: drag(height + 40, -20),
+          collapsedScrollingUp: drag(height + 40, 20),
+        };
+      }, VIEWPORT.height);
+      const moves = [false, false, false, false];
+      const stays = [false, true, true, true];
+      assert.deepEqual(kept, {
+        expandedScrollingDown: moves,
+        expandedScrollingUp: stays,
+        collapsedScrollingDown: stays,
+        collapsedScrollingUp: moves,
+      });
+    });
+  });
+
+  test('the document is stopped once when it goes on after the finger has lifted', async () => {
+    await withPage({ mode: 'pinned-canvas', home: 'middle', at: 'middle' }, async (page) => {
+      // How iOS coasts is not seen here, only that the page asks for the one move that ends it.
+      const stops = await page.evaluate(async () => {
+        const asked = [];
+        document.scrollingElement.scrollTo = (options) => asked.push(options);
+        const target = document.querySelector('canvas');
+        const send = (type, y) => {
+          const touch = { identifier: 1, target, clientX: 200, clientY: y };
+          const touches = type === 'touchend' ? [] : [touch];
+          const event = new Event(type, { bubbles: true });
+          const values = { target, touches, changedTouches: [touch] };
+          for (const [key, value] of Object.entries(values)) {
+            Object.defineProperty(event, key, { value });
+          }
+          window.dispatchEvent(event);
+        };
+        const scroll = async (frames) => {
+          for (let frame = 0; frame < frames; frame++) {
+            window.scrollBy(0, 30);
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+          }
+        };
+        send('touchstart', 500);
+        send('touchmove', 400);
+        await scroll(3);
+        const dragging = asked.length;
+        send('touchend', 400);
+        await scroll(5);
+        return { dragging, asked };
+      });
+      assert.equal(stops.dragging, 0, 'not while the finger is down');
+      assert.equal(stops.asked.length, 1);
+      assert.equal(stops.asked[0].behavior, 'smooth');
+    });
+  });
+
+  for (const mode of ['split-scroll', 'pinned-canvas']) {
+    test(`${mode} keeps the document off its top with home=middle`, async () => {
+      const ROOM = 20_000;
+      // Notes every place of the document that a frame could show.
+      const watch = () => {
+        window.places = [];
+        const note = () => {
+          if (document.querySelector('canvas')) window.places.push(window.scrollY);
+          requestAnimationFrame(note);
+        };
+        requestAnimationFrame(note);
+      };
+      await withPage(
+        { mode, home: 'middle' },
+        async (page) => {
+          for (const opened of ['first', 'reloaded']) {
+            const { drawnOffset, scrollTop, topRequests } = await settle(page);
+            assert.deepEqual([drawnOffset, scrollTop, topRequests], [0, ROOM, 0], opened);
+            const places = await page.evaluate(() => [...new Set(window.places)]);
+            assert.deepEqual(places, [ROOM], `${opened}: never shown at the top`);
+            if (opened === 'first') await page.reload();
+          }
+
+          await page.evaluate(() => window.scrollLab.scrollTo(600));
+          near((await settle(page)).drawnOffset, 600, 'moved scene');
+          // What a tap on the status bar does to the document.
+          for (const requests of [1, 2]) {
+            const { drawnOffset, scrollTop, topRequests } = await scrollTo(page, 0);
+            assert.deepEqual([drawnOffset, scrollTop, topRequests], [0, ROOM, requests]);
+          }
+        },
+        watch,
+      );
+    });
+  }
+
+  test('the document bounces and reloads again once the ban is taken back', async () => {
+    const conditions = { mode: 'pinned-canvas', home: 'middle', overscroll: 'none', panel: '1' };
+    await withPage(conditions, async (page) => {
+      const policy = () =>
+        page.evaluate(() => getComputedStyle(document.documentElement).overscrollBehaviorY);
+      assert.equal(await policy(), 'none');
+      await page.getByLabel('튕김·당겨 새로고침').selectOption('auto');
+      await settle(page);
+      assert.equal(await policy(), 'auto');
+      assert.equal(new URL(page.url()).searchParams.get('overscroll'), null);
+    });
+  });
+
+  test('the scrollbar of the browser is hidden only where it says nothing about the scene', async () => {
+    const width = (page) =>
+      page.evaluate(() => getComputedStyle(document.documentElement).scrollbarWidth);
+    await withPage({ mode: 'pinned-canvas', panel: '1' }, async (page) => {
+      assert.equal(await width(page), 'none');
+      await page.getByLabel('모드').selectOption('window-canvas');
+      await settle(page);
+      assert.equal(await width(page), 'auto');
+      await page.getByLabel('모드').selectOption('split-scroll');
+      await settle(page);
+      assert.equal(await width(page), 'none');
+    });
   });
 
   test('an unknown value falls back and the address says so', async () => {

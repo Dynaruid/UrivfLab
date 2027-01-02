@@ -1,7 +1,8 @@
 import type { Conditions } from './conditions.ts';
 import type { Keyboard, SafeArea } from './environment.ts';
+import { createGestures, type GestureCounts } from './gestures.ts';
+import { createLayers, type PaintLayer } from './layer.ts';
 import { formatSafeArea } from './metrics.ts';
-import { fitBacking } from './scene.ts';
 import { FIELD_HEIGHT, type TextField } from './text-field.ts';
 
 // What stays in place over the scrolling scene: a title and a floating tab bar inside the safe
@@ -24,7 +25,7 @@ const KEYBOARD_COLOR = '#39ff14';
 const OUTLINE = 4;
 
 interface FixedCanvas {
-  readonly element: HTMLCanvasElement;
+  readonly layer: PaintLayer;
   place?(safe: SafeArea, keyboard: Keyboard): void;
   paint(
     context: CanvasRenderingContext2D,
@@ -35,38 +36,60 @@ interface FixedCanvas {
   ): void;
 }
 
-export function createControls({ controls, safe }: Conditions, field: TextField | null) {
+export function createControls(
+  conditions: Conditions,
+  field: TextField | null,
+  onChange: () => void,
+) {
+  const { controls, safe } = conditions;
+  const createLayer = () => createLayers(conditions.layer, 1)[0];
   const fixedField = field?.place === 'fixed' ? field : null;
   // A fixed field takes the place of the tab bar.
   const bars = BARS.filter(({ edge }) => edge === 'top' || !fixedField);
-  const canvases: FixedCanvas[] = controls === 'split' ? bars.map(createBarCanvas) : [];
+  const canvases: FixedCanvas[] =
+    controls === 'split' ? bars.map((bar) => createBarCanvas(createLayer(), bar)) : [];
   const viewport =
     controls === 'canvas' || safe || field
-      ? createViewportCanvas(controls === 'canvas' ? bars : [], safe, fixedField)
+      ? createViewportCanvas(createLayer(), controls === 'canvas' ? bars : [], safe, fixedField)
       : null;
   if (viewport) canvases.push(viewport);
-  for (const { element } of canvases) {
-    element.dataset.controls = '';
-    Object.assign(element.style, { position: 'fixed', zIndex: '2', pointerEvents: 'none' });
-    document.body.append(element);
+  for (const { layer } of canvases) {
+    layer.canvas.dataset.controls = '';
+    Object.assign(layer.canvas.style, { position: 'fixed', zIndex: '2', pointerEvents: 'none' });
+    document.body.append(layer.canvas);
   }
-  const contexts = canvases.map(({ element }) => element.getContext('2d')!);
+  // The baseline scrolls with its own touches.
+  const gestures =
+    conditions.gestures && conditions.mode !== 'inner-canvas'
+      ? createGestureCanvas(createLayer(), conditions, onChange)
+      : null;
+  if (gestures) canvases.push(gestures.fixed);
   return {
     get viewportHeight() {
-      return viewport?.element.getBoundingClientRect().height ?? window.innerHeight;
+      return viewport?.layer.canvas.getBoundingClientRect().height ?? window.innerHeight;
+    },
+    get gestures(): GestureCounts | null {
+      return gestures?.counts ?? null;
+    },
+    reset() {
+      gestures?.reset();
     },
     draw(safeArea: SafeArea, keyboard: Keyboard) {
-      canvases.forEach(({ element, place, paint }, index) => {
+      for (const { layer, place, paint } of canvases) {
         place?.(safeArea, keyboard);
-        const { width, height } = element.getBoundingClientRect();
-        const context = contexts[index];
-        fitBacking(context, width, height);
-        context.clearRect(0, 0, width, height);
-        paint(context, width, height, safeArea, keyboard);
-      });
+        const { width, height } = layer.canvas.getBoundingClientRect();
+        layer.fit(width, height);
+        layer.context.clearRect(0, 0, width, height);
+        paint(layer.context, width, height, safeArea, keyboard);
+        layer.present();
+      }
     },
     dispose() {
-      for (const { element } of canvases) element.remove();
+      gestures?.dispose();
+      for (const { layer } of canvases) {
+        layer.canvas.remove();
+        layer.dispose();
+      }
     },
   };
 }
@@ -79,15 +102,40 @@ function barInset({ edge, offset }: Bar, safe: SafeArea, keyboard: Keyboard): nu
   return offset + (edge === 'top' ? Math.max(safe.top, keyboard.above) : safe.bottom);
 }
 
+function createGestureCanvas(layer: PaintLayer, conditions: Conditions, onChange: () => void) {
+  const { canvas } = layer;
+  canvas.dataset.gestures = '';
+  Object.assign(canvas.style, {
+    position: 'fixed',
+    zIndex: '2',
+    top: '0',
+    left: '0',
+    width: '100%',
+    height: '100dvh',
+  });
+  document.body.append(canvas);
+  const gestures = createGestures(conditions, layer, onChange);
+  const fixed: FixedCanvas = { layer, place: gestures.place, paint: gestures.paint };
+  return {
+    fixed,
+    get counts() {
+      return gestures.counts;
+    },
+    reset: gestures.reset,
+    dispose: gestures.dispose,
+  };
+}
+
 function createViewportCanvas(
+  layer: PaintLayer,
   bars: readonly Bar[],
   outlines: boolean,
   field: TextField | null,
 ): FixedCanvas {
-  const element = document.createElement('canvas');
-  Object.assign(element.style, { top: '0', left: '0', width: '100%', height: '100dvh' });
+  const { canvas } = layer;
+  Object.assign(canvas.style, { top: '0', left: '0', width: '100%', height: '100dvh' });
   return {
-    element,
+    layer,
     paint(context, width, height, safe, keyboard) {
       const left = safe.left + INSET;
       const barWidth = width - left - safe.right - INSET;
@@ -107,17 +155,17 @@ function createViewportCanvas(
   };
 }
 
-function createBarCanvas(bar: Bar): FixedCanvas {
-  const element = document.createElement('canvas');
-  Object.assign(element.style, {
+function createBarCanvas(layer: PaintLayer, bar: Bar): FixedCanvas {
+  const { style } = layer.canvas;
+  Object.assign(style, {
     left: `calc(${INSET}px + var(--safe-left))`,
     width: `calc(100% - ${2 * INSET}px - var(--safe-left) - var(--safe-right))`,
     height: `${bar.height}px`,
   });
   return {
-    element,
+    layer,
     place(safe, keyboard) {
-      element.style[bar.edge] = `${barInset(bar, safe, keyboard)}px`;
+      style[bar.edge] = `${barInset(bar, safe, keyboard)}px`;
     },
     paint: (context, width) => paintBar(context, bar, 0, 0, width),
   };

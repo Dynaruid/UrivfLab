@@ -1,13 +1,6 @@
 import type { Conditions } from './conditions.ts';
-import {
-  block,
-  createCovers,
-  fitBacking,
-  measure,
-  paintField,
-  paintScene,
-  type SceneFrame,
-} from './scene.ts';
+import { createLayers, type PaintLayer } from './layer.ts';
+import { block, createCovers, measure, paintField, paintScene, type SceneFrame } from './scene.ts';
 import type { Surface } from './surface.ts';
 
 // Candidate B. The list is painted in document coordinates on a canvas that lies in the document,
@@ -40,21 +33,21 @@ const MAX_LEAD = 3 / 4;
 const ABOVE_VIEWPORT = 60;
 
 interface DocumentWindow {
+  readonly layer: PaintLayer;
   readonly canvas: HTMLCanvasElement;
-  readonly context: CanvasRenderingContext2D;
   /** Document coordinate of its top edge, or null while it has not been used. */
   top: number | null;
 }
 
 export function createWindowSurface(
-  { extent, margin, buffers, lead }: Conditions,
+  { margin, buffers, lead, layer: kind }: Conditions,
   extentElement: HTMLElement,
 ): Surface {
   // Keeps a window that reaches beyond the document from adding to the scroll range.
   // The order of the canvases among themselves must not put them above the covers.
   const clip = block({ top: '0', bottom: '0', overflow: 'clip', isolation: 'isolate' });
-  const windows = Array.from({ length: buffers }, (): DocumentWindow => {
-    const canvas = document.createElement('canvas');
+  const windows = createLayers(kind, buffers).map((layer): DocumentWindow => {
+    const { canvas } = layer;
     // The large viewport does not change with the toolbar, and so neither does the backing.
     Object.assign(canvas.style, {
       position: 'absolute',
@@ -64,7 +57,7 @@ export function createWindowSurface(
       visibility: 'hidden',
     });
     clip.append(canvas);
-    return { canvas, context: canvas.getContext('2d')!, top: null };
+    return { layer, canvas, top: null };
   });
   extentElement.append(clip);
   const covers = createCovers(extentElement, 'fixed');
@@ -94,17 +87,19 @@ export function createWindowSurface(
     },
     draw(frame: SceneFrame) {
       const { width, height } = front.canvas.getBoundingClientRect();
-      const geometry = measure(width, frame.clientHeight, extent, 0, frame);
+      const geometry = measure(width, frame.clientHeight, 0, frame);
       covers.draw(geometry, frame.paint);
 
       const paint = (target: DocumentWindow, top: number) => {
         target.top = top;
         target.canvas.style.top = `${top}px`;
         target.canvas.style.visibility = 'visible';
-        if (fitBacking(target.context, width, height)) backingResizes++;
+        const { context } = target.layer;
+        if (target.layer.fit(width, height)) backingResizes++;
         const origin = geometry.stripTop - top;
-        paintScene(target.context, width, height, origin, geometry.contentLength, false);
-        paintField(target.context, frame, geometry, origin);
+        paintScene(context, width, height, origin, geometry.contentLength, false);
+        paintField(context, frame, geometry, origin);
+        target.layer.present();
       };
 
       const tops = windows.flatMap(({ top }) => (top === null ? [] : [top]));
@@ -112,7 +107,7 @@ export function createWindowSurface(
       uncovered = tops.length
         ? uncoveredLength(
             Math.max(frame.offset - ABOVE_VIEWPORT, 0),
-            Math.min(visibleEnd, frame.clientHeight + extent),
+            Math.min(visibleEnd, frame.clientHeight + frame.extent),
             tops,
             height,
           )
@@ -156,6 +151,7 @@ export function createWindowSurface(
     },
     dispose() {
       extentElement.replaceChildren();
+      for (const { layer } of windows) layer.dispose();
     },
   };
 }

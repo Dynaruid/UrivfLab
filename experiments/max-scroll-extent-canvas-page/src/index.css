@@ -28,6 +28,23 @@ body {
   height: 100%;
 }
 
+/*
+ * Takes back what the document scrolls. The distance only has to equal the animation range and to
+ * reach as far as the document. A range left to the document would pull the canvas away whenever
+ * the two lengths differ.
+ */
+@keyframes pin {
+  to {
+    transform: translateY(40000px);
+  }
+}
+
+.pinned {
+  animation: pin linear both;
+  animation-timeline: scroll(root block);
+  animation-range: 0px 40000px;
+}
+
 /* Lies over a field painted on a canvas, which shows its text and caret. */
 .text-field {
   z-index: 3;
