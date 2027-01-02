@@ -138,7 +138,7 @@ test('the Tauri host refuses a palettev-only app with OS controls before it buil
 });
 
 test('urivf create installs the renderer of the profiles it is given', (t) => {
-  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'urivf-create-'));
+  const parent = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'urivf-create-'));
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
   const created = (name, renderProfiles) => {
     const directory = path.join(parent, name);

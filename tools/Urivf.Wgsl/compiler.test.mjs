@@ -24,7 +24,7 @@ const gpu = ['webgpu-fragment'];
 const gl = ['webgl2-fragment'];
 
 test('CLI publishes only selected targets and never reports an old result as a successful build', () => {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'urivf-sksl-cli-'));
+  const temp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'urivf-sksl-cli-'));
   try {
     const output = path.join(temp, 'effect');
     const input = path.join(temp, 'source.wgsl');
