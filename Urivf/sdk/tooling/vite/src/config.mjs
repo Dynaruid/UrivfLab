@@ -450,8 +450,8 @@ startLazyFrontend(async () => {
       instance.middlewares.use((req, res, next) => {
         const request = new URL(req.url ?? '/', 'http://localhost');
         if (request.pathname === '/reload' && req.method === 'POST') {
-          const origin = req.headers.origin;
-          if (origin && new URL(origin).host !== req.headers.host) return res.writeHead(403).end();
+          const { origin, host = req.headers[':authority'] } = req.headers;
+          if (origin && new URL(origin).host !== host) return res.writeHead(403).end();
           updates.reload('Manual reload requested');
           return res.writeHead(204).end();
         }

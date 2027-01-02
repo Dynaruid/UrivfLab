@@ -2,13 +2,16 @@
 // The dev server answers for the page and the runtime files itself. Without the headers of the
 // Vite server on them the document is not isolated, although every module Vite serves has them.
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import http2 from 'node:http2';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { createServer } from 'vite';
 import { defineConfig } from '@urivf/sdk/runtime/config';
 import { crossOriginIsolationHeaders, frontendSession } from '../src/config.mjs';
+import { devCertificate } from '../../cli/src/dev-certificate.mjs';
 import { removeDirectory } from '../../cli/src/publication.mjs';
 
 const timeout = 1_200_000;
@@ -52,7 +55,7 @@ before(() => {
 });
 after(() => removeDirectory(app, temporary));
 
-async function responses(t, target, headers) {
+async function serve(t, target, options) {
   const session = frontendSession(
     value,
     target,
@@ -66,11 +69,15 @@ async function responses(t, target, headers) {
     cacheDir: path.join(app, '.urivf/vite', target),
     plugins: session.plugins,
     optimizeDeps: { noDiscovery: true },
-    server: { host: '127.0.0.1', port: 0, headers },
+    server: { host: '127.0.0.1', port: 0, ...options },
   });
   t.after(() => server.close());
   await server.listen();
-  const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
+  return '127.0.0.1:' + server.httpServer.address().port;
+}
+
+async function responses(t, target, headers) {
+  const origin = 'http://' + (await serve(t, target, { headers }));
   const found = {};
   for (const [name, options] of [
     ['/'],
@@ -127,3 +134,23 @@ for (const target of ['web', 'native']) {
         assert.equal(headers.get(header), null, name + ' ' + header);
   });
 }
+
+// A browser speaks HTTP/2 with this server, which has no Host header.
+test('the dev server over HTTPS', { timeout }, async (t) => {
+  const https = devCertificate(app, '127.0.0.1');
+  const host = await serve(t, 'web', { headers: crossOriginIsolationHeaders, https });
+  // Trusts this certificate only, and checks that it names the address.
+  const session = http2.connect('https://' + host, { ca: https.cert });
+  t.after(() => session.destroy());
+  const status = async (path, headers) => {
+    const request = session.request({ ':path': path, ...headers });
+    request.resume().end();
+    const [response] = await once(request, 'response');
+    return response[':status'];
+  };
+  for (const name of ['/', '/runtime/canvaskit.js', '/src/index.tsx'])
+    assert.equal(await status(name), 200, name);
+  const reload = (origin) => status('/reload', { ':method': 'POST', origin });
+  assert.equal(await reload('https://' + host), 204);
+  assert.equal(await reload('https://other.test'), 403);
+});

@@ -39,6 +39,7 @@ import {
 } from './publication.mjs';
 
 import { buildOutput } from './build-mode.mjs';
+import { devCertificate } from './dev-certificate.mjs';
 import { appEffects, generateEffects, watchEffects } from '../compiler/generate.js';
 
 const route = { provider: 'web', host: 'browser', target: 'web' };
@@ -244,6 +245,7 @@ export async function openVite(
     os = hostOs(),
     backend,
     crossOriginIsolated,
+    https,
   },
   signal,
 ) {
@@ -286,6 +288,7 @@ export async function openVite(
       host,
       port,
       strictPort: true,
+      ...(https ? { https: devCertificate(value.app, host) } : {}),
       ...((crossOriginIsolated ?? value.config.crossOriginIsolated)
         ? { headers: crossOriginIsolationHeaders }
         : {}),

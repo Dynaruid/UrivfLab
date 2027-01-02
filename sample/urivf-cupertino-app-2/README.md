@@ -26,6 +26,8 @@ npm run deploy "--" --target windows --app Cupertino2
 
 After supplying and installing the app, run `npm run dev:web` from this folder for development. Use `npm run dev "--" --target windows` for a Windows development window. [Platform commands](../../Urivf/sdk/tooling/cli/README.md)
 
+To open it on a phone, use `npm run dev:web "--" --host <network address of the computer> --https`. Over `http://` it is very slow on an iPhone. [Opening the app in the browser of a phone](../../Urivf/sdk/tooling/cli/README.md#opening-the-app-in-the-browser-of-a-phone)
+
 ## Licenses
 
 The reference sample uses the [Doroti BSD license](LICENSE.doroti). The font licenses cover bundled [Roboto](assets/fonts/LICENSE.roboto.txt) and [Galmuri](assets/fonts/LICENSE.Galmuri), and CDN-hosted [SUITE](assets/fonts/LICENSE.SUITE). The Cupertino package supplies the icon font and its notice.

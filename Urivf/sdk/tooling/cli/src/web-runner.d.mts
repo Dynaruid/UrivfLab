@@ -78,6 +78,7 @@ export function openVite(
     advertisedHost?: string;
     target?: 'web' | 'native';
     os?: string;
+    https?: boolean;
     backend: { identity: BackendIdentity; files?: ReadonlyMap<string, Uint8Array> };
   },
   signal: AbortSignal,
@@ -93,7 +94,7 @@ export function openVite(
   };
 }>;
 export function devWeb(
-  options: WebRunnerOptions,
+  options: WebRunnerOptions & { https?: boolean },
   signal: AbortSignal,
 ): Promise<WebDevEvent & { exitCode: 0 }>;
 export function runWeb(

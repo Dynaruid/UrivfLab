@@ -26,6 +26,8 @@ npm run deploy "--" --target windows --app Cupertino2
 
 SDK 공급과 설치가 끝나면 이 폴더에서 `npm run dev:web`로 개발 서버를 실행할 수 있습니다. Windows 개발 창은 `npm run dev "--" --target windows`로 실행합니다. [플랫폼별 명령](../../Urivf/sdk/tooling/cli/README.ko.md)
 
+휴대폰에서 열 때는 `npm run dev:web "--" --host <컴퓨터의 네트워크 주소> --https`를 씁니다. `http://`로 열면 iPhone에서 심하게 느립니다. [휴대폰의 브라우저에서 열기](../../Urivf/sdk/tooling/cli/README.ko.md#휴대폰의-브라우저에서-열기)
+
 ## 라이선스
 
 레퍼런스는 [Doroti BSD 라이선스](LICENSE.doroti)를 사용합니다. 번들된 [Roboto](assets/fonts/LICENSE.roboto.txt), [Galmuri](assets/fonts/LICENSE.Galmuri)와 CDN에서 불러오는 [SUITE](assets/fonts/LICENSE.SUITE)의 라이선스를 제공합니다. Cupertino 패키지가 아이콘 폰트와 고지를 공급합니다.

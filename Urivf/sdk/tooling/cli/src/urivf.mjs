@@ -34,6 +34,7 @@ const usage = [
   '       urivf build --app <app> --target <os> --frontend-only',
   '       urivf pack --app <app> --target <os> --frontend <directory>',
   '       urivf prepare --app <app> --target <target> [--update-lock]',
+  '       urivf dev --app <app> --target web --host <address> --https',
   '       urivf run --app <app> --target web --base /demo/ --port 0',
   '       urivf dev|run --app <app> --target web [--cross-origin-isolated]',
   '       urivf run --app <app> --target android|ios [--no-launch]',
@@ -57,6 +58,7 @@ const switches = new Set([
   'no-launch',
   'cross-origin-isolated',
   'apk-only',
+  'https',
 ]);
 
 function parse(args) {
@@ -202,6 +204,7 @@ async function main() {
   if (command === 'build' && native) allowed.push('frontend-only');
   if (command === 'prepare') allowed.push('update-lock');
   if (command === 'dev' || (command === 'run' && platform === 'web')) allowed.push('port', 'host');
+  if (command === 'dev' && platform === 'web') allowed.push('https');
   if (command === 'pack' || (command === 'run' && platform === 'web')) allowed.push('frontend');
   if (command === 'run' && platform === 'web') allowed.push('base');
   if (platform === 'web' && ['dev', 'run'].includes(command)) allowed.push('cross-origin-isolated');
@@ -246,6 +249,7 @@ async function main() {
     crossOriginIsolated: values['cross-origin-isolated'],
     port: values.port === undefined ? undefined : Number(values.port),
     host: values.host,
+    https: values.https,
     directory: values.frontend ? path.resolve(values.frontend) : undefined,
     arguments: passthrough,
     exportMethod: values['export-method'],

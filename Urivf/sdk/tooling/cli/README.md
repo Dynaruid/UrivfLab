@@ -72,6 +72,16 @@ Rust changes publish verified Wasm in Web development. Tauri rebuilds the host a
 
 Build output lines prefixed with `[urivf:build]` report timings and reuse decisions. The standard Vite configuration can reuse a verified release for the same inputs. Configurations with custom plugins run Vite.
 
+### Opening the app in the browser of a phone
+
+```sh
+npx --no-install urivf dev --app . --target web --host 192.168.0.5 --https
+```
+
+Pass the network address of the computer to `--host`, and open `https://192.168.0.5:8081/` on a phone in the same network. The CLI makes the certificate and signs it with itself, so the browser shows a warning at first. Check that the address is the one of your computer and go on. The certificate stays in `.urivf/dev-https.pem` and is used again for 90 days. A new one is made when it does not name the address in `--host`.
+
+Without `--https` the app is very slow on an iPhone. Safari on iOS 27 runs a page that another computer serves over `http://` without JIT compilation. On an iPhone 12 with iOS 27.2.1 the same computation took 160 ms over `http://` and 9 ms over `https://`. Use HTTPS when you judge the speed on a phone. Features that need a secure context, such as cross-origin isolation, work only over HTTPS too.
+
 ### Shader effects
 
 Put WGSL in `assets/shaders` with one `<name>.effect.json` for each effect.
