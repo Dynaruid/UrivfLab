@@ -467,31 +467,54 @@ test('the document is stopped once when it goes on without the finger', { timeou
     await page.evaluate(open);
     // How iOS coasts is not seen here, only that the page asks for the one move that ends it.
     const stops = await page.evaluate(async () => {
-      const { finger, frame, rest, scrollTop } = window.lab;
-      await rest();
+      const { app, field, finger, frame, rest, scrollTop, wait } = window.lab;
       const asked = [];
       const scrollTo = window.scrollTo.bind(window);
       window.scrollTo = (options) =>
         options.behavior === 'smooth' ? asked.push(options.top - scrollTop()) : scrollTo(options);
-      const scroll = async (frames) => {
+      const scroll = async (by, frames) => {
         for (let index = 0; index < frames; index++) {
-          window.scrollBy({ top: 30, behavior: 'instant' });
+          window.scrollBy({ top: by, behavior: 'instant' });
           await frame();
         }
       };
-      finger.down(200, 500);
-      finger.move(200, 400);
-      await scroll(3);
-      const dragging = asked.length;
-      finger.up(200, 400);
-      await scroll(5);
+      const result = {};
+      const lift = async (name, go) => {
+        asked.length = app.taps = 0;
+        finger.down(200, 500);
+        finger.move(200, 400);
+        await scroll(30, 3);
+        const dragging = asked.length;
+        finger.up(200, 400);
+        await go();
+        await rest();
+        result[name] = { dragging, asked: [...asked], taps: app.taps, rested: scrollTop() };
+      };
       await rest();
-      return { dragging, asked, taps: window.lab.app.taps, rested: scrollTop() };
+      await lift('at once', () => scroll(30, 5));
+      // A page that is busy hears of it after it has taken the document back.
+      const late = (by, frames) => async () => {
+        await wait(600);
+        await scroll(by, frames);
+      };
+      await lift('late', late(30, 5));
+      await lift('late and up', late(-30, 5));
+      await lift('tap on the status bar', late(-1200, 1));
+      await lift('field takes the focus', async () => {
+        field.focus();
+        await scroll(30, 5);
+      });
+      return result;
     });
-    assert.equal(stops.dragging, 0, 'not while the finger is down');
-    assert.deepEqual(stops.asked, [1]);
-    assert.equal(stops.taps, 0);
-    assert.equal(stops.rested, HOME);
+    // Nothing is asked for while the finger is down.
+    const expected = (asked, taps = 0) => ({ dragging: 0, asked, taps, rested: HOME });
+    assert.deepEqual(stops, {
+      'at once': expected([1]),
+      late: expected([1]),
+      'late and up': expected([-1]),
+      'tap on the status bar': expected([-1], 1),
+      'field takes the focus': expected([]),
+    });
   });
 });
 

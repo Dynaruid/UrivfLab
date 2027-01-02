@@ -231,7 +231,8 @@ function expand(
   const smoothTo = (top: number) => window.scrollTo({ top, behavior: 'smooth' });
   const rest = () => {
     if (touches > 0) return;
-    released = false;
+    // `released` stays. A busy page hears late that the document coasts, 0.4 s after the finger has
+    // left, and taking the document back does not end that.
     mover = null;
     if (Math.abs(root.scrollTop - HOME) < 1) {
       view.dataset.urivfExpand = placement;
@@ -250,6 +251,7 @@ function expand(
   /** The browser is about to move the document, which then is no tap on the status bar. */
   const settle = () => {
     settled = window.performance.now() + SETTLE;
+    released = false;
     waitForRest();
   };
 
@@ -274,10 +276,12 @@ function expand(
           // status bar. Only a smooth move ends the one of Safari, and a short one, since a pinned
           // view jumps for a frame at the end of a long one.
           mover = 'self';
+          released = false;
           smoothTo(top - 1);
           onStatusBarTap();
         }
-      } else if (released && Math.abs(moved) > STILL) {
+      }
+      if (released && Math.abs(moved) > STILL) {
         // Only the list coasts. While the document does, iOS takes a touch as the end of that and
         // sends the page no event. Once is enough, and a pinned view can jump for a frame each time.
         released = false;
